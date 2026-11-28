@@ -217,8 +217,8 @@ are local emulator settings, not external provider choices.
 | Key | Allowed Values / Format | Default | Description |
 | --- | --- | --- | --- |
 | RUST_LOG | tracing env filter syntax | Unset | If set, takes precedence over FITZ_LOG_LEVEL filter construction. |
-| OTEL_ENABLED | true or false | true | Enables OTLP export path in observability init. |
-| OTEL_EXPORTER_OTLP_ENDPOINT | URL | http://localhost:4317 | OTLP collector endpoint. |
+| OTEL_ENABLED | true or false | true | Enables OTLP trace export. See [OpenTelemetry](../operations/observability.md#opentelemetry). |
+| OTEL_EXPORTER_OTLP_ENDPOINT | URL | http://localhost:4317 | OTLP gRPC trace collector endpoint. |
 
 ## Cloud Provider Credential and Platform Keys
 
