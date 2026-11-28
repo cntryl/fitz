@@ -14,6 +14,17 @@ TLS edge and restrict direct access to the backing Fitz listeners. Provision
 each binding's `route_family` using `FITZ_ROUTE_FAMILIES`. The optional
 `realm` is independent of the route-family number.
 
+For WebSocket-only deployments set `FITZ_TCP_ENABLED=false`. Public and
+internal workers can both use certificate-verified `wss://` through a trusted
+ALB. Internal workers that bypass the ALB need a separate TLS proxy endpoint.
+Allow only the trusted edge to reach the Fitz listeners. The
+`FITZ_ASSUME_EXTERNAL_TLS` setting records that boundary. See the inbound
+deployment examples in the [AWS IAM guide](aws-iam.md#broker-setup).
+
+The broker needs outbound HTTPS to the configured providers' public signing
+keys. Workload key refresh requires HTTPS and rejects redirects. This is
+independent of where inbound TLS terminates.
+
 The three providers can coexist in the same file. Use the top-level
 `audience` and `accounts` for AWS. The older
 `FITZ_AWS_IAM_TRUST_FILE` setting accepts the AWS configuration. Set one
