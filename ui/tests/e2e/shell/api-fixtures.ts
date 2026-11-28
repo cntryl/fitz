@@ -56,7 +56,7 @@ export async function mockCredentialLogin(page: Page) {
     await route.fulfill({
       json: {
         admin_auth_required: true,
-        admin_auth_mode: "password",
+        admin_auth_mode: "protected",
         route_families: ["1"],
         route_families_wildcard: false,
       },
@@ -403,7 +403,12 @@ export function domainResourcesByArea(domain: string, realm: string, area: strin
         pending_claims: 1,
         schedules_active: 2,
       },
-      stream: { committed_event_count: 384, sessions_active: 2, size_bytes: 65536 },
+      stream: {
+        committed_event_count: 384,
+        sessions_active: 2,
+        size_bytes: 65536,
+        subscriptions_active: 0,
+      },
     }[domain] ?? {};
   return (
     {
@@ -439,6 +444,7 @@ export function noticeDeliveriesFixture(options: {
       publishes_total: 120,
       realm,
       resource,
+      route_family: options.routeFamily ?? 1,
       route: `${routePrefix}${options.operation ?? "GetStatus"}`,
       session_id: "session-1",
       status: "open",
@@ -451,6 +457,7 @@ export function noticeDeliveriesFixture(options: {
       publishes_total: 45,
       realm,
       resource,
+      route_family: options.routeFamily ?? 1,
       route: `${routePrefix}Stream`,
       session_id: "session-2",
       status: "open",
@@ -595,7 +602,7 @@ export async function mockDomainOverviewApis(
       const realm = decodeURIComponent(segments[4] ?? "");
       const areas = domainAreasByRealm(domain, realm).map((entry) => ({ area: entry }));
       await route.fulfill({
-        json: { areas },
+        json: { areas, realm },
       });
       return;
     }
@@ -605,6 +612,8 @@ export async function mockDomainOverviewApis(
       const area = decodeURIComponent(segments[6] ?? "");
       await route.fulfill({
         json: {
+          area,
+          realm,
           resources: domainResourcesByArea(domain, realm, area),
         },
       });
@@ -700,7 +709,7 @@ export async function mockSessionsApi(page: Page, payload: SessionsPayload) {
 
   await page.route("**/api/v1/*/sessions", async (route) => {
     await route.fulfill({
-      json: payload,
+      json: { limit: 100, truncated: false, ...payload },
     });
   });
 }

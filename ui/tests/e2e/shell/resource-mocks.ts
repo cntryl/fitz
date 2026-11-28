@@ -177,7 +177,7 @@ export async function mockResourceDetailApis(
 
     if (segments.length === 10 && segments[9] === "events") {
       await route.fulfill({
-        json: resourceTimelineFixture(domain, scope),
+        json: resourceTimelineFixture(domain, scope, diagnostics),
       });
       return;
     }
@@ -437,6 +437,7 @@ export function queueTimelineFixture(scope: ResourceScope) {
   return {
     area: scope.area,
     derived: false,
+    diagnostics: makeDiagnosticSnapshot(),
     domain: "queue",
     events: [
       {
