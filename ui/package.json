@@ -21,21 +21,21 @@
     "gen:adapters": "askr generate ../public/openapi.yml -o ./src/adapters/generated"
   },
   "dependencies": {
-    "@askrjs/askr": "^0.5.1",
-    "@askrjs/auth": "^0.5.1",
-    "@askrjs/fetch": "0.5.0",
-    "@askrjs/lucide": "0.5.1",
-    "@askrjs/themes": "^0.5.1",
-    "@askrjs/ui": "^0.5.0"
+    "@askrjs/askr": "^0.5.2",
+    "@askrjs/auth": "^0.5.2",
+    "@askrjs/fetch": "0.5.1",
+    "@askrjs/lucide": "0.5.2",
+    "@askrjs/themes": "^0.5.2",
+    "@askrjs/ui": "^0.5.1"
   },
   "devDependencies": {
     "@askrjs/cli": "0.5.1",
-    "@askrjs/vite": "0.5.0",
+    "@askrjs/vite": "0.5.1",
     "@playwright/test": "^1.65.1",
-    "@types/node": "^26.6.6",
-    "autoprefixer": "^10.6.2",
+    "@types/node": "^26.6.11",
+    "autoprefixer": "^10.7.1",
     "jsdom": "^31.0.1",
-    "postcss": "^8.5.33",
+    "postcss": "^8.5.34",
     "typescript": "^7.0.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
     "vite-plus": "1.8.0"
