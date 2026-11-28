@@ -15,7 +15,7 @@ on:
         options: [smoke, standard, full]
         default: standard
   schedule:
-    - cron: "0 5 * * *"
+    - cron: "13 5 * * *"
 
 permissions:
   contents: read

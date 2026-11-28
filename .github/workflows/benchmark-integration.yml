@@ -2,6 +2,8 @@ name: Benchmark Integration
 run-name: Integration benchmarks (${{ inputs.profile || 'standard' }})
 
 on:
+  schedule:
+    - cron: "37 14 * * 5"
   workflow_dispatch:
     inputs:
       profile:

@@ -6,14 +6,14 @@ workflows upload diagnostic reports and support manual dispatch.
 | Workflow | Coverage | Trigger |
 | --- | --- | --- |
 | **Benchmark Tiers 1–3** (`benchmark-tiers.yml`) | Hot paths, subsystems, and system benches | Manual or daily |
-| **Benchmark Integration** (`benchmark-integration.yml`) | Cross-component workflows, contention, and system gates | Manual |
+| **Benchmark Integration** (`benchmark-integration.yml`) | Cross-component workflows, contention, and system gates | Manual or weekly |
 | **Benchmark Endurance** (`endurance.yml`) | Sustained pressure, concurrency, and queue drain workloads | Manual or weekly |
 | **Benchmark Soak** (`soak.yml`) | Long-running workload for each broker domain | Manual or monthly |
 
 Manual runs default to `standard`. Use `smoke`, `standard`, or `full` to
 select measurement intensity. Endurance and Soak use 60, 600, or 3,600
-seconds respectively for duration-based workloads. Their scheduled runs use
-`full`. Existing benchmark target and workload names remain valid.
+seconds respectively for duration-based workloads. Scheduled Tiers 1–3, Integration, and Endurance runs use
+`standard`. Scheduled Soak uses `full`. Existing benchmark target and workload names remain valid.
 
 ```sh
 gh workflow run benchmark-integration.yml -f profile=smoke

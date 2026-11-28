@@ -1,5 +1,5 @@
 name: Benchmark Endurance
-run-name: Endurance benchmarks (${{ inputs.profile || 'full' }})
+run-name: Endurance benchmarks (${{ inputs.profile || 'standard' }})
 
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ on:
         options: [smoke, standard, full]
         default: standard
   schedule:
-    - cron: "0 6 * * 1"
+    - cron: "19 6 * * 1"
 
 permissions:
   contents: read
@@ -55,5 +55,5 @@ jobs:
     with:
       bench: ${{ matrix.bench }}
       workload: ${{ matrix.workload }}
-      profile: ${{ inputs.profile || 'full' }}
+      profile: ${{ inputs.profile || 'standard' }}
       artifact_name: bench-endurance-${{ matrix.bench }}-${{ matrix.workload }}-${{ github.sha }}
