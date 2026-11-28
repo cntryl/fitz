@@ -78,6 +78,50 @@ Operational expectations:
   coalesced refreshes. A missing key ID does not trigger an unrestricted
   identity-provider request for every connection.
 
+## ECS Fargate with an Application Load Balancer
+
+Use a Fargate task in a private subnet with no public IP. Point the ALB's
+HTTPS listener at an HTTP target group with IP targets on the Fitz HTTP port.
+Use `/readyz` as the target group's HTTP health check. Fitz serves the UI,
+HTTP API, and the WebSocket upgrade on this target port.
+
+```dotenv
+FITZ_BIND_ADDR=0.0.0.0
+FITZ_HTTP_PORT=4090
+FITZ_TCP_ENABLED=false
+FITZ_ASSUME_EXTERNAL_TLS=true
+FITZ_AUTH_REQUIRED=true
+FITZ_ADMIN_AUTH_MODE=protected
+FITZ_ADMIN_PUBLIC_ORIGIN=https://fitz.example.com
+FITZ_ADMIN_COOKIE_SECURE=true
+FITZ_WS_ALLOWED_ORIGINS=https://fitz.example.com
+```
+
+Add the runtime trust settings that match your clients and provision protected
+admin credentials separately. For cloud task identities, see
+[workload identity](../user-guides/workload-identity.md). Use
+[admin OIDC](../user-guides/admin-oidc.md) for browser login or mount the root
+password through the task's secret configuration.
+
+Allow inbound TCP 4090 on the Fitz task security group only from the ALB
+security group. Allow the application tasks to reach the TLS entry point.
+Broker clients connect to `wss://fitz.example.com/ws` and verify the certificate
+and hostname. When private workers cannot use the public ALB, use an internal
+TLS entry point and give it the same restricted target access. The edge can
+forward HTTP inside the VPC. Direct client access to the plaintext target
+would bypass the TLS boundary even with `FITZ_ASSUME_EXTERNAL_TLS=true`.
+
+Prove the perimeter from a client task before enabling workload credentials.
+
+1. Verify the ALB target is healthy and the browser sees HTTPS and secure
+   admin cookies.
+2. Verify an authorized WebSocket client can CONNECT and a client with an
+   invalid token cannot.
+3. Confirm the client task cannot connect to the Fitz task's direct TCP 4090
+   or 4091. The ALB should still reach TCP 4090.
+4. Confirm the Fitz task can reach the public provider signing-key endpoints
+   over HTTPS. Keep this egress separate from the ALB-to-task hop.
+
 ## What Not To Reuse From Local Examples
 
 Do not carry these local-development conveniences into an externally reachable
