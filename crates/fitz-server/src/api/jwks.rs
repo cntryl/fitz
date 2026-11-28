@@ -52,15 +52,21 @@ static JWKS_CACHE: Lazy<DashMap<String, CachedJwksEntry>> = Lazy::new(DashMap::n
 static JWKS_REFRESH_LOCKS: Lazy<DashMap<String, Arc<tokio::sync::Mutex<()>>>> =
     Lazy::new(DashMap::new);
 static JWKS_FORCED_REFRESH_AT: Lazy<DashMap<String, u64>> = Lazy::new(DashMap::new);
-static JWKS_HTTP_CLIENT: Lazy<Result<reqwest::Client, String>> = Lazy::new(|| {
+static JWKS_HTTP_CLIENT: Lazy<Result<reqwest::Client, String>> =
+    Lazy::new(|| build_jwks_client(false));
+static WORKLOAD_JWKS_CLIENT: Lazy<Result<reqwest::Client, String>> =
+    Lazy::new(|| build_jwks_client(true));
+
+fn build_jwks_client(https_only: bool) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
+        .https_only(https_only)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(JWKS_CONNECT_TIMEOUT)
         .read_timeout(JWKS_READ_TIMEOUT)
         .timeout(JWKS_REQUEST_TIMEOUT)
         .build()
         .map_err(|error| format!("build jwks client error: {error}"))
-});
+}
 
 fn now_epoch_secs() -> u64 {
     SystemTime::now()
@@ -196,8 +202,14 @@ async fn fetch_and_cache_jwks_unlocked(jwks_url: &str) -> Result<(), String> {
         .as_ref()
         .map_err(std::clone::Clone::clone)?;
 
-    let mut resp = client
-        .get(jwks_url)
+    fetch_jwks_response(client.get(jwks_url), jwks_url).await
+}
+
+async fn fetch_jwks_response(
+    request: reqwest::RequestBuilder,
+    jwks_url: &str,
+) -> Result<(), String> {
+    let mut resp = request
         .send()
         .await
         .map_err(|e| format!("fetch jwks error: {e}"))?;
@@ -311,7 +323,8 @@ pub(crate) async fn refresh_jwks_for_missing_kid(jwks_url: &str, kid: &str) -> R
 
 // AWS requires the signed header's key ID to identify the exact issuer key.
 pub(crate) async fn exact_issuer_key(jwks_url: &str, kid: &str) -> Result<DecodingKey, String> {
-    ensure_jwks_cached(jwks_url).await?;
+    crate::auth::validate_jwks_url(jwks_url, false)
+        .map_err(|error| format!("invalid workload JWKS URL: {error}"))?;
     let lookup = || {
         let entry = JWKS_CACHE.get(jwks_url)?;
         if is_cache_entry_stale(&entry, now_epoch_secs()) {
@@ -324,8 +337,14 @@ pub(crate) async fn exact_issuer_key(jwks_url: &str, kid: &str) -> Result<Decodi
     }
     let lock = refresh_lock(jwks_url);
     let _guard = lock.lock().await;
-    if lookup().is_none() && claim_forced_refresh(jwks_url) {
-        fetch_and_cache_jwks_unlocked(jwks_url).await?;
+    if let Some(key) = lookup() {
+        return Ok(key);
+    }
+    if is_jwks_stale(jwks_url) || claim_forced_refresh(jwks_url) {
+        let client = WORKLOAD_JWKS_CLIENT
+            .as_ref()
+            .map_err(std::clone::Clone::clone)?;
+        fetch_jwks_response(client.get(jwks_url), jwks_url).await?;
     }
     lookup().ok_or_else(|| "no matching issuer key".to_owned())
 }
@@ -348,6 +367,19 @@ pub fn derive_jwks_url_from_issuer(iss: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn should_reject_insecure_workload_jwks_even_when_the_key_is_cached() {
+        // Arrange
+        let url = "http://127.0.0.1/workload-jwks";
+        cache_jwks_from_json(url, r#"{"keys":[{"kty":"oct","kid":"test","k":"dGVzdA"}]}"#).unwrap();
+
+        // Act
+        let result = exact_issuer_key(url, "test").await;
+
+        // Assert
+        assert!(result.is_err_and(|error| error.contains("must use https")));
+    }
 
     #[test]
     fn should_cache_jwks_from_json() {
