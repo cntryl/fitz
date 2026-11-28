@@ -122,6 +122,73 @@ Prove the perimeter from a client task before enabling workload credentials.
 4. Confirm the Fitz task can reach the public provider signing-key endpoints
    over HTTPS. Keep this egress separate from the ALB-to-task hop.
 
+## Azure Container Apps
+
+Use HTTP ingress with `targetPort: 4090` and `allowInsecure: false`. Set
+`external` according to who needs the endpoint. Clients use
+`wss://<ingress-host>/ws`, including callers inside the environment. The
+ingress handles TLS and forwards HTTP to Fitz. Keep `FITZ_TCP_ENABLED=false`
+and set `FITZ_ASSUME_EXTERNAL_TLS=true`. Set the admin origin and WebSocket
+origin allowlist to the exact HTTPS origins used by callers. Configure an
+HTTP readiness probe on `/readyz`.
+
+If callers use managed identity, request an app-only Entra access token for
+the broker resource and supply it to the SDK token callback. Configure the
+resource app to emit `idtyp=app`, and bind the matching tenant, audience,
+principal object ID and client ID in Fitz. [ACA ingress configuration](https://learn.microsoft.com/en-us/azure/container-apps/ingress-how-to) ·
+[Entra workload trust](../user-guides/workload-identity.md#azure)
+
+## Kubernetes
+
+This layout applies to AKS, EKS, GKE and on-premises clusters.
+
+1. Give Fitz a `ClusterIP` Service on port `4090`. Point an HTTPS Gateway or
+   a WebSocket-capable Ingress controller at the Service and forward HTTP to
+   the pods. In GKE, an HTTPS Gateway can use an Application Load Balancer.
+2. Apply the same Fitz settings as in the Fargate section. Replace the
+   origins with the public hostnames used by the Gateway. Configure an HTTP
+   readiness probe on `/readyz`.
+3. Use a CNI that enforces `NetworkPolicy`. Allow ingress to Fitz's HTTP
+   target port from the gateway data plane only. Keep raw TCP disabled for
+   this layout. Clients use the TLS endpoint, including clients in the
+   cluster.
+4. Give each deployment its own storage namespace and use the documented
+   [writer lease and replacement model](cloud-setup.md#container-deployment-and-explicit-sharding).
+   A pod becoming reachable does not mean the broker is ready to serve.
+
+| Cluster | Token supplied to Fitz |
+| --- | --- |
+| AKS | An Entra app-only access token from AKS Workload ID. Exchange the pod's projected token for an access token for the broker resource. |
+| EKS | An AWS STS outbound identity token. EKS Pod Identity or IRSA supplies role credentials to the AWS SDK. Use those to call regional STS for the broker audience. |
+| GKE | A Google-signed ID token from a Google service account for the broker audience. Configure the pod identity to obtain an ID token as that account, and bind its numeric ID. |
+| On-premises | A projected pod-bound ServiceAccount token with an explicit Kubernetes trust-file binding. Existing JWT issuers remain an option. |
+
+[AKS Workload ID](https://learn.microsoft.com/en-us/azure/aks/workload-identity-overview) ·
+[EKS Pod Identity and IRSA](https://docs.aws.amazon.com/eks/latest/userguide/pod-id-how-it-works.html) ·
+[GKE Workload Identity Federation](https://cloud.google.com/kubernetes-engine/docs/how-to/workload-identity) ·
+[Kubernetes Services](https://kubernetes.io/docs/concepts/services-networking/service/) ·
+[Native Kubernetes workload trust](../user-guides/workload-identity.md#kubernetes-serviceaccount-tokens)
+
+## Google Cloud Run
+
+A Cloud Run service can carry the Fitz HTTP and WebSocket transport. Set the
+container port to Fitz's HTTP port and use the HTTPS transport settings
+above. Cloud Run applies its request timeout to WebSockets, so clients need
+to reconnect with a fresh token. Treat this as a transport option. Validate
+the storage, process lifetime and single-writer behavior of the service
+before using it for a durable broker. Use GKE when deploying Fitz alongside
+a private Cassie pgwire endpoint. [Cloud Run WebSockets](https://cloud.google.com/run/docs/triggering/websockets)
+
+## Deployment verification
+
+For each target, verify the edge is healthy, a browser receives secure admin
+cookies, an allowed client can CONNECT and use its permitted routes, and a
+wrong audience or identity is rejected. Check that direct access to the
+plaintext target is denied from application workloads. Test reconnect with a
+fresh token and verify broker readiness after replacement. Record the image
+and platform configuration. Local protocol and startup tests do not qualify a
+live cloud or Kubernetes deployment.
+
 ## What Not To Reuse From Local Examples
 
 Do not carry these local-development conveniences into an externally reachable

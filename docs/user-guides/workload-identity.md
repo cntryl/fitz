@@ -129,13 +129,63 @@ service account, for example via the metadata server. The binding uses the
 numeric service-account ID shown in `sub` and `azp`. Fitz uses Google's
 OIDC issuer and signing keys. [Google Cloud ID tokens](https://cloud.google.com/docs/authentication/get-id-token)
 
+### Kubernetes ServiceAccount tokens
+
+For a cluster that issues RS256 pod-bound tokens, add an explicit issuer to
+the workload trust file. Copy the exact issuer and HTTPS signing-key URL
+from the cluster's trusted OIDC discovery configuration. Fitz uses its
+container trust store to verify the JWKS endpoint. Make the public signing
+keys reachable without credentials from the broker. If the endpoint uses a
+private CA, install that CA certificate in the broker's trust store.
+
+```json
+{
+  "kubernetes": [{
+    "issuer": "https://kubernetes.example.internal",
+    "jwks_url": "https://kubernetes.example.internal/openid/v1/jwks",
+    "audience": "https://fitz.example.com/workloads",
+    "bindings": [{
+      "subject": "system:serviceaccount:orders:worker",
+      "route_family": 1,
+      "permissions": ["notice://prod/orders/**#read"]
+    }]
+  }]
+}
+```
+
+Use a projected token with the configured audience in the worker Pod spec.
+
+```yaml
+serviceAccountName: worker
+volumes:
+  - name: fitz-token
+    projected:
+      sources:
+        - serviceAccountToken:
+            audience: https://fitz.example.com/workloads
+            expirationSeconds: 600
+            path: token
+```
+
+Mount `fitz-token` read-only at `/var/run/fitz-identity` in the application
+container. The SDK callback reads `/var/run/fitz-identity/token` each time it
+opens a session. Fitz
+requires the exact single audience, the bound Pod and ServiceAccount claims,
+and the configured issuer and subject. It accepts tokens with a lifetime up
+to one hour. Permissions come from the server binding.
+
+This is offline signature validation. Pod deletion does not immediately
+invalidate an already-issued token at Fitz. To remove local authorization,
+remove the binding, roll the broker and close affected connections.
+[Kubernetes projected and bound tokens](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/#bound-service-account-tokens)
+
 ## Reconnect and qualification
 
 On reconnect, use the SDK callback to get a fresh token. Fitz rejects expired
 tokens on CONNECT and when authorizing new domain requests. Changing the trust
 file takes effect after the broker restarts.
 
-For deployment qualification, run a real worker from each provider. Verify
+For deployment qualification, run a real worker from each provider in use. Verify
 CONNECT over the TLS TCP and WebSocket endpoints you expose, a permitted
 operation and a denied operation, denial for a different workload identity
 or audience, and a successful reconnect with a newly issued token. Record

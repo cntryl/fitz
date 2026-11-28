@@ -55,6 +55,7 @@ pub(super) fn read(
         accounts: vec![],
         azure: vec![],
         google: None,
+        kubernetes: Vec::new(),
     };
     match provider {
         "aws" if tenant.is_none() && client.is_none() && version.is_none() => {
