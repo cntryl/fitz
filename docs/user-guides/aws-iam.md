@@ -28,8 +28,10 @@ edge for both WebSocket and TCP and restrict the backend listeners to that
 edge. Clients verify the TLS certificate and hostname. Leave the TCP listener
 disabled when only WebSocket access is needed.
 
-For ALB deployments, use a certificate-verified `wss://` listener and allow
-only the ALB security group to reach Fitz's WebSocket listener. Set
+For an ALB exposing the UI and API, use an HTTPS listener and an HTTP target
+group inside the VPC. Allow only the ALB security group to reach Fitz's HTTP
+and WebSocket target port. WebSocket clients using that edge connect with
+certificate-verified `wss://`. Set
 `FITZ_TCP_ENABLED=false` for WebSocket-only deployments. Internal workers
 can use that same private TLS endpoint. If they bypass the ALB, expose a
 separate TLS proxy endpoint and permit only that proxy to reach the Fitz
