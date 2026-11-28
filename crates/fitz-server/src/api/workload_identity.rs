@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod environment;
+mod kubernetes;
 
 const TRUST_FILE: &str = "FITZ_WORKLOAD_IDENTITY_TRUST_FILE";
 const AWS_TRUST_FILE: &str = "FITZ_AWS_IAM_TRUST_FILE";
@@ -29,6 +30,8 @@ struct TrustFile {
     #[serde(default)]
     azure: Vec<AzureFile>,
     google: Option<GoogleFile>,
+    #[serde(default)]
+    kubernetes: Vec<kubernetes::KubernetesFile>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -105,6 +108,7 @@ enum Provider {
         version: AzureVersion,
     },
     Google,
+    Kubernetes,
 }
 
 #[derive(Debug)]
@@ -156,6 +160,8 @@ struct WorkloadToken {
     ver: Option<String>,
     appid: Option<String>,
     azp: Option<String>,
+    #[serde(rename = "kubernetes.io")]
+    kubernetes: Option<serde_json::Value>,
 }
 
 pub(crate) struct WorkloadSession {
@@ -232,6 +238,9 @@ impl Provider {
                     && binding.client_id.as_deref().is_some_and(canonical_uuid)
             }
             Self::Google => binding.client_id.is_none() && google_subject(&binding.subject),
+            Self::Kubernetes => {
+                binding.client_id.is_none() && kubernetes::valid_subject(&binding.subject)
+            }
         }
     }
 
@@ -271,13 +280,14 @@ impl Provider {
                 Some((&token.sub, None))
             }
             Self::Google => None,
+            Self::Kubernetes => kubernetes::bound_subject(token).map(|subject| (subject, None)),
         }
     }
 
     fn permits_algorithm(&self, algorithm: Algorithm) -> bool {
         match self {
             Self::Aws { algorithms, .. } => algorithms.contains(&algorithm),
-            Self::Azure { .. } | Self::Google => algorithm == Algorithm::RS256,
+            Self::Azure { .. } | Self::Google | Self::Kubernetes => algorithm == Algorithm::RS256,
         }
     }
 
@@ -301,7 +311,7 @@ impl Provider {
         match self {
             Self::Aws { .. } => 300,
             Self::Azure { .. } => 86_400,
-            Self::Google => 3_600,
+            Self::Google | Self::Kubernetes => 3_600,
         }
     }
 }
@@ -319,8 +329,9 @@ impl IssuerTrust {
         }
         let mut roles = HashMap::new();
         for binding in bindings {
-            let scoped_wildcard =
-                allow_all && binding.subject == "*" && !matches!(provider, Provider::Google);
+            let scoped_wildcard = allow_all
+                && binding.subject == "*"
+                && matches!(provider, Provider::Aws { .. } | Provider::Azure { .. });
             if (!scoped_wildcard && !provider.validate_binding(&binding))
                 || binding.route_family == 0
                 || binding.permissions.is_empty()
@@ -475,6 +486,19 @@ impl WorkloadIdentityTrust {
                     GOOGLE_KEYS.into(),
                     google.bindings,
                     allow_all,
+                )?,
+            )?;
+        }
+        for kubernetes in file.kubernetes {
+            kubernetes.validate_endpoints()?;
+            insert(
+                kubernetes.issuer,
+                IssuerTrust::parse(
+                    Provider::Kubernetes,
+                    kubernetes.audience,
+                    kubernetes.jwks_url,
+                    kubernetes.bindings,
+                    false,
                 )?,
             )?;
         }

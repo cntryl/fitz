@@ -269,3 +269,91 @@ async fn should_verify_es384_given_an_explicit_aws_algorithm_allowlist() {
     // Assert
     assert_eq!(verified.unwrap().claims.sub, ROLE);
 }
+
+fn kubernetes_fixture() -> (Fixture, Value) {
+    let issuer = format!(
+        "https://cluster-{}.example.test",
+        uuid::Uuid::new_v4().simple()
+    );
+    let keys = format!("{issuer}/openid/v1/jwks");
+    let subject = "system:serviceaccount:orders:worker";
+    let fixture = Fixture::from_document(
+        issuer.clone(),
+        &json!({
+            "kubernetes": [{
+                "issuer": issuer, "jwks_url": keys, "audience": AUDIENCE,
+                "bindings": [{
+                    "subject": subject, "route_family": 2,
+                    "permissions": ["notice://prod/orders/**#read"]
+                }]
+            }]
+        }),
+    );
+    let mut claims = fixture.workload_claims(AUDIENCE, subject);
+    claims["aud"] = json!([AUDIENCE]);
+    claims["kubernetes.io"] = json!({
+        "namespace": "orders",
+        "serviceaccount": { "name": "worker", "uid": "account-id" },
+        "pod": { "name": "worker-7hsc", "uid": "pod-id" }
+    });
+    (fixture, claims)
+}
+
+#[tokio::test]
+async fn should_authenticate_projected_kubernetes_tokens_across_supported_transports() {
+    // Arrange
+    let (fixture, claims) = kubernetes_fixture();
+
+    // Act
+    let (tcp, websocket) = connect_both(&fixture, &claims).await;
+
+    // Assert
+    assert_eq!((tcp, websocket), (control::HELLO, control::HELLO));
+}
+
+#[tokio::test]
+async fn should_reject_projected_tokens_outside_the_kubernetes_binding() {
+    // Arrange
+    let (fixture, claims) = kubernetes_fixture();
+    let cases = [
+        ("/aud", json!([AUDIENCE, "kubernetes-api"])),
+        ("/iss", json!("https://different-cluster.example.test")),
+        ("/sub", json!("system:serviceaccount:orders:other")),
+        ("/kubernetes.io/namespace", json!("other")),
+        ("/kubernetes.io/pod", Value::Null),
+    ]
+    .map(|(pointer, value)| {
+        let mut changed = claims.clone();
+        *changed.pointer_mut(pointer).unwrap() = value;
+        changed
+    });
+
+    // Act
+    let outcomes =
+        futures_util::future::join_all(cases.iter().map(|token| fixture.verify(token))).await;
+
+    // Assert
+    assert!(outcomes.iter().all(Result::is_err));
+}
+
+#[test]
+fn should_reject_cleartext_kubernetes_signing_key_configuration() {
+    // Arrange
+    let file = json!({
+        "kubernetes": [{
+            "issuer": "https://cluster.example.test",
+            "jwks_url": "http://cluster.example.test/openid/v1/jwks",
+            "audience": AUDIENCE,
+            "bindings": [{
+                "subject": "system:serviceaccount:orders:worker", "route_family": 2,
+                "permissions": ["notice://prod/orders/**#read"]
+            }]
+        }]
+    });
+
+    // Act
+    let trust = WorkloadIdentityTrust::parse(&serde_json::to_vec(&file).unwrap());
+
+    // Assert
+    assert!(trust.is_err_and(|error| error.contains("must use https")));
+}
