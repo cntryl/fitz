@@ -1,40 +1,32 @@
 # Benchmark targets
 
 Each crate's Cargo manifest registers its benchmark targets. The benchmark
-workflows run on a schedule, support manual runs, and upload reports. These
-workloads are diagnostic and are not a pull-request performance gate.
+workflows upload diagnostic reports and support manual dispatch.
 
-- **Benchmark Tiers 1–4** runs daily. For a manual run, choose a tier or
-  `all` and select `smoke`, `standard`, or `full`. The defaults are `all` and
-  `standard`.
-- **Benchmark Tier 5 Saturation** runs weekly.
-- **Benchmark Tier 6 Endurance** runs monthly.
+| Workflow | Coverage | Trigger |
+| --- | --- | --- |
+| **Benchmark Tiers 1–3** (`benchmark-tiers.yml`) | Hot paths, subsystems, and system benches | Manual or daily |
+| **Benchmark Integration** (`benchmark-integration.yml`) | Cross-component workflows, contention, and system gates | Manual |
+| **Benchmark Endurance** (`endurance.yml`) | Sustained pressure, concurrency, and queue drain workloads | Manual or weekly |
+| **Benchmark Soak** (`soak.yml`) | Long-running workload for each broker domain | Manual or monthly |
 
-Endurance runs the seven single-domain workloads and a mixed local-disk
+Manual runs default to `standard`. Use `smoke`, `standard`, or `full` to
+select measurement intensity. Endurance and Soak use 60, 600, or 3,600
+seconds respectively for duration-based workloads. Their scheduled runs use
+`full`. Existing benchmark target and workload names remain valid.
+
+```sh
+gh workflow run benchmark-integration.yml -f profile=smoke
+```
+
+Soak runs the seven single-domain workloads and a mixed local-disk
 workload. The mixed workload fills and drains a bounded Queue backlog, commits
 KV updates, replays committed Stream history, and checks Schedule deliveries
 while the same broker is serving the load. After graceful shutdown and reopen,
 it reads the existing KV values and Stream history, checks the IDs and payloads
 of any best-effort Queue redeliveries, and verifies that the recovered Schedule
-can fire. The
-short smoke run forces a due scan to exercise delivery without waiting for a
+can fire. The short smoke run forces a due scan to exercise delivery without waiting for a
 wall-clock minute.
-
-Scheduled saturation and endurance runs use the full profile (3,600-second
-duration setting). Manual runs default to standard (600 seconds).
-The workflows restore optimized dependencies before compiling and upload native
-reports and workload artifacts after the run. Saturation and endurance share
-the same runner configuration.
-
-To start a Tier 4 smoke run from the command line, use the Tiers 1–4 workflow.
-
-```sh
-gh workflow run benchmark-tiers.yml -f tier=tier4 -f profile=smoke
-```
-
-If a nightly target is already running on the same ref, a repeat queues behind
-it. GitHub keeps the newest pending request for that target. Other targets can
-run in parallel.
 
 Targets requiring explicit setup:
 

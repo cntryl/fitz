@@ -1,4 +1,4 @@
-name: Benchmark Tier 6 Endurance
+name: Benchmark Endurance
 run-name: Endurance benchmarks (${{ inputs.profile || 'full' }})
 
 on:
@@ -10,13 +10,13 @@ on:
         options: [smoke, standard, full]
         default: standard
   schedule:
-    - cron: "0 7 1 * *"
+    - cron: "0 6 * * 1"
 
 permissions:
   contents: read
 
 concurrency:
-  group: bench-tier6-${{ github.ref }}
+  group: bench-endurance-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -24,18 +24,36 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        workload:
-          - should_soak_queue
-          - should_soak_kv
-          - should_soak_stream
-          - should_soak_schedule
-          - should_soak_rpc
-          - should_soak_notice
-          - should_soak_lease
-          - should_soak_mixed_local_restart
+        include:
+          - bench: tier5_saturation
+            workload: should_measure_queue_concurrency
+          - bench: tier5_saturation
+            workload: should_measure_kv_concurrency
+          - bench: tier5_saturation
+            workload: should_measure_stream_concurrency
+          - bench: tier5_saturation
+            workload: should_measure_schedule_concurrency
+          - bench: tier5_saturation
+            workload: should_measure_rpc_concurrency
+          - bench: tier5_saturation
+            workload: should_measure_notice_concurrency
+          - bench: tier5_saturation
+            workload: should_measure_lease_concurrency
+          - bench: tier5_queue_drains
+            workload: should_complete_queue_full_window_10k
+          - bench: tier5_queue_drains
+            workload: should_complete_queue_full_window_25k
+          - bench: tier5_queue_drains
+            workload: should_complete_queue_full_window_100k
+          - bench: tier5_queue_drains
+            workload: should_drain_queue_finite_10k
+          - bench: tier5_queue_drains
+            workload: should_drain_queue_finite_25k
+          - bench: tier5_queue_drains
+            workload: should_drain_queue_finite_100k
     uses: ./.github/workflows/run-stress-benchmark.yml
     with:
-      bench: tier6_endurance
+      bench: ${{ matrix.bench }}
       workload: ${{ matrix.workload }}
       profile: ${{ inputs.profile || 'full' }}
-      artifact_name: bench-tier6-${{ matrix.workload }}-${{ github.sha }}
+      artifact_name: bench-endurance-${{ matrix.bench }}-${{ matrix.workload }}-${{ github.sha }}
