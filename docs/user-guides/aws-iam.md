@@ -28,6 +28,21 @@ edge for both WebSocket and TCP and restrict the backend listeners to that
 edge. Clients verify the TLS certificate and hostname. Leave the TCP listener
 disabled when only WebSocket access is needed.
 
+For ALB deployments, use a certificate-verified `wss://` listener and allow
+only the ALB security group to reach Fitz's WebSocket listener. Set
+`FITZ_TCP_ENABLED=false` for WebSocket-only deployments. Internal workers
+can use that same private TLS endpoint. If they bypass the ALB, expose a
+separate TLS proxy endpoint and permit only that proxy to reach the Fitz
+listener. A colocated proxy can use a loopback-only backend when Fitz does
+not need an ALB target listener. Keep plaintext Fitz ports out of service
+discovery and deny direct access from application task security groups.
+`FITZ_ASSUME_EXTERNAL_TLS` records the deployment's TLS boundary. It does
+not encrypt a direct connection or detect whether a peer used the proxy.
+
+The Fitz task needs outbound HTTPS to the AWS issuer's public signing keys.
+The worker task calls regional STS. Workload JWKS refresh requires HTTPS and
+rejects redirects regardless of generic JWT development settings.
+
 ```json
 {
   "audience": "https://orders.fitz.example/workload",
