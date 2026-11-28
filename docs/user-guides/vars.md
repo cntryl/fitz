@@ -42,7 +42,7 @@ Midge does not cooperatively cancel open or recovery.
 
 | Key | Allowed Values / Format | Default | Description |
 | --- | --- | --- | --- |
-| FITZ_WORKLOAD_IDENTITY_TRUST_FILE | JSON file path | Unset | Enables AWS, Azure, and Google Cloud workload CONNECT. See [cloud workload identity](workload-identity.md). |
+| FITZ_WORKLOAD_IDENTITY_TRUST_FILE | JSON file path | Unset | Enables AWS, Azure, Google Cloud, and Kubernetes workload CONNECT. See [workload identity](workload-identity.md). |
 | FITZ_WORKLOAD_PROVIDER | aws, azure, or google | Unset | Enables flat single-provider workload trust. See [environment setup](workload-identity.md#single-provider-environment-setup). |
 | FITZ_WORKLOAD_AUDIENCE | String | Unset | Expected audience for the flat provider. |
 | FITZ_WORKLOAD_SUBJECT | String | Unset | Exact workload identity, or `*` for the configured AWS account or Azure tenant. |
