@@ -1,532 +1,655 @@
 import { defineApi, createClient, del, empty, get, json, post } from "@askrjs/fetch";
 import type { ClientOptions } from "@askrjs/fetch";
-import type { AdminFeaturesResponse, AdminSearchResponse, AreaCollection, AreaDetail, Error, GlobalStats, GlobalTroubleshootingDiagnostics, KvCommittedValueResponse, KvPrefixScanResponse, KvResourceDetail, KvRowsResponse, KvStats, KvTransactionsList, LeaseResourceCollection, LeaseResourceDetail, LeaseSearchResponse, LeaseStats, LoginRequest, MessagingTopology, NoticeDeliveryObservationList, NoticeResourceCollection, NoticeResourceDetail, NoticeStats, NoticeSubscriptionsList, OperationCollection, QueueAreaCollection, QueueAreaDetail, QueueDeadLettersList, QueueInflightList, QueueRealmCollection, QueueRealmDetail, QueueResourceCollection, QueueResourceDetail, QueueStats, RealmCollection, RealmDetail, ResourceCollection, ResourceComparison, ResourceTimeline, RpcCallObservationList, RpcOperationDetail, RpcPendingList, RpcResourceCollection, RpcStats, RpcWorkersList, RuntimeDrainResponse, ScheduleExecutionObservationList, ScheduleMissedObservationList, ScheduleResourceCollection, ScheduleResourceDetail, ScheduleRunNowResponse, ScheduleStats, SessionResponse, SessionsList, StreamAreaWatermarkDetail, StreamRealmWatermarkDetail, StreamRecordsResponse, StreamResourceCollection, StreamResourceDetail, StreamStats, StructuredMetricsResponse } from "./schemas";
+import type { AdminFeaturesResponse, AdminSearchResponse, AdminSearchResult, AreaCollection, AreaDetail, AreaEntry, BrokerStats, ConfidenceJustification, DiagnosticHotspot, DiagnosticSeverity, DiagnosticSnapshot, DiagnosticTrend, DomainStats, Error, GlobalStats, GlobalTroubleshootingDiagnostics, IncidentStatus, IncidentSummary, KvByteValue, KvCommittedPair, KvCommittedValueResponse, KvPrefixScanResponse, KvResourceDetail, KvRowsResponse, KvStats, KvTransaction, KvTransactionsList, LeaseResourceCollection, LeaseResourceDetail, LeaseResourceEntry, LeaseSearchItem, LeaseSearchResponse, LeaseStats, LoginRequest, MessagingTopology, NoticeDeliveryObservation, NoticeDeliveryObservationList, NoticeResourceCollection, NoticeResourceDetail, NoticeResourceEntry, NoticeStats, NoticeSubscription, NoticeSubscriptionsList, OperationCollection, OperationEntry, QueueAgeBuckets, QueueAreaCollection, QueueAreaDetail, QueueAreaEntry, QueueDeadLetter, QueueDeadLettersList, QueueInflight, QueueInflightList, QueueRealmCollection, QueueRealmDetail, QueueRealmEntry, QueueResourceCollection, QueueResourceDetail, QueueResourceEntry, QueueStats, RealmCollection, RealmDetail, RealmEntry, ResourceCollection, ResourceComparison, ResourceComparisonDelta, ResourceComparisonMetrics, ResourceComparisonScope, ResourceComparisonSide, ResourceEntry, ResourceTimeline, ResourceTimelineEvent, ResourceTimelineKind, RpcCallObservation, RpcCallObservationList, RpcLatencyBuckets, RpcOperationDetail, RpcPendingList, RpcPendingRequest, RpcResourceCollection, RpcResourceEntry, RpcStats, RpcWorker, RpcWorkersList, RuntimeDrainResponse, ScheduleExecutionObservation, ScheduleExecutionObservationList, ScheduleLatencyBuckets, ScheduleMissedObservation, ScheduleMissedObservationList, ScheduleResourceCollection, ScheduleResourceDetail, ScheduleResourceEntry, ScheduleRunNowResponse, ScheduleStats, SessionInfo, SessionResponse, SessionsList, StreamAdminRecord, StreamAreaWatermark, StreamAreaWatermarkDetail, StreamLagBuckets, StreamLatencyBuckets, StreamRealmWatermark, StreamRealmWatermarkDetail, StreamRecordsResponse, StreamResourceCollection, StreamResourceDetail, StreamResourceEntry, StreamStats, StructuredMetricSample, StructuredMetricsResponse, SuggestedQuery, TopologyConnection, TopologyConnectionKind, TopologyConnectionPage, TopologyCounter, TopologyLane, TopologyScope, TopologyScopedResource, TopologySessionGroup, TopologyState } from "./schemas";
 import type { BrowseKvCommittedRowsPath, BrowseKvCommittedRowsQuery, CompareKvResourceSnapshotsPath, CompareKvResourceSnapshotsQuery, CompareLeaseResourceSnapshotsPath, CompareLeaseResourceSnapshotsQuery, CompareNoticeResourceSnapshotsPath, CompareNoticeResourceSnapshotsQuery, CompareQueueResourceSnapshotsPath, CompareQueueResourceSnapshotsQuery, CompareRpcResourceSnapshotsPath, CompareRpcResourceSnapshotsQuery, CompareScheduleResourceSnapshotsPath, CompareScheduleResourceSnapshotsQuery, CompareStreamResourceSnapshotsPath, CompareStreamResourceSnapshotsQuery, GetFamilyMetricsPath, GetFamilyStatsPath, GetFamilyTopologyPath, GetFamilyTroubleshootingGuidancePath, GetKvAreaPath, GetKvCommittedValuePath, GetKvCommittedValueQuery, GetKvRealmPath, GetKvResourcePath, GetKvStatsPath, GetLeaseAreaPath, GetLeaseRealmPath, GetLeaseResourcePath, GetLeaseStatsPath, GetNoticeAreaPath, GetNoticeRealmPath, GetNoticeResourcePath, GetNoticeStatsPath, GetQueueAreaPath, GetQueueRealmPath, GetQueueResourcePath, GetQueueStatsPath, GetRpcAreaPath, GetRpcOperationPath, GetRpcRealmPath, GetRpcResourcePath, GetRpcStatsPath, GetScheduleAreaPath, GetScheduleRealmPath, GetScheduleResourcePath, GetScheduleStatsPath, GetStreamAreaPath, GetStreamAreaWatermarksPath, GetStreamRealmPath, GetStreamRealmWatermarksPath, GetStreamResourcePath, GetStreamStatsPath, ListFamilySessionsPath, ListKvAreasPath, ListKvRealmsPath, ListKvResourceEventsPath, ListKvResourceEventsQuery, ListKvResourcesPath, ListKvTransactionsPath, ListLeaseAreasPath, ListLeaseRealmsPath, ListLeaseResourceEventsPath, ListLeaseResourceEventsQuery, ListLeaseResourcesPath, ListNoticeAreasPath, ListNoticeRealmsPath, ListNoticeResourceEventsPath, ListNoticeResourceEventsQuery, ListNoticeResourcesPath, ListNoticeSubscriptionsPath, ListQueueAreasPath, ListQueueDeadLettersPath, ListQueueInflightEntriesPath, ListQueueRealmsPath, ListQueueResourceEventsPath, ListQueueResourceEventsQuery, ListQueueResourcesPath, ListRpcAreasPath, ListRpcOperationWorkersPath, ListRpcOperationsPath, ListRpcPendingRequestsPath, ListRpcPendingRequestsQuery, ListRpcRealmsPath, ListRpcResourceEventsPath, ListRpcResourceEventsQuery, ListRpcResourcesPath, ListScheduleAreasPath, ListScheduleExecutionObservationsPath, ListScheduleExecutionObservationsQuery, ListScheduleRealmsPath, ListScheduleResourceEventsPath, ListScheduleResourceEventsQuery, ListScheduleResourcesPath, ListStreamAreasPath, ListStreamRealmsPath, ListStreamResourceEventsPath, ListStreamResourceEventsQuery, ListStreamResourcesPath, PurgeQueueDeadLetterPath, ReadStreamResourceRecordsPath, ReadStreamResourceRecordsQuery, ReplayQueueDeadLetterPath, RunScheduleNowPath, ScanKvCommittedPrefixPath, ScanKvCommittedPrefixQuery, SearchAdminStateQuery, SearchLeaseOwnershipPath, SearchLeaseOwnershipQuery, SearchNoticeDeliveriesPath, SearchNoticeDeliveriesQuery, SearchRpcCallsPath, SearchRpcCallsQuery, SearchScheduleMissedHandoffsPath, SearchScheduleMissedHandoffsQuery, SearchStreamRecordsPath, SearchStreamRecordsQuery } from "./operations";
 
+import { schema as s } from "@askrjs/schema";
+const validateStructuredMetricsResponse: import("@askrjs/schema").Schema<StructuredMetricsResponse> = s.object({ ["scope"]: s.anyOf(s.literal("all"), s.literal("family")), ["family"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["generated_at"]: s.integer({}), ["samples"]: s.array(s.raw<StructuredMetricSample>({}, value => validateStructuredMetricSample.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<StructuredMetricsResponse>;
+const validateStructuredMetricSample: import("@askrjs/schema").Schema<StructuredMetricSample> = s.object({ ["name"]: s.string({}), ["kind"]: s.anyOf(s.literal("counter"), s.literal("gauge"), s.literal("histogram"), s.literal("summary")), ["help"]: s.string({}), ["labels"]: s.object({  }, { ...{}, additionalProperties: s.string({}) }), ["value"]: s.number({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<StructuredMetricSample>;
+const validateError: import("@askrjs/schema").Schema<Error> = s.object({ ["error"]: s.string({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<Error>;
+const validateAdminFeaturesResponse: import("@askrjs/schema").Schema<AdminFeaturesResponse> = s.object({ ["admin_auth_required"]: s.boolean({}), ["admin_auth_mode"]: s.anyOf(s.literal("protected"), s.literal("open")), ["admin_oidc_enabled"]: s.optional(s.boolean({})), ["route_families"]: s.array(s.string({}), {}), ["route_families_wildcard"]: s.boolean({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<AdminFeaturesResponse>;
+const validateRuntimeDrainResponse: import("@askrjs/schema").Schema<RuntimeDrainResponse> = s.object({ ["lifecycle_state"]: s.anyOf(s.literal("running"), s.literal("draining"), s.literal("shutting_down")), ["active_sessions"]: s.integer({}), ["drain_grace_seconds"]: s.integer({}), ["drain_started_epoch_ms"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["drain_deadline_epoch_ms"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["close_reason"]: s.string({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<RuntimeDrainResponse>;
+const validateAdminSearchResponse: import("@askrjs/schema").Schema<AdminSearchResponse> = s.object({ ["query"]: s.string({}), ["route_family"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["domain"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["limit"]: s.integer({}), ["total"]: s.integer({}), ["truncated"]: s.boolean({}), ["results"]: s.array(s.raw<AdminSearchResult>({}, value => validateAdminSearchResult.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<AdminSearchResponse>;
+const validateAdminSearchResult: import("@askrjs/schema").Schema<AdminSearchResult> = s.object({ ["id"]: s.string({}), ["domain"]: s.string({}), ["kind"]: s.string({}), ["route_family"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["realm"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["area"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["resource"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["operation"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["title"]: s.string({}), ["summary"]: s.string({}), ["health"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["href"]: s.string({}), ["matched_fields"]: s.array(s.string({}), {}), ["metadata"]: s.object({  }, { ...{}, additionalProperties: s.string({}) }) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<AdminSearchResult>;
+const validateSessionResponse: import("@askrjs/schema").Schema<SessionResponse> = s.object({ ["authenticated"]: s.boolean({}), ["username"]: s.string({}), ["route_families"]: s.array(s.string({}), {}), ["route_families_wildcard"]: s.boolean({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<SessionResponse>;
+const validateLoginRequest: import("@askrjs/schema").Schema<LoginRequest> = s.object({ ["username"]: s.string({}), ["password"]: s.string({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<LoginRequest>;
+const validateSessionsList: import("@askrjs/schema").Schema<SessionsList> = s.object({ ["sessions"]: s.array(s.raw<SessionInfo>({}, value => validateSessionInfo.safeParse(value)), {}), ["truncated"]: s.boolean({}), ["limit"]: s.integer({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<SessionsList>;
+const validateSessionInfo: import("@askrjs/schema").Schema<SessionInfo> = s.object({ ["session_id"]: s.optional(s.string({})), ["service_name"]: s.optional(s.string({})), ["route_family"]: s.optional(s.integer({})), ["subject"]: s.optional(s.string({})), ["identity_claim"]: s.optional(s.string({})), ["identity_value"]: s.optional(s.string({})), ["connected_at"]: s.optional(s.string({})), ["idle_seconds"]: s.optional(s.integer({})), ["messages_received"]: s.optional(s.integer({})), ["messages_sent"]: s.optional(s.integer({})), ["transport"]: s.optional(s.string({})), ["remote_addr"]: s.optional(s.string({})) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<SessionInfo>;
+const validateGlobalStats: import("@askrjs/schema").Schema<GlobalStats> = s.object({ ["broker"]: s.raw<BrokerStats>({}, value => validateBrokerStats.safeParse(value)), ["domains"]: s.raw<DomainStats>({}, value => validateDomainStats.safeParse(value)), ["diagnostics"]: s.raw<GlobalTroubleshootingDiagnostics>({}, value => validateGlobalTroubleshootingDiagnostics.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<GlobalStats>;
+const validateBrokerStats: import("@askrjs/schema").Schema<BrokerStats> = s.object({ ["uptime_seconds"]: s.integer({}), ["connections"]: s.integer({}), ["sessions"]: s.integer({}), ["realms"]: s.array(s.string({}), {}), ["messages_per_second"]: s.number({}), ["router_backpressure_total"]: s.integer({}), ["router_high_lane_backpressure_total"]: s.integer({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<BrokerStats>;
+const validateDomainStats: import("@askrjs/schema").Schema<DomainStats> = s.object({ ["kv"]: s.raw<KvStats>({}, value => validateKvStats.safeParse(value)), ["stream"]: s.raw<StreamStats>({}, value => validateStreamStats.safeParse(value)), ["notice"]: s.raw<NoticeStats>({}, value => validateNoticeStats.safeParse(value)), ["queue"]: s.raw<QueueStats>({}, value => validateQueueStats.safeParse(value)), ["rpc"]: s.raw<RpcStats>({}, value => validateRpcStats.safeParse(value)), ["lease"]: s.raw<LeaseStats>({}, value => validateLeaseStats.safeParse(value)), ["schedule"]: s.raw<ScheduleStats>({}, value => validateScheduleStats.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<DomainStats>;
+const validateKvStats: import("@askrjs/schema").Schema<KvStats> = s.object({ ["transactions_active"]: s.integer({}), ["keys_total"]: s.integer({}), ["commits_failed_total"]: s.integer({}), ["invalid_transaction_rejects_total"]: s.integer({}), ["operations_per_second"]: s.number({}), ["diagnostics"]: s.raw<DiagnosticSnapshot>({}, value => validateDiagnosticSnapshot.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<KvStats>;
+const validateDiagnosticSnapshot: import("@askrjs/schema").Schema<DiagnosticSnapshot> = s.object({ ["current_stage"]: s.string({}), ["trend"]: s.raw<DiagnosticTrend>({}, value => validateDiagnosticTrend.safeParse(value)), ["severity"]: s.raw<DiagnosticSeverity>({}, value => validateDiagnosticSeverity.safeParse(value)), ["likely_bottleneck"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["last_changed_at"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["last_success_at"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["last_failure_at"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["age_seconds"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["recent_transition_count"]: s.integer({}), ["failure_count"]: s.integer({}), ["contention_count"]: s.integer({}), ["waiter_count"]: s.integer({}), ["confidence"]: s.number({}), ["confidence_justification"]: s.raw<ConfidenceJustification>({}, value => validateConfidenceJustification.safeParse(value)), ["explanation_hints"]: s.array(s.string({}), {}), ["delta_5m"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["delta_1h"]: s.optional(s.anyOf(s.integer({}), s.null({}))) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<DiagnosticSnapshot>;
+const validateDiagnosticTrend: import("@askrjs/schema").Schema<DiagnosticTrend> = s.anyOf(s.literal("growing"), s.literal("shrinking"), s.literal("steady"), s.literal("stalled"), s.literal("unknown")) as import("@askrjs/schema").Schema<DiagnosticTrend>;
+const validateDiagnosticSeverity: import("@askrjs/schema").Schema<DiagnosticSeverity> = s.anyOf(s.literal("informational"), s.literal("low"), s.literal("medium"), s.literal("high"), s.literal("critical")) as import("@askrjs/schema").Schema<DiagnosticSeverity>;
+const validateConfidenceJustification: import("@askrjs/schema").Schema<ConfidenceJustification> = s.object({ ["signals_matched"]: s.array(s.string({}), {}), ["signals_missing"]: s.array(s.string({}), {}), ["rationale"]: s.string({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<ConfidenceJustification>;
+const validateStreamStats: import("@askrjs/schema").Schema<StreamStats> = s.object({ ["streams_active"]: s.integer({}), ["append_sessions_active"]: s.integer({}), ["events_total"]: s.integer({}), ["requests_total"]: s.integer({}), ["success_total"]: s.integer({}), ["failure_total"]: s.integer({}), ["append_sessions_started_total"]: s.integer({}), ["append_sessions_ended_total"]: s.integer({}), ["append_conflicts_total"]: s.integer({}), ["notify_drops_total"]: s.integer({}), ["watermark_lag_buckets"]: s.raw<StreamLagBuckets>({}, value => validateStreamLagBuckets.safeParse(value)), ["request_latency_buckets"]: s.raw<StreamLatencyBuckets>({}, value => validateStreamLatencyBuckets.safeParse(value)), ["operations_per_second"]: s.number({}), ["subscriptions_active"]: s.integer({}), ["diagnostics"]: s.raw<DiagnosticSnapshot>({}, value => validateDiagnosticSnapshot.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<StreamStats>;
+const validateStreamLagBuckets: import("@askrjs/schema").Schema<StreamLagBuckets> = s.object({ ["caught_up"]: s.integer({}), ["under_10"]: s.integer({}), ["under_100"]: s.integer({}), ["over_100"]: s.integer({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<StreamLagBuckets>;
+const validateStreamLatencyBuckets: import("@askrjs/schema").Schema<StreamLatencyBuckets> = s.object({ ["under_1ms"]: s.integer({}), ["under_5ms"]: s.integer({}), ["under_10ms"]: s.integer({}), ["under_50ms"]: s.integer({}), ["under_100ms"]: s.integer({}), ["under_500ms"]: s.integer({}), ["under_1s"]: s.integer({}), ["under_5s"]: s.integer({}), ["over_5s"]: s.integer({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<StreamLatencyBuckets>;
+const validateNoticeStats: import("@askrjs/schema").Schema<NoticeStats> = s.object({ ["subscriptions_active"]: s.integer({}), ["routes_active"]: s.integer({}), ["max_route_subscribers"]: s.integer({}), ["requests_total"]: s.integer({}), ["success_total"]: s.integer({}), ["failure_total"]: s.integer({}), ["delivery_drops_total"]: s.integer({}), ["unsubscribes_total"]: s.integer({}), ["wildcard_limit_rejects_total"]: s.integer({}), ["publishes_per_second"]: s.number({}), ["diagnostics"]: s.raw<DiagnosticSnapshot>({}, value => validateDiagnosticSnapshot.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<NoticeStats>;
+const validateQueueStats: import("@askrjs/schema").Schema<QueueStats> = s.object({ ["messages_ready"]: s.integer({}), ["messages_delayed"]: s.integer({}), ["messages_pending"]: s.integer({}), ["messages_dead_lettered"]: s.integer({}), ["oldest_message_age_seconds"]: s.integer({}), ["oldest_backlog_age_seconds"]: s.integer({}), ["backlog_age_buckets"]: s.raw<QueueAgeBuckets>({}, value => validateQueueAgeBuckets.safeParse(value)), ["delay_age_buckets"]: s.raw<QueueAgeBuckets>({}, value => validateQueueAgeBuckets.safeParse(value)), ["inflight_active"]: s.integer({}), ["requests_total"]: s.integer({}), ["success_total"]: s.integer({}), ["failure_total"]: s.integer({}), ["enqueues_total"]: s.integer({}), ["reserves_total"]: s.integer({}), ["completes_total"]: s.integer({}), ["releases_total"]: s.integer({}), ["extends_total"]: s.integer({}), ["notify_drops_total"]: s.integer({}), ["redeliveries_total"]: s.integer({}), ["dead_letter_transitions_total"]: s.integer({}), ["complete_rejected_total"]: s.integer({}), ["operations_per_second"]: s.number({}), ["diagnostics"]: s.raw<DiagnosticSnapshot>({}, value => validateDiagnosticSnapshot.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<QueueStats>;
+const validateQueueAgeBuckets: import("@askrjs/schema").Schema<QueueAgeBuckets> = s.object({ ["under_1m"]: s.integer({}), ["under_5m"]: s.integer({}), ["under_15m"]: s.integer({}), ["over_15m"]: s.integer({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<QueueAgeBuckets>;
+const validateRpcStats: import("@askrjs/schema").Schema<RpcStats> = s.object({ ["workers_registered"]: s.integer({}), ["requests_pending"]: s.integer({}), ["oldest_pending_request_age_seconds"]: s.integer({}), ["pending_routes_active"]: s.integer({}), ["slowest_worker_average_latency_ms"]: s.number({}), ["worker_latency_buckets"]: s.raw<RpcLatencyBuckets>({}, value => validateRpcLatencyBuckets.safeParse(value)), ["requests_total"]: s.integer({}), ["success_total"]: s.integer({}), ["failure_total"]: s.integer({}), ["request_timeouts_total"]: s.integer({}), ["backpressure_rejects_total"]: s.integer({}), ["duplicate_correlation_rejects_total"]: s.integer({}), ["wrong_worker_rejects_total"]: s.integer({}), ["responses_dropped_closed_caller_total"]: s.integer({}), ["responses_missing_pending_total"]: s.integer({}), ["acks_rejected_wrong_worker_total"]: s.integer({}), ["invalid_sequence_responses_total"]: s.integer({}), ["invalid_sequence_errors_forwarded_total"]: s.integer({}), ["invalid_sequence_errors_dropped_total"]: s.integer({}), ["operations_per_second"]: s.number({}), ["diagnostics"]: s.raw<DiagnosticSnapshot>({}, value => validateDiagnosticSnapshot.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<RpcStats>;
+const validateRpcLatencyBuckets: import("@askrjs/schema").Schema<RpcLatencyBuckets> = s.object({ ["under_5ms"]: s.integer({}), ["under_25ms"]: s.integer({}), ["under_100ms"]: s.integer({}), ["over_100ms"]: s.integer({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<RpcLatencyBuckets>;
+const validateLeaseStats: import("@askrjs/schema").Schema<LeaseStats> = s.object({ ["leases_active"]: s.integer({}), ["waiter_depth"]: s.integer({}), ["oldest_lease_age_seconds"]: s.integer({}), ["requests_total"]: s.integer({}), ["success_total"]: s.integer({}), ["failure_total"]: s.integer({}), ["acquire_timeouts_total"]: s.integer({}), ["forced_releases_total"]: s.integer({}), ["invalid_token_rejects_total"]: s.integer({}), ["ownership_churn_total"]: s.integer({}), ["operations_per_second"]: s.number({}), ["diagnostics"]: s.raw<DiagnosticSnapshot>({}, value => validateDiagnosticSnapshot.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<LeaseStats>;
+const validateScheduleStats: import("@askrjs/schema").Schema<ScheduleStats> = s.object({ ["schedules_active"]: s.integer({}), ["executions_per_minute"]: s.number({}), ["subscriptions_active"]: s.integer({}), ["pending_fire_claims"]: s.integer({}), ["pending_ack_retries"]: s.integer({}), ["oldest_pending_claim_age_seconds"]: s.integer({}), ["request_latency_buckets"]: s.raw<ScheduleLatencyBuckets>({}, value => validateScheduleLatencyBuckets.safeParse(value)), ["notify_failures_total"]: s.integer({}), ["ack_failures_total"]: s.integer({}), ["overdue_normalizations_total"]: s.integer({}), ["create_persistence_failures_total"]: s.integer({}), ["upsert_persistence_failures_total"]: s.integer({}), ["cancel_persistence_failures_total"]: s.integer({}), ["diagnostics"]: s.raw<DiagnosticSnapshot>({}, value => validateDiagnosticSnapshot.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<ScheduleStats>;
+const validateScheduleLatencyBuckets: import("@askrjs/schema").Schema<ScheduleLatencyBuckets> = s.object({ ["under_1ms"]: s.integer({}), ["under_5ms"]: s.integer({}), ["under_10ms"]: s.integer({}), ["under_50ms"]: s.integer({}), ["under_100ms"]: s.integer({}), ["under_500ms"]: s.integer({}), ["under_1s"]: s.integer({}), ["under_5s"]: s.integer({}), ["over_5s"]: s.integer({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<ScheduleLatencyBuckets>;
+const validateGlobalTroubleshootingDiagnostics: import("@askrjs/schema").Schema<GlobalTroubleshootingDiagnostics> = s.object({ ["incident_summary"]: s.raw<IncidentSummary>({}, value => validateIncidentSummary.safeParse(value)), ["top_bottleneck"]: s.optional(s.raw<DiagnosticHotspot>({}, value => validateDiagnosticHotspot.safeParse(value))), ["last_significant_transition_at"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["hotspots"]: s.array(s.raw<DiagnosticHotspot>({}, value => validateDiagnosticHotspot.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<GlobalTroubleshootingDiagnostics>;
+const validateIncidentSummary: import("@askrjs/schema").Schema<IncidentSummary> = s.object({ ["status"]: s.raw<IncidentStatus>({}, value => validateIncidentStatus.safeParse(value)), ["title"]: s.string({}), ["likely_bottleneck"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["severity"]: s.raw<DiagnosticSeverity>({}, value => validateDiagnosticSeverity.safeParse(value)), ["confidence"]: s.number({}), ["explanation"]: s.string({}), ["recommended_next_query"]: s.anyOf(s.string({}), s.null({})), ["suggested_next_queries"]: s.array(s.raw<SuggestedQuery>({}, value => validateSuggestedQuery.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<IncidentSummary>;
+const validateIncidentStatus: import("@askrjs/schema").Schema<IncidentStatus> = s.anyOf(s.literal("healthy"), s.literal("degraded"), s.literal("stalled"), s.literal("recovering"), s.literal("unknown")) as import("@askrjs/schema").Schema<IncidentStatus>;
+const validateSuggestedQuery: import("@askrjs/schema").Schema<SuggestedQuery> = s.object({ ["priority"]: s.integer({}), ["title"]: s.string({}), ["endpoint"]: s.string({}), ["rationale"]: s.string({}), ["remediation"]: s.string({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<SuggestedQuery>;
+const validateDiagnosticHotspot: import("@askrjs/schema").Schema<DiagnosticHotspot> = s.allOf(s.raw<DiagnosticSnapshot>({}, value => validateDiagnosticSnapshot.safeParse(value)), s.object({ ["domain"]: s.string({}), ["realm"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["area"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["resource"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["operation"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["family"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["backlog"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["inflight"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["ready"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["delayed"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["dead_letters"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["workers"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["subscriptions"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["owner_session"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["worker_session"]: s.optional(s.anyOf(s.string({}), s.null({}))) }, { ...{}, additionalProperties: true })) as import("@askrjs/schema").Schema<DiagnosticHotspot>;
+const validateMessagingTopology: import("@askrjs/schema").Schema<MessagingTopology> = s.object({ ["generated_at"]: s.string({}), ["broker"]: s.raw<BrokerStats>({}, value => validateBrokerStats.safeParse(value)), ["diagnostics"]: s.raw<GlobalTroubleshootingDiagnostics>({}, value => validateGlobalTroubleshootingDiagnostics.safeParse(value)), ["session_groups"]: s.array(s.raw<TopologySessionGroup>({}, value => validateTopologySessionGroup.safeParse(value)), {}), ["lanes"]: s.array(s.raw<TopologyLane>({}, value => validateTopologyLane.safeParse(value)), {}), ["connections"]: s.raw<TopologyConnectionPage>({}, value => validateTopologyConnectionPage.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<MessagingTopology>;
+const validateTopologySessionGroup: import("@askrjs/schema").Schema<TopologySessionGroup> = s.object({ ["route_family"]: s.integer({}), ["sessions"]: s.integer({}), ["messages_received"]: s.integer({}), ["messages_sent"]: s.integer({}), ["transports"]: s.array(s.string({}), {}), ["max_idle_seconds"]: s.integer({}), ["representative_sessions"]: s.array(s.raw<SessionInfo>({}, value => validateSessionInfo.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<TopologySessionGroup>;
+const validateTopologyLane: import("@askrjs/schema").Schema<TopologyLane> = s.object({ ["id"]: s.anyOf(s.literal("queue"), s.literal("rpc"), s.literal("notice"), s.literal("schedule"), s.literal("stream"), s.literal("lease"), s.literal("kv")), ["title"]: s.string({}), ["state"]: s.raw<TopologyState>({}, value => validateTopologyState.safeParse(value)), ["activity_per_second"]: s.number({}), ["diagnostics"]: s.raw<DiagnosticSnapshot>({}, value => validateDiagnosticSnapshot.safeParse(value)), ["counters"]: s.array(s.raw<TopologyCounter>({}, value => validateTopologyCounter.safeParse(value)), {}), ["consumers"]: s.integer({}), ["observers"]: s.integer({}), ["top_scoped_resources"]: s.array(s.raw<TopologyScopedResource>({}, value => validateTopologyScopedResource.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<TopologyLane>;
+const validateTopologyState: import("@askrjs/schema").Schema<TopologyState> = s.anyOf(s.literal("quiet"), s.literal("flowing"), s.literal("pressure"), s.literal("blocked")) as import("@askrjs/schema").Schema<TopologyState>;
+const validateTopologyCounter: import("@askrjs/schema").Schema<TopologyCounter> = s.object({ ["key"]: s.string({}), ["label"]: s.string({}), ["value"]: s.number({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<TopologyCounter>;
+const validateTopologyScopedResource: import("@askrjs/schema").Schema<TopologyScopedResource> = s.object({ ["id"]: s.string({}), ["label"]: s.string({}), ["state"]: s.raw<TopologyState>({}, value => validateTopologyState.safeParse(value)), ["scope"]: s.raw<TopologyScope>({}, value => validateTopologyScope.safeParse(value)), ["counters"]: s.array(s.raw<TopologyCounter>({}, value => validateTopologyCounter.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<TopologyScopedResource>;
+const validateTopologyScope: import("@askrjs/schema").Schema<TopologyScope> = s.object({ ["realm"]: s.optional(s.string({})), ["route_family"]: s.optional(s.integer({})), ["area"]: s.optional(s.string({})), ["resource"]: s.optional(s.string({})), ["operation"]: s.optional(s.string({})), ["route"]: s.optional(s.string({})), ["pattern"]: s.optional(s.string({})), ["session_id"]: s.optional(s.string({})) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<TopologyScope>;
+const validateTopologyConnectionPage: import("@askrjs/schema").Schema<TopologyConnectionPage> = s.object({ ["items"]: s.array(s.raw<TopologyConnection>({}, value => validateTopologyConnection.safeParse(value)), {}), ["total"]: s.integer({}), ["truncated"]: s.boolean({}), ["limit"]: s.integer({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<TopologyConnectionPage>;
+const validateTopologyConnection: import("@askrjs/schema").Schema<TopologyConnection> = s.object({ ["id"]: s.string({}), ["kind"]: s.raw<TopologyConnectionKind>({}, value => validateTopologyConnectionKind.safeParse(value)), ["source"]: s.string({}), ["target"]: s.string({}), ["label"]: s.string({}), ["state"]: s.raw<TopologyState>({}, value => validateTopologyState.safeParse(value)), ["scope"]: s.raw<TopologyScope>({}, value => validateTopologyScope.safeParse(value)), ["metrics"]: s.array(s.raw<TopologyCounter>({}, value => validateTopologyCounter.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<TopologyConnection>;
+const validateTopologyConnectionKind: import("@askrjs/schema").Schema<TopologyConnectionKind> = s.anyOf(s.literal("broker_domain_flow"), s.literal("notice_subscription"), s.literal("rpc_worker"), s.literal("rpc_pending_assignment"), s.literal("queue_inflight_consumer"), s.literal("lease_owner"), s.literal("stream_append_activity"), s.literal("schedule_subscription_activity"), s.literal("kv_transaction_activity")) as import("@askrjs/schema").Schema<TopologyConnectionKind>;
+const validateRealmCollection: import("@askrjs/schema").Schema<RealmCollection> = s.object({ ["realms"]: s.array(s.raw<RealmEntry>({}, value => validateRealmEntry.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<RealmCollection>;
+const validateRealmEntry: import("@askrjs/schema").Schema<RealmEntry> = s.object({ ["realm"]: s.string({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<RealmEntry>;
+const validateRealmDetail: import("@askrjs/schema").Schema<RealmDetail> = s.object({ ["realm"]: s.string({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<RealmDetail>;
+const validateAreaCollection: import("@askrjs/schema").Schema<AreaCollection> = s.object({ ["realm"]: s.string({}), ["areas"]: s.array(s.raw<AreaEntry>({}, value => validateAreaEntry.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<AreaCollection>;
+const validateAreaEntry: import("@askrjs/schema").Schema<AreaEntry> = s.object({ ["area"]: s.string({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<AreaEntry>;
+const validateAreaDetail: import("@askrjs/schema").Schema<AreaDetail> = s.object({ ["realm"]: s.string({}), ["area"]: s.string({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<AreaDetail>;
+const validateResourceCollection: import("@askrjs/schema").Schema<ResourceCollection> = s.object({ ["realm"]: s.string({}), ["area"]: s.string({}), ["resources"]: s.array(s.raw<ResourceEntry>({}, value => validateResourceEntry.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<ResourceCollection>;
+const validateResourceEntry: import("@askrjs/schema").Schema<ResourceEntry> = s.object({ ["resource"]: s.string({}), ["estimated_record_count"]: s.optional(s.integer({})), ["estimated_storage_bytes"]: s.optional(s.integer({})), ["estimate_complete"]: s.optional(s.boolean({})), ["read_latency_avg_ms"]: s.optional(s.number({})), ["read_latency_p95_ms"]: s.optional(s.number({})), ["write_latency_avg_ms"]: s.optional(s.number({})), ["write_latency_p95_ms"]: s.optional(s.number({})), ["transactions_active"]: s.optional(s.integer({})) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<ResourceEntry>;
+const validateKvResourceDetail: import("@askrjs/schema").Schema<KvResourceDetail> = s.object({ ["route_family"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["estimated_record_count"]: s.integer({}), ["estimated_storage_bytes"]: s.integer({}), ["estimate_complete"]: s.boolean({}), ["read_latency_avg_ms"]: s.number({}), ["read_latency_p95_ms"]: s.number({}), ["write_latency_avg_ms"]: s.number({}), ["write_latency_p95_ms"]: s.number({}), ["transactions_active"]: s.integer({}), ["diagnostics"]: s.raw<DiagnosticSnapshot>({}, value => validateDiagnosticSnapshot.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<KvResourceDetail>;
+const validateResourceComparison: import("@askrjs/schema").Schema<ResourceComparison> = s.object({ ["domain"]: s.string({}), ["comparison_mode"]: s.string({}), ["derived"]: s.boolean({}), ["left"]: s.raw<ResourceComparisonSide>({}, value => validateResourceComparisonSide.safeParse(value)), ["right"]: s.raw<ResourceComparisonSide>({}, value => validateResourceComparisonSide.safeParse(value)), ["delta"]: s.raw<ResourceComparisonDelta>({}, value => validateResourceComparisonDelta.safeParse(value)), ["summary"]: s.string({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<ResourceComparison>;
+const validateResourceComparisonSide: import("@askrjs/schema").Schema<ResourceComparisonSide> = s.object({ ["scope"]: s.raw<ResourceComparisonScope>({}, value => validateResourceComparisonScope.safeParse(value)), ["diagnostics"]: s.raw<DiagnosticSnapshot>({}, value => validateDiagnosticSnapshot.safeParse(value)), ["metrics"]: s.raw<ResourceComparisonMetrics>({}, value => validateResourceComparisonMetrics.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<ResourceComparisonSide>;
+const validateResourceComparisonScope: import("@askrjs/schema").Schema<ResourceComparisonScope> = s.object({ ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["family"]: s.optional(s.anyOf(s.integer({}), s.null({}))) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<ResourceComparisonScope>;
+const validateResourceComparisonMetrics: import("@askrjs/schema").Schema<ResourceComparisonMetrics> = s.object({ ["backlog"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["inflight"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["ready"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["delayed"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["dead_letters"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["workers"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["subscriptions"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["waiters"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["age_seconds"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["recent_transition_count"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["failure_count"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["contention_count"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["operations_total"]: s.optional(s.anyOf(s.integer({}), s.null({}))) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<ResourceComparisonMetrics>;
+const validateResourceComparisonDelta: import("@askrjs/schema").Schema<ResourceComparisonDelta> = s.object({ ["backlog"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["inflight"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["ready"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["delayed"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["dead_letters"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["workers"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["subscriptions"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["waiters"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["age_seconds"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["recent_transition_count"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["failure_count"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["contention_count"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["operations_total"]: s.optional(s.anyOf(s.integer({}), s.null({}))) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<ResourceComparisonDelta>;
+const validateResourceTimeline: import("@askrjs/schema").Schema<ResourceTimeline> = s.object({ ["domain"]: s.string({}), ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["family"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["derived"]: s.boolean({}), ["limit"]: s.integer({}), ["diagnostics"]: s.raw<DiagnosticSnapshot>({}, value => validateDiagnosticSnapshot.safeParse(value)), ["events"]: s.array(s.raw<ResourceTimelineEvent>({}, value => validateResourceTimelineEvent.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<ResourceTimeline>;
+const validateResourceTimelineEvent: import("@askrjs/schema").Schema<ResourceTimelineEvent> = s.object({ ["domain"]: s.string({}), ["kind"]: s.raw<ResourceTimelineKind>({}, value => validateResourceTimelineKind.safeParse(value)), ["observed_at"]: s.string({}), ["summary"]: s.string({}), ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["operation"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["family"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["age_seconds"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["owner_session"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["worker_session"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["correlation_id"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["message_id"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["attempts"]: s.optional(s.anyOf(s.integer({}), s.null({}))) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<ResourceTimelineEvent>;
+const validateResourceTimelineKind: import("@askrjs/schema").Schema<ResourceTimelineKind> = s.anyOf(s.literal("observation"), s.literal("transition"), s.literal("failure"), s.literal("retry"), s.literal("ownership_change"), s.literal("state_flip"), s.literal("registration")) as import("@askrjs/schema").Schema<ResourceTimelineKind>;
+const validateKvPrefixScanResponse: import("@askrjs/schema").Schema<KvPrefixScanResponse> = s.object({ ["route_family"]: s.integer({}), ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["prefix"]: s.raw<KvByteValue>({}, value => validateKvByteValue.safeParse(value)), ["limit"]: s.integer({}), ["has_more"]: s.boolean({}), ["items"]: s.array(s.raw<KvCommittedPair>({}, value => validateKvCommittedPair.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<KvPrefixScanResponse>;
+const validateKvByteValue: import("@askrjs/schema").Schema<KvByteValue> = s.object({ ["base64"]: s.string({}), ["utf8"]: s.anyOf(s.string({}), s.null({})), ["len_bytes"]: s.integer({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<KvByteValue>;
+const validateKvCommittedPair: import("@askrjs/schema").Schema<KvCommittedPair> = s.object({ ["key"]: s.raw<KvByteValue>({}, value => validateKvByteValue.safeParse(value)), ["value"]: s.raw<KvByteValue>({}, value => validateKvByteValue.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<KvCommittedPair>;
+const validateKvRowsResponse: import("@askrjs/schema").Schema<KvRowsResponse> = s.object({ ["route_family"]: s.integer({}), ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["starts_with"]: s.raw<KvByteValue>({}, value => validateKvByteValue.safeParse(value)), ["limit"]: s.integer({}), ["next_cursor"]: s.anyOf(s.string({}), s.null({})), ["has_more"]: s.boolean({}), ["items"]: s.array(s.raw<KvCommittedPair>({}, value => validateKvCommittedPair.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<KvRowsResponse>;
+const validateKvTransactionsList: import("@askrjs/schema").Schema<KvTransactionsList> = s.object({ ["transactions"]: s.array(s.raw<KvTransaction>({}, value => validateKvTransaction.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<KvTransactionsList>;
+const validateKvTransaction: import("@askrjs/schema").Schema<KvTransaction> = s.object({ ["tx_id"]: s.optional(s.integer({})), ["realm"]: s.optional(s.string({})), ["area"]: s.optional(s.string({})), ["resource"]: s.optional(s.string({})), ["mode"]: s.optional(s.string({})), ["started_at"]: s.optional(s.string({})), ["operations_count"]: s.optional(s.integer({})), ["idle_seconds"]: s.optional(s.integer({})) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<KvTransaction>;
+const validateKvCommittedValueResponse: import("@askrjs/schema").Schema<KvCommittedValueResponse> = s.object({ ["route_family"]: s.integer({}), ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["key"]: s.raw<KvByteValue>({}, value => validateKvByteValue.safeParse(value)), ["found"]: s.boolean({}), ["value"]: s.anyOf(s.raw<KvByteValue>({}, value => validateKvByteValue.safeParse(value)), s.null({})) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<KvCommittedValueResponse>;
+const validateLeaseResourceCollection: import("@askrjs/schema").Schema<LeaseResourceCollection> = s.object({ ["realm"]: s.string({}), ["area"]: s.string({}), ["resources"]: s.array(s.raw<LeaseResourceEntry>({}, value => validateLeaseResourceEntry.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<LeaseResourceCollection>;
+const validateLeaseResourceEntry: import("@askrjs/schema").Schema<LeaseResourceEntry> = s.object({ ["resource"]: s.string({}), ["active_leases"]: s.integer({}), ["waiters"]: s.integer({}), ["oldest_lease_age_seconds"]: s.integer({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<LeaseResourceEntry>;
+const validateLeaseResourceDetail: import("@askrjs/schema").Schema<LeaseResourceDetail> = s.object({ ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["active_leases"]: s.integer({}), ["oldest_lease_age_seconds"]: s.integer({}), ["diagnostics"]: s.raw<DiagnosticSnapshot>({}, value => validateDiagnosticSnapshot.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<LeaseResourceDetail>;
+const validateLeaseSearchResponse: import("@askrjs/schema").Schema<LeaseSearchResponse> = s.object({ ["route_family"]: s.integer({}), ["limit"]: s.integer({}), ["items"]: s.array(s.raw<LeaseSearchItem>({}, value => validateLeaseSearchItem.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<LeaseSearchResponse>;
+const validateLeaseSearchItem: import("@askrjs/schema").Schema<LeaseSearchItem> = s.object({ ["route_family"]: s.integer({}), ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["state"]: s.string({}), ["owner_id"]: s.anyOf(s.string({}), s.null({})), ["owner_session_id"]: s.anyOf(s.string({}), s.null({})), ["queued_token"]: s.anyOf(s.integer({}), s.null({})), ["expires_at"]: s.anyOf(s.string({}), s.null({})), ["acquired_at"]: s.anyOf(s.string({}), s.null({})), ["renewals"]: s.anyOf(s.integer({}), s.null({})), ["pending_waiters"]: s.integer({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<LeaseSearchItem>;
+const validateNoticeDeliveryObservationList: import("@askrjs/schema").Schema<NoticeDeliveryObservationList> = s.object({ ["route_family"]: s.integer({}), ["limit"]: s.integer({}), ["observations"]: s.array(s.raw<NoticeDeliveryObservation>({}, value => validateNoticeDeliveryObservation.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<NoticeDeliveryObservationList>;
+const validateNoticeDeliveryObservation: import("@askrjs/schema").Schema<NoticeDeliveryObservation> = s.object({ ["route_family"]: s.integer({}), ["realm"]: s.string({}), ["area"]: s.anyOf(s.string({}), s.null({})), ["resource"]: s.anyOf(s.string({}), s.null({})), ["route"]: s.string({}), ["session_id"]: s.anyOf(s.string({}), s.null({})), ["subscription_id"]: s.anyOf(s.integer({}), s.null({})), ["status"]: s.string({}), ["notifications_received"]: s.integer({}), ["publishes_total"]: s.integer({}), ["publishes_per_minute"]: s.number({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<NoticeDeliveryObservation>;
+const validateNoticeResourceCollection: import("@askrjs/schema").Schema<NoticeResourceCollection> = s.object({ ["realm"]: s.string({}), ["area"]: s.string({}), ["resources"]: s.array(s.raw<NoticeResourceEntry>({}, value => validateNoticeResourceEntry.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<NoticeResourceCollection>;
+const validateNoticeResourceEntry: import("@askrjs/schema").Schema<NoticeResourceEntry> = s.object({ ["resource"]: s.string({}), ["subscriptions_active"]: s.integer({}), ["notifications_received"]: s.integer({}), ["publishes_per_minute"]: s.number({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<NoticeResourceEntry>;
+const validateNoticeResourceDetail: import("@askrjs/schema").Schema<NoticeResourceDetail> = s.object({ ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["subscriptions_active"]: s.integer({}), ["diagnostics"]: s.raw<DiagnosticSnapshot>({}, value => validateDiagnosticSnapshot.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<NoticeResourceDetail>;
+const validateNoticeSubscriptionsList: import("@askrjs/schema").Schema<NoticeSubscriptionsList> = s.object({ ["subscriptions"]: s.array(s.raw<NoticeSubscription>({}, value => validateNoticeSubscription.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<NoticeSubscriptionsList>;
+const validateNoticeSubscription: import("@askrjs/schema").Schema<NoticeSubscription> = s.object({ ["route_family"]: s.integer({}), ["subscription_id"]: s.integer({}), ["session_id"]: s.string({}), ["realm"]: s.string({}), ["pattern"]: s.string({}), ["created_at"]: s.string({}), ["notifications_received"]: s.integer({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<NoticeSubscription>;
+const validateQueueRealmCollection: import("@askrjs/schema").Schema<QueueRealmCollection> = s.object({ ["realms"]: s.array(s.raw<QueueRealmEntry>({}, value => validateQueueRealmEntry.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<QueueRealmCollection>;
+const validateQueueRealmEntry: import("@askrjs/schema").Schema<QueueRealmEntry> = s.object({ ["realm"]: s.string({}), ["area_count"]: s.integer({}), ["queue_count"]: s.integer({}), ["subscriptions_active"]: s.integer({}), ["messages_ready"]: s.integer({}), ["messages_delayed"]: s.integer({}), ["messages_inflight"]: s.integer({}), ["messages_dead_lettered"]: s.integer({}), ["messages_total"]: s.integer({}), ["oldest_backlog_age_seconds"]: s.integer({}), ["enqueue_success_total"]: s.integer({}), ["complete_success_total"]: s.integer({}), ["in_rate_per_second"]: s.number({}), ["out_rate_per_second"]: s.number({}), ["status"]: s.anyOf(s.literal("idle"), s.literal("draining"), s.literal("backlogged"), s.literal("falling_behind")) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<QueueRealmEntry>;
+const validateQueueRealmDetail: import("@askrjs/schema").Schema<QueueRealmDetail> = s.object({ ["realm"]: s.string({}), ["area_count"]: s.integer({}), ["queue_count"]: s.integer({}), ["subscriptions_active"]: s.integer({}), ["messages_ready"]: s.integer({}), ["messages_delayed"]: s.integer({}), ["messages_inflight"]: s.integer({}), ["messages_dead_lettered"]: s.integer({}), ["messages_total"]: s.integer({}), ["oldest_backlog_age_seconds"]: s.integer({}), ["enqueue_success_total"]: s.integer({}), ["complete_success_total"]: s.integer({}), ["in_rate_per_second"]: s.number({}), ["out_rate_per_second"]: s.number({}), ["status"]: s.anyOf(s.literal("idle"), s.literal("draining"), s.literal("backlogged"), s.literal("falling_behind")), ["areas"]: s.array(s.raw<QueueAreaEntry>({}, value => validateQueueAreaEntry.safeParse(value)), {}), ["queues"]: s.array(s.raw<QueueResourceEntry>({}, value => validateQueueResourceEntry.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<QueueRealmDetail>;
+const validateQueueAreaEntry: import("@askrjs/schema").Schema<QueueAreaEntry> = s.object({ ["realm"]: s.string({}), ["area"]: s.string({}), ["queue_count"]: s.integer({}), ["subscriptions_active"]: s.integer({}), ["messages_ready"]: s.integer({}), ["messages_delayed"]: s.integer({}), ["messages_inflight"]: s.integer({}), ["messages_dead_lettered"]: s.integer({}), ["messages_total"]: s.integer({}), ["oldest_backlog_age_seconds"]: s.integer({}), ["enqueue_success_total"]: s.integer({}), ["complete_success_total"]: s.integer({}), ["in_rate_per_second"]: s.number({}), ["out_rate_per_second"]: s.number({}), ["status"]: s.anyOf(s.literal("idle"), s.literal("draining"), s.literal("backlogged"), s.literal("falling_behind")) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<QueueAreaEntry>;
+const validateQueueResourceEntry: import("@askrjs/schema").Schema<QueueResourceEntry> = s.object({ ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["family_count"]: s.integer({}), ["subscriptions_active"]: s.integer({}), ["messages_ready"]: s.integer({}), ["messages_delayed"]: s.integer({}), ["messages_inflight"]: s.integer({}), ["messages_dead_lettered"]: s.integer({}), ["messages_total"]: s.integer({}), ["oldest_backlog_age_seconds"]: s.integer({}), ["enqueue_success_total"]: s.integer({}), ["complete_success_total"]: s.integer({}), ["in_rate_per_second"]: s.number({}), ["out_rate_per_second"]: s.number({}), ["status"]: s.anyOf(s.literal("idle"), s.literal("draining"), s.literal("backlogged"), s.literal("falling_behind")) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<QueueResourceEntry>;
+const validateQueueAreaCollection: import("@askrjs/schema").Schema<QueueAreaCollection> = s.object({ ["realm"]: s.string({}), ["areas"]: s.array(s.raw<QueueAreaEntry>({}, value => validateQueueAreaEntry.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<QueueAreaCollection>;
+const validateQueueAreaDetail: import("@askrjs/schema").Schema<QueueAreaDetail> = s.object({ ["realm"]: s.string({}), ["area"]: s.string({}), ["queue_count"]: s.integer({}), ["subscriptions_active"]: s.integer({}), ["messages_ready"]: s.integer({}), ["messages_delayed"]: s.integer({}), ["messages_inflight"]: s.integer({}), ["messages_dead_lettered"]: s.integer({}), ["messages_total"]: s.integer({}), ["oldest_backlog_age_seconds"]: s.integer({}), ["enqueue_success_total"]: s.integer({}), ["complete_success_total"]: s.integer({}), ["in_rate_per_second"]: s.number({}), ["out_rate_per_second"]: s.number({}), ["status"]: s.anyOf(s.literal("idle"), s.literal("draining"), s.literal("backlogged"), s.literal("falling_behind")), ["queues"]: s.array(s.raw<QueueResourceEntry>({}, value => validateQueueResourceEntry.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<QueueAreaDetail>;
+const validateQueueResourceCollection: import("@askrjs/schema").Schema<QueueResourceCollection> = s.object({ ["realm"]: s.string({}), ["area"]: s.string({}), ["resources"]: s.array(s.raw<QueueResourceEntry>({}, value => validateQueueResourceEntry.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<QueueResourceCollection>;
+const validateQueueResourceDetail: import("@askrjs/schema").Schema<QueueResourceDetail> = s.object({ ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["subscriptions_active"]: s.integer({}), ["messages_ready"]: s.integer({}), ["messages_delayed"]: s.integer({}), ["messages_inflight"]: s.integer({}), ["messages_dead_lettered"]: s.integer({}), ["messages_total"]: s.integer({}), ["oldest_message_age_seconds"]: s.integer({}), ["oldest_backlog_age_seconds"]: s.integer({}), ["backlog_age_buckets"]: s.raw<QueueAgeBuckets>({}, value => validateQueueAgeBuckets.safeParse(value)), ["delay_age_buckets"]: s.raw<QueueAgeBuckets>({}, value => validateQueueAgeBuckets.safeParse(value)), ["enqueue_success_total"]: s.integer({}), ["complete_success_total"]: s.integer({}), ["in_rate_per_second"]: s.number({}), ["out_rate_per_second"]: s.number({}), ["status"]: s.anyOf(s.literal("idle"), s.literal("draining"), s.literal("backlogged"), s.literal("falling_behind")), ["diagnostics"]: s.raw<DiagnosticSnapshot>({}, value => validateDiagnosticSnapshot.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<QueueResourceDetail>;
+const validateQueueDeadLettersList: import("@askrjs/schema").Schema<QueueDeadLettersList> = s.object({ ["messages"]: s.array(s.raw<QueueDeadLetter>({}, value => validateQueueDeadLetter.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<QueueDeadLettersList>;
+const validateQueueDeadLetter: import("@askrjs/schema").Schema<QueueDeadLetter> = s.object({ ["message_id"]: s.integer({}), ["family"]: s.integer({}), ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["dead_lettered_at"]: s.string({}), ["attempts"]: s.integer({}), ["reason"]: s.string({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<QueueDeadLetter>;
+const validateQueueInflightList: import("@askrjs/schema").Schema<QueueInflightList> = s.object({ ["inflight"]: s.array(s.raw<QueueInflight>({}, value => validateQueueInflight.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<QueueInflightList>;
+const validateQueueInflight: import("@askrjs/schema").Schema<QueueInflight> = s.object({ ["message_id"]: s.integer({}), ["family"]: s.integer({}), ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["inflight_token"]: s.string({}), ["session_id"]: s.string({}), ["expires_at"]: s.string({}), ["attempts"]: s.integer({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<QueueInflight>;
+const validateRpcCallObservationList: import("@askrjs/schema").Schema<RpcCallObservationList> = s.object({ ["route_family"]: s.integer({}), ["limit"]: s.integer({}), ["observations"]: s.array(s.raw<RpcCallObservation>({}, value => validateRpcCallObservation.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<RpcCallObservationList>;
+const validateRpcCallObservation: import("@askrjs/schema").Schema<RpcCallObservation> = s.object({ ["route_family"]: s.integer({}), ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["operation"]: s.anyOf(s.string({}), s.null({})), ["route"]: s.string({}), ["correlation_id"]: s.anyOf(s.string({}), s.null({})), ["state"]: s.string({}), ["submitted_at"]: s.anyOf(s.string({}), s.null({})), ["registered_at"]: s.anyOf(s.string({}), s.null({})), ["age_seconds"]: s.anyOf(s.integer({}), s.null({})), ["worker_session_id"]: s.anyOf(s.string({}), s.null({})), ["requests_handled"]: s.anyOf(s.integer({}), s.null({})), ["average_latency_ms"]: s.anyOf(s.number({}), s.null({})) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<RpcCallObservation>;
+const validateRpcPendingList: import("@askrjs/schema").Schema<RpcPendingList> = s.object({ ["requests"]: s.array(s.raw<RpcPendingRequest>({}, value => validateRpcPendingRequest.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<RpcPendingList>;
+const validateRpcPendingRequest: import("@askrjs/schema").Schema<RpcPendingRequest> = s.object({ ["route_family"]: s.integer({}), ["correlation_id"]: s.string({}), ["route"]: s.string({}), ["submitted_at"]: s.string({}), ["age_seconds"]: s.integer({}), ["worker_session_id"]: s.anyOf(s.string({}), s.null({})) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<RpcPendingRequest>;
+const validateRpcResourceCollection: import("@askrjs/schema").Schema<RpcResourceCollection> = s.object({ ["realm"]: s.string({}), ["area"]: s.string({}), ["resources"]: s.array(s.raw<RpcResourceEntry>({}, value => validateRpcResourceEntry.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<RpcResourceCollection>;
+const validateRpcResourceEntry: import("@askrjs/schema").Schema<RpcResourceEntry> = s.object({ ["resource"]: s.string({}), ["workers_registered"]: s.integer({}), ["requests_pending"]: s.integer({}), ["slowest_worker_average_latency_ms"]: s.anyOf(s.number({}), s.null({})) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<RpcResourceEntry>;
+const validateOperationCollection: import("@askrjs/schema").Schema<OperationCollection> = s.object({ ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["workers_registered"]: s.integer({}), ["requests_pending"]: s.integer({}), ["operations"]: s.array(s.raw<OperationEntry>({}, value => validateOperationEntry.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<OperationCollection>;
+const validateOperationEntry: import("@askrjs/schema").Schema<OperationEntry> = s.object({ ["operation"]: s.string({}), ["workers_registered"]: s.integer({}), ["requests_pending"]: s.integer({}), ["requests_handled_by_live_workers"]: s.anyOf(s.integer({}), s.null({})), ["slowest_worker_average_latency_ms"]: s.anyOf(s.number({}), s.null({})) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<OperationEntry>;
+const validateRpcOperationDetail: import("@askrjs/schema").Schema<RpcOperationDetail> = s.object({ ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["operation"]: s.string({}), ["workers_registered"]: s.integer({}), ["requests_pending"]: s.integer({}), ["requests_handled_by_live_workers"]: s.anyOf(s.integer({}), s.null({})), ["slowest_worker_average_latency_ms"]: s.number({}), ["worker_latency_buckets"]: s.raw<RpcLatencyBuckets>({}, value => validateRpcLatencyBuckets.safeParse(value)), ["diagnostics"]: s.raw<DiagnosticSnapshot>({}, value => validateDiagnosticSnapshot.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<RpcOperationDetail>;
+const validateRpcWorkersList: import("@askrjs/schema").Schema<RpcWorkersList> = s.object({ ["workers"]: s.array(s.raw<RpcWorker>({}, value => validateRpcWorker.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<RpcWorkersList>;
+const validateRpcWorker: import("@askrjs/schema").Schema<RpcWorker> = s.object({ ["route_family"]: s.integer({}), ["session_id"]: s.string({}), ["realm"]: s.string({}), ["route"]: s.string({}), ["registered_at"]: s.string({}), ["requests_handled"]: s.integer({}), ["average_latency_ms"]: s.number({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<RpcWorker>;
+const validateScheduleMissedObservationList: import("@askrjs/schema").Schema<ScheduleMissedObservationList> = s.object({ ["route_family"]: s.integer({}), ["limit"]: s.integer({}), ["observations"]: s.array(s.raw<ScheduleMissedObservation>({}, value => validateScheduleMissedObservation.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<ScheduleMissedObservationList>;
+const validateScheduleMissedObservation: import("@askrjs/schema").Schema<ScheduleMissedObservation> = s.object({ ["route_family"]: s.integer({}), ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["operation"]: s.string({}), ["delivery_mode"]: s.anyOf(s.literal("broadcast"), s.literal("single")), ["fire_ms"]: s.integer({}), ["fire_at"]: s.string({}), ["claimed_at"]: s.string({}), ["age_seconds"]: s.integer({}), ["status"]: s.string({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<ScheduleMissedObservation>;
+const validateScheduleResourceCollection: import("@askrjs/schema").Schema<ScheduleResourceCollection> = s.object({ ["realm"]: s.string({}), ["area"]: s.string({}), ["resources"]: s.array(s.raw<ScheduleResourceEntry>({}, value => validateScheduleResourceEntry.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<ScheduleResourceCollection>;
+const validateScheduleResourceEntry: import("@askrjs/schema").Schema<ScheduleResourceEntry> = s.object({ ["resource"]: s.string({}), ["schedules_active"]: s.integer({}), ["pending_claims"]: s.integer({}), ["next_run"]: s.anyOf(s.string({}), s.null({})) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<ScheduleResourceEntry>;
+const validateScheduleResourceDetail: import("@askrjs/schema").Schema<ScheduleResourceDetail> = s.object({ ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["enabled"]: s.boolean({}), ["next_run"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["executions_total"]: s.integer({}), ["diagnostics"]: s.raw<DiagnosticSnapshot>({}, value => validateDiagnosticSnapshot.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<ScheduleResourceDetail>;
+const validateScheduleExecutionObservationList: import("@askrjs/schema").Schema<ScheduleExecutionObservationList> = s.object({ ["route_family"]: s.integer({}), ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["offset"]: s.integer({}), ["limit"]: s.integer({}), ["has_more"]: s.boolean({}), ["observations"]: s.array(s.raw<ScheduleExecutionObservation>({}, value => validateScheduleExecutionObservation.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<ScheduleExecutionObservationList>;
+const validateScheduleExecutionObservation: import("@askrjs/schema").Schema<ScheduleExecutionObservation> = s.object({ ["route_family"]: s.integer({}), ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["operation"]: s.string({}), ["status"]: s.string({}), ["cron"]: s.string({}), ["delivery_mode"]: s.anyOf(s.literal("broadcast"), s.literal("single")), ["next_run"]: s.string({}), ["last_run"]: s.anyOf(s.string({}), s.null({})), ["executions_total"]: s.integer({}), ["pending_handoffs"]: s.integer({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<ScheduleExecutionObservation>;
+const validateScheduleRunNowResponse: import("@askrjs/schema").Schema<ScheduleRunNowResponse> = s.object({ ["route_family"]: s.integer({}), ["route"]: s.string({}), ["delivery_mode"]: s.anyOf(s.literal("broadcast"), s.literal("single")), ["triggered_at"]: s.string({}), ["outcome"]: s.anyOf(s.literal("handoff_accepted"), s.literal("no_live_subscriptions"), s.literal("no_handoff_accepted")), ["matched_subscriptions"]: s.integer({}), ["attempted_handoffs"]: s.integer({}), ["accepted_handoffs"]: s.integer({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<ScheduleRunNowResponse>;
+const validateStreamResourceCollection: import("@askrjs/schema").Schema<StreamResourceCollection> = s.object({ ["realm"]: s.string({}), ["area"]: s.string({}), ["resources"]: s.array(s.raw<StreamResourceEntry>({}, value => validateStreamResourceEntry.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<StreamResourceCollection>;
+const validateStreamResourceEntry: import("@askrjs/schema").Schema<StreamResourceEntry> = s.object({ ["resource"]: s.string({}), ["committed_event_count"]: s.integer({}), ["size_bytes"]: s.integer({}), ["sessions_active"]: s.integer({}), ["subscriptions_active"]: s.integer({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<StreamResourceEntry>;
+const validateStreamResourceDetail: import("@askrjs/schema").Schema<StreamResourceDetail> = s.object({ ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["offset"]: s.integer({}), ["watermark"]: s.integer({}), ["size_bytes"]: s.integer({}), ["sessions_active"]: s.integer({}), ["subscriptions_active"]: s.integer({}), ["diagnostics"]: s.raw<DiagnosticSnapshot>({}, value => validateDiagnosticSnapshot.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<StreamResourceDetail>;
+const validateStreamRecordsResponse: import("@askrjs/schema").Schema<StreamRecordsResponse> = s.object({ ["route_family"]: s.integer({}), ["realm"]: s.anyOf(s.string({}), s.null({})), ["area"]: s.anyOf(s.string({}), s.null({})), ["resource"]: s.anyOf(s.string({}), s.null({})), ["from_offset"]: s.integer({}), ["limit"]: s.integer({}), ["has_more"]: s.boolean({}), ["records"]: s.array(s.raw<StreamAdminRecord>({}, value => validateStreamAdminRecord.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<StreamRecordsResponse>;
+const validateStreamAdminRecord: import("@askrjs/schema").Schema<StreamAdminRecord> = s.object({ ["route_family"]: s.integer({}), ["realm"]: s.string({}), ["area"]: s.string({}), ["resource"]: s.string({}), ["resource_offset"]: s.integer({}), ["area_offset"]: s.anyOf(s.integer({}), s.null({})), ["realm_offset"]: s.anyOf(s.integer({}), s.null({})), ["created_at_ms"]: s.integer({}), ["body"]: s.raw<KvByteValue>({}, value => validateKvByteValue.safeParse(value)), ["metadata"]: s.anyOf(s.raw<KvByteValue>({}, value => validateKvByteValue.safeParse(value)), s.null({})) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<StreamAdminRecord>;
+const validateStreamAreaWatermarkDetail: import("@askrjs/schema").Schema<StreamAreaWatermarkDetail> = s.object({ ["realm"]: s.string({}), ["area"]: s.string({}), ["resource_count"]: s.integer({}), ["family_watermarks"]: s.array(s.raw<StreamAreaWatermark>({}, value => validateStreamAreaWatermark.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<StreamAreaWatermarkDetail>;
+const validateStreamAreaWatermark: import("@askrjs/schema").Schema<StreamAreaWatermark> = s.object({ ["family"]: s.integer({}), ["watermark"]: s.integer({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<StreamAreaWatermark>;
+const validateStreamRealmWatermarkDetail: import("@askrjs/schema").Schema<StreamRealmWatermarkDetail> = s.object({ ["realm"]: s.string({}), ["area_count"]: s.integer({}), ["resource_count"]: s.integer({}), ["family_watermarks"]: s.array(s.raw<StreamRealmWatermark>({}, value => validateStreamRealmWatermark.safeParse(value)), {}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<StreamRealmWatermarkDetail>;
+const validateStreamRealmWatermark: import("@askrjs/schema").Schema<StreamRealmWatermark> = s.object({ ["family"]: s.integer({}), ["watermark"]: s.integer({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<StreamRealmWatermark>;
 export const api = defineApi({
   getAllMetrics: get("/api/v1/all/metrics")
-    .returns(json<StructuredMetricsResponse>())
-    .errors({ "401": json<Error>(), "403": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<StructuredMetricsResponse>({}, value => validateStructuredMetricsResponse.safeParse(value)) as import("@askrjs/schema").Schema<StructuredMetricsResponse>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getAdminFeatures: get("/api/v1/features")
-    .returns(json<AdminFeaturesResponse>())
+    .returns(json(s.raw<AdminFeaturesResponse>({}, value => validateAdminFeaturesResponse.safeParse(value)) as import("@askrjs/schema").Schema<AdminFeaturesResponse>))
     .security([]),
   beginRuntimeDrain: post("/api/v1/runtime/drain")
-    .returns(json<RuntimeDrainResponse>())
-    .errors({ "401": json<Error>(), "403": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<RuntimeDrainResponse>({}, value => validateRuntimeDrainResponse.safeParse(value)) as import("@askrjs/schema").Schema<RuntimeDrainResponse>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   searchAdminState: get("/api/v1/search")
     .query<SearchAdminStateQuery>({ "area": { style: "form", explode: true }, "domain": { style: "form", explode: true }, "limit": { style: "form", explode: true }, "operation": { style: "form", explode: true }, "q": { style: "form", explode: true }, "realm": { style: "form", explode: true }, "resource": { style: "form", explode: true }, "route_family": { style: "form", explode: true } })
-    .returns(json<AdminSearchResponse>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "403": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<AdminSearchResponse>({}, value => validateAdminSearchResponse.safeParse(value)) as import("@askrjs/schema").Schema<AdminSearchResponse>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getAdminSession: get("/api/v1/session")
-    .returns(json<SessionResponse>())
-    .errors({ "401": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<SessionResponse>({}, value => validateSessionResponse.safeParse(value)) as import("@askrjs/schema").Schema<SessionResponse>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   createAdminSession: post("/api/v1/session")
-    .body(json<LoginRequest>())
+    .body(json(s.raw<LoginRequest>({}, value => validateLoginRequest.safeParse(value)) as import("@askrjs/schema").Schema<LoginRequest>))
     .returns(204, empty())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "503": json<Error>() })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([]),
   deleteAdminSession: del("/api/v1/session")
     .returns(204, empty())
     .security([]),
   listActiveSessions: get("/api/v1/sessions")
-    .returns(json<SessionsList>())
-    .errors({ "401": json<Error>(), "403": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<SessionsList>({}, value => validateSessionsList.safeParse(value)) as import("@askrjs/schema").Schema<SessionsList>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getGlobalStats: get("/api/v1/stats")
-    .returns(json<GlobalStats>())
-    .errors({ "401": json<Error>(), "403": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<GlobalStats>({}, value => validateGlobalStats.safeParse(value)) as import("@askrjs/schema").Schema<GlobalStats>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getMessagingTopology: get("/api/v1/topology")
-    .returns(json<MessagingTopology>())
-    .errors({ "401": json<Error>(), "403": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<MessagingTopology>({}, value => validateMessagingTopology.safeParse(value)) as import("@askrjs/schema").Schema<MessagingTopology>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getGlobalTroubleshootingGuidance: get("/api/v1/troubleshooting")
-    .returns(json<GlobalTroubleshootingDiagnostics>())
-    .errors({ "401": json<Error>(), "403": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<GlobalTroubleshootingDiagnostics>({}, value => validateGlobalTroubleshootingDiagnostics.safeParse(value)) as import("@askrjs/schema").Schema<GlobalTroubleshootingDiagnostics>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listKvRealms: get("/api/v1/{family}/kv/realms")
     .params<ListKvRealmsPath>({ "family": { style: "simple", explode: false } })
-    .returns(json<RealmCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<RealmCollection>({}, value => validateRealmCollection.safeParse(value)) as import("@askrjs/schema").Schema<RealmCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getKvRealm: get("/api/v1/{family}/kv/realms/{realm}")
     .params<GetKvRealmPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<RealmDetail>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<RealmDetail>({}, value => validateRealmDetail.safeParse(value)) as import("@askrjs/schema").Schema<RealmDetail>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listKvAreas: get("/api/v1/{family}/kv/realms/{realm}/areas")
     .params<ListKvAreasPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<AreaCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<AreaCollection>({}, value => validateAreaCollection.safeParse(value)) as import("@askrjs/schema").Schema<AreaCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getKvArea: get("/api/v1/{family}/kv/realms/{realm}/areas/{area}")
     .params<GetKvAreaPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<AreaDetail>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<AreaDetail>({}, value => validateAreaDetail.safeParse(value)) as import("@askrjs/schema").Schema<AreaDetail>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listKvResources: get("/api/v1/{family}/kv/realms/{realm}/areas/{area}/resources")
     .params<ListKvResourcesPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<ResourceCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<ResourceCollection>({}, value => validateResourceCollection.safeParse(value)) as import("@askrjs/schema").Schema<ResourceCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getKvResource: get("/api/v1/{family}/kv/realms/{realm}/areas/{area}/resources/{resource}")
     .params<GetKvResourcePath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
-    .returns(json<KvResourceDetail>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<KvResourceDetail>({}, value => validateKvResourceDetail.safeParse(value)) as import("@askrjs/schema").Schema<KvResourceDetail>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   compareKvResourceSnapshots: get("/api/v1/{family}/kv/realms/{realm}/areas/{area}/resources/{resource}/compare")
     .params<CompareKvResourceSnapshotsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .query<CompareKvResourceSnapshotsQuery>({ "against_area": { style: "form", explode: true }, "against_realm": { style: "form", explode: true }, "against_resource": { style: "form", explode: true } })
-    .returns(json<ResourceComparison>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<ResourceComparison>({}, value => validateResourceComparison.safeParse(value)) as import("@askrjs/schema").Schema<ResourceComparison>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listKvResourceEvents: get("/api/v1/{family}/kv/realms/{realm}/areas/{area}/resources/{resource}/events")
     .params<ListKvResourceEventsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .query<ListKvResourceEventsQuery>({ "limit": { style: "form", explode: true } })
-    .returns(json<ResourceTimeline>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<ResourceTimeline>({}, value => validateResourceTimeline.safeParse(value)) as import("@askrjs/schema").Schema<ResourceTimeline>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   scanKvCommittedPrefix: get("/api/v1/{family}/kv/realms/{realm}/areas/{area}/resources/{resource}/prefix")
     .params<ScanKvCommittedPrefixPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .query<ScanKvCommittedPrefixQuery>({ "key_encoding": { style: "form", explode: true }, "limit": { style: "form", explode: true }, "prefix": { style: "form", explode: true } })
-    .returns(json<KvPrefixScanResponse>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "403": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<KvPrefixScanResponse>({}, value => validateKvPrefixScanResponse.safeParse(value)) as import("@askrjs/schema").Schema<KvPrefixScanResponse>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   browseKvCommittedRows: get("/api/v1/{family}/kv/realms/{realm}/areas/{area}/resources/{resource}/rows")
     .params<BrowseKvCommittedRowsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .query<BrowseKvCommittedRowsQuery>({ "cursor": { style: "form", explode: true }, "key_encoding": { style: "form", explode: true }, "limit": { style: "form", explode: true }, "starts_with": { style: "form", explode: true } })
-    .returns(json<KvRowsResponse>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "403": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<KvRowsResponse>({}, value => validateKvRowsResponse.safeParse(value)) as import("@askrjs/schema").Schema<KvRowsResponse>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listKvTransactions: get("/api/v1/{family}/kv/realms/{realm}/areas/{area}/resources/{resource}/transactions")
     .params<ListKvTransactionsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
-    .returns(json<KvTransactionsList>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<KvTransactionsList>({}, value => validateKvTransactionsList.safeParse(value)) as import("@askrjs/schema").Schema<KvTransactionsList>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getKvCommittedValue: get("/api/v1/{family}/kv/realms/{realm}/areas/{area}/resources/{resource}/value")
     .params<GetKvCommittedValuePath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .query<GetKvCommittedValueQuery>({ "key": { style: "form", explode: true }, "key_encoding": { style: "form", explode: true } })
-    .returns(json<KvCommittedValueResponse>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "403": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<KvCommittedValueResponse>({}, value => validateKvCommittedValueResponse.safeParse(value)) as import("@askrjs/schema").Schema<KvCommittedValueResponse>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getKvStats: get("/api/v1/{family}/kv/stats")
     .params<GetKvStatsPath>({ "family": { style: "simple", explode: false } })
-    .returns(json<KvStats>())
-    .errors({ "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<KvStats>({}, value => validateKvStats.safeParse(value)) as import("@askrjs/schema").Schema<KvStats>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listLeaseRealms: get("/api/v1/{family}/lease/realms")
     .params<ListLeaseRealmsPath>({ "family": { style: "simple", explode: false } })
-    .returns(json<RealmCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<RealmCollection>({}, value => validateRealmCollection.safeParse(value)) as import("@askrjs/schema").Schema<RealmCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getLeaseRealm: get("/api/v1/{family}/lease/realms/{realm}")
     .params<GetLeaseRealmPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<RealmDetail>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<RealmDetail>({}, value => validateRealmDetail.safeParse(value)) as import("@askrjs/schema").Schema<RealmDetail>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listLeaseAreas: get("/api/v1/{family}/lease/realms/{realm}/areas")
     .params<ListLeaseAreasPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<AreaCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<AreaCollection>({}, value => validateAreaCollection.safeParse(value)) as import("@askrjs/schema").Schema<AreaCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getLeaseArea: get("/api/v1/{family}/lease/realms/{realm}/areas/{area}")
     .params<GetLeaseAreaPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<AreaDetail>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<AreaDetail>({}, value => validateAreaDetail.safeParse(value)) as import("@askrjs/schema").Schema<AreaDetail>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listLeaseResources: get("/api/v1/{family}/lease/realms/{realm}/areas/{area}/resources")
     .params<ListLeaseResourcesPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<LeaseResourceCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<LeaseResourceCollection>({}, value => validateLeaseResourceCollection.safeParse(value)) as import("@askrjs/schema").Schema<LeaseResourceCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getLeaseResource: get("/api/v1/{family}/lease/realms/{realm}/areas/{area}/resources/{resource}")
     .params<GetLeaseResourcePath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
-    .returns(json<LeaseResourceDetail>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<LeaseResourceDetail>({}, value => validateLeaseResourceDetail.safeParse(value)) as import("@askrjs/schema").Schema<LeaseResourceDetail>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   compareLeaseResourceSnapshots: get("/api/v1/{family}/lease/realms/{realm}/areas/{area}/resources/{resource}/compare")
     .params<CompareLeaseResourceSnapshotsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .query<CompareLeaseResourceSnapshotsQuery>({ "against_area": { style: "form", explode: true }, "against_realm": { style: "form", explode: true }, "against_resource": { style: "form", explode: true } })
-    .returns(json<ResourceComparison>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<ResourceComparison>({}, value => validateResourceComparison.safeParse(value)) as import("@askrjs/schema").Schema<ResourceComparison>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listLeaseResourceEvents: get("/api/v1/{family}/lease/realms/{realm}/areas/{area}/resources/{resource}/events")
     .params<ListLeaseResourceEventsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .query<ListLeaseResourceEventsQuery>({ "limit": { style: "form", explode: true } })
-    .returns(json<ResourceTimeline>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<ResourceTimeline>({}, value => validateResourceTimeline.safeParse(value)) as import("@askrjs/schema").Schema<ResourceTimeline>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   searchLeaseOwnership: get("/api/v1/{family}/lease/search")
     .params<SearchLeaseOwnershipPath>({ "family": { style: "simple", explode: false } })
     .query<SearchLeaseOwnershipQuery>({ "area": { style: "form", explode: true }, "limit": { style: "form", explode: true }, "owner": { style: "form", explode: true }, "realm": { style: "form", explode: true }, "resource": { style: "form", explode: true }, "state": { style: "form", explode: true } })
-    .returns(json<LeaseSearchResponse>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "403": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<LeaseSearchResponse>({}, value => validateLeaseSearchResponse.safeParse(value)) as import("@askrjs/schema").Schema<LeaseSearchResponse>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getLeaseStats: get("/api/v1/{family}/lease/stats")
     .params<GetLeaseStatsPath>({ "family": { style: "simple", explode: false } })
-    .returns(json<LeaseStats>())
-    .errors({ "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<LeaseStats>({}, value => validateLeaseStats.safeParse(value)) as import("@askrjs/schema").Schema<LeaseStats>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getFamilyMetrics: get("/api/v1/{family}/metrics")
     .params<GetFamilyMetricsPath>({ "family": { style: "simple", explode: false } })
-    .returns(json<StructuredMetricsResponse>())
-    .errors({ "401": json<Error>(), "403": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<StructuredMetricsResponse>({}, value => validateStructuredMetricsResponse.safeParse(value)) as import("@askrjs/schema").Schema<StructuredMetricsResponse>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   searchNoticeDeliveries: get("/api/v1/{family}/notice/deliveries")
     .params<SearchNoticeDeliveriesPath>({ "family": { style: "simple", explode: false } })
     .query<SearchNoticeDeliveriesQuery>({ "area": { style: "form", explode: true }, "limit": { style: "form", explode: true }, "q": { style: "form", explode: true }, "realm": { style: "form", explode: true }, "resource": { style: "form", explode: true } })
-    .returns(json<NoticeDeliveryObservationList>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "403": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<NoticeDeliveryObservationList>({}, value => validateNoticeDeliveryObservationList.safeParse(value)) as import("@askrjs/schema").Schema<NoticeDeliveryObservationList>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listNoticeRealms: get("/api/v1/{family}/notice/realms")
     .params<ListNoticeRealmsPath>({ "family": { style: "simple", explode: false } })
-    .returns(json<RealmCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<RealmCollection>({}, value => validateRealmCollection.safeParse(value)) as import("@askrjs/schema").Schema<RealmCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getNoticeRealm: get("/api/v1/{family}/notice/realms/{realm}")
     .params<GetNoticeRealmPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<RealmDetail>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<RealmDetail>({}, value => validateRealmDetail.safeParse(value)) as import("@askrjs/schema").Schema<RealmDetail>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listNoticeAreas: get("/api/v1/{family}/notice/realms/{realm}/areas")
     .params<ListNoticeAreasPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<AreaCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<AreaCollection>({}, value => validateAreaCollection.safeParse(value)) as import("@askrjs/schema").Schema<AreaCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getNoticeArea: get("/api/v1/{family}/notice/realms/{realm}/areas/{area}")
     .params<GetNoticeAreaPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<AreaDetail>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<AreaDetail>({}, value => validateAreaDetail.safeParse(value)) as import("@askrjs/schema").Schema<AreaDetail>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listNoticeResources: get("/api/v1/{family}/notice/realms/{realm}/areas/{area}/resources")
     .params<ListNoticeResourcesPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<NoticeResourceCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<NoticeResourceCollection>({}, value => validateNoticeResourceCollection.safeParse(value)) as import("@askrjs/schema").Schema<NoticeResourceCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getNoticeResource: get("/api/v1/{family}/notice/realms/{realm}/areas/{area}/resources/{resource}")
     .params<GetNoticeResourcePath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
-    .returns(json<NoticeResourceDetail>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<NoticeResourceDetail>({}, value => validateNoticeResourceDetail.safeParse(value)) as import("@askrjs/schema").Schema<NoticeResourceDetail>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   compareNoticeResourceSnapshots: get("/api/v1/{family}/notice/realms/{realm}/areas/{area}/resources/{resource}/compare")
     .params<CompareNoticeResourceSnapshotsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .query<CompareNoticeResourceSnapshotsQuery>({ "against_area": { style: "form", explode: true }, "against_realm": { style: "form", explode: true }, "against_resource": { style: "form", explode: true } })
-    .returns(json<ResourceComparison>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<ResourceComparison>({}, value => validateResourceComparison.safeParse(value)) as import("@askrjs/schema").Schema<ResourceComparison>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listNoticeResourceEvents: get("/api/v1/{family}/notice/realms/{realm}/areas/{area}/resources/{resource}/events")
     .params<ListNoticeResourceEventsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .query<ListNoticeResourceEventsQuery>({ "limit": { style: "form", explode: true } })
-    .returns(json<ResourceTimeline>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<ResourceTimeline>({}, value => validateResourceTimeline.safeParse(value)) as import("@askrjs/schema").Schema<ResourceTimeline>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listNoticeSubscriptions: get("/api/v1/{family}/notice/realms/{realm}/areas/{area}/resources/{resource}/subscriptions")
     .params<ListNoticeSubscriptionsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
-    .returns(json<NoticeSubscriptionsList>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<NoticeSubscriptionsList>({}, value => validateNoticeSubscriptionsList.safeParse(value)) as import("@askrjs/schema").Schema<NoticeSubscriptionsList>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getNoticeStats: get("/api/v1/{family}/notice/stats")
     .params<GetNoticeStatsPath>({ "family": { style: "simple", explode: false } })
-    .returns(json<NoticeStats>())
-    .errors({ "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<NoticeStats>({}, value => validateNoticeStats.safeParse(value)) as import("@askrjs/schema").Schema<NoticeStats>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listQueueRealms: get("/api/v1/{family}/queue/realms")
     .params<ListQueueRealmsPath>({ "family": { style: "simple", explode: false } })
-    .returns(json<QueueRealmCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<QueueRealmCollection>({}, value => validateQueueRealmCollection.safeParse(value)) as import("@askrjs/schema").Schema<QueueRealmCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getQueueRealm: get("/api/v1/{family}/queue/realms/{realm}")
     .params<GetQueueRealmPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<QueueRealmDetail>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<QueueRealmDetail>({}, value => validateQueueRealmDetail.safeParse(value)) as import("@askrjs/schema").Schema<QueueRealmDetail>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listQueueAreas: get("/api/v1/{family}/queue/realms/{realm}/areas")
     .params<ListQueueAreasPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<QueueAreaCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<QueueAreaCollection>({}, value => validateQueueAreaCollection.safeParse(value)) as import("@askrjs/schema").Schema<QueueAreaCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getQueueArea: get("/api/v1/{family}/queue/realms/{realm}/areas/{area}")
     .params<GetQueueAreaPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<QueueAreaDetail>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<QueueAreaDetail>({}, value => validateQueueAreaDetail.safeParse(value)) as import("@askrjs/schema").Schema<QueueAreaDetail>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listQueueResources: get("/api/v1/{family}/queue/realms/{realm}/areas/{area}/resources")
     .params<ListQueueResourcesPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<QueueResourceCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<QueueResourceCollection>({}, value => validateQueueResourceCollection.safeParse(value)) as import("@askrjs/schema").Schema<QueueResourceCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getQueueResource: get("/api/v1/{family}/queue/realms/{realm}/areas/{area}/resources/{resource}")
     .params<GetQueueResourcePath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
-    .returns(json<QueueResourceDetail>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<QueueResourceDetail>({}, value => validateQueueResourceDetail.safeParse(value)) as import("@askrjs/schema").Schema<QueueResourceDetail>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   compareQueueResourceSnapshots: get("/api/v1/{family}/queue/realms/{realm}/areas/{area}/resources/{resource}/compare")
     .params<CompareQueueResourceSnapshotsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .query<CompareQueueResourceSnapshotsQuery>({ "against_area": { style: "form", explode: true }, "against_family": { style: "form", explode: true }, "against_realm": { style: "form", explode: true }, "against_resource": { style: "form", explode: true } })
-    .returns(json<ResourceComparison>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<ResourceComparison>({}, value => validateResourceComparison.safeParse(value)) as import("@askrjs/schema").Schema<ResourceComparison>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listQueueDeadLetters: get("/api/v1/{family}/queue/realms/{realm}/areas/{area}/resources/{resource}/dead-letters")
     .params<ListQueueDeadLettersPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
-    .returns(json<QueueDeadLettersList>())
-    .errors({ "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<QueueDeadLettersList>({}, value => validateQueueDeadLettersList.safeParse(value)) as import("@askrjs/schema").Schema<QueueDeadLettersList>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   purgeQueueDeadLetter: del("/api/v1/{family}/queue/realms/{realm}/areas/{area}/resources/{resource}/dead-letters/{message_id}")
     .params<PurgeQueueDeadLetterPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "message_id": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .returns(204, empty())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "404": empty(), "503": json<Error>() })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": empty(), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   replayQueueDeadLetter: post("/api/v1/{family}/queue/realms/{realm}/areas/{area}/resources/{resource}/dead-letters/{message_id}/replay")
     .params<ReplayQueueDeadLetterPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "message_id": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .returns(204, empty())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "404": empty(), "503": json<Error>() })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": empty(), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listQueueResourceEvents: get("/api/v1/{family}/queue/realms/{realm}/areas/{area}/resources/{resource}/events")
     .params<ListQueueResourceEventsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .query<ListQueueResourceEventsQuery>({ "limit": { style: "form", explode: true } })
-    .returns(json<ResourceTimeline>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<ResourceTimeline>({}, value => validateResourceTimeline.safeParse(value)) as import("@askrjs/schema").Schema<ResourceTimeline>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listQueueInflightEntries: get("/api/v1/{family}/queue/realms/{realm}/areas/{area}/resources/{resource}/inflight")
     .params<ListQueueInflightEntriesPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
-    .returns(json<QueueInflightList>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<QueueInflightList>({}, value => validateQueueInflightList.safeParse(value)) as import("@askrjs/schema").Schema<QueueInflightList>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getQueueStats: get("/api/v1/{family}/queue/stats")
     .params<GetQueueStatsPath>({ "family": { style: "simple", explode: false } })
-    .returns(json<QueueStats>())
-    .errors({ "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<QueueStats>({}, value => validateQueueStats.safeParse(value)) as import("@askrjs/schema").Schema<QueueStats>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   searchRpcCalls: get("/api/v1/{family}/rpc/calls")
     .params<SearchRpcCallsPath>({ "family": { style: "simple", explode: false } })
     .query<SearchRpcCallsQuery>({ "area": { style: "form", explode: true }, "correlation_id": { style: "form", explode: true }, "limit": { style: "form", explode: true }, "operation": { style: "form", explode: true }, "q": { style: "form", explode: true }, "realm": { style: "form", explode: true }, "resource": { style: "form", explode: true } })
-    .returns(json<RpcCallObservationList>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "403": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<RpcCallObservationList>({}, value => validateRpcCallObservationList.safeParse(value)) as import("@askrjs/schema").Schema<RpcCallObservationList>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listRpcPendingRequests: get("/api/v1/{family}/rpc/pending")
     .params<ListRpcPendingRequestsPath>({ "family": { style: "simple", explode: false } })
     .query<ListRpcPendingRequestsQuery>({ "realm": { style: "form", explode: true } })
-    .returns(json<RpcPendingList>())
-    .errors({ "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<RpcPendingList>({}, value => validateRpcPendingList.safeParse(value)) as import("@askrjs/schema").Schema<RpcPendingList>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listRpcRealms: get("/api/v1/{family}/rpc/realms")
     .params<ListRpcRealmsPath>({ "family": { style: "simple", explode: false } })
-    .returns(json<RealmCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<RealmCollection>({}, value => validateRealmCollection.safeParse(value)) as import("@askrjs/schema").Schema<RealmCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getRpcRealm: get("/api/v1/{family}/rpc/realms/{realm}")
     .params<GetRpcRealmPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<RealmDetail>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<RealmDetail>({}, value => validateRealmDetail.safeParse(value)) as import("@askrjs/schema").Schema<RealmDetail>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listRpcAreas: get("/api/v1/{family}/rpc/realms/{realm}/areas")
     .params<ListRpcAreasPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<AreaCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<AreaCollection>({}, value => validateAreaCollection.safeParse(value)) as import("@askrjs/schema").Schema<AreaCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getRpcArea: get("/api/v1/{family}/rpc/realms/{realm}/areas/{area}")
     .params<GetRpcAreaPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<AreaDetail>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<AreaDetail>({}, value => validateAreaDetail.safeParse(value)) as import("@askrjs/schema").Schema<AreaDetail>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listRpcResources: get("/api/v1/{family}/rpc/realms/{realm}/areas/{area}/resources")
     .params<ListRpcResourcesPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<RpcResourceCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<RpcResourceCollection>({}, value => validateRpcResourceCollection.safeParse(value)) as import("@askrjs/schema").Schema<RpcResourceCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getRpcResource: get("/api/v1/{family}/rpc/realms/{realm}/areas/{area}/resources/{resource}")
     .params<GetRpcResourcePath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
-    .returns(json<OperationCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<OperationCollection>({}, value => validateOperationCollection.safeParse(value)) as import("@askrjs/schema").Schema<OperationCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   compareRpcResourceSnapshots: get("/api/v1/{family}/rpc/realms/{realm}/areas/{area}/resources/{resource}/compare")
     .params<CompareRpcResourceSnapshotsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .query<CompareRpcResourceSnapshotsQuery>({ "against_area": { style: "form", explode: true }, "against_realm": { style: "form", explode: true }, "against_resource": { style: "form", explode: true } })
-    .returns(json<ResourceComparison>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<ResourceComparison>({}, value => validateResourceComparison.safeParse(value)) as import("@askrjs/schema").Schema<ResourceComparison>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listRpcResourceEvents: get("/api/v1/{family}/rpc/realms/{realm}/areas/{area}/resources/{resource}/events")
     .params<ListRpcResourceEventsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .query<ListRpcResourceEventsQuery>({ "limit": { style: "form", explode: true } })
-    .returns(json<ResourceTimeline>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<ResourceTimeline>({}, value => validateResourceTimeline.safeParse(value)) as import("@askrjs/schema").Schema<ResourceTimeline>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listRpcOperations: get("/api/v1/{family}/rpc/realms/{realm}/areas/{area}/resources/{resource}/operations")
     .params<ListRpcOperationsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
-    .returns(json<OperationCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<OperationCollection>({}, value => validateOperationCollection.safeParse(value)) as import("@askrjs/schema").Schema<OperationCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getRpcOperation: get("/api/v1/{family}/rpc/realms/{realm}/areas/{area}/resources/{resource}/operations/{operation}")
     .params<GetRpcOperationPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "operation": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
-    .returns(json<RpcOperationDetail>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<RpcOperationDetail>({}, value => validateRpcOperationDetail.safeParse(value)) as import("@askrjs/schema").Schema<RpcOperationDetail>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listRpcOperationWorkers: get("/api/v1/{family}/rpc/realms/{realm}/areas/{area}/resources/{resource}/operations/{operation}/workers")
     .params<ListRpcOperationWorkersPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "operation": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
-    .returns(json<RpcWorkersList>())
-    .errors({ "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<RpcWorkersList>({}, value => validateRpcWorkersList.safeParse(value)) as import("@askrjs/schema").Schema<RpcWorkersList>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getRpcStats: get("/api/v1/{family}/rpc/stats")
     .params<GetRpcStatsPath>({ "family": { style: "simple", explode: false } })
-    .returns(json<RpcStats>())
-    .errors({ "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<RpcStats>({}, value => validateRpcStats.safeParse(value)) as import("@askrjs/schema").Schema<RpcStats>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   searchScheduleMissedHandoffs: get("/api/v1/{family}/schedule/missed")
     .params<SearchScheduleMissedHandoffsPath>({ "family": { style: "simple", explode: false } })
     .query<SearchScheduleMissedHandoffsQuery>({ "area": { style: "form", explode: true }, "limit": { style: "form", explode: true }, "operation": { style: "form", explode: true }, "realm": { style: "form", explode: true }, "resource": { style: "form", explode: true } })
-    .returns(json<ScheduleMissedObservationList>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "403": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<ScheduleMissedObservationList>({}, value => validateScheduleMissedObservationList.safeParse(value)) as import("@askrjs/schema").Schema<ScheduleMissedObservationList>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listScheduleRealms: get("/api/v1/{family}/schedule/realms")
     .params<ListScheduleRealmsPath>({ "family": { style: "simple", explode: false } })
-    .returns(json<RealmCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<RealmCollection>({}, value => validateRealmCollection.safeParse(value)) as import("@askrjs/schema").Schema<RealmCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getScheduleRealm: get("/api/v1/{family}/schedule/realms/{realm}")
     .params<GetScheduleRealmPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<RealmDetail>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<RealmDetail>({}, value => validateRealmDetail.safeParse(value)) as import("@askrjs/schema").Schema<RealmDetail>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listScheduleAreas: get("/api/v1/{family}/schedule/realms/{realm}/areas")
     .params<ListScheduleAreasPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<AreaCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<AreaCollection>({}, value => validateAreaCollection.safeParse(value)) as import("@askrjs/schema").Schema<AreaCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getScheduleArea: get("/api/v1/{family}/schedule/realms/{realm}/areas/{area}")
     .params<GetScheduleAreaPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<AreaDetail>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<AreaDetail>({}, value => validateAreaDetail.safeParse(value)) as import("@askrjs/schema").Schema<AreaDetail>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listScheduleResources: get("/api/v1/{family}/schedule/realms/{realm}/areas/{area}/resources")
     .params<ListScheduleResourcesPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<ScheduleResourceCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<ScheduleResourceCollection>({}, value => validateScheduleResourceCollection.safeParse(value)) as import("@askrjs/schema").Schema<ScheduleResourceCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getScheduleResource: get("/api/v1/{family}/schedule/realms/{realm}/areas/{area}/resources/{resource}")
     .params<GetScheduleResourcePath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
-    .returns(json<ScheduleResourceDetail>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<ScheduleResourceDetail>({}, value => validateScheduleResourceDetail.safeParse(value)) as import("@askrjs/schema").Schema<ScheduleResourceDetail>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   compareScheduleResourceSnapshots: get("/api/v1/{family}/schedule/realms/{realm}/areas/{area}/resources/{resource}/compare")
     .params<CompareScheduleResourceSnapshotsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .query<CompareScheduleResourceSnapshotsQuery>({ "against_area": { style: "form", explode: true }, "against_realm": { style: "form", explode: true }, "against_resource": { style: "form", explode: true } })
-    .returns(json<ResourceComparison>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<ResourceComparison>({}, value => validateResourceComparison.safeParse(value)) as import("@askrjs/schema").Schema<ResourceComparison>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listScheduleResourceEvents: get("/api/v1/{family}/schedule/realms/{realm}/areas/{area}/resources/{resource}/events")
     .params<ListScheduleResourceEventsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .query<ListScheduleResourceEventsQuery>({ "limit": { style: "form", explode: true } })
-    .returns(json<ResourceTimeline>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<ResourceTimeline>({}, value => validateResourceTimeline.safeParse(value)) as import("@askrjs/schema").Schema<ResourceTimeline>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listScheduleExecutionObservations: get("/api/v1/{family}/schedule/realms/{realm}/areas/{area}/resources/{resource}/executions")
     .params<ListScheduleExecutionObservationsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .query<ListScheduleExecutionObservationsQuery>({ "limit": { style: "form", explode: true }, "offset": { style: "form", explode: true }, "operation": { style: "form", explode: true } })
-    .returns(json<ScheduleExecutionObservationList>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "403": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<ScheduleExecutionObservationList>({}, value => validateScheduleExecutionObservationList.safeParse(value)) as import("@askrjs/schema").Schema<ScheduleExecutionObservationList>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   runScheduleNow: post("/api/v1/{family}/schedule/realms/{realm}/areas/{area}/resources/{resource}/operations/{operation}/run")
     .params<RunScheduleNowPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "operation": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
-    .returns(json<ScheduleRunNowResponse>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "403": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<ScheduleRunNowResponse>({}, value => validateScheduleRunNowResponse.safeParse(value)) as import("@askrjs/schema").Schema<ScheduleRunNowResponse>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getScheduleStats: get("/api/v1/{family}/schedule/stats")
     .params<GetScheduleStatsPath>({ "family": { style: "simple", explode: false } })
-    .returns(json<ScheduleStats>())
-    .errors({ "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<ScheduleStats>({}, value => validateScheduleStats.safeParse(value)) as import("@askrjs/schema").Schema<ScheduleStats>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listFamilySessions: get("/api/v1/{family}/sessions")
     .params<ListFamilySessionsPath>({ "family": { style: "simple", explode: false } })
-    .returns(json<SessionsList>())
-    .errors({ "401": json<Error>(), "403": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<SessionsList>({}, value => validateSessionsList.safeParse(value)) as import("@askrjs/schema").Schema<SessionsList>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getFamilyStats: get("/api/v1/{family}/stats")
     .params<GetFamilyStatsPath>({ "family": { style: "simple", explode: false } })
-    .returns(json<GlobalStats>())
-    .errors({ "401": json<Error>(), "403": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<GlobalStats>({}, value => validateGlobalStats.safeParse(value)) as import("@askrjs/schema").Schema<GlobalStats>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listStreamRealms: get("/api/v1/{family}/stream/realms")
     .params<ListStreamRealmsPath>({ "family": { style: "simple", explode: false } })
-    .returns(json<RealmCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<RealmCollection>({}, value => validateRealmCollection.safeParse(value)) as import("@askrjs/schema").Schema<RealmCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getStreamRealm: get("/api/v1/{family}/stream/realms/{realm}")
     .params<GetStreamRealmPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<RealmDetail>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<RealmDetail>({}, value => validateRealmDetail.safeParse(value)) as import("@askrjs/schema").Schema<RealmDetail>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listStreamAreas: get("/api/v1/{family}/stream/realms/{realm}/areas")
     .params<ListStreamAreasPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<AreaCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<AreaCollection>({}, value => validateAreaCollection.safeParse(value)) as import("@askrjs/schema").Schema<AreaCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getStreamArea: get("/api/v1/{family}/stream/realms/{realm}/areas/{area}")
     .params<GetStreamAreaPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<AreaDetail>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<AreaDetail>({}, value => validateAreaDetail.safeParse(value)) as import("@askrjs/schema").Schema<AreaDetail>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listStreamResources: get("/api/v1/{family}/stream/realms/{realm}/areas/{area}/resources")
     .params<ListStreamResourcesPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<StreamResourceCollection>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<StreamResourceCollection>({}, value => validateStreamResourceCollection.safeParse(value)) as import("@askrjs/schema").Schema<StreamResourceCollection>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getStreamResource: get("/api/v1/{family}/stream/realms/{realm}/areas/{area}/resources/{resource}")
     .params<GetStreamResourcePath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
-    .returns(json<StreamResourceDetail>())
-    .errors({ "404": json<Error>() })
+    .returns(json(s.raw<StreamResourceDetail>({}, value => validateStreamResourceDetail.safeParse(value)) as import("@askrjs/schema").Schema<StreamResourceDetail>))
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   compareStreamResourceSnapshots: get("/api/v1/{family}/stream/realms/{realm}/areas/{area}/resources/{resource}/compare")
     .params<CompareStreamResourceSnapshotsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .query<CompareStreamResourceSnapshotsQuery>({ "against_area": { style: "form", explode: true }, "against_realm": { style: "form", explode: true }, "against_resource": { style: "form", explode: true } })
-    .returns(json<ResourceComparison>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<ResourceComparison>({}, value => validateResourceComparison.safeParse(value)) as import("@askrjs/schema").Schema<ResourceComparison>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listStreamResourceEvents: get("/api/v1/{family}/stream/realms/{realm}/areas/{area}/resources/{resource}/events")
     .params<ListStreamResourceEventsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .query<ListStreamResourceEventsQuery>({ "limit": { style: "form", explode: true } })
-    .returns(json<ResourceTimeline>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<ResourceTimeline>({}, value => validateResourceTimeline.safeParse(value)) as import("@askrjs/schema").Schema<ResourceTimeline>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   readStreamResourceRecords: get("/api/v1/{family}/stream/realms/{realm}/areas/{area}/resources/{resource}/records")
     .params<ReadStreamResourceRecordsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .query<ReadStreamResourceRecordsQuery>({ "discriminator": { style: "form", explode: true }, "from_offset": { style: "form", explode: true }, "limit": { style: "form", explode: true }, "q": { style: "form", explode: true } })
-    .returns(json<StreamRecordsResponse>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "403": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<StreamRecordsResponse>({}, value => validateStreamRecordsResponse.safeParse(value)) as import("@askrjs/schema").Schema<StreamRecordsResponse>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getStreamAreaWatermarks: get("/api/v1/{family}/stream/realms/{realm}/areas/{area}/watermarks")
     .params<GetStreamAreaWatermarksPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<StreamAreaWatermarkDetail>())
-    .errors({ "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<StreamAreaWatermarkDetail>({}, value => validateStreamAreaWatermarkDetail.safeParse(value)) as import("@askrjs/schema").Schema<StreamAreaWatermarkDetail>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getStreamRealmWatermarks: get("/api/v1/{family}/stream/realms/{realm}/watermarks")
     .params<GetStreamRealmWatermarksPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
-    .returns(json<StreamRealmWatermarkDetail>())
-    .errors({ "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<StreamRealmWatermarkDetail>({}, value => validateStreamRealmWatermarkDetail.safeParse(value)) as import("@askrjs/schema").Schema<StreamRealmWatermarkDetail>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   searchStreamRecords: get("/api/v1/{family}/stream/search")
     .params<SearchStreamRecordsPath>({ "family": { style: "simple", explode: false } })
     .query<SearchStreamRecordsQuery>({ "area": { style: "form", explode: true }, "discriminator": { style: "form", explode: true }, "from_offset": { style: "form", explode: true }, "limit": { style: "form", explode: true }, "q": { style: "form", explode: true }, "realm": { style: "form", explode: true }, "resource": { style: "form", explode: true } })
-    .returns(json<StreamRecordsResponse>())
-    .errors({ "400": json<Error>(), "401": json<Error>(), "403": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<StreamRecordsResponse>({}, value => validateStreamRecordsResponse.safeParse(value)) as import("@askrjs/schema").Schema<StreamRecordsResponse>))
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getStreamStats: get("/api/v1/{family}/stream/stats")
     .params<GetStreamStatsPath>({ "family": { style: "simple", explode: false } })
-    .returns(json<StreamStats>())
-    .errors({ "401": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<StreamStats>({}, value => validateStreamStats.safeParse(value)) as import("@askrjs/schema").Schema<StreamStats>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getFamilyTopology: get("/api/v1/{family}/topology")
     .params<GetFamilyTopologyPath>({ "family": { style: "simple", explode: false } })
-    .returns(json<MessagingTopology>())
-    .errors({ "401": json<Error>(), "403": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<MessagingTopology>({}, value => validateMessagingTopology.safeParse(value)) as import("@askrjs/schema").Schema<MessagingTopology>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getFamilyTroubleshootingGuidance: get("/api/v1/{family}/troubleshooting")
     .params<GetFamilyTroubleshootingGuidancePath>({ "family": { style: "simple", explode: false } })
-    .returns(json<GlobalTroubleshootingDiagnostics>())
-    .errors({ "401": json<Error>(), "403": json<Error>(), "404": json<Error>(), "503": json<Error>() })
+    .returns(json(s.raw<GlobalTroubleshootingDiagnostics>({}, value => validateGlobalTroubleshootingDiagnostics.safeParse(value)) as import("@askrjs/schema").Schema<GlobalTroubleshootingDiagnostics>))
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
 }, {
   "servers": [
