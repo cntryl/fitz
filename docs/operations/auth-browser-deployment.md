@@ -179,6 +179,14 @@ the storage, process lifetime and single-writer behavior of the service
 before using it for a durable broker. Use GKE when deploying Fitz alongside
 a private Cassie pgwire endpoint. [Cloud Run WebSockets](https://cloud.google.com/run/docs/triggering/websockets)
 
+## Telemetry
+
+Keep telemetry on the private network. Run an OpenTelemetry Collector
+alongside Fitz or at a restricted internal endpoint. Export traces over
+OTLP gRPC, scrape Prometheus metrics separately, and collect container
+logs through the platform pipeline. See [OpenTelemetry configuration](observability.md#opentelemetry)
+for server settings and a receiver example.
+
 ## Deployment verification
 
 For each target, verify the edge is healthy, a browser receives secure admin
