@@ -31,6 +31,8 @@ async function mockLongIdentifierRows(page: Page) {
             queued_token: 18_446_744_073_709 + index,
             realm: scope.realm,
             resource: scope.resource,
+            renewals: 0,
+            route_family: 1,
             state,
           })),
           limit: 50,

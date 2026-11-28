@@ -62,6 +62,8 @@ export function leaseSearchRowsFixture(
         queued_token: 8,
         realm: scope.realm,
         resource: scope.resource,
+        renewals: 0,
+        route_family: scope.routeFamily ?? 1,
         state: "owned",
       },
     ],
@@ -84,6 +86,13 @@ export function resourceDetailFixture(
       realm: scope.realm,
       resource: scope.resource,
       transactions_active: 18,
+      estimated_record_count: 1280,
+      estimated_storage_bytes: 0,
+      estimate_complete: false,
+      read_latency_avg_ms: 0,
+      read_latency_p95_ms: 0,
+      write_latency_avg_ms: 0,
+      write_latency_p95_ms: 0,
     };
   }
 
@@ -156,14 +165,20 @@ export function resourceDetailFixture(
     resource: scope.resource,
     sessions_active: 3,
     size_bytes: 4096,
+    subscriptions_active: 0,
     watermark: 1210,
   };
 }
 
-export function resourceTimelineFixture(domain: string, scope: ResourceScope) {
+export function resourceTimelineFixture(
+  domain: string,
+  scope: ResourceScope,
+  diagnostics: DiagnosticSnapshot,
+) {
   return {
     area: scope.area,
     derived: false,
+    diagnostics,
     domain,
     events: [
       {
@@ -273,12 +288,14 @@ export function rpcCallsFixture(options: {
         correlation_id: "corr-rpc-1",
         operation,
         realm: options.realm,
-        request_submitted_at: scenarioTime(-12_000),
+        age_seconds: 12,
+        route: `rpc://${options.realm}/${options.area}/${options.resource}/${operation}`,
+        submitted_at: scenarioTime(-12_000),
         requests_handled: 7,
         resource: options.resource,
         route_family: options.routeFamily ?? 1,
         state: "worker_registered",
-        worker_registered_at: scenarioTime(-60_000),
+        registered_at: scenarioTime(-60_000),
         worker_session_id: "worker-1",
       },
       {
@@ -287,12 +304,14 @@ export function rpcCallsFixture(options: {
         correlation_id: "corr-rpc-2",
         operation,
         realm: options.realm,
-        request_submitted_at: scenarioTime(-2_000),
+        age_seconds: 2,
+        route: `rpc://${options.realm}/${options.area}/${options.resource}/${operation}`,
+        submitted_at: scenarioTime(-2_000),
         requests_handled: null,
         resource: options.resource,
         route_family: options.routeFamily ?? 1,
         state: "pending",
-        worker_registered_at: null,
+        registered_at: null,
         worker_session_id: null,
       },
     ],

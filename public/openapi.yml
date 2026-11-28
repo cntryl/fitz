@@ -398,7 +398,7 @@ paths:
           required: false
           schema:
             type: integer
-            format: int64
+            x-format: int64
             default: 50
             minimum: 1
             maximum: 100
@@ -821,7 +821,7 @@ paths:
           required: false
           schema:
             type: integer
-            format: int64
+            x-format: int64
             default: 50
             minimum: 1
             maximum: 100
@@ -888,7 +888,7 @@ paths:
           required: false
           schema:
             type: integer
-            format: int64
+            x-format: int64
             default: 50
             minimum: 1
             maximum: 100
@@ -1192,7 +1192,7 @@ paths:
           required: true
           schema:
             type: integer
-            format: int64
+            x-format: int64
       responses:
         "204":
           description: Dead-letter replay accepted
@@ -1234,7 +1234,7 @@ paths:
           required: true
           schema:
             type: integer
-            format: int64
+            x-format: int64
       responses:
         "204":
           description: Dead-letter row purged
@@ -1426,7 +1426,7 @@ paths:
           required: false
           schema:
             type: integer
-            format: int64
+            x-format: int64
             default: 0
         - name: discriminator
           in: query
@@ -1443,7 +1443,7 @@ paths:
           required: false
           schema:
             type: integer
-            format: int64
+            x-format: int64
             default: 50
             minimum: 1
             maximum: 100
@@ -1482,7 +1482,7 @@ paths:
           required: false
           schema:
             type: integer
-            format: int64
+            x-format: int64
             default: 0
         - name: discriminator
           in: query
@@ -1499,7 +1499,7 @@ paths:
           required: false
           schema:
             type: integer
-            format: int64
+            x-format: int64
             default: 50
             minimum: 1
             maximum: 100
@@ -1769,7 +1769,7 @@ paths:
           required: false
           schema:
             type: integer
-            format: int64
+            x-format: int64
             default: 50
             minimum: 1
             maximum: 100
@@ -1976,7 +1976,7 @@ paths:
           required: false
           schema:
             type: integer
-            format: int64
+            x-format: int64
             default: 50
             minimum: 1
             maximum: 100
@@ -2022,7 +2022,7 @@ paths:
           description: Zero-based schedule-operation offset applied after resource and operation filtering.
           schema:
             type: integer
-            format: int64
+            x-format: int64
             default: 0
             minimum: 0
         - name: limit
@@ -2030,7 +2030,7 @@ paths:
           required: false
           schema:
             type: integer
-            format: int64
+            x-format: int64
             default: 50
             minimum: 1
             maximum: 100
@@ -2133,7 +2133,7 @@ paths:
           required: false
           schema:
             type: integer
-            format: int64
+            x-format: int64
             default: 50
             minimum: 1
             maximum: 100
@@ -2618,7 +2618,7 @@ paths:
           required: false
           schema:
             type: integer
-            format: int64
+            x-format: int64
             default: 50
             minimum: 1
             maximum: 100
@@ -2695,7 +2695,7 @@ paths:
           required: false
           schema:
             type: integer
-            format: int64
+            x-format: int64
             default: 20
             minimum: 1
             maximum: 50
@@ -2799,7 +2799,7 @@ paths:
           required: false
           schema:
             type: integer
-            format: int64
+            x-format: int64
             default: 20
             minimum: 1
             maximum: 50
@@ -2863,7 +2863,7 @@ paths:
           required: false
           schema:
             type: integer
-            format: int64
+            x-format: int64
       responses:
         "404":
           $ref: "#/components/responses/NotFound"
@@ -2909,7 +2909,7 @@ paths:
           required: false
           schema:
             type: integer
-            format: int64
+            x-format: int64
             default: 20
             minimum: 1
             maximum: 50
@@ -3013,7 +3013,7 @@ paths:
           required: false
           schema:
             type: integer
-            format: int64
+            x-format: int64
             default: 20
             minimum: 1
             maximum: 50
@@ -3117,7 +3117,7 @@ paths:
           required: false
           schema:
             type: integer
-            format: int64
+            x-format: int64
             default: 20
             minimum: 1
             maximum: 50
@@ -3221,7 +3221,7 @@ paths:
           required: false
           schema:
             type: integer
-            format: int64
+            x-format: int64
             default: 20
             minimum: 1
             maximum: 50
@@ -3325,7 +3325,7 @@ paths:
           required: false
           schema:
             type: integer
-            format: int64
+            x-format: int64
             default: 20
             minimum: 1
             maximum: 50
@@ -3452,7 +3452,7 @@ components:
       required: false
       schema:
         type: integer
-        format: int64
+        x-format: int64
         default: 20
         minimum: 1
         maximum: 50
@@ -3462,14 +3462,14 @@ components:
       required: false
       schema:
         type: integer
-        format: int64
+        x-format: int64
     RouteFamilyQuery:
       name: route_family
       in: query
       required: true
       schema:
         type: integer
-        format: int64
+        x-format: int64
     AgainstRealmQuery:
       name: against_realm
       in: query
@@ -3494,7 +3494,7 @@ components:
       required: false
       schema:
         type: integer
-        format: int64
+        x-format: int64
 
   schemas:
     LoginRequest:
@@ -3568,10 +3568,10 @@ components:
           type: [string, "null"]
         limit:
           type: integer
-          format: int64
+          x-format: int64
         total:
           type: integer
-          format: int64
+          x-format: int64
         truncated:
           type: boolean
           description: True when source rows or matching results were omitted by a bounded observation, including unenumerated persisted KV resource inventory.
@@ -3642,16 +3642,16 @@ components:
           enum: [running, draining, shutting_down]
         active_sessions:
           type: integer
-          format: int64
+          x-format: int64
         drain_grace_seconds:
           type: integer
-          format: int64
+          x-format: int64
         drain_started_epoch_ms:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         drain_deadline_epoch_ms:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         close_reason:
           type: string
 
@@ -3664,10 +3664,10 @@ components:
           enum: [all, family]
         family:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         generated_at:
           type: integer
-          format: int64
+          x-format: int64
           description: Unix epoch milliseconds when the snapshot was generated.
         samples:
           type: array
@@ -3691,7 +3691,7 @@ components:
             type: string
         value:
           type: number
-          format: double
+          x-format: double
 
     DiagnosticTrend:
       type: string
@@ -3737,16 +3737,16 @@ components:
           type: [string, "null"]
         age_seconds:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         recent_transition_count:
           type: integer
-          format: int64
+          x-format: int64
         failure_count:
           type: integer
-          format: int64
+          x-format: int64
         contention_count:
           type: integer
-          format: int64
+          x-format: int64
         waiter_count:
           type: integer
         confidence:
@@ -3759,10 +3759,10 @@ components:
             type: string
         delta_5m:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         delta_1h:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
 
     ConfidenceJustification:
       type: object
@@ -3817,7 +3817,7 @@ components:
       properties:
         priority:
           type: integer
-          format: int64
+          x-format: int64
         title:
           type: string
         endpoint:
@@ -3845,28 +3845,28 @@ components:
               type: [string, "null"]
             family:
               type: [integer, "null"]
-              format: int64
+              x-format: int64
             backlog:
               type: [integer, "null"]
-              format: int64
+              x-format: int64
             inflight:
               type: [integer, "null"]
-              format: int64
+              x-format: int64
             ready:
               type: [integer, "null"]
-              format: int64
+              x-format: int64
             delayed:
               type: [integer, "null"]
-              format: int64
+              x-format: int64
             dead_letters:
               type: [integer, "null"]
-              format: int64
+              x-format: int64
             workers:
               type: [integer, "null"]
-              format: int64
+              x-format: int64
             subscriptions:
               type: [integer, "null"]
-              format: int64
+              x-format: int64
             owner_session:
               type: [string, "null"]
             worker_session:
@@ -3913,10 +3913,10 @@ components:
           type: [string, "null"]
         family:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         age_seconds:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         owner_session:
           type: [string, "null"]
         worker_session:
@@ -3925,10 +3925,10 @@ components:
           type: [string, "null"]
         message_id:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         attempts:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
 
     ResourceTimeline:
       type: object
@@ -3944,12 +3944,12 @@ components:
           type: string
         family:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         derived:
           type: boolean
         limit:
           type: integer
-          format: int64
+          x-format: int64
         diagnostics:
           $ref: "#/components/schemas/DiagnosticSnapshot"
         events:
@@ -3969,50 +3969,50 @@ components:
           type: string
         family:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
 
     ResourceComparisonMetrics:
       type: object
       properties:
         backlog:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         inflight:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         ready:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         delayed:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         dead_letters:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         workers:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         subscriptions:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         waiters:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         age_seconds:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         recent_transition_count:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         failure_count:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         contention_count:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         operations_total:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
 
     ResourceComparisonSide:
       type: object
@@ -4030,43 +4030,43 @@ components:
       properties:
         backlog:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         inflight:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         ready:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         delayed:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         dead_letters:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         workers:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         subscriptions:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         waiters:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         age_seconds:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         recent_transition_count:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         failure_count:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         contention_count:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         operations_total:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
 
     ResourceComparison:
       type: object
@@ -4125,10 +4125,10 @@ components:
           type: number
         router_backpressure_total:
           type: integer
-          format: int64
+          x-format: int64
         router_high_lane_backpressure_total:
           type: integer
-          format: int64
+          x-format: int64
 
     MessagingTopology:
       type: object
@@ -4168,22 +4168,22 @@ components:
       properties:
         route_family:
           type: integer
-          format: int64
+          x-format: int64
         sessions:
           type: integer
         messages_received:
           type: integer
-          format: int64
+          x-format: int64
         messages_sent:
           type: integer
-          format: int64
+          x-format: int64
         transports:
           type: array
           items:
             type: string
         max_idle_seconds:
           type: integer
-          format: int64
+          x-format: int64
         representative_sessions:
           type: array
           items:
@@ -4211,7 +4211,7 @@ components:
           type: string
         route_family:
           type: integer
-          format: int64
+          x-format: int64
         area:
           type: string
         resource:
@@ -4371,10 +4371,10 @@ components:
           type: integer
         commits_failed_total:
           type: integer
-          format: int64
+          x-format: int64
         invalid_transaction_rejects_total:
           type: integer
-          format: int64
+          x-format: int64
         operations_per_second:
           type: number
         diagnostics:
@@ -4410,27 +4410,27 @@ components:
           type: integer
         requests_total:
           type: integer
-          format: int64
+          x-format: int64
         success_total:
           type: integer
-          format: int64
+          x-format: int64
         failure_total:
           type: integer
-          format: int64
+          x-format: int64
         append_sessions_started_total:
           type: integer
-          format: int64
+          x-format: int64
           description: Total number of append sessions started in this broker process.
         append_sessions_ended_total:
           type: integer
-          format: int64
+          x-format: int64
           description: Total number of append sessions ended in this broker process, including commit, rollback, and disconnect cleanup.
         append_conflicts_total:
           type: integer
-          format: int64
+          x-format: int64
         notify_drops_total:
           type: integer
-          format: int64
+          x-format: int64
         watermark_lag_buckets:
           $ref: "#/components/schemas/StreamLagBuckets"
         request_latency_buckets:
@@ -4529,22 +4529,22 @@ components:
           description: Peak number of subscribers attached to a single notice route in the current admin snapshot.
         requests_total:
           type: integer
-          format: int64
+          x-format: int64
         success_total:
           type: integer
-          format: int64
+          x-format: int64
         failure_total:
           type: integer
-          format: int64
+          x-format: int64
         delivery_drops_total:
           type: integer
-          format: int64
+          x-format: int64
         unsubscribes_total:
           type: integer
-          format: int64
+          x-format: int64
         wildcard_limit_rejects_total:
           type: integer
-          format: int64
+          x-format: int64
         publishes_per_second:
           type: number
         diagnostics:
@@ -4601,42 +4601,42 @@ components:
           type: integer
         requests_total:
           type: integer
-          format: int64
+          x-format: int64
         success_total:
           type: integer
-          format: int64
+          x-format: int64
         failure_total:
           type: integer
-          format: int64
+          x-format: int64
         enqueues_total:
           type: integer
-          format: int64
+          x-format: int64
         reserves_total:
           type: integer
-          format: int64
+          x-format: int64
         completes_total:
           type: integer
-          format: int64
+          x-format: int64
         releases_total:
           type: integer
-          format: int64
+          x-format: int64
         extends_total:
           type: integer
-          format: int64
+          x-format: int64
         notify_drops_total:
           type: integer
-          format: int64
+          x-format: int64
         redeliveries_total:
           type: integer
-          format: int64
+          x-format: int64
           description: Total queue message redeliveries recorded by this broker process.
         dead_letter_transitions_total:
           type: integer
-          format: int64
+          x-format: int64
           description: Total queue messages moved into dead-letter state by this broker process.
         complete_rejected_total:
           type: integer
-          format: int64
+          x-format: int64
           description: Total queue COMPLETE requests rejected by this broker process.
         operations_per_second:
           type: number
@@ -4710,7 +4710,7 @@ components:
           type: integer
         oldest_pending_request_age_seconds:
           type: integer
-          format: int64
+          x-format: int64
         pending_routes_active:
           type: integer
         slowest_worker_average_latency_ms:
@@ -4720,43 +4720,43 @@ components:
           $ref: "#/components/schemas/RpcLatencyBuckets"
         requests_total:
           type: integer
-          format: int64
+          x-format: int64
         success_total:
           type: integer
-          format: int64
+          x-format: int64
         failure_total:
           type: integer
-          format: int64
+          x-format: int64
         request_timeouts_total:
           type: integer
-          format: int64
+          x-format: int64
         backpressure_rejects_total:
           type: integer
-          format: int64
+          x-format: int64
         duplicate_correlation_rejects_total:
           type: integer
-          format: int64
+          x-format: int64
         wrong_worker_rejects_total:
           type: integer
-          format: int64
+          x-format: int64
         responses_dropped_closed_caller_total:
           type: integer
-          format: int64
+          x-format: int64
         responses_missing_pending_total:
           type: integer
-          format: int64
+          x-format: int64
         acks_rejected_wrong_worker_total:
           type: integer
-          format: int64
+          x-format: int64
         invalid_sequence_responses_total:
           type: integer
-          format: int64
+          x-format: int64
         invalid_sequence_errors_forwarded_total:
           type: integer
-          format: int64
+          x-format: int64
         invalid_sequence_errors_dropped_total:
           type: integer
-          format: int64
+          x-format: int64
         operations_per_second:
           type: number
         diagnostics:
@@ -4786,28 +4786,28 @@ components:
           type: integer
         oldest_lease_age_seconds:
           type: integer
-          format: int64
+          x-format: int64
         requests_total:
           type: integer
-          format: int64
+          x-format: int64
         success_total:
           type: integer
-          format: int64
+          x-format: int64
         failure_total:
           type: integer
-          format: int64
+          x-format: int64
         acquire_timeouts_total:
           type: integer
-          format: int64
+          x-format: int64
         forced_releases_total:
           type: integer
-          format: int64
+          x-format: int64
         invalid_token_rejects_total:
           type: integer
-          format: int64
+          x-format: int64
         ownership_churn_total:
           type: integer
-          format: int64
+          x-format: int64
           description: Total successful lease renewals and ownership churn events observed by this broker process.
         operations_per_second:
           type: number
@@ -4848,7 +4848,7 @@ components:
           description: Count of pending schedule live handoffs currently waiting for durable acknowledgement retry.
         oldest_pending_claim_age_seconds:
           type: integer
-          format: int64
+          x-format: int64
           description: Age in seconds of the oldest pending schedule fire claim in the current broker process.
         request_latency_buckets:
           $ref: "#/components/schemas/ScheduleLatencyBuckets"
@@ -4860,15 +4860,15 @@ components:
           type: integer
         create_persistence_failures_total:
           type: integer
-          format: int64
+          x-format: int64
           description: Total schedule create mutations that failed to persist in this broker process.
         upsert_persistence_failures_total:
           type: integer
-          format: int64
+          x-format: int64
           description: Total schedule upsert mutations that failed to persist in this broker process.
         cancel_persistence_failures_total:
           type: integer
-          format: int64
+          x-format: int64
           description: Total schedule cancel mutations that failed to persist in this broker process.
         diagnostics:
           $ref: "#/components/schemas/DiagnosticSnapshot"
@@ -4970,10 +4970,10 @@ components:
           type: string
         estimated_record_count:
           type: integer
-          format: int64
+          x-format: int64
         estimated_storage_bytes:
           type: integer
-          format: int64
+          x-format: int64
         estimate_complete:
           type: boolean
         read_latency_avg_ms:
@@ -5015,8 +5015,8 @@ components:
       required: [resource, committed_event_count, size_bytes, sessions_active, subscriptions_active]
       properties:
         resource: { type: string }
-        committed_event_count: { type: integer, format: int64 }
-        size_bytes: { type: integer, format: int64 }
+        committed_event_count: { type: integer, x-format: int64 }
+        size_bytes: { type: integer, x-format: int64 }
         sessions_active: { type: integer }
         subscriptions_active: { type: integer }
 
@@ -5038,7 +5038,7 @@ components:
         resource: { type: string }
         active_leases: { type: integer }
         waiters: { type: integer }
-        oldest_lease_age_seconds: { type: integer, format: int64 }
+        oldest_lease_age_seconds: { type: integer, x-format: int64 }
 
     NoticeResourceCollection:
       type: object
@@ -5057,7 +5057,7 @@ components:
       properties:
         resource: { type: string }
         subscriptions_active: { type: integer }
-        notifications_received: { type: integer, format: int64 }
+        notifications_received: { type: integer, x-format: int64 }
         publishes_per_minute: { type: number }
 
     RpcResourceCollection:
@@ -5102,7 +5102,7 @@ components:
         pending_claims: { type: integer }
         next_run:
           type: [string, "null"]
-          format: date-time
+          x-format: date-time
 
     QueueRealmCollection:
       type: object
@@ -5146,8 +5146,8 @@ components:
         messages_dead_lettered: { type: integer }
         messages_total: { type: integer }
         oldest_backlog_age_seconds: { type: integer }
-        enqueue_success_total: { type: integer, format: int64 }
-        complete_success_total: { type: integer, format: int64 }
+        enqueue_success_total: { type: integer, x-format: int64 }
+        complete_success_total: { type: integer, x-format: int64 }
         in_rate_per_second: { type: number }
         out_rate_per_second: { type: number }
         status:
@@ -5186,8 +5186,8 @@ components:
         messages_dead_lettered: { type: integer }
         messages_total: { type: integer }
         oldest_backlog_age_seconds: { type: integer }
-        enqueue_success_total: { type: integer, format: int64 }
-        complete_success_total: { type: integer, format: int64 }
+        enqueue_success_total: { type: integer, x-format: int64 }
+        complete_success_total: { type: integer, x-format: int64 }
         in_rate_per_second: { type: number }
         out_rate_per_second: { type: number }
         status:
@@ -5241,8 +5241,8 @@ components:
         messages_dead_lettered: { type: integer }
         messages_total: { type: integer }
         oldest_backlog_age_seconds: { type: integer }
-        enqueue_success_total: { type: integer, format: int64 }
-        complete_success_total: { type: integer, format: int64 }
+        enqueue_success_total: { type: integer, x-format: int64 }
+        complete_success_total: { type: integer, x-format: int64 }
         in_rate_per_second: { type: number }
         out_rate_per_second: { type: number }
         status:
@@ -5280,8 +5280,8 @@ components:
         messages_dead_lettered: { type: integer }
         messages_total: { type: integer }
         oldest_backlog_age_seconds: { type: integer }
-        enqueue_success_total: { type: integer, format: int64 }
-        complete_success_total: { type: integer, format: int64 }
+        enqueue_success_total: { type: integer, x-format: int64 }
+        complete_success_total: { type: integer, x-format: int64 }
         in_rate_per_second: { type: number }
         out_rate_per_second: { type: number }
         status:
@@ -5337,8 +5337,8 @@ components:
         messages_dead_lettered: { type: integer }
         messages_total: { type: integer }
         oldest_backlog_age_seconds: { type: integer }
-        enqueue_success_total: { type: integer, format: int64 }
-        complete_success_total: { type: integer, format: int64 }
+        enqueue_success_total: { type: integer, x-format: int64 }
+        complete_success_total: { type: integer, x-format: int64 }
         in_rate_per_second: { type: number }
         out_rate_per_second: { type: number }
         status:
@@ -5366,16 +5366,16 @@ components:
       properties:
         route_family:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         realm: { type: string }
         area: { type: string }
         resource: { type: string }
         estimated_record_count:
           type: integer
-          format: int64
+          x-format: int64
         estimated_storage_bytes:
           type: integer
-          format: int64
+          x-format: int64
         estimate_complete:
           type: boolean
         read_latency_avg_ms:
@@ -5411,7 +5411,7 @@ components:
       properties:
         route_family:
           type: integer
-          format: int64
+          x-format: int64
         realm: { type: string }
         area: { type: string }
         resource: { type: string }
@@ -5440,7 +5440,7 @@ components:
       properties:
         route_family:
           type: integer
-          format: int64
+          x-format: int64
         realm: { type: string }
         area: { type: string }
         resource: { type: string }
@@ -5462,7 +5462,7 @@ components:
       properties:
         route_family:
           type: integer
-          format: int64
+          x-format: int64
         realm: { type: string }
         area: { type: string }
         resource: { type: string }
@@ -5499,22 +5499,22 @@ components:
       properties:
         route_family:
           type: integer
-          format: int64
+          x-format: int64
         realm: { type: string }
         area: { type: string }
         resource: { type: string }
         resource_offset:
           type: integer
-          format: int64
+          x-format: int64
         area_offset:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         realm_offset:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         created_at_ms:
           type: integer
-          format: int64
+          x-format: int64
         body:
           $ref: "#/components/schemas/KvByteValue"
         metadata:
@@ -5529,7 +5529,7 @@ components:
       properties:
         route_family:
           type: integer
-          format: int64
+          x-format: int64
         realm:
           type: [string, "null"]
         area:
@@ -5538,7 +5538,7 @@ components:
           type: [string, "null"]
         from_offset:
           type: integer
-          format: int64
+          x-format: int64
         limit:
           type: integer
         has_more:
@@ -5569,7 +5569,7 @@ components:
       properties:
         route_family:
           type: integer
-          format: int64
+          x-format: int64
         realm: { type: string }
         area: { type: string }
         resource: { type: string }
@@ -5584,7 +5584,7 @@ components:
           type: [string, "null"]
         executions_total:
           type: integer
-          format: int64
+          x-format: int64
         pending_handoffs:
           type: integer
           description: Current persisted handoff claims awaiting acknowledgement for this schedule operation.
@@ -5595,7 +5595,7 @@ components:
       properties:
         route_family:
           type: integer
-          format: int64
+          x-format: int64
         realm: { type: string }
         area: { type: string }
         resource: { type: string }
@@ -5611,10 +5611,10 @@ components:
       type: object
       required: [route_family, route, delivery_mode, triggered_at, outcome, matched_subscriptions, attempted_handoffs, accepted_handoffs]
       properties:
-        route_family: { type: integer, format: int64 }
+        route_family: { type: integer, x-format: int64 }
         route: { type: string }
         delivery_mode: { type: string, enum: [broadcast, single] }
-        triggered_at: { type: string, format: date-time }
+        triggered_at: { type: string, x-format: date-time }
         outcome: { type: string, enum: [handoff_accepted, no_live_subscriptions, no_handoff_accepted] }
         matched_subscriptions: { type: integer }
         attempted_handoffs: { type: integer }
@@ -5640,7 +5640,7 @@ components:
       properties:
         route_family:
           type: integer
-          format: int64
+          x-format: int64
         realm: { type: string }
         area: { type: string }
         resource: { type: string }
@@ -5650,12 +5650,12 @@ components:
           enum: [broadcast, single]
         fire_ms:
           type: integer
-          format: int64
+          x-format: int64
         fire_at: { type: string }
         claimed_at: { type: string }
         age_seconds:
           type: integer
-          format: int64
+          x-format: int64
         status: { type: string }
 
     ScheduleMissedObservationList:
@@ -5664,7 +5664,7 @@ components:
       properties:
         route_family:
           type: integer
-          format: int64
+          x-format: int64
         limit: { type: integer }
         observations:
           type: array
@@ -5692,7 +5692,7 @@ components:
       properties:
         route_family:
           type: integer
-          format: int64
+          x-format: int64
         realm: { type: string }
         area: { type: string }
         resource: { type: string }
@@ -5703,7 +5703,7 @@ components:
           type: [string, "null"]
         queued_token:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         expires_at:
           type: [string, "null"]
         acquired_at:
@@ -5719,7 +5719,7 @@ components:
       properties:
         route_family:
           type: integer
-          format: int64
+          x-format: int64
         limit: { type: integer }
         items:
           type: array
@@ -5746,7 +5746,7 @@ components:
       properties:
         route_family:
           type: integer
-          format: int64
+          x-format: int64
         realm: { type: string }
         area:
           type: [string, "null"]
@@ -5757,14 +5757,14 @@ components:
           type: [string, "null"]
         subscription_id:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         status: { type: string }
         notifications_received:
           type: integer
-          format: int64
+          x-format: int64
         publishes_total:
           type: integer
-          format: int64
+          x-format: int64
         publishes_per_minute:
           type: number
 
@@ -5774,7 +5774,7 @@ components:
       properties:
         route_family:
           type: integer
-          format: int64
+          x-format: int64
         limit: { type: integer }
         observations:
           type: array
@@ -5804,7 +5804,7 @@ components:
       properties:
         route_family:
           type: integer
-          format: int64
+          x-format: int64
         realm: { type: string }
         area: { type: string }
         resource: { type: string }
@@ -5820,12 +5820,12 @@ components:
           type: [string, "null"]
         age_seconds:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         worker_session_id:
           type: [string, "null"]
         requests_handled:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
         average_latency_ms:
           type: [number, "null"]
 
@@ -5835,7 +5835,7 @@ components:
       properties:
         route_family:
           type: integer
-          format: int64
+          x-format: int64
         limit: { type: integer }
         observations:
           type: array
@@ -5889,10 +5889,10 @@ components:
           $ref: "#/components/schemas/QueueAgeBuckets"
         enqueue_success_total:
           type: integer
-          format: int64
+          x-format: int64
         complete_success_total:
           type: integer
-          format: int64
+          x-format: int64
         in_rate_per_second:
           type: number
           description: Successful enqueues per second observed in the current warm actor window.
@@ -5943,10 +5943,10 @@ components:
       properties:
         family:
           type: integer
-          format: int64
+          x-format: int64
         watermark:
           type: integer
-          format: int64
+          x-format: int64
 
     StreamAreaWatermarkDetail:
       type: object
@@ -5969,10 +5969,10 @@ components:
       properties:
         family:
           type: integer
-          format: int64
+          x-format: int64
         watermark:
           type: integer
-          format: int64
+          x-format: int64
 
     LeaseResourceDetail:
       type: object
@@ -5986,7 +5986,7 @@ components:
         active_leases: { type: integer }
         oldest_lease_age_seconds:
           type: integer
-          format: int64
+          x-format: int64
         diagnostics:
           $ref: "#/components/schemas/DiagnosticSnapshot"
 
@@ -6037,7 +6037,7 @@ components:
           description: All live pending requests for this operation on the current broker process.
         requests_handled_by_live_workers:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
           description: Complete handled-call counters from exact live registrations for this operation. Null when a matching wildcard registration makes per-operation attribution unavailable. Not a historical total.
         slowest_worker_average_latency_ms:
           type: [number, "null"]
@@ -6089,7 +6089,7 @@ components:
           description: Live in-memory pending requests waiting for a worker on this broker process. Not durable across disconnect or restart.
         requests_handled_by_live_workers:
           type: [integer, "null"]
-          format: int64
+          x-format: int64
           description: Terminal requests handled by currently live registrations matching this operation. Null when wildcard workers prevent attributing their counters to this operation. Not a historical total.
         slowest_worker_average_latency_ms:
           type: number
@@ -6180,10 +6180,10 @@ components:
       properties:
         message_id:
           type: integer
-          format: int64
+          x-format: int64
         family:
           type: integer
-          format: int64
+          x-format: int64
         realm:
           type: string
         area:
@@ -6204,7 +6204,7 @@ components:
       properties:
         route_family:
           type: integer
-          format: int64
+          x-format: int64
           description: Route Family where this live subscription is registered.
         subscription_id:
           type: integer
@@ -6240,7 +6240,7 @@ components:
       properties:
         route_family:
           type: integer
-          format: int64
+          x-format: int64
           description: Route Family where this live worker is registered.
         session_id:
           type: string
@@ -6276,7 +6276,7 @@ components:
       properties:
         route_family:
           type: integer
-          format: int64
+          x-format: int64
           description: Route Family where this pending request is tracked.
         correlation_id:
           type: string
