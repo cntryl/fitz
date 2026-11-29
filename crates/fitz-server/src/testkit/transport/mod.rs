@@ -2,8 +2,8 @@ mod clients_and_frames;
 mod server;
 mod stream_commit;
 
-pub(super) const TEST_ISSUER: &str = "https://idp.example";
-pub(super) const TEST_AUDIENCE: &str = "fitz-broker";
+pub(crate) const TEST_ISSUER: &str = "https://idp.example";
+pub(crate) const TEST_AUDIENCE: &str = "fitz-broker";
 pub(super) const TEST_RUNTIME_AUTH_SECRET: &str = "test-secret-key";
 
 pub use clients_and_frames::{
