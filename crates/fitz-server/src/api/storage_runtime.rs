@@ -10,6 +10,7 @@ use tracing::{debug, info, warn};
 mod backoff;
 mod contention;
 const STORAGE_STARTUP_ADMISSION_TIMEOUT: Duration = Duration::from_secs(60);
+const STORAGE_WRITER_HANDOFF_TIMEOUT: Duration = Duration::from_secs(90);
 const STORAGE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
 const STORAGE_SHUTDOWN_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
 const STORAGE_SHUTDOWN_RETRY_DELAY: Duration = Duration::from_millis(50);
@@ -149,7 +150,12 @@ async fn init_memory(
     info!("Initializing in-memory storage (ephemeral, no persistence)");
 
     let open_options = build_midge_open_options(cntryl_midge::OpenOptions::in_memory(), config)?;
-    let attempt = open_and_provision(open_options, config.route_families.clone()).await?;
+    let attempt = open_and_provision(
+        open_options,
+        config.route_families.clone(),
+        matches!(&config.storage_writer_handoff, Ok(Some(_))),
+    )
+    .await?;
     if shutdown_requested(shutdown) {
         shutdown_cancelled_open_attempt(attempt).await?;
         return Ok(StorageInitOutcome::ShutdownRequested);
@@ -192,6 +198,7 @@ async fn open_local_disk_with_retry(
     open_with_retry(
         open_options,
         config.route_families.clone(),
+        matches!(&config.storage_writer_handoff, Ok(Some(_))),
         shutdown,
         contention::is_retryable,
         |attempt, elapsed, delay, error| {
@@ -205,6 +212,7 @@ async fn open_local_disk_with_retry(
 async fn open_with_retry<P, L, C>(
     open_options: cntryl_midge::OpenOptions,
     route_families: Vec<u32>,
+    writer_handoff_enabled: bool,
     shutdown: &mut watch::Receiver<Option<ShutdownSignal>>,
     should_retry: P,
     log_contention: L,
@@ -222,14 +230,25 @@ where
         if shutdown_requested(shutdown) {
             return Ok(None);
         }
-        let attempt = open_and_provision(open_options.clone(), route_families.clone()).await?;
+        let attempt = open_and_provision(
+            open_options.clone(),
+            route_families.clone(),
+            writer_handoff_enabled,
+        )
+        .await?;
         if shutdown_requested(shutdown) {
             shutdown_cancelled_open_attempt(attempt).await?;
             return Ok(None);
         }
         match attempt {
             OpenAttempt::Ready(store) => return Ok(Some(store)),
-            OpenAttempt::OpenFailed(error) if should_retry(&error) => {
+            OpenAttempt::OpenFailed(error)
+                if if writer_handoff_enabled {
+                    matches!(error, cntryl_midge::MidgeError::Busy(_))
+                } else {
+                    should_retry(&error)
+                } =>
+            {
                 let delay = backoff::retry_delay(retry_attempt);
                 retry_attempt = retry_attempt.saturating_add(1);
                 log_contention(retry_attempt, retry_started_at.elapsed(), delay, &error);
@@ -248,21 +267,50 @@ where
 async fn open_and_provision(
     open_options: cntryl_midge::OpenOptions,
     route_families: Vec<u32>,
+    writer_handoff_enabled: bool,
 ) -> BootResult<OpenAttempt> {
-    tokio::task::spawn_blocking(move || match cntryl_midge::Engine::open(open_options) {
-        Ok(engine) => match ensure_column_families(&engine, &route_families).and_then(|()| {
-            ensure_startup_write_admission(&engine, STORAGE_STARTUP_ADMISSION_TIMEOUT)
-        }) {
-            Ok(()) => OpenAttempt::Ready(engine),
-            Err(error) => OpenAttempt::ProvisionFailed {
-                engine,
-                error: error.to_string(),
+    tokio::task::spawn_blocking(move || {
+        match open_midge_engine(open_options, writer_handoff_enabled) {
+            Ok(engine) => match ensure_column_families(&engine, &route_families).and_then(|()| {
+                ensure_startup_write_admission(&engine, STORAGE_STARTUP_ADMISSION_TIMEOUT)
+            }) {
+                Ok(()) => OpenAttempt::Ready(engine),
+                Err(error) => OpenAttempt::ProvisionFailed {
+                    engine,
+                    error: error.to_string(),
+                },
             },
-        },
-        Err(error) => OpenAttempt::OpenFailed(error),
+            Err(error) => OpenAttempt::OpenFailed(error),
+        }
     })
     .await
     .map_err(|error| format!("Midge open task failed: {error}").into())
+}
+
+fn open_midge_engine(
+    open_options: cntryl_midge::OpenOptions,
+    writer_handoff_enabled: bool,
+) -> Result<cntryl_midge::Engine, cntryl_midge::MidgeError> {
+    if !writer_handoff_enabled {
+        return cntryl_midge::Engine::open(open_options);
+    }
+
+    match cntryl_midge::Engine::open(open_options.clone()) {
+        Ok(engine) => Ok(engine),
+        Err(cntryl_midge::MidgeError::LeaseHeld(_)) => {
+            match cntryl_midge::Engine::prepare_replacement(
+                open_options.clone(),
+                STORAGE_WRITER_HANDOFF_TIMEOUT,
+            ) {
+                Ok(prepared) => prepared.promote(STORAGE_WRITER_HANDOFF_TIMEOUT),
+                Err(cntryl_midge::MidgeError::LeaseUnavailable(_)) => {
+                    cntryl_midge::Engine::open(open_options)
+                }
+                Err(error) => Err(error),
+            }
+        }
+        Err(error) => Err(error),
+    }
 }
 
 async fn finish_open_attempt(
@@ -488,6 +536,10 @@ fn build_midge_open_options(
     let open_options = open_options
         .lease_ttl(config.storage_lease_ttl())
         .runtime_response_timeout(STORAGE_RUNTIME_RESPONSE_TIMEOUT);
+    let open_options = match config.midge_writer_handoff() {
+        Some(handoff) => open_options.writer_handoff(handoff),
+        None => open_options,
+    };
 
     open_options
         .build()
@@ -531,8 +583,14 @@ async fn init_cloud(
         ),
         config,
     )?;
-    let Some(store) =
-        open_cloud_with_retry(open_options, config.route_families.clone(), cloud, shutdown).await?
+    let Some(store) = open_cloud_with_retry(
+        open_options,
+        config.route_families.clone(),
+        matches!(&config.storage_writer_handoff, Ok(Some(_))),
+        cloud,
+        shutdown,
+    )
+    .await?
     else {
         return Ok(StorageInitOutcome::ShutdownRequested);
     };
@@ -550,12 +608,14 @@ async fn init_cloud(
 async fn open_cloud_with_retry(
     open_options: cntryl_midge::OpenOptions,
     route_families: Vec<u32>,
+    writer_handoff_enabled: bool,
     cloud: &CloudStorageConfig,
     shutdown: &mut watch::Receiver<Option<ShutdownSignal>>,
 ) -> BootResult<Option<cntryl_midge::Engine>> {
     open_with_retry(
         open_options,
         route_families,
+        writer_handoff_enabled,
         shutdown,
         contention::is_retryable,
         |attempt, elapsed, delay, error| {

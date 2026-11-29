@@ -505,6 +505,7 @@ impl TestServer {
             },
             storage_lease_ttl_seconds: 30,
             storage_lease_ttl_error: None,
+            storage_writer_handoff: Ok(None),
             queue_write_policy_error: None,
             queue_loss_window_ms: 100,
             queue_loss_window_error: None,

@@ -6,6 +6,7 @@ mod cloud_storage;
 mod queue_attempts;
 mod queue_retention;
 mod storage_local_and_stream;
+mod writer_handoff;
 
 #[test]
 #[serial]

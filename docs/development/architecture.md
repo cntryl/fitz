@@ -837,6 +837,15 @@ attempting in-process lease reacquisition. Midge independently enforces the
 monotonic lease-valid-until deadline during provider renewal and fails closed on
 malformed cloud lease expiration. Fitz configures that deadline through
 `FITZ_STORAGE_LEASE_TTL_SECS`; Midge renews at one third of the TTL.
+
+When `FITZ_STORAGE_WRITER_GENERATION` enables Midge's writer handoff,
+Fitz observes Midge's state channel and reconciles it with
+`Engine::writer_state()`. `Draining` withdraws storage readiness, `Serving`
+restores it if a replacement attempt is deferred, and `Retired` after a drain
+transition triggers immediate broker shutdown. A `Retired` state without an
+observed drain transition remains a fatal writer-lease failure. Midge owns the
+transaction drain deadline; Fitz does not add its application session-drain
+grace to a writer handoff.
 ### Configuration
 **Type:** `BootConfig`
 ```rust

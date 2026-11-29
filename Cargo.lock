@@ -408,9 +408,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge"
-version = "0.6.2"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8846edc97f276720bef79180955ef2f477b7240ac8a25640b8c5dd13e043faf"
+checksum = "f9061dc50ff5fea668ab61e4897e12903278f039c58052391bea7104241f0888"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -437,9 +437,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-core"
-version = "0.6.2"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "154bccfcd407aad4e55cda195eed767d82eeedf113b9424c4e3b8f2330d60616"
+checksum = "27d1674b120c1ff2a57bc6a48232d458988b88ac6f636444e442994d88b3a137"
 dependencies = [
  "bytes",
  "crc32c",
@@ -455,9 +455,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-durability"
-version = "0.6.2"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9295fd5ef4b231fa3d4f358c956468ef7858e0dcce2f9386df757c33e2a7d8df"
+checksum = "f5ec08eb3f6a3363638cfed2c79b77543df2f061358ebce8f7f0b16e0d835c83"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -482,9 +482,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-storage"
-version = "0.6.2"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9595e9f386010409b90b9db7c1d127d6376b55dca3e3e53a01d9768974bbad81"
+checksum = "79c069d2f493394570f578a21c11216c765b2a7b85b0a4b2c73f2f538b8022db"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -514,9 +514,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-table"
-version = "0.6.2"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d3acead56a681067405cad754a586f25ef725e4cda7f2613070de351ce97755"
+checksum = "9002a43abdbae2f107b691e760e9a6dd32470af1630467e2f7e689316cab2749"
 dependencies = [
  "arc-swap",
  "bytes",

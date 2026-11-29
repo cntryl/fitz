@@ -43,6 +43,53 @@ async fn should_reopen_storage_given_clean_shutdown() {
 }
 
 #[tokio::test]
+async fn should_replace_local_writer_given_a_higher_configured_generation() {
+    // Arrange
+    let tempdir = TempDir::new().expect("tempdir");
+    let db_path = tempdir.path().join("fitz-local-writer-handoff");
+    let first_config = BootConfig::with_local_storage(db_path.to_string_lossy().to_string())
+        .with_storage_writer_handoff(
+            std::num::NonZeroU64::new(1).expect("nonzero generation"),
+            None,
+        );
+    let state_changes = first_config
+        .storage_writer_state_changes()
+        .expect("writer state observer");
+    let first = init(&first_config).await.expect("open generation one");
+    assert_eq!(first.writer_state(), cntryl_midge::WriterState::Serving);
+    let replacement_config = BootConfig::with_local_storage(db_path.to_string_lossy().to_string())
+        .with_storage_writer_handoff(
+            std::num::NonZeroU64::new(2).expect("nonzero generation"),
+            None,
+        );
+
+    // Act
+    let replacement = tokio::time::timeout(Duration::from_secs(5), init(&replacement_config))
+        .await
+        .expect("higher generation should finish the local writer handoff")
+        .expect("open replacement generation");
+
+    // Assert
+    assert_eq!(
+        replacement.writer_state(),
+        cntryl_midge::WriterState::Serving
+    );
+    assert_eq!(first.writer_state(), cntryl_midge::WriterState::Retired);
+    let receiver = state_changes
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let states = receiver
+        .try_iter()
+        .map(|change| change.state)
+        .collect::<Vec<_>>();
+    assert!(states.contains(&cntryl_midge::WriterState::Draining));
+    assert!(states.contains(&cntryl_midge::WriterState::Retired));
+    drop(receiver);
+    shutdown_store(first);
+    shutdown_store(replacement);
+}
+
+#[tokio::test]
 async fn should_retry_local_disk_open_given_active_writer_lease_when_holder_releases() {
     // Arrange
     let tempdir = TempDir::new().expect("tempdir");

@@ -349,7 +349,11 @@ async fn boot_initialized(
     }
 
     runtime.mark_storage_ready();
-    shutdown.monitor_storage(runtime.clone(), Arc::downgrade(&shutdown_context.store));
+    shutdown.monitor_storage(
+        runtime.clone(),
+        Arc::downgrade(&shutdown_context.store),
+        config.storage_writer_state_changes(),
+    );
 
     let domains = match register_domains_stage(&router, &shutdown_context.store, &runtime, &config)
     {
@@ -634,9 +638,10 @@ async fn shutdown_broker(
         let failure = match signal {
             ShutdownSignal::ActorFailure => "fatal domain actor failure",
             ShutdownSignal::StorageLeaseFailure => "primary Midge writer lease became unhealthy",
-            ShutdownSignal::CtrlC | ShutdownSignal::Sigterm | ShutdownSignal::DrainRequested => {
-                unreachable!()
-            }
+            ShutdownSignal::StorageWriterHandoff
+            | ShutdownSignal::CtrlC
+            | ShutdownSignal::Sigterm
+            | ShutdownSignal::DrainRequested => unreachable!(),
         };
         return match shutdown_result {
             Ok(()) => Err(failure.into()),
@@ -763,6 +768,9 @@ fn immediate_close_reason(signal: ShutdownSignal) -> String {
         }
         ShutdownSignal::StorageLeaseFailure => {
             "broker stopped after losing the Midge writer lease".to_string()
+        }
+        ShutdownSignal::StorageWriterHandoff => {
+            "broker stopped after Midge handed off the storage writer".to_string()
         }
         ShutdownSignal::Sigterm | ShutdownSignal::DrainRequested => unreachable!(),
     }

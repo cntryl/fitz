@@ -150,6 +150,8 @@ For the auth and browser-perimeter checklist, see
 | FITZ_STORAGE_CACHE_PATH | Filesystem path | ./.fitz-cloud-cache | Local cache path for cloud-backed storage mode. |
 | FITZ_STORAGE_CLOUD_DURABILITY | background or strict | background | Cloud policy for broker-selected Schedule writes. KV and Stream require a client choice on COMMIT: Buffered always uses CloudAsync and Sync always uses CloudStrict. `background` completes at Midge's local cloud commit barrier and uploads asynchronously; `strict` waits for provider acknowledgement. |
 | FITZ_STORAGE_LEASE_TTL_SECS | Integer seconds, at least 30 | 30 | TTL for the embedded Midge primary storage-writer lease. Midge renews at one third of this interval. Increasing it reduces provider lease traffic but extends takeover after an ungraceful failure; graceful shutdown explicitly releases the lease. |
+| FITZ_STORAGE_WRITER_GENERATION | Positive unsigned integer | Unset | Enables Midge generation-ordered writer handoff for shared local or cloud storage. The operator must supply a strictly higher value for each replacement deployment and image rollback; Fitz never generates this value. Rejected in memory mode. |
+| FITZ_STORAGE_WRITER_DRAIN_GRACE_MS | Unsigned integer milliseconds | 250 ms (Midge default) | Optional transaction drain grace for a configured writer handoff. Unset preserves Midge's default; setting this without `FITZ_STORAGE_WRITER_GENERATION` fails startup. |
 | FITZ_STORAGE_MEMTABLE_BYTES | Unsigned integer byte count | Auto | Optional explicit memtable size override for embedded engine. |
 | FITZ_SCHEDULE_PRELOAD_TIMEOUT_SECS | Positive integer second count | 120 | Maximum aggregate wait for required Schedule actor preload during startup. Expiry fails startup with an explicit timeout rather than leaving the broker wedged indefinitely. |
 | FITZ_QUEUE_WRITE_POLICY | legacy `fast` only | unset | Deprecated: Queue persistence is always best effort. `fast` is accepted for compatibility; `buffered`, `strict`, and other values fail startup. |
@@ -162,6 +164,15 @@ For the auth and browser-perimeter checklist, see
 | FITZ_STREAM_MAX_SUBSCRIPTIONS_PER_SESSION | Positive integer | 10000 | Total retained Stream registrations per session across exact and wildcard selectors. |
 | FITZ_STREAM_SUBSCRIPTION_BUDGET_BYTES | Positive integer | 134217728 | Retained Stream registration charges across one broker. Each registration costs 512 bytes plus the original selector and canonical selector path lengths in bytes. |
 | FITZ_MIN_MEMORY_BYTES | Unsigned integer byte count | 134217728 | Startup preflight minimum cgroup memory threshold. Set 0 to bypass memory-limit check. |
+
+For the first migration from a legacy Midge writer, stop that writer cleanly
+before starting Fitz with `FITZ_STORAGE_WRITER_GENERATION`. For each later
+replacement using the same shared storage, increase the generation, including
+when rolling back to an earlier Fitz image. A handoff makes `/healthz` and
+`/readyz` unavailable while the incumbent drains; Fitz restores readiness if
+Midge resumes `Serving`, and shuts down promptly after Midge reports
+`Retired`. This uses Midge's transaction drain grace, not the longer
+`FITZ_DRAIN_GRACE_SECONDS` session drain.
 
 Schedule persistence follows the selected storage mode. `memory` mode uses
 best-effort writes and does not promise restart recovery. Persistent local mode
