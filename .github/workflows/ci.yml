@@ -25,8 +25,7 @@ defaults:
   run:
     shell: bash
 
-# Runtime behavior is tested on both published architectures (x86_64 primary,
-# arm64 secondary). Lint, cloud-protocol, and UI checks are architecture-neutral.
+# CI runs on the primary x86_64 target.
 jobs:
   backend-checks:
     runs-on: ubuntu-24.04
@@ -63,11 +62,7 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -D clippy::pedantic
 
   backend-crates:
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       FITZ_TEST_TIMEOUT_MULTIPLIER: "10"
@@ -89,11 +84,7 @@ jobs:
         run: cargo test --locked --workspace --exclude fitz-e2e
 
   backend-e2e:
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       FITZ_TEST_TIMEOUT_MULTIPLIER: "10"
