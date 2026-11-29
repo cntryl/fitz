@@ -23,6 +23,21 @@ impl Default for StreamSubscriptionLimits {
 }
 
 impl StreamSubscriptionLimits {
+    #[must_use]
+    pub const fn new(per_session: NonZeroUsize, bytes: NonZeroUsize) -> Self {
+        Self { per_session, bytes }
+    }
+
+    #[must_use]
+    pub const fn max_per_session(self) -> usize {
+        self.per_session.get()
+    }
+
+    #[must_use]
+    pub const fn budget_bytes(self) -> usize {
+        self.bytes.get()
+    }
+
     ///
     /// # Errors
     /// Returns an error if a configured subscription limit is malformed or out of bounds.

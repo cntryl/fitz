@@ -559,6 +559,60 @@ fn should_scope_capability_field_ids_to_handshake_messages() {
     assert_eq!(range.get(&encoded), Some(&b"core"[..]));
 }
 
+#[test]
+fn should_reject_a_truncated_registration_limits_field_in_hello() {
+    // Arrange
+    let value = payload(
+        b"hello",
+        &[
+            (CAPABILITY_IDS_FIELD_ID, &[0, 0]),
+            (REGISTRATION_LIMITS_FIELD_ID, &[0; 23]),
+        ],
+    );
+
+    // Act
+    let result = decode_payload(
+        &value,
+        HELLO_MESSAGE_TYPE,
+        ExtensionDirection::BrokerToClient,
+        true,
+    );
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(ExtensionError::InvalidRegistrationLimits)
+    ));
+}
+
+#[test]
+fn should_reject_a_duplicate_registration_limits_field_in_hello() {
+    // Arrange
+    let limits = [0; 24];
+    let value = payload(
+        b"hello",
+        &[
+            (CAPABILITY_IDS_FIELD_ID, &[0, 0]),
+            (REGISTRATION_LIMITS_FIELD_ID, &limits),
+            (REGISTRATION_LIMITS_FIELD_ID, &limits),
+        ],
+    );
+
+    // Act
+    let result = decode_payload(
+        &value,
+        HELLO_MESSAGE_TYPE,
+        ExtensionDirection::BrokerToClient,
+        true,
+    );
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(ExtensionError::KnownSingletonRepeated)
+    ));
+}
+
 proptest! {
     #[test]
     fn should_return_only_in_bounds_core_ranges_for_arbitrary_payloads(

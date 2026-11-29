@@ -101,6 +101,8 @@ pub struct HeaderLabels {
     pub flags: HeaderFlags,
     /// Validated optional payload fields; these are not serialized in the fixed header.
     pub extensions: crate::protocol::wire3::extensions::KnownFields,
+    /// Session-negotiated Stream SUBSCRIBE reply shape.
+    pub stream_gap_seq: bool,
 }
 
 impl HeaderLabels {
@@ -111,6 +113,7 @@ impl HeaderLabels {
             correlation: None,
             flags: HeaderFlags::none(),
             extensions: crate::protocol::wire3::extensions::KnownFields::none(),
+            stream_gap_seq: false,
         }
     }
 
@@ -121,6 +124,7 @@ impl HeaderLabels {
             correlation,
             flags: HeaderFlags::none(),
             extensions: crate::protocol::wire3::extensions::KnownFields::none(),
+            stream_gap_seq: false,
         }
     }
 }

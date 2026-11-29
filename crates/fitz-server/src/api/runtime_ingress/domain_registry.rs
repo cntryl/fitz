@@ -4,6 +4,8 @@ use super::{Bytes, ChannelId};
 
 type AuthRouteExtractor =
     for<'a> fn(u16, &'a [u8]) -> Result<Option<std::borrow::Cow<'a, str>>, String>;
+type MultiRouteAuthExtractor =
+    for<'a> fn(&'a [u8]) -> Result<Vec<std::borrow::Cow<'a, str>>, String>;
 type AuthRouteCanonicalizer = for<'a> fn(&'a str) -> Result<std::borrow::Cow<'a, str>, String>;
 type RequestEnvelopeBuilder = fn(
     crate::runtime::DomainKind,
@@ -50,7 +52,7 @@ pub(crate) struct IngressDomainDescriptor {
     /// Messages whose route is a pattern only when it carries a wildcard.
     wildcard_selector_message_ids: &'static [u16],
     /// Messages authorized against every route in a batch payload.
-    multi_route_message_ids: &'static [u16],
+    multi_route_auth: Option<(u16, MultiRouteAuthExtractor)>,
     /// Messages with no success ACK whose broker-synthesized failures are
     /// answered as a terminal reply keyed by the request's own id.
     terminal_reply_message_ids: &'static [u16],
@@ -98,8 +100,16 @@ impl IngressDomainDescriptor {
         self.wildcard_selector_message_ids.contains(&msg_type)
     }
 
-    pub(super) fn is_multi_route(&self, msg_type: u16) -> bool {
-        self.multi_route_message_ids.contains(&msg_type)
+    pub(super) fn extract_multi_route_auth<'a>(
+        &self,
+        msg_type: u16,
+        payload: &'a [u8],
+    ) -> Result<Vec<std::borrow::Cow<'a, str>>, String> {
+        let (_, extract) = self
+            .multi_route_auth
+            .filter(|(id, _)| *id == msg_type)
+            .ok_or_else(|| "message has no multi-route authorization extractor".to_string())?;
+        extract(payload)
     }
 
     pub(super) fn answers_with_terminal_reply(&self, msg_type: u16) -> bool {
@@ -176,7 +186,7 @@ const INGRESS_DOMAIN_DESCRIPTORS: &[IngressDomainDescriptor; 7] = &[
         build_request_envelope: crate::dispatch::build_request_envelope,
         pattern_registration_message_ids: &[109, 110],
         wildcard_selector_message_ids: &[112],
-        multi_route_message_ids: &[],
+        multi_route_auth: Some((113, crate::protocol::kv_codec::extract_batch_auth_routes)),
         terminal_reply_message_ids: &[],
     },
     IngressDomainDescriptor {
@@ -190,7 +200,7 @@ const INGRESS_DOMAIN_DESCRIPTORS: &[IngressDomainDescriptor; 7] = &[
         build_request_envelope: crate::dispatch::build_request_envelope,
         pattern_registration_message_ids: &[207, 208],
         wildcard_selector_message_ids: &[202],
-        multi_route_message_ids: &[],
+        multi_route_auth: None,
         terminal_reply_message_ids: &[],
     },
     IngressDomainDescriptor {
@@ -204,7 +214,7 @@ const INGRESS_DOMAIN_DESCRIPTORS: &[IngressDomainDescriptor; 7] = &[
         build_request_envelope: crate::dispatch::build_request_envelope,
         pattern_registration_message_ids: &[501],
         wildcard_selector_message_ids: &[],
-        multi_route_message_ids: &[],
+        multi_route_auth: None,
         terminal_reply_message_ids: &[],
     },
     IngressDomainDescriptor {
@@ -218,7 +228,7 @@ const INGRESS_DOMAIN_DESCRIPTORS: &[IngressDomainDescriptor; 7] = &[
         build_request_envelope: crate::dispatch::build_request_envelope,
         pattern_registration_message_ids: &[607, 608],
         wildcard_selector_message_ids: &[604],
-        multi_route_message_ids: &[],
+        multi_route_auth: None,
         terminal_reply_message_ids: &[],
     },
     IngressDomainDescriptor {
@@ -232,7 +242,7 @@ const INGRESS_DOMAIN_DESCRIPTORS: &[IngressDomainDescriptor; 7] = &[
         build_request_envelope: crate::dispatch::build_request_envelope,
         pattern_registration_message_ids: &[300, 301],
         wildcard_selector_message_ids: &[],
-        multi_route_message_ids: &[],
+        multi_route_auth: None,
         terminal_reply_message_ids: &[302],
     },
     IngressDomainDescriptor {
@@ -246,7 +256,7 @@ const INGRESS_DOMAIN_DESCRIPTORS: &[IngressDomainDescriptor; 7] = &[
         build_request_envelope: crate::dispatch::build_request_envelope,
         pattern_registration_message_ids: &[407, 408, 410],
         wildcard_selector_message_ids: &[],
-        multi_route_message_ids: &[],
+        multi_route_auth: None,
         terminal_reply_message_ids: &[],
     },
     IngressDomainDescriptor {
@@ -260,7 +270,10 @@ const INGRESS_DOMAIN_DESCRIPTORS: &[IngressDomainDescriptor; 7] = &[
         build_request_envelope: crate::dispatch::build_request_envelope,
         pattern_registration_message_ids: &[703, 704],
         wildcard_selector_message_ids: &[],
-        multi_route_message_ids: &[706],
+        multi_route_auth: Some((
+            706,
+            crate::protocol::schedule_codec::extract_batch_auth_routes,
+        )),
         terminal_reply_message_ids: &[],
     },
 ];
@@ -288,6 +301,9 @@ fn manifest_authorization_policy(
         ManifestAuthorization::KvBeginMode => Some(AuthorizationPolicy::KvBeginModeScoped),
         ManifestAuthorization::WildcardRead => {
             Some(AuthorizationPolicy::WildcardScoped(Access::Read))
+        }
+        ManifestAuthorization::MultiRouteRead => {
+            Some(AuthorizationPolicy::MultiRouteScoped(Access::Read))
         }
         ManifestAuthorization::MultiRouteWrite => {
             Some(AuthorizationPolicy::MultiRouteScoped(Access::Write))
@@ -320,6 +336,7 @@ mod tests {
             correlation: None,
             ack_requested: false,
             extensions: crate::protocol::wire3::extensions::KnownFields::none(),
+            stream_gap_seq: false,
             received_at: std::time::Instant::now(),
         }
     }
@@ -388,6 +405,13 @@ mod tests {
             (
                 100,
                 Some((DomainKind::Kv, AuthorizationPolicy::KvBeginModeScoped)),
+            ),
+            (
+                113,
+                Some((
+                    DomainKind::Kv,
+                    AuthorizationPolicy::MultiRouteScoped(crate::auth::Access::Read),
+                )),
             ),
             (
                 200,
@@ -464,7 +488,7 @@ mod tests {
     fn should_preserve_invalid_message_rejections() {
         // Arrange
         let cases = [
-            111, 113, 199, 209, 201, 205, 299, 305, 306, 399, 409, 404, 504, 505, 609, 611, 699,
+            111, 114, 199, 209, 201, 205, 299, 305, 306, 399, 409, 404, 504, 505, 609, 611, 699,
             705, 707, 799,
         ];
 

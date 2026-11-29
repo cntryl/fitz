@@ -110,6 +110,90 @@ pub(super) fn ingress_descriptor(
     crate::api::runtime_ingress::domain_registry::IngressDomainPolicy::descriptor_for_domain(domain)
 }
 
+impl super::domain_frame_dispatcher::DomainFrameDispatcher {
+    fn derive_auth_route_for_frame(
+        domain: DispatchDomain,
+        msg_type: crate::protocol::message::MessageType,
+        payload: &[u8],
+    ) -> Result<Option<Cow<'_, str>>, String> {
+        extract_auth_route_for_domain(domain, msg_type.as_u16(), payload).and_then(|route| {
+            route
+                .map(|route| {
+                    let manifest_entry = crate::protocol::manifest::client_entry(msg_type)
+                        .map_err(str::to_string)?;
+                    if let Some(required_scheme) = manifest_entry.route_scheme {
+                        let required_prefix = format!("{required_scheme}://");
+                        if !route.starts_with(&required_prefix) {
+                            return Err(format!(
+                                "message {} requires {required_scheme} route scheme",
+                                msg_type.as_u16()
+                            ));
+                        }
+                    }
+                    Ok(route)
+                })
+                .transpose()
+        })
+    }
+
+    pub(super) fn resolve_authorization_targets(
+        domain: DispatchDomain,
+        msg_type: crate::protocol::message::MessageType,
+        payload: &[u8],
+        policy: AuthorizationPolicy,
+    ) -> Result<(AuthorizationTargets<'_>, crate::auth::Access), String> {
+        match policy {
+            AuthorizationPolicy::SessionOwned => Ok((
+                AuthorizationTargets::SessionOwned,
+                crate::auth::Access::Read,
+            )),
+            AuthorizationPolicy::WildcardScoped(access) => Ok((
+                AuthorizationTargets::Single(Cow::Borrowed(domain.wildcard_route())),
+                access,
+            )),
+            AuthorizationPolicy::KvBeginModeScoped => {
+                let access = Self::kv_begin_access(payload)?;
+                let route = Self::derive_auth_route_for_frame(domain, msg_type, payload)?
+                    .ok_or_else(|| "KV BEGIN authorization route missing".to_string())?;
+                Ok((AuthorizationTargets::Single(route), access))
+            }
+            AuthorizationPolicy::MultiRouteScoped(access) => {
+                let routes = ingress_descriptor(domain)
+                    .extract_multi_route_auth(msg_type.as_u16(), payload)?;
+                Ok((AuthorizationTargets::Multiple(routes), access))
+            }
+            AuthorizationPolicy::RouteScoped(access) => {
+                let target = Self::derive_auth_route_for_frame(domain, msg_type, payload)?
+                    .ok_or_else(|| {
+                        format!(
+                            "{} route-scoped authorization route missing",
+                            domain.as_str()
+                        )
+                    })?;
+                let target = if is_pattern_authorization_target(
+                    domain,
+                    msg_type.as_u16(),
+                    target.as_ref(),
+                ) {
+                    AuthorizationTargets::Registration(target)
+                } else {
+                    AuthorizationTargets::Single(target)
+                };
+                Ok((target, access))
+            }
+        }
+    }
+
+    /// Authorize BEGIN by the mode the KV codec itself decodes, so ingress can
+    /// never admit a BEGIN the domain would reject as malformed.
+    fn kv_begin_access(payload: &[u8]) -> Result<crate::auth::Access, String> {
+        Ok(match crate::protocol::kv_codec::begin_mode(payload)? {
+            crate::domains::kv::TxMode::ReadOnly => crate::auth::Access::Read,
+            crate::domains::kv::TxMode::ReadWrite => crate::auth::Access::Write,
+        })
+    }
+}
+
 pub(super) enum AuthorizationTargets<'a> {
     SessionOwned,
     Single(Cow<'a, str>),
@@ -158,6 +242,7 @@ pub(super) struct DomainDispatchRequest<'a> {
     /// Header flags the client set on this request.
     pub(super) flags: crate::protocol::wire2::header::HeaderFlags,
     pub(super) extensions: crate::protocol::wire3::extensions::KnownFields,
+    pub(super) stream_gap_seq: bool,
     pub(super) received_at: std::time::Instant,
 }
 

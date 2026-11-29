@@ -196,6 +196,10 @@ async fn process_frame(
                 correlation: message.correlation,
                 flags: message.flags,
                 extensions: message.extensions,
+                stream_gap_seq: message.msg_type.as_u16() == 607
+                    && session.supports_capability(
+                        crate::protocol::wire3::STREAM_GAP_SEQUENCE_CAPABILITY_ID,
+                    ),
             },
             received_at,
         )

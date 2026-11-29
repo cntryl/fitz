@@ -1,6 +1,9 @@
 //! HELLO answers CONNECT on session establishment.
 
 use super::*;
+use crate::protocol::wire3::extensions::{
+    decode_payload, ExtensionDirection, RegistrationLimits, HELLO_MESSAGE_TYPE,
+};
 
 struct CapturingEncodedFrameSink(Arc<std::sync::Mutex<Vec<crate::runtime::EncodedClientFrame>>>);
 
@@ -17,14 +20,12 @@ impl MailboxSink for CapturingEncodedFrameSink {
     }
 }
 
-#[test]
-fn should_answer_connect_with_hello_as_the_first_frame() {
-    // Arrange
-    // HELLO must reach the client before any domain response, so the client
-    // learns the version and limits in force before it reads an answer.
+fn open_and_capture(
+    router: &crate::runtime::Router,
+    ingress: &RuntimeIngress,
+    session_id: u64,
+) -> (IngressDecision, Vec<crate::runtime::EncodedClientFrame>) {
     let rt = tokio::runtime::Runtime::new().unwrap();
-    let router = Arc::new(crate::runtime::Router::new());
-    let session_id = 9_100;
     let frames = Arc::new(std::sync::Mutex::new(Vec::<
         crate::runtime::EncodedClientFrame,
     >::new()));
@@ -36,11 +37,9 @@ fn should_answer_connect_with_hello_as_the_first_frame() {
         ),
         Arc::new(CapturingEncodedFrameSink(captured)) as Arc<dyn MailboxSink>,
     );
-    let ingress = RuntimeIngress::new(false).with_router(router);
     let mut session = make_session_info(session_id, TransportKind::Tcp);
     session.route_family = crate::runtime::routing::RouteFamily::new(1);
 
-    // Act
     let decision = rt.block_on(async {
         ingress.on_open(session).await.unwrap();
         ingress
@@ -53,24 +52,37 @@ fn should_answer_connect_with_hello_as_the_first_frame() {
             )
             .await
     });
+    let frames = frames.lock().unwrap().clone();
+    (decision, frames)
+}
+
+#[test]
+fn should_answer_connect_with_hello_as_the_first_frame() {
+    // Arrange
+    let router = Arc::new(crate::runtime::Router::new());
+    let ingress = RuntimeIngress::new(false).with_router(router.clone());
+    let session_id = 9_100;
+
+    // Act
+    let (decision, frames) = open_and_capture(&router, &ingress, session_id);
 
     // Assert
     assert_eq!(decision, IngressDecision::Accept);
-    let frames = frames.lock().unwrap();
     assert_eq!(frames.len(), 1, "exactly one HELLO per session");
     assert_eq!(
         frames[0].meta.message_type,
         crate::protocol::wire3::control::HELLO
     );
     assert!(frames[0].meta.extensions_present);
-    let core = crate::protocol::wire3::extensions::decode_core_payload(
+    let decoded = decode_payload(
         &frames[0].payload,
-        crate::protocol::wire3::extensions::HELLO_MESSAGE_TYPE,
-        crate::protocol::wire3::extensions::ExtensionDirection::BrokerToClient,
+        HELLO_MESSAGE_TYPE,
+        ExtensionDirection::BrokerToClient,
         frames[0].meta.extensions_present,
     )
     .expect("HELLO extension envelope");
-    let hello_core = core
+    let hello_core = decoded
+        .core
         .get(&frames[0].payload)
         .expect("HELLO core range fits frame payload");
     let hello =
@@ -89,10 +101,53 @@ fn should_answer_connect_with_hello_as_the_first_frame() {
         frames[0].meta.correlation.is_none(),
         "HELLO answers the connection, not a correlated request"
     );
-    let capability_field_offset = core.offset + core.length;
+    let capability_ids = decoded.capability_ids.expect("HELLO capability IDs");
+    let advertised = capability_ids
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .copied()
+        .map(u32::from_be_bytes)
+        .collect::<Vec<_>>();
     assert_eq!(
-        &frames[0].payload[capability_field_offset..],
-        &[0, 1, 0, 0, 0, 10, 0, 2, 0, 0, 0, 1, 0, 0, 0, 2],
-        "HELLO advertises Queue TTL and NACK capabilities"
+        advertised,
+        crate::protocol::wire3::BROKER_CAPABILITY_IDS,
+        "HELLO advertises the broker's complete capability set"
+    );
+}
+
+#[test]
+fn should_advertise_the_boot_configured_registration_limits() {
+    // Arrange
+    use crate::domains::stream::StreamSubscriptionLimits;
+    use std::num::NonZeroUsize;
+    let mut config =
+        crate::boot::BootConfig::new().with_auth_config(crate::auth::AuthConfig::Disabled);
+    config.stream_subscription_limits = Ok(StreamSubscriptionLimits::new(
+        NonZeroUsize::new(512).unwrap(),
+        NonZeroUsize::new(2_000_000).unwrap(),
+    ));
+    let (router, ingress, _, _) = crate::boot::runtime::init(&config).unwrap();
+
+    // Act
+    let (_, frames) = open_and_capture(&router, &ingress, 9_101);
+    let hello = &frames[0];
+    let decoded = decode_payload(
+        &hello.payload,
+        HELLO_MESSAGE_TYPE,
+        ExtensionDirection::BrokerToClient,
+        hello.meta.extensions_present,
+    )
+    .expect("HELLO extension envelope");
+
+    // Assert
+    assert_eq!(
+        decoded.registration_limits,
+        Some(RegistrationLimits {
+            non_stream_total_per_session: 1024,
+            non_stream_wildcards_per_session: 128,
+            stream_total_per_session: 512,
+            stream_shared_budget_bytes: 2_000_000,
+        }),
     );
 }

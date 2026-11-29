@@ -197,6 +197,7 @@ pub fn route_frame_to_address(
             correlation: None,
             ack_requested: false,
             extensions: crate::wire::wire3::extensions::KnownFields::none(),
+            stream_gap_seq: false,
             received_at: Instant::now(),
         };
         let meta = fitz_core::dispatch::client_frame_meta(&request);
