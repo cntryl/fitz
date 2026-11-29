@@ -241,6 +241,11 @@ fn control_and_envelope_vectors(actual: &mut String) {
     );
     vector(
         actual,
+        "error_envelope_1058_read_response_too_large",
+        &fitz::protocol::error_codes::encode_error_body(1058, "too large"),
+    );
+    vector(
+        actual,
         "error_envelope_4005_busy",
         &fitz::protocol::error_codes::encode_error_body(4005, "busy"),
     );
