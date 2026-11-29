@@ -125,7 +125,10 @@ pub fn parse_kv_get_batch_response(response: &[u8]) -> Vec<Option<Vec<u8>>> {
         let value = decoder.get_bytes().expect("value bytes").to_vec();
         match found {
             0 => {
-                assert!(value.is_empty(), "missing values encode an empty byte string");
+                assert!(
+                    value.is_empty(),
+                    "missing values encode an empty byte string"
+                );
                 items.push(None);
             }
             1 => items.push(Some(value)),

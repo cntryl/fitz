@@ -73,7 +73,12 @@ fn should_encode_get_batch_request_and_response() {
     response.put_bytes(b"");
 
     // Act
-    let request = encode_message(113, HeaderFlags::none(), NonZeroU64::new(1), &request.finish());
+    let request = encode_message(
+        113,
+        HeaderFlags::none(),
+        NonZeroU64::new(1),
+        &request.finish(),
+    );
     let response = encode_message(
         113,
         HeaderFlags::response_final(),
