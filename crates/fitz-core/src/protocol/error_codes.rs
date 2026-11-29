@@ -104,7 +104,7 @@ pub mod kv {
     pub const ERR_KEY_EXISTS: u16 = 1055;
     pub const ERR_REALM_MISMATCH: u16 = 1056;
     pub const ERR_TRANSACTION_ABORTED: u16 = 1057;
-    /// The first GET_BATCH item cannot fit in a response on its own.
+    /// The first `GET_BATCH` item cannot fit in a response on its own.
     pub const ERR_READ_RESPONSE_TOO_LARGE: u16 = 1058;
 }
 

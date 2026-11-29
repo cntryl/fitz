@@ -4,6 +4,9 @@ use super::{
     IngressDecision, RuntimeIngress,
 };
 use crate::observability as obs;
+use crate::protocol::wire3::extensions::{
+    ExtensionField, CAPABILITY_IDS_FIELD_ID, REGISTRATION_LIMITS_FIELD_ID,
+};
 use bytes::Bytes;
 use std::time::{Duration, Instant};
 use tracing::{debug, error, warn};
@@ -325,9 +328,6 @@ impl DomainFrameDispatcher {
             crate::protocol::wire3::BROKER_CAPABILITY_IDS,
         )
         .expect("broker capability IDs are a valid registered set");
-        use crate::protocol::wire3::extensions::{
-            ExtensionField, CAPABILITY_IDS_FIELD_ID, REGISTRATION_LIMITS_FIELD_ID,
-        };
         let registration_limits = self.registration_limits.encode();
         let fields = [
             ExtensionField {
