@@ -266,6 +266,8 @@ use env::{
     queue_max_attempts_from_env, required_env, schedule_preload_timeout_seconds_from_env,
     storage_lease_ttl_seconds_from_env,
 };
+pub(crate) mod writer_handoff;
+use writer_handoff::StorageWriterHandoff;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LocalListenerExposure {
@@ -419,6 +421,18 @@ impl<'a> StorageConfig<'a> {
             )
             .into());
         }
+        if let Err(error) = &config.storage_writer_handoff {
+            return Err(error.clone().into());
+        }
+        if matches!(&config.storage_writer_handoff, Ok(Some(_)))
+            && matches!(config.storage_mode, StorageMode::Memory)
+        {
+            return Err(format!(
+                "{} requires FITZ_STORAGE_MODE=local or cloud; Midge writer handoff requires shared storage",
+                writer_handoff::ENV_STORAGE_WRITER_GENERATION
+            )
+            .into());
+        }
         config
             .storage_memtable
             .validate()
@@ -503,6 +517,7 @@ pub struct BootConfig {
     /// TTL for the embedded Midge primary storage-writer lease.
     pub storage_lease_ttl_seconds: u64,
     pub(crate) storage_lease_ttl_error: Option<String>,
+    pub(crate) storage_writer_handoff: Result<Option<StorageWriterHandoff>, String>,
     pub(crate) queue_write_policy_error: Option<String>,
     /// Target dirty-data window before best-effort queue writes are flushed.
     pub queue_loss_window_ms: u64,
@@ -670,6 +685,7 @@ impl Default for BootConfig {
             storage_memtable: StorageMemtableConfig::from_env(),
             storage_lease_ttl_seconds,
             storage_lease_ttl_error,
+            storage_writer_handoff: StorageWriterHandoff::from_env(),
             queue_write_policy_error,
             queue_loss_window_ms,
             queue_loss_window_error,
@@ -864,6 +880,42 @@ impl BootConfig {
         self.storage_lease_ttl_seconds = seconds;
         self.storage_lease_ttl_error = None;
         self
+    }
+
+    #[must_use]
+    /// Configure generation-ordered replacement for the embedded Midge writer.
+    pub fn with_storage_writer_handoff(
+        mut self,
+        generation: std::num::NonZeroU64,
+        transaction_drain_grace: Option<Duration>,
+    ) -> Self {
+        self.storage_writer_handoff = Ok(Some(StorageWriterHandoff::new(
+            generation,
+            transaction_drain_grace,
+        )));
+        self
+    }
+
+    pub(crate) fn midge_writer_handoff(&self) -> Option<cntryl_midge::WriterHandoffConfig> {
+        self.storage_writer_handoff
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+            .map(StorageWriterHandoff::midge_config)
+    }
+
+    pub(crate) fn storage_writer_state_changes(
+        &self,
+    ) -> Option<
+        std::sync::Arc<
+            std::sync::Mutex<std::sync::mpsc::Receiver<cntryl_midge::WriterStateChange>>,
+        >,
+    > {
+        self.storage_writer_handoff
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+            .map(StorageWriterHandoff::state_receiver)
     }
 
     #[must_use]

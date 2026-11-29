@@ -95,6 +95,8 @@ pub(super) fn with_config_env<T>(values: &[(&str, &str)], test: impl FnOnce() ->
         "FITZ_STORAGE_ACCOUNT",
         "FITZ_STORAGE_CLOUD_DURABILITY",
         "FITZ_STORAGE_LEASE_TTL_SECS",
+        "FITZ_STORAGE_WRITER_GENERATION",
+        "FITZ_STORAGE_WRITER_DRAIN_GRACE_MS",
         "FITZ_STORAGE_MEMTABLE_BYTES",
         "FITZ_STREAM_STORAGE_LAYOUT",
         "FITZ_STREAM_MAX_SUBSCRIPTIONS_PER_SESSION",

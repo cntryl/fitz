@@ -1,5 +1,5 @@
 use crate::boot::{BootResult, Runtime};
-use std::sync::Weak;
+use std::sync::{mpsc, Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -11,6 +11,7 @@ pub(crate) enum ShutdownSignal {
     DrainRequested,
     ActorFailure,
     StorageLeaseFailure,
+    StorageWriterHandoff,
 }
 
 impl ShutdownSignal {
@@ -24,6 +25,7 @@ impl ShutdownSignal {
             Self::DrainRequested => "drain_requested",
             Self::ActorFailure => "actor_failure",
             Self::StorageLeaseFailure => "storage_lease_failure",
+            Self::StorageWriterHandoff => "storage_writer_handoff",
         }
     }
 
@@ -40,7 +42,7 @@ impl ShutdownSignal {
     fn priority(self) -> u8 {
         match self {
             Self::Sigterm | Self::DrainRequested => Self::PRIORITY_GRACEFUL,
-            Self::CtrlC => Self::PRIORITY_INTERRUPT,
+            Self::CtrlC | Self::StorageWriterHandoff => Self::PRIORITY_INTERRUPT,
             Self::ActorFailure | Self::StorageLeaseFailure => Self::PRIORITY_FATAL,
         }
     }
@@ -151,12 +153,20 @@ impl ShutdownCoordinator {
         }));
     }
 
-    pub(super) fn monitor_storage(&mut self, runtime: Runtime, store: Weak<cntryl_midge::Engine>) {
+    pub(super) fn monitor_storage(
+        &mut self,
+        runtime: Runtime,
+        store: Weak<cntryl_midge::Engine>,
+        state_changes: Option<Arc<Mutex<mpsc::Receiver<cntryl_midge::WriterStateChange>>>>,
+    ) {
         let trigger = self.trigger.clone();
         let mut requested_shutdown = self.receiver.clone();
         self.tasks.push(tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(1));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut state_interval = tokio::time::interval(Duration::from_millis(25));
+            state_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut lease_interval = tokio::time::interval(Duration::from_secs(1));
+            lease_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut last_writer_state = cntryl_midge::WriterState::Serving;
             loop {
                 if requested_shutdown
                     .borrow()
@@ -175,7 +185,42 @@ impl ShutdownCoordinator {
                             return;
                         }
                     }
-                    _ = interval.tick() => {
+                    _ = state_interval.tick() => {
+                        if runtime.is_shutting_down() {
+                            return;
+                        }
+                        let Some(store) = store.upgrade() else {
+                            return;
+                        };
+                        if let Some(state_changes) = &state_changes {
+                            let receiver = state_changes
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            while let Ok(change) = receiver.try_recv() {
+                                if handle_writer_state_change(
+                                    &runtime,
+                                    &trigger,
+                                    change.state,
+                                    &mut last_writer_state,
+                                ) {
+                                    return;
+                                }
+                            }
+                        }
+                        let current_state = store.writer_state();
+                        drop(store);
+                        if current_state != last_writer_state
+                            && handle_writer_state_change(
+                                &runtime,
+                                &trigger,
+                                current_state,
+                                &mut last_writer_state,
+                            )
+                        {
+                            return;
+                        }
+                    }
+                    _ = lease_interval.tick() => {
                         if runtime.is_shutting_down() {
                             return;
                         }
@@ -184,7 +229,7 @@ impl ShutdownCoordinator {
                         };
                         let lease_is_healthy = store.is_primary_lease_healthy();
                         drop(store);
-                        if !lease_is_healthy {
+                        if !lease_is_healthy && last_writer_state != cntryl_midge::WriterState::Draining {
                             handle_storage_lease_failure(&runtime, &trigger);
                             return;
                         }
@@ -220,6 +265,42 @@ pub(super) fn handle_storage_lease_failure(runtime: &Runtime, trigger: &Shutdown
     runtime.mark_storage_unavailable();
     trigger.request(ShutdownSignal::StorageLeaseFailure);
     runtime.begin_drain();
+}
+
+fn handle_writer_state_change(
+    runtime: &Runtime,
+    trigger: &ShutdownTrigger,
+    state: cntryl_midge::WriterState,
+    previous: &mut cntryl_midge::WriterState,
+) -> bool {
+    match state {
+        cntryl_midge::WriterState::Serving => {
+            if *previous == cntryl_midge::WriterState::Draining {
+                tracing::info!("Midge writer handoff was deferred; restoring storage readiness");
+                runtime.mark_storage_ready();
+            }
+            *previous = state;
+            false
+        }
+        cntryl_midge::WriterState::Draining => {
+            tracing::info!("Midge writer handoff started; withdrawing storage readiness");
+            runtime.mark_storage_unavailable();
+            *previous = state;
+            false
+        }
+        cntryl_midge::WriterState::Retired => {
+            runtime.mark_storage_unavailable();
+            if *previous == cntryl_midge::WriterState::Draining {
+                tracing::info!("Midge writer handoff retired this writer; shutting down Fitz");
+                trigger.request(ShutdownSignal::StorageWriterHandoff);
+                runtime.begin_drain();
+            } else {
+                handle_storage_lease_failure(runtime, trigger);
+            }
+            *previous = state;
+            true
+        }
+    }
 }
 
 impl Drop for ShutdownCoordinator {
@@ -259,6 +340,10 @@ fn start_os_signal_task(trigger: ShutdownTrigger) -> BootResult<JoinHandle<()>> 
         }
     }))
 }
+
+#[cfg(test)]
+#[path = "broker_shutdown/tests.rs"]
+mod tests;
 
 #[cfg(not(unix))]
 fn start_os_signal_task(trigger: ShutdownTrigger) -> BootResult<JoinHandle<()>> {
