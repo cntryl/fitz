@@ -223,7 +223,7 @@ async fn should_reject_get_batch_without_capability_over_websocket() {
 }
 
 #[tokio::test]
-async fn should_reject_invalid_batch_routes_and_counts_over_tcp() {
+async fn should_reject_malformed_get_batch_over_tcp() {
     // Arrange
     let server = TestServer::start().await.expect("start test server");
 
@@ -235,7 +235,7 @@ async fn should_reject_invalid_batch_routes_and_counts_over_tcp() {
 }
 
 #[tokio::test]
-async fn should_reject_invalid_batch_routes_and_counts_over_websocket() {
+async fn should_reject_malformed_get_batch_over_websocket() {
     // Arrange
     let server = TestServer::start().await.expect("start test server");
 

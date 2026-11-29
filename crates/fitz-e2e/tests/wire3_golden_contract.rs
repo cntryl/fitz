@@ -10,7 +10,7 @@ use std::num::NonZeroU64;
 const VECTORS: &str = include_str!("fixtures/golden/wire3_vectors.txt");
 
 #[test]
-fn should_encode_hello_with_capabilities_and_registration_limits() {
+fn should_encode_the_hello_with_registration_limits_vector() {
     // Arrange
     let core = Hello {
         version: 3,
@@ -56,7 +56,7 @@ fn should_encode_hello_with_capabilities_and_registration_limits() {
 }
 
 #[test]
-fn should_encode_get_batch_request_and_response() {
+fn should_encode_the_get_batch_request_vector() {
     // Arrange
     let mut request = fitz::protocol::payload_codec::PayloadEncoder::new();
     request.put_u32(2);
@@ -64,14 +64,6 @@ fn should_encode_get_batch_request_and_response() {
     request.put_bytes(b"id1");
     request.put_string("kv://acme/app/orders");
     request.put_bytes(b"id2");
-    let mut response = fitz::protocol::payload_codec::PayloadEncoder::new();
-    response.put_u8(0);
-    response.put_u32(2);
-    response.put_u8(1);
-    response.put_bytes(b"alice");
-    response.put_u8(0);
-    response.put_bytes(b"");
-
     // Act
     let request = encode_message(
         113,
@@ -79,15 +71,38 @@ fn should_encode_get_batch_request_and_response() {
         NonZeroU64::new(1),
         &request.finish(),
     );
+
+    // Assert
+    assert_matches_vector("kv_get_batch_request", &request);
+}
+
+#[test]
+fn should_encode_the_get_batch_response_vector() {
+    // Arrange
+    use fitz::domains::kv::{KvGetBatchResultItem, KvResponse};
+    let response = KvResponse::GetBatchResult {
+        items: vec![
+            KvGetBatchResultItem {
+                found: true,
+                value: Some(bytes::Bytes::from_static(b"alice")),
+            },
+            KvGetBatchResultItem {
+                found: false,
+                value: None,
+            },
+        ],
+    };
+
+    // Act
+    let payload = fitz::protocol::kv_codec::encode_response(&response);
     let response = encode_message(
         113,
         HeaderFlags::response_final(),
         NonZeroU64::new(1),
-        &response.finish(),
+        &payload,
     );
 
     // Assert
-    assert_matches_vector("kv_get_batch_request", &request);
     assert_matches_vector("kv_get_batch_response", &response);
 }
 

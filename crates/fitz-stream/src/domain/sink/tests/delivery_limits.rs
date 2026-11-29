@@ -35,7 +35,7 @@ fn should_deliver_exact_notification_when_parked_jobs_are_full() {
 }
 
 #[test]
-fn should_emit_contiguous_sequences_for_exact_and_wildcard_selectors() {
+fn should_emit_contiguous_sequences_for_each_matching_selector() {
     // Arrange
     let context = setup_test_context();
     let wildcard = subscribe_sink(&context, "stream://bench/events/*", 2);
