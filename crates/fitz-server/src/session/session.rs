@@ -455,6 +455,10 @@ impl Session {
         self.mux.release(channel);
     }
 
+    pub(crate) fn supports_capability(&self, id: u32) -> bool {
+        self.capability_ids.contains(&id)
+    }
+
     /// Access permissions snapshot
     #[must_use]
     pub fn permissions(&self) -> &SessionPermissions {

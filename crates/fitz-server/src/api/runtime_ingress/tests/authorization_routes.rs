@@ -1,5 +1,6 @@
 use super::*;
 
+mod kv_batch;
 mod kv_drop;
 mod stream_drop;
 mod stream_metadata;

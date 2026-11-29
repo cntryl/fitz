@@ -31,6 +31,8 @@ Area pattern `stream://{realm}/{area}/*`, or realm pattern `stream://{realm}/*/*
   records. It is the offset the next commit in that scope will receive. Backlog
   for a checkpoint at offset `c` is `next_offset - (c + 1)`.
 - Access requires read permission covering the whole pattern.
-- Every other wildcard shape returns `2002` `INVALID_ROUTE`.
+- A valid Stream selector outside these shapes returns `2002` `INVALID_ROUTE`.
+  Malformed selectors can close the connection at ingress before the broker
+  dispatches `GET_METADATA`.
 - Brokers before this layout answered pattern routes with success and empty
   `data`. Treat empty `data` for a pattern as "not supported".

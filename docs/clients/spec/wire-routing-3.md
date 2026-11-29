@@ -79,7 +79,17 @@ Both handshakes MUST set `EXTENSIONS_PRESENT` and carry exactly one field ID 1
 capability list, even when the list is empty. The field value is `[u16 BE
 count][count × u32 BE capability_id]`. IDs are nonzero and strictly ascending.
 An empty list is encoded as `[0x00 0x00]`. This broker advertises capability
-IDs `1` (per-publish Queue TTL) and `2` (Queue NACK).
+IDs `1` (per-publish Queue TTL), `2` (Queue NACK), `3` (KV GET_BATCH), and `4`
+(Stream notification gap sequences).
+
+HELLO also carries optional extension field ID 2, `registration_limits`, with
+four big-endian values in exactly 24 bytes: `[u32 non_stream_total_per_session]
+[u32 non_stream_wildcards_per_session][u64 stream_total_per_session]
+[u64 stream_shared_budget_bytes]`. Non-Stream totals apply independently to
+KV, Queue, RPC, Lease, Notice, and Schedule. The shared Stream budget is the
+configured capacity, not live usage or remaining capacity. Field absence means
+the broker does not disclose these limits; older clients skip the unknown
+field.
 
 The active capability set is the intersection of the client and broker sets.
 Unknown numeric capability IDs are ignored. A request or server-initiated

@@ -28,6 +28,47 @@ A success response follows completion of the selected storage commit boundary.
 |  110 | UNSUBSCRIBE  |
 |  111 | NOTIFY       |
 |  112 | DROP         |
+|  113 | GET_BATCH (Wire 3 capability 3) |
+
+#### GET_BATCH Request (113)
+
+GET_BATCH reads current values for multiple concrete resources in one
+RouteFamily. It does not open a client transaction or wait for ReadWrite
+resource locks.
+
+```
+[u32 BE] count (1..=1,024)
+repeat count times:
+  [u32 BE] route_len
+  [bytes]  concrete route (`kv://{realm}/{area}/{resource}`)
+  [u32 BE] key_len
+  [bytes]  key
+Response (status=0):
+  [u8]     0
+  [u32 BE] returned
+  repeat returned times, in request order:
+    [u8]     found (0 or 1)
+    [u32 BE] value_len
+    [bytes]  value (empty when found=0)
+Response (status=1): common KV error envelope
+```
+
+The routes must be concrete and belong to the connected session's RouteFamily.
+Wildcard routes and malformed requests return `1008 BAD_REQUEST`; if any
+route lacks read permission, the entire request fails with `1001 UNAUTHORIZED`.
+Authorization is all-or-nothing. Duplicate route/key pairs are returned once
+per input item.
+
+The broker reads every item from one read-only snapshot of the family store.
+This gives a consistent view across resources for this request. The response
+is bounded by `max_message_bytes - 15`. If all entries do not fit, the broker
+returns the longest prefix that fits and sets `returned` to that prefix length;
+clients may request the remainder separately, which can observe a later
+snapshot. If the first value alone cannot fit, the request returns
+`1058 ERR_READ_RESPONSE_TOO_LARGE` instead of an empty successful prefix.
+
+Clients may send GET_BATCH only when capability `3` (`kv_get_batch`) is
+negotiated. Otherwise they must fall back to transaction-per-resource GETs.
 
 #### DROP Request
 

@@ -1,15 +1,17 @@
 use fitz::protocol::wire3::extensions::{
-    decode_core_payload, encode_capability_ids, encode_payload, ExtensionDirection, ExtensionField,
-    CAPABILITY_IDS_FIELD_ID, HELLO_MESSAGE_TYPE,
+    decode_core_payload, decode_payload, encode_capability_ids, encode_payload, ExtensionDirection,
+    ExtensionField, RegistrationLimits, CAPABILITY_IDS_FIELD_ID, HELLO_MESSAGE_TYPE,
+    REGISTRATION_LIMITS_FIELD_ID,
 };
 use fitz::protocol::wire3::handshake::{Connect, Hello};
 use fitz::protocol::wire3::header::{decode_message, encode_message, HeaderFlags};
 use std::num::NonZeroU64;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const VECTORS: &str = include_str!("fixtures/golden/wire3_vectors.txt");
 
 #[test]
-fn should_encode_hello_with_queue_capabilities() {
+fn should_encode_the_hello_with_registration_limits_vector() {
     // Arrange
     let core = Hello {
         version: 3,
@@ -20,14 +22,27 @@ fn should_encode_hello_with_queue_capabilities() {
     }
     .encode();
     let capabilities = encode_capability_ids(fitz::protocol::wire3::BROKER_CAPABILITY_IDS).unwrap();
+    let registration_limits = RegistrationLimits {
+        non_stream_total_per_session: 1_024,
+        non_stream_wildcards_per_session: 128,
+        stream_total_per_session: 10_000,
+        stream_shared_budget_bytes: 134_217_728,
+    }
+    .encode();
     let payload = encode_payload(
         &core,
         2,
         ExtensionDirection::BrokerToClient,
-        &[ExtensionField {
-            field_id: 1,
-            value: &capabilities,
-        }],
+        &[
+            ExtensionField {
+                field_id: CAPABILITY_IDS_FIELD_ID,
+                value: &capabilities,
+            },
+            ExtensionField {
+                field_id: REGISTRATION_LIMITS_FIELD_ID,
+                value: &registration_limits,
+            },
+        ],
     )
     .unwrap();
     // Act
@@ -38,7 +53,99 @@ fn should_encode_hello_with_queue_capabilities() {
         payload.value.as_ref(),
     );
     // Assert
-    assert_matches_vector("hello_wire3_queue_capabilities", &frame);
+    assert_matches_vector("hello_wire3_capabilities_and_registration_limits", &frame);
+}
+
+#[test]
+fn should_encode_the_get_batch_request_vector() {
+    // Arrange
+    let mut request = fitz::protocol::payload_codec::PayloadEncoder::new();
+    request.put_u32(2);
+    request.put_string("kv://acme/app/users");
+    request.put_bytes(b"id1");
+    request.put_string("kv://acme/app/orders");
+    request.put_bytes(b"id2");
+    // Act
+    let request = encode_message(
+        113,
+        HeaderFlags::none(),
+        NonZeroU64::new(1),
+        &request.finish(),
+    );
+
+    // Assert
+    assert_matches_vector("kv_get_batch_request", &request);
+}
+
+#[test]
+fn should_encode_the_get_batch_response_vector() {
+    // Arrange
+    use fitz::domains::kv::{KvGetBatchResultItem, KvResponse};
+    let response = KvResponse::GetBatchResult {
+        items: vec![
+            KvGetBatchResultItem {
+                found: true,
+                value: Some(bytes::Bytes::from_static(b"alice")),
+            },
+            KvGetBatchResultItem {
+                found: false,
+                value: None,
+            },
+        ],
+    };
+
+    // Act
+    let payload = fitz::protocol::kv_codec::encode_response(&response);
+    let response = encode_message(
+        113,
+        HeaderFlags::response_final(),
+        NonZeroU64::new(1),
+        &payload,
+    );
+
+    // Assert
+    assert_matches_vector("kv_get_batch_response", &response);
+}
+
+#[tokio::test]
+async fn should_disclose_default_registration_limits_in_hello() {
+    // Arrange
+    let server = fitz_e2e::testkit::TestServer::start().await.unwrap();
+    let connect = fitz_e2e::testkit::transport::build_connect_frame("", "");
+    let mut client = tokio::net::TcpStream::connect(server.tcp_addr)
+        .await
+        .unwrap();
+    client
+        .write_u32(u32::try_from(connect.len()).unwrap())
+        .await
+        .unwrap();
+    client.write_all(&connect).await.unwrap();
+
+    // Act
+    let hello_len = client.read_u32().await.unwrap();
+    let mut hello = vec![0; usize::try_from(hello_len).unwrap()];
+    client.read_exact(&mut hello).await.unwrap();
+    let (header, payload) = decode_message(&hello, u32::MAX).unwrap();
+    let decoded = decode_payload(
+        payload,
+        HELLO_MESSAGE_TYPE,
+        ExtensionDirection::BrokerToClient,
+        header.flags.is_extensions_present(),
+    )
+    .unwrap();
+
+    // Assert
+    assert_eq!(header.message_type, HELLO_MESSAGE_TYPE);
+    assert_eq!(
+        decoded.registration_limits,
+        Some(RegistrationLimits {
+            non_stream_total_per_session: 1_024,
+            non_stream_wildcards_per_session: 128,
+            stream_total_per_session: 10_000,
+            stream_shared_budget_bytes: 134_217_728,
+        })
+    );
+    server.shutdown().await.unwrap();
 }
 
 #[test]

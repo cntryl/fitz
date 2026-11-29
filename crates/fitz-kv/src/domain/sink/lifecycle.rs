@@ -25,6 +25,7 @@ impl KvFamilyState {
             sync_write_policy: config.sync_write_policy,
             buffered_write_policy: config.buffered_write_policy,
             idle_transaction_ttl: config.idle_transaction_ttl,
+            max_message_bytes: config.max_message_bytes,
             pending_inventory_repairs: HashMap::new(),
             next_inventory_repair_at: None,
         }
@@ -81,6 +82,7 @@ impl KvDomain {
             sync_write_policy: fitz_storage::domains::WritePolicy::Sync,
             buffered_write_policy: fitz_storage::domains::WritePolicy::Buffered,
             idle_transaction_ttl: std::time::Duration::from_mins(5),
+            max_message_bytes: fitz_core::protocol::wire2::DEFAULT_MAX_MESSAGE_BYTES as usize,
         };
         let active = Arc::new(AtomicBool::new(true));
         let family_runtime =
@@ -145,6 +147,13 @@ impl KvDomain {
     #[must_use]
     pub fn with_idle_transaction_ttl(mut self, ttl: std::time::Duration) -> Self {
         self.config.idle_transaction_ttl = ttl;
+        self.rebuild_family_runtime();
+        self
+    }
+
+    #[must_use]
+    pub fn with_max_message_bytes(mut self, max_message_bytes: usize) -> Self {
+        self.config.max_message_bytes = max_message_bytes;
         self.rebuild_family_runtime();
         self
     }

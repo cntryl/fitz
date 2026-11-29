@@ -11,6 +11,39 @@ pub use fitz_e2e::testkit::{
     FrameBuilder, FrameParser, TestClient, TestServer, TestWebSocketClient,
 };
 
+/// Build a Wire 3 CONNECT frame with the selected negotiated capabilities.
+pub fn build_connect_frame_with_capabilities(capabilities: &[u32]) -> Vec<u8> {
+    build_connect_frame_with_jwt_and_capabilities("", capabilities)
+}
+
+/// Build an authenticated Wire 3 CONNECT frame with the selected capabilities.
+pub fn build_connect_frame_with_jwt_and_capabilities(jwt: &str, capabilities: &[u32]) -> Vec<u8> {
+    use fitz::protocol::wire3::extensions::{
+        encode_capability_ids, encode_payload, ExtensionDirection, ExtensionField,
+        CAPABILITY_IDS_FIELD_ID, CONNECT_MESSAGE_TYPE,
+    };
+    use fitz::protocol::wire3::header::{encode_message, HeaderFlags};
+
+    let core = fitz_e2e::testkit::transport::connect_body(jwt, "");
+    let capabilities = encode_capability_ids(capabilities).expect("valid capability set");
+    let payload = encode_payload(
+        &core,
+        CONNECT_MESSAGE_TYPE,
+        ExtensionDirection::ClientToBroker,
+        &[ExtensionField {
+            field_id: CAPABILITY_IDS_FIELD_ID,
+            value: &capabilities,
+        }],
+    )
+    .expect("valid CONNECT capability extension");
+    encode_message(
+        1,
+        HeaderFlags::extensions_present(),
+        None,
+        payload.value.as_ref(),
+    )
+}
+
 #[inline]
 fn u32_len(value: usize) -> u32 {
     u32::try_from(value)

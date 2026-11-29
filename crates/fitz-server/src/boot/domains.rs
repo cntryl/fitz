@@ -649,6 +649,7 @@ fn create_kv_sink(
                 .collect::<Vec<_>>(),
         )
         .with_idle_transaction_ttl(options.kv_idle_transaction_ttl)
+        .with_max_message_bytes(options.max_message_bytes)
         .with_write_policies(
             options.request_sync_write_policy,
             options.request_buffered_write_policy,

@@ -80,8 +80,13 @@ impl super::super::model::StreamFamilyRuntime {
                 Ok(())
             }
             StreamClientFrame::Sub(sub_msg) => {
-                self.core
-                    .handle_subscription_frame(envelope, meta, request_started, sub_msg);
+                self.core.handle_subscription_frame(
+                    envelope,
+                    meta,
+                    request_started,
+                    sub_msg,
+                    request.include_next_seq,
+                );
                 Ok(())
             }
             StreamClientFrame::Op(stream_msg) => {

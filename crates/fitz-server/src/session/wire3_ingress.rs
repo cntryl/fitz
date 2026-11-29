@@ -32,9 +32,7 @@ impl Session {
             }
         }
         if decoded.fields.queue_ttl_hours.is_some()
-            && !self
-                .capability_ids
-                .contains(&crate::protocol::wire3::QUEUE_MESSAGE_TTL_CAPABILITY_ID)
+            && !self.supports_capability(crate::protocol::wire3::QUEUE_MESSAGE_TTL_CAPABILITY_ID)
         {
             return Err(SessionError::Unsupported {
                 message_type: header.message_type,
@@ -72,7 +70,7 @@ impl Session {
         })?;
         if entry
             .required_capability_id
-            .is_some_and(|id| !self.capability_ids.contains(&id))
+            .is_some_and(|id| !self.supports_capability(id))
         {
             return Err(SessionError::Unsupported {
                 message_type: header.message_type,

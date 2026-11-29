@@ -106,6 +106,7 @@ pub(super) struct KvFamilyState {
     pub(super) sync_write_policy: fitz_storage::domains::WritePolicy,
     pub(super) buffered_write_policy: fitz_storage::domains::WritePolicy,
     pub(super) idle_transaction_ttl: std::time::Duration,
+    pub(super) max_message_bytes: usize,
     /// Resources whose inventory estimate must be re-flagged for rescan.
     pub(super) pending_inventory_repairs:
         HashMap<KvResourceLockKey, (u32, crate::domain::KvResourceScope)>,
@@ -127,6 +128,7 @@ pub(super) struct KvDomainConfig {
     pub(super) sync_write_policy: fitz_storage::domains::WritePolicy,
     pub(super) buffered_write_policy: fitz_storage::domains::WritePolicy,
     pub(super) idle_transaction_ttl: std::time::Duration,
+    pub(super) max_message_bytes: usize,
 }
 
 pub(super) enum KvAdminTransactionUpdate {

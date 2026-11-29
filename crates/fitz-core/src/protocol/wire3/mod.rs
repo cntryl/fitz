@@ -14,8 +14,16 @@ pub const WIRE_VERSION: u16 = 3;
 pub const QUEUE_MESSAGE_TTL_CAPABILITY_ID: u32 = 1;
 /// Relinquish a queue reservation, with an optional visibility delay.
 pub const QUEUE_NACK_CAPABILITY_ID: u32 = 2;
-pub const BROKER_CAPABILITY_IDS: &[u32] =
-    &[QUEUE_MESSAGE_TTL_CAPABILITY_ID, QUEUE_NACK_CAPABILITY_ID];
+/// Read a batch of KV keys across resources in the session's family.
+pub const KV_GET_BATCH_CAPABILITY_ID: u32 = 3;
+/// Include a selector's next notification sequence in the Stream SUBSCRIBE reply.
+pub const STREAM_GAP_SEQUENCE_CAPABILITY_ID: u32 = 4;
+pub const BROKER_CAPABILITY_IDS: &[u32] = &[
+    QUEUE_MESSAGE_TTL_CAPABILITY_ID,
+    QUEUE_NACK_CAPABILITY_ID,
+    KV_GET_BATCH_CAPABILITY_ID,
+    STREAM_GAP_SEQUENCE_CAPABILITY_ID,
+];
 
 /// Legacy capability bit fields remain zero; Wire 3 capabilities use stable
 /// numeric IDs in the CONNECT and HELLO extension field registry.

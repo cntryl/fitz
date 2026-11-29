@@ -163,6 +163,7 @@ mod tests {
             correlation,
             ack_requested: false,
             extensions: crate::protocol::wire3::extensions::KnownFields::none(),
+            stream_gap_seq: false,
             received_at: std::time::Instant::now(),
         }
     }

@@ -27,6 +27,17 @@ impl HasFixtureClient for WsStreamConnector {
 pub trait StreamConnector: FrameReceivingConnector + Sized {
     async fn connect(server: &TestServer) -> Result<Self, String>;
 
+    async fn connect_with_capabilities(
+        server: &TestServer,
+        capabilities: &[u32],
+    ) -> Result<Self, String> {
+        let mut client = Self::connect(server).await?;
+        client
+            .send_frame(&build_connect_frame_with_capabilities(capabilities))
+            .await?;
+        Ok(client)
+    }
+
     async fn send_and_receive(&mut self, frame: &[u8], timeout_ms: u64) -> Result<Vec<u8>, String> {
         self.request(frame, timeout_ms).await
     }

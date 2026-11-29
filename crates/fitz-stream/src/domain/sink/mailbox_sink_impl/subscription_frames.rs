@@ -14,6 +14,7 @@ impl StreamFamilyState {
         meta: ClientFrameMeta,
         request_started: Option<std::time::Instant>,
         message: StreamSubscriptionMessage,
+        include_next_seq: bool,
     ) {
         let (subscribe, family, pattern, session, subscriber) = match message {
             StreamSubscriptionMessage::Subscribe {
@@ -47,7 +48,16 @@ impl StreamFamilyState {
                             subscriber,
                         ) {
                             Ok((id, added)) => {
-                                (subscription_ack(Some(id)), added.then_some(id), false)
+                                let next_sequence = if include_next_seq {
+                                    self.subscriptions.next_sequence_for(id)
+                                } else {
+                                    None
+                                };
+                                (
+                                    subscription_ack(Some(id), next_sequence),
+                                    added.then_some(id),
+                                    false,
+                                )
                             }
                             Err(RegistrationError::Limit) => (
                                 StreamClientResponseBody::SubscriptionError(
@@ -68,7 +78,7 @@ impl StreamFamilyState {
                             .subscriptions
                             .find(session, pattern.as_str())
                             .is_some_and(|id| self.remove_subscription(id));
-                        (subscription_ack(None), None, removed)
+                        (subscription_ack(None, None), None, removed)
                     }
                 }
             } else {
@@ -98,10 +108,15 @@ impl StreamFamilyState {
     }
 }
 
-fn subscription_ack(id: Option<u64>) -> StreamClientResponseBody {
+fn subscription_ack(id: Option<u64>, next_sequence: Option<u64>) -> StreamClientResponseBody {
+    let mut data = Vec::new();
+    if let Some(sequence) = next_sequence {
+        use bytes::BufMut;
+        data.put_u64(sequence);
+    }
     StreamClientResponseBody::Ok {
         session_id: id,
-        data: vec![],
+        data,
     }
 }
 

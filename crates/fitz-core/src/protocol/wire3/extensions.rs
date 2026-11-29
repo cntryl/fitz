@@ -3,6 +3,9 @@
 use std::borrow::Cow;
 use std::fmt;
 
+mod registration_limits;
+pub use registration_limits::{RegistrationLimits, REGISTRATION_LIMITS_FIELD_ID};
+
 pub const CONNECT_MESSAGE_TYPE: u16 = 1;
 pub const HELLO_MESSAGE_TYPE: u16 = 2;
 pub const CAPABILITY_IDS_FIELD_ID: u16 = 1;
@@ -37,6 +40,7 @@ pub enum ExtensionError {
     FieldTooLarge,
     PayloadTooLarge,
     InvalidQueueTtl,
+    InvalidRegistrationLimits,
 }
 
 impl fmt::Display for ExtensionError {
@@ -63,6 +67,7 @@ impl fmt::Display for ExtensionError {
             Self::FieldTooLarge => "extension field exceeds the u32 length field",
             Self::PayloadTooLarge => "complete payload exceeds the u32 length field",
             Self::InvalidQueueTtl => "queue TTL must be a positive u32 hour count",
+            Self::InvalidRegistrationLimits => "registration limits must be exactly 24 bytes",
         };
         f.write_str(message)
     }
@@ -95,6 +100,7 @@ pub struct DecodedPayload<'a> {
     pub core: CorePayloadRange,
     pub fields: KnownFields,
     pub capability_ids: Option<&'a [u8]>,
+    pub registration_limits: Option<RegistrationLimits>,
 }
 
 impl CorePayloadRange {
@@ -139,6 +145,16 @@ fn requires_capability_field(direction: ExtensionDirection, message_type: u16) -
         (ExtensionDirection::ClientToBroker, CONNECT_MESSAGE_TYPE)
             | (ExtensionDirection::BrokerToClient, HELLO_MESSAGE_TYPE)
     )
+}
+
+fn is_registration_limits_field(
+    direction: ExtensionDirection,
+    message_type: u16,
+    field_id: u16,
+) -> bool {
+    direction == ExtensionDirection::BrokerToClient
+        && message_type == HELLO_MESSAGE_TYPE
+        && field_id == REGISTRATION_LIMITS_FIELD_ID
 }
 
 fn validate_payload_length(length: usize) -> Result<(), ExtensionError> {
@@ -246,6 +262,7 @@ pub fn decode_payload(
             },
             fields: KnownFields::default(),
             capability_ids: None,
+            registration_limits: None,
         });
     }
     if payload.len() < 4 {
@@ -268,6 +285,7 @@ pub fn decode_payload(
     let mut extension_field_seen = false;
     let mut fields = KnownFields::default();
     let mut capability_ids = None;
+    let mut registration_limits = None;
     while cursor < payload.len() {
         let remaining = payload.len() - cursor;
         if remaining < EXTENSION_HEADER_LEN {
@@ -306,6 +324,14 @@ pub fn decode_payload(
             }
             fields.queue_ttl_hours = Some(queue_ttl_hours(&payload[value_start..value_end])?);
         }
+        if is_registration_limits_field(direction, message_type, field_id) {
+            if registration_limits.is_some() {
+                return Err(ExtensionError::KnownSingletonRepeated);
+            }
+            registration_limits = Some(RegistrationLimits::decode(
+                &payload[value_start..value_end],
+            )?);
+        }
         extension_field_seen = true;
         cursor = value_end;
     }
@@ -324,6 +350,7 @@ pub fn decode_payload(
         },
         fields,
         capability_ids,
+        registration_limits,
     })
 }
 
@@ -392,6 +419,9 @@ pub fn encode_payload<'a>(
         }
         if is_queue_ttl_field(direction, message_type, field.field_id) {
             queue_ttl_hours(field.value)?;
+        }
+        if is_registration_limits_field(direction, message_type, field.field_id) {
+            RegistrationLimits::decode(field.value)?;
         }
         total_length = total_length
             .checked_add(EXTENSION_HEADER_LEN)

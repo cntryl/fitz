@@ -1,7 +1,23 @@
 use super::{RuntimeIngress, SessionEvent, SessionInfo};
+use crate::domains::stream::StreamSubscriptionLimits;
+use crate::protocol::wire3::extensions::RegistrationLimits;
 use dashmap::DashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+
+fn advertised_registration_limits(stream: StreamSubscriptionLimits) -> RegistrationLimits {
+    use fitz_core::domains::subscription_state::{
+        MAX_TOTAL_REGISTRATIONS_PER_SESSION, MAX_WILDCARD_REGISTRATIONS_PER_SESSION,
+    };
+    RegistrationLimits {
+        non_stream_total_per_session: u32::try_from(MAX_TOTAL_REGISTRATIONS_PER_SESSION)
+            .expect("fixed registration limit fits in u32"),
+        non_stream_wildcards_per_session: u32::try_from(MAX_WILDCARD_REGISTRATIONS_PER_SESSION)
+            .expect("fixed wildcard registration limit fits in u32"),
+        stream_total_per_session: u64::try_from(stream.max_per_session()).unwrap_or(u64::MAX),
+        stream_shared_budget_bytes: u64::try_from(stream.budget_bytes()).unwrap_or(u64::MAX),
+    }
+}
 
 impl RuntimeIngress {
     /// Create a new ingress implementation
@@ -57,6 +73,7 @@ impl RuntimeIngress {
             )),
             queue_family_dispatch: Arc::new(DashMap::new()),
             max_message_bytes: crate::protocol::wire2::DEFAULT_MAX_MESSAGE_BYTES,
+            registration_limits: advertised_registration_limits(StreamSubscriptionLimits::default()),
             drain_announcements: Arc::new(parking_lot::Mutex::new(
                 super::domain_frame_dispatcher::DrainAnnouncements::default(),
             )),
@@ -98,6 +115,14 @@ impl RuntimeIngress {
     #[must_use]
     pub fn with_max_message_bytes(mut self, max_message_bytes: u32) -> Self {
         self.dispatcher.max_message_bytes = max_message_bytes;
+        self
+    }
+
+    pub(crate) fn with_stream_subscription_limits(
+        mut self,
+        limits: StreamSubscriptionLimits,
+    ) -> Self {
+        self.dispatcher.registration_limits = advertised_registration_limits(limits);
         self
     }
 

@@ -86,6 +86,7 @@ pub(crate) fn domain_request(
             correlation: frame.correlation,
             ack_requested: false,
             extensions: frame.extensions,
+            stream_gap_seq: false,
             received_at: std::time::Instant::now(),
         },
     )

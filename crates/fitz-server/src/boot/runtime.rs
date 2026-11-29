@@ -93,6 +93,12 @@ fn init_validated(config: &BootConfig) -> RuntimeComponents {
             .with_auth_claims_config(config.auth_claims_config.clone())
             .with_route_family_resolver(config.route_family_resolver.clone())
             .with_route_families(&config.route_families)
+            .with_stream_subscription_limits(
+                *config
+                    .stream_subscription_limits
+                    .as_ref()
+                    .expect("validated Stream subscription limits"),
+            )
             .with_max_message_bytes(u32::try_from(config.max_frame_size).unwrap_or(u32::MAX)),
     );
 

@@ -22,6 +22,8 @@ pub(crate) struct KvStore {
     inventory_gates: Arc<inventory_coordination::InventoryGates>,
     #[cfg(test)]
     commit_observer: Option<CommitObserver>,
+    #[cfg(test)]
+    get_observer: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 pub(crate) struct KvTransaction {
@@ -31,6 +33,8 @@ pub(crate) struct KvTransaction {
     has_mutations: bool,
     #[cfg(test)]
     commit_observer: Option<CommitObserver>,
+    #[cfg(test)]
+    get_observer: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl KvStore {
@@ -40,12 +44,20 @@ impl KvStore {
             inventory_gates: Arc::default(),
             #[cfg(test)]
             commit_observer: None,
+            #[cfg(test)]
+            get_observer: None,
         }
     }
 
     #[cfg(test)]
     pub(crate) fn with_commit_observer(mut self, observer: CommitObserver) -> Self {
         self.commit_observer = Some(observer);
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_get_observer(mut self, observer: Arc<dyn Fn() + Send + Sync>) -> Self {
+        self.get_observer = Some(observer);
         self
     }
 
@@ -63,6 +75,8 @@ impl KvStore {
                 has_mutations: false,
                 #[cfg(test)]
                 commit_observer: self.commit_observer.clone(),
+                #[cfg(test)]
+                get_observer: self.get_observer.clone(),
             })
             .map_err(|error| Self::map_error(&error))
     }
@@ -127,6 +141,10 @@ impl KvTransaction {
     }
 
     pub(crate) fn get(&self, key: &[u8]) -> Result<Option<Bytes>, KvError> {
+        #[cfg(test)]
+        if let Some(observer) = &self.get_observer {
+            observer();
+        }
         self.inner
             .get(key)
             .map_err(|error| KvStore::map_error(&error))

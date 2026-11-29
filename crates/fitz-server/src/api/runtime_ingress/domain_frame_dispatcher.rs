@@ -1,10 +1,12 @@
 use super::{
-    extract_auth_route_for_domain, is_pattern_authorization_target,
-    is_subscription_registration_message, AuthorizationFailure, AuthorizationPolicy,
-    AuthorizationTargets, ChannelId, Cow, DispatchDomain, DomainAuthorizationSpec,
-    DomainDispatchPayload, DomainDispatchRequest, IngressDecision, RuntimeIngress,
+    is_subscription_registration_message, AuthorizationFailure, AuthorizationTargets, ChannelId,
+    DispatchDomain, DomainAuthorizationSpec, DomainDispatchPayload, DomainDispatchRequest,
+    IngressDecision, RuntimeIngress,
 };
 use crate::observability as obs;
+use crate::protocol::wire3::extensions::{
+    ExtensionField, CAPABILITY_IDS_FIELD_ID, REGISTRATION_LIMITS_FIELD_ID,
+};
 use bytes::Bytes;
 use std::time::{Duration, Instant};
 use tracing::{debug, error, warn};
@@ -90,6 +92,7 @@ pub(super) struct DomainFrameDispatcher {
     /// The limit HELLO advertises: the largest message, header included, the
     /// transport accepts and the outbound sink frames.
     pub(super) max_message_bytes: u32,
+    pub(super) registration_limits: crate::protocol::wire3::extensions::RegistrationLimits,
     pub(super) drain_announcements: std::sync::Arc<parking_lot::Mutex<DrainAnnouncements>>,
 }
 
@@ -171,6 +174,7 @@ impl DomainFrameDispatcher {
                     correlation: labels.correlation,
                     flags: labels.flags,
                     extensions: labels.extensions,
+                    stream_gap_seq: labels.stream_gap_seq,
                     received_at,
                 };
                 self.authorize_and_dispatch_domain_frame(dispatch).await
@@ -324,17 +328,24 @@ impl DomainFrameDispatcher {
             crate::protocol::wire3::BROKER_CAPABILITY_IDS,
         )
         .expect("broker capability IDs are a valid registered set");
-        let fields = [crate::protocol::wire3::extensions::ExtensionField {
-            field_id: crate::protocol::wire3::extensions::CAPABILITY_IDS_FIELD_ID,
-            value: &capabilities,
-        }];
+        let registration_limits = self.registration_limits.encode();
+        let fields = [
+            ExtensionField {
+                field_id: CAPABILITY_IDS_FIELD_ID,
+                value: &capabilities,
+            },
+            ExtensionField {
+                field_id: REGISTRATION_LIMITS_FIELD_ID,
+                value: &registration_limits,
+            },
+        ];
         let payload = crate::protocol::wire3::extensions::encode_payload(
             &hello.encode(),
             crate::protocol::wire3::extensions::HELLO_MESSAGE_TYPE,
             crate::protocol::wire3::extensions::ExtensionDirection::BrokerToClient,
             &fields,
         )
-        .expect("HELLO capability extension is valid")
+        .expect("HELLO extensions are valid")
         .value
         .into_owned();
         let mut announcements = self.drain_announcements.lock();
@@ -503,31 +514,6 @@ impl DomainFrameDispatcher {
             .map_err(|error| Self::route_error_response_delivery_failure(session_id, domain, error))
     }
 
-    fn derive_auth_route_for_frame(
-        domain: DispatchDomain,
-        msg_type: crate::protocol::message::MessageType,
-        payload: &[u8],
-    ) -> Result<Option<Cow<'_, str>>, String> {
-        extract_auth_route_for_domain(domain, msg_type.as_u16(), payload).and_then(|route| {
-            route
-                .map(|route| {
-                    let manifest_entry = crate::protocol::manifest::client_entry(msg_type)
-                        .map_err(str::to_string)?;
-                    if let Some(required_scheme) = manifest_entry.route_scheme {
-                        let required_prefix = format!("{required_scheme}://");
-                        if !route.starts_with(&required_prefix) {
-                            return Err(format!(
-                                "message {} requires {required_scheme} route scheme",
-                                msg_type.as_u16()
-                            ));
-                        }
-                    }
-                    Ok(route)
-                })
-                .transpose()
-        })
-    }
-
     fn authorize_domain_targets(
         &self,
         session_id: u64,
@@ -671,6 +657,7 @@ impl DomainFrameDispatcher {
             correlation,
             flags,
             extensions,
+            stream_gap_seq,
             received_at,
         } = dispatch;
         let (addr, source, descriptor) = self.dispatch_addressing(session_id, route_family, domain);
@@ -696,6 +683,7 @@ impl DomainFrameDispatcher {
                     correlation,
                     ack_requested: flags.is_ack_requested(),
                     extensions,
+                    stream_gap_seq,
                     received_at,
                 });
             let reply_claim = envelope.reply_claim();
@@ -788,6 +776,13 @@ impl DomainFrameDispatcher {
                     domain = dispatch.domain.as_str(),
                     "Ingress: failed to derive route for authorization"
                 );
+                if dispatch.domain == DispatchDomain::Kv && dispatch.msg_type.as_u16() == 113 {
+                    return self.send_domain_error_frame(
+                        DomainErrorFrame::for_dispatch(&dispatch),
+                        crate::protocol::error_codes::kv::ERR_BAD_REQUEST,
+                        "invalid KV GET_BATCH payload",
+                    );
+                }
                 if super::types_and_helpers::ingress_descriptor(dispatch.domain)
                     .answers_with_terminal_reply(dispatch.msg_type.as_u16())
                 {
@@ -849,71 +844,6 @@ impl DomainFrameDispatcher {
         }
 
         self.dispatch_domain_frame(dispatch).await
-    }
-
-    pub(super) fn resolve_authorization_targets(
-        domain: DispatchDomain,
-        msg_type: crate::protocol::message::MessageType,
-        payload: &[u8],
-        policy: AuthorizationPolicy,
-    ) -> Result<(AuthorizationTargets<'_>, crate::auth::Access), String> {
-        match policy {
-            AuthorizationPolicy::SessionOwned => Ok((
-                AuthorizationTargets::SessionOwned,
-                crate::auth::Access::Read,
-            )),
-            AuthorizationPolicy::WildcardScoped(access) => Ok((
-                AuthorizationTargets::Single(Cow::Borrowed(domain.wildcard_route())),
-                access,
-            )),
-            AuthorizationPolicy::KvBeginModeScoped => {
-                let access = Self::kv_begin_access(payload)?;
-                let route = Self::derive_auth_route_for_frame(domain, msg_type, payload)?
-                    .ok_or_else(|| "KV BEGIN authorization route missing".to_string())?;
-                Ok((AuthorizationTargets::Single(route), access))
-            }
-            AuthorizationPolicy::MultiRouteScoped(access) => {
-                if !super::types_and_helpers::ingress_descriptor(domain)
-                    .is_multi_route(msg_type.as_u16())
-                {
-                    return Err(
-                        "multi-route authorization is only supported for schedule batch create"
-                            .to_string(),
-                    );
-                }
-
-                let routes = crate::protocol::schedule_codec::extract_batch_auth_routes(payload)?;
-                Ok((AuthorizationTargets::Multiple(routes), access))
-            }
-            AuthorizationPolicy::RouteScoped(access) => {
-                let target = Self::derive_auth_route_for_frame(domain, msg_type, payload)?
-                    .ok_or_else(|| {
-                        format!(
-                            "{} route-scoped authorization route missing",
-                            domain.as_str()
-                        )
-                    })?;
-                let target = if is_pattern_authorization_target(
-                    domain,
-                    msg_type.as_u16(),
-                    target.as_ref(),
-                ) {
-                    AuthorizationTargets::Registration(target)
-                } else {
-                    AuthorizationTargets::Single(target)
-                };
-                Ok((target, access))
-            }
-        }
-    }
-
-    /// Authorize BEGIN by the mode the KV codec itself decodes, so ingress can
-    /// never admit a BEGIN the domain would reject as malformed.
-    pub(super) fn kv_begin_access(payload: &[u8]) -> Result<crate::auth::Access, String> {
-        Ok(match crate::protocol::kv_codec::begin_mode(payload)? {
-            crate::domains::kv::TxMode::ReadOnly => crate::auth::Access::Read,
-            crate::domains::kv::TxMode::ReadWrite => crate::auth::Access::Write,
-        })
     }
 }
 

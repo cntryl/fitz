@@ -76,8 +76,8 @@ pub(crate) use actor::KvActor;
 pub use drop_scope::{KvDropScope, KvDropTarget};
 pub use protocol::{
     KvClientFrame, KvClientNotification, KvClientRequest, KvClientResponse, KvDropRequest, KvError,
-    KvMessage, KvNotification, KvPair, KvResourceScope, KvResponse, KvSubscriptionMessage,
-    ScanQuery, TxMode,
+    KvGetBatchRequestItem, KvGetBatchResultItem, KvMessage, KvNotification, KvPair,
+    KvResourceScope, KvResponse, KvSubscriptionMessage, ScanQuery, TxMode,
 };
 
 /// Canonicalize a KV route for authorization: exactly `realm/area/resource`.

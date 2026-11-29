@@ -59,6 +59,13 @@ fn should_expose_scope_for_every_kv_message_variant() {
                 start_exclusive: false,
             },
         },
+        KvMessage::GetBatch {
+            route_family: scope.route_family,
+            items: vec![KvGetBatchRequestItem {
+                scope: scope.clone(),
+                key: Bytes::from_static(b"batch-key"),
+            }],
+        },
     ];
 
     // Act

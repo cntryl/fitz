@@ -21,6 +21,7 @@ pub enum ManifestAuthorization {
     SessionOwned,
     KvBeginMode,
     WildcardRead,
+    MultiRouteRead,
     MultiRouteWrite,
 }
 
@@ -79,10 +80,10 @@ const fn client(
         route_scheme,
         authorization,
         decoder,
-        required_capability_id: if message_id == 210 {
-            Some(super::wire3::QUEUE_NACK_CAPABILITY_ID)
-        } else {
-            None
+        required_capability_id: match message_id {
+            113 => Some(super::wire3::KV_GET_BATCH_CAPABILITY_ID),
+            210 => Some(super::wire3::QUEUE_NACK_CAPABILITY_ID),
+            _ => None,
         },
     }
 }
@@ -202,6 +203,13 @@ pub const MESSAGE_MANIFEST: &[MessageManifestEntry] = &[
         "kv",
         Some("kv"),
         ManifestAuthorization::RouteWrite,
+        ManifestDecoder::Kv,
+    ),
+    client(
+        113,
+        "kv",
+        Some("kv"),
+        ManifestAuthorization::MultiRouteRead,
         ManifestDecoder::Kv,
     ),
     client(

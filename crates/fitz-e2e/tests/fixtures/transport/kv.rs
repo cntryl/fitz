@@ -1,4 +1,5 @@
 use super::*;
+use fitz::protocol::payload_codec::{PayloadDecoder, PayloadEncoder};
 
 // ============================================================================
 // KV DOMAIN - CONNECTOR TRAIT
@@ -7,6 +8,29 @@ use super::*;
 #[async_trait::async_trait]
 pub trait KvConnector: FrameReceivingConnector + Sized {
     async fn connect(server: &TestServer) -> Result<Self, String>;
+
+    async fn connect_with_capabilities(
+        server: &TestServer,
+        capabilities: &[u32],
+    ) -> Result<Self, String> {
+        Self::connect_with_jwt_and_capabilities(server, "", capabilities).await
+    }
+
+    async fn connect_with_jwt_and_capabilities(
+        server: &TestServer,
+        jwt: &str,
+        capabilities: &[u32],
+    ) -> Result<Self, String> {
+        let mut client = Self::connect(server).await?;
+        client
+            .send_frame(&build_connect_frame_with_jwt_and_capabilities(
+                jwt,
+                capabilities,
+            ))
+            .await?;
+        Ok(client)
+    }
+
     async fn send_and_receive(&mut self, frame: &[u8], timeout_ms: u64) -> Result<Vec<u8>, String> {
         self.request(frame, timeout_ms).await
     }
@@ -73,6 +97,49 @@ pub fn build_kv_get(tx_id: u64, route: &str, key: &[u8]) -> Vec<u8> {
     let mut builder = FrameBuilder::new();
     builder.encode_field(103, &payload);
     builder.build()
+}
+
+/// Build KV `GET_BATCH` frame (`msg_type` 113).
+pub fn build_kv_get_batch(items: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut payload = PayloadEncoder::new();
+    payload.put_u32(u32_len(items.len()));
+    for (route, key) in items {
+        payload.put_string(route);
+        payload.put_bytes(key);
+    }
+    let mut builder = FrameBuilder::new();
+    builder.encode_field(113, &payload.finish());
+    builder.build()
+}
+
+/// Parse successful KV `GET_BATCH` response values in request order.
+pub fn parse_kv_get_batch_response(response: &[u8]) -> Vec<Option<Vec<u8>>> {
+    let (_message_type, status, payload) = parse_kv_response(response);
+    assert_eq!(status, 0, "GET_BATCH must succeed");
+    let mut decoder = PayloadDecoder::new(&payload);
+    assert_eq!(decoder.get_u8().expect("status"), 0);
+    let count = decoder.get_u32().expect("returned count");
+    let mut items = Vec::with_capacity(usize::try_from(count).expect("count fits usize"));
+    for _ in 0..count {
+        let found = decoder.get_u8().expect("found flag");
+        let value = decoder.get_bytes().expect("value bytes").to_vec();
+        match found {
+            0 => {
+                assert!(
+                    value.is_empty(),
+                    "missing values encode an empty byte string"
+                );
+                items.push(None);
+            }
+            1 => items.push(Some(value)),
+            value => panic!("invalid found flag {value}"),
+        }
+    }
+    assert!(
+        decoder.is_complete(),
+        "GET_BATCH response has trailing bytes"
+    );
+    items
 }
 
 /// Build KV COMMIT frame (`msg_type` 101)
