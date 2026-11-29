@@ -355,13 +355,21 @@ async fn should_authenticate_generic_jwt_clients_alongside_aws_roles() {
     // Act
     let workload_frame = tcp_connect(&mut workload, &fixture.sign(&fixture.claims())).await;
     let external_frame = tcp_connect(&mut external, &generic).await;
-    let mut families: Vec<_> = ingress
+    let mut sessions: Vec<_> = ingress
         .active_sessions()
         .into_iter()
         .filter(|session| session.authenticated)
-        .map(|session| session.route_family)
+        .map(|session| {
+            let grants = &session.permissions_snapshot;
+            (
+                session.route_family,
+                session.claims.map(|claims| claims.sub.clone()),
+                grants.allows_route("notice://prod/orders/new", Access::Read),
+                grants.allows_route("kv://external/app/users", Access::Write),
+            )
+        })
         .collect();
-    families.sort_unstable();
+    sessions.sort_unstable_by_key(|session| session.0);
 
     // Assert
     for frame in [&workload_frame, &external_frame] {
@@ -371,8 +379,21 @@ async fn should_authenticate_generic_jwt_clients_alongside_aws_roles() {
         );
     }
     assert_eq!(
-        families,
-        [1, 2].map(crate::runtime::routing::RouteFamily::new)
+        sessions,
+        [
+            (
+                crate::runtime::routing::RouteFamily::new(1),
+                Some("external".to_owned()),
+                false,
+                true,
+            ),
+            (
+                crate::runtime::routing::RouteFamily::new(2),
+                Some(ROLE.to_owned()),
+                true,
+                false,
+            ),
+        ]
     );
     drop((workload, external));
     stop(listener).await;
