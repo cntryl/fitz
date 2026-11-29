@@ -132,7 +132,7 @@ fn service_identity() -> (String, String) {
 ///
 /// # Returns
 ///
-/// Arc<MetricsCollector> that can be used throughout the application
+/// `Arc<MetricsCollector>` that can be used throughout the application
 ///
 /// # Errors
 ///

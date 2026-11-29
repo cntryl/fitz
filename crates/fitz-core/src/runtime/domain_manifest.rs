@@ -6,7 +6,7 @@ use crate::runtime::{MailboxSink, Router};
 use once_cell::sync::Lazy;
 use std::sync::Arc;
 
-/// Discriminants index [`DOMAIN_DESCRIPTORS`]; a compile-time check below
+/// Discriminants index `DOMAIN_DESCRIPTORS`; a compile-time check below
 /// fails the build if the table order drifts from them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DomainKind {

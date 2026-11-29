@@ -24,8 +24,7 @@ impl KvFamilyRuntime<'_> {
             .core
             .actors
             .get_mut(&session_id)
-            .map(KvActor::take_inventory_repairs)
-            .unwrap_or_default();
+            .map_or_default(KvActor::take_inventory_repairs);
         for (column_family, scope) in repairs {
             self.counter_inc(crate::domain::metrics::METRIC_INVENTORY_UPDATE_FAILURES_TOTAL);
             self.core.pending_inventory_repairs.insert(

@@ -62,8 +62,7 @@ impl ScheduleDomainRuntime<'_> {
         (route_family == self.core.route_family)
             .then_some(self.core.actor.as_ref())
             .flatten()
-            .map(crate::domain::ScheduleActor::admin_pending_claims)
-            .unwrap_or_default()
+            .map_or_default(crate::domain::ScheduleActor::admin_pending_claims)
     }
 
     pub(super) fn oldest_pending_claim_age_seconds(&mut self) -> u64 {

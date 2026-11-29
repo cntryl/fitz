@@ -36,7 +36,7 @@ pub struct StampedTcpFrame {
 /// TCP connection handler
 ///
 /// Manages a single TCP connection with length-prefixed frame protocol:
-/// - Frame format: [u32 BE length][payload]
+/// - Frame format: `[u32 BE length][payload]`
 /// - Length field includes only the payload (4 bytes)
 /// - Normalizes frames and forwards them through the runtime ingress boundary.
 ///

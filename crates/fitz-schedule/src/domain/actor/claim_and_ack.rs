@@ -67,8 +67,7 @@ impl ScheduleActor {
     pub(super) fn pending_fire_times_for_route(&self, route: &str) -> Vec<u64> {
         self.pending_fire_times_by_route
             .get(route)
-            .map(|fire_times| fire_times.iter().copied().collect())
-            .unwrap_or_default()
+            .map_or_default(|fire_times| fire_times.iter().copied().collect())
     }
 
     pub(super) fn remove_pending_claim(&mut self, fire_ms: u64, route: &str) -> bool {

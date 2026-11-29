@@ -757,8 +757,7 @@ async fn signed_azure_request(
         headers
             .iter()
             .find(|(candidate, _)| candidate.eq_ignore_ascii_case(name))
-            .map(|(_, value)| value.clone())
-            .unwrap_or_default()
+            .map_or_default(|(_, value)| value.clone())
     };
     let content_length = if matches!(method, "GET" | "HEAD") || body.is_empty() {
         String::new()

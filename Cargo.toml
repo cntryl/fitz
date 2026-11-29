@@ -87,7 +87,6 @@ tungstenite = "0.30"
 url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 cntryl-stress = "0.5.1"
-crc32c = "0.6"
 jsonschema = { version = "0.63.2", default-features = false }
 proptest = "1"
 serial_test = "4.0.1"

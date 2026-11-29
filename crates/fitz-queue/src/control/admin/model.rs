@@ -248,7 +248,7 @@ impl QueueInflight {
             area: area.to_string(),
             resource: resource.to_string(),
             inflight_token: inflight_token.to_string(),
-            session_id: session_id.map(|id| id.to_string()).unwrap_or_default(),
+            session_id: session_id.map_or_default(|id| id.to_string()),
             expires_at: expires_at.to_string(),
             attempts,
         }

@@ -26,7 +26,7 @@ fn append_metric_metadata(output: &mut String, name: &str, metric_type: &str, he
 }
 
 /// Metrics collector instance.
-/// Clone-safe; backed by Arc<DashMap>.
+/// Clone-safe; backed by `Arc<DashMap>`.
 #[derive(Clone)]
 pub struct MetricsCollector {
     counters: Arc<DashMap<String, Arc<AtomicU64>>>,
