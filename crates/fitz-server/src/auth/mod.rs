@@ -72,7 +72,7 @@ pub struct Permission {
 }
 
 impl Permission {
-    /// Parse from '<route>#<access>' where '#<access>' is optional and defaults to '*'
+    /// Parse from `<route>#<access>` where `#<access>` is optional and defaults to `*`
     ///
     /// # Errors
     ///

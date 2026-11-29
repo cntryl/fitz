@@ -2,7 +2,7 @@
 //!
 //! # Architecture
 //!
-//! - **`RpcDomain`** ([sink]): Production ingress path used by the live broker
+//! - **`RpcDomain`** (`sink`): Production ingress path used by the live broker
 //! - Workers register with routes and receive requests while declared credit is available
 //!
 //! Production request forwarding, terminal error delivery, and caller-disconnect

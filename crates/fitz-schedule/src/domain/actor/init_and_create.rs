@@ -139,8 +139,7 @@ impl ScheduleActor {
                     next_run: chrono::DateTime::<chrono::Utc>::from_timestamp_millis(
                         Self::u64_to_i64_saturating(schedule.next_fire_ms),
                     )
-                    .map(|timestamp| timestamp.to_rfc3339())
-                    .unwrap_or_default(),
+                    .map_or_default(|timestamp| timestamp.to_rfc3339()),
                     last_run: schedule.last_fire_ms.and_then(|timestamp_ms| {
                         chrono::DateTime::<chrono::Utc>::from_timestamp_millis(
                             Self::u64_to_i64_saturating(timestamp_ms),

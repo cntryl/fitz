@@ -226,8 +226,7 @@ impl QueueProjectionState {
     fn rfc3339_from_epoch_ms(epoch_ms: u64) -> String {
         Utc.timestamp_millis_opt(epoch_ms.cast_signed())
             .single()
-            .map(|timestamp| timestamp.to_rfc3339())
-            .unwrap_or_default()
+            .map_or_default(|timestamp| timestamp.to_rfc3339())
     }
 }
 

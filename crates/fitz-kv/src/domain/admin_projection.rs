@@ -163,8 +163,7 @@ impl KvAdminProjection {
             .lock()
             .resources
             .get(key)
-            .map(|latency| (latency.reads.snapshot(), latency.writes.snapshot()))
-            .unwrap_or_default()
+            .map_or_default(|latency| (latency.reads.snapshot(), latency.writes.snapshot()))
     }
 
     #[cfg(test)]

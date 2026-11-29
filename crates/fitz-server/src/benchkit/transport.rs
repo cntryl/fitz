@@ -408,7 +408,7 @@ pub fn parse_lease_response(response: &[u8]) -> (u8, u8, Vec<u8>) {
 /// Parse lease token from response data
 ///
 /// Wire format for ACQUIRE success:
-/// - data[0]: status (0 = success)
+/// - `data[0]`: status (0 = success)
 /// - `data[1]`: `response_type` (`0=Acquired`, `1=AlreadyHeld`, `2=Queued`, `3=AlreadyQueued`)
 /// - `data[2-9]`: `fencing_token` (`u64` big-endian)
 ///
@@ -447,7 +447,7 @@ pub fn parse_lease_token_response(data: &[u8]) -> Result<u64, String> {
 /// Parse lease token from EXTEND success response data.
 ///
 /// Wire format:
-/// - data[0]: status (0 = success)
+/// - `data[0]`: status (0 = success)
 /// - `data[1..9]`: `fencing_token` (`u64` big-endian; current, unchanged token)
 ///
 /// # Errors

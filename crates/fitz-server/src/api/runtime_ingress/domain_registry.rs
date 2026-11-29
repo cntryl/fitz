@@ -56,7 +56,7 @@ pub(crate) struct IngressDomainDescriptor {
     terminal_reply_message_ids: &'static [u16],
 }
 
-/// API-edge policy lookup keyed by the canonical [`DomainKind`] inventory.
+/// API-edge policy lookup keyed by the canonical [`DomainKind`](crate::runtime::DomainKind) inventory.
 ///
 /// This type deliberately owns only transport concerns: authorization route
 /// extraction, ingress error codes, and request-envelope construction. Domain

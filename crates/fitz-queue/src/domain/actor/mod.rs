@@ -42,7 +42,7 @@
 //!
 //! Midge keys:
 //! - `queue:{realm}:{area}:{resource}:msg:{id}` -> `QueueRecord` (body, attempts)
-//! - `queue:{realm}:{area}:{resource}:meta` -> [`next_id:8`]
+//! - `queue:{realm}:{area}:{resource}:meta` -> `[next_id:8]`
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
