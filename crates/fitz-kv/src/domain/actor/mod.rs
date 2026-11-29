@@ -12,6 +12,7 @@ use fitz_core::runtime::actor::Context;
 
 use super::protocol::{KvMessage, KvResourceScope, KvResponse, TxMode};
 
+mod get_batch;
 mod introspection;
 mod inventory_delta;
 mod mutations;
@@ -45,6 +46,7 @@ struct ActiveKvTx {
 pub struct KvActor {
     store: super::store::KvStore,
     cloud_persistence: bool,
+    max_message_bytes: usize,
     transactions: HashMap<u64, ActiveKvTx>,
     next_tx_id: u64,
     /// Resources whose post-commit inventory estimate update failed; the sink
@@ -59,6 +61,7 @@ impl KvActor {
         Self {
             store: store.into(),
             cloud_persistence: false,
+            max_message_bytes: 65_550,
             transactions: HashMap::new(),
             next_tx_id: 1,
             inventory_repairs: Vec::new(),
@@ -67,6 +70,10 @@ impl KvActor {
 
     pub fn handle(&mut self, message: KvMessage) -> KvResponse {
         match message {
+            KvMessage::GetBatch {
+                route_family,
+                items,
+            } => self.handle_get_batch(route_family, &items),
             KvMessage::Begin { scope, mode } => self.handle_begin(scope, mode),
             KvMessage::Commit {
                 tx_id,
@@ -100,6 +107,12 @@ impl KvActor {
                 query,
             } => self.handle_scan(tx_id, &scope, &query),
         }
+    }
+
+    #[must_use]
+    pub fn with_max_message_bytes(mut self, max_message_bytes: usize) -> Self {
+        self.max_message_bytes = max_message_bytes;
+        self
     }
 }
 

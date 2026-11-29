@@ -12,6 +12,8 @@ use fitz_core::runtime::ClientFrameMeta;
 use fitz_storage::domains::CommitPersistence;
 use serde::{Deserialize, Serialize};
 
+pub(crate) const MAX_GET_BATCH_ITEMS: usize = 1_024;
+
 /// Complete namespace and storage scope for one KV resource.
 ///
 /// `route_family` is broker-internal isolation. `realm`, `area`, and `resource`
@@ -51,6 +53,11 @@ pub struct KvDropRequest {
 /// Resource-scoped transaction operations handled by the session actor.
 #[derive(Debug, Clone)]
 pub enum KvMessage {
+    /// Read multiple resource keys from one family snapshot.
+    GetBatch {
+        route_family: RouteFamily,
+        items: Vec<KvGetBatchRequestItem>,
+    },
     /// Begin a transaction bound to a resource (table)
     Begin {
         scope: KvResourceScope,
@@ -115,7 +122,7 @@ pub enum KvMessage {
 
 impl KvMessage {
     #[must_use]
-    pub const fn scope(&self) -> &KvResourceScope {
+    pub fn scope(&self) -> &KvResourceScope {
         match self {
             Self::Begin { scope, .. }
             | Self::Commit { scope, .. }
@@ -126,13 +133,39 @@ impl KvMessage {
             | Self::Delete { scope, .. }
             | Self::DeleteRange { scope, .. }
             | Self::Scan { scope, .. } => scope,
+            Self::GetBatch { items, .. } => &items[0].scope,
         }
     }
 
     #[must_use]
     pub const fn route_family(&self) -> RouteFamily {
-        self.scope().route_family
+        match self {
+            Self::GetBatch { route_family, .. } => *route_family,
+            Self::Begin { scope, .. }
+            | Self::Commit { scope, .. }
+            | Self::Rollback { scope, .. }
+            | Self::Get { scope, .. }
+            | Self::Put { scope, .. }
+            | Self::Insert { scope, .. }
+            | Self::Delete { scope, .. }
+            | Self::DeleteRange { scope, .. }
+            | Self::Scan { scope, .. } => scope.route_family,
+        }
     }
+}
+
+/// One resource key in a family-scoped batch read.
+#[derive(Debug, Clone)]
+pub struct KvGetBatchRequestItem {
+    pub scope: KvResourceScope,
+    pub key: Bytes,
+}
+
+/// One ordered result from a batch read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KvGetBatchResultItem {
+    pub found: bool,
+    pub value: Option<Bytes>,
 }
 
 #[cfg(test)]
@@ -309,6 +342,9 @@ pub enum KvResponse {
     /// Scan results
     ScanResult { items: Vec<KvPair>, has_more: bool },
 
+    /// Results returned in request order from a single family snapshot.
+    GetBatchResult { items: Vec<KvGetBatchResultItem> },
+
     /// Error occurred
     Error { error: KvError },
 }
@@ -376,6 +412,9 @@ pub enum KvError {
 
     /// Backend storage error
     BackendError(String),
+
+    /// The next batch result cannot fit the configured response payload budget.
+    ReadResponseTooLarge,
 }
 
 impl std::fmt::Display for KvError {
@@ -408,6 +447,7 @@ impl std::fmt::Display for KvError {
             KvError::BackendUnavailable(msg) => write!(f, "Backend unavailable: {msg}"),
             KvError::Timeout(msg) => write!(f, "Backend operation timed out: {msg}"),
             KvError::BackendError(msg) => write!(f, "Backend error: {msg}"),
+            KvError::ReadResponseTooLarge => write!(f, "KV batch item exceeds response budget"),
         }
     }
 }

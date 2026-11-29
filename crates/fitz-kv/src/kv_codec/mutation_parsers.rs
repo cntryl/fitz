@@ -1,6 +1,8 @@
 use bytes::Bytes;
 
-use crate::domain::protocol::{KvMessage, KvNotification, KvResourceScope, ScanQuery};
+use crate::domain::protocol::{
+    KvGetBatchRequestItem, KvMessage, KvNotification, KvResourceScope, ScanQuery,
+};
 use crate::wire::kv_codec::frame_and_routes::parse_scope;
 use crate::wire::payload_codec::PayloadDecoder;
 use fitz_core::runtime::routing::{Route, RouteFamily};
@@ -57,6 +59,29 @@ pub(super) fn parse_get(route_family: RouteFamily, payload: &[u8]) -> Result<KvM
     let key = decoder.get_bytes()?;
     ensure_complete(&decoder, "GET")?;
     Ok(KvMessage::Get { tx_id, scope, key })
+}
+
+pub(super) fn parse_get_batch(
+    route_family: RouteFamily,
+    payload: &[u8],
+) -> Result<KvMessage, String> {
+    let mut decoder = PayloadDecoder::new(payload);
+    let count = usize::try_from(decoder.get_u32()?)
+        .map_err(|_| "KV_GET_BATCH count exceeds platform capacity".to_string())?;
+    if count == 0 || count > crate::domain::protocol::MAX_GET_BATCH_ITEMS {
+        return Err("KV_GET_BATCH item count must be between 1 and 1024".to_string());
+    }
+    let mut items = Vec::with_capacity(count);
+    for _ in 0..count {
+        let scope = read_scope(&mut decoder, route_family)?;
+        let key = decoder.get_bytes()?;
+        items.push(KvGetBatchRequestItem { scope, key });
+    }
+    ensure_complete(&decoder, "GET_BATCH")?;
+    Ok(KvMessage::GetBatch {
+        route_family,
+        items,
+    })
 }
 
 pub(super) fn parse_put(route_family: RouteFamily, payload: &[u8]) -> Result<KvMessage, String> {

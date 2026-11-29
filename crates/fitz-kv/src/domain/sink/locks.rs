@@ -122,7 +122,7 @@ impl KvFamilyRuntime<'_> {
 
     fn transaction_lock(message: &crate::domain::KvMessage) -> Option<KvTransactionLock> {
         let (tx_id, scope) = match message {
-            KvMessage::Begin { .. } => return None,
+            KvMessage::Begin { .. } | KvMessage::GetBatch { .. } => return None,
             KvMessage::Commit { tx_id, scope, .. }
             | KvMessage::Rollback { tx_id, scope }
             | KvMessage::Get { tx_id, scope, .. }
@@ -193,5 +193,34 @@ impl KvFamilyRuntime<'_> {
             .get(&session_id)
             .and_then(|actor| actor.resource_scope_for_tx(tx_id))
             .map(|scope| KvResourceLockKey::from_scope(&scope))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_not_acquire_a_resource_lock_for_get_batch() {
+        // Arrange
+        let scope = crate::domain::KvResourceScope::new(
+            fitz_core::runtime::routing::RouteFamily::new(1),
+            "realm",
+            "area",
+            "resource",
+        );
+        let message = KvMessage::GetBatch {
+            route_family: scope.route_family,
+            items: vec![crate::domain::KvGetBatchRequestItem {
+                scope,
+                key: bytes::Bytes::from_static(b"key"),
+            }],
+        };
+
+        // Act
+        let lock = KvFamilyRuntime::transaction_lock(&message);
+
+        // Assert
+        assert!(lock.is_none());
     }
 }

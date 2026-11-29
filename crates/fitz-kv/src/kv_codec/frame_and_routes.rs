@@ -36,6 +36,7 @@ pub mod msg_type {
     pub const UNSUBSCRIBE: u16 = 110;
     pub const NOTIFY: u16 = 111;
     pub const DROP: u16 = 112;
+    pub const GET_BATCH: u16 = 113;
 }
 
 /// # Errors
@@ -57,7 +58,8 @@ pub fn parse_frame(
         | msg_type::INSERT
         | msg_type::DELETE
         | msg_type::DELETE_RANGE
-        | msg_type::SCAN => {
+        | msg_type::SCAN
+        | msg_type::GET_BATCH => {
             parse_request(ctx.msg_type.0, route_family, payload).map(KvClientFrame::Op)
         }
         msg_type::DROP => {
@@ -100,6 +102,7 @@ pub fn parse_request(
         msg_type::DELETE => parse_delete(route_family, payload),
         msg_type::DELETE_RANGE => parse_delete_range(route_family, payload),
         msg_type::SCAN => parse_scan(route_family, payload),
+        msg_type::GET_BATCH => super::mutation_parsers::parse_get_batch(route_family, payload),
         _ => Err(format!("Unknown KV message type: {msg_type}")),
     }
 }
@@ -166,6 +169,16 @@ pub fn encode_response(response: &KvResponse) -> Vec<u8> {
             }
             buf.put_u8(u8::from(*has_more));
         }
+        KvResponse::GetBatchResult { items } => {
+            buf.put_u8(0);
+            buf.put_u32(usize_to_u32_saturating(items.len()));
+            for item in items {
+                buf.put_u8(u8::from(item.found));
+                let value = item.value.as_deref().unwrap_or_default();
+                buf.put_u32(usize_to_u32_saturating(value.len()));
+                buf.put_slice(value);
+            }
+        }
         KvResponse::Error { error } => {
             return crate::wire::error_codes::encode_error_body(
                 kv_error_code(error),
@@ -187,6 +200,7 @@ fn kv_error_code(error: &KvError) -> u16 {
         KvError::ReadOnlyWrite => kv::ERR_WRITE_IN_READONLY,
         KvError::RealmMismatch => kv::ERR_REALM_MISMATCH,
         KvError::BackendUnavailable(_) | KvError::BackendError(_) => kv::ERR_BACKEND_ERROR,
+        KvError::ReadResponseTooLarge => 1058,
         KvError::Timeout(_) => kv::ERR_TIMEOUT,
         KvError::InvalidSubscriptionPattern(_) => kv::ERR_INVALID_SUBSCRIPTION_PATTERN,
         KvError::SubscriptionLimit => kv::ERR_SUBSCRIPTION_LIMIT,
@@ -264,6 +278,30 @@ pub(super) fn parse_scope(
     }
 }
 
+pub(super) fn parse_batch_scope(
+    route_family: RouteFamily,
+    route: &str,
+) -> Result<KvResourceScope, String> {
+    validate_batch_route(route)?;
+    parse_scope(route_family, route)
+}
+
+fn validate_batch_route(route: &str) -> Result<std::borrow::Cow<'_, str>, String> {
+    let canonical = crate::domain::canonical_auth_route(route)?;
+    let Some((realm, area, resource)) = split_route(route) else {
+        return Err("KV_GET_BATCH route must be a concrete kv://realm/area/resource".to_string());
+    };
+    if !route.starts_with("kv://")
+        || canonical.as_ref() != route
+        || fitz_core::auth::validate_realm_format(realm).is_err()
+        || fitz_core::utils::route_shape::contains_control_character(area)
+        || fitz_core::utils::route_shape::contains_control_character(resource)
+    {
+        return Err("KV_GET_BATCH route must be a concrete kv://realm/area/resource".to_string());
+    }
+    Ok(canonical)
+}
+
 fn ensure_complete(decoder: &PayloadDecoder<'_>, op_name: &str) -> Result<(), String> {
     if decoder.is_complete() {
         Ok(())
@@ -323,6 +361,7 @@ pub fn extract_auth_route(
             validate_route(route_str)?;
             Ok(None)
         }
+        msg_type::GET_BATCH => Err("KV_GET_BATCH requires multi-route authorization".to_string()),
         msg_type::NOTIFY => Err("KV_NOTIFY is server-to-client only".to_string()),
         _ => Err(format!("Unknown KV message type: {msg_type}")),
     }?;
@@ -337,6 +376,29 @@ pub fn extract_auth_route(
             })
         })
         .transpose()
+}
+
+/// Extract concrete routes for atomic multi-route authorization of `GET_BATCH`.
+///
+/// # Errors
+/// Returns an error for invalid counts, malformed entries, or trailing bytes.
+pub fn extract_batch_auth_routes(payload: &[u8]) -> Result<Vec<std::borrow::Cow<'_, str>>, String> {
+    let mut decoder = PayloadDecoder::new(payload);
+    let count = usize::try_from(decoder.get_u32()?).unwrap_or(usize::MAX);
+    if count == 0 || count > crate::domain::protocol::MAX_GET_BATCH_ITEMS {
+        return Err("KV_GET_BATCH item count must be between 1 and 1024".to_string());
+    }
+    let mut routes = Vec::with_capacity(count);
+    for _ in 0..count {
+        routes.push(validate_batch_route(decoder.get_string_ref()?)?);
+        decoder.skip_bytes()?;
+    }
+    if !decoder.is_complete() {
+        return Err("Trailing data in KV_GET_BATCH payload".to_string());
+    }
+    routes
+        .into_iter()
+        .pipe(Ok)
 }
 
 struct DropFields<'a> {
