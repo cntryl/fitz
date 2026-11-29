@@ -96,7 +96,7 @@ pub const PROTOCOL_ROWS: [CodeEntry; 7] = {
 };
 
 /// Domain-specific codes, by block.
-pub const DOMAIN_ROWS: [CodeEntry; 38] = {
+pub const DOMAIN_ROWS: [CodeEntry; 39] = {
     use Effect::{Indeterminate as Ind, NotApplied as No};
     use ErrorClass as C;
     [
