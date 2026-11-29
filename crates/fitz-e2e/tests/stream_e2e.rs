@@ -6,6 +6,7 @@ mod fixtures;
 mod stream_e2e {
     mod common;
     mod event_sourcing;
+    mod gap_sequence;
     mod restart_storage;
     mod subscriptions_disconnect;
     mod transport_cases;

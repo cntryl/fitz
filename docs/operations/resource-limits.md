@@ -47,7 +47,11 @@ Unacknowledged Notice publishes may be dropped. Required protocol traffic
 that cannot be buffered, and required outgoing replies that cannot be encoded
 or queued, close the session, leaving outstanding outcomes indeterminate.
 Best-effort live notifications can be dropped. Actors never wait for a slow
-consumer to free byte capacity.
+consumer to free byte capacity. Stream notifications include a per-canonical-
+selector sequence so a later delivery can reveal a gap; a dropped final
+notification followed by silence is not signalled immediately. The sequence is
+not replay state, and clients reconcile from their own checkpoints. See the
+[Stream notification contract](../clients/spec/stream-notifications.md).
 
 These bounds cover transport-owned frame bytes. They are not a process RSS
 limit: socket/parser buffers, encoding workspaces, storage, and domain state

@@ -866,46 +866,26 @@ code from message wording.
 
 Subscribe to stream change notifications for a route pattern.
 
-```
-[u32 BE]  route_pattern_len
-[bytes]   route_pattern (supports * and ** wildcards)
-Response (status=0):
-  [u8]     0                    // status: success
-  [u8]     1                    // has_subscription_id flag (always 1 for success)
-  [u64 BE] subscription_id
-Response (status=1):
-  [u8]     1                    // status: error
-  [u16 BE] code
-  [u8]     class
-  [u8]     effect
-  [u32 BE] error_len
-  [bytes]  error_msg
-```
+The request is `[u32 BE route_pattern_len][bytes route_pattern]`. Success
+returns `[u8 status=0][u8 has_subscription_id=1][u64 BE subscription_id]
+[u32 BE data_len=0]`. When Wire 3 capability 4 (`stream_gap_sequence`) is
+negotiated, the broker appends the selector's next `seq` as a trailing u64
+after `data_len`. Without capability 4, the response remains byte-for-byte
+unchanged. Full ACK and notification details are in
+[Stream notifications](stream-notifications.md).
 
-**Wire Format Note:**
-The success response uses the "optional u64" encoding pattern: a 1-byte flag followed by the value if present. For SUBSCRIBE success responses, the flag is always `1` (has value), followed by the `subscription_id` as a big-endian u64.
+Subscriptions are session-scoped. Reconnect creates a fresh registration;
+SUBSCRIBE is not a replay cursor. A well-formed selector unsupported by
+GET_METADATA returns `2002 INVALID_ROUTE`; malformed selectors may be rejected
+at ingress before a domain response is available. SUBSCRIBE/UNSUBSCRIBE domain
+validation returns `2003 INVALID_PATTERN` when the request reaches the domain.
+See [Stream notifications](stream-notifications.md) for selector examples and
+sequence recovery limits.
 
-**Pattern Examples:**
-- `stream://realm/area/resource` — specific resource changes
-- `stream://realm/area/*` — area-level (all resources in area)
-- `stream://realm/**` — realm-level (all areas and resources in realm)
-- `stream://*/area/resource` — the same concrete area and resource in any realm
-
-**Semantics:**
-- Subscriptions are **session-scoped** — all subscriptions are lost on disconnect
-- Idempotent: re-subscribing to the same pattern returns the same `subscription_id`
-- Server tracks subscriptions by `(session_id, route_pattern)` tuple
-- `*` matches exactly one segment and `**` matches zero or more complete segments
-- The scheme must be `stream://`, segments must be non-empty, wildcards must be
-  whole segments, and the pattern must be capable of matching a concrete
-  three-segment Stream route; invalid SUBSCRIBE or UNSUBSCRIBE input returns 2003
-- A session may retain up to 10,000 registrations by default. Exact and
-  wildcard selectors share the configured limit and a broker-wide byte
-  budget. After validation and authorization, a duplicate reuses its ID
-  without charging either limit. Capacity rejection returns 2004.
-- Matching is isolated by `RouteFamily`. Overlaps and distinct aliases keep
-  independent IDs. A subscriber only receives hints for commits made while
-  its registration was active.
+- Pattern matching uses the finite Stream selector matrix defined in the
+  Stream route design. A session may retain up to 10,000 registrations by
+  default under a broker-wide byte budget; duplicate registrations are
+  idempotent. Matching is isolated by `RouteFamily`.
 
 #### Stream UNSUBSCRIBE (608)
 
@@ -955,7 +935,8 @@ Commit notification (one or more records committed):
   "last_realm_offset": <u64>,
   "first_global_offset": <u64>,
   "last_global_offset": <u64>,
-  "batch_size": <u32>
+  "batch_size": <u32>,
+  "seq": <u64>
 }
 ```
 
@@ -967,3 +948,6 @@ Commit notification (one or more records committed):
   governing the selector.
 - Disconnect ends all registrations. Clients register again after reconnect.
 - `subscription_id` identifies the matching registration.
+- `seq` is an additive JSON field. Its selector scope, negotiated SUBSCRIBE
+  acknowledgment, gap interpretation, and known detection limits are specified
+  in [Stream notifications](stream-notifications.md).

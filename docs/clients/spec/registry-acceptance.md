@@ -1,7 +1,9 @@
 # Message Registry
 
 Released Wire 2 assignments remain unchanged in Wire 3. Wire 3 adds NACK (210),
-gated by capability 2. Reserved identifiers are not valid operations. The broker manifest
+gated by capability 2, and GET_BATCH (113), gated by capability 3. Stream
+sequence acknowledgments (607) are extended only when capability 4 is
+negotiated. Reserved identifiers are not valid operations. The broker manifest
 in `crates/fitz-core/src/protocol/manifest.rs` is the implementation source of truth. Wire 3
 extension fields are registered separately in
 [extension-registry.md](extension-registry.md).
@@ -15,7 +17,7 @@ extension fields are registered separately in
 | 2 | HELLO | Server→Client |
 | 3 | CONNECT_REJECTED | Server→Client |
 | 4 | GOAWAY | Server→Client |
-**KV Domain (100–112):**
+**KV Domain (100–113):**
 | Value | Name |
 |---:|---|
 | 100 | BEGIN |
@@ -31,6 +33,7 @@ extension fields are registered separately in
 | 110 | UNSUBSCRIBE |
 | 111 | NOTIFY |
 | 112 | DROP |
+| 113 | GET_BATCH (Wire 3 capability 3) |
 **Queue Domain (200–210):**
 | Value | Name |
 |---:|---|

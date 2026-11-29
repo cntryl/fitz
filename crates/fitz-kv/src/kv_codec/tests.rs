@@ -35,6 +35,158 @@ fn should_require_commit_persistence_with_both_explicit_choices() {
 }
 
 #[test]
+fn should_parse_batch_requests_with_ordered_resource_scopes() {
+    // Arrange
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&2_u32.to_be_bytes());
+    put_route(&mut payload, "kv://acme/app/one");
+    payload.extend_from_slice(&1_u32.to_be_bytes());
+    payload.push(b'a');
+    put_route(&mut payload, "kv://acme/app/two");
+    payload.extend_from_slice(&1_u32.to_be_bytes());
+    payload.push(b'b');
+
+    // Act
+    let result = parse_request(msg_type::GET_BATCH, RouteFamily::new(4), &payload);
+
+    // Assert
+    let crate::domain::KvMessage::GetBatch {
+        route_family,
+        items,
+    } = result.unwrap()
+    else {
+        panic!("expected GET_BATCH");
+    };
+    assert_eq!(route_family, RouteFamily::new(4));
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].scope.resource, "one");
+    assert_eq!(items[1].key, Bytes::from_static(b"b"));
+}
+
+#[test]
+fn should_encode_batch_entries_in_request_order() {
+    // Arrange
+    let response = KvResponse::GetBatchResult {
+        items: vec![
+            crate::domain::KvGetBatchResultItem {
+                found: true,
+                value: Some(Bytes::from_static(b"abc")),
+            },
+            crate::domain::KvGetBatchResultItem {
+                found: false,
+                value: None,
+            },
+        ],
+    };
+
+    // Act
+    let encoded = encode_response(&response);
+
+    // Assert
+    assert_eq!(
+        encoded,
+        [0, 0, 0, 0, 2, 1, 0, 0, 0, 3, b'a', b'b', b'c', 0, 0, 0, 0, 0]
+    );
+}
+
+#[test]
+fn should_reject_batch_counts_outside_one_through_1024() {
+    // Arrange
+    let payloads = [0_u32, 1_025].map(u32::to_be_bytes);
+
+    // Act
+    let results =
+        payloads.map(|payload| parse_request(msg_type::GET_BATCH, RouteFamily::new(1), &payload));
+
+    // Assert
+    assert!(results.iter().all(Result::is_err));
+}
+
+#[test]
+fn should_accept_maximum_get_batch_count() {
+    // Arrange
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&1_024_u32.to_be_bytes());
+    for _ in 0..1_024 {
+        put_route(&mut payload, "kv://acme/app/one");
+        payload.extend_from_slice(&0_u32.to_be_bytes());
+    }
+
+    // Act
+    let result = parse_request(msg_type::GET_BATCH, RouteFamily::new(1), &payload);
+
+    // Assert
+    let KvMessage::GetBatch { items, .. } = result.unwrap() else {
+        panic!("expected GET_BATCH");
+    };
+    assert_eq!(items.len(), 1_024);
+}
+
+#[test]
+fn should_extract_every_batch_route_in_request_order() {
+    // Arrange
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&2_u32.to_be_bytes());
+    put_route(&mut payload, "kv://acme/app/one");
+    payload.extend_from_slice(&0_u32.to_be_bytes());
+    put_route(&mut payload, "kv://acme/app/two");
+    payload.extend_from_slice(&1_u32.to_be_bytes());
+    payload.push(b'k');
+
+    // Act
+    let routes = extract_batch_auth_routes(&payload)
+        .unwrap()
+        .into_iter()
+        .map(std::borrow::Cow::into_owned)
+        .collect::<Vec<_>>();
+    // Assert
+    assert_eq!(routes, ["kv://acme/app/one", "kv://acme/app/two"]);
+}
+
+#[test]
+fn should_reject_trailing_batch_authorization_bytes() {
+    // Arrange
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&1_u32.to_be_bytes());
+    put_route(&mut payload, "kv://acme/app/one");
+    payload.extend_from_slice(&0_u32.to_be_bytes());
+    payload.push(0);
+
+    // Act
+    let result = extract_batch_auth_routes(&payload);
+
+    // Assert
+    assert!(result.is_err());
+}
+
+#[test]
+fn should_reject_invalid_batch_routes_consistently_before_auth_or_dispatch() {
+    // Arrange
+    let invalid_routes = [
+        "stream://acme/app/one",
+        "acme/app/one",
+        "kv://acme/app/one/deep",
+        "kv://acme/app/*",
+        "kv://acme/\napp/one",
+    ];
+
+    // Act
+    let results = invalid_routes.map(|route| {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&1_u32.to_be_bytes());
+        put_route(&mut payload, route);
+        payload.extend_from_slice(&0_u32.to_be_bytes());
+        (
+            parse_request(msg_type::GET_BATCH, RouteFamily::new(1), &payload).is_ok(),
+            extract_batch_auth_routes(&payload).is_ok(),
+        )
+    });
+
+    // Assert
+    assert!(results.iter().all(|(request, auth)| !request && !auth));
+}
+
+#[test]
 fn should_require_commit_persistence_when_the_choice_is_missing() {
     // Arrange
     let mut commit = 1_u64.to_be_bytes().to_vec();

@@ -194,6 +194,9 @@ impl StreamFamilyState {
                 .map(|commit| commit.offsets)
         });
         let Some(offsets) = offsets else {
+            for (selector, ..) in &matches {
+                let _ = self.subscriptions.allocate_sequence(selector);
+            }
             record_drops(matches.iter().map(|(_, _, count, _)| count).sum());
             return;
         };
@@ -211,6 +214,10 @@ impl StreamFamilyState {
             },
         });
         for (selector, cutoff, count, frontier) in matches {
+            let Some(sequence) = self.subscriptions.allocate_sequence(&selector) else {
+                record_drops(count);
+                continue;
+            };
             let watermark = match frontier {
                 Frontier::Resource => None,
                 Frontier::Area => area,
@@ -222,7 +229,7 @@ impl StreamFamilyState {
                 .filter(|(_, offset)| watermark.is_none_or(|visible| *offset > visible));
             if !self
                 .delivery
-                .enqueue(event.clone(), selector, cutoff, count, parked)
+                .enqueue(event.clone(), selector, cutoff, sequence, count, parked)
             {
                 record_drops(count);
             }

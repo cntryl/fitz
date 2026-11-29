@@ -3,6 +3,7 @@
 mod fixtures;
 
 mod kv_e2e {
+    mod get_batch;
     mod scenarios;
     mod tcp;
     mod websocket;

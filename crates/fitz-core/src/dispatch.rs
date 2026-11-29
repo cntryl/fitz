@@ -23,6 +23,7 @@ pub struct DomainEnvelopeBuildRequest {
     /// The client set `ACK_REQUESTED` in the message header.
     pub ack_requested: bool,
     pub extensions: crate::protocol::wire3::extensions::KnownFields,
+    pub stream_gap_seq: bool,
     /// Monotonic time the transport received the complete frame. Retries reuse it so
     /// redelivery never renews a request deadline.
     pub received_at: std::time::Instant,

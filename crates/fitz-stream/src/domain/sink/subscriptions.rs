@@ -23,6 +23,21 @@ impl Default for StreamSubscriptionLimits {
 }
 
 impl StreamSubscriptionLimits {
+    #[must_use]
+    pub const fn new(per_session: NonZeroUsize, bytes: NonZeroUsize) -> Self {
+        Self { per_session, bytes }
+    }
+
+    #[must_use]
+    pub const fn max_per_session(self) -> usize {
+        self.per_session.get()
+    }
+
+    #[must_use]
+    pub const fn budget_bytes(self) -> usize {
+        self.bytes.get()
+    }
+
     ///
     /// # Errors
     /// Returns an error if a configured subscription limit is malformed or out of bounds.
@@ -58,6 +73,7 @@ pub(super) struct Subscription {
     pub(super) canonical: Arc<str>,
     pub(super) session_id: u64,
     pub(super) subscriber: RouteAddress,
+    starting_sequence: u64,
     _bytes: Reservation,
 }
 
@@ -74,6 +90,7 @@ struct Bucket {
 
 pub(super) struct SubscriptionRegistry {
     buckets: HashMap<Arc<str>, Bucket>,
+    next_sequences: HashMap<Arc<str>, u64>,
     registrations: HashMap<u64, Subscription>,
     sessions: HashMap<u64, HashMap<Arc<str>, u64>>,
     wildcard_buckets: usize,
@@ -86,6 +103,7 @@ impl SubscriptionRegistry {
     pub(super) fn new(next_id: Arc<AtomicU64>, bytes: Budget, per_session: usize) -> Self {
         Self {
             buckets: HashMap::new(),
+            next_sequences: HashMap::new(),
             registrations: HashMap::new(),
             sessions: HashMap::new(),
             wildcard_buckets: 0,
@@ -128,11 +146,16 @@ impl SubscriptionRegistry {
             Arc::from(canonical)
         };
         let original: Arc<str> = Arc::from(original);
+        let is_new_selector = !self.buckets.contains_key(canonical.as_ref());
         self.buckets
             .entry(canonical.clone())
             .or_default()
             .ids
             .insert(id);
+        if is_new_selector {
+            self.next_sequences.insert(canonical.clone(), 1);
+        }
+        let starting_sequence = self.next_sequences[&canonical];
         self.sessions
             .entry(session_id)
             .or_default()
@@ -144,6 +167,7 @@ impl SubscriptionRegistry {
                 canonical,
                 session_id,
                 subscriber,
+                starting_sequence,
                 _bytes: bytes,
             },
         );
@@ -153,6 +177,23 @@ impl SubscriptionRegistry {
 
     pub(super) fn find(&self, session_id: u64, pattern: &str) -> Option<u64> {
         self.sessions.get(&session_id)?.get(pattern).copied()
+    }
+
+    pub(super) fn next_sequence_for(&self, id: u64) -> Option<u64> {
+        let subscription = self.registrations.get(&id)?;
+        Some(subscription.starting_sequence)
+    }
+
+    pub(super) fn allocate_sequence(&mut self, selector: &str) -> Option<u64> {
+        let next = self.next_sequences.get_mut(selector)?;
+        let sequence = *next;
+        *next = next.checked_add(1)?;
+        Some(sequence)
+    }
+
+    #[cfg(test)]
+    pub(super) fn current_sequence_for(&self, selector: &str) -> Option<u64> {
+        self.next_sequences.get(selector).copied()
     }
 
     pub(super) fn remove(&mut self, id: u64) -> Option<Subscription> {
@@ -193,6 +234,7 @@ impl SubscriptionRegistry {
         bucket.ids.remove(&id);
         if bucket.ids.is_empty() {
             self.buckets.remove(key);
+            self.next_sequences.remove(key);
             self.wildcard_buckets -= usize::from(key.contains('*'));
         }
     }
@@ -292,4 +334,76 @@ pub(super) fn validate_selector(route: &str) -> Result<StreamRouteShape<'_>, Str
         .descriptor()
         .compile_registration_pattern(route)?;
     classify_stream_route_shape(route)
+}
+
+#[cfg(test)]
+mod sequence_tests {
+    use super::*;
+    use crate::domain::sink::budget::Budget;
+    use fitz_core::runtime::routing::{Route, RouteAddress, RouteFamily};
+
+    fn registry() -> SubscriptionRegistry {
+        SubscriptionRegistry::new(Arc::new(AtomicU64::new(0)), Budget::new(64 * 1024), 100)
+    }
+
+    fn add(registry: &mut SubscriptionRegistry, session: u64, selector: &str) -> u64 {
+        let shape = validate_selector(selector).expect("valid selector");
+        registry
+            .subscribe(
+                session,
+                selector,
+                shape,
+                RouteAddress::new(RouteFamily::new(1), Route::new("session://subscriber")),
+            )
+            .unwrap_or_else(|_| panic!("registration"))
+            .0
+    }
+
+    #[test]
+    fn should_share_bounded_sequence_state_for_canonical_aliases() {
+        // Arrange
+        let mut registry = registry();
+        let expanded = add(&mut registry, 1, "stream://bench/*/*");
+        let alias = add(&mut registry, 2, "stream://bench/**");
+
+        // Act
+        assert_eq!(registry.allocate_sequence("bench/*/*"), Some(1));
+
+        // Assert
+        assert_eq!(registry.next_sequence_for(expanded), Some(1));
+        assert_eq!(registry.next_sequence_for(alias), Some(1));
+        assert_eq!(registry.next_sequences.get("bench/*/*"), Some(&2));
+        assert_eq!(registry.next_sequences.len(), 1);
+    }
+
+    #[test]
+    fn should_start_new_selector_generation_at_one_after_last_unsubscribe() {
+        // Arrange
+        let mut registry = registry();
+        let old_id = add(&mut registry, 1, "stream://bench/events/orders");
+        assert_eq!(registry.allocate_sequence("bench/events/orders"), Some(1));
+        registry.remove(old_id);
+
+        // Act
+        let new_id = add(&mut registry, 2, "stream://bench/events/orders");
+
+        // Assert
+        assert_eq!(registry.next_sequence_for(new_id), Some(1));
+        assert_eq!(registry.next_sequences.len(), 1);
+    }
+
+    #[test]
+    fn should_keep_original_start_sequence_for_idempotent_registration() {
+        // Arrange
+        let mut registry = registry();
+        let id = add(&mut registry, 1, "stream://bench/events/orders");
+        assert_eq!(registry.allocate_sequence("bench/events/orders"), Some(1));
+
+        // Act
+        let repeated = add(&mut registry, 1, "stream://bench/events/orders");
+
+        // Assert
+        assert_eq!(repeated, id);
+        assert_eq!(registry.next_sequence_for(repeated), Some(1));
+    }
 }

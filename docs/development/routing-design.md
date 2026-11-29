@@ -351,9 +351,15 @@ wildcard realm paired with concrete area and resource segments.
 
 `GET_METADATA` accepts concrete routes, area patterns (`{realm}/{area}/*`),
 and realm patterns (`{realm}/*/*` or `{realm}/**`). For a supported pattern it
-returns the next offset in that scope. Other wildcard shapes return
-`INVALID_ROUTE`. See the
-[Stream metadata wire layout](../clients/spec/stream-metadata.md).
+returns the next offset in that scope. A well-formed selector outside
+GET_METADATA's accepted set returns `INVALID_ROUTE`; for example,
+`stream://*/orders/created` is valid for READ and SUBSCRIBE but unsupported by
+GET_METADATA, so it returns `2002 INVALID_ROUTE`. Malformed wildcard syntax
+(including partial segments and disallowed `**` placement) may be rejected at
+ingress before a domain response is available. SUBSCRIBE and UNSUBSCRIBE return
+`2003 INVALID_PATTERN` when malformed selectors reach Stream domain validation.
+See the [Stream metadata wire layout](../clients/spec/stream-metadata.md) and
+[notification selector details](../clients/spec/stream-notifications.md#selector-validation).
 
 ### 8.1 Complete selector matrix
 
@@ -622,9 +628,17 @@ subscriptions remain live and session-scoped:
   committed route is parsed once and probes up to eight keys.
 - The original selector string identifies a registration. Distinct aliases
   share a canonical bucket and keep independent registration IDs.
-- A matching bucket produces one job that shares the commit payload with
-  other matching buckets. The highest registration ID at commit time bounds
-  delivery. Unsubscribe and disconnect retire work for the removed ID.
+- Each canonical bucket has one monotonic notification sequence. A commit
+  matched to the bucket consumes a sequence even when enqueue or later delivery
+  fails. NOTIFY carries this sequence as an additive JSON `seq` field.
+- Capability 4 adds the bucket's starting `next_seq` as a trailing u64 in a
+  successful SUBSCRIBE ACK. A duplicate SUBSCRIBE reuses the existing
+  registration's original `next_seq`, including while its earlier jobs remain
+  queued; it does not advance the acknowledged baseline.
+- A matching bucket produces one job. Matching jobs share the commit metadata,
+  and each job reuses one encoded sequence payload across its targets. The
+  highest registration ID at enqueue time bounds delivery. Unsubscribe and
+  disconnect retire work for the removed ID.
 
 Delivery waits only for the selector's governing visibility frontier:
 

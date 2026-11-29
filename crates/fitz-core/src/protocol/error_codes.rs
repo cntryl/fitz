@@ -104,6 +104,8 @@ pub mod kv {
     pub const ERR_KEY_EXISTS: u16 = 1055;
     pub const ERR_REALM_MISMATCH: u16 = 1056;
     pub const ERR_TRANSACTION_ABORTED: u16 = 1057;
+    /// The first `GET_BATCH` item cannot fit in a response on its own.
+    pub const ERR_READ_RESPONSE_TOO_LARGE: u16 = 1058;
 }
 
 /// Stream domain (block 2xxx).
@@ -256,6 +258,7 @@ mod tests {
         kv::ERR_KEY_EXISTS,
         kv::ERR_REALM_MISMATCH,
         kv::ERR_TRANSACTION_ABORTED,
+        kv::ERR_READ_RESPONSE_TOO_LARGE,
         stream::ERR_UNAUTHORIZED,
         stream::ERR_INVALID_ROUTE,
         stream::ERR_INVALID_SUBSCRIPTION_PATTERN,
