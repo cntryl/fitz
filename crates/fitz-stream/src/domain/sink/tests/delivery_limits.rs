@@ -35,6 +35,99 @@ fn should_deliver_exact_notification_when_parked_jobs_are_full() {
 }
 
 #[test]
+fn should_emit_contiguous_sequences_for_exact_and_wildcard_selectors() {
+    // Arrange
+    let context = setup_test_context();
+    let wildcard = subscribe_sink(&context, "stream://bench/events/*", 2);
+    let exact = subscribe_sink(&context, HOT_ROUTE, 3);
+    context
+        .sink
+        .config
+        .stream_store
+        .set_watermark(context.family.as_u64(), "bench", "events", 2)
+        .unwrap();
+
+    // Act
+    let family = context.family;
+    context.sink.inspect_family_for_tests(family, move |state| {
+        state.core.handle_domain_publish(&commit_event(family, 1));
+        state.core.handle_domain_publish(&commit_event(family, 2));
+        state.core.dispatch_ready_notifications();
+    });
+    let wildcard_frames = wildcard.drain_after_count(2, Duration::from_secs(2));
+    let exact_frames = exact.drain_after_count(2, Duration::from_secs(2));
+
+    // Assert
+    assert_eq!(notification_sequences(&wildcard_frames), [1, 2]);
+    assert_eq!(notification_sequences(&exact_frames), [1, 2]);
+}
+
+#[test]
+fn should_leave_a_gap_only_for_the_subscriber_whose_route_fails() {
+    // Arrange
+    let context = setup_test_context();
+    let failed = subscribe_sink(&context, HOT_ROUTE, 2);
+    let healthy = subscribe_sink(&context, HOT_ROUTE, 3);
+    let failed_route = crate::testkit::session_inbox_route(context.family, 2);
+    context.router.unregister(&failed_route);
+    let family = context.family;
+
+    // Act
+    context.sink.inspect_family_for_tests(family, move |state| {
+        state.core.handle_domain_publish(&commit_event(family, 1));
+        state.core.dispatch_ready_notifications();
+    });
+    let recovered = crate::testkit::register_session_queue_sink(&context.router, family, 2).1;
+    context.sink.inspect_family_for_tests(family, move |state| {
+        state.core.handle_domain_publish(&commit_event(family, 2));
+        state.core.dispatch_ready_notifications();
+    });
+    let healthy_frames = healthy.drain_after_count(2, Duration::from_secs(2));
+    let recovered_frames = recovered.drain_after_count(1, Duration::from_secs(2));
+
+    // Assert
+    assert_eq!(failed.count(), 0);
+    assert_eq!(notification_sequences(&healthy_frames), [1, 2]);
+    assert_eq!(notification_sequences(&recovered_frames), [2]);
+}
+
+#[test]
+fn should_leave_a_sequence_gap_after_drop_discards_a_parked_notification() {
+    // Arrange
+    let context = setup_test_context();
+    let inbox = subscribe_sink(&context, "stream://bench/events/*", 2);
+    context
+        .sink
+        .config
+        .stream_store
+        .set_watermark(context.family.as_u64(), "bench", "events", 0)
+        .unwrap();
+    let scope =
+        crate::domain::StreamDropScope::parse(context.family, HOT_ROUTE).expect("valid drop scope");
+    let family = context.family;
+    context.sink.inspect_family_for_tests(family, move |state| {
+        state.core.handle_domain_publish(&commit_event(family, 1));
+        state.core.discard_drop_notifications(&scope);
+    });
+    context
+        .sink
+        .config
+        .stream_store
+        .set_watermark(context.family.as_u64(), "bench", "events", 2)
+        .unwrap();
+
+    // Act
+    context.sink.inspect_family_for_tests(family, move |state| {
+        state.core.handle_domain_publish(&commit_event(family, 2));
+        state.core.dispatch_ready_notifications();
+    });
+    let frames = inbox.drain_after_count(1, Duration::from_secs(2));
+
+    // Assert
+    assert_eq!(notification_sequences(&frames), [2]);
+}
+
+#[test]
 fn should_dispatch_at_most_one_slice_per_actor_turn() {
     // Arrange
     let context = setup_test_context();
@@ -240,6 +333,24 @@ fn commit_event(family: RouteFamily, offset: u64) -> DomainPublishEvent {
             .to_string(),
         ),
     )
+}
+
+fn notification_sequences(frames: &[fitz_core::protocol::FrameContext]) -> Vec<u64> {
+    frames
+        .iter()
+        .map(|frame| {
+            let mut decoder =
+                fitz_core::protocol::payload_codec::PayloadDecoder::new(frame.payload.as_ref());
+            decoder.get_u64().expect("subscription ID");
+            decoder.get_string().expect("route");
+            serde_json::from_slice::<serde_json::Value>(
+                decoder.get_bytes().expect("notification payload").as_ref(),
+            )
+            .expect("notification JSON")["seq"]
+                .as_u64()
+                .expect("sequence")
+        })
+        .collect()
 }
 
 #[test]

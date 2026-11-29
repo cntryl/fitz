@@ -172,7 +172,7 @@ impl DeliveryQueue {
                 reservation,
             },
         );
-        self.refresh_dispatchable(&selector);
+        self.refresh_dispatchable(selector);
         true
     }
 
@@ -189,18 +189,17 @@ impl DeliveryQueue {
                     .jobs
                     .get_mut(&id)
                     .expect("parked index references a live job");
-                let Some(reservation) = self
+                if let Some(reservation) = self
                     .ready_budget
                     .reserve(job.remaining(), job.reservation.bytes.amount())
-                else {
-                    break;
-                };
-                job.reservation = reservation;
+                {
+                    job.reservation = reservation;
+                }
                 job.parked_at = None;
                 job.selector.clone()
             };
             remove_index_entry(&mut self.parked, scope, &(offset, id));
-            self.refresh_dispatchable(&selector);
+            self.refresh_dispatchable(selector);
             self.promotions_left -= 1;
         }
     }
@@ -285,7 +284,7 @@ impl DeliveryQueue {
                 self.selector_jobs.remove(&job.selector);
             }
         }
-        self.refresh_dispatchable(&selector);
+        self.refresh_dispatchable(selector);
         if self.dispatchable.is_empty() {
             self.ready_cursor = None;
         }
@@ -296,16 +295,16 @@ impl DeliveryQueue {
         compact(&mut self.selector_jobs);
     }
 
-    fn refresh_dispatchable(&mut self, selector: &Arc<str>) {
+    fn refresh_dispatchable(&mut self, selector: Arc<str>) {
         let head = self
             .selector_jobs
-            .get(selector)
+            .get(&selector)
             .and_then(BTreeSet::first)
             .and_then(|id| self.jobs.get(id));
         if head.is_some_and(|job| job.parked_at.is_none()) {
-            self.dispatchable.insert(selector.clone());
+            self.dispatchable.insert(selector);
         } else {
-            self.dispatchable.remove(selector);
+            self.dispatchable.remove(&selector);
         }
     }
 
@@ -462,6 +461,44 @@ mod tests {
         assert_eq!(before_promotion, None);
         assert_eq!(first, Some(1));
         assert_eq!(second, Some(2));
+    }
+
+    #[test]
+    fn should_promote_selector_head_when_ready_budget_is_full() {
+        // Arrange
+        let selector: Arc<str> = Arc::from("stream://bench/events/*");
+        let event_size = 512
+            + "stream://bench/events/orders".len()
+            + selector.len()
+            + 2
+            + notification_payload_size(b"{}", 1).expect("payload size");
+        let budgets = SharedDeliveryBudgets {
+            ready: Budget::new(event_size),
+            parked: Budget::new(event_size),
+        };
+        let mut queue = DeliveryQueue::new(&budgets);
+        let scope = VisibilityScope::Area("bench".to_owned(), "events".to_owned());
+        assert!(queue.enqueue(
+            event(1),
+            selector.clone(),
+            1,
+            1,
+            1,
+            Some((scope.clone(), 1))
+        ));
+        assert!(queue.enqueue(event(2), selector, 2, 2, 1, None));
+
+        // Act
+        queue.promote(&scope, 1);
+        let parked_bytes_after_promotion = budgets.parked_bytes();
+        let first = queue.next_ready().map(|(id, _, _)| id);
+        queue.remove(first.expect("promoted parked head"));
+        let second = queue.next_ready().map(|(id, _, _)| id);
+
+        // Assert
+        assert_eq!(first, Some(1));
+        assert_eq!(second, Some(2));
+        assert_eq!(parked_bytes_after_promotion, event_size);
     }
 
     #[test]
