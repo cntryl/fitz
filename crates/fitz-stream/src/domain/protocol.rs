@@ -565,7 +565,7 @@ pub struct StreamMetadata {
     /// Area watermark (highest contiguous area offset)
     pub area_watermark: u64,
 
-    /// Realm watermark (minimum of all area watermarks in realm)
+    /// Realm watermark: the highest visible realm offset, from the realm counter
     pub realm_watermark: u64,
 }
 
@@ -585,6 +585,9 @@ pub const ERR_STREAM_FILTER_UNSUPPORTED_VERSION: &str = "ERR_STREAM_FILTER_UNSUP
 pub const ERR_STREAM_FILTER_INVALID_PAYLOAD: &str = "ERR_STREAM_FILTER_INVALID_PAYLOAD";
 pub const ERR_READ_RESPONSE_TOO_LARGE: &str = "ERR_READ_RESPONSE_TOO_LARGE";
 pub const ERR_STREAM_TIMEOUT: &str = "ERR_STREAM_TIMEOUT:";
+/// `GET_METADATA` accepts a concrete route or an area/realm pattern only.
+pub const ERR_METADATA_ROUTE_SHAPE: &str =
+    "stream metadata route must be concrete, {realm}/{area}/*, or {realm}/*/* (or {realm}/**)";
 
 /// The client-visible condition behind a Stream error. The wire codec maps
 /// each kind to its numeric code; the domain never deals in numbers.
@@ -665,7 +668,7 @@ fn classify_stream_error_message(message: &str) -> StreamClientErrorKind {
         "session not found" => Kind::SessionNotFound,
         "concurrency conflict" => Kind::ConcurrencyConflict,
         "resource not found" => Kind::ResourceNotFound,
-        "route family mismatch" => Kind::InvalidRoute,
+        "route family mismatch" | ERR_METADATA_ROUTE_SHAPE => Kind::InvalidRoute,
         "empty pattern" => Kind::InvalidSubscriptionPattern,
         "event too large" => Kind::BadRequest,
         message if message.starts_with("invalid read ") || message.starts_with("read bound ") => {
@@ -803,6 +806,7 @@ mod tests {
             ("resource not found", Kind::ResourceNotFound),
             ("empty pattern", Kind::InvalidSubscriptionPattern),
             ("event too large", Kind::BadRequest),
+            (ERR_METADATA_ROUTE_SHAPE, Kind::InvalidRoute),
             ("invalid read limit 0", Kind::InvalidReadBound),
             ("read bound exceeds watermark", Kind::InvalidReadBound),
             (

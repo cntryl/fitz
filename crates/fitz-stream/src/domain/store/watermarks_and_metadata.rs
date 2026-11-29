@@ -235,13 +235,31 @@ impl StreamStore {
         FAIL_NEXT_GLOBAL_WATERMARK_PERSIST.with(|cell| cell.set(true));
     }
 
-    /// Get the current area watermark.
+    /// Get the current area watermark, as the highest visible area offset.
     ///
     /// # Errors
     ///
     /// Returns an error if layout activation, storage reads, counter decoding,
     /// or fallback offset scanning fails.
     pub fn get_watermark(&self, family: u64, realm: &str, area: &str) -> Result<u64, String> {
+        self.area_visible_end(family, realm, area)
+            .map(|visible_end| visible_end.saturating_sub(1))
+    }
+
+    /// Returns the *exclusive* area visibility frontier: the first area
+    /// offset that is not yet visible, and so `0` for an area holding nothing.
+    /// [`Self::get_watermark`] is the same frontier stated inclusively.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if layout activation, storage reads, counter decoding,
+    /// or fallback offset scanning fails.
+    pub(crate) fn area_visible_end(
+        &self,
+        family: u64,
+        realm: &str,
+        area: &str,
+    ) -> Result<u64, String> {
         self.ensure_layout_activation_for_family(family)?;
 
         let key = encode_watermark_key(realm, area);
@@ -254,23 +272,24 @@ impl StreamStore {
                 cntryl_midge::TransactionMode::ReadOnly,
             )
             .map_err(|e| format!("failed to begin tx: {e:?}"))?;
-        let persisted = txn
+        // The advisory row stores an inclusive offset; the counter stores the
+        // exclusive next offset and commits atomically with the records.
+        let persisted_end = txn
             .get(&key)
             .map_err(|e| format!("midge get error: {e:?}"))?
-            .map(|bytes| WatermarkValue::decode(&bytes).map(|value| value.watermark))
-            .transpose()?;
-        let committed = match txn
+            .map(|bytes| {
+                WatermarkValue::decode(&bytes).map(|value| value.watermark.saturating_add(1))
+            })
+            .transpose()?
+            .unwrap_or(0);
+        let committed_end = match txn
             .get(&counter_key)
             .map_err(|e| format!("midge get error: {e:?}"))?
         {
-            Some(bytes) => AreaCounterValue::decode(&bytes)?
-                .next_offset
-                .saturating_sub(1),
-            None => self
-                .scan_next_area_offset(family, realm, area)?
-                .saturating_sub(1),
+            Some(bytes) => AreaCounterValue::decode(&bytes)?.next_offset,
+            None => self.scan_next_area_offset(family, realm, area)?,
         };
-        Ok(persisted.map_or(committed, |watermark| watermark.max(committed)))
+        Ok(persisted_end.max(committed_end))
     }
 
     /// Advance the current area watermark.

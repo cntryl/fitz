@@ -478,6 +478,7 @@ mod correctness;
 mod fault_injection;
 mod global_reads;
 mod live_gauges;
+mod metadata_heads;
 mod realm_reads;
 mod sink_dispatch;
 mod snapshot;
