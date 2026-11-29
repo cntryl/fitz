@@ -635,9 +635,10 @@ subscriptions remain live and session-scoped:
   successful SUBSCRIBE ACK. A duplicate SUBSCRIBE reuses the existing
   registration's original `next_seq`, including while its earlier jobs remain
   queued; it does not advance the acknowledged baseline.
-- A matching bucket produces one job that shares the commit payload with
-  other matching buckets. The highest registration ID at commit time bounds
-  delivery. Unsubscribe and disconnect retire work for the removed ID.
+- A matching bucket produces one job. Matching jobs share the commit metadata,
+  and each job reuses one encoded sequence payload across its targets. The
+  highest registration ID at enqueue time bounds delivery. Unsubscribe and
+  disconnect retire work for the removed ID.
 
 Delivery waits only for the selector's governing visibility frontier:
 

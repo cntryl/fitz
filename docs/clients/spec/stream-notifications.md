@@ -75,4 +75,5 @@ Malformed syntax includes empty segments, partial-segment wildcards such as
 `ord*ers`, and disallowed `**` placement. Malformed selectors may be rejected
 at ingress before a domain response is available. SUBSCRIBE and UNSUBSCRIBE
 return `2003 INVALID_PATTERN` for malformed selectors when validation reaches
-the Stream domain. See [routing design](../../development/routing-design.md#8-stream-route-selector-matrix).
+the Stream domain. See the
+[Stream selector contract](../../development/routing-design.md#8-stream-selector-contract).
