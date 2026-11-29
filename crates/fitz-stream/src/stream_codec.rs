@@ -202,6 +202,11 @@ pub fn encode_response_into(
                 605 | 606 => {
                     enc.put_raw(data);
                 }
+                607 => {
+                    enc.put_optional_u64(*session_id);
+                    enc.put_bytes(&[]);
+                    enc.put_raw(data);
+                }
                 _ => {
                     enc.put_optional_u64(*session_id);
                     enc.put_bytes(data);
@@ -615,6 +620,33 @@ mod tests {
         assert_eq!(
             encoded,
             [vec![0, 0, 0, 0, 8], 7u64.to_be_bytes().to_vec()].concat()
+        );
+    }
+
+    #[test]
+    fn should_append_subscribe_sequence_only_after_legacy_ack_bytes() {
+        // Arrange
+        let legacy = StreamClientResponseBody::Ok {
+            session_id: Some(42),
+            data: vec![],
+        };
+        let negotiated = StreamClientResponseBody::Ok {
+            session_id: Some(42),
+            data: 7_u64.to_be_bytes().to_vec(),
+        };
+
+        // Act
+        let legacy_encoded = encode_response(607, &legacy);
+        let negotiated_encoded = encode_response(607, &negotiated);
+
+        // Assert
+        assert_eq!(
+            legacy_encoded,
+            [vec![0, 1], 42_u64.to_be_bytes().to_vec(), vec![0; 4]].concat()
+        );
+        assert_eq!(
+            negotiated_encoded,
+            [legacy_encoded, 7_u64.to_be_bytes().to_vec()].concat()
         );
     }
 

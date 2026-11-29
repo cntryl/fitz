@@ -37,9 +37,11 @@ impl StreamFamilyState {
                 continue;
             }
 
+            let selector = job.selector.clone();
+            let notify_payload = job.notify_payload.clone();
             let ids = self
                 .subscriptions
-                .ids(&job.selector)
+                .ids(&selector)
                 .expect("live targets have a registration bucket");
             for subscription_id in ids
                 .range((Excluded(job.cursor), Included(job.cutoff)))
@@ -47,8 +49,14 @@ impl StreamFamilyState {
                 .take(targets_left)
             {
                 let subscriber = self.subscriptions.get(subscription_id);
-                let result =
-                    route_notification(&self.router, subscriber, subscription_id, &job.event.event);
+                let result = route_notification(
+                    &self.router,
+                    subscriber,
+                    subscription_id,
+                    job.event.event.family_id,
+                    &job.event.event.route,
+                    &notify_payload,
+                );
                 #[cfg(feature = "benchkit")]
                 crate::stream_dispatch::record(job.event.dispatch_started);
                 if !result {
@@ -77,32 +85,30 @@ fn route_notification(
     router: &fitz_core::runtime::Router,
     subscriber: &super::subscriptions::Subscription,
     id: u64,
-    event: &fitz_core::runtime::DomainPublishEvent,
+    family_id: fitz_core::runtime::routing::RouteFamily,
+    route: &fitz_core::runtime::routing::Route,
+    payload: &bytes::Bytes,
 ) -> bool {
     #[cfg(test)]
     let notify = {
         let mut encoder = fitz_core::protocol::payload_codec::PayloadEncoder::with_capacity(256);
-        let payload = crate::wire::stream_codec::encode_notify_into(
-            &mut encoder,
-            id,
-            &event.route,
-            &event.payload,
-        );
+        let payload =
+            crate::wire::stream_codec::encode_notify_into(&mut encoder, id, route, payload);
         fitz_core::protocol::FrameContext::new(
             subscriber.session_id,
             fitz_core::protocol::frame::ChannelId::Sub,
             fitz_core::protocol::message::MessageType::new(609),
             bytes::Bytes::from(payload),
-            event.family_id,
+            family_id,
         )
     };
     #[cfg(not(test))]
     let notify = crate::domain::StreamClientNotification::new(
         subscriber.session_id,
-        event.family_id,
+        family_id,
         id,
-        event.route.clone(),
-        event.payload.clone(),
+        route.clone(),
+        payload.clone(),
     );
     router
         .route(Envelope::new(subscriber.subscriber.clone(), notify))

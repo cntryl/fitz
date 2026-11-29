@@ -67,6 +67,7 @@ pub(super) struct DeliveryJob {
     pub(super) selector: Arc<str>,
     pub(super) cutoff: u64,
     pub(super) cursor: u64,
+    pub(super) notify_payload: bytes::Bytes,
     parked_at: Option<(VisibilityScope, u64)>,
     immediate: bool,
     reservation: StageReservation,
@@ -88,7 +89,7 @@ pub(in crate::domain::sink) struct DeliveryQueue {
     parked_budget: StageBudget,
     jobs: HashMap<u64, DeliveryJob>,
     selector_jobs: HashMap<Arc<str>, BTreeSet<u64>>,
-    ready: BTreeMap<Arc<str>, BTreeSet<u64>>,
+    dispatchable: BTreeSet<Arc<str>>,
     ready_cursor: Option<Arc<str>>,
     parked: BTreeMap<VisibilityScope, BTreeSet<(u64, u64)>>,
     parked_cursor: Option<VisibilityScope>,
@@ -105,7 +106,7 @@ impl DeliveryQueue {
             parked_budget: StageBudget::new(shared.parked.clone()),
             jobs: HashMap::new(),
             selector_jobs: HashMap::new(),
-            ready: BTreeMap::new(),
+            dispatchable: BTreeSet::new(),
             ready_cursor: None,
             parked: BTreeMap::new(),
             parked_cursor: None,
@@ -121,30 +122,38 @@ impl DeliveryQueue {
         event: Arc<CommitEvent>,
         selector: Arc<str>,
         cutoff: u64,
+        sequence: u64,
         targets: usize,
         parked_at: Option<(VisibilityScope, u64)>,
     ) -> bool {
+        let notify_payload_size = match notification_payload_size(&event.event.payload, sequence) {
+            Some(size) => size,
+            None => return false,
+        };
         let budget = if parked_at.is_some() {
             &self.parked_budget
         } else {
             &self.ready_budget
         };
-        let bytes =
-            512 + event.event.route.as_str().len() + selector.len() + event.event.payload.len();
+        let bytes = 512
+            + event.event.route.as_str().len()
+            + selector.len()
+            + event.event.payload.len()
+            + notify_payload_size;
         let Some(reservation) = budget.reserve(targets, bytes) else {
             return false;
         };
         let Some(id) = self.next_job.checked_add(1) else {
             return false;
         };
+        let notify_payload = notification_payload(&event.event.payload, sequence)
+            .expect("validated notification payload shape remains unchanged");
         self.next_job = id;
         if let Some((scope, offset)) = &parked_at {
             self.parked
                 .entry(scope.clone())
                 .or_default()
                 .insert((*offset, id));
-        } else {
-            self.ready.entry(selector.clone()).or_default().insert(id);
         }
         self.selector_jobs
             .entry(selector.clone())
@@ -155,14 +164,16 @@ impl DeliveryQueue {
             id,
             DeliveryJob {
                 event,
-                selector,
+                selector: selector.clone(),
                 cutoff,
                 cursor: 0,
+                notify_payload,
                 parked_at,
                 immediate,
                 reservation,
             },
         );
+        self.refresh_dispatchable(&selector);
         true
     }
 
@@ -174,23 +185,23 @@ impl DeliveryQueue {
             if offset > visible_through {
                 break;
             }
-            let job = self
-                .jobs
-                .get_mut(&id)
-                .expect("parked index references a live job");
-            let Some(reservation) = self
-                .ready_budget
-                .reserve(job.remaining(), job.reservation.bytes.amount())
-            else {
-                break;
+            let selector = {
+                let job = self
+                    .jobs
+                    .get_mut(&id)
+                    .expect("parked index references a live job");
+                let Some(reservation) = self
+                    .ready_budget
+                    .reserve(job.remaining(), job.reservation.bytes.amount())
+                else {
+                    break;
+                };
+                job.reservation = reservation;
+                job.parked_at = None;
+                job.selector.clone()
             };
-            job.reservation = reservation;
-            job.parked_at = None;
-            self.ready
-                .entry(job.selector.clone())
-                .or_default()
-                .insert(id);
             remove_index_entry(&mut self.parked, scope, &(offset, id));
+            self.refresh_dispatchable(&selector);
             self.promotions_left -= 1;
         }
     }
@@ -233,7 +244,7 @@ impl DeliveryQueue {
     }
 
     pub(in crate::domain::sink) fn has_ready(&self) -> bool {
-        !self.ready.is_empty()
+        !self.dispatchable.is_empty()
     }
 
     pub(super) fn next_ready(&mut self) -> Option<(u64, bool, &mut DeliveryJob)> {
@@ -241,18 +252,22 @@ impl DeliveryQueue {
             .ready_cursor
             .as_ref()
             .and_then(|last| {
-                self.ready
+                self.dispatchable
                     .range::<Arc<str>, _>((Excluded(last), Unbounded))
                     .next()
             })
-            .or_else(|| self.ready.first_key_value());
-        let (selector, ids) = next?;
+            .or_else(|| self.dispatchable.first());
+        let selector = next?;
         self.ready_cursor = Some(selector.clone());
-        let id = *ids.first().expect("empty ready buckets are removed");
+        let id = *self
+            .selector_jobs
+            .get(selector)
+            .and_then(BTreeSet::first)
+            .expect("dispatchable selector has a live head");
         let job = self
             .jobs
             .get_mut(&id)
-            .expect("ready index references a live job");
+            .expect("selector index references a live job");
         // A commit that is ready in its own actor turn has just passed the
         // storage commit fence. Retained work rechecks the persisted cutoff.
         let deferred = !job.immediate || id <= self.last_job_before_turn || job.cursor != 0;
@@ -261,10 +276,9 @@ impl DeliveryQueue {
 
     pub(super) fn remove(&mut self, id: u64) {
         let job = self.jobs.remove(&id).expect("remove a live job");
+        let selector = job.selector.clone();
         if let Some((scope, offset)) = job.parked_at {
             remove_index_entry(&mut self.parked, &scope, &(offset, id));
-        } else {
-            remove_index_entry(&mut self.ready, &job.selector, &id);
         }
         if let Some(ids) = self.selector_jobs.get_mut(&job.selector) {
             ids.remove(&id);
@@ -272,7 +286,8 @@ impl DeliveryQueue {
                 self.selector_jobs.remove(&job.selector);
             }
         }
-        if self.ready.is_empty() {
+        self.refresh_dispatchable(&selector);
+        if self.dispatchable.is_empty() {
             self.ready_cursor = None;
         }
         if self.parked.is_empty() {
@@ -280,6 +295,19 @@ impl DeliveryQueue {
         }
         compact(&mut self.jobs);
         compact(&mut self.selector_jobs);
+    }
+
+    fn refresh_dispatchable(&mut self, selector: &Arc<str>) {
+        let head = self
+            .selector_jobs
+            .get(selector)
+            .and_then(BTreeSet::first)
+            .and_then(|id| self.jobs.get(id));
+        if head.is_some_and(|job| job.parked_at.is_none()) {
+            self.dispatchable.insert(selector.clone());
+        } else {
+            self.dispatchable.remove(selector);
+        }
     }
 
     pub(in crate::domain::sink) fn retire(&mut self, selector: &str, subscription: u64) {
@@ -332,10 +360,152 @@ impl DeliveryQueue {
     }
 }
 
+fn notification_payload_size(payload: &[u8], sequence: u64) -> Option<usize> {
+    let (_, empty_object) = notification_object_bounds(payload)?;
+    payload
+        .len()
+        .checked_add(decimal_digits(sequence) + 6 + usize::from(!empty_object))
+}
+
+fn notification_payload(payload: &[u8], sequence: u64) -> Option<bytes::Bytes> {
+    let (end, empty_object) = notification_object_bounds(payload)?;
+    let sequence = sequence.to_string();
+    let mut output = Vec::with_capacity(payload.len() + sequence.len() + 7);
+    output.extend_from_slice(&payload[..end]);
+    if !empty_object {
+        output.push(b',');
+    }
+    output.extend_from_slice(b"\"seq\":");
+    output.extend_from_slice(sequence.as_bytes());
+    output.extend_from_slice(&payload[end..]);
+    Some(bytes::Bytes::from(output))
+}
+
+fn notification_object_bounds(payload: &[u8]) -> Option<(usize, bool)> {
+    let start = payload
+        .iter()
+        .position(|byte| !byte.is_ascii_whitespace())?;
+    let end = payload
+        .iter()
+        .rposition(|byte| !byte.is_ascii_whitespace())?;
+    if payload[start] != b'{' || payload[end] != b'}' {
+        return None;
+    }
+    let empty_object = payload[start + 1..end].iter().all(u8::is_ascii_whitespace);
+    Some((end, empty_object))
+}
+
+fn decimal_digits(mut value: u64) -> usize {
+    let mut digits = 1;
+    while value >= 10 {
+        value /= 10;
+        digits += 1;
+    }
+    digits
+}
+
 fn remove_index_entry<K: Ord, V: Ord>(index: &mut BTreeMap<K, BTreeSet<V>>, key: &K, value: &V) {
     let entries = index.get_mut(key).expect("job is indexed");
     entries.remove(value);
     if entries.is_empty() {
         index.remove(key);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::sink::model::StreamResourceScope;
+    use fitz_core::runtime::{
+        routing::{Route, RouteFamily},
+        DomainPublishEvent,
+    };
+
+    fn event(offset: u64) -> Arc<CommitEvent> {
+        let family = RouteFamily::new(1);
+        Arc::new(CommitEvent {
+            local_commit: false,
+            event: DomainPublishEvent::new(
+                family,
+                Route::new("stream://bench/events/orders"),
+                bytes::Bytes::from_static(b"{}"),
+            ),
+            resource: StreamResourceScope {
+                family,
+                realm: "bench".to_owned(),
+                area: "events".to_owned(),
+                resource: "orders".to_owned(),
+            },
+            offsets: serde_json::from_value(serde_json::json!({
+                "first_global_offset": offset,
+                "last_area_offset": offset,
+                "last_realm_offset": offset,
+                "last_global_offset": offset,
+            }))
+            .expect("commit offsets"),
+            #[cfg(feature = "benchkit")]
+            dispatch_started: None,
+        })
+    }
+
+    #[test]
+    fn should_preserve_selector_order_when_parked_job_is_promoted_after_ready_enqueue() {
+        // Arrange
+        let budgets = SharedDeliveryBudgets::default();
+        let mut queue = DeliveryQueue::new(&budgets);
+        let selector: Arc<str> = Arc::from("stream://bench/events/*");
+        let scope = VisibilityScope::Area("bench".to_owned(), "events".to_owned());
+        assert!(queue.enqueue(
+            event(1),
+            selector.clone(),
+            1,
+            1,
+            1,
+            Some((scope.clone(), 1))
+        ));
+        assert!(queue.enqueue(event(2), selector, 2, 2, 1, None));
+
+        // Act
+        let before_promotion = queue.next_ready().map(|(id, _, _)| id);
+        queue.promote(&scope, 1);
+        let first = queue.next_ready().map(|(id, _, _)| id);
+        let second = first
+            .map(|id| {
+                queue.remove(id);
+                queue.next_ready().map(|(id, _, _)| id)
+            })
+            .flatten();
+
+        // Assert
+        assert_eq!(before_promotion, None);
+        assert_eq!(first, Some(1));
+        assert_eq!(second, Some(2));
+    }
+
+    #[test]
+    fn should_append_sequence_without_reordering_commit_fields() {
+        // Arrange
+        let payload = br#"{"event":"committed","offset":3}"#;
+
+        // Act
+        let encoded = notification_payload(payload, 9).expect("JSON object payload");
+
+        // Assert
+        assert_eq!(
+            encoded.as_ref(),
+            br#"{"event":"committed","offset":3,"seq":9}"#
+        );
+    }
+
+    #[test]
+    fn should_reject_non_object_notification_payload() {
+        // Arrange
+        let payload = b"not JSON";
+
+        // Act
+        let encoded = notification_payload(payload, 1);
+
+        // Assert
+        assert!(encoded.is_none());
     }
 }

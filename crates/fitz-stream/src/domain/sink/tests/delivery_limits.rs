@@ -25,6 +25,13 @@ fn should_deliver_exact_notification_when_parked_jobs_are_full() {
 
     // Assert
     assert_eq!(exact.count(), 1);
+    let next_wildcard_sequence = context.sink.inspect_family_for_tests(family, |state| {
+        state
+            .core
+            .subscriptions
+            .current_sequence_for("bench/events/*")
+    });
+    assert_eq!(next_wildcard_sequence, Some(5_003));
 }
 
 #[test]
