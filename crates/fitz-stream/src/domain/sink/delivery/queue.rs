@@ -2,6 +2,7 @@ use super::super::budget::{Budget, Reservation};
 use super::super::subscriptions::compact;
 use super::notification_gating::{CommitEvent, VisibilityScope};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::Write as _;
 use std::ops::Bound::{Excluded, Unbounded};
 use std::sync::Arc;
 
@@ -9,6 +10,7 @@ const MAX_STAGE_JOBS: usize = 5_000;
 const MAX_STAGE_TARGETS: usize = 65_536;
 const MAX_STAGE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_PROMOTIONS_PER_TURN: usize = 64;
+const MAX_SEQUENCE_FIELD_BYTES: usize = b",\"seq\":".len() + 20;
 
 #[derive(Clone)]
 pub(in crate::domain::sink) struct SharedDeliveryBudgets {
@@ -126,10 +128,6 @@ impl DeliveryQueue {
         targets: usize,
         parked_at: Option<(VisibilityScope, u64)>,
     ) -> bool {
-        let notify_payload_size = match notification_payload_size(&event.event.payload, sequence) {
-            Some(size) => size,
-            None => return false,
-        };
         let budget = if parked_at.is_some() {
             &self.parked_budget
         } else {
@@ -138,16 +136,17 @@ impl DeliveryQueue {
         let bytes = 512
             + event.event.route.as_str().len()
             + selector.len()
-            + event.event.payload.len()
-            + notify_payload_size;
+            + 2 * event.event.payload.len()
+            + MAX_SEQUENCE_FIELD_BYTES;
         let Some(reservation) = budget.reserve(targets, bytes) else {
             return false;
         };
         let Some(id) = self.next_job.checked_add(1) else {
             return false;
         };
-        let notify_payload = notification_payload(&event.event.payload, sequence)
-            .expect("validated notification payload shape remains unchanged");
+        let Some(notify_payload) = notification_payload(&event.event.payload, sequence) else {
+            return false;
+        };
         self.next_job = id;
         if let Some((scope, offset)) = &parked_at {
             self.parked
@@ -360,23 +359,15 @@ impl DeliveryQueue {
     }
 }
 
-fn notification_payload_size(payload: &[u8], sequence: u64) -> Option<usize> {
-    let (_, empty_object) = notification_object_bounds(payload)?;
-    payload
-        .len()
-        .checked_add(decimal_digits(sequence) + 6 + usize::from(!empty_object))
-}
-
 fn notification_payload(payload: &[u8], sequence: u64) -> Option<bytes::Bytes> {
     let (end, empty_object) = notification_object_bounds(payload)?;
-    let sequence = sequence.to_string();
-    let mut output = Vec::with_capacity(payload.len() + sequence.len() + 7);
+    let mut output = Vec::with_capacity(payload.len() + MAX_SEQUENCE_FIELD_BYTES);
     output.extend_from_slice(&payload[..end]);
     if !empty_object {
         output.push(b',');
     }
     output.extend_from_slice(b"\"seq\":");
-    output.extend_from_slice(sequence.as_bytes());
+    write!(output, "{sequence}").expect("writing to a Vec cannot fail");
     output.extend_from_slice(&payload[end..]);
     Some(bytes::Bytes::from(output))
 }
@@ -393,15 +384,6 @@ fn notification_object_bounds(payload: &[u8]) -> Option<(usize, bool)> {
     }
     let empty_object = payload[start + 1..end].iter().all(u8::is_ascii_whitespace);
     Some((end, empty_object))
-}
-
-fn decimal_digits(mut value: u64) -> usize {
-    let mut digits = 1;
-    while value >= 10 {
-        value /= 10;
-        digits += 1;
-    }
-    digits
 }
 
 fn remove_index_entry<K: Ord, V: Ord>(index: &mut BTreeMap<K, BTreeSet<V>>, key: &K, value: &V) {

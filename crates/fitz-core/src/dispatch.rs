@@ -61,5 +61,4 @@ pub fn client_frame_meta(request: &DomainEnvelopeBuildRequest) -> ClientFrameMet
     )
     .with_correlation(request.correlation)
     .with_ack_requested(request.ack_requested)
-    .with_stream_gap_seq(request.stream_gap_seq)
 }

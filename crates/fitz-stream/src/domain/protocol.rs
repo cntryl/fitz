@@ -370,11 +370,21 @@ impl std::fmt::Display for StreamSubscriptionFailure {
 pub struct StreamClientRequest {
     pub meta: ClientFrameMeta,
     pub frame: Result<StreamClientFrame, String>,
+    pub(crate) include_next_seq: bool,
 }
 
 impl StreamClientRequest {
     pub fn new(meta: ClientFrameMeta, frame: Result<StreamClientFrame, String>) -> Self {
-        Self { meta, frame }
+        Self {
+            meta,
+            frame,
+            include_next_seq: false,
+        }
+    }
+
+    pub(crate) fn with_next_seq(mut self, include_next_seq: bool) -> Self {
+        self.include_next_seq = include_next_seq;
+        self
     }
 }
 

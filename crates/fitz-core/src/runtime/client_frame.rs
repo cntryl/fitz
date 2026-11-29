@@ -39,8 +39,6 @@ pub struct ClientFrameMeta {
     pub response_final: bool,
     /// The payload contains a Wire 3 core-length prefix and extension fields.
     pub extensions_present: bool,
-    /// The client negotiated the next-sequence field in Stream SUBSCRIBE replies.
-    pub stream_gap_seq: bool,
 }
 
 impl ClientFrameMeta {
@@ -61,7 +59,6 @@ impl ClientFrameMeta {
             ack_requested: false,
             response_final: true,
             extensions_present: false,
-            stream_gap_seq: false,
         }
     }
 
@@ -88,12 +85,6 @@ impl ClientFrameMeta {
     #[must_use]
     pub fn with_extensions_present(mut self, extensions_present: bool) -> Self {
         self.extensions_present = extensions_present;
-        self
-    }
-
-    #[must_use]
-    pub fn with_stream_gap_seq(mut self, stream_gap_seq: bool) -> Self {
-        self.stream_gap_seq = stream_gap_seq;
         self
     }
 }

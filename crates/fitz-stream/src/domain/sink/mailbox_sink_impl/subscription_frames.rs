@@ -14,6 +14,7 @@ impl StreamFamilyState {
         meta: ClientFrameMeta,
         request_started: Option<std::time::Instant>,
         message: StreamSubscriptionMessage,
+        include_next_seq: bool,
     ) {
         let (subscribe, family, pattern, session, subscriber) = match message {
             StreamSubscriptionMessage::Subscribe {
@@ -47,10 +48,11 @@ impl StreamFamilyState {
                             subscriber,
                         ) {
                             Ok((id, added)) => {
-                                let next_sequence = meta
-                                    .stream_gap_seq
-                                    .then(|| self.subscriptions.next_sequence_for(id))
-                                    .flatten();
+                                let next_sequence = if include_next_seq {
+                                    self.subscriptions.next_sequence_for(id)
+                                } else {
+                                    None
+                                };
                                 (
                                     subscription_ack(Some(id), next_sequence),
                                     added.then_some(id),

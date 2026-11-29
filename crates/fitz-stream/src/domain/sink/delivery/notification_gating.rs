@@ -188,21 +188,16 @@ impl StreamFamilyState {
             return;
         }
 
-        let matches: Vec<_> = matches
-            .into_iter()
-            .map(|(selector, cutoff, count, frontier)| {
-                let sequence = self.subscriptions.allocate_sequence(&selector);
-                (selector, cutoff, count, frontier, sequence)
-            })
-            .collect();
-
         let offsets = local_offsets.or_else(|| {
             serde_json::from_slice::<PublishedCommit>(&event.payload)
                 .ok()
                 .map(|commit| commit.offsets)
         });
         let Some(offsets) = offsets else {
-            record_drops(matches.iter().map(|(_, _, count, _, _)| count).sum());
+            for (selector, ..) in &matches {
+                let _ = self.subscriptions.allocate_sequence(selector);
+            }
+            record_drops(matches.iter().map(|(_, _, count, _)| count).sum());
             return;
         };
         let event = Arc::new(CommitEvent {
@@ -218,8 +213,8 @@ impl StreamFamilyState {
                 resource: parts.resource.to_owned(),
             },
         });
-        for (selector, cutoff, count, frontier, sequence) in matches {
-            let Some(sequence) = sequence else {
+        for (selector, cutoff, count, frontier) in matches {
+            let Some(sequence) = self.subscriptions.allocate_sequence(&selector) else {
                 record_drops(count);
                 continue;
             };

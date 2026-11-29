@@ -12,6 +12,7 @@ pub fn build_envelope(
         route_family,
         source,
         destination,
+        stream_gap_seq,
         ..
     } = request;
     let parsed = crate::stream_codec::parse_request(
@@ -24,6 +25,6 @@ pub fn build_envelope(
     Envelope::from_route(
         source,
         destination,
-        crate::StreamClientRequest::new(meta, parsed),
+        crate::StreamClientRequest::new(meta, parsed).with_next_seq(stream_gap_seq),
     )
 }
