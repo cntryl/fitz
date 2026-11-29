@@ -19,6 +19,11 @@ enum ReadScope {
     Global,
 }
 
+/// METADATA pattern-head scope byte for `stream://{realm}/{area}/*`.
+const PATTERN_HEAD_AREA: u8 = 1;
+/// METADATA pattern-head scope byte for `stream://{realm}/*/*` and `stream://{realm}/**`.
+const PATTERN_HEAD_REALM: u8 = 2;
+
 impl StreamFamilyState {
     pub(in crate::domain::sink) fn run_maintenance_slice(&mut self, family: u64) {
         if self.stream_store.has_pending_maintenance(family) {
@@ -388,10 +393,26 @@ impl StreamFamilyState {
         family_id: RouteFamily,
         route: &Route,
     ) -> Result<Vec<u8>, String> {
-        let parts =
-            route_triplet(route.as_str()).ok_or_else(|| "invalid stream route".to_string())?;
-        if parts.area == "*" || parts.resource == "*" {
-            return Ok(Vec::new());
+        use crate::domain::route_grammar::{classify_stream_route_shape, StreamRouteShape};
+
+        let family = family_id.as_u64();
+        let head = match classify_stream_route_shape(route.as_str()) {
+            Ok(StreamRouteShape::Resource { .. }) => None,
+            Ok(StreamRouteShape::Area { realm, area }) => Some((
+                PATTERN_HEAD_AREA,
+                self.stream_store.area_visible_end(family, realm, area)?,
+            )),
+            Ok(StreamRouteShape::Realm { realm }) => Some((
+                PATTERN_HEAD_REALM,
+                self.stream_store.realm_visible_end(family, realm)?,
+            )),
+            _ => return Err(crate::domain::protocol::ERR_METADATA_ROUTE_SHAPE.to_string()),
+        };
+        if let Some((scope, next_offset)) = head {
+            let mut encoder = fitz_core::protocol::payload_codec::PayloadEncoder::new();
+            encoder.put_u8(scope);
+            encoder.put_u64(next_offset);
+            return Ok(encoder.finish());
         }
         let key = Self::actor_key_for_route(family_id, route)?;
         self.with_read_actor(&key, |actor| {

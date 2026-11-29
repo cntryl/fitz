@@ -731,6 +731,9 @@ Response: status byte + data
 Response: status byte + data
 ```
 
+`route` is a concrete resource or an area/realm pattern. The response `data`
+layouts are in [stream-metadata.md](stream-metadata.md).
+
 #### Usage Example
 
 **Recommended User-Facing API (StreamSession Object):**

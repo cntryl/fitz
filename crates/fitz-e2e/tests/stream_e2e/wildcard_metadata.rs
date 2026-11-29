@@ -381,9 +381,8 @@ where
     assert!(parse_stream_last_response(&response).is_none());
 }
 
-pub(crate) async fn should_return_empty_success_given_area_wildcard_get_metadata<C>(
-    server: &TestServer,
-) where
+pub(crate) async fn should_return_next_area_offset_for_wildcard_metadata<C>(server: &TestServer)
+where
     C: StreamConnector,
 {
     // Arrange
@@ -398,12 +397,11 @@ pub(crate) async fn should_return_empty_success_given_area_wildcard_get_metadata
         .expect("read area wildcard metadata");
 
     // Assert
-    assert_eq!(parse_stream_ok_data(&response), Vec::<u8>::new());
+    assert_eq!(parse_stream_ok_data(&response), [1, 0, 0, 0, 0, 0, 0, 0, 1]);
 }
 
-pub(crate) async fn should_return_empty_success_given_realm_wildcard_get_metadata<C>(
-    server: &TestServer,
-) where
+pub(crate) async fn should_return_next_realm_offset_for_wildcard_metadata<C>(server: &TestServer)
+where
     C: StreamConnector,
 {
     // Arrange
@@ -418,5 +416,5 @@ pub(crate) async fn should_return_empty_success_given_realm_wildcard_get_metadat
         .expect("read realm wildcard metadata");
 
     // Assert
-    assert_eq!(parse_stream_ok_data(&response), Vec::<u8>::new());
+    assert_eq!(parse_stream_ok_data(&response), [2, 0, 0, 0, 0, 0, 0, 0, 1]);
 }
