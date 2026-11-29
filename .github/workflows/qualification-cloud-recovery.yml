@@ -1,0 +1,150 @@
+name: Qualification Cloud Recovery
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Commit used to build the Fitz image
+        required: true
+        type: string
+      runtime_image:
+        description: Immutable Fitz image reference ending in @sha256:<digest>
+        required: true
+        type: string
+      provider_image:
+        description: Immutable Sqrzl image reference ending in @sha256:<digest>
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  RUSTUP_TOOLCHAIN: "1.99.1"
+  CARGO_INCREMENTAL: "0"
+  RUST_LOG: "off"
+  FITZ_LOG_LEVEL: info
+  OTEL_ENABLED: "false"
+  FITZ_TEST_IMAGE: ${{ inputs.runtime_image }}
+  FITZ_S3_PROVIDER_IMAGE: ${{ inputs.provider_image }}
+  FITZ_RESOURCE_SOURCE_SHA: ${{ inputs.source_sha }}
+  FITZ_S3_NETWORK: fitz-s3-qualification
+  FITZ_S3_TEST_ENDPOINT: http://127.0.0.1:9000
+  FITZ_S3_REPORT_DIR: ${{ github.workspace }}/target/fitz-stress/cloud-recovery
+  STRESS_OUTPUT_DIR: ${{ github.workspace }}/target/stress
+  STRESS_PROFILE: lab
+  STRESS_SAMPLES: "1"
+  STRESS_WARMUP_SAMPLES: "0"
+  STRESS_COOLDOWN_SAMPLES: "0"
+  STRESS_NO_PROGRESS_TIMEOUT_SECS: "240"
+  STRESS_TIMEOUT_SECS: "9000"
+  AWS_ACCESS_KEY_ID: admin
+  AWS_SECRET_ACCESS_KEY: easy-peasy
+  AWS_DEFAULT_REGION: us-east-1
+  AWS_EC2_METADATA_DISABLED: "true"
+
+jobs:
+  recovery:
+    name: S3-compatible recovery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - name: Validate pinned image references
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          RUNTIME_IMAGE: ${{ inputs.runtime_image }}
+          PROVIDER_IMAGE: ${{ inputs.provider_image }}
+        run: |
+          if [[ ! "$SOURCE_SHA" =~ ^[[:xdigit:]]{40}$ ]]; then
+            echo "source_sha must be a 40-character commit SHA" >&2
+            exit 1
+          fi
+          if [[ ! "$RUNTIME_IMAGE" =~ ^ghcr\.io/cntryl/fitz@sha256:[[:xdigit:]]{64}$ ]]; then
+            echo "runtime_image must be a pinned ghcr.io/cntryl/fitz image" >&2
+            exit 1
+          fi
+          if [[ ! "$PROVIDER_IMAGE" =~ ^ghcr\.io/sqrzl/sqrzl-emulator@sha256:[[:xdigit:]]{64}$ ]]; then
+            echo "provider_image must be a pinned Sqrzl emulator image" >&2
+            exit 1
+          fi
+
+      - name: Checkout qualification source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+
+      - name: Log in to GitHub Container Registry
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+
+      - name: Install AWS CLI
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes awscli
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: bench-release-cloud-recovery
+
+      - name: Pull pinned images
+        run: |
+          docker pull "$FITZ_TEST_IMAGE"
+          docker pull "$FITZ_S3_PROVIDER_IMAGE"
+
+      - name: Create isolated provider network
+        run: docker network create "$FITZ_S3_NETWORK"
+
+      - name: Start pinned Sqrzl provider
+        run: |
+          docker run --detach \
+            --name fitz-s3-provider \
+            --network "$FITZ_S3_NETWORK" \
+            --network-alias fitz-s3-provider \
+            --publish 127.0.0.1:9000:9000 \
+            --env SQRZL_ACCESS_KEY_ID=admin \
+            --env SQRZL_SECRET_ACCESS_KEY=easy-peasy \
+            "$FITZ_S3_PROVIDER_IMAGE"
+
+      - name: Wait for Sqrzl
+        run: |
+          for attempt in {1..30}; do
+            if aws --endpoint-url "$FITZ_S3_TEST_ENDPOINT" s3api list-buckets >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs fitz-s3-provider
+          exit 1
+
+      - name: Run constrained S3 recovery tests
+        run: cargo test --locked -p fitz-e2e --test constrained_runtime --features recovery-qualification -- --ignored --test-threads=1 s3
+
+      - name: Run catalog recovery qualification
+        run: cargo bench --locked -p fitz-e2e --bench tier5_cloud_catalog --features benchkit,stress-soak,recovery-qualification -- --workload should_recover_after_s3_catalog_pressure
+
+      - name: Run Stream cold-cache qualification
+        run: cargo bench --locked -p fitz-e2e --bench tier5_cloud_catalog --features benchkit,stress-soak,recovery-qualification -- --workload should_recover_gib_stream_history_after_complete_cache_loss
+
+      - name: Capture provider logs on failure
+        if: failure()
+        run: docker logs fitz-s3-provider
+
+      - name: Upload recovery evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cloud-recovery-${{ inputs.source_sha }}-${{ github.run_id }}
+          path: |
+            target/fitz-stress/**
+            target/stress/**
+          if-no-files-found: warn

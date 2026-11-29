@@ -1,4 +1,4 @@
-name: Integration S3
+name: Cloud Storage Integration
 
 on:
   pull_request:
@@ -12,8 +12,19 @@ permissions:
 
 jobs:
   integration:
+    name: ${{ matrix.provider }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - provider: S3
+            storage_provider: sqrzl-s3
+          - provider: GCS
+            storage_provider: sqrzl-gcs
+          - provider: Azure
+            storage_provider: sqrzl-azure
     services:
       sqrzl:
         image: ghcr.io/sqrzl/sqrzl-emulator:latest
@@ -26,7 +37,7 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: "1.99.1"
       FITZ_STORAGE_MODE: cloud
-      FITZ_STORAGE_PROVIDER: sqrzl-s3
+      FITZ_STORAGE_PROVIDER: ${{ matrix.storage_provider }}
       FITZ_STORAGE_ENDPOINT: http://127.0.0.1:9000
       FITZ_STORAGE_BUCKET: fitz-integration
       FITZ_STORAGE_CONTAINER: fitz-integration

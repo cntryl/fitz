@@ -1,5 +1,5 @@
-name: Benchmark Tiers 1–3
-run-name: Tiers 1–3 benchmarks (${{ inputs.tier || 'all' }}, ${{ inputs.profile || 'standard' }})
+name: Bench Tiers 1–3
+run-name: Bench Tiers 1–3 (${{ inputs.tier || 'all' }}, ${{ inputs.profile || 'standard' }})
 
 on:
   workflow_dispatch:
@@ -39,7 +39,7 @@ jobs:
     if: github.event_name == 'schedule' || inputs.tier == 'all' || inputs.tier == 'tier1'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
-    concurrency: &benchmark_concurrency
+    concurrency:
       group: bench-nightly-${{ github.ref }}-${{ matrix.bench }}
       cancel-in-progress: false
     strategy:
@@ -53,7 +53,7 @@ jobs:
           - { package: fitz-core, bench: tier1_hotpath_context }
           - { package: fitz-core, bench: tier1_hotpath_envelope }
           - { package: fitz-core, bench: tier1_hotpath_routing }
-    steps: &benchmark_steps
+    steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
@@ -82,7 +82,9 @@ jobs:
     if: github.event_name == 'schedule' || inputs.tier == 'all' || inputs.tier == 'tier2'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
-    concurrency: *benchmark_concurrency
+    concurrency:
+      group: bench-nightly-${{ github.ref }}-${{ matrix.bench }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
@@ -102,13 +104,38 @@ jobs:
           - { package: fitz-e2e, bench: tier2_subsystem_lease }
           - { package: fitz-e2e, bench: tier2_subsystem_notice }
           - { package: fitz-e2e, bench: tier2_subsystem_stream }
-    steps: *benchmark_steps
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: bench-release-${{ matrix.package }}-${{ env.BENCH_FEATURES || 'default' }}
+
+      - name: Run benchmark
+        run: cargo bench --locked -p '${{ matrix.package }}' --bench '${{ matrix.bench }}' --features "$BENCH_FEATURES"
+
+      - name: Upload benchmark reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-${{ github.job }}-${{ matrix.bench }}-${{ github.sha }}
+          path: |
+            target/stress/**
+            target/fitz-stress/**
+          if-no-files-found: warn
 
   tier3:
     if: github.event_name == 'schedule' || inputs.tier == 'all' || inputs.tier == 'tier3'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
-    concurrency: *benchmark_concurrency
+    concurrency:
+      group: bench-nightly-${{ github.ref }}-${{ matrix.bench }}
+      cancel-in-progress: false
     env:
       BENCH_FEATURES: benchkit
     strategy:
@@ -122,4 +149,27 @@ jobs:
           - { package: fitz-e2e, bench: tier3_system_rpc }
           - { package: fitz-e2e, bench: tier3_system_stream }
           - { package: fitz-e2e, bench: tier3_system_stream_admin }
-    steps: *benchmark_steps
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: bench-release-${{ matrix.package }}-${{ env.BENCH_FEATURES || 'default' }}
+
+      - name: Run benchmark
+        run: cargo bench --locked -p '${{ matrix.package }}' --bench '${{ matrix.bench }}' --features "$BENCH_FEATURES"
+
+      - name: Upload benchmark reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-${{ github.job }}-${{ matrix.bench }}-${{ github.sha }}
+          path: |
+            target/stress/**
+            target/fitz-stress/**
+          if-no-files-found: warn

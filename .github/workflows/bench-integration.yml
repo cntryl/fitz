@@ -1,5 +1,5 @@
-name: Benchmark Integration
-run-name: Integration benchmarks (${{ inputs.profile || 'standard' }})
+name: Bench Integration
+run-name: Bench Integration (${{ inputs.profile || 'standard' }})
 
 on:
   schedule:

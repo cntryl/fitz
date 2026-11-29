@@ -1,5 +1,5 @@
-name: Benchmark Endurance
-run-name: Endurance benchmarks (${{ inputs.profile || 'standard' }})
+name: Bench Endurance
+run-name: Bench endurance (${{ inputs.profile || 'standard' }})
 
 on:
   workflow_dispatch:
@@ -51,7 +51,7 @@ jobs:
             workload: should_drain_queue_finite_25k
           - bench: tier5_queue_drains
             workload: should_drain_queue_finite_100k
-    uses: ./.github/workflows/run-stress-benchmark.yml
+    uses: ./.github/workflows/bench-stress-runner.yml
     with:
       bench: ${{ matrix.bench }}
       workload: ${{ matrix.workload }}

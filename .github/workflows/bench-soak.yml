@@ -1,5 +1,5 @@
-name: Benchmark Soak
-run-name: Soak benchmarks (${{ inputs.profile || 'full' }})
+name: Bench Soak
+run-name: Bench soak (${{ inputs.profile || 'full' }})
 
 on:
   workflow_dispatch:
@@ -33,7 +33,7 @@ jobs:
           - should_soak_notice
           - should_soak_lease
           - should_soak_mixed_local_restart
-    uses: ./.github/workflows/run-stress-benchmark.yml
+    uses: ./.github/workflows/bench-stress-runner.yml
     with:
       bench: tier6_endurance
       workload: ${{ matrix.workload }}
