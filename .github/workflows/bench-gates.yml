@@ -1,0 +1,68 @@
+name: Bench Gates
+run-name: Bench Gates (${{ inputs.profile || 'standard' }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Measurement intensity
+        type: choice
+        options: [smoke, standard, full]
+        default: standard
+  schedule:
+    - cron: "37 14 * * 5"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+# Tier 4 gates, ladders, and contention. One job per domain: each domain
+# builds once and runs its benches in sequence on the same runner.
+jobs:
+  gates:
+    name: ${{ matrix.domain }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - domain: kv
+            package: fitz-e2e
+            benches: tier4_kv_gate tier4_kv_ladder tier4_kv_contention
+          - domain: lease
+            package: fitz-e2e
+            benches: tier4_lease_gate tier4_lease_ladder tier4_lease_contention
+          - domain: notice
+            package: fitz-e2e
+            benches: tier4_notice_publish tier4_notice_fanout tier4_notice_control
+          - domain: queue
+            package: fitz-e2e
+            benches: tier4_queue_gate tier4_queue_concurrency tier4_queue_shapes
+          - domain: rpc
+            package: fitz-e2e
+            benches: tier4_rpc_roundtrip tier4_rpc_pipeline
+          - domain: schedule
+            package: fitz-e2e
+            benches: tier4_schedule_lifecycle tier4_schedule_concurrency tier4_schedule_shapes
+          - domain: stream
+            package: fitz-e2e
+            benches: >-
+              tier4_stream_gate
+              tier4_stream_concurrency
+              tier4_stream_filters
+              tier4_stream_ladder
+              tier4_stream_mixed
+              tier4_stream_shapes
+          - domain: stream-compacted
+            package: fitz-stream
+            benches: tier4_stream_compacted
+    uses: ./.github/workflows/bench-run.yml
+    with:
+      package: ${{ matrix.package }}
+      benches: ${{ matrix.benches }}
+      features: benchkit
+      profile: ${{ inputs.profile || 'standard' }}
+      artifact: gates-${{ matrix.domain }}
+      timeout-minutes: 180

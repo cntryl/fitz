@@ -7,7 +7,9 @@ runtime, transport, storage provider, and client version.
 ## Runtime Support
 
 - Linux x86_64: primary target
-- Linux arm64: secondary target after validation
+- Linux arm64: secondary target; CI runs the crate and broker integration
+  tests on arm64, and the published container image includes it.
+  Benchmarks run on x86_64 only.
 - macOS and Windows: exercised by development and test workflows
 
 ## Transport Support

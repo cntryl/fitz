@@ -1,0 +1,99 @@
+name: Bench Run
+
+# Shared runner for every benchmark workflow. Without a workload it runs the
+# listed bench targets in one build; with a workload it runs one stress target.
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: Cargo package that owns the bench targets
+        type: string
+        required: true
+      benches:
+        description: Space-separated bench targets
+        type: string
+        required: true
+      features:
+        description: Cargo features to enable
+        type: string
+        default: ""
+      workload:
+        description: Stress workload to run; requires exactly one bench target
+        type: string
+        default: ""
+      profile:
+        description: smoke, standard, or full
+        type: string
+        required: true
+      artifact:
+        description: Report artifact name, unique within the calling run
+        type: string
+        required: true
+      timeout-minutes:
+        type: number
+        default: 120
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  bench:
+    # Benchmarks measure the primary x86_64 target on a pinned runner image.
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    env:
+      PACKAGE: ${{ inputs.package }}
+      BENCHES: ${{ inputs.benches }}
+      FEATURES: ${{ inputs.features }}
+      CARGO_INCREMENTAL: "0"
+      RUST_LOG: "off"
+      FITZ_LOG_LEVEL: "off"
+      OTEL_ENABLED: "false"
+      # Cargo runs benches from the package directory, so keep reports in one place.
+      STRESS_OUTPUT_DIR: ${{ github.workspace }}/target/stress
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: bench-${{ inputs.package }}-${{ inputs.features || 'default' }}
+
+      - name: Run benchmarks
+        if: inputs.workload == ''
+        env:
+          STRESS_PROFILE: ${{ inputs.profile == 'smoke' && 'smoke' || inputs.profile == 'full' && 'lab' || 'default' }}
+        run: |
+          args=()
+          for bench in $BENCHES; do
+            args+=(--bench "$bench")
+          done
+          cargo bench --locked --no-fail-fast -p "$PACKAGE" --features "$FEATURES" "${args[@]}"
+
+      # Stress binaries default to one sample on local disk; the profile sets
+      # only the workload duration (60s, 600s, 3600s) and its overall timeout.
+      - name: Run stress workload
+        if: inputs.workload != ''
+        env:
+          WORKLOAD: ${{ inputs.workload }}
+          FITZ_STRESS_DURATION_SECS: ${{ inputs.profile == 'smoke' && '60' || inputs.profile == 'standard' && '600' || '3600' }}
+          STRESS_TIMEOUT_SECS: ${{ inputs.profile == 'smoke' && '960' || inputs.profile == 'standard' && '1500' || '4500' }}
+        run: cargo bench --locked -p "$PACKAGE" --bench "$BENCHES" --features "$FEATURES" -- --workload "$WORKLOAD"
+
+      - name: Upload benchmark reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-${{ inputs.artifact }}-${{ github.sha }}
+          path: |
+            target/stress/**
+            target/fitz-stress/**
+          if-no-files-found: warn
