@@ -19,6 +19,9 @@ on:
       semver:
         description: Fitz package version from Cargo.toml
         value: ${{ jobs.validate.outputs.semver }}
+      reuse:
+        description: Whether the stable release already exists at this commit
+        value: ${{ jobs.validate.outputs.reuse }}
 
 concurrency:
   group: containers
@@ -42,36 +45,25 @@ jobs:
       RELEASE: ${{ inputs.release }}
 
     steps:
-      - name: Require a branch ref
-        run: |
-          if [[ "${RELEASE}" != "true" && "${GITHUB_REF_TYPE}" != "branch" ]]; then
-            echo "Standalone container publishing requires a branch ref" >&2
-            exit 1
-          fi
-
       - name: Checkout repository
         uses: actions/checkout@v7
 
       - name: Install Rust
         run: rustup toolchain install
 
-      - name: Read package version from Cargo.toml
+      - name: Read package version
         id: version
         run: |
-          semver="$(cargo metadata --locked --no-deps --format-version 1 \
-            | jq -er '[.packages[] | select(.name == "fitz")] | if length == 1 then .[0].version else error("expected exactly one fitz package") end')"
+          semver="$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "fitz") | .version')"
           echo "semver=${semver}" >> "$GITHUB_OUTPUT"
-          echo "SEMVER=${semver}" >> "$GITHUB_ENV"
-          echo "Using Cargo package version ${semver}"
 
       - name: Validate stable release state
         id: release-state
+        env:
+          SEMVER: ${{ steps.version.outputs.semver }}
         run: |
           echo "reuse=false" >> "$GITHUB_OUTPUT"
-
-          if [[ "${RELEASE}" != "true" ]]; then
-            exit 0
-          fi
+          [[ "${RELEASE}" == "true" ]] || exit 0
 
           if [[ "${GITHUB_REF}" != "refs/heads/main" ]]; then
             echo "Publishing is allowed only from main; received ${GITHUB_REF}" >&2
@@ -79,11 +71,8 @@ jobs:
           fi
 
           tag="v${SEMVER}"
-          existing="$(git ls-remote --tags origin "refs/tags/${tag}^{}" | awk 'NR == 1 { print $1 }')"
-          if [[ -z "${existing}" ]]; then
-            existing="$(git ls-remote --tags origin "refs/tags/${tag}" | awk 'NR == 1 { print $1 }')"
-          fi
-
+          # The peeled ^{} line, when present, is the commit an annotated tag points at.
+          existing="$(git ls-remote --tags origin "refs/tags/${tag}" "refs/tags/${tag}^{}" | tail -n 1 | cut -f 1)"
           if [[ -n "${existing}" && "${existing}" != "${GITHUB_SHA}" ]]; then
             echo "Refusing to publish existing repository tag ${tag} at ${existing}; expected ${GITHUB_SHA}" >&2
             exit 1

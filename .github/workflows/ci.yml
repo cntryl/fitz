@@ -50,13 +50,9 @@ jobs:
       - name: Validate workspace test conventions and module sizes
         run: |
           cntryl-tools validate-tests
-          cargo metadata --locked --no-deps --format-version 1 \
-            | jq -er '.packages[].manifest_path' \
-            | while IFS= read -r manifest; do
-                cntryl-tools check-module-sizes \
-                  --root "$(dirname "$manifest")" \
-                  --config "$PWD/.cntryl/repository.toml"
-              done
+          for crate in crates/*/; do
+            cntryl-tools check-module-sizes --root "$crate" --config "$PWD/.cntryl/repository.toml"
+          done
 
       # Clippy checks benchmark targets. Benchmark contract validation needs virtual workspace support in cntryl-tools.
       - name: Lint all workspace targets and features
