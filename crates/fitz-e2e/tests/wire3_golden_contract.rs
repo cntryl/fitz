@@ -6,6 +6,7 @@ use fitz::protocol::wire3::extensions::{
 use fitz::protocol::wire3::handshake::{Connect, Hello};
 use fitz::protocol::wire3::header::{decode_message, encode_message, HeaderFlags};
 use std::num::NonZeroU64;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const VECTORS: &str = include_str!("fixtures/golden/wire3_vectors.txt");
 
@@ -114,7 +115,6 @@ async fn should_disclose_default_registration_limits_in_hello() {
     let mut client = tokio::net::TcpStream::connect(server.tcp_addr)
         .await
         .unwrap();
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     client
         .write_u32(u32::try_from(connect.len()).unwrap())
         .await

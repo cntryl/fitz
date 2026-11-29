@@ -99,7 +99,7 @@ pub fn build_kv_get(tx_id: u64, route: &str, key: &[u8]) -> Vec<u8> {
     builder.build()
 }
 
-/// Build KV GET_BATCH frame (`msg_type` 113).
+/// Build KV `GET_BATCH` frame (`msg_type` 113).
 pub fn build_kv_get_batch(items: &[(&str, &[u8])]) -> Vec<u8> {
     let mut payload = PayloadEncoder::new();
     payload.put_u32(u32_len(items.len()));
@@ -112,7 +112,7 @@ pub fn build_kv_get_batch(items: &[(&str, &[u8])]) -> Vec<u8> {
     builder.build()
 }
 
-/// Parse successful KV GET_BATCH response values in request order.
+/// Parse successful KV `GET_BATCH` response values in request order.
 pub fn parse_kv_get_batch_response(response: &[u8]) -> Vec<Option<Vec<u8>>> {
     let (_message_type, status, payload) = parse_kv_response(response);
     assert_eq!(status, 0, "GET_BATCH must succeed");
