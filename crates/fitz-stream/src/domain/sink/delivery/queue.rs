@@ -133,12 +133,8 @@ impl DeliveryQueue {
         } else {
             &self.ready_budget
         };
-        let bytes = 512
-            + event.event.route.as_str().len()
-            + selector.len()
-            + 2 * event.event.payload.len()
-            + MAX_SEQUENCE_FIELD_BYTES;
-        let Some(reservation) = budget.reserve(targets, bytes) else {
+        let Some(reservation) = budget.reserve(targets, reserved_job_bytes(&event, &selector))
+        else {
             return false;
         };
         let Some(id) = self.next_job.checked_add(1) else {
@@ -358,6 +354,13 @@ impl DeliveryQueue {
     }
 }
 
+fn reserved_job_bytes(event: &CommitEvent, selector: &str) -> usize {
+    512 + event.event.route.as_str().len()
+        + selector.len()
+        + 2 * event.event.payload.len()
+        + MAX_SEQUENCE_FIELD_BYTES
+}
+
 fn notification_payload(payload: &[u8], sequence: u64) -> Option<bytes::Bytes> {
     let (end, empty_object) = notification_object_bounds(payload)?;
     let mut output = Vec::with_capacity(payload.len() + MAX_SEQUENCE_FIELD_BYTES);
@@ -450,12 +453,10 @@ mod tests {
         let before_promotion = queue.next_ready().map(|(id, _, _)| id);
         queue.promote(&scope, 1);
         let first = queue.next_ready().map(|(id, _, _)| id);
-        let second = first
-            .map(|id| {
-                queue.remove(id);
-                queue.next_ready().map(|(id, _, _)| id)
-            })
-            .flatten();
+        let second = first.and_then(|id| {
+            queue.remove(id);
+            queue.next_ready().map(|(id, _, _)| id)
+        });
 
         // Assert
         assert_eq!(before_promotion, None);
@@ -467,11 +468,7 @@ mod tests {
     fn should_promote_selector_head_when_ready_budget_is_full() {
         // Arrange
         let selector: Arc<str> = Arc::from("stream://bench/events/*");
-        let event_size = 512
-            + "stream://bench/events/orders".len()
-            + selector.len()
-            + 2
-            + notification_payload_size(b"{}", 1).expect("payload size");
+        let event_size = reserved_job_bytes(&event(1), &selector);
         let budgets = SharedDeliveryBudgets {
             ready: Budget::new(event_size),
             parked: Budget::new(event_size),
