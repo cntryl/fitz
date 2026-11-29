@@ -19,3 +19,9 @@ written under `target/fitz-stress/`.
 The companion `should_recover_gib_stream_history_after_complete_cache_loss`
 case exercises Stream history recovery separately. Neither case makes a
 throughput claim.
+
+The manual `qualification-cloud-recovery.yml` workflow runs both catalog
+recovery workloads and the constrained-runtime S3 recovery tests. Supply the
+source commit as `source_sha`, the Fitz image as `runtime_image`, and the
+pinned Sqrzl image as `provider_image`. Both image references must use
+`@sha256:` digests.

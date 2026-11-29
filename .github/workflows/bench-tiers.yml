@@ -1,0 +1,111 @@
+name: Bench Tiers 1–3
+run-name: Bench Tiers 1–3 (${{ inputs.tier || 'all' }}, ${{ inputs.profile || 'standard' }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: Benchmark tier to run
+        type: choice
+        options: [all, tier1, tier2, tier3]
+        default: all
+      profile:
+        description: Measurement intensity
+        type: choice
+        options: [smoke, standard, full]
+        default: standard
+  schedule:
+    - cron: "13 5 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+# One job per package: each package builds once and runs its benches in sequence.
+jobs:
+  tier1:
+    name: Tier 1 ${{ matrix.package }}
+    if: github.event_name == 'schedule' || inputs.tier == 'all' || inputs.tier == 'tier1'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: fitz-core
+            benches: >-
+              tier1_hotpath_matcher
+              tier1_hotpath_message
+              tier1_hotpath_mux
+              tier1_hotpath_context
+              tier1_hotpath_envelope
+              tier1_hotpath_routing
+          - package: fitz
+            benches: tier1_hotpath_permissions
+    uses: ./.github/workflows/bench-run.yml
+    with:
+      package: ${{ matrix.package }}
+      benches: ${{ matrix.benches }}
+      profile: ${{ inputs.profile || 'standard' }}
+      artifact: tier1-${{ matrix.package }}
+
+  tier2:
+    name: Tier 2 ${{ matrix.package }}
+    if: github.event_name == 'schedule' || inputs.tier == 'all' || inputs.tier == 'tier2'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: fitz-core
+            benches: >-
+              tier2_subsystem_mailbox
+              tier2_subsystem_family_actor_pool
+              tier2_subsystem_subscriptions
+              tier2_subsystem_message_pipeline
+              tier2_subsystem_router
+          - package: fitz-schedule
+            benches: >-
+              tier2_subsystem_schedule_scan
+              tier2_subsystem_schedule_create
+              tier2_subsystem_schedule_churn
+              tier2_subsystem_schedule_control_latency
+          - package: fitz-e2e
+            benches: >-
+              tier2_subsystem_schedule_fire
+              tier2_subsystem_queue
+              tier2_subsystem_rpc
+              tier2_subsystem_lease
+              tier2_subsystem_notice
+              tier2_subsystem_stream
+    uses: ./.github/workflows/bench-run.yml
+    with:
+      package: ${{ matrix.package }}
+      benches: ${{ matrix.benches }}
+      profile: ${{ inputs.profile || 'standard' }}
+      artifact: tier2-${{ matrix.package }}
+
+  tier3:
+    name: Tier 3 ${{ matrix.package }}
+    if: github.event_name == 'schedule' || inputs.tier == 'all' || inputs.tier == 'tier3'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: fitz-kv
+            benches: tier3_system_kv
+          - package: fitz-e2e
+            benches: >-
+              tier3_system_lease
+              tier3_system_notice
+              tier3_system_queue
+              tier3_system_rpc
+              tier3_system_stream
+              tier3_system_stream_admin
+    uses: ./.github/workflows/bench-run.yml
+    with:
+      package: ${{ matrix.package }}
+      benches: ${{ matrix.benches }}
+      features: benchkit
+      profile: ${{ inputs.profile || 'standard' }}
+      artifact: tier3-${{ matrix.package }}
