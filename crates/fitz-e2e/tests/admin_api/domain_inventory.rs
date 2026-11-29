@@ -1,4 +1,6 @@
 use super::common::*;
+use fitz_e2e::testkit::scaled_test_timeout;
+use std::time::Duration;
 
 #[tokio::test]
 #[serial]
@@ -263,6 +265,16 @@ async fn should_return_stream_realm_watermarks_given_committed_stream_history() 
     // Arrange
     let (runtime, store) = queue_runtime_with_domains();
     seed_stream_snapshot_data(store);
+    // The fixture seeds storage directly. Wait for the family actor to publish
+    // that history before checking the HTTP response.
+    tokio::time::timeout(scaled_test_timeout(Duration::from_secs(5)), async {
+        while runtime.stream_list_realm_watermarks("prod").is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("publish seeded Stream realm watermarks");
+
     let cookie = login_cookie(runtime.clone()).await;
 
     let req = hyper::http::Request::builder()

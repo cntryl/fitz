@@ -101,8 +101,8 @@ All domains follow these validation rules:
   separator, so a segment carrying one would alias another resource's keys.
   The broker rejects such a route with the operation's existing invalid-route
   or invalid-pattern error; clients are not required to pre-validate.
-- Concrete operations reject every wildcard, except for the legacy Stream
-  `LAST`/metadata wildcard no-op described in Section 8.
+- Concrete operations reject every wildcard. Stream `LAST` and `GET_METADATA`
+  also accept the patterns described in Section 8.
 - Matching never crosses a `RouteFamily` boundary.
 - A missing or unknown `realm` remains missing or unknown; it is never inferred
   from `RouteFamily`.
@@ -341,14 +341,19 @@ Stream concrete identity has exactly three dimensions:
 stream://{realm}/{area}/{resource}
 ```
 
-Append, `LAST`, metadata mutation, and metadata lookup require a concrete
-route. `READ`, `SUBSCRIBE`, and `UNSUBSCRIBE` accept the selectors below.
-Every `READ` item, including an exact-resource item, carries its resolved
-concrete route. For wire compatibility, `LAST` and `GET_METADATA` retain their
-older empty-success response for area and realm selectors whose area or
-resource segment is `*`; they never create wildcard-named state. A wildcard
-realm paired with concrete area/resource segments is rejected by the concrete
-actor-key guard.
+Append and metadata mutation require a concrete route. `READ`, `SUBSCRIBE`,
+and `UNSUBSCRIBE` accept the selectors below. Every `READ` item, including an
+exact-resource item, carries its resolved concrete route.
+
+`LAST` retains its legacy empty-success response for area and realm selectors
+whose area or resource segment is `*`. Its concrete actor-key guard rejects a
+wildcard realm paired with concrete area and resource segments.
+
+`GET_METADATA` accepts concrete routes, area patterns (`{realm}/{area}/*`),
+and realm patterns (`{realm}/*/*` or `{realm}/**`). For a supported pattern it
+returns the next offset in that scope. Other wildcard shapes return
+`INVALID_ROUTE`. See the
+[Stream metadata wire layout](../clients/spec/stream-metadata.md).
 
 ### 8.1 Complete selector matrix
 
