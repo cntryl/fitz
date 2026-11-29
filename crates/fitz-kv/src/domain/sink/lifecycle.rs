@@ -82,7 +82,7 @@ impl KvDomain {
             sync_write_policy: fitz_storage::domains::WritePolicy::Sync,
             buffered_write_policy: fitz_storage::domains::WritePolicy::Buffered,
             idle_transaction_ttl: std::time::Duration::from_mins(5),
-            max_message_bytes: 65_550,
+            max_message_bytes: fitz_core::protocol::wire2::DEFAULT_MAX_MESSAGE_BYTES as usize,
         };
         let active = Arc::new(AtomicBool::new(true));
         let family_runtime =

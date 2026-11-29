@@ -103,6 +103,26 @@ fn should_reject_batch_counts_outside_one_through_1024() {
 }
 
 #[test]
+fn should_accept_maximum_get_batch_count() {
+    // Arrange
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&1_024_u32.to_be_bytes());
+    for _ in 0..1_024 {
+        put_route(&mut payload, "kv://acme/app/one");
+        payload.extend_from_slice(&0_u32.to_be_bytes());
+    }
+
+    // Act
+    let result = parse_request(msg_type::GET_BATCH, RouteFamily::new(1), &payload);
+
+    // Assert
+    let KvMessage::GetBatch { items, .. } = result.unwrap() else {
+        panic!("expected GET_BATCH");
+    };
+    assert_eq!(items.len(), 1_024);
+}
+
+#[test]
 fn should_extract_every_batch_route_in_request_order() {
     // Arrange
     let mut payload = Vec::new();
@@ -137,6 +157,33 @@ fn should_reject_trailing_batch_authorization_bytes() {
 
     // Assert
     assert!(result.is_err());
+}
+
+#[test]
+fn should_reject_invalid_batch_routes_consistently_before_auth_or_dispatch() {
+    // Arrange
+    let invalid_routes = [
+        "stream://acme/app/one",
+        "acme/app/one",
+        "kv://acme/app/one/deep",
+        "kv://acme/app/*",
+        "kv://acme/\napp/one",
+    ];
+
+    // Act
+    let results = invalid_routes.map(|route| {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&1_u32.to_be_bytes());
+        put_route(&mut payload, route);
+        payload.extend_from_slice(&0_u32.to_be_bytes());
+        (
+            parse_request(msg_type::GET_BATCH, RouteFamily::new(1), &payload).is_ok(),
+            extract_batch_auth_routes(&payload).is_ok(),
+        )
+    });
+
+    // Assert
+    assert!(results.iter().all(|(request, auth)| !request && !auth));
 }
 
 #[test]

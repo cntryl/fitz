@@ -61,7 +61,7 @@ impl KvActor {
         Self {
             store: store.into(),
             cloud_persistence: false,
-            max_message_bytes: 65_550,
+            max_message_bytes: fitz_core::protocol::wire2::DEFAULT_MAX_MESSAGE_BYTES as usize,
             transactions: HashMap::new(),
             next_tx_id: 1,
             inventory_repairs: Vec::new(),

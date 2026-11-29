@@ -73,7 +73,8 @@ pub(super) fn parse_get_batch(
     }
     let mut items = Vec::with_capacity(count);
     for _ in 0..count {
-        let scope = read_scope(&mut decoder, route_family)?;
+        let scope =
+            super::frame_and_routes::parse_batch_scope(route_family, decoder.get_string_ref()?)?;
         let key = decoder.get_bytes()?;
         items.push(KvGetBatchRequestItem { scope, key });
     }

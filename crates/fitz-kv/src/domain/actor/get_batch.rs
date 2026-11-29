@@ -2,7 +2,7 @@ use super::KvActor;
 use crate::domain::key_layout;
 use crate::domain::{KvError, KvGetBatchRequestItem, KvGetBatchResultItem, KvResponse, TxMode};
 
-const OUTER_MESSAGE_HEADER_BYTES: usize = 15;
+const OUTER_MESSAGE_HEADER_BYTES: usize = fitz_core::protocol::wire2::header::HEADER_LEN;
 const RESPONSE_HEADER_BYTES: usize = 5;
 
 impl KvActor {
