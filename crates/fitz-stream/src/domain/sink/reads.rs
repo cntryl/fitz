@@ -379,8 +379,7 @@ impl StreamFamilyState {
                 .last()?
                 .record
                 .as_ref()
-                .map(Self::encode_stream_last_data)
-                .unwrap_or_default())
+                .map_or_default(Self::encode_stream_last_data))
         })
     }
 

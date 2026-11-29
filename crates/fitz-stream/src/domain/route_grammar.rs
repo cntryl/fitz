@@ -203,11 +203,7 @@ pub(crate) fn cursor_fingerprint(
         .into_iter()
         .chain(shape.canonical().bytes())
         .chain([0xff])
-        .chain(
-            filter
-                .map(crate::domain::protocol::StreamFilterSet::encode)
-                .unwrap_or_default(),
-        )
+        .chain(filter.map_or_default(crate::domain::protocol::StreamFilterSet::encode))
     {
         digest ^= u64::from(byte);
         digest = digest.wrapping_mul(FNV_PRIME);
