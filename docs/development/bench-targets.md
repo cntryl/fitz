@@ -1,7 +1,8 @@
 # Benchmark targets
 
 Each crate's Cargo manifest registers its benchmark targets. The benchmark
-workflows upload diagnostic reports and support manual dispatch.
+workflows run on the primary x86_64 target (`ubuntu-24.04`), upload
+diagnostic reports, and support manual dispatch.
 Cloud recovery qualification is a separate acceptance lane, not a throughput
 benchmark. It requires an exact source commit and immutable runtime and provider
 images supplied to the manual workflow.
@@ -9,20 +10,24 @@ images supplied to the manual workflow.
 | Workflow | Coverage | Trigger |
 | --- | --- | --- |
 | **Bench Tiers 1–3** (`bench-tiers.yml`) | Hot paths, subsystems, and system benches | Manual or daily |
-| **Bench Integration** (`bench-integration.yml`) | Cross-component workflows, contention, and system gates | Manual or weekly |
+| **Bench Gates** (`bench-gates.yml`) | Tier 4 cross-component gates, ladders, and contention | Manual or weekly |
 | **Bench Endurance** (`bench-endurance.yml`) | Sustained pressure, concurrency, and queue drain workloads | Manual or weekly |
 | **Bench Soak** (`bench-soak.yml`) | Long-running workload for each broker domain | Manual or monthly |
-| **Cloud recovery qualification** (`qualification-cloud-recovery.yml`) | Explicit candidate-image recovery acceptance | Manual |
-| **Bench Stress Runner** (`bench-stress-runner.yml`) | Shared execution for Endurance and Soak | Reusable |
+| **Qualification Cloud Recovery** (`qualification-cloud-recovery.yml`) | Explicit candidate-image recovery acceptance | Manual |
+| **Bench Run** (`bench-run.yml`) | Shared execution for every bench workflow | Reusable |
+
+Tiers 1–3 run one job per package and Gates run one job per domain; each job
+builds its package once and runs its benches in sequence. Endurance and Soak
+run one job per workload because each workload lasts the full profile duration.
 
 Manual benchmark runs default to `standard`. Use `smoke`, `standard`, or
 `full` to select measurement intensity. Endurance and Soak use 60, 600, or
 3,600 seconds respectively for duration-based workloads. Scheduled Tiers 1–3,
-Integration, and Endurance runs use `standard`; scheduled Soak uses `full`.
+Gates, and Endurance runs use `standard`; scheduled Soak uses `full`.
 Existing benchmark target and workload names remain valid.
 
 ```sh
-gh workflow run bench-integration.yml -f profile=smoke
+gh workflow run bench-gates.yml -f profile=smoke
 ```
 
 Soak runs the seven single-domain workloads and a mixed local-disk

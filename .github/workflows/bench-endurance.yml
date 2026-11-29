@@ -1,5 +1,5 @@
 name: Bench Endurance
-run-name: Bench endurance (${{ inputs.profile || 'standard' }})
+run-name: Bench Endurance (${{ inputs.profile || 'standard' }})
 
 on:
   workflow_dispatch:
@@ -16,44 +16,36 @@ permissions:
   contents: read
 
 concurrency:
-  group: bench-endurance-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
+# One job per workload: each runs for the full profile duration, so they run in parallel.
 jobs:
-  bench:
+  endurance:
+    name: ${{ matrix.workload }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - bench: tier5_saturation
-            workload: should_measure_queue_concurrency
-          - bench: tier5_saturation
-            workload: should_measure_kv_concurrency
-          - bench: tier5_saturation
-            workload: should_measure_stream_concurrency
-          - bench: tier5_saturation
-            workload: should_measure_schedule_concurrency
-          - bench: tier5_saturation
-            workload: should_measure_rpc_concurrency
-          - bench: tier5_saturation
-            workload: should_measure_notice_concurrency
-          - bench: tier5_saturation
-            workload: should_measure_lease_concurrency
-          - bench: tier5_queue_drains
-            workload: should_complete_queue_full_window_10k
-          - bench: tier5_queue_drains
-            workload: should_complete_queue_full_window_25k
-          - bench: tier5_queue_drains
-            workload: should_complete_queue_full_window_100k
-          - bench: tier5_queue_drains
-            workload: should_drain_queue_finite_10k
-          - bench: tier5_queue_drains
-            workload: should_drain_queue_finite_25k
-          - bench: tier5_queue_drains
-            workload: should_drain_queue_finite_100k
-    uses: ./.github/workflows/bench-stress-runner.yml
+          - { bench: tier5_saturation, workload: should_measure_queue_concurrency }
+          - { bench: tier5_saturation, workload: should_measure_kv_concurrency }
+          - { bench: tier5_saturation, workload: should_measure_stream_concurrency }
+          - { bench: tier5_saturation, workload: should_measure_schedule_concurrency }
+          - { bench: tier5_saturation, workload: should_measure_rpc_concurrency }
+          - { bench: tier5_saturation, workload: should_measure_notice_concurrency }
+          - { bench: tier5_saturation, workload: should_measure_lease_concurrency }
+          - { bench: tier5_queue_drains, workload: should_complete_queue_full_window_10k }
+          - { bench: tier5_queue_drains, workload: should_complete_queue_full_window_25k }
+          - { bench: tier5_queue_drains, workload: should_complete_queue_full_window_100k }
+          - { bench: tier5_queue_drains, workload: should_drain_queue_finite_10k }
+          - { bench: tier5_queue_drains, workload: should_drain_queue_finite_25k }
+          - { bench: tier5_queue_drains, workload: should_drain_queue_finite_100k }
+    uses: ./.github/workflows/bench-run.yml
     with:
-      bench: ${{ matrix.bench }}
+      package: fitz-e2e
+      benches: ${{ matrix.bench }}
+      features: benchkit,stress-soak
       workload: ${{ matrix.workload }}
       profile: ${{ inputs.profile || 'standard' }}
-      artifact_name: bench-endurance-${{ matrix.bench }}-${{ matrix.workload }}-${{ github.sha }}
+      artifact: endurance-${{ matrix.workload }}
+      timeout-minutes: 90

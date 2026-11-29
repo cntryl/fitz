@@ -17,10 +17,11 @@ documentation = [
   "docs/development/bench-targets.md",
   "docs/operations/performance-tuning.md",
 ]
-workflow = ".github/workflows/nightly.yml"
+workflow = ".github/workflows/bench-tiers.yml"
 additional_workflows = [
-  ".github/workflows/saturation.yml",
-  ".github/workflows/endurance.yml",
+  ".github/workflows/bench-gates.yml",
+  ".github/workflows/bench-endurance.yml",
+  ".github/workflows/bench-soak.yml",
 ]
 not_pr_gate_phrase = "not a pull-request performance gate"
 

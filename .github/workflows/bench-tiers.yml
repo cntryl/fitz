@@ -20,156 +20,92 @@ on:
 permissions:
   contents: read
 
-defaults:
-  run:
-    shell: bash
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
-env:
-  RUSTUP_TOOLCHAIN: "1.99.1"
-  BENCH_FEATURES: ""
-  CARGO_INCREMENTAL: "0"
-  RUST_LOG: "off"
-  FITZ_LOG_LEVEL: "off"
-  OTEL_ENABLED: "false"
-  STRESS_OUTPUT_DIR: ${{ github.workspace }}/target/stress
-  STRESS_PROFILE: ${{ inputs.profile == 'smoke' && 'smoke' || inputs.profile == 'full' && 'lab' || 'default' }}
-
+# One job per package: each package builds once and runs its benches in sequence.
 jobs:
   tier1:
+    name: Tier 1 ${{ matrix.package }}
     if: github.event_name == 'schedule' || inputs.tier == 'all' || inputs.tier == 'tier1'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
-    concurrency:
-      group: bench-nightly-${{ github.ref }}-${{ matrix.bench }}
-      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { package: fitz-core, bench: tier1_hotpath_matcher }
-          - { package: fitz-core, bench: tier1_hotpath_message }
-          - { package: fitz-core, bench: tier1_hotpath_mux }
-          - { package: fitz, bench: tier1_hotpath_permissions }
-          - { package: fitz-core, bench: tier1_hotpath_context }
-          - { package: fitz-core, bench: tier1_hotpath_envelope }
-          - { package: fitz-core, bench: tier1_hotpath_routing }
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Install Rust
-        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: bench-release-${{ matrix.package }}-${{ env.BENCH_FEATURES || 'default' }}
-
-      - name: Run benchmark
-        run: cargo bench --locked -p '${{ matrix.package }}' --bench '${{ matrix.bench }}' --features "$BENCH_FEATURES"
-
-      - name: Upload benchmark reports
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: bench-${{ github.job }}-${{ matrix.bench }}-${{ github.sha }}
-          path: |
-            target/stress/**
-            target/fitz-stress/**
-          if-no-files-found: warn
+          - package: fitz-core
+            benches: >-
+              tier1_hotpath_matcher
+              tier1_hotpath_message
+              tier1_hotpath_mux
+              tier1_hotpath_context
+              tier1_hotpath_envelope
+              tier1_hotpath_routing
+          - package: fitz
+            benches: tier1_hotpath_permissions
+    uses: ./.github/workflows/bench-run.yml
+    with:
+      package: ${{ matrix.package }}
+      benches: ${{ matrix.benches }}
+      profile: ${{ inputs.profile || 'standard' }}
+      artifact: tier1-${{ matrix.package }}
 
   tier2:
+    name: Tier 2 ${{ matrix.package }}
     if: github.event_name == 'schedule' || inputs.tier == 'all' || inputs.tier == 'tier2'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
-    concurrency:
-      group: bench-nightly-${{ github.ref }}-${{ matrix.bench }}
-      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { package: fitz-core, bench: tier2_subsystem_mailbox }
-          - { package: fitz-core, bench: tier2_subsystem_family_actor_pool }
-          - { package: fitz-core, bench: tier2_subsystem_subscriptions }
-          - { package: fitz-core, bench: tier2_subsystem_message_pipeline }
-          - { package: fitz-core, bench: tier2_subsystem_router }
-          - { package: fitz-schedule, bench: tier2_subsystem_schedule_scan }
-          - { package: fitz-schedule, bench: tier2_subsystem_schedule_create }
-          - { package: fitz-schedule, bench: tier2_subsystem_schedule_churn }
-          - { package: fitz-schedule, bench: tier2_subsystem_schedule_control_latency }
-          - { package: fitz-e2e, bench: tier2_subsystem_schedule_fire }
-          - { package: fitz-e2e, bench: tier2_subsystem_queue }
-          - { package: fitz-e2e, bench: tier2_subsystem_rpc }
-          - { package: fitz-e2e, bench: tier2_subsystem_lease }
-          - { package: fitz-e2e, bench: tier2_subsystem_notice }
-          - { package: fitz-e2e, bench: tier2_subsystem_stream }
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Install Rust
-        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: bench-release-${{ matrix.package }}-${{ env.BENCH_FEATURES || 'default' }}
-
-      - name: Run benchmark
-        run: cargo bench --locked -p '${{ matrix.package }}' --bench '${{ matrix.bench }}' --features "$BENCH_FEATURES"
-
-      - name: Upload benchmark reports
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: bench-${{ github.job }}-${{ matrix.bench }}-${{ github.sha }}
-          path: |
-            target/stress/**
-            target/fitz-stress/**
-          if-no-files-found: warn
+          - package: fitz-core
+            benches: >-
+              tier2_subsystem_mailbox
+              tier2_subsystem_family_actor_pool
+              tier2_subsystem_subscriptions
+              tier2_subsystem_message_pipeline
+              tier2_subsystem_router
+          - package: fitz-schedule
+            benches: >-
+              tier2_subsystem_schedule_scan
+              tier2_subsystem_schedule_create
+              tier2_subsystem_schedule_churn
+              tier2_subsystem_schedule_control_latency
+          - package: fitz-e2e
+            benches: >-
+              tier2_subsystem_schedule_fire
+              tier2_subsystem_queue
+              tier2_subsystem_rpc
+              tier2_subsystem_lease
+              tier2_subsystem_notice
+              tier2_subsystem_stream
+    uses: ./.github/workflows/bench-run.yml
+    with:
+      package: ${{ matrix.package }}
+      benches: ${{ matrix.benches }}
+      profile: ${{ inputs.profile || 'standard' }}
+      artifact: tier2-${{ matrix.package }}
 
   tier3:
+    name: Tier 3 ${{ matrix.package }}
     if: github.event_name == 'schedule' || inputs.tier == 'all' || inputs.tier == 'tier3'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
-    concurrency:
-      group: bench-nightly-${{ github.ref }}-${{ matrix.bench }}
-      cancel-in-progress: false
-    env:
-      BENCH_FEATURES: benchkit
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { package: fitz-kv, bench: tier3_system_kv }
-          - { package: fitz-e2e, bench: tier3_system_lease }
-          - { package: fitz-e2e, bench: tier3_system_notice }
-          - { package: fitz-e2e, bench: tier3_system_queue }
-          - { package: fitz-e2e, bench: tier3_system_rpc }
-          - { package: fitz-e2e, bench: tier3_system_stream }
-          - { package: fitz-e2e, bench: tier3_system_stream_admin }
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Install Rust
-        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: bench-release-${{ matrix.package }}-${{ env.BENCH_FEATURES || 'default' }}
-
-      - name: Run benchmark
-        run: cargo bench --locked -p '${{ matrix.package }}' --bench '${{ matrix.bench }}' --features "$BENCH_FEATURES"
-
-      - name: Upload benchmark reports
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: bench-${{ github.job }}-${{ matrix.bench }}-${{ github.sha }}
-          path: |
-            target/stress/**
-            target/fitz-stress/**
-          if-no-files-found: warn
+          - package: fitz-kv
+            benches: tier3_system_kv
+          - package: fitz-e2e
+            benches: >-
+              tier3_system_lease
+              tier3_system_notice
+              tier3_system_queue
+              tier3_system_rpc
+              tier3_system_stream
+              tier3_system_stream_admin
+    uses: ./.github/workflows/bench-run.yml
+    with:
+      package: ${{ matrix.package }}
+      benches: ${{ matrix.benches }}
+      features: benchkit
+      profile: ${{ inputs.profile || 'standard' }}
+      artifact: tier3-${{ matrix.package }}

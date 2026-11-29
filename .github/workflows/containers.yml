@@ -18,7 +18,7 @@ on:
     outputs:
       semver:
         description: Fitz package version from Cargo.toml
-        value: ${{ jobs.version.outputs.semver }}
+        value: ${{ jobs.validate.outputs.semver }}
 
 concurrency:
   group: containers
@@ -29,40 +29,40 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
-  version:
-    uses: ./.github/workflows/version.yml
-    permissions:
-      contents: read
-
   validate:
     name: Validate publish request
-    needs: version
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
+      semver: ${{ steps.version.outputs.semver }}
       reuse: ${{ steps.release-state.outputs.reuse }}
     env:
       RELEASE: ${{ inputs.release }}
-      SEMVER: ${{ needs.version.outputs.semver }}
 
     steps:
-      - name: Require a version
+      - name: Require a branch ref
         run: |
-          if [[ -z "${SEMVER}" ]]; then
-            echo "Cargo package version is empty" >&2
-            exit 1
-          fi
-
           if [[ "${RELEASE}" != "true" && "${GITHUB_REF_TYPE}" != "branch" ]]; then
             echo "Standalone container publishing requires a branch ref" >&2
             exit 1
           fi
 
-      - name: Checkout release source
-        if: ${{ inputs.release }}
+      - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Read package version from Cargo.toml
+        id: version
+        run: |
+          semver="$(cargo metadata --locked --no-deps --format-version 1 \
+            | jq -er '[.packages[] | select(.name == "fitz")] | if length == 1 then .[0].version else error("expected exactly one fitz package") end')"
+          echo "semver=${semver}" >> "$GITHUB_OUTPUT"
+          echo "SEMVER=${semver}" >> "$GITHUB_ENV"
+          echo "Using Cargo package version ${semver}"
 
       - name: Validate stable release state
         id: release-state
@@ -103,7 +103,7 @@ jobs:
       matrix:
         include:
           - platform: linux/amd64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
           - platform: linux/arm64
             runner: ubuntu-24.04-arm
 
@@ -159,11 +159,10 @@ jobs:
   merge:
     name: Merge multi-arch manifest
     needs:
-      - version
       - validate
       - build
     if: ${{ always() && needs.validate.result == 'success' && (needs.validate.outputs.reuse == 'true' || needs.build.result == 'success') }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -198,7 +197,7 @@ jobs:
           REF: ${{ github.ref }}
           RELEASE: ${{ inputs.release }}
           REUSE: ${{ needs.validate.outputs.reuse }}
-          SEMVER: ${{ needs.version.outputs.semver }}
+          SEMVER: ${{ needs.validate.outputs.semver }}
         run: |
           image="${REGISTRY}/${IMAGE_NAME}"
           tags=()
@@ -215,7 +214,7 @@ jobs:
           if [[ "${RELEASE}" == "true" || "${SEMVER}" == *-* ]]; then
             semver_tag="${image}:${SEMVER}"
           else
-            echo "Skipping stable SemVer alias ${SEMVER}; use the Publish workflow to release it"
+            echo "Skipping stable SemVer alias ${SEMVER}; use the Release workflow to publish it"
           fi
 
           if [[ "${REF}" == "refs/heads/main" ]]; then

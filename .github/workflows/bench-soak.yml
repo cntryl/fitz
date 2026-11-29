@@ -1,5 +1,5 @@
 name: Bench Soak
-run-name: Bench soak (${{ inputs.profile || 'full' }})
+run-name: Bench Soak (${{ inputs.profile || 'full' }})
 
 on:
   workflow_dispatch:
@@ -16,11 +16,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: bench-soak-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
+# One job per workload: each runs for the full profile duration, so they run in parallel.
 jobs:
-  bench:
+  soak:
+    name: ${{ matrix.workload }}
     strategy:
       fail-fast: false
       matrix:
@@ -33,9 +35,12 @@ jobs:
           - should_soak_notice
           - should_soak_lease
           - should_soak_mixed_local_restart
-    uses: ./.github/workflows/bench-stress-runner.yml
+    uses: ./.github/workflows/bench-run.yml
     with:
-      bench: tier6_endurance
+      package: fitz-e2e
+      benches: tier6_endurance
+      features: benchkit,stress-soak
       workload: ${{ matrix.workload }}
       profile: ${{ inputs.profile || 'full' }}
-      artifact_name: bench-soak-${{ matrix.workload }}-${{ github.sha }}
+      artifact: soak-${{ matrix.workload }}
+      timeout-minutes: 90

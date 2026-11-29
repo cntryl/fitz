@@ -25,7 +25,6 @@ defaults:
     shell: bash
 
 env:
-  RUSTUP_TOOLCHAIN: "1.99.1"
   CARGO_INCREMENTAL: "0"
   RUST_LOG: "off"
   FITZ_LOG_LEVEL: info
@@ -43,10 +42,6 @@ env:
   STRESS_COOLDOWN_SAMPLES: "0"
   STRESS_NO_PROGRESS_TIMEOUT_SECS: "240"
   STRESS_TIMEOUT_SECS: "9000"
-  AWS_ACCESS_KEY_ID: admin
-  AWS_SECRET_ACCESS_KEY: easy-peasy
-  AWS_DEFAULT_REGION: us-east-1
-  AWS_EC2_METADATA_DISABLED: "true"
 
 jobs:
   recovery:
@@ -84,12 +79,7 @@ jobs:
         run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
       - name: Install Rust
-        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-
-      - name: Install AWS CLI
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes awscli
+        run: rustup toolchain install
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
@@ -115,7 +105,13 @@ jobs:
             --env SQRZL_SECRET_ACCESS_KEY=easy-peasy \
             "$FITZ_S3_PROVIDER_IMAGE"
 
+      # The runner image ships AWS CLI v2; the tests pass these credentials themselves.
       - name: Wait for Sqrzl
+        env:
+          AWS_ACCESS_KEY_ID: admin
+          AWS_SECRET_ACCESS_KEY: easy-peasy
+          AWS_DEFAULT_REGION: us-east-1
+          AWS_EC2_METADATA_DISABLED: "true"
         run: |
           for attempt in {1..30}; do
             if aws --endpoint-url "$FITZ_S3_TEST_ENDPOINT" s3api list-buckets >/dev/null 2>&1; then
