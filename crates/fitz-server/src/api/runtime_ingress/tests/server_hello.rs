@@ -121,8 +121,9 @@ fn should_advertise_the_boot_configured_registration_limits() {
     // Arrange
     use crate::domains::stream::StreamSubscriptionLimits;
     use std::num::NonZeroUsize;
-    let mut config =
-        crate::boot::BootConfig::new().with_auth_config(crate::auth::AuthConfig::Disabled);
+    let mut config = crate::boot::BootConfig::new()
+        .with_bind_addr("127.0.0.1".to_owned())
+        .with_auth_config(crate::auth::AuthConfig::Disabled);
     config.stream_subscription_limits = Ok(StreamSubscriptionLimits::new(
         NonZeroUsize::new(512).unwrap(),
         NonZeroUsize::new(2_000_000).unwrap(),
