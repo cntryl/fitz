@@ -42,10 +42,13 @@ A request is valid **only if**:
 - `*` matches exactly one path segment
 - `**` matches zero or more path segments (greedy)
 - Concrete routes (no wildcards) match exactly
-- Each registration domain permits at most 1,024 retained registrations per
-  session, counting exact and wildcard registrations together, plus at most
-  128 wildcard registrations per session. Duplicate `(session, original
-  registration string)` requests are checked before either limit
+- KV, Queue, Notice, RPC, Lease, and Schedule permit at most 1,024 retained
+  registrations per session, counting exact and wildcard registrations
+  together, plus at most 128 wildcard registrations per session. Stream
+  permits 10,000 per session by default, with no separate wildcard cap, and
+  also charges a broker-wide byte budget (see the Stream SUBSCRIBE section of
+  `notice-stream.md`). Duplicate `(session, original registration string)`
+  requests are checked before any limit
 - Wildcards never cross `RouteFamily` or permission boundaries, and overlapping registrations have no exact-pattern precedence
 - Notifications carry the matching `subscription_id` and the exact concrete
   route, never the registration pattern

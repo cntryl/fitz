@@ -5,10 +5,28 @@ are documented with their owning domain or configuration setting.
 
 ## Live Registration Limits
 
-Each registration domain retains at most 1,024 registrations per session,
-counting exact and wildcard registrations together. Wildcard registrations are
-also capped at 128 per session. Duplicate registrations remain idempotent and
-are checked before either cap.
+Limits apply per session. Each session has its own allowance, and
+disconnecting releases it. Duplicate registrations are idempotent and are
+checked before any limit is charged.
+
+| Domain | Registrations per session | Wildcard subset | Over the limit |
+|---|---|---|---|
+| KV, Notice, Queue, Lease, RPC, Schedule | 1,024 | at most 128 | `1004`, `3004`, `4004`, `5004`, `6004`, `7004` |
+| Stream | 10,000 by default (`FITZ_STREAM_MAX_SUBSCRIPTIONS_PER_SESSION`) | no separate cap | `2004` |
+
+Stream registrations are also charged against a broker-wide byte budget
+(`FITZ_STREAM_SUBSCRIPTION_BUDGET_BYTES`, 128 MiB by default). A rejection can
+come from either the per-session limit or the shared budget. See the
+[operator guide](operator-guide.md#stream-subscription-capacity) for the
+charge per registration.
+
+### Registration telemetry
+
+`fitz_{domain}_registrations` and `fitz_{domain}_registrations_high_water`
+report broker-wide totals for each domain. They are not per-session values.
+`fitz_{domain}_registration_threshold_{128,1024,10000}_total` increments once,
+the first time the broker-wide high-water mark reaches each value. These
+counters only observe; they do not enforce any limit.
 
 ## Transport byte admission
 
