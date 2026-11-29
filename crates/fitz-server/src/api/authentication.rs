@@ -45,6 +45,7 @@ pub(crate) async fn verified_jwt_with_raw_claims(
 ) -> Result<VerifiedJwt, String> {
     match auth_config {
         AuthConfig::Disabled => Err("authentication is disabled".to_string()),
+        AuthConfig::Invalid(reason) => Err(format!("authentication is misconfigured: {reason}")),
         AuthConfig::Hmac(config) => {
             if !raw_claims.iss.trim().is_empty() {
                 return Err("issuer-based tokens are not allowed in HMAC mode".to_string());

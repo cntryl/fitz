@@ -225,7 +225,7 @@ fn should_require_external_tls_given_aws_connect_configuration() {
 async fn should_authenticate_aws_roles_via_tcp_connect() {
     // Arrange
     let fixture = Fixture::new();
-    let (ingress, config, runtime) = ready_runtime(&fixture);
+    let (ingress, config, runtime) = ready_runtime(&fixture.config());
     let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = socket.local_addr().unwrap();
     let listener =
@@ -253,7 +253,7 @@ async fn should_authenticate_aws_roles_via_tcp_connect() {
 async fn should_authenticate_aws_roles_via_websocket_connect() {
     // Arrange
     let fixture = Fixture::new();
-    let (ingress, config, runtime) = ready_runtime(&fixture);
+    let (ingress, config, runtime) = ready_runtime(&fixture.config());
     let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = socket.local_addr().unwrap();
     let listener =
@@ -293,7 +293,7 @@ async fn should_authenticate_aws_roles_via_websocket_connect() {
 async fn should_reject_unbound_aws_role_without_authenticating_the_session() {
     // Arrange
     let fixture = Fixture::new();
-    let (ingress, config, runtime) = ready_runtime(&fixture);
+    let (ingress, config, runtime) = ready_runtime(&fixture.config());
     let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = socket.local_addr().unwrap();
     let listener =
@@ -319,6 +319,83 @@ async fn should_reject_unbound_aws_role_without_authenticating_the_session() {
             .is_none_or(|actor| !actor.is_authenticated()));
     }
     drop(client);
+    stop(listener).await;
+}
+
+#[tokio::test]
+async fn should_authenticate_generic_jwt_clients_alongside_aws_roles() {
+    // Arrange
+    let fixture = Fixture::new();
+    let generic = crate::testkit::transport::generate_test_jwt("external");
+    let boot = fixture
+        .config()
+        .with_auth_config(AuthConfig::jwks(
+            vec![crate::testkit::transport::TEST_AUDIENCE.to_string()],
+            vec![crate::auth::JwksIssuerConfig {
+                issuer: crate::testkit::transport::TEST_ISSUER.to_string(),
+                jwks_url: crate::api::jwks::derive_jwks_url_from_issuer(
+                    crate::testkit::transport::TEST_ISSUER,
+                )
+                .unwrap(),
+            }],
+        ))
+        .with_route_family_resolver(crate::auth::RouteFamilyResolverConfig::from_mappings(
+            crate::auth::DEFAULT_ROUTE_FAMILY_CLAIM,
+            [("external", 1)],
+        ));
+    boot.validate().unwrap();
+    let (ingress, config, runtime) = ready_runtime(&boot);
+    let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = socket.local_addr().unwrap();
+    let listener =
+        spawn_tcp_listener_with_bound_socket(socket, ingress.clone(), &config, runtime).unwrap();
+    let mut workload = TcpStream::connect(addr).await.unwrap();
+    let mut external = TcpStream::connect(addr).await.unwrap();
+
+    // Act
+    let workload_frame = tcp_connect(&mut workload, &fixture.sign(&fixture.claims())).await;
+    let external_frame = tcp_connect(&mut external, &generic).await;
+    let mut sessions: Vec<_> = ingress
+        .active_sessions()
+        .into_iter()
+        .filter(|session| session.authenticated)
+        .map(|session| {
+            let grants = &session.permissions_snapshot;
+            (
+                session.route_family,
+                session.claims.map(|claims| claims.sub.clone()),
+                grants.allows_route("notice://prod/orders/new", Access::Read),
+                grants.allows_route("kv://external/app/users", Access::Write),
+            )
+        })
+        .collect();
+    sessions.sort_unstable_by_key(|session| session.0);
+
+    // Assert
+    for frame in [&workload_frame, &external_frame] {
+        assert_eq!(
+            MessageHeader::decode_wire3(frame).unwrap().message_type,
+            control::HELLO
+        );
+    }
+    assert_eq!(
+        sessions,
+        [
+            (
+                crate::runtime::routing::RouteFamily::new(1),
+                Some("external".to_owned()),
+                false,
+                true,
+            ),
+            (
+                crate::runtime::routing::RouteFamily::new(2),
+                Some(ROLE.to_owned()),
+                true,
+                false,
+            ),
+        ]
+    );
+    drop((workload, external));
     stop(listener).await;
 }
 
@@ -364,13 +441,13 @@ async fn should_deny_new_operations_after_the_established_session_token_expires(
 }
 
 fn ready_runtime(
-    fixture: &Fixture,
+    boot: &BootConfig,
 ) -> (
     Arc<crate::api::runtime_ingress::RuntimeIngress>,
     crate::api::ingress::IngressConfig,
     crate::boot::Runtime,
 ) {
-    let (_, ingress, config, runtime) = crate::boot::runtime::init(&fixture.config()).unwrap();
+    let (_, ingress, config, runtime) = crate::boot::runtime::init(boot).unwrap();
     runtime.mark_auth_config_ready();
     runtime.mark_storage_ready();
     runtime.mark_domains_ready();

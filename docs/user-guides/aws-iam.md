@@ -77,7 +77,9 @@ supply no Fitz permissions.
 
 An IAM-only deployment needs no generic JWT route-family map. For a deployment
 with both AWS workers and external JWT clients, retain the existing JWKS and
-route-family map for external clients and choose a distinct workload audience.
+route-family map for external clients and choose a distinct workload audience. A
+malformed `FITZ_JWT_JWKS_MAP` fails startup rather than falling back to
+IAM-only.
 Use the Admin UI's own auth configuration for administrator access.
 
 ## Connecting and refreshing

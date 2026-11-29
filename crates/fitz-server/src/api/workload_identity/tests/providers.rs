@@ -142,7 +142,7 @@ async fn should_authenticate_google_workloads_across_supported_transports() {
 }
 
 async fn connect_both(fixture: &Fixture, claims: &Value) -> (u16, u16) {
-    let (ingress, config, runtime) = ready_runtime(fixture);
+    let (ingress, config, runtime) = ready_runtime(&fixture.config());
     let tcp_socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let ws_socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let tcp_addr = tcp_socket.local_addr().unwrap();

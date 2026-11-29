@@ -105,6 +105,8 @@ impl Permission {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthConfig {
     Disabled,
+    /// Runtime auth was configured but could not be parsed; startup must fail.
+    Invalid(String),
     Hmac(HmacAuthConfig),
     Jwks(JwksAuthConfig),
 }
@@ -152,9 +154,14 @@ impl AuthConfig {
         Self::Jwks(JwksAuthConfig { audiences, issuers })
     }
 
+    #[must_use]
     pub fn from_env(auth_required: bool) -> Self {
+        Self::try_from_env(auth_required).unwrap_or_else(Self::Invalid)
+    }
+
+    fn try_from_env(auth_required: bool) -> Result<Self, String> {
         if !auth_required {
-            return Self::Disabled;
+            return Ok(Self::Disabled);
         }
 
         let audiences = audiences_from_env();
@@ -163,15 +170,10 @@ impl AuthConfig {
             let allow_insecure_http = allow_insecure_jwks_http();
             let trimmed_map = raw_map.trim();
             if !trimmed_map.is_empty() {
-                match parse_jwks_issuers_from_env(trimmed_map, allow_insecure_http) {
-                    Ok(issuers) if !issuers.is_empty() => {
-                        return Self::jwks(audiences.clone(), issuers);
-                    }
-                    Ok(_) => {}
-                    Err(error) => {
-                        tracing::warn!(error = %error, "Ignoring invalid FITZ_JWT_JWKS_MAP");
-                        return Self::Disabled;
-                    }
+                let issuers = parse_jwks_issuers_from_env(trimmed_map, allow_insecure_http)
+                    .map_err(|error| format!("invalid FITZ_JWT_JWKS_MAP: {error}"))?;
+                if !issuers.is_empty() {
+                    return Ok(Self::jwks(audiences.clone(), issuers));
                 }
             }
         }
@@ -183,18 +185,19 @@ impl AuthConfig {
                     secret = %secret.len(),
                     "Using FITZ_JWT_HMAC_SECRET for runtime auth. This is insecure and intended only for testing/prototyping."
                 );
-                return Self::hmac_with_audiences(secret.to_string(), audiences);
+                return Ok(Self::hmac_with_audiences(secret.to_string(), audiences));
             }
         }
 
-        Self::Disabled
+        Ok(Self::Disabled)
     }
 
     /// Validate auth configuration against the current runtime requirements.
     ///
     /// # Errors
     ///
-    /// Returns an error when authentication is required but disabled, when an
+    /// Returns an error when runtime auth env could not be parsed, when
+    /// authentication is required but disabled, when an
     /// HMAC secret or audience set is invalid, or when JWKS issuer or URL
     /// configuration is incomplete or malformed.
     pub fn validate(&self, auth_required: bool) -> Result<(), String> {
@@ -209,6 +212,7 @@ impl AuthConfig {
                     Ok(())
                 }
             }
+            AuthConfig::Invalid(reason) => Err(reason.clone()),
             AuthConfig::Hmac(config) => {
                 if config.secret.trim().is_empty() {
                     return Err("HMAC auth requires a non-empty secret".to_string());
@@ -250,7 +254,7 @@ impl AuthConfig {
 
     pub(crate) fn audiences(&self) -> &[String] {
         match self {
-            AuthConfig::Disabled => &[],
+            AuthConfig::Disabled | AuthConfig::Invalid(_) => &[],
             AuthConfig::Hmac(config) => &config.audiences,
             AuthConfig::Jwks(config) => &config.audiences,
         }
