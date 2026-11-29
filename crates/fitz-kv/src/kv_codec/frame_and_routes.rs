@@ -396,9 +396,7 @@ pub fn extract_batch_auth_routes(payload: &[u8]) -> Result<Vec<std::borrow::Cow<
     if !decoder.is_complete() {
         return Err("Trailing data in KV_GET_BATCH payload".to_string());
     }
-    routes
-        .into_iter()
-        .pipe(Ok)
+    Ok(routes)
 }
 
 struct DropFields<'a> {
