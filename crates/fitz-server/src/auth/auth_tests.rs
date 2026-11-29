@@ -210,7 +210,7 @@ fn should_reject_partially_invalid_jwks_map_from_environment() {
     let config = AuthConfig::from_env(true);
 
     // Assert
-    assert!(matches!(config, AuthConfig::Disabled));
+    assert!(matches!(config, AuthConfig::Invalid(_)));
 }
 
 #[test]
