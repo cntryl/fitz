@@ -108,6 +108,7 @@ pub const DOMAIN_ROWS: [CodeEntry; 38] = {
         row(1055, "KEY_EXISTS", C::Domain, No),
         row(1056, "REALM_MISMATCH", C::InvalidRoute, No),
         row(1057, "TRANSACTION_ABORTED", C::Domain, No),
+        row(1058, "READ_RESPONSE_TOO_LARGE", C::BadRequest, No),
         row(2050, "CONCURRENCY_CONFLICT", C::Domain, No),
         row(2051, "SESSION_ALREADY_ACTIVE", C::Domain, No),
         row(2052, "SESSION_NOT_FOUND", C::NotFound, No),
