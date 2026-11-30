@@ -39,6 +39,8 @@ pub struct TargetCheckResults {
     pub accepting_target_traffic: &'static str,
     pub data_plane_ready: &'static str,
     pub storage_writer_lease: &'static str,
+    pub writer_handoff_generation: Option<u64>,
+    pub writer_handoff_state: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -110,6 +112,8 @@ fn target_status(runtime: &Runtime) -> TargetStatus {
             accepting_target_traffic: runtime.traffic_status(),
             data_plane_ready: if data_plane_ready { "ok" } else { "not_ready" },
             storage_writer_lease: if storage_ready { "ok" } else { "not_ready" },
+            writer_handoff_generation: runtime.writer_handoff_generation(),
+            writer_handoff_state: runtime.writer_handoff_state(),
         },
     }
 }
@@ -203,6 +207,36 @@ mod tests {
         runtime.mark_auth_config_ready();
         runtime.mark_domains_ready();
         runtime.mark_startup_complete();
+    }
+
+    #[test]
+    fn should_report_configured_writer_generation() {
+        // Arrange
+        let runtime = test_domain_setup();
+
+        // Act
+        runtime.configure_writer_handoff(Some(17));
+        let response = target_status(&runtime);
+
+        // Assert
+        assert_eq!(response.checks.writer_handoff_generation, Some(17));
+        assert_eq!(response.checks.writer_handoff_state, "waiting");
+    }
+
+    #[test]
+    fn should_report_draining_writer_handoff_state() {
+        // Arrange
+        let runtime = test_domain_setup();
+        runtime.configure_writer_handoff(Some(17));
+
+        // Act
+        runtime.set_writer_handoff_state(cntryl_midge::WriterState::Draining);
+
+        // Assert
+        assert_eq!(
+            target_status(&runtime).checks.writer_handoff_state,
+            "draining"
+        );
     }
 
     fn wait_for_permanent_domain_failure(runtime: &Runtime) {

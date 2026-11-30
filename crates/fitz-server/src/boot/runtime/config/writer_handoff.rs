@@ -81,6 +81,10 @@ impl StorageWriterHandoff {
     ) -> Arc<Mutex<mpsc::Receiver<cntryl_midge::WriterStateChange>>> {
         Arc::clone(&self.state_receiver)
     }
+
+    pub(super) fn configured_generation(&self) -> u64 {
+        self.generation.get()
+    }
 }
 
 fn optional_env(key: &str) -> Result<Option<String>, String> {

@@ -117,6 +117,7 @@ fn init_validated(config: &BootConfig) -> RuntimeComponents {
         config.drain_grace_seconds,
         config.drain_close_reason.clone(),
     );
+    runtime.configure_writer_handoff(config.storage_writer_generation());
 
     info!("Runtime initialized");
 
