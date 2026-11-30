@@ -199,7 +199,7 @@ pub const ATTR_SPAN_ID: &str = "span_id";
 pub const ATTR_SERVICE_NAME: &str = "service.name";
 pub const ATTR_SERVICE_VERSION: &str = "service.version";
 pub const ATTR_SERVICE_INSTANCE_ID: &str = "service.instance.id";
-pub const ATTR_DEPLOYMENT_ENVIRONMENT: &str = "deployment.environment";
+pub const ATTR_DEPLOYMENT_ENVIRONMENT: &str = "deployment.environment.name";
 
 // ============================================================================
 // SAMPLING CONFIGURATION

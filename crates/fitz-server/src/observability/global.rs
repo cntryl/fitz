@@ -220,7 +220,10 @@ fn init_observability_with_options(
                     crate::observability::SERVICE_VERSION.to_string(),
                 ),
                 KeyValue::new("service.instance.id", service_instance_id.clone()),
-                KeyValue::new("deployment.environment", deployment_environment.clone()),
+                KeyValue::new(
+                    crate::observability::ATTR_DEPLOYMENT_ENVIRONMENT,
+                    deployment_environment.clone(),
+                ),
             ])
             .build();
 
