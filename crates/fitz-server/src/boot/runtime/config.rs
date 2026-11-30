@@ -918,6 +918,14 @@ impl BootConfig {
             .map(StorageWriterHandoff::state_receiver)
     }
 
+    pub(crate) fn storage_writer_generation(&self) -> Option<u64> {
+        self.storage_writer_handoff
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+            .map(StorageWriterHandoff::configured_generation)
+    }
+
     #[must_use]
     /// Return the configured embedded Midge primary storage-writer lease TTL.
     pub fn storage_lease_ttl(&self) -> Duration {

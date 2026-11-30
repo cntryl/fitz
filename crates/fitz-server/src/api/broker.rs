@@ -349,6 +349,9 @@ async fn boot_initialized(
     }
 
     runtime.mark_storage_ready();
+    if config.storage_writer_generation().is_some() {
+        runtime.set_writer_handoff_state(shutdown_context.store.writer_state());
+    }
     shutdown.monitor_storage(
         runtime.clone(),
         Arc::downgrade(&shutdown_context.store),

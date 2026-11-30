@@ -172,7 +172,9 @@ when rolling back to an earlier Fitz image. A handoff makes `/healthz` and
 `/readyz` unavailable while the incumbent drains; Fitz restores readiness if
 Midge resumes `Serving`, and shuts down promptly after Midge reports
 `Retired`. This uses Midge's transaction drain grace, not the longer
-`FITZ_DRAIN_GRACE_SECONDS` session drain.
+`FITZ_DRAIN_GRACE_SECONDS` session drain. `/targetz` exposes the configured
+generation and current writer-handoff state to a separate deployment
+controller, but Fitz does not choose or persist generations automatically.
 
 Schedule persistence follows the selected storage mode. `memory` mode uses
 best-effort writes and does not promise restart recovery. Persistent local mode

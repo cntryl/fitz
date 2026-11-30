@@ -41,6 +41,160 @@ one-target-group ECS rolling deployment cannot provide zero-downtime handoff:
 writer holds the lease, while `/targetz` would make ALB route traffic to a task
 whose data plane is closed.
 
+### Configure Writer Handoff
+
+Writer handoff is opt-in and uses a deployment-assigned monotonic generation:
+
+```sh
+FITZ_STORAGE_WRITER_GENERATION=17
+FITZ_STORAGE_WRITER_DRAIN_GRACE_MS=250
+```
+
+The controller must use a strictly higher generation for every replacement,
+including a rollback to an older Fitz image. For example, use generation `18`
+for the replacement of generation `17`, and generation `19` for the next
+replacement. Do not derive the value from an image tag, Pod name, task ID,
+revision name, or replica index; those values do not provide a stable
+monotonic sequence. Fitz does not assign or persist generations.
+
+Configure the generation at the deployment level so every replica in that
+deployment has the same value. The first migration from a legacy Midge writer
+must stop the legacy writer cleanly, then start Fitz with the first configured
+generation. `FITZ_STORAGE_WRITER_DRAIN_GRACE_MS` is optional and controls only
+Midge transaction draining. It is separate from `FITZ_DRAIN_GRACE_SECONDS`,
+which controls Fitz session and broker draining.
+
+The same shared storage namespace and prefix must be used by the incumbent and
+replacement. Give each process a unique `FITZ_STORAGE_CACHE_PATH`. Do not enable
+handoff for `FITZ_STORAGE_MODE=memory`; memory storage cannot be shared across
+processes.
+
+### Platform Deployment Patterns
+
+The platform may start the replacement, but the platform or a separate
+controller must keep customer traffic away until the replacement is strict-ready.
+Use `/livez` for liveness, `/startupz` for startup observation, `/targetz` for
+standby scheduling observation, and `/healthz` or `/readyz` for traffic
+admission.
+
+#### Kubernetes, EKS, and AKS
+
+Use a separate controller/standby Deployment or a blue-green Deployment rather
+than relying on a standard single-Service rolling update. The standby must not
+be selected by the production Service or Ingress until `/healthz` returns `200`.
+The active and standby Deployments can use the same shared storage namespace and
+cache configuration, but each Pod needs its own cache path.
+
+Configure the active and standby Pods with:
+
+```yaml
+env:
+  - name: FITZ_STORAGE_WRITER_GENERATION
+    value: "18"
+  - name: FITZ_STORAGE_WRITER_DRAIN_GRACE_MS
+    value: "250"
+  - name: FITZ_DRAIN_GRACE_SECONDS
+    value: "25"
+  - name: FITZ_STORAGE_LEASE_TTL_SECS
+    value: "30"
+
+livenessProbe:
+  httpGet:
+    path: /livez
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 5
+
+startupProbe:
+  httpGet:
+    path: /startupz
+    port: http
+  failureThreshold: 180
+  periodSeconds: 1
+
+readinessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+  periodSeconds: 2
+```
+
+Do not use `/targetz` as the production Service readiness probe. A Pod can be
+eligible for orchestration while its data plane is not ready. For the standby,
+keep it on a separate private Service or without a customer-facing Service
+selector, and let the controller poll `/targetz` and `/healthz` directly.
+
+Set `terminationGracePeriodSeconds` to at least `90` with the default
+`FITZ_DRAIN_GRACE_SECONDS=25`, and increase it for observed session cleanup,
+domain teardown, and provider latency. Send SIGTERM normally; do not configure
+a `preStop` hook that waits longer than the Pod termination budget.
+
+For a simple Kubernetes fallback, reduce the deployment to one active Pod,
+allow existing sessions to drain, wait for the old Pod to terminate, and start
+the replacement afterward. This is a stop-first deployment and accepts downtime.
+Do not scale a standard Deployment above one active writer for the same storage
+namespace; Kubernetes selectors and pod count do not establish the Fitz writer
+lease ordering.
+
+#### Azure Container Apps
+
+Create a new ACA revision or revision environment, keep its ingress traffic
+weight at zero, and use a separate controller or revision endpoint to observe
+`/targetz`. Use the same storage namespace/prefix and a different cache path for
+the replacement. Do not configure ACA to expose the standby directly through the
+production ingress.
+
+Configure `/livez` as liveness, `/startupz` as startup, and `/healthz` or
+`/readyz` as the traffic readiness signal. When the old revision is drained:
+
+1. Drain the old revision with `POST /api/v1/runtime/drain` or allow SIGTERM
+   to start its configured drain.
+2. Wait for the old `/livez` to remain `200` but `/targetz`, `/healthz`, and
+   `/readyz` to return `503`.
+3. Wait for the replacement `/healthz` or `/readyz` to return `200`.
+4. Shift the ingress traffic weight to the replacement.
+5. Run a smoke check and then deallocate or scale down the old revision.
+
+Use ACA revision labels or traffic weights only for cutover; they must not
+replace `/healthz` or the monotonic generation. Preserve the old revision and
+generation history long enough for rollback. Rollbacks must use a generation
+higher than the current generation, not the old generation value.
+
+For a stop-first ACA deployment, terminate the old revision before creating or
+admitting the replacement and accept the resulting downtime.
+
+#### AWS ECS on EC2 or Fargate
+
+Keep the replacement outside the production target group. A standard one-service,
+one-target-group ECS rolling deployment does not provide zero-downtime
+single-writer handoff; ECS may route a task that is still waiting for the Midge
+lease.
+
+Prefer one of these patterns:
+
+1. A separate standby ECS task outside the production target group, controlled
+   by a deployment Lambda, Step Functions workflow, or another operator. The
+   controller observes `/targetz`, drains the incumbent, waits for
+   `/healthz` on the replacement, then registers it with the production target
+   group.
+2. ECS blue/green with CodeDeploy or an equivalent controller using separate
+   target groups. Keep the replacement green task out of production until
+   strict readiness succeeds, shift traffic, and drain the blue task.
+3. Stop-first ECS deployment. Stop and drain the incumbent, accept downtime,
+   and start the replacement after the writer lease is released.
+
+Do not use `/targetz` as the ALB target health check. Configure the ALB target
+group for `/healthz` and set deregistration delay close to
+`FITZ_DRAIN_GRACE_SECONDS`. Configure ECS stop timeout and container stop grace
+period above the measured broker shutdown time; use 90 seconds as the baseline
+with the default drain settings. The ECS task stop sequence should send SIGTERM
+and allow Fitz to run its drain.
+
+The standby task remains live while lease contention is retried. Do not put
+`/healthz`, `/startupz`, or `/readyz` in ECS container health-check liveness;
+those endpoints intentionally return `503` while a standby waits for ownership.
+Use `/livez` for process liveness.
+
 For a zero-downtime-capable custom handoff:
 
 1. Start the replacement outside the customer-facing target group, or in a blue-green target group that is not yet on the production route.
@@ -91,28 +245,68 @@ immediately.
 
 ## S3 Backup and Point-in-Time Recovery
 
-For a Fitz deployment on AWS S3, use AWS Backup to protect the whole bucket
-containing the Midge database. Qualify this procedure with the deployed Fitz
-image and its embedded Midge version. AWS Backup defines a recovery point for
-each bucket. For applications that span multiple Fitz deployments or other
-datastores, coordinate and verify the application recovery point across them.
-See the [Midge backup guide](https://github.com/cntryl/midge/blob/main/docs/user-guides/backup-and-restore.md)
+For a Fitz deployment on AWS S3, keep S3 bucket versioning enabled and use AWS
+Backup to create restorable recovery points for the bucket containing Midge.
+Versioning alone provides object-version protection and makes overwrites and
+deletes reversible; it does not replace a tested AWS Backup recovery plan.
+AWS Backup also captures delete markers and earlier object versions, which makes
+it suitable for a complete database recovery boundary.
+
+Qualify the procedure with the deployed Fitz image and embedded Midge version.
+For applications that span multiple Fitz deployments or other datastores,
+coordinate and verify the application recovery point across them. See the
+[Midge backup guide](https://github.com/cntryl/midge/blob/main/docs/user-guides/backup-and-restore.md)
 for the database storage requirements.
+
+S3 versioning does not require stopping Fitz once versioning is enabled and
+has propagated. Midge is designed to use provider object version identity
+where needed and can tolerate object replacement. Do not disable versioning
+because it also protects WAL catalog and writer-authority objects from
+accidental deletion or lifecycle mistakes.
 
 ### Configure backup
 
-1. Enable S3 Versioning and apply noncurrent-version expiration. Start with
-   seven days for retired WAL and SST data and a shorter window for old
-   `midge_primary_lease.json` versions. Keep every current Midge object out of
-   age-based expiration. When enabling versioning for the first time, stop the
-   bucket's writers and allow [15 minutes for propagation](https://docs.aws.amazon.com/AmazonS3/latest/userguide/manage-versioning-examples.html)
-   before resuming writes or deletes.
-2. Assign the bucket to one AWS Backup continuous backup rule with **7 days**
+1. Enable S3 Versioning before Fitz first writes to the bucket. If versioning
+   is newly enabled, follow AWS's propagation guidance and verify object
+   versioning behavior before starting Fitz. There is no Fitz-specific writer
+   pause after versioning is operational.
+2. Apply lifecycle rules only to noncurrent versions. Keep all current Midge
+   objects, including the WAL catalog, SST/WAL objects, and writer lease or
+   authority markers. Retain noncurrent versions long enough to cover the AWS
+   Backup and recovery window; a practical starting point is seven days.
+   Retention can depend on WAL churn and backup cadence; monitor Midge object
+   counts and S3 storage cost rather than applying a blanket expiration to all
+   objects. Never expire delete markers, or the entire noncurrent-object set,
+   without an explicitly qualified Midge recovery policy.
+3. Assign the bucket to one AWS Backup continuous backup rule with **7 days**
    of retention. Enable the bucket's Amazon EventBridge notifications. Add
    daily snapshots in the same vault if you need dated recovery points beyond
    that window. Source lifecycle and vault retention are separate settings.
    [AWS S3 backup types](https://docs.aws.amazon.com/aws-backup/latest/devguide/s3-backups.html#s3-backup-types-comparison)
-3. Configure [backup alerts](#backup-alerts) when you enable the plan.
+4. Configure [backup alerts](#backup-alerts) when you enable the plan.
+
+### Versioning recovery choices
+
+Use one of these recovery methods deliberately:
+
+| Method | Use | Limitation |
+| --- | --- | --- |
+| Restore an object version manually | Revert an accidental single-object overwrite or delete during an incident. | It does not select a consistent database-wide recovery point and can mix catalog, WAL, SST, and authority state. |
+| AWS Backup continuous recovery point | Select a UTC timestamp within the continuous window for database point-in-time recovery. | AWS may have approximately 15 minutes of lag at the newest edge and continuous backup may fall back to snapshots. |
+| AWS Backup daily or dated snapshot | Reproduce a named recovery point for longer-retention rollback or disaster recovery. | A failed or delayed snapshot may leave the latest usable point more than one day old. |
+| Cross-account or cross-Region AWS Backup copy | Recover to a separate account or Region. | Continuous recovery points can become dated snapshots after copy. Verify the exact recovery boundary. |
+
+For a Fitz database, do not choose object versions independently by bucket
+listing or restore only the latest versions into the live bucket. That can
+produce an inconsistent WAL/catalog/SST set. Prefer AWS Backup restoring the
+whole bucket into a new, empty, versioned bucket. This also keeps the original
+bucket and live writer isolated.
+
+S3 native object versions can still be useful for diagnosis or narrowly scoped
+damage. If an operator restores a lease or catalog object manually, stop Fitz,
+restore the matching versions of the required database objects, validate the
+bucket as an isolated recovery, and start with an empty local cache. Do not
+restore individual versions into the production bucket while Midge is running.
 
 ### Backup alerts
 
@@ -201,5 +395,8 @@ writes, returning to the original bucket requires reconciling those writes.
 
 1. Stop rollout immediately.
 2. Revert to the last known-good image and configuration.
-3. Replay validation from the startup procedure.
-4. Keep elevated monitoring for one full traffic cycle.
+3. If the rollback follows storage damage or a provider-side recovery, restore
+   the matching whole-bucket recovery point and broker/image set. Do not restore
+   individual S3 object versions into the live bucket.
+4. Replay validation from the startup procedure.
+5. Keep elevated monitoring for one full traffic cycle.

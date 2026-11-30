@@ -273,6 +273,7 @@ fn handle_writer_state_change(
     state: cntryl_midge::WriterState,
     previous: &mut cntryl_midge::WriterState,
 ) -> bool {
+    runtime.set_writer_handoff_state(state);
     match state {
         cntryl_midge::WriterState::Serving => {
             if *previous == cntryl_midge::WriterState::Draining {

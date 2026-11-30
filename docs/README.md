@@ -25,7 +25,7 @@
 - [Auth and browser deployment](operations/auth-browser-deployment.md)
 - [Probes and observability](operations/observability.md)
 - [Operations runbook](operations/operations-runbook.md)
-- [S3 recovery runbook](operations/operations-runbook.md#s3-backup-and-point-in-time-recovery)
+- [S3 versioning and backup recovery](operations/operations-runbook.md#s3-backup-and-point-in-time-recovery)
 - [Resource limits](operations/resource-limits.md)
 - [Release checklist](operations/release-checklist.md)
 - [Fitz 0.3.1 release notes](operations/release-0.3.1.md)
