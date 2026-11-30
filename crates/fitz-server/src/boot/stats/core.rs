@@ -310,16 +310,13 @@ impl Runtime {
     }
 
     pub fn configure_writer_handoff(&self, generation: Option<u64>) {
-        match generation {
-            Some(generation) => {
-                self.writer_handoff_generation
-                    .store(generation, Ordering::SeqCst);
-                self.writer_handoff_state.store(1, Ordering::SeqCst);
-            }
-            None => {
-                self.writer_handoff_generation.store(0, Ordering::SeqCst);
-                self.writer_handoff_state.store(0, Ordering::SeqCst);
-            }
+        if let Some(generation) = generation {
+            self.writer_handoff_generation
+                .store(generation, Ordering::SeqCst);
+            self.writer_handoff_state.store(1, Ordering::SeqCst);
+        } else {
+            self.writer_handoff_generation.store(0, Ordering::SeqCst);
+            self.writer_handoff_state.store(0, Ordering::SeqCst);
         }
     }
 
