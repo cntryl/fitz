@@ -77,6 +77,12 @@ pub struct Runtime {
     /// Storage ready flag
     pub(crate) storage_ready: Arc<AtomicU64>,
 
+    /// Configured Midge writer-handoff generation, or zero when disabled.
+    pub(crate) writer_handoff_generation: Arc<AtomicU64>,
+
+    /// Midge writer-handoff state: disabled, serving, draining, or retired.
+    pub(crate) writer_handoff_state: Arc<AtomicU8>,
+
     /// Domains initialized flag
     pub(crate) domains_ready: Arc<AtomicU64>,
 

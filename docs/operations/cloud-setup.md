@@ -64,6 +64,12 @@ Use only the keys required by the selected provider. `FITZ_STORAGE_BUCKET` and `
 For an AWS S3 deployment, see
 [S3 backup and point-in-time recovery](operations-runbook.md#s3-backup-and-point-in-time-recovery)
 for backup configuration, restore verification, and broker cutover.
+Enable S3 bucket versioning before first use, retain noncurrent versions for
+the backup and recovery window, and use AWS Backup for timestamped
+whole-bucket recovery points. Versioning protects replaced and deleted Midge
+objects but does not by itself provide a consistent database-wide recovery
+point. Do not restore selected object versions into a live bucket while Fitz
+is running.
 
 ## Local Emulator Flow
 
@@ -146,5 +152,14 @@ state still fails startup. Repair may repeat after another crash.
 4. Configure provider namespace, endpoint, region, and credentials outside the image.
 5. Configure `/livez`, `/targetz`, `/startupz`, `/healthz`, and `/readyz` on the HTTP listener, plus `FITZ_METRICS_BIND_ADDR:FITZ_METRICS_PORT/metrics` for Prometheus before customer traffic.
 6. For single-active handoff, keep a waiting task outside the customer traffic route while a separate controller observes `/targetz`; use `/healthz` for customer traffic admission. A standard one-target-group ECS rolling deployment cannot provide zero-downtime single-writer handoff.
+7. On Kubernetes, EKS, AKS, or a similar orchestrator, use separate active and standby Deployments or blue-green routing; keep the standby outside the production Service/Ingress.
+8. On Azure Container Apps, keep a replacement revision at zero ingress traffic until `/healthz` or `/readyz` succeeds.
+9. On ECS on EC2 or Fargate, keep the standby outside the production target group or use blue-green target groups; never use `/targetz` as the ALB health check.
+
+Configure `FITZ_STORAGE_WRITER_GENERATION` at deployment scope. Every
+replacement, and every rollback to an older Fitz image, must receive a higher
+generation than the process it replaces. `/targetz` reports the configured
+generation and handoff state for a separate controller. It does not assign a
+generation or control deployment traffic.
 
 Endpoint details are in [../admin/admin-api.md](../admin/admin-api.md) and [observability.md](observability.md).

@@ -71,7 +71,9 @@ GET /targetz
     "http_listener": "ok",
     "accepting_target_traffic": "ok",
     "data_plane_ready": "not_ready",
-    "storage_writer_lease": "not_ready"
+    "storage_writer_lease": "not_ready",
+    "writer_handoff_generation": 17,
+    "writer_handoff_state": "waiting"
   }
 }
 ```

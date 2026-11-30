@@ -49,6 +49,8 @@ impl Runtime {
             router,
             startup_time: now,
             storage_ready: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            writer_handoff_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            writer_handoff_state: Arc::new(std::sync::atomic::AtomicU8::new(0)),
             domains_ready: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             auth_config_ready: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             startup_complete: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -305,6 +307,46 @@ impl Runtime {
         self.drain_grace_seconds
             .store(grace_seconds, Ordering::SeqCst);
         *self.drain_close_reason.write() = close_reason;
+    }
+
+    pub fn configure_writer_handoff(&self, generation: Option<u64>) {
+        match generation {
+            Some(generation) => {
+                self.writer_handoff_generation
+                    .store(generation, Ordering::SeqCst);
+                self.writer_handoff_state.store(1, Ordering::SeqCst);
+            }
+            None => {
+                self.writer_handoff_generation.store(0, Ordering::SeqCst);
+                self.writer_handoff_state.store(0, Ordering::SeqCst);
+            }
+        }
+    }
+
+    pub fn set_writer_handoff_state(&self, state: cntryl_midge::WriterState) {
+        let value = match state {
+            cntryl_midge::WriterState::Serving => 2,
+            cntryl_midge::WriterState::Draining => 3,
+            cntryl_midge::WriterState::Retired => 4,
+        };
+        self.writer_handoff_state.store(value, Ordering::SeqCst);
+    }
+
+    #[must_use]
+    pub fn writer_handoff_generation(&self) -> Option<u64> {
+        let generation = self.writer_handoff_generation.load(Ordering::SeqCst);
+        (generation != 0).then_some(generation)
+    }
+
+    #[must_use]
+    pub fn writer_handoff_state(&self) -> &'static str {
+        match self.writer_handoff_state.load(Ordering::SeqCst) {
+            1 => "waiting",
+            2 => "serving",
+            3 => "draining",
+            4 => "retired",
+            _ => "disabled",
+        }
     }
 
     pub fn mark_storage_ready(&self) {
