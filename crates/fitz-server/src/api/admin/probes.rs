@@ -210,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    fn should_report_configured_writer_generation_and_handoff_state() {
+    fn should_report_configured_writer_generation() {
         // Arrange
         let runtime = test_domain_setup();
 
@@ -221,6 +221,13 @@ mod tests {
         // Assert
         assert_eq!(response.checks.writer_handoff_generation, Some(17));
         assert_eq!(response.checks.writer_handoff_state, "waiting");
+    }
+
+    #[test]
+    fn should_report_draining_writer_handoff_state() {
+        // Arrange
+        let runtime = test_domain_setup();
+        runtime.configure_writer_handoff(Some(17));
 
         // Act
         runtime.set_writer_handoff_state(cntryl_midge::WriterState::Draining);
