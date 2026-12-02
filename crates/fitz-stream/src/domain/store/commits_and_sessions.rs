@@ -1,14 +1,13 @@
-use super::{
-    encode_family_writer_epoch_key, encode_global_counter_key, family_to_storage_partition,
-    CommitPromotionFrontierBatchParams, CommitRecordsParams, CommitResponse, GlobalReservation,
-    PendingGlobalReservation, PromotionCommitFailure, ReadResourceParams, RealmCounterValue,
-    ResourceMetaValue, SequenceGuardKey, StreamAdminRecord, StreamReadItem, StreamRecord,
-    StreamStore, StreamStoreError,
-};
 #[cfg(test)]
 use super::{
-    AppendSession, EventPayload, IngestMetadata, SessionId, StreamWriteMode,
-    ERR_SESSION_ROUTE_FAMILY_MISMATCH,
+    encode_family_writer_epoch_key, family_to_storage_partition, AppendSession, EventPayload,
+    IngestMetadata, RealmCounterValue, SessionId, ERR_SESSION_ROUTE_FAMILY_MISMATCH,
+};
+use super::{
+    CommitPromotionFrontierBatchParams, CommitRecordsParams, CommitResponse, GlobalAllocation,
+    GlobalReservation, PendingGlobalReservation, PromotionCommitFailure, ReadResourceParams,
+    ResourceMetaValue, SequenceGuardKey, StreamAdminRecord, StreamReadItem, StreamRecord,
+    StreamStore, StreamStoreError, StreamWriteMode,
 };
 
 fn u64_to_u32_saturating(value: u64) -> u32 {
@@ -33,11 +32,14 @@ impl StreamStore {
         params: CommitRecordsParams<'_>,
     ) -> Result<CommitResponse, String> {
         let cutoff =
-            self.resource_drop_cutoff(params.family, params.realm, params.area, params.resource)?;
+            self.resource_drop_fence(params.family, params.realm, params.area, params.resource)?;
         self.commit_records_fenced(params, cutoff)
     }
 
-    fn recover_global_ordering_after_unknown_commit(&self, family: u64) -> Result<(), String> {
+    pub(super) fn recover_global_ordering_after_unknown_commit(
+        &self,
+        family: u64,
+    ) -> Result<(), String> {
         self.recovered_global_families.lock().remove(&family);
         self.recover_global_ordering_once(family)
     }
@@ -90,15 +92,15 @@ impl StreamStore {
                 first_resource_offset: params.first_resource_offset,
                 first_area_offset,
                 first_realm_offset,
-                first_global_offset: params.first_global_offset,
-                writer_epoch: params.writer_epoch,
-                expected_drop_cutoff: params.expected_drop_cutoff,
+                global: params.global,
+                expected_drop_fence: params.expected_drop_fence,
                 events: params.events,
                 committed_size_before: params.committed_size_before,
                 ingest_metadata: params.ingest_metadata.clone(),
                 mode: params.mode,
             });
             if !matches!(&result, Err(error) if error.is_scope_conflict())
+                || params.global.allocation == GlobalAllocation::WithEvent
                 || scope_conflict_retries == MAX_SCOPE_CONFLICT_RETRIES
             {
                 return result;
@@ -146,6 +148,7 @@ impl StreamStore {
         key: &SequenceGuardKey,
         resource_offset: u64,
         event_count: usize,
+        sync_event_fence: Option<super::DropFence>,
     ) -> Result<GlobalReservation, String> {
         let pending = self.pending_global_reservations.lock().remove(key);
         if let Some(pending) = pending {
@@ -153,8 +156,11 @@ impl StreamStore {
                 return Ok(pending.reservation);
             }
             self.resolve_pending_global_reservation(key, pending)?;
+            return self.reserve_global_range(family, event_count);
         }
-        self.reserve_global_range(family, event_count)
+        let event_fence =
+            sync_event_fence.filter(|_| event_count == 1 && self.sync_write_options.is_sync());
+        self.allocate_global_range(family, event_count, event_fence, None)
     }
 
     pub(crate) fn abandon_pending_global_reservation(
@@ -195,86 +201,9 @@ impl StreamStore {
             &key,
             first_resource_offset,
             session.staged_events.len(),
+            None,
         )?;
         Ok(PreparedSessionReservation { key, reservation })
-    }
-
-    pub(super) fn reserve_global_range(
-        &self,
-        family: u64,
-        batch_size: usize,
-    ) -> Result<GlobalReservation, String> {
-        let guard = self.family_sequence_guard(family);
-        let sequence_lock = guard.lock();
-        let admission = super::write_admission::StreamWriteAdmission::new(family);
-        loop {
-            let mut txn = self
-                .db
-                .begin_tx(
-                    family_to_storage_partition(family),
-                    cntryl_midge::TransactionMode::ReadWrite,
-                )
-                .map_err(|error| format!("begin global reservation tx failed: {error:?}"))?;
-            let key = encode_global_counter_key();
-            let writer_epoch = txn
-                .get(&encode_family_writer_epoch_key())
-                .map_err(|error| format!("read family writer epoch failed: {error:?}"))?
-                .map_or(Ok(0), |bytes| {
-                    RealmCounterValue::decode(&bytes).map(|value| value.next_offset)
-                })?;
-            let first = txn
-                .get(&key)
-                .map_err(|error| format!("read global counter failed: {error:?}"))?
-                .map_or(Ok(0), |bytes| {
-                    RealmCounterValue::decode(&bytes).map(|value| value.next_offset)
-                })?;
-            let count =
-                u64::try_from(batch_size).map_err(|_| "ERR_STREAM_OFFSET_EXHAUSTED".to_string())?;
-            let next = first
-                .checked_add(count)
-                .ok_or_else(|| "ERR_STREAM_OFFSET_EXHAUSTED".to_string())?;
-            txn.put(key, RealmCounterValue { next_offset: next }.encode(), None)
-                .map_err(|error| format!("write global counter failed: {error:?}"))?;
-            match Self::commit_storage_transaction(txn, self.sync_write_options) {
-                Ok(()) => {
-                    return Ok(GlobalReservation {
-                        first_offset: first,
-                        writer_epoch,
-                    })
-                }
-                Err(error)
-                    if fitz_storage::storage::write_admission::is_l0_admission_rejection(
-                        &error,
-                        family_to_storage_partition(family),
-                    ) =>
-                {
-                    admission.rejected();
-                    admission.wait(&self.db)?;
-                }
-                Err(error) => {
-                    let prefix = if matches!(&error, cntryl_midge::MidgeError::Timeout(_)) {
-                        crate::domain::protocol::ERR_STREAM_TIMEOUT
-                    } else {
-                        ""
-                    };
-                    if matches!(
-                        &error,
-                        cntryl_midge::MidgeError::OutcomeUnknown(_)
-                            | cntryl_midge::MidgeError::Timeout(_)
-                    ) {
-                        drop(sequence_lock);
-                        self.recover_global_ordering_after_unknown_commit(family).map_err(|recovery_error| {
-                            format!(
-                                "{prefix}commit global reservation failed with unknown outcome: {error:?}; recovery failed: {recovery_error}"
-                            )
-                        })?;
-                    }
-                    return Err(format!(
-                        "{prefix}commit global reservation failed: {error:?}"
-                    ));
-                }
-            }
-        }
     }
 
     #[cfg(test)]
@@ -313,7 +242,7 @@ impl StreamStore {
     pub(crate) fn commit_records_fenced(
         &self,
         params: CommitRecordsParams<'_>,
-        expected_drop_cutoff: u64,
+        expected_drop_fence: super::DropFence,
     ) -> Result<CommitResponse, String> {
         self.ensure_layout_activation_for_family(params.family)?;
         let CommitRecordsParams {
@@ -353,56 +282,72 @@ impl StreamStore {
             area.to_string(),
             resource.to_string(),
         );
-        let global_reservation = self.take_or_reserve_global_range(
+        #[cfg(feature = "benchkit")]
+        let allocation_started = crate::commit_timing::start();
+        let mut global_reservation = self.take_or_reserve_global_range(
             family,
             &reservation_key,
             expected_resource_next_offset,
             events.len(),
+            (mode == StreamWriteMode::Sync).then_some(expected_drop_fence),
         )?;
-        let commit_result =
-            self.commit_with_scope_conflict_retries(&CommitPromotionFrontierBatchParams {
-                family,
-                realm,
-                area,
-                resource,
-                first_resource_offset: resource_meta_before.next_offset,
-                first_area_offset,
-                first_realm_offset,
-                first_global_offset: global_reservation.first_offset,
-                writer_epoch: global_reservation.writer_epoch,
-                expected_drop_cutoff,
-                events,
-                committed_size_before: resource_meta_before.committed_size_bytes,
-                ingest_metadata: ingest_metadata.clone(),
-                mode,
-            });
-        let (response, _) = match commit_result {
-            Ok(result) => result,
-            Err(PromotionCommitFailure::Ambiguous(error)) => {
-                if let Err(recovery_error) =
-                    self.recover_global_ordering_after_unknown_commit(family)
+        #[cfg(feature = "benchkit")]
+        crate::commit_timing::finish(allocation_started, "allocation", family);
+        loop {
+            let commit_result =
+                self.commit_with_scope_conflict_retries(&CommitPromotionFrontierBatchParams {
+                    family,
+                    realm,
+                    area,
+                    resource,
+                    first_resource_offset: resource_meta_before.next_offset,
+                    first_area_offset,
+                    first_realm_offset,
+                    global: global_reservation,
+                    expected_drop_fence,
+                    events,
+                    committed_size_before: resource_meta_before.committed_size_bytes,
+                    ingest_metadata: ingest_metadata.clone(),
+                    mode,
+                });
+            match commit_result {
+                Ok((response, _)) => return Ok(response),
+                Err(PromotionCommitFailure::ScopeConflict)
+                    if global_reservation.allocation == GlobalAllocation::WithEvent =>
                 {
-                    return Err(format!(
-                        "{error}; global ordering recovery failed: {recovery_error}"
-                    ));
+                    global_reservation = self.allocate_global_range(
+                        family,
+                        events.len(),
+                        None,
+                        Some(global_reservation.writer_epoch),
+                    )?;
                 }
-                return Err(error);
+                Err(PromotionCommitFailure::Ambiguous(error)) => {
+                    if let Err(recovery_error) =
+                        self.recover_global_ordering_after_unknown_commit(family)
+                    {
+                        return Err(format!(
+                            "{error}; global ordering recovery failed: {recovery_error}"
+                        ));
+                    }
+                    return Err(error);
+                }
+                Err(error) => {
+                    if global_reservation.allocation == GlobalAllocation::Reserved {
+                        self.preserve_retryable_global_reservation(
+                            reservation_key,
+                            PendingGlobalReservation {
+                                resource_offset: expected_resource_next_offset,
+                                event_count: events.len(),
+                                reservation: global_reservation,
+                            },
+                            &error,
+                        );
+                    }
+                    return Err(error.into_message());
+                }
             }
-            Err(error) => {
-                self.preserve_retryable_global_reservation(
-                    reservation_key,
-                    PendingGlobalReservation {
-                        resource_offset: expected_resource_next_offset,
-                        event_count: events.len(),
-                        reservation: global_reservation,
-                    },
-                    &error,
-                );
-                return Err(error.into_message());
-            }
-        };
-
-        Ok(response)
+        }
     }
 
     /// # Errors
@@ -607,7 +552,7 @@ impl StreamStore {
                 .to_string());
         }
 
-        let expected_drop_cutoff = match self.resource_drop_cutoff(
+        let expected_drop_fence = match self.resource_drop_fence(
             family,
             &session.realm,
             &session.area,
@@ -638,9 +583,8 @@ impl StreamStore {
             first_resource_offset,
             first_area_offset,
             first_realm_offset,
-            first_global_offset: global_reservation.first_offset,
-            writer_epoch: global_reservation.writer_epoch,
-            expected_drop_cutoff,
+            global: global_reservation,
+            expected_drop_fence,
             events: &session.staged_events,
             committed_size_before: resource_meta_before.committed_size_bytes,
             ingest_metadata: session.ingest_metadata.clone(),

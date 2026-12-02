@@ -23,9 +23,12 @@ fn should_share_route_segments_across_global_page_batch_records() {
         first_resource_offset: 0,
         first_area_offset: 0,
         first_realm_offset: 0,
-        first_global_offset: 0,
-        writer_epoch: 0,
-        expected_drop_cutoff: 0,
+        global: GlobalReservation {
+            first_offset: 0,
+            writer_epoch: 0,
+            allocation: GlobalAllocation::Reserved,
+        },
+        expected_drop_fence: DropFence::default(),
         events: &events,
         committed_size_before: 0,
         ingest_metadata: None,
@@ -150,7 +153,7 @@ fn should_reuse_unresolved_global_range_plus_clear_completion_suffix_after_retry
         expected_resource_next_offset: 0,
         events: &failed_events,
         ingest_metadata: None,
-        mode: StreamWriteMode::Sync,
+        mode: StreamWriteMode::Buffered,
     });
     let committed = store
         .commit_records(CommitRecordsParams {
@@ -209,7 +212,7 @@ fn should_reject_data_transaction_after_writer_epoch_fence() {
         result.expect_err("old epoch must be fenced"),
         "ERR_STREAM_WRITER_FENCED"
     );
-    assert_eq!(store.get_global_watermark(1).expect("read watermark"), 1);
+    assert_eq!(store.get_global_watermark(1).expect("read watermark"), 0);
     let transaction = store
         .db
         .begin_tx(1, cntryl_midge::TransactionMode::ReadOnly)
@@ -237,7 +240,7 @@ fn should_classify_commit_write_conflict_as_writer_fencing_after_epoch_advance()
         expected_resource_next_offset: 0,
         events: &events,
         ingest_metadata: None,
-        mode: StreamWriteMode::Sync,
+        mode: StreamWriteMode::Buffered,
     });
 
     // Assert
@@ -541,7 +544,7 @@ fn should_resolve_stale_global_reservation_before_changed_batch_retry() {
         expected_resource_next_offset: 0,
         events: &first_attempt,
         ingest_metadata: None,
-        mode: StreamWriteMode::Sync,
+        mode: StreamWriteMode::Buffered,
     });
     let committed = store
         .commit_records(CommitRecordsParams {
