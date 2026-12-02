@@ -39,6 +39,8 @@ impl StreamDomain {
         let runtime = &self.family_runtime;
         let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         let family = *envelope.destination().family();
+        #[cfg(feature = "benchkit")]
+        let envelope = crate::commit_timing::mark_queued(envelope);
         let command = StreamDomainCommand::Deliver(envelope, reply_tx);
         let lane = if high_priority {
             fitz_core::runtime::FamilyActorLane::Control

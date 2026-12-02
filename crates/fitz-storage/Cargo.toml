@@ -9,6 +9,9 @@ autobenches = false
 [lints]
 workspace = true
 
+[features]
+benchkit = []
+
 [dependencies]
 bytes.workspace = true
 cntryl-midge.workspace = true

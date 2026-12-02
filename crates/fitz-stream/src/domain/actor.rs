@@ -9,7 +9,7 @@ use super::protocol::{
     CommitSessionResponse, GetMetadataResponse, IngestMetadata, PeekResponse, ReadResponse,
     StreamDiscriminator, StreamFilterSet, StreamWriteMode, MAX_EVENT_SIZE,
 };
-use super::store::{CommitRecordsParams, EventPayload, StreamStore, StreamStoreError};
+use super::store::{CommitRecordsParams, DropFence, EventPayload, StreamStore, StreamStoreError};
 
 #[derive(Debug, Clone)]
 struct ActiveAppendSession {
@@ -19,7 +19,7 @@ struct ActiveAppendSession {
     staged_events: Vec<EventPayload>,
     total_bytes: usize,
     ingest_metadata: Option<IngestMetadata>,
-    drop_cutoff: u64,
+    drop_fence: DropFence,
 }
 
 /// Warm in-memory append-session state for a single resource stream.
@@ -33,7 +33,7 @@ pub struct StreamActor {
     resource: String,
     store: Arc<StreamStore>,
     next_resource_offset: u64,
-    drop_cutoff: u64,
+    drop_fence: DropFence,
     active_session: Option<ActiveAppendSession>,
 }
 
@@ -49,8 +49,7 @@ impl StreamActor {
         resource: String,
         store: Arc<StreamStore>,
     ) -> Result<Self, String> {
-        let drop_cutoff =
-            store.resource_drop_cutoff(family_id.as_u64(), &realm, &area, &resource)?;
+        let drop_fence = store.resource_drop_fence(family_id.as_u64(), &realm, &area, &resource)?;
         let next_resource_offset =
             store.get_next_resource_offset(family_id.as_u64(), &realm, &area, &resource)?;
 
@@ -61,7 +60,7 @@ impl StreamActor {
             resource,
             store,
             next_resource_offset,
-            drop_cutoff,
+            drop_fence,
             active_session: None,
         })
     }
@@ -84,20 +83,20 @@ impl StreamActor {
             return Err("session already active".to_string());
         }
 
-        let drop_cutoff = self.store.resource_drop_cutoff(
+        let drop_fence = self.store.resource_drop_fence(
             self.family_id.as_u64(),
             &self.realm,
             &self.area,
             &self.resource,
         )?;
-        if drop_cutoff != self.drop_cutoff {
+        if drop_fence != self.drop_fence {
             self.next_resource_offset = self.store.get_next_resource_offset(
                 self.family_id.as_u64(),
                 &self.realm,
                 &self.area,
                 &self.resource,
             )?;
-            self.drop_cutoff = drop_cutoff;
+            self.drop_fence = drop_fence;
         }
 
         self.active_session = Some(ActiveAppendSession {
@@ -107,7 +106,7 @@ impl StreamActor {
             staged_events: Vec::new(),
             total_bytes: 0,
             ingest_metadata,
-            drop_cutoff,
+            drop_fence,
         });
         Ok(stream_session_id)
     }
@@ -255,7 +254,7 @@ impl StreamActor {
                 ingest_metadata: session.ingest_metadata.clone(),
                 mode,
             },
-            session.drop_cutoff,
+            session.drop_fence,
         ) {
             Ok(response) => response,
             Err(error) => {
@@ -364,13 +363,13 @@ impl StreamActor {
                     .client_message()
                     .to_string()
             })?;
-        let cutoff = self.store.resource_drop_cutoff(
+        let cutoff = self.store.resource_drop_fence(
             self.family_id.as_u64(),
             &self.realm,
             &self.area,
             &self.resource,
         )?;
-        if cutoff != session.drop_cutoff {
+        if cutoff != session.drop_fence {
             self.cleanup_session(owner_session_id);
             return Err(StreamStoreError::Dropped.store_code().to_string());
         }

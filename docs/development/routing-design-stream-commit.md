@@ -14,8 +14,9 @@ same area, realm, or `RouteFamily`.
 
 The broader ordered scopes use two allocation mechanisms:
 
-1. The family ordering coordinator briefly assigns a non-overlapping global
-   range before the data transaction.
+1. The family ordering coordinator prepares the next global range. A single
+   local Sync event can claim that offset in its data transaction. Other
+   appends receive a durable reservation before writing data.
 2. The data transaction reads, conditionally updates, and commits the area and
    realm heads together with all record views.
 
@@ -31,6 +32,16 @@ For a batch of `N` records, the resource path reserves this exact global range:
 ```text
 [first_global_offset, first_global_offset + N)
 ```
+
+For one local Sync event with no pending grant and an allocation head equal
+to the visible global watermark, the coordinator returns a tentative offset.
+The data transaction compares the stored allocation head and atomically writes
+its successor with the event. A definite allocation conflict falls back to a
+durable reservation. A tentative offset has no identity outside the transaction
+and a failed claim creates no skipped range. Both allocation paths compare the
+head at commit so a concurrent grant always wins its offset exclusively. If a
+matching DROP already recorded the current head, the writer takes a separate
+grant so a repeated DROP can fence it even while the resource is empty.
 
 The coordinator serializes only this global counter operation. After the grant
 returns, the resource transaction holds no area, realm, or family process
@@ -53,14 +64,13 @@ abandoned data transaction therefore advances neither counter and cannot freeze
 an area or realm frontier.
 
 Every global reservation carries the current persisted family writer epoch.
-The data transaction verifies the value and writes the unchanged epoch back
-into its conflict-checked write set. A recovery transaction that advances the
-epoch therefore either follows the old writer's commit or forces that old
-writer to abort; a stale writer cannot commit after the durable fence.
+The data transaction asserts the observed epoch at commit. A recovery
+transaction that advances the epoch either follows the old writer’s commit or
+forces that writer to abort. Only the new epoch can commit after the fence.
 
-Counter persistence is the unavoidable serialization point for one global
-order, but it does not include body writes, page encoding, posting writes, or
-the resource transaction. Batching amortizes it per commit, not per event.
+All allocations compare and advance the same counter. A separate grant releases
+the coordinator before the resource prepares and commits its data. A single
+event claiming its offset directly also releases the coordinator before encoding.
 
 Each global reservation has a stable identity and exactly one terminal outcome:
 
@@ -93,7 +103,7 @@ shared wider-scope tail page: every fragment is keyed by the reservation's
 first scope offset, so concurrent commits do not overwrite one another.
 
 On success, the resource path reports the exact area, realm, and global ranges
-as committed. On terminal failure only the already-reserved global range is
+as committed. On terminal failure a separately granted global range is
 resolved as skipped; no area or realm range exists to repair. Reporting the
 global outcome is part of commit cleanup, not best-effort observability.
 
@@ -107,9 +117,13 @@ For example, if global range `[100, 110)` is slow and `[110, 120)` commits
 first, global reads remain bounded below 100. When `[100, 110)` commits or is
 durably skipped, the tracker can advance through both ranges in one step.
 
-The global tracker persists the new watermark before treating it as visible or
-publishing a watermark notification. Persistence failure leaves the old
-watermark active and retains the completed range for retry. Once the event
+The global tracker commits the new watermark before treating it as visible or
+publishing a watermark notification. Local storage uses a buffered write for
+this derived checkpoint. The event transaction and every separately issued
+reservation retain their own durability boundaries. A power loss can discard
+the checkpoint. Before accepting traffic, the synchronous recovery fence
+restores it from the allocation head and durable global fragments. Persistence
+failure leaves the old watermark active and retains the completed range for retry. Once the event
 transaction is durable, a later watermark-persistence failure does not turn
 the append into a client-visible failure: reads and later completions retry the
 pending frontier so the client cannot duplicate an already-durable batch.
@@ -118,9 +132,11 @@ but never define it.
 
 For area and realm reads, `next_offset - 1` is a safe inclusive frontier because
 the counter and its records commit atomically. Coordinator actors may persist a
-coalesced copy and publish ephemeral watermark notices, but reads and
+buffered local checkpoint and publish ephemeral watermark notices, but reads and
 subscription gating use the maximum of that advisory row and the committed
-counter. Coordinator capacity is bounded without evicting live actors. A full
+counter. When a checkpoint lags after restart, the next queued notice can
+repair the missing prefix from that committed counter under the current DROP fence.
+Coordinator capacity is bounded without evicting live actors. A full
 coordinator pool or mailbox can lose an ephemeral notice; it cannot discard an
 existing coordinator or hide durable history.
 

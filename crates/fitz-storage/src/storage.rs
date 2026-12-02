@@ -17,6 +17,17 @@ pub struct FitzStorageEngine {
 }
 
 impl FitzStorageEngine {
+    /// Read the engine counters bracketing one diagnostic benchmark sample.
+    ///
+    /// # Errors
+    /// Returns the engine error if the runtime cannot provide a snapshot.
+    #[cfg(feature = "benchkit")]
+    pub fn benchmark_metrics(
+        &self,
+    ) -> cntryl_midge::MidgeResult<cntryl_midge::RuntimeMetricsSnapshot> {
+        self.inner.metrics().get_runtime_metrics()
+    }
+
     pub fn new(inner: Arc<cntryl_midge::Engine>) -> Self {
         Self { inner }
     }

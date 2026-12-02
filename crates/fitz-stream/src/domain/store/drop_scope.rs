@@ -24,8 +24,23 @@ fn read_cutoff_value(
         .map_err(|error| format!("read Stream deletion cutoff failed: {error:?}"))
 }
 
+// Presence matters at offset zero: DROP of an empty resource writes a real fence.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct DropFence([Option<u64>; 3]);
+
+impl DropFence {
+    pub(super) fn matches_head(self, head: u64) -> bool {
+        self.0.contains(&Some(head))
+    }
+
+    fn maximum(self) -> u64 {
+        self.0.into_iter().flatten().max().unwrap_or(0)
+    }
+}
+
 pub(super) struct CutoffSnapshot {
     values: Vec<(Vec<u8>, Option<Bytes>)>,
+    fence: DropFence,
     pub(super) maximum: u64,
 }
 
@@ -86,15 +101,19 @@ pub(super) fn cutoff_snapshot(
         }
     }
     let mut values = Vec::with_capacity(keys.len());
-    let mut maximum = 0;
-    for key in keys {
+    let mut fence = DropFence::default();
+    for (index, key) in keys.into_iter().enumerate() {
         let value = read_cutoff_value(transaction, &key)?;
         if let Some(bytes) = &value {
-            maximum = maximum.max(decode_cutoff(bytes)?);
+            fence.0[index] = Some(decode_cutoff(bytes)?);
         }
         values.push((key, value));
     }
-    Ok(CutoffSnapshot { values, maximum })
+    Ok(CutoffSnapshot {
+        values,
+        fence,
+        maximum: fence.maximum(),
+    })
 }
 
 impl StreamStore {
@@ -105,8 +124,8 @@ impl StreamStore {
     ) -> Result<(), super::PromotionWriteFailure> {
         let deletion =
             cutoff_snapshot(txn, params.realm, Some(params.area), Some(params.resource))?;
-        if deletion.maximum != params.expected_drop_cutoff
-            || params.first_global_offset < deletion.maximum
+        if deletion.fence != params.expected_drop_fence
+            || params.global.first_offset < deletion.maximum
         {
             return Err(super::PromotionWriteFailure::Dropped);
         }
@@ -143,6 +162,16 @@ impl StreamStore {
     pub(crate) fn fail_next_drop_cutoff_read_for_tests() {
         FAIL_NEXT_DROP_CUTOFF_READ.with(|pending| pending.set(true));
     }
+    pub(crate) fn resource_drop_fence(
+        &self,
+        family: u64,
+        realm: &str,
+        area: &str,
+        resource: &str,
+    ) -> Result<DropFence, String> {
+        self.load_drop_fence(family, realm, Some(area), Some(resource))
+    }
+
     pub(crate) fn resource_drop_cutoff(
         &self,
         family: u64,
@@ -150,7 +179,8 @@ impl StreamStore {
         area: &str,
         resource: &str,
     ) -> Result<u64, String> {
-        self.load_drop_cutoff(family, realm, Some(area), Some(resource))
+        self.resource_drop_fence(family, realm, area, resource)
+            .map(DropFence::maximum)
     }
 
     pub(crate) fn area_drop_cutoff(
@@ -159,20 +189,22 @@ impl StreamStore {
         realm: &str,
         area: &str,
     ) -> Result<u64, String> {
-        self.load_drop_cutoff(family, realm, Some(area), None)
+        self.load_drop_fence(family, realm, Some(area), None)
+            .map(DropFence::maximum)
     }
 
     pub(crate) fn realm_drop_cutoff(&self, family: u64, realm: &str) -> Result<u64, String> {
-        self.load_drop_cutoff(family, realm, None, None)
+        self.load_drop_fence(family, realm, None, None)
+            .map(DropFence::maximum)
     }
 
-    fn load_drop_cutoff(
+    fn load_drop_fence(
         &self,
         family: u64,
         realm: &str,
         area: Option<&str>,
         resource: Option<&str>,
-    ) -> Result<u64, String> {
+    ) -> Result<DropFence, String> {
         #[cfg(test)]
         if FAIL_NEXT_DROP_CUTOFF_READ.with(|pending| pending.replace(false)) {
             return Err("injected Stream deletion cutoff read failure".to_string());
@@ -182,7 +214,7 @@ impl StreamStore {
             .db
             .begin_tx(family, cntryl_midge::TransactionMode::ReadOnly)
             .map_err(|error| error.to_string())?;
-        cutoff_snapshot(&transaction, realm, area, resource).map(|snapshot| snapshot.maximum)
+        cutoff_snapshot(&transaction, realm, area, resource).map(|snapshot| snapshot.fence)
     }
 }
 

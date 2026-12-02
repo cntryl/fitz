@@ -225,7 +225,12 @@ impl StreamStore {
                 return Err(PromotionTransactionFailure::WriteConflict);
             }
         }
-        Self::commit_storage_transaction(txn, write_options).map_err(|error| match error {
+        #[cfg(feature = "benchkit")]
+        let timing = crate::commit_timing::before_sync(&self.db);
+        let committed = Self::commit_storage_transaction(txn, write_options);
+        #[cfg(feature = "benchkit")]
+        crate::commit_timing::after_sync(timing, &self.db, family);
+        committed.map_err(|error| match error {
             cntryl_midge::MidgeError::WriteConflict(_) => {
                 PromotionTransactionFailure::WriteConflict
             }

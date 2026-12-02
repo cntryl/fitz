@@ -197,9 +197,15 @@ impl StreamFamilyRuntime {
 
     pub(in crate::domain::sink) fn service_watermark_timers(&mut self) {
         let commits = std::mem::take(&mut self.pending_watermark_commits);
+        #[cfg(feature = "benchkit")]
+        let started = (!commits.is_empty())
+            .then(crate::commit_timing::start)
+            .flatten();
         for commit in commits {
             self.notify_batch_committed(commit);
         }
+        #[cfg(feature = "benchkit")]
+        crate::commit_timing::finish(started, "scope_checkpoints", self.core.family.as_u64());
         // This runs after every delivered envelope, so read the clock once
         // and skip coordinators with no armed timer: the timer wheel only
         // short-circuits when a deadline exists and lies in the future.

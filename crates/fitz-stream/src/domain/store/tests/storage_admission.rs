@@ -61,7 +61,7 @@ fn should_resolve_applied_unknown_global_reservation_before_later_commit() {
         expected_resource_next_offset: 0,
         events: &failed_events,
         ingest_metadata: None,
-        mode: StreamWriteMode::Sync,
+        mode: StreamWriteMode::Buffered,
     });
     let later = store.commit_records(CommitRecordsParams {
         family: 1,
@@ -102,12 +102,9 @@ fn should_recover_applied_unknown_promotion_before_later_commit() {
     assert_eq!(store.get_global_watermark(1).expect("initialize family"), 0);
     let uncertain_events = single_event(b"uncertain committed event");
     let later_events = single_event(b"later committed event");
-    let _outcomes = super::super::write_admission::inject_commit_outcomes_after_apply([
-        None,
-        Some(cntryl_midge::MidgeError::OutcomeUnknown(
-            "promotion applied; response lost".to_string(),
-        )),
-    ]);
+    let _outcomes = super::super::write_admission::inject_commit_outcomes_after_apply([Some(
+        cntryl_midge::MidgeError::OutcomeUnknown("promotion applied; response lost".to_string()),
+    )]);
 
     // Act
     let uncertain = store.commit_records(CommitRecordsParams {
@@ -168,7 +165,7 @@ fn should_retry_unapplied_unknown_promotion_after_resolving_its_reservation() {
         expected_resource_next_offset: 0,
         events: &events,
         ingest_metadata: None,
-        mode: StreamWriteMode::Sync,
+        mode: StreamWriteMode::Buffered,
     });
     let retried = store.commit_records(CommitRecordsParams {
         family: 1,
@@ -201,7 +198,7 @@ fn should_retry_promotion_rejected_before_wal_without_allocating_another_range()
     // Arrange
     let store = store();
     let events = single_event(b"one");
-    let _outcomes = inject_commit_outcomes([None, Some(rejection())]);
+    let _outcomes = inject_commit_outcomes([Some(rejection())]);
 
     // Act
     let committed = store.commit_records(CommitRecordsParams {
@@ -259,12 +256,9 @@ fn should_not_retry_promotion_with_unknown_commit_outcome() {
     // Arrange
     let store = store();
     let events = single_event(b"one");
-    let _outcomes = inject_commit_outcomes([
-        None,
-        Some(cntryl_midge::MidgeError::Timeout(
-            "indeterminate".to_string(),
-        )),
-    ]);
+    let _outcomes = inject_commit_outcomes([Some(cntryl_midge::MidgeError::Timeout(
+        "indeterminate".to_string(),
+    ))]);
 
     // Act
     let committed = store.commit_records(CommitRecordsParams {
@@ -330,7 +324,6 @@ fn should_stop_promotion_retry_at_the_original_admission_deadline() {
     let events = single_event(b"one");
     let _budget = override_admission_budget(std::time::Duration::ZERO);
     let _outcomes = inject_commit_outcomes([
-        None,
         Some(rejection()),
         Some(cntryl_midge::MidgeError::Timeout(
             "attempted retry after expiration".to_string(),

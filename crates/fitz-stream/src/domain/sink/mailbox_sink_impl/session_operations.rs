@@ -8,6 +8,18 @@ use super::{
 use crate::domain::sink::model::{StreamCommitOutcome, WatermarkCommit};
 use crate::domain::StreamMessage;
 
+fn requested_family(message: &StreamMessage) -> Option<RouteFamily> {
+    match message {
+        StreamMessage::Begin { family_id, .. }
+        | StreamMessage::Read { family_id, .. }
+        | StreamMessage::Last { family_id, .. }
+        | StreamMessage::GetMetadata { family_id, .. } => Some(*family_id),
+        StreamMessage::Append { .. }
+        | StreamMessage::Commit { .. }
+        | StreamMessage::Rollback { .. } => None,
+    }
+}
+
 impl super::super::model::StreamFamilyRuntime {
     pub(super) fn handle_actor_operation_frame(
         &mut self,
@@ -16,16 +28,7 @@ impl super::super::model::StreamFamilyRuntime {
         request_started: Option<std::time::Instant>,
         stream_msg: crate::domain::protocol::StreamMessage,
     ) {
-        let message_family = match &stream_msg {
-            StreamMessage::Begin { family_id, .. }
-            | StreamMessage::Read { family_id, .. }
-            | StreamMessage::Last { family_id, .. }
-            | StreamMessage::GetMetadata { family_id, .. } => Some(*family_id),
-            StreamMessage::Append { .. }
-            | StreamMessage::Commit { .. }
-            | StreamMessage::Rollback { .. } => None,
-        };
-        if message_family.is_some_and(|family_id| family_id != meta.route_family) {
+        if requested_family(&stream_msg).is_some_and(|family| family != meta.route_family) {
             let response = StreamFamilyState::stream_error_response("route family mismatch");
             self.core
                 .route_stream_response(envelope, meta, &response, request_started);
@@ -34,6 +37,16 @@ impl super::super::model::StreamFamilyRuntime {
 
         let is_begin = matches!(&stream_msg, StreamMessage::Begin { .. });
         let is_commit = matches!(&stream_msg, StreamMessage::Commit { .. });
+        #[cfg(feature = "benchkit")]
+        if is_commit {
+            crate::commit_timing::finish(
+                envelope.queued_at(),
+                "mailbox_wait",
+                meta.route_family.as_u64(),
+            );
+        }
+        #[cfg(feature = "benchkit")]
+        let handler_started = is_commit.then(crate::commit_timing::start).flatten();
         let (response, admin_dirty) = match stream_msg {
             StreamMessage::Begin {
                 family_id,
@@ -97,8 +110,23 @@ impl super::super::model::StreamFamilyRuntime {
             }
         }
 
+        #[cfg(feature = "benchkit")]
+        let reply_started = is_commit.then(crate::commit_timing::start).flatten();
         self.core
             .route_operation_response(envelope, meta, request_started, is_begin, &response);
+        #[cfg(feature = "benchkit")]
+        {
+            crate::commit_timing::finish(
+                reply_started,
+                "reply_handoff",
+                meta.route_family.as_u64(),
+            );
+            crate::commit_timing::finish(
+                handler_started,
+                "actor_commit",
+                meta.route_family.as_u64(),
+            );
+        }
     }
 
     fn handle_commit_operation(

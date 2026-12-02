@@ -66,6 +66,7 @@ mod maintenance_and_payloads;
 mod model_based;
 mod offsets_and_reads;
 mod overflow_and_recovery;
+mod single_event_sync;
 mod ttl_cursor_regressions;
 
 mod adversarial_drop_reads;

@@ -25,6 +25,24 @@ impl StreamStore {
         family: u64,
         deadline: Option<std::time::Instant>,
     ) -> Result<(), String> {
+        loop {
+            let (txn, repaired_head) = self.prepare_global_recovery(family)?;
+            match txn.commit(self.sync_write_options) {
+                Ok(()) => return self.finish_recovery_cache(family, repaired_head, deadline),
+                Err(cntryl_midge::MidgeError::WriteConflict(_)) => {
+                    if deadline.is_some_and(|limit| std::time::Instant::now() >= limit) {
+                        return Err(super::drop_mutation::timeout());
+                    }
+                }
+                Err(error) => return Err(format!("commit global recovery failed: {error:?}")),
+            }
+        }
+    }
+
+    fn prepare_global_recovery(
+        &self,
+        family: u64,
+    ) -> Result<(cntryl_midge::Transaction, u64), String> {
         let mut txn = self
             .db
             .begin_tx(
@@ -33,6 +51,9 @@ impl StreamStore {
             )
             .map_err(|error| format!("begin global recovery failed: {error:?}"))?;
 
+        // An event can claim the global head while this fence is being prepared.
+        // Rebuild the repair from a fresh snapshot if that claim commits first.
+        txn.set_conflict_policy(cntryl_midge::ConflictPolicy::AbortOnWriteConflict);
         let epoch_key = encode_family_writer_epoch_key();
         let current_epoch = txn
             .get(&epoch_key)
@@ -107,10 +128,7 @@ impl StreamStore {
             None,
         )
         .map_err(|error| format!("repair global watermark failed: {error:?}"))?;
-        txn.commit(self.sync_write_options)
-            .map_err(|error| format!("commit global recovery failed: {error:?}"))?;
-
-        self.finish_recovery_cache(family, repaired_head, deadline)
+        Ok((txn, repaired_head))
     }
 
     fn finish_recovery_cache(

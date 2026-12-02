@@ -43,6 +43,14 @@ impl StreamStore {
         self.set_realm_watermark_fenced(family, realm, watermark, cutoff)
     }
 
+    fn checkpoint_write_options(&self) -> cntryl_midge::WriteOptions {
+        if self.sync_write_options.is_sync() {
+            self.buffered_write_options
+        } else {
+            self.sync_write_options
+        }
+    }
+
     fn load_persisted_global_watermark(&self, family: u64) -> Result<u64, String> {
         let txn = self
             .db
@@ -82,7 +90,8 @@ impl StreamStore {
             watermark = end;
         }
         if watermark != previous_watermark {
-            self.set_global_watermark(family, watermark)?;
+            // Recovery reconstructs this checkpoint from the durable head and pages.
+            self.persist_global_watermark(family, watermark, self.checkpoint_write_options())?;
             for first in consumed {
                 state.resolved.remove(&first);
             }
@@ -171,8 +180,18 @@ impl StreamStore {
     /// # Errors
     ///
     /// Returns an error if activation or the durable metadata transaction fails.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_global_watermark(&self, family: u64, watermark: u64) -> Result<(), String> {
         self.ensure_layout_activation_for_family(family)?;
+        self.persist_global_watermark(family, watermark, self.sync_write_options)
+    }
+
+    fn persist_global_watermark(
+        &self,
+        family: u64,
+        watermark: u64,
+        options: cntryl_midge::WriteOptions,
+    ) -> Result<(), String> {
         let admission = super::write_admission::StreamWriteAdmission::new(family);
         loop {
             let key = encode_global_watermark_key();
@@ -183,6 +202,7 @@ impl StreamStore {
                     cntryl_midge::TransactionMode::ReadWrite,
                 )
                 .map_err(|error| format!("begin global watermark write failed: {error:?}"))?;
+            txn.set_conflict_policy(cntryl_midge::ConflictPolicy::AbortOnWriteConflict);
             if let Some(bytes) = txn
                 .get(&key)
                 .map_err(|error| format!("read global watermark guard failed: {error:?}"))?
@@ -207,8 +227,9 @@ impl StreamStore {
                     return Err("Injected global watermark persistence failure".to_string());
                 }
             }
-            match Self::commit_storage_transaction(txn, self.sync_write_options) {
+            match Self::commit_storage_transaction(txn, options) {
                 Ok(()) => return Ok(()),
+                Err(cntryl_midge::MidgeError::WriteConflict(_)) => {}
                 Err(error)
                     if fitz_storage::storage::write_admission::is_l0_admission_rejection(
                         &error,
@@ -352,7 +373,7 @@ impl StreamStore {
                 return Err("Injected area watermark persistence failure".to_string());
             }
         }
-        txn.commit(self.sync_write_options)
+        txn.commit(self.checkpoint_write_options())
             .map_err(|e| format!("midge commit error: {e:?}"))
     }
 
@@ -473,7 +494,7 @@ impl StreamStore {
                 return Err("Injected realm watermark persistence failure".to_string());
             }
         }
-        txn.commit(self.sync_write_options)
+        txn.commit(self.checkpoint_write_options())
             .map_err(|e| format!("midge commit error: {e:?}"))
     }
 
