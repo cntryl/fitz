@@ -82,7 +82,7 @@ impl StreamStore {
             &|offset| encode_compressed_compact_realm_page_key(params.realm, offset),
         );
         queue_range(
-            params.first_global_offset,
+            params.global.first_offset,
             plan.last_global_offset,
             &|offset| encode_compact_global_page_key(offset),
         );
@@ -92,17 +92,17 @@ impl StreamStore {
             &|offset| encode_realm_resource_posting_key(params.realm, params.resource, offset),
         );
         queue_range(
-            params.first_global_offset,
+            params.global.first_offset,
             plan.last_global_offset,
             &|offset| encode_global_area_posting_key(params.area, offset),
         );
         queue_range(
-            params.first_global_offset,
+            params.global.first_offset,
             plan.last_global_offset,
             &|offset| encode_global_resource_posting_key(params.resource, offset),
         );
         queue_range(
-            params.first_global_offset,
+            params.global.first_offset,
             plan.last_global_offset,
             &|offset| encode_global_area_resource_posting_key(params.area, params.resource, offset),
         );
@@ -183,7 +183,8 @@ impl StreamStore {
                     return Ok(event.clone());
                 }
                 let global_offset = params
-                    .first_global_offset
+                    .global
+                    .first_offset
                     .checked_add(index as u64)
                     .ok_or_else(|| "ERR_STREAM_OFFSET_EXHAUSTED".to_string())?;
                 let checksum = super::payload_checksum(&event.body, event.metadata.as_ref());
@@ -486,10 +487,9 @@ impl StreamStore {
             Ok(plan) => plan,
             Err(error) => {
                 let count = u64::try_from(params.events.len()).unwrap_or(u64::MAX);
-                self.resolve_global_range(
-                    params.family,
-                    params.first_global_offset,
-                    params.first_global_offset.saturating_add(count),
+                self.skip_failed_allocation(
+                    &params,
+                    params.global.first_offset.saturating_add(count),
                 )
                 .map_err(PromotionCommitFailure::Resolved)?;
                 return Err(PromotionCommitFailure::Resolved(error));
@@ -503,12 +503,8 @@ impl StreamStore {
                 Err(
                     error @ (PromotionWriteFailure::WriterFenced | PromotionWriteFailure::Dropped),
                 ) => {
-                    self.resolve_global_range(
-                        params.family,
-                        params.first_global_offset,
-                        end_global_offset,
-                    )
-                    .map_err(PromotionCommitFailure::Resolved)?;
+                    self.skip_failed_allocation(&params, end_global_offset)
+                        .map_err(PromotionCommitFailure::Resolved)?;
                     let code = if matches!(error, PromotionWriteFailure::Dropped) {
                         super::StreamStoreError::Dropped.store_code()
                     } else {
@@ -538,19 +534,15 @@ impl StreamStore {
                     let epoch_key = encode_family_writer_epoch_key();
                     match self.verify_current_writer_epoch(
                         params.family,
-                        params.writer_epoch,
+                        params.global.writer_epoch,
                         &epoch_key,
                     ) {
                         Ok(true) => {
                             return Err(PromotionCommitFailure::ScopeConflict);
                         }
                         Ok(false) => {
-                            self.resolve_global_range(
-                                params.family,
-                                params.first_global_offset,
-                                end_global_offset,
-                            )
-                            .map_err(PromotionCommitFailure::Resolved)?;
+                            self.skip_failed_allocation(&params, end_global_offset)
+                                .map_err(PromotionCommitFailure::Resolved)?;
                             return Err(PromotionCommitFailure::Resolved(
                                 "ERR_STREAM_WRITER_FENCED".to_string(),
                             ));
@@ -569,12 +561,16 @@ impl StreamStore {
             }
         };
         self.queue_committed_maintenance_buckets(&params, &plan);
+        #[cfg(feature = "benchkit")]
+        let checkpoint_started = crate::commit_timing::start();
         self.resolve_durable_global_range(
             params.family,
-            params.first_global_offset,
+            params.global.first_offset,
             end_global_offset,
         );
 
+        #[cfg(feature = "benchkit")]
+        crate::commit_timing::finish(checkpoint_started, "global_checkpoint", params.family);
         Ok((
             Self::build_promotion_frontier_commit_response(params, &plan),
             resource_meta_after,
@@ -605,7 +601,8 @@ impl StreamStore {
         let last_area_offset = next_area_offset - 1;
         let last_realm_offset = next_realm_offset - 1;
         let last_global_offset = params
-            .first_global_offset
+            .global
+            .first_offset
             .checked_add(batch_size_u64)
             .ok_or_else(|| "ERR_STREAM_OFFSET_EXHAUSTED".to_string())?
             - 1;
@@ -657,14 +654,14 @@ impl StreamStore {
             .map_or(Ok(0), |bytes| {
                 RealmCounterValue::decode(&bytes).map(|value| value.next_offset)
             })?;
-        if current_epoch != params.writer_epoch {
+        if current_epoch != params.global.writer_epoch {
             return Err(PromotionWriteFailure::WriterFenced);
         }
         txn.assert_value(
             epoch_key.clone(),
             Some(
                 RealmCounterValue {
-                    next_offset: params.writer_epoch,
+                    next_offset: params.global.writer_epoch,
                 }
                 .encode(),
             ),
@@ -686,6 +683,9 @@ impl StreamStore {
         // the point read on every healthy append. Recheck only after conflict
         // to distinguish writer fencing from a broad-scope conflict.
 
+        params
+            .global
+            .claim_with_event(&mut txn, plan.last_global_offset + 1)?;
         self.reserve_broad_scope_ranges(&mut txn, params, plan)?;
 
         let stored_events = self.write_large_payload_blobs(&mut txn, params)?;
@@ -699,7 +699,7 @@ impl StreamStore {
                 first_resource_offset: params.first_resource_offset,
                 first_area_offset: params.first_area_offset,
                 first_realm_offset: params.first_realm_offset,
-                first_global_offset: params.first_global_offset,
+                first_global_offset: params.global.first_offset,
                 events: &stored_events,
                 created_at: plan.created_at,
             },
@@ -713,7 +713,7 @@ impl StreamStore {
                 first_resource_offset: params.first_resource_offset,
                 first_area_offset: params.first_area_offset,
                 first_realm_offset: params.first_realm_offset,
-                first_global_offset: params.first_global_offset,
+                first_global_offset: params.global.first_offset,
                 events: params.events,
                 ttl_opt: self.ttl.ttl_seconds,
             },
@@ -726,7 +726,7 @@ impl StreamStore {
         );
         let mut record_index = 0usize;
         while record_index < global_records.len() {
-            let fragment_start = params.first_global_offset + record_index as u64;
+            let fragment_start = params.global.first_offset + record_index as u64;
             let room = GLOBAL_PAGE_RECORD_LIMIT - fragment_start % GLOBAL_PAGE_RECORD_LIMIT;
             let count = usize::try_from(room)
                 .unwrap_or(usize::MAX)
@@ -845,13 +845,13 @@ impl StreamStore {
             .map_err(|error| format!("write realm-resource posting failed: {error:?}"))?;
         }
 
-        let global_entries: Vec<PostingEntry> = (params.first_global_offset
+        let global_entries: Vec<PostingEntry> = (params.global.first_offset
             ..=plan.last_global_offset)
             .map(|offset| PostingEntry {
                 offset,
                 parent_fragment_start: fragment_start(
                     offset,
-                    params.first_global_offset,
+                    params.global.first_offset,
                     GLOBAL_PAGE_RECORD_LIMIT,
                 ),
                 expires_at: plan.expires_at,
@@ -909,7 +909,7 @@ impl StreamStore {
             last_area_offset: plan.last_area_offset,
             first_realm_offset: params.first_realm_offset,
             last_realm_offset: plan.last_realm_offset,
-            first_global_offset: params.first_global_offset,
+            first_global_offset: params.global.first_offset,
             last_global_offset: plan.last_global_offset,
             batch_size: plan.batch_size,
             ingest_metadata: params.ingest_metadata,

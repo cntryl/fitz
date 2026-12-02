@@ -130,25 +130,15 @@ impl RealmActor {
 
     /// Compute the highest contiguous watermark candidate without mutating
     /// the currently visible watermark.
-    fn candidate_watermark(&self) -> Option<u64> {
-        let mut candidate = self.realm_watermark;
-        let mut next_offset = self
-            .realm_watermark
-            .map_or(Some(0), |watermark| watermark.checked_add(1))?;
-
-        while let Some(range) = self.committed_ranges.get(&next_offset) {
-            let last_offset = range.last;
-            candidate = Some(last_offset);
-            let Some(following_offset) = last_offset.checked_add(1) else {
-                break;
-            };
-            next_offset = following_offset;
-        }
-
-        match candidate {
-            Some(candidate) if Some(candidate) != self.realm_watermark => Some(candidate),
-            _ => None,
-        }
+    fn candidate_watermark(&mut self) -> Result<Option<u64>, String> {
+        super::watermark_notification::checkpoint_candidate(
+            self.realm_watermark,
+            &mut self.committed_ranges,
+            || {
+                self.store
+                    .realm_visible_end(self.family_id.as_u64(), &self.realm)
+            },
+        )
     }
 
     fn flush_candidate_watermark(&mut self, ctx: &mut Context<Self>) {
@@ -156,8 +146,14 @@ impl RealmActor {
             return;
         }
 
-        let Some(candidate_watermark) = self.candidate_watermark() else {
-            return;
+        let candidate_watermark = match self.candidate_watermark() {
+            Ok(Some(candidate)) => candidate,
+            Ok(None) => return,
+            Err(error) => {
+                tracing::warn!(domain = "stream", %error, "Cannot recover watermark from committed records");
+                self.schedule_watermark_retry(ctx);
+                return;
+            }
         };
 
         match self.store.set_realm_watermark_fenced(
@@ -439,6 +435,50 @@ mod tests {
     }
 
     #[test]
+    fn should_repair_a_lagging_realm_checkpoint_from_committed_records() {
+        // Arrange
+        let (fixture, mut ctx) = make_test_actor_with_watermark(Some(0));
+        let store = fixture.store;
+        let family = fixture.family_id;
+        let event = crate::domain::store::EventPayload {
+            body: bytes::Bytes::from_static(b"placed"),
+            metadata: None,
+            discriminator: None,
+        };
+        store
+            .commit_records(crate::domain::store::CommitRecordsParams {
+                family: family.as_u64(),
+                realm: "realm1",
+                area: "area1",
+                resource: "one",
+                expected_resource_next_offset: 0,
+                events: &vec![event; 3],
+                ingest_metadata: None,
+                mode: crate::domain::protocol::StreamWriteMode::Sync,
+            })
+            .unwrap();
+        let mut actor = RealmActor::new(
+            family,
+            "realm1".to_string(),
+            store.clone(),
+            fixture.durable_metrics,
+        );
+
+        // Act
+        actor.handle_batch_committed(2, 2, 2, &mut ctx);
+
+        // Assert
+        assert_eq!(
+            store
+                .get_persisted_realm_watermark(family.as_u64(), "realm1")
+                .unwrap(),
+            Some(2)
+        );
+        assert!(actor.committed_ranges.is_empty());
+        assert!(!actor.notification.is_idle());
+    }
+
+    #[test]
     fn should_advance_from_persisted_watermark_after_restart() {
         // Arrange
         let (mut actor, mut ctx) = make_test_actor_with_watermark(Some(5));
@@ -542,7 +582,7 @@ mod tests {
         assert!(stream_mailbox.receiver().try_recv().is_err());
 
         // Continue
-        assert_eq!(actor.candidate_watermark(), Some(3));
+        assert_eq!(actor.candidate_watermark().unwrap(), Some(3));
         assert_eq!(
             actor
                 .store

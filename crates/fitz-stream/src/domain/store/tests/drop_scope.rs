@@ -260,7 +260,7 @@ fn should_reject_a_stale_append_session_after_delayed_scope_reset() {
     );
     drop(hook);
     let stale_cutoff = store
-        .resource_drop_cutoff(1, "north", "orders", "created")
+        .resource_drop_fence(1, "north", "orders", "created")
         .unwrap();
     let (transaction, options) = frozen.borrow_mut().take().unwrap();
     transaction.commit(options).unwrap();
@@ -661,9 +661,8 @@ fn should_report_concurrency_for_a_frozen_commit_after_an_ordinary_append() {
         first_resource_offset: 0,
         first_area_offset: 0,
         first_realm_offset: 0,
-        first_global_offset: reservation.first_offset,
-        writer_epoch: reservation.writer_epoch,
-        expected_drop_cutoff: 0,
+        global: reservation,
+        expected_drop_fence: DropFence::default(),
         events: &events,
         committed_size_before: 0,
         ingest_metadata: None,

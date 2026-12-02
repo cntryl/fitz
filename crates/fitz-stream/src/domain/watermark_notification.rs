@@ -11,6 +11,37 @@ pub(super) struct CommittedRange {
     pub(super) last_global: u64,
 }
 
+/// Recover a missed coordinator notification from the dense counter committed with its records.
+pub(super) fn checkpoint_candidate(
+    current: Option<u64>,
+    ranges: &mut std::collections::BTreeMap<u64, CommittedRange>,
+    committed_end: impl FnOnce() -> Result<u64, String>,
+) -> Result<Option<u64>, String> {
+    while ranges
+        .first_key_value()
+        .is_some_and(|(_, range)| Some(range.last) <= current)
+    {
+        ranges.pop_first();
+    }
+    let mut candidate = current;
+    let mut next = current.map_or(Some(0), |last| last.checked_add(1));
+    while let Some(range) = next.and_then(|offset| ranges.get(&offset)) {
+        candidate = Some(range.last);
+        next = range.last.checked_add(1);
+    }
+    if let Some((_, suffix)) = ranges.last_key_value() {
+        if Some(suffix.last) > candidate {
+            // The advisory checkpoint may have been lost on restart. Only cover
+            // outstanding notices whose records the store can already serve.
+            let recovered = committed_end()?
+                .checked_sub(1)
+                .map(|last| last.min(suffix.last));
+            candidate = candidate.max(recovered);
+        }
+    }
+    Ok(candidate.filter(|last| Some(*last) > current))
+}
+
 /// Encode the watermark notification body published to
 /// `stream://…/watermark` subscribers.
 pub(super) fn watermark_payload(previous: u64, watermark: u64) -> bytes::Bytes {

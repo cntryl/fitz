@@ -126,8 +126,15 @@ struct GlobalCompletionState {
     resolved: BTreeMap<u64, u64>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GlobalAllocation {
+    Reserved,
+    WithEvent,
+}
+
 #[derive(Clone, Copy)]
 struct GlobalReservation {
+    allocation: GlobalAllocation,
     first_offset: u64,
     writer_epoch: u64,
 }
@@ -298,9 +305,8 @@ struct CommitPromotionFrontierBatchParams<'a> {
     first_resource_offset: u64,
     first_area_offset: u64,
     first_realm_offset: u64,
-    first_global_offset: u64,
-    writer_epoch: u64,
-    expected_drop_cutoff: u64,
+    global: GlobalReservation,
+    expected_drop_fence: DropFence,
     events: &'a [EventPayload],
     committed_size_before: u64,
     ingest_metadata: Option<IngestMetadata>,
@@ -800,7 +806,9 @@ mod config_and_layout;
 mod drop_mutation;
 mod drop_scope;
 use drop_scope::record_is_dropped;
+pub(crate) use drop_scope::DropFence;
 mod drop_reclamation;
+mod global_allocation;
 mod global_recovery;
 mod maintenance;
 mod write_admission;

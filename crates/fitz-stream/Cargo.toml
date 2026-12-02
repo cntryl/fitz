@@ -14,7 +14,7 @@ workspace = true
 
 [features]
 test-support = []
-benchkit = []
+benchkit = ["fitz-storage/benchkit"]
 
 [dependencies]
 fitz-core.workspace = true
@@ -36,6 +36,7 @@ tempfile.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+cntryl-midge = { workspace = true, features = ["internal-testing"] }
 fitz-core = { workspace = true, features = ["bench-support"] }
 cntryl-stress.workspace = true
 proptest.workspace = true

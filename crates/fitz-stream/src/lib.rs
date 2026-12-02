@@ -22,3 +22,6 @@ pub mod testkit;
 #[cfg(feature = "benchkit")]
 #[doc(hidden)]
 pub mod stream_dispatch;
+
+#[cfg(feature = "benchkit")]
+mod commit_timing;
