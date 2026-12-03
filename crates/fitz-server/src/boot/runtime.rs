@@ -80,6 +80,7 @@ fn init_validated(config: &BootConfig) -> RuntimeComponents {
     // Attach router to ingress so frames can be dispatched into domains
     let ingress = Arc::new(
         RuntimeIngress::new(config.auth_required)
+            .with_cleanup_capacity(config.max_connections)
             .with_router(router.clone())
             .with_admin_read_model(admin_read_model.clone())
             .with_auth_config(config.auth_config.clone())
@@ -105,6 +106,7 @@ fn init_validated(config: &BootConfig) -> RuntimeComponents {
     let ingress_config = IngressConfig::default()
         .with_frame_size(config.max_frame_size)
         .with_max_connections(config.max_connections)
+        .with_max_pending_connects(config.max_pending_connects)
         .with_channel_capacity(config.channel_capacity);
 
     // Create runtime stats tracker

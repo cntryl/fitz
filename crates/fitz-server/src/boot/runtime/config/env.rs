@@ -1,8 +1,9 @@
 use super::{
     DEFAULT_DRAIN_CLOSE_REASON, DEFAULT_DRAIN_GRACE_SECONDS, DEFAULT_KV_IDLE_TRANSACTION_TTL_SECS,
-    DEFAULT_QUEUE_LOSS_WINDOW_MS, DEFAULT_STORAGE_LEASE_TTL_SECS, ENV_DRAIN_CLOSE_REASON,
-    ENV_DRAIN_GRACE_SECONDS, ENV_KV_IDLE_TRANSACTION_TTL_SECS, ENV_QUEUE_LOSS_WINDOW_MS,
-    ENV_SCHEDULE_PRELOAD_TIMEOUT_SECS, ENV_STORAGE_LEASE_TTL_SECS,
+    DEFAULT_MAX_MESSAGE_BYTES, DEFAULT_QUEUE_LOSS_WINDOW_MS, DEFAULT_STORAGE_LEASE_TTL_SECS,
+    ENV_DRAIN_CLOSE_REASON, ENV_DRAIN_GRACE_SECONDS, ENV_KV_IDLE_TRANSACTION_TTL_SECS,
+    ENV_MAX_MESSAGE_BYTES, ENV_QUEUE_LOSS_WINDOW_MS, ENV_SCHEDULE_PRELOAD_TIMEOUT_SECS,
+    ENV_STORAGE_LEASE_TTL_SECS,
 };
 
 pub(super) fn env_non_empty(key: &str) -> Option<String> {
@@ -137,4 +138,36 @@ pub(super) fn storage_lease_ttl_seconds_from_env() -> (u64, Option<String>) {
 
 pub(super) fn drain_close_reason_from_env() -> String {
     env_non_empty(ENV_DRAIN_CLOSE_REASON).unwrap_or_else(|| DEFAULT_DRAIN_CLOSE_REASON.to_string())
+}
+
+const DEFAULT_MAX_CONNECTIONS: usize = 10_000;
+const DEFAULT_MAX_PENDING_CONNECTS: usize = 256;
+
+fn usize_from_env(key: &str, default: usize) -> (usize, Option<String>) {
+    let error = || Some(format!("{key} must be a positive integer"));
+    match std::env::var(key) {
+        Ok(value) => value
+            .parse::<usize>()
+            .map_or_else(|_| (default, error()), |value| (value, None)),
+        Err(std::env::VarError::NotPresent) => (default, None),
+        Err(std::env::VarError::NotUnicode(_)) => (default, error()),
+    }
+}
+
+pub(super) fn max_connections_from_env() -> (usize, Option<String>) {
+    usize_from_env("FITZ_MAX_CONNECTIONS", DEFAULT_MAX_CONNECTIONS)
+}
+
+pub(super) fn max_pending_connects_from_env(max_connections: usize) -> (usize, Option<String>) {
+    usize_from_env(
+        "FITZ_MAX_PENDING_CONNECTS",
+        max_connections.min(DEFAULT_MAX_PENDING_CONNECTS),
+    )
+}
+
+pub(super) fn max_frame_size_from_env() -> usize {
+    std::env::var(ENV_MAX_MESSAGE_BYTES)
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(DEFAULT_MAX_MESSAGE_BYTES)
 }

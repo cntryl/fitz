@@ -17,8 +17,10 @@ Authenticated surfaces:
 - `/api/v1/*`
 - unsafe admin mutations
 
-The dedicated Prometheus listener exposes only `GET /metrics` and has no admin
-session or mutation routes.
+The dedicated Prometheus listener exposes `GET /metrics` and the same probe
+routes. It has no admin session or mutation routes. Point probes at this
+listener to isolate them from main HTTP listener connection load, and restrict
+access to its unauthenticated port.
 
 ## Single-Active Handoff
 

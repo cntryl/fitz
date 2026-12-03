@@ -113,6 +113,8 @@ lifecycle cutover; stop-first deployment is the downtime-accepting fallback.
     "storage": "ok",
     "storage_writer_lease": "ok",
     "domains_initialized": "ok",
+    "domains_healthy": "ok",
+    "session_cleanup": "ok",
     "auth_configuration": "ok",
     "startup_complete": "ok",
     "accepting_traffic": "ok"
@@ -123,6 +125,7 @@ lifecycle cutover; stop-first deployment is the downtime-accepting fallback.
 - Storage engine initialized
 - Active single-writer storage lease acquired
 - Domain actors started
+- No permanent session cleanup failure
 - Auth configuration validated during boot
 - Listener startup completed
 - Not in shutdown handoff
@@ -147,6 +150,8 @@ GET /readyz
     "storage": "ok",
     "storage_writer_lease": "ok",
     "domains_initialized": "ok",
+    "domains_healthy": "ok",
+    "session_cleanup": "ok",
     "auth_configuration": "ok",
     "startup_complete": "ok",
     "accepting_traffic": "ok"
@@ -156,6 +161,7 @@ GET /readyz
 **Criteria**: 
 - Storage engine initialized and holding the active single-writer lease
 - All domain actors started
+- No permanent session cleanup failure
 - Auth configuration validated during boot
 - TCP/WebSocket listeners bound
 - Not in shutdown handoff

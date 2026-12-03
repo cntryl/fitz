@@ -185,24 +185,47 @@ impl SessionAuthenticator {
         )
     }
 
-    fn log_connect_failure(&self, session_id: u64, compact: &str, stage: &str, error: &str) {
+    async fn log_connect_failure(&self, session_id: u64, compact: &str, stage: &str, error: &str) {
         const MAX_LOGGED_ERROR_CHARS: usize = 512;
+
+        if let Some(session) = self.registry.session(session_id) {
+            let metric = match session.transport_kind {
+                crate::session::TransportKind::Tcp => "fitz_admission_rejections_tcp_auth_total",
+                crate::session::TransportKind::WebSocket => {
+                    "fitz_admission_rejections_websocket_auth_total"
+                }
+            };
+            crate::observability::counter_inc(metric);
+        }
 
         if let ConnectDiagnosticsGrant::Suppressed {
             suppressed_in_window,
         } = self.connect_diagnostics_budget.acquire_now()
         {
             // Terse and cheap: no token hashing, decoding, or claim parsing.
-            warn!(
-                session_id,
-                stage,
-                suppressed_in_window,
-                "Ingress: CONNECT authentication failed (diagnostics suppressed)"
-            );
+            if suppressed_in_window.is_power_of_two() {
+                warn!(
+                    session_id,
+                    stage,
+                    suppressed_in_window,
+                    "Ingress: CONNECT authentication failed (diagnostics suppressed)"
+                );
+            }
             return;
         }
 
-        let diagnostics = crate::auth::jwt_failure_diagnostics(compact, &self.auth_claims_config);
+        let compact = compact.to_owned();
+        let claims_config = self.auth_claims_config.clone();
+        let Ok(diagnostics) = crate::api::authentication::jwt_cpu(move || {
+            Ok(crate::auth::jwt_failure_diagnostics(
+                &compact,
+                &claims_config,
+            ))
+        })
+        .await
+        else {
+            return;
+        };
         let mut error_characters = error.chars();
         let mut bounded_error = error_characters
             .by_ref()
@@ -290,6 +313,12 @@ impl SessionAuthenticator {
         if connect.is_some() && entry.authenticated {
             drop(entry);
             return Err(self.reject_completed_connect(session_id));
+        }
+
+        if !entry.authenticated && entry.metadata.connect_deadline_expired() {
+            return Err(IngressDecision::Close(
+                "CONNECT deadline exceeded".to_string(),
+            ));
         }
 
         let control_reply_family = entry.route_family;
@@ -475,7 +504,10 @@ impl SessionAuthenticator {
             "Ingress: verifying CONNECT JWT"
         );
 
-        let unverified = crate::auth::parse_jwt_noverify(compact);
+        let token = compact.to_owned();
+        let unverified =
+            crate::api::authentication::jwt_cpu(move || crate::auth::parse_jwt_noverify(&token))
+                .await;
         let verified = match unverified {
             Ok(raw)
                 if crate::api::workload_identity::is_aws_issuer(&raw.iss)
@@ -515,7 +547,8 @@ impl SessionAuthenticator {
                                 compact,
                                 "route_family_resolution",
                                 &error,
-                            );
+                            )
+                            .await;
                             return Err(self.reject_connect(
                                 session_id,
                                 &ConnectRefusal {
@@ -528,7 +561,8 @@ impl SessionAuthenticator {
                 Ok((verified.permissions, verified.claims, route_family))
             }
             Err(error) => {
-                self.log_connect_failure(session_id, compact, "jwt_verification", &error);
+                self.log_connect_failure(session_id, compact, "jwt_verification", &error)
+                    .await;
                 Err(self.reject_connect(
                     session_id,
                     &ConnectRefusal {
@@ -574,7 +608,8 @@ impl SessionAuthenticator {
                     compact,
                     "workload_identity",
                     "workload authentication rejected",
-                );
+                )
+                .await;
                 Err(self.reject_connect(
                     session_id,
                     &ConnectRefusal {

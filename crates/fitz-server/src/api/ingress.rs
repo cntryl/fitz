@@ -23,6 +23,41 @@ pub const HTTP_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// Maximum lifetime for a non-upgraded HTTP connection.
 pub const HTTP_CONNECTION_MAX_LIFETIME: Duration = Duration::from_mins(1);
 
+pub(crate) struct PendingConnectPermit {
+    _permit: tokio::sync::OwnedSemaphorePermit,
+}
+
+pub(crate) async fn within_connect_deadline<T>(
+    future: impl std::future::Future<Output = T>,
+    authenticated: bool,
+    deadline: tokio::time::Instant,
+    timeout_metric: &'static str,
+) -> Result<T, String> {
+    if authenticated {
+        return Ok(future.await);
+    }
+    let result = if tokio::time::Instant::now() >= deadline {
+        Err(())
+    } else {
+        tokio::time::timeout_at(deadline, future)
+            .await
+            .map_err(|_| ())
+    };
+    match result {
+        Ok(value) if tokio::time::Instant::now() < deadline => Ok(value),
+        Ok(_) | Err(()) => {
+            crate::observability::counter_inc(timeout_metric);
+            Err("CONNECT deadline exceeded".to_string())
+        }
+    }
+}
+
+impl Drop for PendingConnectPermit {
+    fn drop(&mut self) {
+        crate::observability::gauge_dec("fitz_pending_handshakes");
+    }
+}
+
 /// Configuration for ingress transports
 #[derive(Debug, Clone)]
 pub struct IngressConfig {
@@ -30,11 +65,14 @@ pub struct IngressConfig {
     pub max_frame_size: usize,
     /// Maximum number of concurrent connections
     pub max_connections: usize,
+    /// Maximum concurrent connection handshakes across transports.
+    pub max_pending_connects: usize,
     /// Bounded channel capacity between transport and runtime
     pub channel_capacity: usize,
     /// Timeout for backpressure retry
     pub backpressure_timeout: Duration,
     connection_limiter: Arc<tokio::sync::Semaphore>,
+    pending_connect_limiter: Arc<tokio::sync::Semaphore>,
     buffer_bytes: Arc<tokio::sync::Semaphore>,
 }
 
@@ -43,9 +81,11 @@ impl Default for IngressConfig {
         Self {
             max_frame_size: 1024 * 1024, // 1 MB
             max_connections: 10_000,
+            max_pending_connects: 256,
             channel_capacity: 10_000,
             backpressure_timeout: Duration::from_millis(1),
             connection_limiter: Arc::new(tokio::sync::Semaphore::new(10_000)),
+            pending_connect_limiter: Arc::new(tokio::sync::Semaphore::new(256)),
             buffer_bytes: Arc::new(tokio::sync::Semaphore::new(
                 super::buffer_budget::TRANSPORT_BUFFER_BYTES,
             )),
@@ -76,7 +116,28 @@ impl IngressConfig {
     pub fn with_max_connections(mut self, max: usize) -> Self {
         self.max_connections = max;
         self.connection_limiter = Arc::new(tokio::sync::Semaphore::new(max));
+        self.max_pending_connects = self.max_pending_connects.min(max);
+        self.pending_connect_limiter =
+            Arc::new(tokio::sync::Semaphore::new(self.max_pending_connects));
         self
+    }
+
+    /// Set the shared pending-handshake limit.
+    #[must_use]
+    pub fn with_max_pending_connects(mut self, max: usize) -> Self {
+        self.max_pending_connects = max;
+        self.pending_connect_limiter = Arc::new(tokio::sync::Semaphore::new(max));
+        self
+    }
+
+    pub(crate) fn try_pending_connect(&self) -> Option<PendingConnectPermit> {
+        let permit = self
+            .pending_connect_limiter
+            .clone()
+            .try_acquire_owned()
+            .ok()?;
+        crate::observability::gauge_inc("fitz_pending_handshakes");
+        Some(PendingConnectPermit { _permit: permit })
     }
 
     #[must_use]
@@ -137,6 +198,26 @@ impl std::error::Error for IngressError {}
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn should_cancel_unfinished_handshake_work_at_deadline() {
+        // Arrange
+        let (sender, receiver) = tokio::sync::oneshot::channel::<()>();
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(20);
+
+        // Act
+        let result = within_connect_deadline(
+            receiver,
+            false,
+            deadline,
+            "fitz_test_handshake_timeout_total",
+        )
+        .await;
+
+        // Assert
+        assert!(result.is_err());
+        assert!(sender.send(()).is_err());
+    }
+
     #[test]
     fn should_create_default_ingress_config() {
         // Arrange
@@ -184,6 +265,35 @@ mod tests {
         // Assert
         assert!(second.is_err());
         assert!(after_release.is_ok());
+    }
+
+    #[test]
+    fn should_recover_shared_pending_capacity_when_permit_is_dropped() {
+        // Arrange
+        let config = IngressConfig::default().with_max_connections(1);
+        let clone = config.clone();
+        let permit = config.try_pending_connect().expect("pending permit");
+
+        // Act
+        let full = clone.try_pending_connect().is_none();
+        drop(permit);
+        let recovered = clone.try_pending_connect().is_some();
+
+        // Assert
+        assert!(full);
+        assert!(recovered);
+    }
+
+    #[test]
+    fn should_keep_an_explicit_pending_limit_when_connections_are_set_later() {
+        // Arrange
+        let config = IngressConfig::default().with_max_pending_connects(5);
+
+        // Act
+        let config = config.with_max_connections(100);
+
+        // Assert
+        assert_eq!(config.max_pending_connects, 5);
     }
 
     #[test]

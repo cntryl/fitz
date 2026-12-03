@@ -47,9 +47,14 @@ impl RuntimeIngress {
         };
         let cleanup = super::session_cleanup_coordinator::SessionCleanupCoordinator {
             pending_session_cleanups: Arc::new(DashMap::new()),
+            inflight_session_cleanups: DashMap::new(),
             cleanup_wake: Arc::new(tokio::sync::Notify::new()),
             cleanup_worker_started: Arc::new(AtomicBool::new(false)),
-            cleanup_shutdown: Arc::new(AtomicBool::new(false)),
+            cleanup_shutdown: Arc::new(std::sync::atomic::AtomicU8::new(0)),
+            reservations: Arc::new(DashMap::new()),
+            reservation_capacity: Arc::new(tokio::sync::Semaphore::new(10_000)),
+            permanently_failed: Arc::new(AtomicBool::new(false)),
+            failure_reports: std::sync::atomic::AtomicU64::new(0),
             cleanup_permits: Arc::new(tokio::sync::Semaphore::new(
                 super::session_cleanup_coordinator::SESSION_CLEANUP_CONCURRENCY,
             )),
@@ -84,6 +89,17 @@ impl RuntimeIngress {
             cleanup,
             dispatcher,
         }
+    }
+
+    pub(crate) fn with_cleanup_capacity(mut self, capacity: usize) -> Self {
+        self.cleanup.reservation_capacity = Arc::new(tokio::sync::Semaphore::new(capacity));
+        self
+    }
+
+    pub(crate) fn cleanup_permanently_failed(&self) -> bool {
+        self.cleanup
+            .permanently_failed
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Set the event handler for session events

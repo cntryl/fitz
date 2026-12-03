@@ -55,6 +55,88 @@ async fn should_remove_complete_session_lifecycle_state_on_close() {
 }
 
 #[tokio::test]
+async fn should_refuse_expired_connect_on_each_transport() {
+    // Arrange
+    let ingress = RuntimeIngress::new(false);
+    for (session_id, transport) in [(301, TransportKind::Tcp), (302, TransportKind::WebSocket)] {
+        let mut session = make_session_info(session_id, transport);
+        session.metadata = Arc::new(SessionMetadata::new().with_connect_deadline(
+            std::time::Instant::now().checked_sub(Duration::from_secs(1)).unwrap(),
+        ));
+        ingress.on_open(session).await.unwrap();
+
+        // Act
+        let result = ingress.on_frame(session_id, ChannelId::Control, MessageType::CONNECT, connect_payload(""), None).await;
+
+        // Assert
+        assert!(matches!(result, IngressDecision::Close(_)));
+        assert!(!ingress.get_session(session_id).unwrap().authenticated);
+        ingress.on_close(session_id, CloseReason::ClientClose).await;
+    }
+}
+
+#[tokio::test]
+async fn should_invalidate_session_before_waiting_for_cleanup() {
+    // Arrange
+    let router = Arc::new(crate::runtime::Router::new());
+    let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
+    let (release_tx, release_rx) = crossbeam_channel::bounded(1);
+    let sink = Arc::new(BlockingSessionCleanupSink {
+        entered: entered_tx,
+        release: release_rx,
+        blocked_sessions: Mutex::new(std::collections::HashSet::new()),
+    });
+    for domain in DispatchDomain::SESSION_CLEANUP_ORDER {
+        router.register_domain_pattern(domain.as_str(), sink.clone());
+    }
+    let ingress = Arc::new(make_cleanup_ingress(router, AdminReadModel::new()));
+    let session_id = 110;
+    ingress.on_open(make_session_info(session_id, TransportKind::Tcp)).await.unwrap();
+    let closing = ingress.clone();
+    let close = tokio::spawn(async move { closing.on_close(session_id, CloseReason::ClientClose).await });
+    tokio::task::spawn_blocking(move || entered_rx.recv_timeout(Duration::from_secs(1))).await.unwrap().unwrap();
+
+    // Act
+    let result = ingress.on_frame(session_id, ChannelId::Control, MessageType::CONNECT, connect_payload(""), None).await;
+    release_tx.send(()).unwrap();
+    close.await.unwrap();
+
+    // Assert
+    assert!(matches!(result, IngressDecision::Close(_)));
+}
+
+#[tokio::test]
+async fn should_reserve_cleanup_capacity_until_domain_handoff_completes() {
+    // Arrange
+    let router = Arc::new(crate::runtime::Router::new());
+    let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
+    let (release_tx, release_rx) = crossbeam_channel::bounded(1);
+    let sink = Arc::new(BlockingSessionCleanupSink {
+        entered: entered_tx,
+        release: release_rx,
+        blocked_sessions: Mutex::new(std::collections::HashSet::new()),
+    });
+    for domain in DispatchDomain::SESSION_CLEANUP_ORDER {
+        router.register_domain_pattern(domain.as_str(), sink.clone());
+    }
+    let ingress = Arc::new(make_cleanup_ingress(router, AdminReadModel::new()).with_cleanup_capacity(1));
+    ingress.on_open(make_session_info(111, TransportKind::Tcp)).await.unwrap();
+    let closing = ingress.clone();
+    let close = tokio::spawn(async move { closing.on_close(111, CloseReason::ClientClose).await });
+    tokio::task::spawn_blocking(move || entered_rx.recv_timeout(Duration::from_secs(1))).await.unwrap().unwrap();
+
+    // Act
+    let rejected = ingress.on_open(make_session_info(112, TransportKind::Tcp)).await;
+    release_tx.send(()).unwrap();
+    close.await.unwrap();
+    let recovered = ingress.on_open(make_session_info(112, TransportKind::Tcp)).await;
+
+    // Assert
+    assert!(rejected.is_err());
+    assert_eq!(recovered, Ok(112));
+}
+
+#[tokio::test]
 async fn should_apply_shutdown_barrier_to_session_lifecycle() {
     // Arrange
     let router = Arc::new(crate::runtime::Router::new());
@@ -290,16 +372,11 @@ async fn should_retry_pending_session_cleanup_without_later_traffic() {
 }
 
 #[tokio::test]
-async fn should_abandon_permanently_failing_session_cleanup() {
-    // Arrange: never register Queue's sink, so its cleanup can never
-    // succeed. Without a give-up threshold, the retry worker would keep
-    // this ticket pending forever (capped-but-endless exponential backoff),
-    // so the pending gauge would never return to zero for a genuinely dead
-    // domain actor.
-    let collector = crate::observability::metrics();
+async fn should_fail_closed_on_permanent_cleanup_failure() {
+    // Arrange
     let router = Arc::new(crate::runtime::Router::new());
     let admin_read_model = AdminReadModel::new();
-    let ingress = make_cleanup_ingress(router.clone(), admin_read_model);
+    let ingress = Arc::new(make_cleanup_ingress(router.clone(), admin_read_model));
     let session_id = 90;
     let mut session = make_session_info(session_id, TransportKind::Tcp);
     session.route_family = RouteFamily::new(90);
@@ -312,48 +389,26 @@ async fn should_abandon_permanently_failing_session_cleanup() {
         router.register_domain_pattern(domain.as_str(), sink);
     }
 
+    let runtime = crate::boot::Runtime::new(router);
+    runtime.attach_ingress(ingress.clone());
+    runtime.mark_storage_ready();
+    runtime.mark_domains_ready();
+    runtime.mark_auth_config_ready();
+    runtime.mark_startup_complete();
+    assert!(runtime.is_ready_for_traffic());
     ingress.on_open(session).await.unwrap();
+
+    // Act
     ingress.on_close(session_id, CloseReason::ClientClose).await;
+
+    // Assert
     assert!(ingress
         .cleanup
         .pending_session_cleanups
         .contains_key(&session_id));
-    let permanent_failures_before =
-        collector.counter_get(obs::METRIC_SESSION_CLEANUP_PERMANENT_FAILURES);
-
-    // Act: Queue's sink is intentionally never registered, so this ticket
-    // can never succeed - the worker must eventually give up.
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while ingress
-            .cleanup
-            .pending_session_cleanups
-            .contains_key(&session_id)
-        {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("cleanup worker should give up instead of retrying forever");
-
-    // Assert
-    assert!(!ingress
-        .cleanup
-        .pending_session_cleanups
-        .contains_key(&session_id));
-    assert!(
-        collector.counter_get(obs::METRIC_SESSION_CLEANUP_PERMANENT_FAILURES)
-            > permanent_failures_before,
-        "expected a permanent-failure metric increment"
-    );
-    // The pending gauge is a process-global value that every live ingress
-    // overwrites with its own pending count, so an absolute assertion on it
-    // measures whatever other tests are doing. Assert the state the gauge is
-    // derived from instead: this ingress dropped the ticket rather than
-    // retrying it forever.
-    assert!(
-        ingress.cleanup.pending_session_cleanups.is_empty(),
-        "no cleanup should remain pending after giving up"
-    );
+    assert!(ingress.cleanup_permanently_failed());
+    assert!(!runtime.is_ready_for_traffic());
+    assert!(ingress.cleanup.reservations.contains_key(&session_id));
 }
 
 #[tokio::test]
@@ -427,6 +482,72 @@ async fn should_cleanup_real_notice_domain_subscription_on_close() {
     assert_eq!(notice_sink.subscription_count(), Ok(0));
     assert!(admin_read_model.notice_subscriptions(None, None).is_empty());
     assert!(subscriber_mailbox.receiver().try_recv().is_err());
+}
+
+struct SaturatedNoticeCleanup {
+    domain: Arc<NoticeDomain>,
+    saturated: std::sync::atomic::AtomicBool,
+}
+
+impl MailboxSink for SaturatedNoticeCleanup {
+    fn deliver(&self, envelope: Envelope) -> Result<(), DeliveryError> {
+        self.domain.deliver(envelope)
+    }
+
+    fn deliver_high_priority(&self, envelope: Envelope) -> Result<(), DeliveryError> {
+        if self.saturated.load(Ordering::Acquire) && envelope.payload::<crate::runtime::SessionCleanup>().is_some() {
+            return Err(DeliveryError::HighLaneFull { capacity: 1, current_len: 1 });
+        }
+        self.domain.deliver_high_priority(envelope)
+    }
+}
+
+#[tokio::test]
+async fn should_retry_simultaneous_disconnects_into_the_real_notice_domain() {
+    // Arrange
+    let family = RouteFamily::new(91);
+    let router = Arc::new(crate::runtime::Router::new());
+    let admin = AdminReadModel::new();
+    let notice = Arc::new(NoticeDomain::new_with_families(router.clone(), admin.notice.clone(), &[family]));
+    let gate = Arc::new(SaturatedNoticeCleanup { domain: notice.clone(), saturated: std::sync::atomic::AtomicBool::new(true) });
+    router.register_domain_pattern("notice", gate.clone());
+    register_fallback_cleanup_domains(&router, DispatchDomain::Notice);
+    let ingress = Arc::new(make_cleanup_ingress(router.clone(), admin));
+    let route = "notice://acme/app/events";
+    for session_id in [201_u64, 202] {
+        let mut session = make_session_info(session_id, TransportKind::Tcp);
+        session.route_family = family;
+        ingress.on_open(session).await.unwrap();
+        let address = crate::runtime::routing::session_inbox_address(family, session_id);
+        let mailbox = Arc::new(Mailbox::new(8));
+        router.register(address.clone(), mailbox.clone());
+        notice.deliver(crate::testkit::domain_request(address, RouteAddress::new(family, Route::new(route)),
+            FrameContext::new(session_id, ChannelId::Sub, MessageType::new(501), encode_notice_subscribe(route), family))).unwrap();
+        mailbox.receiver().recv_timeout(Duration::from_secs(1)).unwrap();
+    }
+    assert_eq!(notice.subscription_count(), Ok(2));
+    ingress.drain_session_cleanups().await;
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while ingress.cleanup.cleanup_worker_started.load(Ordering::Acquire) {
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+
+    // Act
+    tokio::join!(ingress.on_close(201, CloseReason::ClientClose), ingress.on_close(202, CloseReason::ClientClose));
+    assert_eq!(ingress.session_count(), 0);
+    assert_eq!(ingress.cleanup.pending_session_cleanups.len(), 2);
+    gate.saturated.store(false, Ordering::Release);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !ingress.cleanup.pending_session_cleanups.is_empty() || notice.subscription_count() != Ok(0) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("real Notice cleanup should eventually complete");
+
+    // Assert
+    assert_eq!(notice.subscription_count(), Ok(0));
+    assert!(ingress.cleanup.reservations.is_empty());
+    assert!(!ingress.cleanup_permanently_failed());
 }
 
 #[tokio::test]
@@ -577,13 +698,8 @@ impl MailboxSink for StickySessionFailureSink {
 }
 
 #[tokio::test]
-async fn should_retry_stuck_cleanup_for_full_window_while_other_tickets_progress() {
+async fn should_retry_stuck_cleanup_while_other_tickets_progress() {
     // Arrange
-    // The give-up threshold is documented as ~2.3s of retrying,
-    // derived from an exponential backoff. That backoff is worker-global and
-    // is reset to its 10ms floor whenever *any other* ticket succeeds, so
-    // under normal session churn a stuck ticket must not be abandoned in a
-    // small fraction of the intended window.
     let router = Arc::new(crate::runtime::Router::new());
     let admin_read_model = AdminReadModel::new();
     let ingress = Arc::new(make_cleanup_ingress(router.clone(), admin_read_model));
@@ -628,25 +744,35 @@ async fn should_retry_stuck_cleanup_for_full_window_while_other_tickets_progress
         }
     });
 
-    let started = std::time::Instant::now();
-    tokio::time::timeout(Duration::from_secs(15), async {
-        while ingress
-            .cleanup
-            .pending_session_cleanups
-            .contains_key(&stuck_session_id)
-        {
-            tokio::time::sleep(Duration::from_millis(5)).await;
+    churn.await.expect("churn task");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while ingress.cleanup.pending_session_cleanups.len() > 1 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
-    })
-    .await
-    .expect("stuck cleanup ticket should eventually be given up on");
-    let elapsed = started.elapsed();
-    churn.abort();
+    }).await.expect("other cleanup tickets should progress");
 
     // Assert
-    assert!(
-        elapsed >= Duration::from_secs(1),
-        "stuck ticket abandoned after only {elapsed:?}; concurrent progress on other \
-         tickets must not collapse its retry window"
+    assert!(ingress.cleanup.pending_session_cleanups.contains_key(&stuck_session_id));
+    assert!(!ingress.cleanup_permanently_failed());
+}
+
+#[tokio::test]
+async fn should_report_one_cleanup_failure_when_cleanup_capacity_is_closed() {
+    // Arrange
+    let router = Arc::new(crate::runtime::Router::new());
+    let ingress = make_cleanup_ingress(router, AdminReadModel::new());
+    ingress.on_open(make_session_info(131, TransportKind::Tcp)).await.unwrap();
+    ingress.cleanup.cleanup_permits.close();
+
+    // Act
+    ingress.on_close(131, CloseReason::ClientClose).await;
+
+    // Assert
+    assert_eq!(
+        ingress
+            .cleanup
+            .failure_reports
+            .load(std::sync::atomic::Ordering::Relaxed),
+        1
     );
 }

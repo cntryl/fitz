@@ -472,6 +472,11 @@ impl Router {
         envelope
     }
 
+    /// Invalidate work already admitted for a disconnected session.
+    pub fn invalidate_session_work(&self, family: super::routing::RouteFamily, session_id: u64) {
+        self.session_work.close(family, session_id);
+    }
+
     /// Create a new router with an empty registry
     #[must_use]
     pub fn new() -> Self {
@@ -671,6 +676,7 @@ impl Router {
     /// - Managed actors read high-priority envelopes before normal data messages
     pub fn route_high_priority(&self, envelope: Envelope) -> Result<(), RouteError> {
         let envelope = self.retain_session_work(envelope);
+        let is_cleanup = envelope.payload::<super::SessionCleanup>().is_some();
         let dest = envelope.destination().clone();
 
         // Mirror `route()`'s exact-then-domain-pattern fallback. Every
@@ -687,13 +693,23 @@ impl Router {
         let sink = self
             .resolve_sink_for_route(&dest, fallback_domain)
             .ok_or_else(|| {
-                Self::route_not_found(&dest, domain, MissingRouteKind::ExactOrDomainPattern)
+                if is_cleanup {
+                    debug!(destination = %dest, "Router: cleanup route unavailable");
+                    Self::record_route_mismatch();
+                    RouteError::RouteNotFound(dest.clone())
+                } else {
+                    Self::route_not_found(&dest, domain, MissingRouteKind::ExactOrDomainPattern)
+                }
             })?;
 
         match Self::catch_sink_panic(|| sink.deliver_high_priority(envelope)) {
             Ok(()) => Ok(()),
             Err(e) => {
-                warn!(destination = %dest, error = %e, "Router: high-priority delivery failed");
+                if is_cleanup {
+                    debug!(destination = %dest, error = %e, "Router: cleanup delivery failed");
+                } else {
+                    warn!(destination = %dest, error = %e, "Router: high-priority delivery failed");
+                }
                 Self::record_delivery_failure(&e);
                 Err(RouteError::DeliveryFailed(dest, e))
             }

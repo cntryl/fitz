@@ -2,6 +2,26 @@
 
 Internal end-to-end tests and fixtures for the Fitz workspace.
 
+The separate-process connection storm workload is opt-in. Build a broker, then
+provide the executable path:
+
+```sh
+cargo build -p fitz --bin fitz --release --locked
+FITZ_STORM_BINARY="$PWD/target/release/fitz" cargo test -p fitz-e2e --test connection_storm -- --ignored --nocapture
+```
+
+Run the same driver against baseline and candidate executables on the same host.
+It uses local test-only HMAC credentials and memory storage. Each transport gets
+three waves of 1,000 attempts with 32 established clients; a quarter of attempts
+stall, a quarter use invalid credentials, and the remainder authenticate and
+disconnect. Output includes attempt and established-request latency, sampled
+process CPU, resident memory and file descriptors, admission and cleanup metrics,
+and recovery where the broker exposes the required gauges. `ps` and `lsof` must
+be available for process samples.
+The output also reports how long the driver took to offer each wave, its 99th
+percentile task launch delay, and its own resource samples; check those before
+attributing a result to the broker.
+
 ## Single-event Stream Sync latency
 
 Build the release broker and the external TCP driver from the workspace root.
