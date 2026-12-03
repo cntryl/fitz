@@ -173,6 +173,25 @@ impl AdminRouteFamilyAccess {
 }
 
 impl AdminAuth {
+    #[cfg(test)]
+    pub(crate) fn protected_for_tests() -> Self {
+        Self {
+            settings: Arc::new(Some(AdminAuthSettings {
+                username: ROOT_USERNAME.to_owned(),
+                password_hash: String::new(),
+                jwt_secret: uuid::Uuid::new_v4().to_string(),
+                session_ttl_secs: DEFAULT_SESSION_TTL_SECS,
+                cookie_secure: true,
+                public_origin: None,
+                route_family_access: AdminRouteFamilyAccess::wildcard(),
+            })),
+            mode: AdminAuthMode::Protected,
+            oidc: None,
+            provisioned_route_families: Arc::default(),
+            login_rate_limiter: Arc::default(),
+        }
+    }
+
     pub fn from_env() -> Self {
         let mut mode = match std::env::var("FITZ_ADMIN_AUTH_MODE") {
             Ok(value) if value.eq_ignore_ascii_case("open") => AdminAuthMode::Open,

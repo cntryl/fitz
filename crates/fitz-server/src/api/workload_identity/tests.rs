@@ -52,14 +52,11 @@ impl Fixture {
     fn from_document(issuer: String, document: &Value) -> Self {
         let trust = WorkloadIdentityTrust::parse(&serde_json::to_vec(document).unwrap()).unwrap();
         let signing_key = RsaKeyPair::generate(KeySize::Rsa2048).unwrap();
-        let public = signing_key.public_key();
-        let keys = json!({"keys": [{
-            "kid": KID, "kty": "RSA", "alg": "RS256", "use": "sig",
-            "n": URL_SAFE_NO_PAD.encode(public.modulus().big_endian_without_leading_zero()),
-            "e": URL_SAFE_NO_PAD.encode(public.exponent().big_endian_without_leading_zero())
-        }]});
-        crate::api::jwks::cache_jwks_from_json(&trust.issuers[&issuer].jwks_url, &keys.to_string())
-            .unwrap();
+        crate::api::jwks::cache_jwks_from_json(
+            &trust.issuers[&issuer].jwks_url,
+            &key_set(KID, &signing_key),
+        )
+        .unwrap();
         Self {
             trust: Arc::new(trust),
             issuer,
@@ -92,21 +89,7 @@ impl Fixture {
     }
 
     fn sign(&self, claims: &Value) -> String {
-        let input = format!(
-            "{}.{}",
-            URL_SAFE_NO_PAD.encode(json!({"alg": "RS256", "kid": KID}).to_string()),
-            URL_SAFE_NO_PAD.encode(claims.to_string()),
-        );
-        let mut signature = vec![0; self.signing_key.public_modulus_len()];
-        self.signing_key
-            .sign(
-                &RSA_PKCS1_SHA256,
-                &SystemRandom::new(),
-                input.as_bytes(),
-                &mut signature,
-            )
-            .unwrap();
-        format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature))
+        sign(KID, &self.signing_key, claims)
     }
 
     async fn verify(&self, claims: &Value) -> Result<WorkloadSession, String> {
@@ -440,6 +423,27 @@ async fn should_deny_new_operations_after_the_established_session_token_expires(
     assert!(!allowed);
 }
 
+struct CleanupSink;
+
+impl crate::runtime::MailboxSink for CleanupSink {
+    fn deliver(
+        &self,
+        envelope: crate::runtime::Envelope,
+    ) -> Result<(), crate::runtime::DeliveryError> {
+        assert!(envelope
+            .payload::<crate::runtime::SessionCleanup>()
+            .is_some());
+        Ok(())
+    }
+
+    fn deliver_high_priority(
+        &self,
+        envelope: crate::runtime::Envelope,
+    ) -> Result<(), crate::runtime::DeliveryError> {
+        self.deliver(envelope)
+    }
+}
+
 fn ready_runtime(
     boot: &BootConfig,
 ) -> (
@@ -447,7 +451,10 @@ fn ready_runtime(
     crate::api::ingress::IngressConfig,
     crate::boot::Runtime,
 ) {
-    let (_, ingress, config, runtime) = crate::boot::runtime::init(boot).unwrap();
+    let (router, ingress, config, runtime) = crate::boot::runtime::init(boot).unwrap();
+    for domain in crate::runtime::DomainKind::SESSION_CLEANUP_ORDER {
+        router.register_domain_pattern(domain.as_str(), Arc::new(CleanupSink));
+    }
     runtime.mark_auth_config_ready();
     runtime.mark_storage_ready();
     runtime.mark_domains_ready();
@@ -460,7 +467,36 @@ async fn stop(listener: ListenerHandle) {
     listener.join.await.unwrap();
 }
 
+fn key_set(kid: &str, signing_key: &RsaKeyPair) -> String {
+    let public = signing_key.public_key();
+    json!({"keys": [{
+        "kid": kid, "kty": "RSA", "alg": "RS256", "use": "sig",
+        "n": URL_SAFE_NO_PAD.encode(public.modulus().big_endian_without_leading_zero()),
+        "e": URL_SAFE_NO_PAD.encode(public.exponent().big_endian_without_leading_zero())
+    }]})
+    .to_string()
+}
+
+fn sign(kid: &str, key: &RsaKeyPair, claims: &Value) -> String {
+    let input = format!(
+        "{}.{}",
+        URL_SAFE_NO_PAD.encode(json!({"alg": "RS256", "kid": kid}).to_string()),
+        URL_SAFE_NO_PAD.encode(claims.to_string()),
+    );
+    let mut signature = vec![0; key.public_modulus_len()];
+    key.sign(
+        &RSA_PKCS1_SHA256,
+        &SystemRandom::new(),
+        input.as_bytes(),
+        &mut signature,
+    )
+    .unwrap();
+    format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature))
+}
+
 mod providers;
+mod rotation;
+mod session_boundaries;
 
 #[test]
 fn should_limit_a_flat_aws_wildcard_to_roles_in_the_configured_account() {
