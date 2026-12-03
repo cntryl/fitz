@@ -5,7 +5,7 @@ const AZURE_OBJECT: &str = "4c6d885e-09af-4118-8f36-ed0477a45256";
 const AZURE_CLIENT: &str = "07c6ab56-2dd1-47b8-b6d5-ab40e5ab5898";
 const GOOGLE_SUBJECT: &str = "112010400000000710080";
 
-fn azure_fixture(version: AzureVersion) -> (Fixture, Value) {
+pub(super) fn azure_fixture(version: AzureVersion) -> (Fixture, Value) {
     let tenant = uuid::Uuid::new_v4().to_string();
     let issuer = version.issuer(&tenant);
     let (version_claim, actor_claim, audience) = match version {
@@ -121,10 +121,47 @@ async fn should_authenticate_azure_workloads_across_supported_transports() {
     let (fixture, claims) = azure_fixture(AzureVersion::V2);
 
     // Act
-    let (tcp, websocket) = connect_both(&fixture, &claims).await;
+    let (outcomes, sessions) = connect_both_with_sessions(&fixture, &claims).await;
 
     // Assert
-    assert_eq!((tcp, websocket), (control::HELLO, control::HELLO));
+    assert_eq!(outcomes, (control::HELLO, control::HELLO));
+    assert_eq!(sessions.len(), 2);
+    for session in sessions {
+        assert_eq!(session.route_family.as_u64(), 2);
+        assert!(session.authenticated);
+        assert!(session
+            .permissions_snapshot
+            .allows_route("notice://prod/orders/new", Access::Read));
+        assert!(!session
+            .permissions_snapshot
+            .allows_route("notice://prod/orders/new", Access::Write));
+        assert!(!session
+            .permissions_snapshot
+            .allows_route("notice://elsewhere/orders/new", Access::Read));
+    }
+}
+
+#[tokio::test]
+async fn should_reject_unbound_entra_identity_without_session_grants_across_transports() {
+    // Arrange
+    let (fixture, mut claims) = azure_fixture(AzureVersion::V2);
+    claims["oid"] = json!("5f1e0b7a-e6d1-4f6d-b43f-06e22e121c6e");
+
+    // Act
+    let (outcomes, sessions) = connect_both_with_sessions(&fixture, &claims).await;
+
+    // Assert
+    assert_eq!(
+        outcomes,
+        (control::CONNECT_REJECTED, control::CONNECT_REJECTED)
+    );
+    for session in sessions {
+        assert!(!session.authenticated);
+        assert!(session.claims.is_none());
+        assert!(!session
+            .permissions_snapshot
+            .allows_route("notice://prod/orders/new", Access::Read));
+    }
 }
 
 #[tokio::test]
@@ -142,6 +179,13 @@ async fn should_authenticate_google_workloads_across_supported_transports() {
 }
 
 async fn connect_both(fixture: &Fixture, claims: &Value) -> (u16, u16) {
+    connect_both_with_sessions(fixture, claims).await.0
+}
+
+async fn connect_both_with_sessions(
+    fixture: &Fixture,
+    claims: &Value,
+) -> ((u16, u16), Vec<crate::session::SessionInfo>) {
     let (ingress, config, runtime) = ready_runtime(&fixture.config());
     let tcp_socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let ws_socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -151,7 +195,7 @@ async fn connect_both(fixture: &Fixture, claims: &Value) -> (u16, u16) {
         spawn_tcp_listener_with_bound_socket(tcp_socket, ingress.clone(), &config, runtime.clone())
             .unwrap();
     let ws_listener =
-        spawn_http_listener_with_bound_socket(ws_socket, ingress, &config, runtime, vec![])
+        spawn_http_listener_with_bound_socket(ws_socket, ingress.clone(), &config, runtime, vec![])
             .unwrap();
 
     let token = fixture.sign(claims);
@@ -173,16 +217,18 @@ async fn connect_both(fixture: &Fixture, claims: &Value) -> (u16, u16) {
     })
     .await
     .unwrap();
+    let sessions = ingress.active_sessions();
     drop(tcp);
-    ws.close(None).await.unwrap();
+    let _ = ws.close(None).await;
     stop(tcp_listener).await;
     stop(ws_listener).await;
-    (
+    let outcomes = (
         MessageHeader::decode_wire3(&tcp_frame)
             .unwrap()
             .message_type,
         MessageHeader::decode_wire3(&ws_frame).unwrap().message_type,
-    )
+    );
+    (outcomes, sessions)
 }
 
 #[test]

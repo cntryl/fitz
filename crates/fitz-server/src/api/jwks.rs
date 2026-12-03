@@ -60,13 +60,22 @@ static JWKS_HTTP_CLIENT: Lazy<Result<reqwest::Client, String>> =
 static WORKLOAD_JWKS_CLIENT: Lazy<Result<reqwest::Client, String>> =
     Lazy::new(|| build_jwks_client(true));
 
-fn build_jwks_client(https_only: bool) -> Result<reqwest::Client, String> {
+#[cfg(test)]
+tokio::task_local! {
+    pub(super) static TEST_WORKLOAD_JWKS_CLIENT: reqwest::Client;
+}
+
+pub(super) fn jwks_client_builder(https_only: bool) -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .https_only(https_only)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(JWKS_CONNECT_TIMEOUT)
         .read_timeout(JWKS_READ_TIMEOUT)
         .timeout(JWKS_REQUEST_TIMEOUT)
+}
+
+fn build_jwks_client(https_only: bool) -> Result<reqwest::Client, String> {
+    jwks_client_builder(https_only)
         .build()
         .map_err(|error| format!("build jwks client error: {error}"))
 }
@@ -353,6 +362,11 @@ pub(crate) async fn exact_issuer_key(jwks_url: &str, kid: &str) -> Result<Decodi
         return Ok(key);
     }
     if is_jwks_stale(jwks_url) || claim_forced_refresh(jwks_url) {
+        #[cfg(test)]
+        if let Ok(request) = TEST_WORKLOAD_JWKS_CLIENT.try_with(|client| client.get(jwks_url)) {
+            fetch_jwks_response(request, jwks_url).await?;
+            return lookup().ok_or_else(|| "no matching issuer key".to_owned());
+        }
         let client = WORKLOAD_JWKS_CLIENT
             .as_ref()
             .map_err(std::clone::Clone::clone)?;
