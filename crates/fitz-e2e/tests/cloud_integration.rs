@@ -1,4 +1,6 @@
 mod fixtures;
+#[path = "stream_pressure_support/readback.rs"]
+mod readback;
 
 use fitz::boot::runtime::StorageMode;
 use fixtures::transport::*;
@@ -16,8 +18,7 @@ async fn request(client: &mut TestClient, frame: &[u8], expected: u16) -> Vec<u8
 }
 
 #[tokio::test]
-#[ignore = "requires Sqrzl and FITZ_STORAGE_PROVIDER; run by integration workflows"]
-async fn should_recover_committed_kv_and_stream_from_cloud_with_a_fresh_cache() {
+async fn should_recover_committed_domain_data_from_cloud_with_a_fresh_cache() {
     // Arrange
     let StorageMode::CloudBacked(mut config) = StorageMode::from_env() else {
         panic!("cloud integration requires valid cloud storage configuration");
@@ -29,6 +30,7 @@ async fn should_recover_committed_kv_and_stream_from_cloud_with_a_fresh_cache() 
         .await
         .unwrap();
     let mut client = TestClient::new(server.tcp_addr).await.unwrap();
+    let event = readback::payload(0, 16);
 
     // Act
     let begun = request(&mut client, &build_kv_begin(KV, 1), 100).await;
@@ -37,7 +39,7 @@ async fn should_recover_committed_kv_and_stream_from_cloud_with_a_fresh_cache() 
     request(&mut client, &build_kv_commit(tx, KV, 1), 101).await;
     let begun = request(&mut client, &build_stream_begin(STREAM), 600).await;
     let session = parse_stream_session_id(&begun).unwrap();
-    request(&mut client, &build_stream_append(session, 0, b"event"), 601).await;
+    request(&mut client, &build_stream_append(session, 0, &event), 601).await;
     let mut payload = session.to_be_bytes().to_vec();
     payload.push(1); // Sync persistence waits for cloud storage.
     let mut commit = FrameBuilder::new();
@@ -59,7 +61,10 @@ async fn should_recover_committed_kv_and_stream_from_cloud_with_a_fresh_cache() 
 
     // Assert
     assert_eq!(extract_kv_value(&value).unwrap(), b"value");
-    assert!(events.windows(5).any(|bytes| bytes == b"event"));
+    assert_eq!(
+        readback::verify_page(&events, STREAM, 0, 1, 1, event.len()),
+        Ok(1)
+    );
     drop(client);
     reopened.shutdown().await.unwrap();
 }

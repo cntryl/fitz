@@ -1,16 +1,19 @@
-//! Explicit, separate-process connection storm qualification.
-//!
-//! Run with `FITZ_STORM_BINARY=/absolute/path/to/fitz cargo test -p fitz-e2e
-//! --test connection_storm -- --ignored --nocapture`.
+//! Separate-process connection storm coverage with a larger load for paired broker binaries.
 
 use fitz::protocol::payload_codec::PayloadEncoder;
 use fitz::protocol::wire3::header::{decode_message, encode_message, HeaderFlags};
-use fitz_e2e::testkit::transport::build_connect_frame;
+use fitz::protocol::wire3::{
+    control::CONNECT,
+    extensions::{self, ExtensionDirection, ExtensionField},
+    handshake::Connect,
+    WIRE_VERSION,
+};
 use futures_util::{SinkExt, StreamExt};
+use std::ffi::OsStr;
 use std::net::SocketAddr;
 use std::num::NonZeroU64;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     Arc,
 };
 use std::time::{Duration, Instant};
@@ -19,8 +22,28 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::{tungstenite::Message, MaybeTlsStream, WebSocketStream};
 
 const SECRET: &str = "fitz-storm-local-test-secret";
-const ATTEMPTS: usize = 1_000;
-const CLIENTS: usize = 32;
+#[derive(Clone, Copy)]
+struct StormLoad {
+    attempts: usize,
+    clients: usize,
+    waves: usize,
+    pending_limit: u64,
+}
+
+impl StormLoad {
+    const TEST: Self = Self {
+        attempts: 256,
+        clients: 8,
+        waves: 2,
+        pending_limit: 64,
+    };
+    const QUALIFICATION: Self = Self {
+        attempts: 1_000,
+        clients: 32,
+        waves: 3,
+        pending_limit: 256,
+    };
+}
 
 enum Wire {
     Tcp(TcpStream),
@@ -88,7 +111,34 @@ impl Wire {
     }
 
     async fn handshake(&mut self, jwt: &str) -> Result<u16, String> {
-        self.send(&build_connect_frame("", jwt)).await?;
+        let connect = Connect {
+            min_version: WIRE_VERSION,
+            max_version: WIRE_VERSION,
+            client_caps: 0,
+            jwt: jwt.to_owned(),
+            service_name: String::new(),
+            client_build: String::new(),
+        };
+        let capabilities =
+            extensions::encode_capability_ids(&[]).map_err(|error| error.to_string())?;
+        let body = connect.encode();
+        let payload = extensions::encode_payload(
+            &body,
+            CONNECT,
+            ExtensionDirection::ClientToBroker,
+            &[ExtensionField {
+                field_id: extensions::CAPABILITY_IDS_FIELD_ID,
+                value: &capabilities,
+            }],
+        )
+        .map_err(|error| error.to_string())?;
+        self.send(&encode_message(
+            CONNECT,
+            HeaderFlags::extensions_present(),
+            None,
+            payload.value.as_ref(),
+        ))
+        .await?;
         let frame = self.receive().await?;
         Ok(decode_message(&frame, u32::MAX)
             .map_err(|e| e.to_string())?
@@ -116,12 +166,8 @@ fn metadata_request() -> Vec<u8> {
     encode_message(606, HeaderFlags::none(), NonZeroU64::new(1), &body.finish())
 }
 
-fn available_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+fn reserve_listener() -> std::net::TcpListener {
+    std::net::TcpListener::bind("127.0.0.1:0").expect("reserve a broker port")
 }
 
 struct Broker(std::process::Child);
@@ -132,13 +178,21 @@ impl Drop for Broker {
     }
 }
 
-async fn start_broker() -> (Broker, SocketAddr, SocketAddr, SocketAddr) {
-    let binary = std::env::var_os("FITZ_STORM_BINARY")
-        .expect("set FITZ_STORM_BINARY to a built broker executable");
-    let tcp = SocketAddr::from(([127, 0, 0, 1], available_port()));
-    let http = SocketAddr::from(([127, 0, 0, 1], available_port()));
-    let metrics = SocketAddr::from(([127, 0, 0, 1], available_port()));
-    let child = std::process::Command::new(binary)
+async fn start_broker(
+    binary: &OsStr,
+    pending_limit: u64,
+) -> (Broker, SocketAddr, SocketAddr, SocketAddr) {
+    let listeners = [reserve_listener(), reserve_listener(), reserve_listener()];
+    let [tcp, http, metrics] = listeners
+        .each_ref()
+        .map(|listener| listener.local_addr().unwrap());
+    let mut command = std::process::Command::new(binary);
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("FITZ_") {
+            command.env_remove(key);
+        }
+    }
+    command
         .env("FITZ_BIND_ADDR", "127.0.0.1")
         .env("FITZ_METRICS_BIND_ADDR", "127.0.0.1")
         .env("FITZ_TCP_PORT", tcp.port().to_string())
@@ -150,14 +204,13 @@ async fn start_broker() -> (Broker, SocketAddr, SocketAddr, SocketAddr) {
         .env("FITZ_JWT_AUDIENCES", "fitz-broker")
         .env("FITZ_ROUTE_FAMILY_MAP", "storm=1")
         .env("FITZ_MAX_CONNECTIONS", "10000")
-        .env("FITZ_MAX_PENDING_CONNECTS", "256")
+        .env("FITZ_MAX_PENDING_CONNECTS", pending_limit.to_string())
         .env("OTEL_ENABLED", "false")
         .env("RUST_LOG", "warn")
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut broker = Broker(child);
+        .stderr(std::process::Stdio::inherit());
+    drop(listeners);
+    let mut broker = Broker(command.spawn().expect("start storm broker"));
     let client = reqwest::Client::new();
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
@@ -181,7 +234,11 @@ async fn start_broker() -> (Broker, SocketAddr, SocketAddr, SocketAddr) {
     (broker, tcp, http, metrics)
 }
 
-async fn established(mut wire: Wire, stop: Arc<AtomicBool>) -> Result<Vec<u128>, String> {
+async fn established(
+    mut wire: Wire,
+    stop: Arc<AtomicBool>,
+    replies: Arc<AtomicU64>,
+) -> Result<Vec<u128>, String> {
     let request = metadata_request();
     let mut latencies = Vec::new();
     while !stop.load(Ordering::Acquire) {
@@ -200,6 +257,7 @@ async fn established(mut wire: Wire, stop: Arc<AtomicBool>) -> Result<Vec<u128>,
         })
         .await
         .map_err(|_| "established request timed out".to_string())??;
+        replies.fetch_add(1, Ordering::Relaxed);
         latencies.push(start.elapsed().as_micros());
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
@@ -257,7 +315,10 @@ async fn sample_wave(
     pid: u32,
     done: Arc<AtomicBool>,
 ) -> Vec<(Option<u64>, Vec<String>, String, String)> {
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(2))
+        .build()
+        .unwrap();
     let mut samples = Vec::new();
     while !done.load(Ordering::Acquire) {
         if let Ok(response) = client.get(format!("http://{metrics}/metrics")).send().await {
@@ -351,22 +412,26 @@ async fn run_transport(
     metrics: SocketAddr,
     pid: u32,
     websocket: bool,
-) {
+    load: StormLoad,
+) -> usize {
     let valid = Arc::new(test_jwt(SECRET));
     let invalid = Arc::new(test_jwt("wrong-secret"));
     let stop = Arc::new(AtomicBool::new(false));
+    let replies = Arc::new(AtomicU64::new(0));
     let mut clients = tokio::task::JoinSet::new();
-    for _ in 0..CLIENTS {
+    for _ in 0..load.clients {
         let mut wire = Wire::open(tcp, http, websocket).await.unwrap();
         assert_eq!(wire.handshake(&valid).await.unwrap(), 2);
-        clients.spawn(established(wire, stop.clone()));
+        clients.spawn(established(wire, stop.clone(), replies.clone()));
     }
-    for wave in 0..3 {
+    let mut waves_with_progress = 0;
+    for wave in 0..load.waves {
+        let replies_before = replies.load(Ordering::Relaxed);
         let start = Instant::now();
         let sampling_done = Arc::new(AtomicBool::new(false));
         let collector_task = tokio::spawn(sample_wave(metrics, pid, sampling_done.clone()));
         let mut attempts = tokio::task::JoinSet::new();
-        for index in 0..ATTEMPTS {
+        for index in 0..load.attempts {
             attempts.spawn(attempt(
                 tcp,
                 http,
@@ -380,8 +445,8 @@ async fn run_transport(
         let offered_us = start.elapsed().as_micros();
         let mut succeeded = 0;
         let mut rejected = 0;
-        let mut latency = Vec::with_capacity(ATTEMPTS);
-        let mut launch_delays = Vec::with_capacity(ATTEMPTS);
+        let mut latency = Vec::with_capacity(load.attempts);
+        let mut launch_delays = Vec::with_capacity(load.attempts);
         let mut completed = 0;
         let mut stalled = 0;
         while let Some(result) = attempts.join_next().await {
@@ -395,17 +460,19 @@ async fn run_transport(
             }
             launch_delays.push(launch_delay);
         }
+        waves_with_progress += usize::from(replies.load(Ordering::Relaxed) > replies_before);
         sampling_done.store(true, Ordering::Release);
         let samples = collector_task.await.unwrap();
         latency.sort_unstable();
         launch_delays.sort_unstable();
         let (metrics_text, recovery_ms) = wait_for_recovery(metrics).await;
         let max_pending = samples.iter().filter_map(|sample| sample.0).max();
-        assert!(max_pending.is_none_or(|count| count <= 256));
-        println!("transport={} wave={wave} offered={ATTEMPTS} completed={completed} stalled_offered={stalled} successful={succeeded} rejected_or_failed={rejected} offer_us={offered_us} launch_p99_us={} handshake_p50_us={} handshake_p99_us={} wave_ms={} samples={samples:?} final_metrics={:?} recovery_ms={:?}",
-            if websocket { "websocket" } else { "tcp" }, launch_delays[ATTEMPTS*99/100], latency[latency.len()/2], latency[latency.len()*99/100], start.elapsed().as_millis(),
+        let offered = load.attempts;
+        assert!(max_pending.is_none_or(|count| count <= load.pending_limit));
+        println!("transport={} wave={wave} offered={offered} completed={completed} stalled_offered={stalled} successful={succeeded} rejected_or_failed={rejected} offer_us={offered_us} launch_p99_us={} handshake_p50_us={} handshake_p99_us={} wave_ms={} samples={samples:?} final_metrics={:?} recovery_ms={:?}",
+            if websocket { "websocket" } else { "tcp" }, launch_delays[offered*99/100], latency[latency.len()/2], latency[latency.len()*99/100], start.elapsed().as_millis(),
             metrics_text.lines().filter(|line| line.starts_with("fitz_pending_handshakes ") || line.starts_with("fitz_session_cleanup_pending ") || line.starts_with("fitz_session_cleanup_oldest_age_ms ") || line.starts_with("fitz_session_cleanup_inflight ") || line.starts_with("fitz_session_cleanup_inflight_oldest_age_ms ") || line.starts_with("fitz_admission_rejections_")).collect::<Vec<_>>(), recovery_ms);
-        assert_eq!(completed, ATTEMPTS);
+        assert_eq!(completed, offered);
         assert!(
             succeeded > 0,
             "no valid connections completed during the wave"
@@ -444,18 +511,31 @@ async fn run_transport(
         latencies[latencies.len() / 2],
         latencies[latencies.len() * 99 / 100]
     );
+    waves_with_progress
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "explicit separate-process storm qualification"]
 async fn should_preserve_established_client_progress_during_connection_storms() {
     // Arrange
-    let (broker, tcp, http, metrics) = start_broker().await;
+    let override_binary = std::env::var_os("FITZ_STORM_BINARY");
+    let (binary, load) = match override_binary.as_deref() {
+        Some(binary) => (binary, StormLoad::QUALIFICATION),
+        None => (OsStr::new(env!("CARGO_BIN_EXE_fitz")), StormLoad::TEST),
+    };
+    let (broker, tcp, http, metrics) = start_broker(binary, load.pending_limit).await;
 
     // Act
-    run_transport(tcp, http, metrics, broker.0.id(), false).await;
-    run_transport(tcp, http, metrics, broker.0.id(), true).await;
+    let progress = tokio::time::timeout(Duration::from_secs(90), async {
+        let tcp_progress = run_transport(tcp, http, metrics, broker.0.id(), false, load).await;
+        let ws_progress = run_transport(tcp, http, metrics, broker.0.id(), true, load).await;
+        [tcp_progress, ws_progress]
+    })
+    .await
+    .expect("connection storm exceeded its deadline");
 
     // Assert
-    assert!(broker.0.id() > 0);
+    assert_eq!(
+        progress, [load.waves; 2],
+        "established client progress per wave"
+    );
 }

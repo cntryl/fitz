@@ -85,7 +85,6 @@ pub(super) fn publish(campaign: &Campaign, records: u32) -> u64 {
 }
 
 #[test]
-#[ignore = "requires disposable Sqrzl and AWS CLI; see constrained-runtime.md"]
 fn should_recover_catalog_authorized_fixture_with_current_midge_format() {
     // Arrange
     let campaign = Campaign::new("fixture-format");
@@ -165,7 +164,6 @@ async fn recover() -> serde_json::Value {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires Docker, AWS CLI and pinned Sqrzl; CI runs explicitly"]
 async fn should_recover_s3_wal_larger_than_container_memory_from_empty_cache() {
     // Arrange
     let deadline = CAMPAIGN_LIMIT;

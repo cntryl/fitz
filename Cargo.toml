@@ -36,7 +36,7 @@ base64 = "0.23.1"
 brotli = "9"
 bytes = "1.12"
 chrono = { version = "0.4", features = ["serde"] }
-cntryl-midge = "0.7.0"
+cntryl-midge = "0.8.0"
 crossbeam-channel = "0.5"
 dashmap = "6.2.1"
 flate2 = "1"
@@ -87,7 +87,7 @@ tungstenite = "0.30"
 url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 cntryl-stress = "0.5.1"
-jsonschema = { version = "0.63.2", default-features = false }
+jsonschema = { version = "0.64.1", default-features = false }
 proptest = "1"
 serial_test = "4.0.1"
 

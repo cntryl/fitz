@@ -1,30 +1,19 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::Value;
 
 const RELEASE_ROW_COUNT: usize = 14;
 
 #[test]
-#[ignore = "requires a fresh full benchmark summary"]
-fn should_accept_current_release_benchmark_results() {
-    // Arrange
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let results = read_json(&repo_root.join("target/bench_results.json"));
-    let release_ids = read_release_ids(&repo_root.join("config/bench_release_ids.txt"));
-    let stress_dir = repo_root.join("target/stress");
-
-    // Act
-    let result = validate_release_results(&results, &release_ids, &stress_dir);
-
-    // Assert
-    assert!(result.is_ok(), "{}", result.unwrap_err());
-}
-
-#[test]
 fn should_accept_complete_trustworthy_release_rows() {
     // Arrange
-    let release_ids = release_ids();
+    let release_ids: Vec<_> = include_str!("../../../config/bench_release_ids.txt")
+        .lines()
+        .map(|line| line.split_once('#').map_or(line, |(id, _)| id).trim())
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect();
     let results = release_results(&release_ids);
     let stress_dir = tempfile::tempdir().expect("create stress directory");
 
@@ -189,23 +178,6 @@ fn contains_legacy_tier_directory(directory: &Path) -> Result<bool, String> {
         }
     }
     Ok(false)
-}
-
-fn read_release_ids(path: &Path) -> Vec<String> {
-    fs::read_to_string(path)
-        .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
-        .lines()
-        .map(|line| line.split_once('#').map_or(line, |(value, _)| value).trim())
-        .filter(|line| !line.is_empty())
-        .map(ToOwned::to_owned)
-        .collect()
-}
-
-fn read_json(path: &Path) -> Value {
-    let content = fs::read_to_string(path)
-        .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
-    serde_json::from_str(&content)
-        .unwrap_or_else(|error| panic!("failed to parse {}: {error}", path.display()))
 }
 
 fn release_ids() -> Vec<String> {

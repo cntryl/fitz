@@ -21,7 +21,7 @@ base64.workspace = true
 brotli.workspace = true
 bytes.workspace = true
 chrono.workspace = true
-cntryl-midge.workspace = true
+cntryl-midge = { workspace = true, features = ["otel"] }
 crossbeam-channel.workspace = true
 dashmap.workspace = true
 flate2.workspace = true

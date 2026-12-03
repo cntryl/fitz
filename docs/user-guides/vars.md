@@ -232,8 +232,10 @@ are local emulator settings, not external provider choices.
 | Key | Allowed Values / Format | Default | Description |
 | --- | --- | --- | --- |
 | RUST_LOG | tracing env filter syntax | Unset | If set, takes precedence over FITZ_LOG_LEVEL filter construction. |
-| OTEL_ENABLED | true or false | true | Enables OTLP trace export. See [OpenTelemetry](../operations/observability.md#opentelemetry). |
-| OTEL_EXPORTER_OTLP_ENDPOINT | URL | http://localhost:4317 | OTLP gRPC trace collector endpoint. |
+| OTEL_ENABLED | true or false | true | Enables OTLP tracing and any configured OTLP metrics. See [OpenTelemetry](../operations/observability.md#opentelemetry). |
+| OTEL_EXPORTER_OTLP_ENDPOINT | URL | http://localhost:4317 | OTLP gRPC collector endpoint. |
+| OTEL_METRICS_EXPORTER | `otlp` or `none` | none | Set to `otlp` to export Midge storage metrics. |
+| OTEL_METRIC_EXPORT_INTERVAL | Milliseconds | 60000 | Interval between Midge metric exports when enabled. |
 
 ## Cloud Provider Credential and Platform Keys
 
@@ -256,9 +258,7 @@ semantics, defaults, and security requirements are documented in
 | --- | --- |
 | FITZ_MCP_HTTP_ENABLED, FITZ_MCP_HTTP_URL, FITZ_MCP_PUBLIC_URL, FITZ_MCP_ALLOWED_ORIGINS, FITZ_MCP_DOCUMENTATION_URL | [mcp-control-plane.md](../admin/mcp-control-plane.md) |
 | FITZ_MCP_OAUTH_ISSUER, FITZ_MCP_OAUTH_AUDIENCE, FITZ_MCP_OAUTH_PUBLIC_KEY_FILE, FITZ_MCP_BEARER_TOKEN_FILE | [mcp-control-plane.md](../admin/mcp-control-plane.md), [oauth-provider.md](../admin/mcp/oauth-provider.md) |
-| FITZ_MCP_PROVIDER_PUBLIC_KEY_FILE, FITZ_MCP_PROVIDER_TOKEN_FILE | [oauth-provider.md](../admin/mcp/oauth-provider.md) |
 | FITZ_MCP_MUTATIONS_ENABLED, FITZ_MCP_ACTION_TARGET, FITZ_MCP_ACTION_AUDIT_FILE | [mcp-control-plane.md](../admin/mcp-control-plane.md) |
-| FITZ_MCP_STDIO_BIN | [client-workflows.md](../admin/mcp/client-workflows.md) |
 
 ## Fault Injection
 

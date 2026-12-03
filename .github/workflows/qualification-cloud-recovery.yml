@@ -115,7 +115,7 @@ jobs:
           exit 1
 
       - name: Run constrained S3 recovery tests
-        run: cargo test --locked -p fitz-e2e --test constrained_runtime --features recovery-qualification -- --ignored --test-threads=1 s3
+        run: cargo test --locked -p fitz-e2e --test constrained_runtime --features recovery-qualification -- --test-threads=1
 
       - name: Run catalog recovery qualification
         run: cargo bench --locked -p fitz-e2e --bench tier5_cloud_catalog --features benchkit,stress-soak,recovery-qualification -- --workload should_recover_after_s3_catalog_pressure
