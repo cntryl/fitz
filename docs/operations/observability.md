@@ -79,6 +79,26 @@ distribution with a container log receiver.
   full. MCP also exports its own admission counters. This signal describes
   admin observation load and does not by itself mean data-plane work was
   rejected.
+- `fitz_pending_handshakes` reports handshakes in progress. The
+  `fitz_admission_rejections_tcp_pending_total` and
+  `fitz_admission_rejections_websocket_pending_total` counters report pending
+  capacity rejections. `fitz_admission_rejections_http_pending_total` counts
+  sockets rejected before HTTP headers identify whether they are upgrades.
+  `fitz_handshake_timeouts_tcp_total` and
+  `fitz_handshake_timeouts_websocket_total` count deadline expirations.
+- `fitz_session_cleanup_pending` and `fitz_session_cleanup_oldest_age_ms`
+  report cleanup retry backlog and age. A confirmed permanent cleanup delivery
+  failure increments `fitz_session_cleanup_permanent_failures_total` and
+  withdraws readiness; investigate the failed domain before replacing the broker.
+  `fitz_session_cleanup_inflight` counts closes currently waiting for or
+  performing their initial cleanup handoff, and
+  `fitz_session_cleanup_inflight_oldest_age_ms` reports their oldest age at
+  scrape time.
+
+Tune `FITZ_MAX_PENDING_CONNECTS` against handshake latency and resource use
+under representative connection bursts, keeping `FITZ_MAX_CONNECTIONS`
+within the broker's file descriptor and memory budget. Sessions are ephemeral;
+reconnecting clients rebuild their session-owned state.
 
 ## Health probes
 
@@ -87,6 +107,13 @@ distribution with a container log receiver.
 - `/readyz` and `/healthz` report readiness to serve customer traffic.
 - `/targetz` reports orchestration status for a standby and must not be used
   for customer traffic admission.
+
+These probes are available on both the main HTTP listener and the dedicated
+metrics listener. For a probe path isolated from main-listener connection
+load, configure the orchestrator to use `FITZ_METRICS_BIND_ADDR` and
+`FITZ_METRICS_PORT`, for example `http://127.0.0.1:9090/readyz`. The dedicated
+listener is unauthenticated; restrict its network access. Its connection count,
+header read time, and connection lifetime are bounded.
 
 See the [probe and metrics reference](../admin/api/overview-probes-metrics.md)
 for response contracts, shutdown behavior, and single-writer handoff details.

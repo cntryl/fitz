@@ -90,6 +90,7 @@ impl Default for SessionLiveStats {
 pub struct SessionMetadata {
     properties: HashMap<String, String>,
     live: Arc<SessionLiveStats>,
+    connect_deadline: Option<Instant>,
 }
 
 impl Default for SessionMetadata {
@@ -97,11 +98,22 @@ impl Default for SessionMetadata {
         Self {
             properties: HashMap::new(),
             live: Arc::new(SessionLiveStats::default()),
+            connect_deadline: None,
         }
     }
 }
 
 impl SessionMetadata {
+    pub(crate) fn with_connect_deadline(mut self, deadline: Instant) -> Self {
+        self.connect_deadline = Some(deadline);
+        self
+    }
+
+    pub(crate) fn connect_deadline_expired(&self) -> bool {
+        self.connect_deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+    }
+
     #[must_use]
     pub fn new() -> Self {
         Self::default()

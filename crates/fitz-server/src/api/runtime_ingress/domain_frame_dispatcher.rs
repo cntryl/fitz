@@ -313,9 +313,9 @@ impl DomainFrameDispatcher {
         &self,
         session_id: u64,
         route_family: crate::runtime::routing::RouteFamily,
-    ) {
+    ) -> Result<(), &'static str> {
         let Some(router) = &self.router else {
-            return;
+            return Ok(());
         };
         let hello = crate::protocol::wire3::handshake::Hello {
             version: crate::protocol::wire3::WIRE_VERSION,
@@ -349,7 +349,14 @@ impl DomainFrameDispatcher {
         .value
         .into_owned();
         let mut announcements = self.drain_announcements.lock();
-        announce_control_frame(
+        if self
+            .registry
+            .session(session_id)
+            .is_none_or(|session| session.metadata.connect_deadline_expired())
+        {
+            return Err("CONNECT deadline exceeded or session closed");
+        }
+        if !announce_control_frame(
             router,
             session_id,
             route_family,
@@ -357,7 +364,9 @@ impl DomainFrameDispatcher {
             Bytes::from(payload),
             true,
             "HELLO",
-        );
+        ) {
+            return Err("HELLO could not be queued");
+        }
         announcements.hello_sessions.insert(session_id);
         if let Some((code, grace_ms, reason)) = announcements.drain.clone() {
             Self::announce_goaway_once(
@@ -370,6 +379,7 @@ impl DomainFrameDispatcher {
                 &reason,
             );
         }
+        Ok(())
     }
 
     /// Tell every live session the broker is going away and how long it will
@@ -871,9 +881,7 @@ pub(super) fn announce_connect_rejected(
     );
 }
 
-/// Route one broker control frame (correlation 0) to a session's inbox.
-/// Best-effort: a control frame that cannot be delivered does not change
-/// session state.
+/// Route one broker control frame and report whether the inbox accepted it.
 fn announce_control_frame(
     router: &crate::runtime::Router,
     session_id: u64,
@@ -882,7 +890,7 @@ fn announce_control_frame(
     payload: Bytes,
     extensions_present: bool,
     name: &'static str,
-) {
+) -> bool {
     let frame = crate::runtime::EncodedClientFrame::new(
         crate::runtime::ClientFrameMeta::new(
             session_id,
@@ -907,5 +915,7 @@ fn announce_control_frame(
             error = %error,
             "Ingress: could not deliver control frame"
         );
+        return false;
     }
+    true
 }

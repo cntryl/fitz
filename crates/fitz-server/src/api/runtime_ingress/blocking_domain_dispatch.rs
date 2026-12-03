@@ -9,9 +9,10 @@ impl DomainFrameDispatcher {
         &self,
         router: &crate::runtime::Router,
         domain: DispatchDomain,
-        mut envelope: crate::runtime::Envelope,
+        envelope: crate::runtime::Envelope,
         started_at: Instant,
     ) -> Result<(), crate::runtime::router::RouteError> {
+        let mut envelope = router.retain_session_work(envelope);
         let Some(permits) = self.blocking_handoff_permits(domain, &envelope) else {
             return router.route_to_domain(domain.as_str(), envelope);
         };

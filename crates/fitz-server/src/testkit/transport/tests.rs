@@ -3,6 +3,21 @@ use std::net::SocketAddr;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
+struct AcceptCleanup;
+
+impl crate::runtime::MailboxSink for AcceptCleanup {
+    fn deliver(&self, _: crate::runtime::Envelope) -> Result<(), crate::runtime::DeliveryError> {
+        Ok(())
+    }
+
+    fn deliver_high_priority(
+        &self,
+        envelope: crate::runtime::Envelope,
+    ) -> Result<(), crate::runtime::DeliveryError> {
+        self.deliver(envelope)
+    }
+}
+
 async fn websocket_upgrade_status_for_addr(
     addr: SocketAddr,
 ) -> Result<u16, Box<dyn std::error::Error>> {
@@ -179,24 +194,49 @@ async fn should_clean_up_only_state_owned_by_disconnected_websocket_peer() {
     server.shutdown().await.expect("stop test server");
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn should_keep_authenticated_websocket_open_beyond_connect_deadline() {
     // Arrange
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
     let server = TestServer::start().await.expect("start test server");
-    let mut websocket = server.connect_ws().await.expect("connect websocket client");
+    let (mut websocket, _) = tokio_tungstenite::connect_async(format!("ws://{}/", server.ws_addr))
+        .await
+        .expect("connect websocket client");
     let connect_frame = build_connect_frame("test-realm", &generate_test_jwt("test-realm"));
     websocket
-        .send_frame(&connect_frame)
+        .send(Message::Binary(connect_frame.into()))
         .await
         .expect("send CONNECT frame");
-    server
-        .wait_for_authenticated_sessions(1)
-        .await
-        .expect("wait for authenticated session");
-    tokio::time::advance(
+    loop {
+        match websocket.next().await {
+            Some(Ok(Message::Ping(payload))) => websocket
+                .send(Message::Pong(payload))
+                .await
+                .expect("reply to ping"),
+            Some(Ok(Message::Binary(frame))) => {
+                let header = crate::protocol::wire3::header::MessageHeader::decode_wire3(&frame)
+                    .expect("HELLO header");
+                assert_eq!(header.message_type, crate::protocol::wire3::control::HELLO);
+                break;
+            }
+            other => panic!("expected HELLO: {other:?}"),
+        }
+    }
+    let elapsed = tokio::time::sleep(
         crate::api::ingress::CONNECT_DEADLINE + std::time::Duration::from_millis(1),
-    )
-    .await;
+    );
+    tokio::pin!(elapsed);
+    loop {
+        tokio::select! {
+            () = &mut elapsed => break,
+            message = websocket.next() => match message {
+                Some(Ok(Message::Ping(payload))) => websocket.send(Message::Pong(payload)).await.expect("reply to ping"),
+                Some(Ok(_)) => {},
+                other => panic!("websocket closed before deadline: {other:?}"),
+            }
+        }
+    }
     let route = "kv://test-realm/app/connect-deadline";
     let mut payload = Vec::new();
     payload.extend_from_slice(
@@ -210,11 +250,28 @@ async fn should_keep_authenticated_websocket_open_beyond_connect_deadline() {
     builder.encode_field(100, &payload);
 
     // Act
-    let response = websocket.request(&builder.build(), 2_000).await;
+    websocket
+        .send(Message::Binary(builder.build().into()))
+        .await
+        .expect("send request");
+    let response = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            match websocket.next().await {
+                Some(Ok(Message::Ping(payload))) => websocket
+                    .send(Message::Pong(payload))
+                    .await
+                    .expect("reply to ping"),
+                Some(Ok(Message::Binary(frame))) => break Some(frame),
+                Some(Ok(_)) => {}
+                _ => break None,
+            }
+        }
+    })
+    .await;
 
     // Assert
     assert!(
-        response.is_ok(),
+        matches!(response, Ok(Some(_))),
         "authenticated websocket closed after CONNECT: {response:?}"
     );
 }
@@ -378,6 +435,153 @@ async fn should_reject_tcp_session_before_data_plane_readiness() {
     assert_eq!(runtime.session_count(), 0);
     let _ = handle.shutdown.send(());
     handle.join.await.expect("tcp listener shutdown");
+}
+
+#[tokio::test]
+async fn should_share_pending_handshake_capacity_across_transports() {
+    // Arrange
+    let tcp_socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let tcp_addr = tcp_socket.local_addr().unwrap();
+    let ws_socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ws_addr = ws_socket.local_addr().unwrap();
+    let boot_config = crate::boot::BootConfig::with_memory_storage()
+        .with_auth_config(crate::auth::AuthConfig::Disabled)
+        .with_bind_addr("127.0.0.1".to_string());
+    let (router, ingress, config, runtime) = crate::boot::runtime::init(&boot_config).unwrap();
+    for domain in crate::runtime::DomainKind::SESSION_CLEANUP_ORDER {
+        router.register_domain_pattern(domain.as_str(), std::sync::Arc::new(AcceptCleanup));
+    }
+    let config = config.with_max_pending_connects(1);
+    runtime.mark_storage_ready();
+    runtime.mark_domains_ready();
+    runtime.mark_auth_config_ready();
+    runtime.mark_startup_complete();
+    let tcp = crate::api::handlers::spawn_tcp_listener_with_bound_socket(
+        tcp_socket,
+        ingress.clone(),
+        &config,
+        runtime.clone(),
+    )
+    .unwrap();
+    let ws = crate::api::handlers::spawn_http_listener_with_bound_socket(
+        ws_socket,
+        ingress.clone(),
+        &config,
+        runtime,
+        Vec::new(),
+    )
+    .unwrap();
+    tcp.ready.await.unwrap();
+    ws.ready.await.unwrap();
+    let stalled = TcpStream::connect(tcp_addr).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while ingress.session_count() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // Act
+    let rejected = websocket_upgrade_status_for_addr(ws_addr).await.unwrap();
+    drop(stalled);
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while ingress.session_count() != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let recovered = websocket_upgrade_status_for_addr(ws_addr).await.unwrap();
+
+    // Assert
+    assert_eq!(rejected, 503);
+    assert_eq!(recovered, 101);
+    let _ = tcp.shutdown.send(());
+    let _ = ws.shutdown.send(());
+    tcp.join.await.unwrap();
+    ws.join.await.unwrap();
+}
+
+#[tokio::test]
+async fn should_reject_tcp_while_http_headers_hold_shared_handshake_capacity() {
+    // Arrange
+    let tcp_socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let tcp_addr = tcp_socket.local_addr().unwrap();
+    let http_socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let http_addr = http_socket.local_addr().unwrap();
+    let boot = crate::boot::BootConfig::with_memory_storage()
+        .with_auth_config(crate::auth::AuthConfig::Disabled)
+        .with_bind_addr("127.0.0.1".to_string());
+    let (router, ingress, config, runtime) = crate::boot::runtime::init(&boot).unwrap();
+    for domain in crate::runtime::DomainKind::SESSION_CLEANUP_ORDER {
+        router.register_domain_pattern(domain.as_str(), std::sync::Arc::new(AcceptCleanup));
+    }
+    let config = config.with_max_pending_connects(1);
+    runtime.mark_storage_ready();
+    runtime.mark_domains_ready();
+    runtime.mark_auth_config_ready();
+    runtime.mark_startup_complete();
+    let tcp = crate::api::handlers::spawn_tcp_listener_with_bound_socket(
+        tcp_socket,
+        ingress.clone(),
+        &config,
+        runtime.clone(),
+    )
+    .unwrap();
+    let http = crate::api::handlers::spawn_http_listener_with_bound_socket(
+        http_socket,
+        ingress.clone(),
+        &config,
+        runtime,
+        Vec::new(),
+    )
+    .unwrap();
+    tcp.ready.await.unwrap();
+    http.ready.await.unwrap();
+    let mut stalled = TcpStream::connect(http_addr).await.unwrap();
+    stalled.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while config.try_pending_connect().is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // Act
+    let mut rejected = TcpStream::connect(tcp_addr).await.unwrap();
+    let mut byte = [0_u8; 1];
+    let result = tokio::time::timeout(std::time::Duration::from_secs(2), rejected.read(&mut byte))
+        .await
+        .unwrap();
+    drop(stalled);
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            if config.try_pending_connect().is_some() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let recovered = TcpStream::connect(tcp_addr).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while ingress.session_count() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // Assert
+    assert!(matches!(result, Ok(0) | Err(_)));
+    drop(recovered);
+    let _ = tcp.shutdown.send(());
+    let _ = http.shutdown.send(());
+    tcp.join.await.unwrap();
+    http.join.await.unwrap();
 }
 
 #[tokio::test]

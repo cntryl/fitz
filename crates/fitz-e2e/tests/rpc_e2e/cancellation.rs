@@ -376,6 +376,15 @@ where
         .wait_for_session_count(1)
         .await
         .expect("worker transport finalizes session");
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !server.runtime.rpc_list_pending(None).is_empty()
+            || !server.runtime.rpc_list_workers(None).is_empty()
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("worker RPC state is eventually cleaned up");
 
     // Assert
     assert_lifecycle(&signal, 2, worker_id, 1);

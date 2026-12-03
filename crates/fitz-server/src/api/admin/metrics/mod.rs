@@ -96,6 +96,8 @@ pub(crate) fn mcp_structured_metrics_value(
 fn generate_prometheus_metrics(runtime: &Runtime) -> String {
     let mut output = String::new();
 
+    runtime.refresh_cleanup_inflight_age();
+
     broker::append_broker_metrics(&mut output, runtime);
     collector::append_observability_metrics(&mut output);
     domains::append_domain_metrics(&mut output, runtime);

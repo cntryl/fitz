@@ -150,3 +150,22 @@ pub(super) fn bind_addr_is_loopback(bind_addr: &str) -> bool {
     host.parse::<std::net::IpAddr>()
         .is_ok_and(|addr| addr.is_loopback())
 }
+
+/// Reject an unparsable or out-of-range connection limit.
+pub(super) fn validate_connection_limit(
+    key: &str,
+    value: usize,
+    parse_error: Option<&String>,
+) -> BootResult<()> {
+    if let Some(error) = parse_error {
+        return Err(error.clone().into());
+    }
+    if value == 0 || value > tokio::sync::Semaphore::MAX_PERMITS {
+        return Err(format!(
+            "{key} must be between 1 and {}",
+            tokio::sync::Semaphore::MAX_PERMITS
+        )
+        .into());
+    }
+    Ok(())
+}

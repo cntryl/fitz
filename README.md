@@ -72,7 +72,7 @@ See the compose files for ports and credentials.
 - WebSocket data plane: `ws://localhost:4090/ws`
 - TCP data plane: `localhost:4091`
 - Probes: `/livez`, `/targetz`, `/startupz`, `/healthz`, `/readyz`
-- Prometheus metrics: `http://localhost:9090/metrics` on the dedicated unauthenticated listener
+- Prometheus metrics and probes: `http://localhost:9090/metrics` and `http://localhost:9090/readyz` on the dedicated unauthenticated listener
 - Authenticated structured metrics: `/api/v1/{family}/metrics` (wildcard admins use `/api/v1/all/metrics`)
 
 ## Deployment Configuration

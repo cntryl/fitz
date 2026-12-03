@@ -127,6 +127,11 @@ async fn should_stop_standby_startup_given_shutdown_while_writer_lease_is_held()
         wait_for_http_status(http_port, "/startupz", 503).await;
         wait_for_http_status(http_port, "/healthz", 503).await;
         wait_for_http_status(http_port, "/readyz", 503).await;
+        wait_for_http_status(metrics_port, "/livez", 200).await;
+        wait_for_http_status(metrics_port, "/targetz", 200).await;
+        wait_for_http_status(metrics_port, "/startupz", 503).await;
+        wait_for_http_status(metrics_port, "/healthz", 503).await;
+        wait_for_http_status(metrics_port, "/readyz", 503).await;
         assert!(trigger.request(shutdown::ShutdownSignal::Sigterm));
     });
 
@@ -170,6 +175,7 @@ async fn should_promote_waiting_instance_after_active_writer_shutdown() {
             .await
             .expect("release active writer");
         wait_for_http_status(http_port, "/healthz", 200).await;
+        wait_for_http_status(metrics_port, "/readyz", 200).await;
         assert!(trigger.request(shutdown::ShutdownSignal::Sigterm));
     });
 

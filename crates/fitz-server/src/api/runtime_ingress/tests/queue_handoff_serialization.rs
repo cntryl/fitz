@@ -4,6 +4,70 @@ use crate::runtime::{DeliveryError, Envelope, MailboxSink, Router};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+struct ClosedWorkSink(crossbeam_channel::Sender<bool>);
+
+impl MailboxSink for ClosedWorkSink {
+    fn deliver(&self, envelope: Envelope) -> Result<(), DeliveryError> {
+        self.0.send(envelope.is_closed_session_work(42)).unwrap();
+        Ok(())
+    }
+
+    fn deliver_high_priority(&self, envelope: Envelope) -> Result<(), DeliveryError> {
+        self.deliver(envelope)
+    }
+}
+
+#[tokio::test]
+async fn should_invalidate_queued_handoff_before_cleanup_can_run() {
+    // Arrange
+    let router = Arc::new(Router::new());
+    let (seen_tx, seen_rx) = crossbeam_channel::bounded(1);
+    router.register_domain_pattern("queue", Arc::new(ClosedWorkSink(seen_tx)));
+    let ingress = Arc::new(super::super::RuntimeIngress::new(false).with_router(router.clone()));
+    let lock = Arc::new(tokio::sync::Mutex::new(()));
+    ingress
+        .dispatcher
+        .queue_family_dispatch
+        .insert(1, lock.clone());
+    let held = lock.lock_owned().await;
+    let source = crate::runtime::routing::session_inbox_address(RouteFamily::new(1), 42);
+    let destination = RouteAddress::new(RouteFamily::new(1), Route::new("queue://in"));
+    let envelope = Envelope::from_route(source, destination, ());
+    let waiting_ingress = ingress.clone();
+    let waiting_router = router.clone();
+    let handoff = tokio::spawn(async move {
+        waiting_ingress
+            .dispatcher
+            .route_client_domain(
+                &waiting_router,
+                DispatchDomain::Queue,
+                envelope,
+                Instant::now(),
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while ingress
+            .dispatcher
+            .queue_dispatch_permits
+            .available_permits()
+            == BLOCKING_DOMAIN_DISPATCH_CONCURRENCY
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // Act
+    router.invalidate_session_work(RouteFamily::new(1), 42);
+    drop(held);
+    handoff.await.unwrap().unwrap();
+
+    // Assert
+    assert!(seen_rx.try_recv().unwrap());
+}
+
 struct BlockingSink {
     entered: crossbeam_channel::Sender<RouteFamily>,
     release: crossbeam_channel::Receiver<()>,

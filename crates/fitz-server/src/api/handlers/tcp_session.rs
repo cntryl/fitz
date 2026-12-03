@@ -122,6 +122,7 @@ struct TcpFrameTaskContext {
     initial_family: crate::runtime::routing::RouteFamily,
     session_id: u64,
     connect_deadline: tokio::time::Instant,
+    pending_connect: Option<crate::api::ingress::PendingConnectPermit>,
 }
 
 fn spawn_tcp_frame_task(
@@ -150,35 +151,21 @@ fn spawn_tcp_frame_task(
         );
 
         let mut authenticated = false;
+        let mut pending_connect = context.pending_connect;
         loop {
             authenticated = authenticated
                 || context
                     .ingress
                     .get_session_info(context.session_id)
                     .is_some_and(|session| session.authenticated);
-            let next_frame = if authenticated {
-                frame_rx.recv().await
-            } else {
-                let remaining = context
-                    .connect_deadline
-                    .saturating_duration_since(tokio::time::Instant::now());
-                if remaining.is_zero() {
-                    return Err("CONNECT deadline exceeded".to_string());
-                }
-                match tokio::time::timeout(remaining, frame_rx.recv()).await {
-                    Ok(frame) => frame,
-                    Err(_) => {
-                        return Err("CONNECT deadline exceeded".to_string());
-                    }
-                }
-            };
+            let next_frame = crate::api::ingress::within_connect_deadline(frame_rx.recv(), authenticated, context.connect_deadline, "fitz_handshake_timeouts_tcp_total").await?;
 
             let Some(frame) = next_frame else {
                 break;
             };
             context.runtime.increment_messages_received();
             context.ingress.record_frame_received(context.session_id);
-            let frame_result = {
+            let process = async {
                 let _busy = context.outbound_sink.begin_frame();
                 crate::api::session::process_bounded_session_frame_at(
                     &mut session,
@@ -189,6 +176,7 @@ fn spawn_tcp_frame_task(
                 )
                 .await
             };
+            let frame_result = crate::api::ingress::within_connect_deadline(process, authenticated, context.connect_deadline, "fitz_handshake_timeouts_tcp_total").await?;
             if let Err(crate::session::SessionError::Unsupported {
                 message_type,
                 correlation,
@@ -214,8 +202,13 @@ fn spawn_tcp_frame_task(
                     );
                     return Ok(());
                 }
-                tracing::error!(session_id = context.session_id, error = %error, "TCP frame processing error");
+                tracing::debug!(session_id = context.session_id, error = %error, "TCP frame processing error");
                 return Err(error.to_string());
+            }
+
+            if context.ingress.get_session_info(context.session_id).is_some_and(|session| session.authenticated) {
+                drop(pending_connect.take());
+                authenticated = true;
             }
 
             maybe_rebind_tcp_inbox(
@@ -364,12 +357,19 @@ pub(super) async fn handle_tcp_connection(
     runtime: Arc<crate::boot::Runtime>,
     lifecycle: super::ConnectionLifecycle,
     accepted_at: tokio::time::Instant,
+    pending_connect: crate::api::ingress::PendingConnectPermit,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use crate::api::tcp::create_session;
+    use crate::api::tcp::create_session_with_deadline;
 
     let (frame_tx, frame_rx) = tokio::sync::mpsc::channel(config.channel_capacity);
-    let (handler, write_half) =
-        create_session(ingress.clone(), config.clone(), stream, frame_tx.clone()).await?;
+    let (handler, write_half) = create_session_with_deadline(
+        ingress.clone(),
+        config.clone(),
+        stream,
+        frame_tx.clone(),
+        Some((accepted_at + crate::api::ingress::CONNECT_DEADLINE).into_std()),
+    )
+    .await?;
     let buffer_budget = config.session_buffer_budget();
     let handler = handler.with_buffer_budget(buffer_budget.clone());
     let session_id = handler.session_id;
@@ -426,6 +426,7 @@ pub(super) async fn handle_tcp_connection(
             initial_family,
             session_id,
             connect_deadline: accepted_at + crate::api::ingress::CONNECT_DEADLINE,
+            pending_connect: Some(pending_connect),
         },
         close_signal,
     );

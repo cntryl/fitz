@@ -70,56 +70,6 @@ fn queue_write_policy_error_from_env() -> Option<String> {
     })
 }
 
-/// Optional storage memtable tuning for the embedded Midge engine.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum StorageMemtableConfig {
-    /// Use Midge's storage-mode default.
-    #[default]
-    Auto,
-    /// Requested runtime memtable size in bytes.
-    Bytes(usize),
-    /// Invalid environment configuration captured for later validation.
-    Invalid { reason: String },
-}
-
-impl StorageMemtableConfig {
-    fn from_env() -> Self {
-        let Some(value) = env_non_empty(ENV_STORAGE_MEMTABLE_BYTES) else {
-            return Self::Auto;
-        };
-
-        match value.parse::<usize>() {
-            Ok(0) => Self::Invalid {
-                reason: format!("{ENV_STORAGE_MEMTABLE_BYTES} must be greater than 0"),
-            },
-            Ok(bytes) => Self::Bytes(bytes),
-            Err(_) => Self::Invalid {
-                reason: format!(
-                    "{ENV_STORAGE_MEMTABLE_BYTES} must be an unsigned integer byte count"
-                ),
-            },
-        }
-    }
-
-    fn validate(&self) -> Result<(), String> {
-        match self {
-            Self::Bytes(0) => Err(format!(
-                "{ENV_STORAGE_MEMTABLE_BYTES} must be greater than 0"
-            )),
-            Self::Auto | Self::Bytes(_) => Ok(()),
-            Self::Invalid { reason } => Err(reason.clone()),
-        }
-    }
-
-    #[must_use]
-    pub fn bytes(&self) -> Option<usize> {
-        match self {
-            Self::Bytes(bytes) => Some(*bytes),
-            Self::Auto | Self::Invalid { .. } => None,
-        }
-    }
-}
-
 /// Parsed cloud provider configuration for Midge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloudStorageConfig {
@@ -260,12 +210,14 @@ impl CloudStorageConfig {
 mod cloud_provider;
 use cloud_provider::build_cloud_provider_config;
 mod env;
+mod storage_memtable;
 use env::{
     drain_close_reason_from_env, drain_grace_seconds_from_env, env_non_empty,
-    kv_idle_transaction_ttl_seconds_from_env, queue_loss_window_ms_from_env,
-    queue_max_attempts_from_env, required_env, schedule_preload_timeout_seconds_from_env,
-    storage_lease_ttl_seconds_from_env,
+    kv_idle_transaction_ttl_seconds_from_env, max_connections_from_env, max_frame_size_from_env,
+    max_pending_connects_from_env, queue_loss_window_ms_from_env, queue_max_attempts_from_env,
+    required_env, schedule_preload_timeout_seconds_from_env, storage_lease_ttl_seconds_from_env,
 };
+pub use storage_memtable::StorageMemtableConfig;
 pub(crate) mod writer_handoff;
 use writer_handoff::StorageWriterHandoff;
 
@@ -292,7 +244,7 @@ impl LocalListenerExposure {
 mod validation;
 use validation::{
     configured_ws_allowed_origins, default_local_ws_allowed_origins,
-    parse_ws_allowed_origins_from_env, validate_admin_browser_security,
+    parse_ws_allowed_origins_from_env, validate_admin_browser_security, validate_connection_limit,
     validate_ingress_security_boundary, validate_local_loopback_edge_origins,
     validate_public_origin_security,
 };
@@ -324,6 +276,16 @@ impl<'a> TransportConfig<'a> {
 
     fn validate(&self, protected_admin_configured: bool) -> BootResult<()> {
         let config = self.boot;
+        validate_connection_limit(
+            "FITZ_MAX_CONNECTIONS",
+            config.max_connections,
+            config.max_connections_error.as_ref(),
+        )?;
+        validate_connection_limit(
+            "FITZ_MAX_PENDING_CONNECTS",
+            config.max_pending_connects,
+            config.max_pending_connects_error.as_ref(),
+        )?;
         if config.metrics_bind_addr.trim().is_empty() {
             return Err("FITZ_METRICS_BIND_ADDR must not be empty".into());
         }
@@ -506,6 +468,10 @@ pub struct BootConfig {
     pub route_families: Vec<u32>,
     /// Maximum concurrent connections
     pub max_connections: usize,
+    pub(crate) max_connections_error: Option<String>,
+    /// Maximum concurrent TCP and WebSocket handshakes.
+    pub max_pending_connects: usize,
+    pub(crate) max_pending_connects_error: Option<String>,
     /// Frame size limit in bytes
     pub max_frame_size: usize,
     /// Channel capacity between transport and runtime
@@ -620,10 +586,9 @@ impl Default for BootConfig {
             .ok()
             .and_then(|value| value.parse::<bool>().ok())
             .unwrap_or(true);
-        let max_frame_size = std::env::var(ENV_MAX_MESSAGE_BYTES)
-            .ok()
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(DEFAULT_MAX_MESSAGE_BYTES);
+        let (max_connections, max_connections_error) = max_connections_from_env();
+        let (max_pending_connects, max_pending_connects_error) =
+            max_pending_connects_from_env(max_connections);
         let bind_addr = std::env::var("FITZ_BIND_ADDR").unwrap_or_else(|_| "0.0.0.0".to_string());
         let metrics_bind_addr = std::env::var("FITZ_METRICS_BIND_ADDR")
             .unwrap_or_else(|_| DEFAULT_METRICS_BIND_ADDR.to_string());
@@ -639,8 +604,6 @@ impl Default for BootConfig {
             .ok()
             .and_then(|value| value.parse::<bool>().ok())
             .unwrap_or(false);
-        let local_listener_exposure =
-            LocalListenerExposure::from_assumption(assume_local_loopback_edge);
         let (ws_allowed_origins, ws_allowed_origins_error) =
             parse_ws_allowed_origins_from_env().unwrap_or_else(default_local_ws_allowed_origins);
         let (drain_grace_seconds, drain_config_error) = drain_grace_seconds_from_env();
@@ -653,8 +616,6 @@ impl Default for BootConfig {
             schedule_preload_timeout_seconds_from_env();
         let (storage_lease_ttl_seconds, storage_lease_ttl_error) =
             storage_lease_ttl_seconds_from_env();
-        let queue_write_policy_error = queue_write_policy_error_from_env();
-        let drain_close_reason = drain_close_reason_from_env();
         let route_families = std::env::var("FITZ_ROUTE_FAMILIES")
             .unwrap_or_else(|_| "1".to_string())
             .split(',')
@@ -678,15 +639,18 @@ impl Default for BootConfig {
             auth_claims_config: crate::auth::AuthClaimsConfig::from_env(),
             route_family_resolver: crate::auth::RouteFamilyResolverConfig::from_env(),
             route_families,
-            max_connections: 10_000,
-            max_frame_size,
+            max_connections,
+            max_connections_error,
+            max_pending_connects,
+            max_pending_connects_error,
+            max_frame_size: max_frame_size_from_env(),
             channel_capacity: 1000,
             cloud_durability: CloudDurabilityMode::from_env(),
             storage_memtable: StorageMemtableConfig::from_env(),
             storage_lease_ttl_seconds,
             storage_lease_ttl_error,
             storage_writer_handoff: StorageWriterHandoff::from_env(),
-            queue_write_policy_error,
+            queue_write_policy_error: queue_write_policy_error_from_env(),
             queue_loss_window_ms,
             queue_loss_window_error,
             queue_max_attempts,
@@ -698,11 +662,13 @@ impl Default for BootConfig {
             schedule_preload_timeout_seconds,
             schedule_preload_timeout_error,
             assume_external_tls,
-            local_listener_exposure,
+            local_listener_exposure: LocalListenerExposure::from_assumption(
+                assume_local_loopback_edge,
+            ),
             ws_allowed_origins,
             ws_allowed_origins_error,
             drain_grace_seconds,
-            drain_close_reason,
+            drain_close_reason: drain_close_reason_from_env(),
             drain_config_error,
         }
     }
