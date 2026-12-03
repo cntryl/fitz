@@ -1,3 +1,4 @@
+use fitz::protocol::error_codes::{protocol, rpc};
 use fitz::protocol::payload_codec::{PayloadDecoder, PayloadEncoder};
 use fitz_e2e::testkit::transport::{FrameBuilder, FrameParser};
 use uuid::Uuid;
@@ -34,13 +35,19 @@ pub fn request(id: Uuid, sequence: u64, budget: u32) -> Vec<u8> {
     frame(302, &payload.finish())
 }
 
-pub fn control(kind: u8, id: Uuid, reason: Option<u8>) -> Vec<u8> {
-    let mut payload = vec![kind];
+pub fn cancel(id: Uuid) -> Vec<u8> {
+    let mut payload = vec![1];
     payload.extend_from_slice(id.as_bytes());
-    if let Some(reason) = reason {
-        payload.push(reason);
-    }
+    payload.push(1);
     frame(304, &payload)
+}
+
+pub fn cleanup_ack(id: Uuid) -> Vec<u8> {
+    let mut payload = vec![3];
+    payload.extend_from_slice(id.as_bytes());
+    let mut builder = FrameBuilder::new().with_correlation(0);
+    builder.encode_field(304, &payload);
+    builder.build()
 }
 
 pub fn lifecycle(bytes: &[u8], kind: u8, id: Uuid, reason: u8) -> Result<(), String> {
@@ -55,11 +62,11 @@ pub fn lifecycle(bytes: &[u8], kind: u8, id: Uuid, reason: u8) -> Result<(), Str
     Ok(())
 }
 
-pub fn registration(bytes: &[u8]) -> Result<(), String> {
+pub fn registration_reply(bytes: &[u8], expected_kind: u16) -> Result<(), String> {
     let mut parser = FrameParser::new(bytes);
     let (message, payload) = parser.next_field().ok_or("missing registration")?;
     let mut decoder = PayloadDecoder::new(&payload);
-    if message != 300
+    if message != expected_kind
         || decoder.get_u8()? != 0
         || !decoder.get_bytes()?.is_empty()
         || !decoder.is_complete()
@@ -82,7 +89,7 @@ pub fn terminal(
         return Ok(true);
     }
     let (code, message) = fitz::protocol::error_codes::decode_error_body(&response)?;
-    if code != fitz::protocol::error_codes::rpc::ERR_BUSY {
+    if !matches!(code, protocol::ERR_BUSY | rpc::ERR_BUSY) {
         return Err(format!("unexpected terminal {code}: {message}"));
     }
     Ok(false)

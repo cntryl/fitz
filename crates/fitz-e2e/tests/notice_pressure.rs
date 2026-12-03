@@ -1,4 +1,4 @@
-//! Opt-in live fanout pressure: an independently drained receiver and a stalled receiver.
+//! Live fanout pressure with an independently drained receiver and a stalled receiver.
 mod fixtures;
 use fitz_e2e::testkit::{TestClient, TestServer};
 use fixtures::transport::{
@@ -287,7 +287,8 @@ async fn stage(server: &TestServer, offered: usize, report: &mut Report) -> Resu
     current.failure = send_result
         .err()
         .or_else(|| fast_result.err())
-        .or_else(|| slow_result.err());
+        .or_else(|| slow_result.err())
+        .or_else(|| (current.fast_observed == 0).then(|| "fast receiver made no progress".into()));
     let result = current.failure.clone().map_or(Ok(()), Err);
     report.stages.push(current);
     report.save()?;
@@ -306,7 +307,6 @@ async fn probe(server: &TestServer) -> Result<(), String> {
 }
 
 #[tokio::test]
-#[ignore = "bounded fanout pressure diagnostic; run explicitly and serialize shared-host campaigns"]
 async fn should_push_notice_slow_receiver_limits() {
     // Arrange
     let mut report = Report::new().expect("report");
@@ -314,8 +314,8 @@ async fn should_push_notice_slow_receiver_limits() {
     let mut server = None;
     // Act
     let result = async {
-        let configured = std::env::var("FITZ_NOTICE_PRESSURE_BURSTS")
-            .unwrap_or_else(|_| "100,1000,10000,100000".into());
+        let configured =
+            std::env::var("FITZ_NOTICE_PRESSURE_BURSTS").unwrap_or_else(|_| "100,1000".into());
         let bursts = configured
             .split(',')
             .map(str::parse::<usize>)

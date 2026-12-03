@@ -1,4 +1,4 @@
-//! Opt-in bounded real TCP admission and cancellation diagnostic.
+//! Bounded real TCP admission and cancellation diagnostic.
 mod fixtures;
 #[path = "rpc_pressure_support/report.rs"]
 mod report;
@@ -6,7 +6,9 @@ mod report;
 mod wire;
 
 use fitz_e2e::testkit::{TestClient, TestServer};
-use fixtures::transport::{build_rpc_response_delivery, parse_rpc_request_delivery};
+use fixtures::transport::{
+    build_rpc_response_delivery, build_rpc_unsubscribe, parse_rpc_request_delivery,
+};
 use futures_util::future::join_all;
 use report::{Report, Stage};
 use std::collections::HashMap;
@@ -22,8 +24,19 @@ async fn connect_worker(server: &TestServer) -> Result<TestClient, String> {
     bounded(10, async {
         let mut worker = TestClient::new(server.tcp_addr).await.map_err(error)?;
         worker.send_frame(&wire::subscribe()).await.map_err(error)?;
-        wire::registration(&worker.recv_frame(2000).await.map_err(error)?)?;
+        wire::registration_reply(&worker.recv_frame(2000).await.map_err(error)?, 300)?;
         Ok(worker)
+    })
+    .await
+}
+
+async fn unregister_worker(worker: &mut TestClient) -> Result<(), String> {
+    bounded(5, async {
+        let response = worker
+            .request(&build_rpc_unsubscribe(wire::ROUTE), 2000)
+            .await
+            .map_err(error)?;
+        wire::registration_reply(&response, 301)
     })
     .await
 }
@@ -71,7 +84,7 @@ async fn stage(server: &TestServer, offered: usize, report: &mut Report) -> Resu
         let mut dispatched = std::collections::HashSet::new();
         loop {
             let frame = tokio::select! {
-                _ = &mut stop_rx => return Ok::<_, String>(()),
+                _ = &mut stop_rx => break,
                 frame = worker.recv_frame_bytes_without_timeout() => frame.map_err(error)?,
             };
             let request = parse_rpc_request_delivery(&frame)?;
@@ -101,6 +114,7 @@ async fn stage(server: &TestServer, offered: usize, report: &mut Report) -> Resu
             })
             .await?;
         }
+        unregister_worker(&mut worker).await
     });
     let started = Instant::now();
     let producers = (0..offered)
@@ -165,10 +179,7 @@ async fn lifecycle(server: &TestServer, mode: u8) -> Result<(), String> {
     }
     match mode {
         1 => {
-            caller
-                .send_frame(&wire::control(1, id, Some(1)))
-                .await
-                .map_err(error)?;
+            caller.send_frame(&wire::cancel(id)).await.map_err(error)?;
             wire::lifecycle(&caller.recv_frame(2000).await.map_err(error)?, 4, id, 2)?;
         }
         3 => {
@@ -190,7 +201,7 @@ async fn lifecycle(server: &TestServer, mode: u8) -> Result<(), String> {
         mode,
     )?;
     worker
-        .send_frame(&wire::control(3, delivery.correlation_id, None))
+        .send_frame(&wire::cleanup_ack(delivery.correlation_id))
         .await
         .map_err(error)?;
     // The same registration must regain its single credit after acknowledged cleanup.
@@ -223,7 +234,7 @@ async fn lifecycle(server: &TestServer, mode: u8) -> Result<(), String> {
     if !wire::terminal(&frame, &mut HashMap::from([(probe_id, 100_000)]))? {
         return Err("cleanup credit probe failed".into());
     }
-    Ok(())
+    unregister_worker(&mut worker).await
 }
 
 async fn wait_for_cleanup(server: &TestServer, report: &mut Report) -> Result<(), String> {
@@ -251,16 +262,15 @@ async fn bounded<T>(
 }
 
 #[tokio::test]
-#[ignore = "bounded pressure diagnostic; run explicitly and serialize shared-host campaigns"]
-async fn should_push_rpc_admission_and_cleanup_limits() {
+async fn should_recover_rpc_admission_capacity_after_pressure() {
     // Arrange
     let mut report = Report::new().expect("report");
     report.save().expect("initial artifact");
     let mut server = None;
     // Act
     let result = async {
-        let stages = std::env::var("FITZ_RPC_PRESSURE_BURSTS")
-            .unwrap_or_else(|_| "1,32,256,1024,8192".into());
+        let stages =
+            std::env::var("FITZ_RPC_PRESSURE_BURSTS").unwrap_or_else(|_| "1,32,256".into());
         let bursts = stages
             .split(',')
             .map(str::parse::<usize>)
@@ -278,11 +288,20 @@ async fn should_push_rpc_admission_and_cleanup_limits() {
             wait_for_cleanup(active, &mut report).await?;
         }
         for mode in [1, 3, 4] {
-            bounded(10, lifecycle(active, mode)).await?;
+            bounded(10, lifecycle(active, mode))
+                .await
+                .map_err(|error| format!("RPC lifecycle mode {mode}: {error}"))?;
             wait_for_cleanup(active, &mut report).await?;
         }
         report.lifecycle_probes_passed = true;
         stage(active, 1, &mut report).await?;
+        if report
+            .stages
+            .last()
+            .is_none_or(|stage| stage.completed != 1)
+        {
+            return Err("recovery probe did not complete an RPC".into());
+        }
         wait_for_cleanup(active, &mut report).await?;
         report.recovery_passed = true;
         Ok::<_, String>(())

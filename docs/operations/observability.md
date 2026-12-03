@@ -6,28 +6,36 @@ Wire2 message codec activity.
 
 ## OpenTelemetry
 
-Fitz exports **traces** to an OTLP gRPC receiver. Metrics are scraped from
-the Prometheus endpoint, and logs go to stderr. Collect those signals
-separately. The broker does not publish metrics or logs over OTLP.
+Fitz exports broker and Midge storage **traces** to an OTLP gRPC receiver.
+Set `OTEL_METRICS_EXPORTER=otlp` to also export Midge storage **metrics**.
+Scrape broker metrics from Prometheus and collect logs from stderr.
 
 For a Collector sidecar in the same task, app or Pod, use:
 
 ```dotenv
 OTEL_ENABLED=true
 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317
+OTEL_METRICS_EXPORTER=otlp
 FITZ_OTEL_SAMPLE_RATIO=0.1
 FITZ_DEPLOYMENT_ENVIRONMENT=production
 FITZ_LOG_FORMAT=json
 ```
 
-Export is enabled by default and defaults to `http://localhost:4317`. Set
-`OTEL_ENABLED=false` for a deployment with no trace receiver. The sampling
-ratio defaults to `1.0`. Trace resources use `service.name=fitz` and include
+Traces are enabled by default and the endpoint defaults to `http://localhost:4317`.
+Set `OTEL_ENABLED=false` for a deployment with no OTLP receiver. The trace sampling
+ratio defaults to `1.0`. Both signals use `service.name=fitz` and include
 the build version, instance ID and deployment environment. Set
 `FITZ_SERVICE_INSTANCE_ID` if the orchestrator supplies a unique instance
 identifier. Otherwise Fitz generates one.
 
-This minimal Collector config verifies trace receipt on the sidecar. The
+Storage spans include `midge.commit`, `midge.recovery`, and `midge.compaction`.
+If you supply a custom `RUST_LOG` filter, include `cntryl_midge=info` to see
+Midge spans. Storage metrics use the `cntryl-midge` instrumentation scope.
+Use `midge.commit.duration` grouped by `midge.durability` to compare commit
+policies, and `midge.wal.fsync.duration` and `midge.write.stalls` to investigate
+slow commits. The default metric export interval is 60 seconds.
+
+This minimal Collector config verifies trace and metric receipt on the sidecar. The
 debug exporter is for a smoke test. Replace it with an authorized backend
 exporter for normal operation.
 
@@ -47,6 +55,10 @@ service:
       receivers: [otlp]
       processors: [batch]
       exporters: [debug]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug]
 ```
 
 For a separate in-network Collector, point the endpoint at its OTLP gRPC
@@ -56,7 +68,7 @@ export path for remote backends. Generate a broker request and look for
 `service.name=fitz` in the trace receiver. During that check, set sampling to
 `1.0` so a single request is observable.
 
-For metrics, use a Prometheus receiver or the platform's existing scraper.
+For broker metrics, use a Prometheus receiver or the platform's existing scraper.
 A colocated Collector can use `127.0.0.1:9090/metrics`. For a separate scraper,
 configure the metrics bind address and restrict network access to that
 scraper. Collect stderr through the platform log pipeline or a Collector

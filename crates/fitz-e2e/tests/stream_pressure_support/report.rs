@@ -20,8 +20,8 @@ fn value(name: &str, fallback: u64, min: u64, max: u64) -> Result<u64, String> {
 
 impl Config {
     pub fn from_env() -> Result<Self, String> {
-        let raw = std::env::var("FITZ_STREAM_PRESSURE_TARGETS")
-            .unwrap_or_else(|_| "100,1000,10000,100000".into());
+        let raw =
+            std::env::var("FITZ_STREAM_PRESSURE_TARGETS").unwrap_or_else(|_| "100,500".into());
         let targets = raw
             .split(',')
             .map(str::parse::<u64>)

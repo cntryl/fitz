@@ -7,7 +7,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 #[test]
-#[ignore = "explicit local budget measurement"]
 fn should_measure_bounded_operational_reads_without_promising_hard_preemption() {
     // Arrange
     let model = AdminReadModel::new();
@@ -87,6 +86,7 @@ fn should_measure_bounded_operational_reads_without_promising_hard_preemption() 
     // Assert
     assert_eq!(measurements.len(), 10);
     for (tool, p50, p95, maximum, bytes, rejected) in measurements {
+        assert!(bytes > 0, "{tool} returned no bounded response");
         println!("mcp_measurement tool={tool} runs=20 p50_us={p50} p95_us={p95} max_us={maximum} max_result_bytes={bytes} budget_rejections={rejected}");
     }
 }
