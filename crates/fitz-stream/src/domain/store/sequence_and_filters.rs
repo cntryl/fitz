@@ -391,9 +391,12 @@ impl StreamStore {
         realm: &str,
         area: &str,
     ) -> Result<u64, String> {
-        let query = cntryl_midge::Query::new().prefix(Bytes::from(
-            Self::build_compact_area_page_prefix(realm, area),
-        ));
+        let query = cntryl_midge::Query::new()
+            .prefix(Bytes::from(Self::build_compact_area_page_prefix(
+                realm, area,
+            )))
+            .reverse()
+            .limit(1);
         let txn = self
             .db
             .begin_tx(
@@ -401,14 +404,11 @@ impl StreamStore {
                 cntryl_midge::TransactionMode::ReadOnly,
             )
             .map_err(|e| format!("failed to begin tx: {e:?}"))?;
-        let iter = txn.scan(&query).map_err(|e| format!("scan error: {e:?}"))?;
-        let results = iter
-            .try_collect()
-            .map_err(|e| format!("scan error: {e:?}"))?;
-
-        if let Some((key, value)) = results.last() {
-            let page_start = decode_area_offset_from_key(key)?;
-            let page = CompactAreaPageValue::try_decode(value).map_err(|error| {
+        let mut iter = txn.scan(&query).map_err(|e| format!("scan error: {e:?}"))?;
+        if let Some(row) = iter.next() {
+            let (key, value) = row.map_err(|e| format!("scan error: {e:?}"))?;
+            let page_start = decode_area_offset_from_key(&key)?;
+            let page = CompactAreaPageValue::try_decode(&value).map_err(|error| {
                 Self::invalid_compact_area_page_error(realm, area, page_start, &error)
             })?;
             Ok(page_start.saturating_add(usize_to_u64_saturating(page.records.len())))
@@ -418,9 +418,12 @@ impl StreamStore {
     }
 
     pub(super) fn scan_next_realm_offset(&self, family: u64, realm: &str) -> Result<u64, String> {
-        let query = cntryl_midge::Query::new().prefix(Bytes::from(
-            Self::build_compressed_compact_realm_page_prefix(realm),
-        ));
+        let query = cntryl_midge::Query::new()
+            .prefix(Bytes::from(
+                Self::build_compressed_compact_realm_page_prefix(realm),
+            ))
+            .reverse()
+            .limit(1);
         let txn = self
             .db
             .begin_tx(
@@ -428,14 +431,11 @@ impl StreamStore {
                 cntryl_midge::TransactionMode::ReadOnly,
             )
             .map_err(|e| format!("failed to begin tx: {e:?}"))?;
-        let iter = txn.scan(&query).map_err(|e| format!("scan error: {e:?}"))?;
-        let results = iter
-            .try_collect()
-            .map_err(|e| format!("scan error: {e:?}"))?;
-
-        if let Some((key, value)) = results.last() {
-            let page_start_offset = decode_realm_offset_from_key(key)?;
-            let page = CompressedCompactRealmPageValue::try_decode(value)
+        let mut iter = txn.scan(&query).map_err(|e| format!("scan error: {e:?}"))?;
+        if let Some(row) = iter.next() {
+            let (key, value) = row.map_err(|e| format!("scan error: {e:?}"))?;
+            let page_start_offset = decode_realm_offset_from_key(&key)?;
+            let page = CompressedCompactRealmPageValue::try_decode(&value)
                 .map_err(|error| Self::invalid_compact_realm_page_error(page_start_offset, &error))?
                 .into_compact_realm_page();
             Ok(page_start_offset.saturating_add(usize_to_u64_saturating(page.records.len())))
