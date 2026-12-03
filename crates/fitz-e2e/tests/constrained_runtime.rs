@@ -1,7 +1,6 @@
-//! External driver: the broker must be capped independently of this process.
+//! Recovery qualification against a separately resource-capped broker.
 mod fixtures;
 #[path = "constrained_runtime/s3.rs"]
-#[cfg(feature = "recovery-qualification")]
 mod s3;
 
 use fixtures::transport::*;
@@ -12,7 +11,6 @@ use std::sync::{
 };
 use std::time::Duration;
 
-const QUEUE: &str = "queue://test/resources/burst";
 const KV: &str = "kv://test/resources/state";
 
 fn inspect_container(name: &str) -> serde_json::Value {
@@ -184,111 +182,4 @@ async fn ack(client: &mut TestClient, route: &str, reserved: &[u8]) {
     let mut builder = FrameBuilder::new();
     builder.encode_field(204, &payload);
     request(client, &builder.build(), 204).await;
-}
-
-async fn campaign(address: SocketAddr) -> usize {
-    let run = uuid::Uuid::new_v4();
-    smoke(address, &format!("before-{run}")).await;
-    let mut producers = tokio::task::JoinSet::new();
-    for worker in 0_u32..64 {
-        producers.spawn(async move {
-            let mut client = connect(address).await;
-            let mut accepted = Vec::new();
-            for sequence in 0_u32..256 {
-                let mut body = vec![0x5a; 4096];
-                body[..4].copy_from_slice(&worker.to_be_bytes());
-                body[4..8].copy_from_slice(&sequence.to_be_bytes());
-                client
-                    .send_frame(&build_queue_enqueue(QUEUE, &body))
-                    .await
-                    .unwrap();
-                let (kind, payload) = field(&client.recv_frame(60_000).await.unwrap());
-                assert_eq!(kind, 200);
-                if payload.first() == Some(&0) {
-                    let id = u64::from_be_bytes(payload[1..9].try_into().unwrap());
-                    accepted.push((id, body));
-                } else {
-                    // A returned rejection is observed, never blindly retried.
-                    panic!("Queue rejected bounded resource campaign: {payload:?}");
-                }
-            }
-            accepted
-        });
-    }
-    let mut accepted = std::collections::HashMap::new();
-    while let Some(result) = producers.join_next().await {
-        for (id, body) in result.unwrap() {
-            assert!(accepted.insert(id, body).is_none(), "unique accepted ID");
-        }
-    }
-    let count = accepted.len();
-    println!("accepted={count}; draining externally capped broker");
-    let mut consumer = connect(address).await;
-    while !accepted.is_empty() {
-        let reserved = request(&mut consumer, &build_queue_dequeue(QUEUE), 202).await;
-        let id = u64::from_be_bytes(reserved[5..13].try_into().unwrap());
-        let body = extract_queue_messages(&reserved).unwrap();
-        assert_eq!(body.len(), 1);
-        assert_eq!(
-            accepted.remove(&id).expect("accepted and unique delivery"),
-            body[0]
-        );
-        ack(&mut consumer, QUEUE, &reserved).await;
-        if accepted.len() % 1024 == 0 {
-            println!("remaining={}", accepted.len());
-        }
-    }
-    let empty = request(&mut consumer, &build_queue_dequeue(QUEUE), 202).await;
-    assert_eq!(
-        extract_queue_messages(&empty).unwrap(),
-        Vec::<Vec<u8>>::new()
-    );
-    smoke(address, &format!("after-{run}")).await;
-    count
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires a separately resource-capped broker; see constrained-runtime.md"]
-async fn should_remain_usable_after_bounded_storage_pressure() {
-    // Arrange
-    let address = std::env::var("FITZ_EXTERNAL_TCP_ADDRESS")
-        .expect("FITZ_EXTERNAL_TCP_ADDRESS required")
-        .parse::<SocketAddr>()
-        .unwrap();
-    let container_name =
-        std::env::var("FITZ_EXTERNAL_CONTAINER").expect("FITZ_EXTERNAL_CONTAINER required");
-    let endpoint =
-        std::env::var("FITZ_EXTERNAL_HTTP_ENDPOINT").expect("FITZ_EXTERNAL_HTTP_ENDPOINT required");
-    let before = inspect_container(&container_name);
-    let finished = Arc::new(AtomicBool::new(false));
-    let monitor = tokio::spawn(monitor_health(endpoint, finished.clone()));
-    let started = std::time::Instant::now();
-
-    // Act
-    let accepted = tokio::time::timeout(Duration::from_secs(600), campaign(address))
-        .await
-        .expect("resource campaign exceeded 600 seconds");
-    finished.store(true, Ordering::Release);
-    let (health_samples, maximum_health_millis) = monitor.await.unwrap();
-    let after = inspect_container(&container_name);
-    let report = serde_json::json!({
-        "accepted_and_verified_acked": accepted,
-        "remaining": 0,
-        "all_seven_domains_before_and_after": true,
-        "seconds": started.elapsed().as_secs_f64(),
-        "health_samples": health_samples,
-        "maximum_health_millis": maximum_health_millis,
-        "before": before,
-        "after": after,
-        "source_sha": std::env::var("FITZ_RESOURCE_SOURCE_SHA").ok(),
-    });
-    let report_path =
-        std::env::var("FITZ_RESOURCE_REPORT_PATH").expect("FITZ_RESOURCE_REPORT_PATH required");
-    let report_path = std::path::Path::new(&report_path);
-    std::fs::create_dir_all(report_path.parent().unwrap()).unwrap();
-    std::fs::write(report_path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
-
-    // Assert
-    assert_eq!(accepted, 16_384);
-    assert!(health_samples > 0);
 }

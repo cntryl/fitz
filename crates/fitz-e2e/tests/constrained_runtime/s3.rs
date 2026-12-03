@@ -99,7 +99,6 @@ async fn recovery(cold: bool) -> serde_json::Value {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires Docker, AWS CLI and pinned Sqrzl; CI runs explicitly"]
 async fn should_recover_checkpointed_s3_backlog_after_abrupt_restart() {
     // Arrange
     let cold = false;
@@ -115,7 +114,6 @@ async fn should_recover_checkpointed_s3_backlog_after_abrupt_restart() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires Docker, AWS CLI and pinned Sqrzl; CI runs explicitly"]
 async fn should_recover_checkpointed_s3_backlog_after_complete_cache_loss() {
     // Arrange
     let cold = true;
@@ -192,7 +190,6 @@ async fn retention() -> serde_json::Value {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires Docker, AWS CLI and pinned Sqrzl; CI runs explicitly"]
 async fn should_retire_historical_s3_wal_during_best_effort_queue_churn() {
     // Arrange
     let deadline = CAMPAIGN_LIMIT;

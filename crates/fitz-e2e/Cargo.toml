@@ -42,11 +42,20 @@ tokio = { workspace = true, features = ["test-util"] }
 [features]
 bench-no-snapshot = ["fitz/bench-no-snapshot"]
 benchkit = ["fitz/benchkit"]
+cloud-integration = []
 stress-soak = []
 recovery-qualification = ["fitz/recovery-qualification"]
 
 [lib]
 bench = false
+
+[[test]]
+name = "cloud_integration"
+required-features = ["cloud-integration"]
+
+[[test]]
+name = "constrained_runtime"
+required-features = ["recovery-qualification"]
 
 [[bench]]
 name = "tier2_subsystem_queue"

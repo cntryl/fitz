@@ -2,7 +2,7 @@
 
 use crate::utils::storage_key::{prefix_range_end, strip_domain_prefix, DomainKeyspace};
 use bytes::Bytes;
-use cntryl_midge::{MidgeResult, Query, Transaction};
+use cntryl_midge::{MidgeResult, Query, TransactionApi};
 
 /// Scan selected owned row kinds while preserving unknown/legacy namespaces.
 /// Non-selected owned kinds are skipped with a range seek, not row filtering.
@@ -10,7 +10,7 @@ use cntryl_midge::{MidgeResult, Query, Transaction};
 /// # Errors
 /// Returns an error if the initial scan cannot be opened. Later scan errors are returned by the iterator.
 pub fn scan_domain_marker_rows<'a>(
-    transaction: &'a Transaction,
+    transaction: &'a impl TransactionApi,
     domain: DomainKeyspace,
     include_marker: impl Fn(u8) -> bool + 'a,
 ) -> MidgeResult<impl Iterator<Item = MidgeResult<(Bytes, Bytes)>> + 'a> {
@@ -26,14 +26,14 @@ pub fn scan_domain_marker_rows<'a>(
 /// # Errors
 /// Returns an error if the initial scan cannot be opened. Later scan errors are returned by the iterator.
 pub fn scan_domain_rows(
-    transaction: &Transaction,
+    transaction: &impl TransactionApi,
     domain: DomainKeyspace,
 ) -> MidgeResult<impl Iterator<Item = MidgeResult<(Bytes, Bytes)>> + '_> {
     scan_rows(transaction, domain, |_| true)
 }
 
 fn scan_rows<'a>(
-    transaction: &'a Transaction,
+    transaction: &'a impl TransactionApi,
     domain: DomainKeyspace,
     include_marker: impl Fn(u8) -> bool + 'a,
 ) -> MidgeResult<impl Iterator<Item = MidgeResult<(Bytes, Bytes)>> + 'a> {
@@ -115,7 +115,60 @@ mod tests {
     use super::*;
     use crate::testkit::create_test_engine_with_cfs;
     use crate::utils::storage_key::prefixed_key;
-    use cntryl_midge::{TransactionMode, WriteOptions};
+    use cntryl_midge::{Direction, MidgeError, ScanIterator, TransactionMode, WriteOptions};
+
+    struct FailingScan;
+
+    impl TransactionApi for FailingScan {
+        fn scan(&self, _query: &Query) -> MidgeResult<ScanIterator<'_>> {
+            let key = Bytes::from(prefixed_key("app", DomainKeyspace::Schedule, b"definition"));
+            Ok(ScanIterator::from_iter(
+                [
+                    Ok((key, Bytes::from_static(b"value"))),
+                    Err(MidgeError::Internal("late scan failure".into())),
+                ]
+                .into_iter(),
+                Direction::Forward,
+            ))
+        }
+
+        fn put(&mut self, _: Vec<u8>, _: Vec<u8>, _: Option<u64>) -> MidgeResult<()> {
+            unreachable!("the recovery scanner only scans")
+        }
+
+        fn delete(&mut self, _: Vec<u8>) -> MidgeResult<()> {
+            unreachable!("the recovery scanner only scans")
+        }
+
+        fn get(&self, _: &[u8]) -> MidgeResult<Option<Bytes>> {
+            unreachable!("the recovery scanner only scans")
+        }
+
+        fn commit(self, _: WriteOptions) -> MidgeResult<()> {
+            unreachable!("the recovery scanner only scans")
+        }
+
+        fn commit_with_sequence(self, _: WriteOptions) -> MidgeResult<u64> {
+            unreachable!("the recovery scanner only scans")
+        }
+
+        fn rollback(self) -> MidgeResult<()> {
+            unreachable!("the recovery scanner only scans")
+        }
+    }
+
+    #[test]
+    fn should_surface_a_scan_failure_after_an_owned_row() {
+        // Arrange
+        let mut rows = scan_domain_rows(&FailingScan, DomainKeyspace::Schedule).unwrap();
+        rows.next().unwrap().unwrap();
+
+        // Act
+        let failure = rows.next().unwrap().unwrap_err();
+
+        // Assert
+        assert!(matches!(failure, MidgeError::Internal(message) if message == "late scan failure"));
+    }
 
     const RESOURCE_META: u8 = 0x08;
     const COMPACT_AREA_PAGE: u8 = 0xe4;

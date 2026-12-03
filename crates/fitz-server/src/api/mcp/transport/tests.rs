@@ -371,26 +371,6 @@ pub(super) async fn spawn_http_state(
     serve_http_state(state, listener)
 }
 
-pub(super) async fn spawn_loopback_http_state(
-    mut state: McpHttpState,
-) -> (String, CancellationToken, tokio::task::JoinHandle<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind loopback MCP listener");
-    let address = listener.local_addr().expect("loopback address");
-    state.allowed_host = address.ip().to_string();
-    state.allowed_port = address.port();
-    state.inner = build_inner_service(
-        state.runtime.clone(),
-        None,
-        vec![address.to_string()],
-        vec![],
-        CancellationToken::new(),
-        Arc::new(Semaphore::new(server::MAX_EXECUTIONS)),
-    );
-    serve_http_state(state, listener)
-}
-
 fn serve_http_state(
     state: McpHttpState,
     listener: TcpListener,

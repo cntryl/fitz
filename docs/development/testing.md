@@ -17,6 +17,10 @@ check behavior.
 Assert observable results and semantic invariants. Do not read source files to
 assert function names, code fragments, or implementation layout.
 
+Keep Rust tests runnable without `#[ignore]`. A test with external fixtures
+belongs in an explicit Cargo target run by the workflow that provides those
+fixtures.
+
 Use unit tests for isolated parsing, state transitions, actor helpers, storage-key helpers, and protocol codecs. Use integration tests when a behavior spans transport, session state, runtime routing, storage, auth, or multiple domains.
 
 ## Stateful correctness models

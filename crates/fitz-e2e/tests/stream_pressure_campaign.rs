@@ -1,5 +1,3 @@
-#![cfg(feature = "benchkit")]
-
 #[path = "stream_pressure_support/admission.rs"]
 mod admission;
 #[path = "stream_pressure_support/io.rs"]
@@ -201,8 +199,7 @@ async fn restart(path: &std::path::Path, report: &mut Report) -> Result<(), Stri
     readback.and(saved).and(stopped)
 }
 
-async fn execute() -> Result<(), String> {
-    let config = Config::from_env()?;
+async fn execute(config: Config) -> Result<(), String> {
     let mut storage = Storage(Some(
         tempfile::Builder::new()
             .prefix("fitz-stream-pressure-")
@@ -271,13 +268,12 @@ async fn execute() -> Result<(), String> {
     result.and(saved)
 }
 
-#[test]
-#[ignore = "opt-in bounded local-disk history-growth and clean-restart pressure diagnostic"]
-fn should_preserve_committed_history_under_stream_pressure() {
+#[tokio::test]
+async fn should_preserve_committed_history_under_stream_pressure() {
     // Arrange
-    let runtime = fitz::benchkit::shared_bench_runtime();
+    let config = Config::from_env().expect("valid Stream pressure configuration");
     // Act
-    let result = runtime.block_on(execute());
+    let result = Box::pin(execute(config)).await;
     // Assert
     result.unwrap_or_else(|error| panic!("{error}"));
 }

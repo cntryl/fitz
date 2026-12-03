@@ -2,12 +2,12 @@
 
 Internal end-to-end tests and fixtures for the Fitz workspace.
 
-The separate-process connection storm workload is opt-in. Build a broker, then
-provide the executable path:
+The Fitz server integration suite runs a bounded connection storm against the
+broker built by Cargo. To run the larger workload against a specific executable:
 
 ```sh
 cargo build -p fitz --bin fitz --release --locked
-FITZ_STORM_BINARY="$PWD/target/release/fitz" cargo test -p fitz-e2e --test connection_storm -- --ignored --nocapture
+FITZ_STORM_BINARY="$PWD/target/release/fitz" cargo test --locked -p fitz --test connection_storm -- --nocapture
 ```
 
 Run the same driver against baseline and candidate executables on the same host.
@@ -21,6 +21,14 @@ be available for process samples.
 The output also reports how long the driver took to offer each wave, its 99th
 percentile task launch delay, and its own resource samples; check those before
 attributing a result to the broker.
+
+## Cloud recovery
+
+The `cloud-integration` feature selects broker recovery tests that require a
+Sqrzl service and `FITZ_STORAGE_PROVIDER`. The `recovery-qualification` feature
+selects the resource-capped S3 recovery target, which also needs Docker, the
+AWS CLI, and the pinned images configured by its workflow. CI invokes both
+targets directly.
 
 ## Stream Sync latency
 

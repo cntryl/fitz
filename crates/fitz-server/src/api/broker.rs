@@ -258,15 +258,13 @@ async fn boot_with_shutdown_and_listeners(
 
     let _metrics = observability::init_observability()?;
     let boot_result = boot_initialized(config, shutdown, listener_bindings).await;
-    let tracer_shutdown =
-        match tokio::task::spawn_blocking(crate::observability::global::shutdown_tracer_provider)
-            .await
-        {
+    let otel_shutdown =
+        match tokio::task::spawn_blocking(crate::observability::global::shutdown_otel).await {
             Ok(result) => result,
             Err(error) => Err(format!("OpenTelemetry shutdown task failed: {error}")),
         };
 
-    if let Err(error) = tracer_shutdown {
+    if let Err(error) = otel_shutdown {
         tracing::error!(%error, "OpenTelemetry flush failed during broker shutdown");
     }
     boot_result
