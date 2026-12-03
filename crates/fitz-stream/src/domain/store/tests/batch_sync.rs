@@ -116,7 +116,10 @@ fn should_write_a_batch_across_a_global_page_boundary_in_one_strict_wal_receipt(
     // Arrange
     let fixture = CrashStore::new();
     let head = GLOBAL_PAGE_RECORD_LIMIT - 2;
-    let skipped = fixture.store.reserve_global_range(1, 62).unwrap();
+    let skipped = fixture
+        .store
+        .reserve_global_range(1, usize::try_from(head).unwrap())
+        .unwrap();
     fixture
         .store
         .resolve_global_range(1, skipped.first_offset, head)
@@ -160,6 +163,38 @@ fn should_yield_a_tentative_batch_range_to_a_concurrent_durable_grant() {
     assert_eq!(committed.first_global_offset, 1);
     assert_eq!(held, 0);
     assert_eq!(posted(&store, 0), bodies(1..4, &BATCH));
+}
+
+#[test]
+fn should_fence_a_tentative_first_batch_when_its_empty_resource_is_dropped() {
+    // Arrange
+    let store = Arc::new(StreamStore::new(create_test_engine_with_cfs(vec![1])));
+    store.ensure_layout_activation_for_family(1).unwrap();
+    let concurrent = store.clone();
+    let scope = crate::domain::StreamDropScope::parse(
+        fitz_core::runtime::routing::RouteFamily::new(1),
+        "stream://north/orders/order-1",
+    )
+    .unwrap();
+    let _hook = inject_commit_hook(Box::new(move |txn, options| {
+        concurrent
+            .drop_scope(&scope, StreamWriteMode::Sync)
+            .unwrap();
+        txn.commit(options)
+    }));
+
+    // Act
+    let stale = write_batch(&store, 0, &BATCH);
+
+    // Assert
+    assert_eq!(stale.unwrap_err(), "ERR_STREAM_DROPPED");
+    assert_eq!(posted(&store, 0), []);
+    assert_eq!(
+        write_batch(&store, 0, &BATCH)
+            .unwrap()
+            .first_resource_offset,
+        0
+    );
 }
 
 #[test]
