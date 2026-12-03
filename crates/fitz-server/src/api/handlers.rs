@@ -27,6 +27,21 @@ pub struct ListenerHandle {
 
 pub(super) type SessionTasks = Arc<Mutex<JoinSet<()>>>;
 
+const INITIAL_ACCEPT_BACKOFF: Duration = Duration::from_millis(10);
+const MAX_ACCEPT_BACKOFF: Duration = Duration::from_secs(1);
+
+async fn wait_after_accept_error(
+    shutdown: &mut tokio::sync::oneshot::Receiver<()>,
+    backoff: &mut Duration,
+) -> bool {
+    let delay = *backoff;
+    *backoff = delay.saturating_mul(2).min(MAX_ACCEPT_BACKOFF);
+    tokio::select! {
+        _ = shutdown => false,
+        () = tokio::time::sleep(delay) => true,
+    }
+}
+
 fn is_connect_rejected_frame(frame: &[u8]) -> bool {
     crate::protocol::wire3::header::MessageHeader::decode_wire3(frame).is_ok_and(|header| {
         header.message_type == crate::protocol::wire3::control::CONNECT_REJECTED
@@ -61,6 +76,7 @@ impl Clone for ConnectionLifecycle {
 struct ConnectionLifecycleInner {
     runtime: Arc<Runtime>,
     permit: std::sync::Mutex<Option<tokio::sync::OwnedSemaphorePermit>>,
+    pending: std::sync::Mutex<Option<crate::api::ingress::PendingConnectPermit>>,
     handed_off: AtomicBool,
     finished: AtomicBool,
 }
@@ -71,12 +87,29 @@ impl ConnectionLifecycle {
             inner: Arc::new(ConnectionLifecycleInner {
                 runtime,
                 permit: std::sync::Mutex::new(Some(permit)),
+                pending: std::sync::Mutex::new(None),
                 handed_off: AtomicBool::new(false),
                 finished: AtomicBool::new(false),
             }),
             http_owner: true,
             finalizer_owner: true,
         }
+    }
+
+    pub(super) fn set_pending(&self, permit: crate::api::ingress::PendingConnectPermit) {
+        *self
+            .inner
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(permit);
+    }
+
+    pub(super) fn take_pending(&self) -> Option<crate::api::ingress::PendingConnectPermit> {
+        self.inner
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
     }
 
     pub(super) fn websocket_owner(&self) -> Self {
@@ -107,6 +140,7 @@ impl ConnectionLifecycle {
             if let Ok(mut permit) = self.inner.permit.lock() {
                 drop(permit.take());
             }
+            drop(self.take_pending());
             record_connection_closed();
             self.inner.runtime.decrement_connections();
         }
@@ -274,6 +308,26 @@ fn record_connection_closed() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn should_cancel_accept_error_backoff_on_shutdown() {
+        // Arrange
+        let (shutdown_tx, mut shutdown_rx) = tokio::sync::oneshot::channel();
+        let mut backoff = MAX_ACCEPT_BACKOFF;
+        shutdown_tx.send(()).unwrap();
+
+        // Act
+        let continued = tokio::time::timeout(
+            Duration::from_millis(100),
+            wait_after_accept_error(&mut shutdown_rx, &mut backoff),
+        )
+        .await
+        .expect("shutdown cancels the backoff");
+
+        // Assert
+        assert!(!continued);
+        assert_eq!(backoff, MAX_ACCEPT_BACKOFF);
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn should_bound_transport_task_join_after_abort() {

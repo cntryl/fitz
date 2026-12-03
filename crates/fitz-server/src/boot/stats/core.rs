@@ -464,6 +464,22 @@ impl Runtime {
             && self.is_startup_complete()
             && self.is_accepting_traffic()
             && !self.has_permanently_failed_domain()
+            && self.is_session_cleanup_healthy()
+    }
+
+    #[must_use]
+    pub fn is_session_cleanup_healthy(&self) -> bool {
+        !self
+            .ingress
+            .read()
+            .as_ref()
+            .is_some_and(|ingress| ingress.cleanup_permanently_failed())
+    }
+
+    pub(crate) fn refresh_cleanup_inflight_age(&self) {
+        if let Some(ingress) = self.ingress.read().as_ref() {
+            ingress.refresh_cleanup_inflight_age();
+        }
     }
 
     #[must_use]

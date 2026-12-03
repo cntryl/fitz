@@ -11,7 +11,7 @@ pub(crate) mod commands;
 pub mod handlers;
 mod list;
 pub(crate) mod metrics;
-mod probes;
+pub(crate) mod probes;
 mod search;
 mod stats;
 mod topology;

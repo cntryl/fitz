@@ -1,4 +1,4 @@
-use super::{info, obs, RuntimeIngress, SessionEvent};
+use super::{debug, obs, RuntimeIngress, SessionEvent};
 use crate::session::{SessionInfo, SessionPermissions};
 
 #[derive(Clone)]
@@ -24,6 +24,26 @@ impl RuntimeIngress {
 }
 
 impl SessionRegistry {
+    pub(super) fn retain_session_work(
+        &self,
+        session_id: u64,
+        router: Option<&crate::runtime::Router>,
+    ) -> Result<Option<crate::runtime::Envelope>, String> {
+        let session = self
+            .sessions
+            .get(&session_id)
+            .ok_or_else(|| format!("unknown session: {session_id}"))?;
+        Ok(router.map(|router| {
+            let address =
+                crate::runtime::routing::session_inbox_address(session.route_family, session_id);
+            router.retain_session_work(crate::runtime::Envelope::from_route(
+                address.clone(),
+                address,
+                (),
+            ))
+        }))
+    }
+
     pub(super) fn open_session(&self, session: SessionInfo) -> u64 {
         let session_id = session.session_id;
         self.closing_sessions.remove(&session_id);
@@ -32,7 +52,7 @@ impl SessionRegistry {
             collector.counter_inc(obs::METRIC_SESSIONS_CREATED);
         }
 
-        info!(
+        debug!(
             session_id = session_id,
             transport = %session.transport_kind,
             peer_addr = ?session.peer_addr,
@@ -152,12 +172,16 @@ impl SessionRegistry {
         )
     }
 
-    pub(super) fn finalize_close(&self, session_id: u64) {
-        self.sessions.remove(&session_id);
+    pub(super) fn finalize_close(&self, session_id: u64) -> Option<SessionInfo> {
+        let session = self
+            .sessions
+            .remove(&session_id)
+            .map(|(_, session)| session);
         self.session_actors.remove(&session_id);
         self.session_inbox_routes.remove(&session_id);
         if let Some(admin_read_model) = &self.admin_read_model {
             admin_read_model.record_session_close(session_id);
         }
+        session
     }
 }

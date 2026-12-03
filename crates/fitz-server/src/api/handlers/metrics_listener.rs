@@ -4,14 +4,14 @@ use crate::boot::{BootConfig, BootResult, Runtime};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::Method;
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use std::sync::Arc;
 use tokio::net::{TcpListener, TcpStream};
 use tracing::info;
 
 const MAX_METRICS_CONNECTIONS: usize = 16;
 
-/// Spawn the unauthenticated Prometheus listener.
+/// Spawn the unauthenticated Prometheus and probe listener.
 ///
 /// # Errors
 ///
@@ -45,6 +45,8 @@ pub fn spawn_metrics_listener_with_bound_socket(
 
     let join = tokio::spawn(async move {
         let connections = session_tasks();
+        let mut accept_backoff = super::INITIAL_ACCEPT_BACKOFF;
+        let mut accept_errors = 0_u64;
         let connection_limit = Arc::new(tokio::sync::Semaphore::new(MAX_METRICS_CONNECTIONS));
         let mut reap_interval = tokio::time::interval(std::time::Duration::from_millis(250));
         reap_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -59,6 +61,8 @@ pub fn spawn_metrics_listener_with_bound_socket(
                 accept_result = metrics_listener.accept() => {
                     match accept_result {
                         Ok((stream, peer_addr)) => {
+                            accept_backoff = super::INITIAL_ACCEPT_BACKOFF;
+                            accept_errors = 0;
                             let Ok(connection_permit) = connection_limit.clone().try_acquire_owned() else {
                                 tracing::debug!(%peer_addr, "Metrics connection capacity reached; dropping connection");
                                 continue;
@@ -72,7 +76,13 @@ pub fn spawn_metrics_listener_with_bound_socket(
                             });
                         }
                         Err(error) => {
-                            tracing::error!(%error, "Metrics accept error");
+                            accept_errors = accept_errors.saturating_add(1);
+                            if accept_errors.is_power_of_two() {
+                                tracing::error!(%error, consecutive_errors = accept_errors, "Metrics accept error");
+                            }
+                            if !super::wait_after_accept_error(&mut shutdown_rx, &mut accept_backoff).await {
+                                break;
+                            }
                         }
                     }
                 }
@@ -96,25 +106,51 @@ async fn handle_metrics_connection(
     stream: TcpStream,
     runtime: Arc<Runtime>,
 ) -> Result<(), hyper::Error> {
+    serve_metrics_connection(
+        stream,
+        runtime,
+        crate::api::ingress::HTTP_HEADER_READ_TIMEOUT,
+        crate::api::ingress::HTTP_CONNECTION_MAX_LIFETIME,
+    )
+    .await
+}
+
+async fn serve_metrics_connection(
+    stream: TcpStream,
+    runtime: Arc<Runtime>,
+    header_timeout: std::time::Duration,
+    max_lifetime: std::time::Duration,
+) -> Result<(), hyper::Error> {
     let service = service_fn(move |req: Request| {
         let runtime = runtime.clone();
         async move {
-            let response = if req.method() == Method::GET && req.uri().path() == "/metrics" {
-                handle_metrics_observation(runtime).await
-            } else {
-                hyper::http::Response::builder()
+            let response = match (req.method(), req.uri().path()) {
+                (&Method::GET, "/metrics") => handle_metrics_observation(runtime).await,
+                (&Method::GET, "/livez") => crate::api::admin::probes::handle_liveness(&runtime),
+                (&Method::GET, "/targetz") => crate::api::admin::probes::handle_targetz(&runtime),
+                (&Method::GET, "/healthz") => crate::api::admin::probes::handle_healthz(&runtime),
+                (&Method::GET, "/readyz") => crate::api::admin::probes::handle_readiness(&runtime),
+                (&Method::GET, "/startupz") => crate::api::admin::probes::handle_startup(&runtime),
+                (&Method::GET, "/health") => crate::api::admin::probes::handle_health(&runtime),
+                _ => hyper::http::Response::builder()
                     .status(hyper::StatusCode::NOT_FOUND)
                     .body(crate::api::http::Body::from("Not Found"))
-                    .expect("static metrics 404 response is valid")
+                    .expect("static metrics 404 response is valid"),
             };
             Ok::<_, std::convert::Infallible>(response)
         }
     });
 
-    http1::Builder::new()
+    let mut builder = http1::Builder::new();
+    builder
         .keep_alive(true)
-        .serve_connection(TokioIo::new(stream), service)
-        .await
+        .timer(TokioTimer::new())
+        .header_read_timeout(header_timeout);
+    let connection = builder.serve_connection(TokioIo::new(stream), service);
+    match tokio::time::timeout(max_lifetime, connection).await {
+        Ok(result) => result,
+        Err(_) => Ok(()),
+    }
 }
 
 async fn handle_metrics_observation(runtime: Arc<Runtime>) -> crate::api::http::Response {
@@ -148,6 +184,31 @@ async fn handle_metrics_observation(runtime: Arc<Runtime>) -> crate::api::http::
 mod tests {
     use super::*;
     use crate::runtime::Router;
+    use tokio::io::AsyncWriteExt;
+
+    #[tokio::test]
+    async fn should_close_metrics_connection_with_incomplete_headers() {
+        // Arrange
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        let runtime = Arc::new(Runtime::new(Arc::new(Router::new())));
+        let task = tokio::spawn(serve_metrics_connection(
+            server,
+            runtime,
+            std::time::Duration::from_millis(20),
+            std::time::Duration::from_secs(2),
+        ));
+        client.write_all(b"GET /readyz HTTP/1.1\r\n").await.unwrap();
+
+        // Act
+        let result = tokio::time::timeout(std::time::Duration::from_secs(1), task).await;
+
+        // Assert
+        assert!(result.is_ok(), "incomplete request held the listener slot");
+    }
 
     #[tokio::test]
     async fn should_reject_metrics_observation_when_admin_capacity_is_exhausted() {

@@ -28,6 +28,7 @@ pub struct CheckResults {
     pub storage_writer_lease: &'static str,
     pub domains_initialized: &'static str,
     pub domains_healthy: &'static str,
+    pub session_cleanup: &'static str,
     pub auth_configuration: &'static str,
     pub startup_complete: &'static str,
     pub accepting_traffic: &'static str,
@@ -89,6 +90,11 @@ fn readiness_status(runtime: &Runtime) -> ReadyStatus {
             domains_healthy: if !domains_ready {
                 "not_ready"
             } else if domains_healthy {
+                "ok"
+            } else {
+                "failed"
+            },
+            session_cleanup: if runtime.is_session_cleanup_healthy() {
                 "ok"
             } else {
                 "failed"

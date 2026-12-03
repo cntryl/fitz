@@ -53,7 +53,7 @@ struct FailingRpcSink(DeliveryError);
 
 impl MailboxSink for FailingRpcSink {
     // Session cleanup is not the behavior under test. Accepting it keeps
-    // teardown from waiting out the cleanup coordinator's retry window.
+    // teardown from waiting out the shutdown cleanup drain.
     fn deliver(&self, envelope: Envelope) -> Result<(), DeliveryError> {
         if envelope
             .payload::<fitz::runtime::SessionCleanup>()

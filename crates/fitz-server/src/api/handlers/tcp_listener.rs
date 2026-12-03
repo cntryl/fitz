@@ -46,6 +46,8 @@ pub fn spawn_tcp_listener_with_bound_socket(
 
     let join = tokio::spawn(async move {
         let sessions = session_tasks();
+        let mut accept_backoff = super::INITIAL_ACCEPT_BACKOFF;
+        let mut accept_errors = 0_u64;
         let mut reap_interval = tokio::time::interval(std::time::Duration::from_millis(250));
         reap_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let _ = ready_tx.send(());
@@ -59,8 +61,11 @@ pub fn spawn_tcp_listener_with_bound_socket(
                 accept_result = tcp_listener.accept() => {
                     match accept_result {
                         Ok((stream, peer_addr)) => {
+                            accept_backoff = super::INITIAL_ACCEPT_BACKOFF;
+                            accept_errors = 0;
                             if !runtime.is_ready_for_traffic() {
-                                tracing::warn!(
+                                crate::observability::counter_inc("fitz_admission_rejections_tcp_not_ready_total");
+                                tracing::debug!(
                                     peer = %peer_addr,
                                     lifecycle = runtime.lifecycle_state().as_str(),
                                     storage_ready = runtime.is_storage_ready(),
@@ -72,7 +77,12 @@ pub fn spawn_tcp_listener_with_bound_socket(
                             }
 
                             let Ok(permit) = connection_limiter.clone().try_acquire_owned() else {
-                                tracing::warn!(peer = %peer_addr, "TCP connection rejected: connection limit reached");
+                                crate::observability::counter_inc("fitz_admission_rejections_tcp_connections_total");
+                                tracing::debug!(peer = %peer_addr, "TCP connection rejected: connection limit reached");
+                                continue;
+                            };
+                            let Some(pending_permit) = tcp_config.try_pending_connect() else {
+                                crate::observability::counter_inc("fitz_admission_rejections_tcp_pending_total");
                                 continue;
                             };
 
@@ -85,13 +95,19 @@ pub fn spawn_tcp_listener_with_bound_socket(
                             let config = tcp_config.clone();
                             let runtime = runtime.clone();
                             sessions.lock().await.spawn(async move {
-                                if let Err(e) = handle_tcp_connection(stream, ingress, config, runtime, lifecycle, accepted_at).await {
+                                if let Err(e) = handle_tcp_connection(stream, ingress, config, runtime, lifecycle, accepted_at, pending_permit).await {
                                     tracing::debug!(transport = "tcp", %peer_addr, error = %e, "TCP connection ended with an error");
                                 }
                             });
                         }
                         Err(e) => {
-                            tracing::error!("TCP accept error: {}", e);
+                            accept_errors = accept_errors.saturating_add(1);
+                            if accept_errors.is_power_of_two() {
+                                tracing::error!(error = %e, consecutive_errors = accept_errors, "TCP accept error");
+                            }
+                            if !super::wait_after_accept_error(&mut shutdown_rx, &mut accept_backoff).await {
+                                break;
+                            }
                         }
                     }
                 }

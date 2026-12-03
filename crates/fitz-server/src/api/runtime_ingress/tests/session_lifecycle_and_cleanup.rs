@@ -583,9 +583,9 @@ pub(super) fn should_dispatch_session_cleanup_on_the_control_lane() {
     // control lane prevents control work from being hidden behind normal-lane
     // pressure"). A busy Queue actor can hold 16,384 client messages ahead of
     // anything on the normal lane; a cleanup command enqueued there can sit
-    // long past the coordinator's 2.3s give-up window, leaving a disconnected
-    // session's watches and reservations alive and inviting a duplicate
-    // cleanup ticket for the same session.
+    // behind client work indefinitely, leaving a disconnected session's
+    // watches and reservations alive while its retry ticket and cleanup
+    // reservation stay held.
     let router = crate::runtime::Router::new();
     let route_family = crate::runtime::routing::RouteFamily::new(11);
     let session_id = 77;

@@ -76,6 +76,8 @@ pub fn spawn_http_listener_with_bound_socket(
     let join = tokio::spawn(async move {
         let connections = session_tasks();
         let websockets = session_tasks();
+        let mut accept_backoff = super::INITIAL_ACCEPT_BACKOFF;
+        let mut accept_errors = 0_u64;
         let mut reap_interval = tokio::time::interval(std::time::Duration::from_millis(250));
         reap_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let _ = ready_tx.send(());
@@ -90,19 +92,23 @@ pub fn spawn_http_listener_with_bound_socket(
                 accept_result = http_listener.accept() => {
                     match accept_result {
                         Ok((stream, peer_addr)) => {
+                            accept_backoff = super::INITIAL_ACCEPT_BACKOFF;
+                            accept_errors = 0;
                             let Ok(permit) = connection_limiter.clone().try_acquire_owned() else {
-                                if !spawn_overload_rejection(stream, &connections, &rejection_limiter).await {
-                                    tracing::debug!(%peer_addr, "HTTP overload response capacity reached; dropping connection");
-                                }
+                                reject_overloaded(stream, peer_addr, &connections, &rejection_limiter, "fitz_admission_rejections_http_connections_total").await;
                                 continue;
                             };
                             let Ok(http_permit) =
                                 http_connection_limiter.clone().try_acquire_owned()
                             else {
                                 drop(permit);
-                                if !spawn_overload_rejection(stream, &connections, &rejection_limiter).await {
-                                    tracing::debug!(%peer_addr, "HTTP overload response capacity reached; dropping connection");
-                                }
+                                reject_overloaded(stream, peer_addr, &connections, &rejection_limiter, "fitz_admission_rejections_http_capacity_total").await;
+                                continue;
+                            };
+                            let Some(pending) = http_config.try_pending_connect() else {
+                                drop(http_permit);
+                                drop(permit);
+                                reject_overloaded(stream, peer_addr, &connections, &rejection_limiter, "fitz_admission_rejections_http_pending_total").await;
                                 continue;
                             };
                             record_connection_opened();
@@ -110,6 +116,7 @@ pub fn spawn_http_listener_with_bound_socket(
                             runtime.increment_connections();
                             let accepted_at = tokio::time::Instant::now();
                             let lifecycle = ConnectionLifecycle::new(runtime.clone(), permit);
+                            lifecycle.set_pending(pending);
                             let ingress = ingress.clone();
                             let config = http_config.clone();
                             let runtime = runtime.clone();
@@ -124,7 +131,14 @@ pub fn spawn_http_listener_with_bound_socket(
                             });
                         }
                         Err(e) => {
-                            tracing::error!("HTTP accept error: {}", e);
+                            accept_errors = accept_errors.saturating_add(1);
+                            if accept_errors.is_power_of_two() {
+                                tracing::error!(error = %e, consecutive_errors = accept_errors, "HTTP accept error");
+                            }
+                            if !super::wait_after_accept_error(&mut shutdown_rx, &mut accept_backoff).await {
+                                mcp_cancellation_token.cancel();
+                                break;
+                            }
                         }
                     }
                 }
@@ -143,6 +157,19 @@ pub fn spawn_http_listener_with_bound_socket(
         shutdown: shutdown_tx,
         join,
     })
+}
+
+async fn reject_overloaded(
+    stream: TcpStream,
+    peer_addr: std::net::SocketAddr,
+    connections: &super::SessionTasks,
+    rejection_limiter: &Arc<tokio::sync::Semaphore>,
+    metric: &'static str,
+) {
+    crate::observability::counter_inc(metric);
+    if !spawn_overload_rejection(stream, connections, rejection_limiter).await {
+        tracing::debug!(%peer_addr, "HTTP overload response capacity reached; dropping connection");
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -192,11 +219,13 @@ async fn handle_http_upgrade(
                 req.uri().path(),
                 "/mcp" | "/.well-known/oauth-protected-resource/mcp"
             ) {
+                drop(connection_lifecycle.take_pending());
                 match mcp_state {
                     Some(mcp_state) => Ok(mcp_state.handle(req).await),
                     None => Ok(crate::api::admin::not_found().map(http_body_util::BodyExt::boxed)),
                 }
             } else {
+                drop(connection_lifecycle.take_pending());
                 crate::api::admin::handlers::handle_request(req, runtime)
                     .await
                     .map(|response| response.map(http_body_util::BodyExt::boxed))
@@ -214,7 +243,12 @@ async fn handle_http_upgrade(
 
     match tokio::time::timeout(crate::api::ingress::HTTP_CONNECTION_MAX_LIFETIME, conn).await {
         Ok(Ok(())) => {}
-        Ok(Err(error)) => tracing::debug!("HTTP connection error: {error}"),
+        Ok(Err(error)) => {
+            if error.is_timeout() && lifecycle.take_pending().is_some() {
+                crate::observability::counter_inc("fitz_handshake_timeouts_http_total");
+            }
+            tracing::debug!("HTTP connection error: {error}");
+        }
         Err(_) => tracing::debug!("HTTP connection reached its maximum lifetime"),
     }
 
@@ -328,6 +362,9 @@ mod tests {
                 .await
                 .expect("read response");
             assert!(response.starts_with(b"HTTP/1.1 503"));
+            assert!(String::from_utf8_lossy(&response)
+                .to_ascii_lowercase()
+                .contains("retry-after: 1\r\n"));
         }
         let mut tasks = connections.lock().await;
         while tasks.join_next().await.is_some() {}

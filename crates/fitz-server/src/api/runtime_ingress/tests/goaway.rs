@@ -4,6 +4,21 @@ use super::*;
 
 struct CapturingSink(Arc<std::sync::Mutex<Vec<crate::runtime::EncodedClientFrame>>>);
 
+struct FullInbox;
+
+impl MailboxSink for FullInbox {
+    fn deliver(&self, _: Envelope) -> Result<(), DeliveryError> {
+        Err(DeliveryError::MailboxFull {
+            capacity: 1,
+            current_len: 1,
+        })
+    }
+
+    fn deliver_high_priority(&self, envelope: Envelope) -> Result<(), DeliveryError> {
+        self.deliver(envelope)
+    }
+}
+
 impl MailboxSink for CapturingSink {
     fn deliver(&self, envelope: Envelope) -> Result<(), DeliveryError> {
         if let Some(frame) = envelope.payload::<crate::runtime::EncodedClientFrame>() {
@@ -48,6 +63,101 @@ fn open_connected_session(
             .await
     });
     frames
+}
+
+#[tokio::test]
+async fn should_close_connect_when_hello_cannot_be_queued() {
+    // Arrange
+    let router = Arc::new(crate::runtime::Router::new());
+    let session_id = 9_299;
+    router.register(
+        crate::runtime::routing::session_inbox_address(RouteFamily::new(1), session_id),
+        Arc::new(FullInbox),
+    );
+    let ingress = RuntimeIngress::new(false).with_router(router);
+    ingress
+        .on_open(make_session_info(session_id, TransportKind::Tcp))
+        .await
+        .unwrap();
+
+    // Act
+    let result = ingress
+        .on_frame(
+            session_id,
+            ChannelId::Control,
+            MessageType::CONNECT,
+            connect_payload(""),
+            None,
+        )
+        .await;
+
+    // Assert
+    assert!(matches!(result, IngressDecision::Close(reason) if reason.contains("HELLO")));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn should_not_queue_hello_when_connect_expires_during_announcement() {
+    // Arrange
+    let router = Arc::new(crate::runtime::Router::new());
+    let ingress = Arc::new(RuntimeIngress::new(false).with_router(router.clone()));
+    for (session_id, transport) in [
+        (9_300, TransportKind::Tcp),
+        (9_301, TransportKind::WebSocket),
+    ] {
+        let frames: Captured = Arc::new(std::sync::Mutex::new(Vec::new()));
+        router.register(
+            crate::runtime::routing::session_inbox_address(RouteFamily::new(1), session_id),
+            Arc::new(CapturingSink(frames.clone())),
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        let mut session = make_session_info(session_id, transport);
+        session.metadata = Arc::new(SessionMetadata::new().with_connect_deadline(deadline));
+        ingress.on_open(session).await.unwrap();
+        let locking_ingress = ingress.clone();
+        let (locked_tx, locked_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let _lock = locking_ingress.dispatcher.drain_announcements.lock();
+            let _ = locked_tx.send(());
+            release_rx.recv().unwrap();
+        });
+        locked_rx.await.unwrap();
+        let connecting = ingress.clone();
+        let connect = tokio::spawn(async move {
+            connecting
+                .on_frame(
+                    session_id,
+                    ChannelId::Control,
+                    MessageType::CONNECT,
+                    connect_payload(""),
+                    None,
+                )
+                .await
+        });
+        tokio::time::timeout(Duration::from_millis(500), async {
+            while !ingress
+                .get_session(session_id)
+                .is_some_and(|session| session.authenticated)
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+
+        // Act
+        tokio::time::sleep_until(
+            tokio::time::Instant::from_std(deadline) + Duration::from_millis(10),
+        )
+        .await;
+        release_tx.send(()).unwrap();
+        let result = connect.await.unwrap();
+        holder.join().unwrap();
+
+        // Assert
+        assert!(matches!(result, IngressDecision::Close(_)));
+        assert!(frames.lock().unwrap().is_empty());
+    }
 }
 
 fn decoded_goaway(frames: &Captured) -> crate::protocol::wire3::handshake::GoAway {

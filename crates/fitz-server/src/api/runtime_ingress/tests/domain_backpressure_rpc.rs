@@ -80,11 +80,17 @@ async fn should_preserve_transport_rpc_stamp_across_dispatch_paths() {
             let router = Arc::new(crate::runtime::Router::new());
             let sink = Arc::new(ReceiveStampingRpcSink::default());
             router.register_domain_pattern("rpc", sink.clone());
+            let session_id = 9_300;
+            router.register(
+                crate::runtime::routing::session_inbox_address(RouteFamily::new(0), session_id),
+                Arc::new(CapturingInboxSink {
+                    frames: Arc::new(Mutex::new(Vec::new())),
+                }),
+            );
             let mut ingress = RuntimeIngress::new(false).with_router(router);
             if shared_payload {
                 ingress = ingress.with_event_handler(|_| {});
             }
-            let session_id = 9_300;
             let received_at = std::time::Instant::now()
                 .checked_sub(std::time::Duration::from_secs(2))
                 .unwrap();

@@ -20,7 +20,7 @@ use tokio::io::AsyncReadExt;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
-use tracing::{debug, error, info, trace, warn};
+use tracing::{debug, error, trace, warn};
 
 /// A complete TCP frame and the monotonic time of the read that completed it.
 ///
@@ -115,14 +115,14 @@ impl TcpHandler {
     /// backpressured through the configured timeout, or the runtime channel closes.
     pub async fn run(mut self) -> Result<(), String> {
         let mut buffer = BytesMut::with_capacity(4096);
-        info!(session_id = self.session_id, "TCP handler run loop started");
+        debug!(session_id = self.session_id, "TCP handler run loop started");
 
         loop {
             let (n, received_at) = self.read_into_buffer(&mut buffer).await?;
 
             // 0 bytes means EOF
             if n == 0 {
-                info!(
+                debug!(
                     session_id = self.session_id,
                     "TCP connection EOF (client closed)"
                 );
@@ -212,7 +212,7 @@ impl TcpHandler {
         match result {
             Ok(bytes_read) => Ok((bytes_read, received_at)),
             Err(error) => {
-                error!(session_id = self.session_id, error = %error, "TCP read error");
+                debug!(session_id = self.session_id, error = %error, "TCP read error");
                 let reason = format!("read error: {error}");
                 Err(reason)
             }
@@ -234,7 +234,7 @@ impl TcpHandler {
 
     async fn retry_send(&self, frame: StampedTcpFrame) -> Result<(), String> {
         crate::observability::counter_inc(obs::METRIC_TCP_BACKPRESSURE);
-        warn!(
+        debug!(
             session_id = self.session_id,
             "TCP channel full, waiting for handoff capacity"
         );
@@ -252,7 +252,7 @@ impl TcpHandler {
                 Self::close_with_error("runtime channel closed".to_string())
             }
             Err(_) => {
-                error!(
+                debug!(
                     session_id = self.session_id,
                     "TCP backpressure exceeded, closing session"
                 );
@@ -293,6 +293,16 @@ pub async fn create_session(
     stream: TcpStream,
     tx: mpsc::Sender<StampedTcpFrame>,
 ) -> Result<(TcpHandler, OwnedWriteHalf), String> {
+    create_session_with_deadline(ingress, config, stream, tx, None).await
+}
+
+pub(crate) async fn create_session_with_deadline(
+    ingress: Arc<dyn Ingress>,
+    config: IngressConfig,
+    stream: TcpStream,
+    tx: mpsc::Sender<StampedTcpFrame>,
+    deadline: Option<Instant>,
+) -> Result<(TcpHandler, OwnedWriteHalf), String> {
     stream
         .set_nodelay(true)
         .map_err(|e| format!("failed to enable TCP_NODELAY: {e}"))?;
@@ -311,11 +321,15 @@ pub async fn create_session(
     let (read_half, write_half) = stream.into_split();
 
     // Create transport-level session
+    let mut metadata = SessionMetadata::new();
+    if let Some(deadline) = deadline {
+        metadata = metadata.with_connect_deadline(deadline);
+    }
     let session_config = crate::session::NewSessionConfig::unauthenticated(
         TransportKind::Tcp,
         peer_addr,
         SessionPermissions::empty(),
-        SessionMetadata::new(),
+        metadata,
         config.channel_capacity,
         None,
         crate::runtime::routing::RouteFamily::new(1), // Default dev family = 1
@@ -324,7 +338,7 @@ pub async fn create_session(
 
     // Let ingress validate and accept the session
     let session_id = ingress.on_open(session.info()).await?;
-    info!(session_id = session_id, peer_addr = ?peer_addr, "TCP session created and accepted by ingress");
+    debug!(session_id = session_id, peer_addr = ?peer_addr, "TCP session created and accepted by ingress");
 
     // Create handler with the read half
     Ok((

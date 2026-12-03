@@ -14,8 +14,9 @@
 // - **API** (`api/tcp.rs`, `api/ws/mod.rs`) consumes this trait.
 // - **Other session helpers** remain in their respective modules.
 
-use super::{warn, Bytes, ChannelId, CloseReason, Cow, DispatchDomain, SessionInfo};
+use super::{debug, Bytes, ChannelId, CloseReason, Cow, DispatchDomain, SessionInfo};
 
+#[cfg(test)]
 pub(super) fn dispatch_session_cleanup(
     router: &crate::runtime::Router,
     route_family: crate::runtime::routing::RouteFamily,
@@ -29,28 +30,45 @@ pub(super) fn dispatch_session_cleanup(
     )
 }
 
+#[cfg(test)]
 pub(super) fn dispatch_session_cleanup_for_domains(
     router: &crate::runtime::Router,
     route_family: crate::runtime::routing::RouteFamily,
     session_id: u64,
     domains: &[DispatchDomain],
 ) -> Vec<DispatchDomain> {
+    dispatch_session_cleanup_outcome(router, route_family, session_id, domains).0
+}
+
+pub(super) fn dispatch_session_cleanup_outcome(
+    router: &crate::runtime::Router,
+    route_family: crate::runtime::routing::RouteFamily,
+    session_id: u64,
+    domains: &[DispatchDomain],
+) -> (Vec<DispatchDomain>, bool) {
     let cleanup = crate::runtime::SessionCleanup { session_id };
     let mut failed_domains = Vec::new();
+    let mut permanent = false;
 
     for &domain in domains {
         let cleanup_addr =
             crate::runtime::routing::RouteAddress::new(route_family, domain.cleanup_route());
         let cleanup_envelope = crate::runtime::Envelope::new(cleanup_addr, cleanup.clone());
 
-        // Control-plane work: a busy Queue actor can hold up to 16,384
-        // client messages ahead of anything on the normal lane, and the
-        // ingress coordinator gives up on a cleanup ticket after 2.3s. Cleanup
-        // must therefore ride the bounded control lane so it is never hidden
-        // behind normal-lane pressure (see architecture.md's Actor Mailbox
-        // section).
+        // Cleanup rides the bounded control lane, ahead of normal work.
         if let Err(error) = router.route_high_priority(cleanup_envelope) {
-            warn!(
+            permanent |= matches!(
+                error,
+                crate::runtime::router::RouteError::RouteNotFound(_)
+                    | crate::runtime::router::RouteError::DeliveryFailed(
+                        _,
+                        crate::runtime::DeliveryError::ActorStopped
+                            | crate::runtime::DeliveryError::SinkPanicked
+                            | crate::runtime::DeliveryError::InvalidPayload { .. }
+                            | crate::runtime::DeliveryError::UnsupportedPayload
+                    )
+            );
+            debug!(
                 session_id = session_id,
                 route_family = route_family.id(),
                 domain = domain.as_str(),
@@ -61,7 +79,7 @@ pub(super) fn dispatch_session_cleanup_for_domains(
         }
     }
 
-    failed_domains
+    (failed_domains, permanent)
 }
 
 pub(super) fn extract_auth_route_for_domain(

@@ -640,8 +640,8 @@ fn should_admit_session_cleanup_even_when_client_admission_is_exhausted() {
     // Arrange
     // Disconnect cleanup arrives through `router.route`, so it lands on the
     // same normal-lane `deliver` as client traffic. If the admission gate can
-    // refuse it, a stalled queue starves cleanup for the whole retry window and
-    // the ticket is abandoned - leaving that session's inflight reservations
+    // refuse it, a stalled queue starves cleanup while its ticket retries,
+    // leaving that session's inflight reservations
     // and watches held with no queued command left to release them. Cleanup is
     // control-plane work and must not be rationed by client load.
     let store = crate::testkit::create_test_engine_with_cfs(vec![1]);

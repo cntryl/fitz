@@ -1,5 +1,5 @@
 use super::{
-    debug, extract_auth_route_for_domain, info, obs, trace, Bytes, ChannelId, CloseReason,
+    debug, extract_auth_route_for_domain, obs, trace, Bytes, ChannelId, CloseReason,
     DomainDispatchPayload, Ingress, IngressDecision, RuntimeIngress, SessionEvent, SessionFrame,
 };
 use crate::session::SessionInfo;
@@ -27,6 +27,17 @@ impl Ingress for RuntimeIngress {
     async fn on_open(&self, session: SessionInfo) -> Result<u64, String> {
         if !self.registry.accepting_sessions.load(Ordering::Acquire) {
             return Err("broker is shutting down".to_string());
+        }
+
+        if let Err(error) = self.cleanup.reserve(session.session_id) {
+            let metric = match session.transport_kind {
+                crate::session::TransportKind::Tcp => "fitz_admission_rejections_tcp_cleanup_total",
+                crate::session::TransportKind::WebSocket => {
+                    "fitz_admission_rejections_websocket_cleanup_total"
+                }
+            };
+            crate::observability::counter_inc(metric);
+            return Err(error);
         }
 
         let session_id = self.session_registry().open_session(session);
@@ -75,20 +86,21 @@ impl Ingress for RuntimeIngress {
         labels: crate::protocol::wire2::header::HeaderLabels,
         received_at: std::time::Instant,
     ) -> IngressDecision {
+        // Keep the router's disconnect flag alive for the entire frame, even
+        // while authentication or a bounded domain handoff is waiting.
+        let _work_anchor = match self
+            .registry
+            .retain_session_work(session_id, self.cleanup.router.as_deref())
+        {
+            Ok(anchor) => anchor,
+            Err(error) => return IngressDecision::Close(error),
+        };
         let _ingress_latency =
             crate::observability::ScopedHistogramUs::new(obs::METRIC_INGRESS_FRAME_TOTAL_LATENCY);
         // Record frame received counter
         if let Ok(collector) = std::panic::catch_unwind(crate::observability::metrics) {
             collector.counter_inc(obs::METRIC_FRAMES_RECEIVED);
         }
-
-        debug!(
-            session_id = session_id,
-            channel = ?channel_id,
-            msg_type = msg_type.as_u16(),
-            payload_len = message_payload.len(),
-            "Ingress on_frame: enter"
-        );
 
         let should_notify_handler = self.registry.event_handler.is_some();
 
@@ -113,8 +125,14 @@ impl Ingress for RuntimeIngress {
         // behind it on the single outbound channel, so the client always sees
         // HELLO ahead of any answer.
         if authenticated.session_established {
-            self.domain_frame_dispatcher()
-                .announce_hello(session_id, authenticated.control_reply_family);
+            if let Err(reason) = self
+                .domain_frame_dispatcher()
+                .announce_hello(session_id, authenticated.control_reply_family)
+            {
+                if msg_type == crate::protocol::message::MessageType::CONNECT {
+                    return IngressDecision::Close(reason.to_string());
+                }
+            }
         }
         if let Some(service_name) = &authenticated.service_name {
             self.domain_frame_dispatcher()
@@ -224,14 +242,19 @@ impl Ingress for RuntimeIngress {
             collector.counter_inc(obs::METRIC_SESSIONS_CLOSED);
         }
 
-        info!(session_id = session_id, reason = %reason, "Ingress: session closing");
+        debug!(session_id = session_id, reason = %reason, "Ingress: session closing");
 
-        let route_family = self.session_registry().route_family(session_id);
+        let route_family = self
+            .session_registry()
+            .finalize_close(session_id)
+            .map(|session| session.route_family);
+        if let (Some(router), Some(family)) = (&self.cleanup.router, route_family) {
+            router.invalidate_session_work(family, session_id);
+        }
         self.session_cleanup_coordinator()
             .cleanup_on_close(session_id, route_family)
             .await;
 
-        self.session_registry().finalize_close(session_id);
         self.domain_frame_dispatcher()
             .forget_session_announcement(session_id);
 

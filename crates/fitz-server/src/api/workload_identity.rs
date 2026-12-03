@@ -576,8 +576,12 @@ impl WorkloadIdentityTrust {
         if compact.len() > MAX_WORKLOAD_TOKEN_BYTES {
             return Err("workload token exceeds the size limit".into());
         }
-        let header =
-            jsonwebtoken::decode_header(compact).map_err(|_| "invalid workload token header")?;
+        let token = compact.to_owned();
+        let header = super::authentication::jwt_cpu(move || {
+            jsonwebtoken::decode_header(&token)
+                .map_err(|_| "invalid workload token header".to_string())
+        })
+        .await?;
         let kid = trust
             .provider
             .key_id(&header)
@@ -596,9 +600,13 @@ impl WorkloadIdentityTrust {
         let mut validation = Validation::new(header.alg);
         validation.validate_exp = false;
         validation.validate_aud = false;
-        let token = jsonwebtoken::decode::<WorkloadToken>(compact, &key, &validation)
-            .map_err(|_| "workload signature or claims are invalid")?
-            .claims;
+        let compact = compact.to_owned();
+        let token = super::authentication::jwt_cpu(move || {
+            jsonwebtoken::decode::<WorkloadToken>(&compact, &key, &validation)
+                .map(|token| token.claims)
+                .map_err(|_| "workload signature or claims are invalid".to_string())
+        })
+        .await?;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| "system clock precedes UNIX epoch")?

@@ -1,26 +1,11 @@
-use super::{
-    dispatch_session_cleanup, dispatch_session_cleanup_for_domains, obs, DispatchDomain,
-    PendingSessionCleanup, RuntimeIngress,
-};
+use super::types_and_helpers::dispatch_session_cleanup_outcome;
+use super::{obs, DispatchDomain, PendingSessionCleanup, RuntimeIngress};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 const INITIAL_RETRY_DELAY: Duration = Duration::from_millis(10);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(1);
-/// Give up on a cleanup ticket once it has been pending this long instead of
-/// retrying forever. A domain actor that has permanently failed (see
-/// a family actor's fail-closed supervision can never accept a cleanup
-/// command again, so retrying indefinitely would leave the pending-cleanup
-/// gauge and oldest-age metric growing without bound instead of surfacing a
-/// terminal failure an operator can act on.
-///
-/// This is measured per ticket against its own age, not as an attempt count.
-/// The backoff above is worker-global and is reset to its 10ms floor whenever
-/// any *other* ticket in the batch succeeds, so under normal session churn an
-/// attempt counter does not track elapsed time at all - eight attempts can
-/// burn in under 100ms, abandoning the subscriptions and inflight leases of a
-/// session whose actor was merely busy.
-const MAX_CLEANUP_RETRY_WINDOW: Duration = Duration::from_millis(2_300);
+const RETRY_BATCH_SIZE: usize = 64;
 
 /// Keeps cleanup confirmation waits from exhausting Tokio's blocking pool
 /// during independent disconnect storms.
@@ -29,9 +14,16 @@ pub(super) const SESSION_CLEANUP_CONCURRENCY: usize = 32;
 pub(super) struct SessionCleanupCoordinator {
     pub(super) pending_session_cleanups:
         std::sync::Arc<dashmap::DashMap<u64, PendingSessionCleanup>>,
+    pub(super) inflight_session_cleanups: dashmap::DashMap<u64, std::time::Instant>,
     pub(super) cleanup_wake: std::sync::Arc<tokio::sync::Notify>,
     pub(super) cleanup_worker_started: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    pub(super) cleanup_shutdown: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    // 0: running, 1: draining, 2: stopped after listener finalizers join.
+    pub(super) cleanup_shutdown: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    pub(super) reservations:
+        std::sync::Arc<dashmap::DashMap<u64, tokio::sync::OwnedSemaphorePermit>>,
+    pub(super) reservation_capacity: std::sync::Arc<tokio::sync::Semaphore>,
+    pub(super) permanently_failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(super) failure_reports: std::sync::atomic::AtomicU64,
     pub(super) cleanup_permits: std::sync::Arc<tokio::sync::Semaphore>,
     pub(super) router: Option<std::sync::Arc<crate::runtime::Router>>,
 }
@@ -44,10 +36,55 @@ impl RuntimeIngress {
     pub(super) async fn drain_cleanup_tickets(&self) {
         self.cleanup.drain_cleanup_tickets().await;
     }
+
+    pub(crate) fn stop_cleanup_worker(&self) {
+        self.cleanup.cleanup_shutdown.store(2, Ordering::Release);
+        self.cleanup.cleanup_wake.notify_one();
+    }
+
+    pub(crate) fn refresh_cleanup_inflight_age(&self) {
+        let oldest = self
+            .cleanup
+            .inflight_session_cleanups
+            .iter()
+            .map(|entry| u64::try_from(entry.value().elapsed().as_millis()).unwrap_or(u64::MAX))
+            .max()
+            .unwrap_or(0);
+        crate::observability::gauge_set("fitz_session_cleanup_inflight_oldest_age_ms", oldest);
+    }
 }
 
 impl SessionCleanupCoordinator {
+    pub(super) fn reserve(&self, session_id: u64) -> Result<(), String> {
+        let permit = self
+            .reservation_capacity
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| "session cleanup capacity is full".to_string())?;
+        match self.reservations.entry(session_id) {
+            dashmap::mapref::entry::Entry::Vacant(entry) => {
+                entry.insert(permit);
+                Ok(())
+            }
+            dashmap::mapref::entry::Entry::Occupied(_) => {
+                Err("session ID already reserved".to_string())
+            }
+        }
+    }
+
+    fn mark_permanent_failure(&self) {
+        if !self.permanently_failed.swap(true, Ordering::AcqRel) {
+            crate::observability::counter_inc(obs::METRIC_SESSION_CLEANUP_PERMANENT_FAILURES);
+            tracing::error!(
+                "Session cleanup encountered a permanent domain failure; readiness withdrawn"
+            );
+        }
+    }
+
     fn ensure_cleanup_worker(&self) {
+        if self.cleanup_shutdown.load(Ordering::Acquire) == 2 {
+            return;
+        }
         let Some(router) = self.router.clone() else {
             return;
         };
@@ -63,8 +100,20 @@ impl SessionCleanupCoordinator {
         let pending = self.pending_session_cleanups.clone();
         let wake = self.cleanup_wake.clone();
         let shutdown = self.cleanup_shutdown.clone();
+        let started = self.cleanup_worker_started.clone();
+        let reservations = self.reservations.clone();
+        let permanently_failed = self.permanently_failed.clone();
         tokio::spawn(async move {
-            run_cleanup_worker(pending, router, wake, shutdown).await;
+            run_cleanup_worker(
+                pending,
+                router,
+                wake,
+                shutdown,
+                started,
+                reservations,
+                permanently_failed,
+            )
+            .await;
         });
     }
 
@@ -72,7 +121,7 @@ impl SessionCleanupCoordinator {
     /// only the domains that have not accepted a cleanup yet.
     async fn drain_cleanup_tickets(&self) {
         self.ensure_cleanup_worker();
-        self.cleanup_shutdown.store(true, Ordering::Release);
+        self.cleanup_shutdown.fetch_max(1, Ordering::AcqRel);
         self.cleanup_wake.notify_one();
 
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -123,13 +172,14 @@ impl SessionCleanupCoordinator {
             update_cleanup_gauges(&self.pending_session_cleanups);
         }
 
-        tracing::warn!(
-            session_id = session_id,
-            route_family = route_family.id(),
-            failed_domains = ?failed_domains,
-            retry_pending = store_retry_ticket && !failed_domains.is_empty(),
-            "Ingress: session cleanup incomplete"
-        );
+        let failures = self
+            .failure_reports
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1);
+        if failures.is_power_of_two() {
+            tracing::warn!(failures, session_id, route_family = route_family.id(), failed_domains = ?failed_domains,
+                retry_pending = store_retry_ticket && !failed_domains.is_empty(), "Ingress: session cleanup incomplete");
+        }
     }
 
     pub(super) async fn cleanup_on_close(
@@ -138,7 +188,18 @@ impl SessionCleanupCoordinator {
         route_family: Option<crate::runtime::routing::RouteFamily>,
     ) {
         let (Some(router), Some(route_family)) = (&self.router, route_family) else {
+            self.reservations.remove(&session_id);
             return;
+        };
+
+        self.inflight_session_cleanups
+            .insert(session_id, std::time::Instant::now());
+        crate::observability::gauge_inc("fitz_session_cleanup_inflight");
+        let mut cancellation_guard = CleanupCancellationGuard {
+            coordinator: self,
+            session_id,
+            route_family,
+            completed: false,
         };
 
         let Ok(permit) = self.cleanup_permits.clone().acquire_owned().await else {
@@ -148,6 +209,7 @@ impl SessionCleanupCoordinator {
                 &crate::runtime::DomainKind::SESSION_CLEANUP_ORDER,
                 true,
             );
+            cancellation_guard.completed = true;
             return;
         };
 
@@ -155,12 +217,21 @@ impl SessionCleanupCoordinator {
         match tokio::task::spawn_blocking(move || {
             // The job keeps its capacity even if its async waiter is canceled.
             let _permit = permit;
-            dispatch_session_cleanup(router.as_ref(), route_family, session_id)
+            dispatch_session_cleanup_outcome(
+                router.as_ref(),
+                route_family,
+                session_id,
+                &crate::runtime::DomainKind::SESSION_CLEANUP_ORDER,
+            )
         })
         .await
         {
-            Ok(failed_domains) => {
+            Ok((failed_domains, permanent)) => {
+                if permanent {
+                    self.mark_permanent_failure();
+                }
                 if failed_domains.is_empty() {
+                    self.reservations.remove(&session_id);
                     tracing::debug!(
                         session_id = session_id,
                         route_family = route_family.id(),
@@ -185,6 +256,31 @@ impl SessionCleanupCoordinator {
                 );
             }
         }
+        cancellation_guard.completed = true;
+    }
+}
+
+struct CleanupCancellationGuard<'a> {
+    coordinator: &'a SessionCleanupCoordinator,
+    session_id: u64,
+    route_family: crate::runtime::routing::RouteFamily,
+    completed: bool,
+}
+
+impl Drop for CleanupCancellationGuard<'_> {
+    fn drop(&mut self) {
+        self.coordinator
+            .inflight_session_cleanups
+            .remove(&self.session_id);
+        crate::observability::gauge_dec("fitz_session_cleanup_inflight");
+        if !self.completed {
+            self.coordinator.record_failure(
+                self.session_id,
+                self.route_family,
+                &crate::runtime::DomainKind::SESSION_CLEANUP_ORDER,
+                true,
+            );
+        }
     }
 }
 
@@ -192,35 +288,60 @@ async fn run_cleanup_worker(
     pending: std::sync::Arc<dashmap::DashMap<u64, PendingSessionCleanup>>,
     router: std::sync::Arc<crate::runtime::Router>,
     wake: std::sync::Arc<tokio::sync::Notify>,
-    shutdown: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    shutdown: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    started: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    reservations: std::sync::Arc<dashmap::DashMap<u64, tokio::sync::OwnedSemaphorePermit>>,
+    permanently_failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) {
     let mut retry_delay = INITIAL_RETRY_DELAY;
+    let mut cursor = 0_u64;
 
     loop {
+        if shutdown.load(Ordering::Acquire) == 2 {
+            started.store(false, Ordering::Release);
+            break;
+        }
         if pending.is_empty() {
-            if shutdown.load(Ordering::Acquire) {
-                break;
+            if shutdown.load(Ordering::Acquire) == 1 {
+                // A finalizer may enqueue while the shutdown drain and listener
+                // teardown overlap. Hand off ownership without losing its wakeup.
+                started.store(false, Ordering::Release);
+                if pending.is_empty()
+                    || started
+                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                        .is_err()
+                {
+                    break;
+                }
+                continue;
             }
             wake.notified().await;
             continue;
         }
 
-        let snapshot = pending
+        let mut snapshot = pending
             .iter()
             .map(|entry| (*entry.key(), entry.value().clone()))
             .collect::<Vec<_>>();
+        snapshot.sort_unstable_by_key(|(session_id, _)| *session_id);
+        let split = snapshot.partition_point(|(session_id, _)| *session_id <= cursor);
+        snapshot.rotate_left(split);
+        snapshot.truncate(RETRY_BATCH_SIZE);
+        if let Some((session_id, _)) = snapshot.last() {
+            cursor = *session_id;
+        }
         let retry_router = router.clone();
         let outcomes = tokio::task::spawn_blocking(move || {
             snapshot
                 .into_iter()
                 .map(|(session_id, ticket)| {
-                    let failed = dispatch_session_cleanup_for_domains(
+                    let (failed, permanent) = dispatch_session_cleanup_outcome(
                         retry_router.as_ref(),
                         ticket.route_family,
                         session_id,
                         &ticket.pending_domains,
                     );
-                    (session_id, ticket, failed)
+                    (session_id, ticket, failed, permanent)
                 })
                 .collect::<Vec<_>>()
         })
@@ -229,32 +350,23 @@ async fn run_cleanup_worker(
         match outcomes {
             Ok(outcomes) => {
                 let mut made_progress = false;
-                for (session_id, ticket, failed_domains) in outcomes {
+                for (session_id, ticket, failed_domains, permanent) in outcomes {
+                    if permanent && !permanently_failed.swap(true, Ordering::AcqRel) {
+                        crate::observability::counter_inc(
+                            obs::METRIC_SESSION_CLEANUP_PERMANENT_FAILURES,
+                        );
+                        tracing::error!(session_id, "Session cleanup encountered a permanent domain failure; readiness withdrawn");
+                    }
                     if failed_domains.is_empty() {
                         pending.remove(&session_id);
+                        reservations.remove(&session_id);
                         crate::observability::counter_inc(obs::METRIC_SESSION_CLEANUP_SUCCESSES);
                         made_progress = true;
                     } else if let Some(mut current) = pending.get_mut(&session_id) {
                         let attempts = ticket.attempts.saturating_add(1);
-                        if ticket.created_at.elapsed() >= MAX_CLEANUP_RETRY_WINDOW {
-                            drop(current);
-                            pending.remove(&session_id);
-                            crate::observability::counter_inc(
-                                obs::METRIC_SESSION_CLEANUP_PERMANENT_FAILURES,
-                            );
-                            tracing::error!(
-                                session_id = session_id,
-                                attempts,
-                                pending_ms = ticket.created_at.elapsed().as_millis(),
-                                pending_domains = ?failed_domains,
-                                "Ingress: session cleanup permanently failed after exhausting \
-                                 its retry window"
-                            );
-                        } else {
-                            current.pending_domains = failed_domains;
-                            current.attempts = attempts;
-                            crate::observability::counter_inc(obs::METRIC_SESSION_CLEANUP_RETRIES);
-                        }
+                        current.pending_domains = failed_domains;
+                        current.attempts = attempts;
+                        crate::observability::counter_inc(obs::METRIC_SESSION_CLEANUP_RETRIES);
                     }
                 }
                 update_cleanup_gauges(&pending);

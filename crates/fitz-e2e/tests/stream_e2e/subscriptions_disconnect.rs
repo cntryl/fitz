@@ -177,7 +177,30 @@ where
         "stale stream session should be gone after disconnect"
     );
 
-    commit_stream_record(&mut client, route, b"committed").await;
+    let replacement_session = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let response = client
+                .send_and_receive(&build_stream_begin(route), 2000)
+                .await
+                .expect("begin replacement stream session");
+            let (_, status, data) = parse_stream_response(&response);
+            if status == 0 {
+                break parse_stream_session_id(&data).expect("replacement stream session id");
+            }
+            let (code, _) = parse_stream_error(&response);
+            assert_eq!(
+                code,
+                u32::from(fitz::protocol::error_codes::stream::ERR_SESSION_ALREADY_ACTIVE),
+                "only the old session may delay replacement"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("disconnect cleanup releases the stream");
+    append_stream_record_with_metadata(&mut client, replacement_session, 0, b"committed", None)
+        .await;
+    commit_stream_session(&mut client, replacement_session).await;
 
     let read_response = client
         .send_and_receive(&build_stream_read(route, 0), 2000)

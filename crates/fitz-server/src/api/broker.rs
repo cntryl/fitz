@@ -695,6 +695,10 @@ async fn shutdown_context(context: ShutdownContext, close_reason: String) -> Boo
         wait_for_listener("Metrics", context.metrics_join)
     );
     let listener_result = combine_cleanup_results([tcp_result, http_result, metrics_result]);
+    // Listener finalizers can race the first drain. Join them before the final
+    // cleanup pass so cancellation cannot leave a late ticket behind.
+    context.ingress.drain_session_cleanups().await;
+    context.ingress.stop_cleanup_worker();
     let runtime_result = shutdown_runtime(
         context.runtime,
         context.ingress,

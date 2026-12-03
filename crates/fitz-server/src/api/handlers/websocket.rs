@@ -13,7 +13,6 @@ use hyper_tungstenite::tungstenite::Error as WsError;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tracing::info;
 
 mod reader;
 
@@ -71,10 +70,12 @@ pub(super) async fn handle_websocket(
     connection_lifecycle: ConnectionLifecycle,
     accepted_at: tokio::time::Instant,
 ) -> Result<Response, std::convert::Infallible> {
+    let accepted_pending = connection_lifecycle.take_pending();
     // Note: increment_connections / decrement_connections are handled by the
     // HTTP listener wrapper (handle_http_upgrade) — no additional counter here.
     if !runtime.is_ready_for_traffic() {
-        tracing::warn!(
+        crate::observability::counter_inc("fitz_admission_rejections_websocket_not_ready_total");
+        tracing::debug!(
             lifecycle = runtime.lifecycle_state().as_str(),
             storage_ready = runtime.is_storage_ready(),
             domains_ready = runtime.are_domains_ready(),
@@ -96,6 +97,15 @@ pub(super) async fn handle_websocket(
             .unwrap());
     }
 
+    let Some(pending_connect) = accepted_pending.or_else(|| config.try_pending_connect()) else {
+        crate::observability::counter_inc("fitz_admission_rejections_websocket_pending_total");
+        return Ok(hyper::http::Response::builder()
+            .status(503)
+            .header("Retry-After", "1")
+            .body(Body::from("Fitz handshake capacity is full"))
+            .unwrap());
+    };
+
     let websocket_config = bounded_websocket_config(config.max_frame_size);
     match hyper_tungstenite::upgrade(req, Some(websocket_config)) {
         Ok((response, websocket_fut)) => {
@@ -104,9 +114,16 @@ pub(super) async fn handle_websocket(
             connection_lifecycle.handoff_to_websocket();
             let websocket_lifecycle = connection_lifecycle.websocket_owner();
             websocket_tasks.lock().await.spawn(async move {
-                match websocket_fut.await {
-                    Ok(ws_stream) => {
-                        tracing::info!("WebSocket upgrade completed");
+                match crate::api::ingress::within_connect_deadline(
+                    websocket_fut,
+                    false,
+                    accepted_at + crate::api::ingress::CONNECT_DEADLINE,
+                    "fitz_handshake_timeouts_websocket_total",
+                )
+                .await
+                {
+                    Ok(Ok(ws_stream)) => {
+                        tracing::debug!("WebSocket upgrade completed");
                         if let Err(e) = run_websocket_session(
                             ws_stream,
                             ingress,
@@ -114,16 +131,17 @@ pub(super) async fn handle_websocket(
                             runtime_clone,
                             router,
                             websocket_lifecycle,
-                            accepted_at,
+                            (accepted_at, pending_connect),
                         )
                         .await
                         {
-                            tracing::error!("WebSocket session error: {}", e);
+                            tracing::debug!("WebSocket session error: {}", e);
                         }
                     }
-                    Err(e) => {
-                        tracing::error!("WebSocket upgrade error: {}", e);
+                    Ok(Err(e)) => {
+                        tracing::debug!("WebSocket upgrade error: {}", e);
                     }
+                    Err(error) => tracing::debug!(%error, "WebSocket upgrade timed out"),
                 }
             });
 
@@ -320,7 +338,10 @@ async fn run_websocket_session<S>(
     runtime: Arc<crate::boot::Runtime>,
     router: Arc<crate::runtime::Router>,
     connection_lifecycle: ConnectionLifecycle,
-    accepted_at: tokio::time::Instant,
+    handshake: (
+        tokio::time::Instant,
+        crate::api::ingress::PendingConnectPermit,
+    ),
 ) -> Result<(), String>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
@@ -333,7 +354,9 @@ where
         TransportKind::WebSocket,
         None,
         SessionPermissions::empty(),
-        SessionMetadata::new(),
+        SessionMetadata::new().with_connect_deadline(
+            (handshake.0 + crate::api::ingress::CONNECT_DEADLINE).into_std(),
+        ),
         config.channel_capacity,
         None,
         crate::runtime::routing::RouteFamily::new(1),
@@ -342,7 +365,7 @@ where
 
     let session_id = ingress.on_open(session.info()).await?;
 
-    info!(
+    tracing::debug!(
         session_id = session_id,
         "WebSocket session accepted by ingress"
     );
@@ -436,7 +459,8 @@ where
                 sink: &sink,
                 inbox_route: &mut inbox_route,
                 finalizer: &finalizer,
-                connect_deadline: accepted_at + crate::api::ingress::CONNECT_DEADLINE,
+                connect_deadline: handshake.0 + crate::api::ingress::CONNECT_DEADLINE,
+                pending_connect: Some(handshake.1),
             },
         ) => {
             writer_handle.abort();
@@ -471,7 +495,7 @@ where
     connection_lifecycle.finish();
 
     if result.is_ok() {
-        info!("WebSocket connection closed, session {}", session_id);
+        tracing::debug!("WebSocket connection closed, session {}", session_id);
     }
     result
 }
@@ -486,11 +510,12 @@ struct WebSocketFrameContext<'a> {
     inbox_route: &'a mut crate::runtime::routing::RouteAddress,
     finalizer: &'a Arc<SessionCloseFinalizer>,
     connect_deadline: tokio::time::Instant,
+    pending_connect: Option<crate::api::ingress::PendingConnectPermit>,
 }
 
 async fn process_websocket_frames(
     mut frames: tokio::sync::mpsc::Receiver<reader::ReceivedFrame>,
-    context: WebSocketFrameContext<'_>,
+    mut context: WebSocketFrameContext<'_>,
 ) -> Result<(), String> {
     let mut authenticated = false;
     loop {
@@ -500,19 +525,19 @@ async fn process_websocket_frames(
                 .get_session_info(context.session_id)
                 .is_some_and(|session| session.authenticated)
         });
-        let next = if authentication_complete {
-            frames.recv().await
-        } else {
-            tokio::time::timeout_at(context.connect_deadline, frames.recv())
-                .await
-                .map_err(|_| "CONNECT deadline exceeded".to_owned())?
-        };
+        let next = crate::api::ingress::within_connect_deadline(
+            frames.recv(),
+            authentication_complete,
+            context.connect_deadline,
+            "fitz_handshake_timeouts_websocket_total",
+        )
+        .await?;
         let Some(reader::ReceivedFrame { frame, received_at }) = next else {
             return Ok(());
         };
         context.runtime.increment_messages_received();
         context.ingress.record_frame_received(context.session_id);
-        let frame_result = {
+        let process = async {
             let _busy = context.sink.begin_frame();
             crate::api::session::process_bounded_session_frame_at(
                 context.session,
@@ -523,6 +548,13 @@ async fn process_websocket_frames(
             )
             .await
         };
+        let frame_result = crate::api::ingress::within_connect_deadline(
+            process,
+            authentication_complete,
+            context.connect_deadline,
+            "fitz_handshake_timeouts_websocket_total",
+        )
+        .await?;
         if let Err(crate::session::SessionError::Unsupported {
             message_type,
             correlation,
@@ -551,8 +583,17 @@ async fn process_websocket_frames(
                 break Ok(());
             }
             let reason = websocket_session_frame_error_reason(&error);
-            tracing::error!(session_id = context.session_id, error = %reason, "WS session frame processing error");
+            tracing::debug!(session_id = context.session_id, error = %reason, "WS session frame processing error");
             break Err(reason);
+        }
+
+        if context
+            .ingress
+            .get_session_info(context.session_id)
+            .is_some_and(|session| session.authenticated)
+        {
+            drop(context.pending_connect.take());
+            authenticated = true;
         }
 
         if let Some(updated_route_family) = context.ingress.get_route_family(context.session_id) {

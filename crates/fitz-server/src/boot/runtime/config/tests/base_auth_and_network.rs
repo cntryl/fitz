@@ -63,6 +63,8 @@ pub(super) fn with_config_env<T>(values: &[(&str, &str)], test: impl FnOnce() ->
         "FITZ_HTTP_PORT",
         "FITZ_TCP_PORT",
         "FITZ_TCP_ENABLED",
+        "FITZ_MAX_CONNECTIONS",
+        "FITZ_MAX_PENDING_CONNECTS",
         "FITZ_BIND_ADDR",
         "FITZ_METRICS_BIND_ADDR",
         "FITZ_METRICS_PORT",
