@@ -16,6 +16,7 @@ impl super::super::model::StreamFamilyRuntime {
         &mut self,
         envelope: &Envelope,
     ) -> Result<(), DeliveryError> {
+        self.flush_staged_commits_before(envelope);
         if self.core.handle_cleanup_envelope(envelope) {
             return Ok(());
         }
@@ -156,7 +157,9 @@ impl StreamFamilyState {
         }
     }
 
-    pub(super) fn request_from_envelope(envelope: &Envelope) -> Option<StreamClientRequest> {
+    pub(in crate::domain::sink) fn request_from_envelope(
+        envelope: &Envelope,
+    ) -> Option<StreamClientRequest> {
         if let Some(request) = envelope.payload::<StreamClientRequest>() {
             return Some(request.clone());
         }

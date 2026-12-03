@@ -208,6 +208,8 @@ impl StreamStore {
             #[cfg(test)]
             conflict_next_promotion_frontier_commit: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
+            promotion_frontier_commits: std::sync::atomic::AtomicU64::new(0),
+            #[cfg(test)]
             fail_next_writer_epoch_recheck: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             fence_next_global_reservation: std::sync::atomic::AtomicBool::new(false),

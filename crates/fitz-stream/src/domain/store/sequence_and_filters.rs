@@ -258,6 +258,13 @@ impl StreamStore {
             .store(true, std::sync::atomic::Ordering::Release);
     }
 
+    /// Data transactions submitted for Stream commits so far.
+    #[cfg(test)]
+    pub(crate) fn promotion_frontier_commits_for_tests(&self) -> u64 {
+        self.promotion_frontier_commits
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
     #[cfg(test)]
     pub(crate) fn conflict_next_promotion_frontier_commit_for_tests(&self) {
         self.conflict_next_promotion_frontier_commit

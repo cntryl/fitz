@@ -147,6 +147,14 @@ impl<M: Send + 'static> FamilyActorIngress<M> {
         self.shard_count
     }
 
+    /// Messages waiting in both lanes of `family`'s mailbox.
+    #[must_use]
+    pub fn queued_len(&self, family: RouteFamily) -> usize {
+        self.senders
+            .get(&family.id())
+            .map_or(0, |sender| sender.normal.len() + sender.control.len())
+    }
+
     /// Return the permanent shard affinity for a provisioned family.
     #[must_use]
     pub fn shard_for_family(&self, family: RouteFamily) -> Option<usize> {

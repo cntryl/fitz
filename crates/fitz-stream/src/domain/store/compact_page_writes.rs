@@ -39,19 +39,19 @@ fn posting_entry_pages(entries: &[PostingEntry], page_size: u64) -> Vec<&[Postin
     pages
 }
 
-struct PromotionFrontierBatchWritePlan {
+pub(super) struct PromotionFrontierBatchWritePlan {
     created_at: u64,
     expires_at: Option<u64>,
     batch_size: usize,
     last_resource_offset: u64,
-    last_area_offset: u64,
-    last_realm_offset: u64,
-    last_global_offset: u64,
+    pub(super) last_area_offset: u64,
+    pub(super) last_realm_offset: u64,
+    pub(super) last_global_offset: u64,
     committed_size_after: u64,
 }
 
 impl StreamStore {
-    fn queue_committed_maintenance_buckets(
+    pub(super) fn queue_committed_maintenance_buckets(
         &self,
         params: &CommitPromotionFrontierBatchParams<'_>,
         plan: &PromotionFrontierBatchWritePlan,
@@ -577,7 +577,7 @@ impl StreamStore {
         ))
     }
 
-    fn derive_promotion_frontier_batch_write_plan(
+    pub(super) fn derive_promotion_frontier_batch_write_plan(
         &self,
         params: &CommitPromotionFrontierBatchParams<'_>,
     ) -> Result<PromotionFrontierBatchWritePlan, String> {
@@ -634,17 +634,40 @@ impl StreamStore {
         params: &CommitPromotionFrontierBatchParams<'_>,
         plan: &PromotionFrontierBatchWritePlan,
     ) -> Result<cntryl_midge::Transaction, PromotionWriteFailure> {
+        let mut txn = self.begin_promotion_frontier_tx(params.family)?;
+        self.guard_append_reset(&mut txn, params)?;
+        self.assert_promotion_writer_epoch(&mut txn, params.family, params.global.writer_epoch)?;
+        params
+            .global
+            .claim_with_event(&mut txn, plan.last_global_offset + 1)?;
+        self.write_promotion_frontier_item_rows(&mut txn, params, plan)?;
+        Ok(txn)
+    }
+
+    pub(super) fn begin_promotion_frontier_tx(
+        &self,
+        family: u64,
+    ) -> Result<cntryl_midge::Transaction, PromotionWriteFailure> {
         let mut txn = self
             .db
             .begin_tx(
-                u64_to_u32_saturating(params.family),
+                u64_to_u32_saturating(family),
                 cntryl_midge::TransactionMode::ReadWrite,
             )
             .map_err(|e| PromotionWriteFailure::Other(format!("begin_tx failed: {e:?}")))?;
         txn.set_conflict_policy(cntryl_midge::ConflictPolicy::AbortOnWriteConflict);
+        Ok(txn)
+    }
 
-        self.guard_append_reset(&mut txn, params)?;
-
+    #[cfg_attr(not(test), allow(clippy::unused_self))]
+    pub(super) fn assert_promotion_writer_epoch(
+        &self,
+        txn: &mut cntryl_midge::Transaction,
+        family: u64,
+        writer_epoch: u64,
+    ) -> Result<(), PromotionWriteFailure> {
+        #[cfg(not(test))]
+        let _ = family;
         let epoch_key = encode_family_writer_epoch_key();
         let current_epoch = txn
             .get(&epoch_key)
@@ -654,14 +677,14 @@ impl StreamStore {
             .map_or(Ok(0), |bytes| {
                 RealmCounterValue::decode(&bytes).map(|value| value.next_offset)
             })?;
-        if current_epoch != params.global.writer_epoch {
+        if current_epoch != writer_epoch {
             return Err(PromotionWriteFailure::WriterFenced);
         }
         txn.assert_value(
             epoch_key.clone(),
             Some(
                 RealmCounterValue {
-                    next_offset: params.global.writer_epoch,
+                    next_offset: writer_epoch,
                 }
                 .encode(),
             ),
@@ -674,7 +697,7 @@ impl StreamStore {
             .fence_next_global_reservation
             .swap(false, Ordering::AcqRel)
         {
-            self.advance_family_writer_epoch(params.family)
+            self.advance_family_writer_epoch(family)
                 .map_err(PromotionWriteFailure::Other)?;
         }
         // The assertion validates the frozen epoch and rejects any later
@@ -682,16 +705,24 @@ impl StreamStore {
         // read-only transaction here cannot close that race and duplicates
         // the point read on every healthy append. Recheck only after conflict
         // to distinguish writer fencing from a broad-scope conflict.
+        Ok(())
+    }
 
-        params
-            .global
-            .claim_with_event(&mut txn, plan.last_global_offset + 1)?;
-        self.reserve_broad_scope_ranges(&mut txn, params, plan)?;
+    /// Write one resource's rows and broad-scope counters into `txn`. The
+    /// caller has already guarded the resource reset, asserted the writer
+    /// epoch and claimed the global range.
+    pub(super) fn write_promotion_frontier_item_rows(
+        &self,
+        txn: &mut cntryl_midge::Transaction,
+        params: &CommitPromotionFrontierBatchParams<'_>,
+        plan: &PromotionFrontierBatchWritePlan,
+    ) -> Result<(), PromotionWriteFailure> {
+        self.reserve_broad_scope_ranges(txn, params, plan)?;
 
-        let stored_events = self.write_large_payload_blobs(&mut txn, params)?;
+        let stored_events = self.write_large_payload_blobs(txn, params)?;
 
         self.write_promotion_frontier_event_rows(
-            &mut txn,
+            txn,
             &PromotionFrontierWriteRowsParams {
                 realm: params.realm,
                 area: params.area,
@@ -705,7 +736,7 @@ impl StreamStore {
             },
         )?;
         Self::write_discriminator_rows(
-            &mut txn,
+            txn,
             DiscriminatorWriteRowsParams {
                 realm: params.realm,
                 area: params.area,
@@ -743,9 +774,8 @@ impl StreamStore {
             record_index += count;
         }
 
-        Self::write_posting_rows(&mut txn, params, plan, None)?;
-
-        Ok(txn)
+        Self::write_posting_rows(txn, params, plan, None)?;
+        Ok(())
     }
 
     fn reserve_broad_scope_ranges(
@@ -879,7 +909,7 @@ impl StreamStore {
         Ok(())
     }
 
-    fn persist_promotion_frontier_counters_and_metadata(
+    pub(super) fn persist_promotion_frontier_counters_and_metadata(
         txn: &mut cntryl_midge::Transaction,
         params: &CommitPromotionFrontierBatchParams<'_>,
         plan: &PromotionFrontierBatchWritePlan,
@@ -898,7 +928,7 @@ impl StreamStore {
         Ok(resource_meta_after)
     }
 
-    fn build_promotion_frontier_commit_response(
+    pub(super) fn build_promotion_frontier_commit_response(
         params: CommitPromotionFrontierBatchParams<'_>,
         plan: &PromotionFrontierBatchWritePlan,
     ) -> CommitResponse {

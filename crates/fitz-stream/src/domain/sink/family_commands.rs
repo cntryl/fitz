@@ -5,16 +5,25 @@ use fitz_core::runtime::{DeliveryError, FamilyActorIngress, FamilyActorLane};
 impl StreamFamilyRuntime {
     pub(super) fn run_command(&mut self, family: RouteFamily, command: StreamDomainCommand) {
         let is_delivery = matches!(command, StreamDomainCommand::Deliver(..));
+        // Notification continuations only hand off already-committed work.
+        if !is_delivery && !matches!(command, StreamDomainCommand::ContinueDelivery) {
+            self.flush_staged_commits();
+        }
         match command {
             StreamDomainCommand::ContinueDelivery => self.continuation_queued = false,
             StreamDomainCommand::Deliver(envelope, reply) => {
                 let result = if *envelope.destination().family() == family {
+                    self.commit_group.delivery_reply = Some(reply);
                     self.deliver_envelope(&envelope)
                 } else {
+                    self.flush_staged_commits();
                     Err(DeliveryError::ActorStopped)
                 };
                 self.core.dispatch_ready_notifications();
-                let _ = reply.send(result);
+                // A staged COMMIT keeps its delivery reply until it commits.
+                if let Some(reply) = self.commit_group.delivery_reply.take() {
+                    let _ = reply.send(result);
+                }
                 // A continuously busy family never reaches the idle
                 // handler, so service watermark coordination here as
                 // well; otherwise commits queue up, overflow, and the

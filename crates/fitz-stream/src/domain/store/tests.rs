@@ -63,6 +63,7 @@ mod event_size;
 mod filters_ttl_and_metadata;
 mod global_ordering;
 mod global_recovery_and_filters;
+mod group_commit;
 mod maintenance_and_payloads;
 mod model_based;
 mod offsets_and_reads;

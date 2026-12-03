@@ -477,6 +477,7 @@ mod commit_deadline;
 mod correctness;
 mod fault_injection;
 mod global_reads;
+mod group_commit;
 mod live_gauges;
 mod metadata_heads;
 mod realm_reads;

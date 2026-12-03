@@ -197,6 +197,8 @@ impl StreamStore {
         };
         #[cfg(test)]
         {
+            self.promotion_frontier_commits
+                .fetch_add(1, Ordering::AcqRel);
             let delay_ms = self
                 .delay_next_promotion_frontier_commit_ms
                 .swap(0, Ordering::AcqRel);
