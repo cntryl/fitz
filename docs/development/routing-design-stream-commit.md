@@ -14,9 +14,9 @@ same area, realm, or `RouteFamily`.
 
 The broader ordered scopes use two allocation mechanisms:
 
-1. The family ordering coordinator prepares the next global range. A single
-   local Sync event can claim that offset in its data transaction. Other
-   appends receive a durable reservation before writing data.
+1. The family ordering coordinator prepares the next global range. A local
+   Sync batch can claim that range in its data transaction. Other appends
+   receive a durable reservation before writing data.
 2. The data transaction reads, conditionally updates, and commits the area and
    realm heads together with all record views.
 
@@ -33,13 +33,13 @@ For a batch of `N` records, the resource path reserves this exact global range:
 [first_global_offset, first_global_offset + N)
 ```
 
-For one local Sync event with no pending grant and an allocation head equal
-to the visible global watermark, the coordinator returns a tentative offset.
+For a local Sync batch with no pending grant and an allocation head equal
+to the visible global watermark, the coordinator returns a tentative range.
 The data transaction compares the stored allocation head and atomically writes
-its successor with the event. A definite allocation conflict falls back to a
-durable reservation. A tentative offset has no identity outside the transaction
+its successor with the batch. A definite allocation conflict falls back to a
+durable reservation. A tentative range has no identity outside the transaction
 and a failed claim creates no skipped range. Both allocation paths compare the
-head at commit so a concurrent grant always wins its offset exclusively. If a
+head at commit so a concurrent grant always wins its range exclusively. If a
 matching DROP already recorded the current head, the writer takes a separate
 grant so a repeated DROP can fence it even while the resource is empty.
 
@@ -69,8 +69,8 @@ transaction that advances the epoch either follows the old writer’s commit or
 forces that writer to abort. Only the new epoch can commit after the fence.
 
 All allocations compare and advance the same counter. A separate grant releases
-the coordinator before the resource prepares and commits its data. A single
-event claiming its offset directly also releases the coordinator before encoding.
+the coordinator before the resource prepares and commits its data. A batch
+claiming its range directly also releases the coordinator before encoding.
 
 Each global reservation has a stable identity and exactly one terminal outcome:
 
