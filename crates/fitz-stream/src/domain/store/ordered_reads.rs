@@ -219,7 +219,12 @@ impl StreamStore {
         filter: Option<&StreamFilterSet>,
     ) -> Result<(Vec<StreamReadItem>, ReadCursor), String> {
         self.ensure_layout_activation_for_family(params.family)?;
-        if params.limit == 0 {
+        let visible_end = if params.limit == 0 {
+            0
+        } else {
+            self.area_visible_end(params.family, params.realm, params.area)?
+        };
+        if params.from_offset >= visible_end {
             return Ok((
                 Vec::new(),
                 ReadCursor {
@@ -233,7 +238,7 @@ impl StreamStore {
                 },
             ));
         }
-        let watermark = self.get_watermark(params.family, params.realm, params.area)?;
+        let watermark = visible_end - 1;
         let txn = begin_read_tx(self, params.family, "area")?;
         let (results, fragments_exhausted) = bounded_fragment_rows(
             &txn,
@@ -402,7 +407,12 @@ impl StreamStore {
         filter: Option<&StreamFilterSet>,
     ) -> Result<(Vec<StreamReadItem>, ReadCursor), String> {
         self.ensure_layout_activation_for_family(family)?;
-        if limit == 0 {
+        let visible_end = if limit == 0 {
+            0
+        } else {
+            self.realm_visible_end(family, realm)?
+        };
+        if from_offset >= visible_end {
             return Ok((
                 Vec::new(),
                 ReadCursor {
@@ -416,7 +426,7 @@ impl StreamStore {
                 },
             ));
         }
-        let realm_watermark = self.get_realm_watermark(family, realm)?;
+        let realm_watermark = visible_end - 1;
         let txn = begin_read_tx(self, family, "realm")?;
         let (results, fragments_exhausted) = bounded_fragment_rows(
             &txn,

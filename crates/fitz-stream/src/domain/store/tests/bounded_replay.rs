@@ -371,3 +371,46 @@ discriminator_tests!(
     should_validate_filtered_realm_posting_discriminator,
     RealmResource
 );
+
+#[test]
+fn should_skip_earlier_fragments_when_area_and_realm_replay_are_caught_up() {
+    // Arrange
+    let store = StreamStore::new(create_test_engine_with_cfs(vec![1]));
+    store
+        .commit_records(CommitRecordsParams {
+            family: 1,
+            realm: "north",
+            area: "orders",
+            resource: "created",
+            expected_resource_next_offset: 0,
+            events: &[EventPayload {
+                body: Bytes::from_static(b"event"),
+                metadata: None,
+                discriminator: None,
+            }],
+            ingest_metadata: None,
+            mode: StreamWriteMode::Sync,
+        })
+        .unwrap();
+    let mut txn = store
+        .db
+        .begin_tx(1, cntryl_midge::TransactionMode::ReadWrite)
+        .unwrap();
+    for key in [
+        encode_compact_area_page_key("north", "orders", 0),
+        encode_compressed_compact_realm_page_key("north", 0),
+    ] {
+        txn.put(key, b"unreadable fragment".to_vec(), None).unwrap();
+    }
+    txn.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+
+    // Act
+    let area = Scope::Area.read(&store, 1, 1).unwrap();
+    let realm = Scope::Realm.read(&store, 1, 1).unwrap();
+
+    // Assert
+    assert!(area.0.is_empty() && realm.0.is_empty());
+    assert!(!area.1.has_more && !realm.1.has_more);
+    assert_eq!(area.1.last_area_offset, Some(1));
+    assert_eq!(realm.1.last_realm_offset, Some(1));
+}
