@@ -70,6 +70,9 @@ impl super::super::model::StreamFamilyRuntime {
                 discriminator,
             ),
             StreamMessage::Commit { session_id, mode } => {
+                if self.try_stage_commit(envelope, meta, request_started, session_id, mode) {
+                    return;
+                }
                 self.handle_commit_operation(meta, session_id, mode)
             }
             StreamMessage::Rollback { session_id } => {
@@ -136,6 +139,13 @@ impl super::super::model::StreamFamilyRuntime {
         mode: crate::domain::protocol::StreamWriteMode,
     ) -> (StreamClientResponseBody, bool) {
         let outcome = self.core.handle_commit_operation(meta, session_id, mode);
+        self.apply_commit_outcome(outcome)
+    }
+
+    pub(in crate::domain::sink) fn apply_commit_outcome(
+        &mut self,
+        outcome: StreamCommitOutcome,
+    ) -> (StreamClientResponseBody, bool) {
         if let Some((event, commit)) = outcome.committed {
             self.core.handle_committed_batch(&event, &commit.batch);
             // Hand off one bounded slice before waking the committing client.
@@ -147,7 +157,7 @@ impl super::super::model::StreamFamilyRuntime {
 }
 
 impl StreamFamilyState {
-    fn route_operation_response(
+    pub(in crate::domain::sink) fn route_operation_response(
         &mut self,
         envelope: &Envelope,
         meta: fitz_core::runtime::ClientFrameMeta,
@@ -242,7 +252,7 @@ impl StreamFamilyState {
         }
     }
 
-    fn session_owner_for(
+    pub(in crate::domain::sink) fn session_owner_for(
         &mut self,
         owner_session_id: u64,
         family_id: RouteFamily,
@@ -307,11 +317,7 @@ impl StreamFamilyState {
         session_id: u64,
         mode: crate::domain::protocol::StreamWriteMode,
     ) -> StreamCommitOutcome {
-        let mode = if mode == crate::domain::protocol::StreamWriteMode::Sync {
-            self.sync_write_mode
-        } else {
-            mode
-        };
+        let mode = self.resolve_write_mode(mode);
         let Some(owner) = self.session_owner_for(meta.session_id, meta.route_family, session_id)
         else {
             return StreamCommitOutcome {
@@ -326,6 +332,26 @@ impl StreamFamilyState {
                 .expect("session owner references a live Stream actor")
                 .commit_session_for_owner(meta.session_id, session_id, mode)
         };
+        self.complete_commit_operation(&owner, session_id, commit_result)
+    }
+
+    pub(in crate::domain::sink) fn resolve_write_mode(
+        &self,
+        mode: crate::domain::protocol::StreamWriteMode,
+    ) -> crate::domain::protocol::StreamWriteMode {
+        if mode == crate::domain::protocol::StreamWriteMode::Sync {
+            self.sync_write_mode
+        } else {
+            mode
+        }
+    }
+
+    pub(in crate::domain::sink) fn complete_commit_operation(
+        &mut self,
+        owner: &StreamSessionOwner,
+        session_id: u64,
+        commit_result: Result<crate::domain::protocol::CommitSessionResponse, String>,
+    ) -> StreamCommitOutcome {
         match commit_result {
             Ok(commit) => {
                 self.session_owners.remove(session_id);

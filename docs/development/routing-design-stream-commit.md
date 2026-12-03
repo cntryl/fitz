@@ -179,3 +179,43 @@ Capacity work therefore focuses on batch size, allocation-head latency,
 immutable fragment density, completion-map size, watermark persistence
 coalescing, and parallel resource transactions. Independent `RouteFamily`
 values remain fully parallel.
+
+### 10.7 Family group commit
+
+A family actor handles one message at a time. A Sync COMMIT that arrives
+while more messages already wait in the family's mailbox is staged instead of
+committed at once. Further COMMITs are staged with it. The actor commits the
+staged group as soon as the mailbox is empty, once it has handled the messages
+that were waiting when the first COMMIT was staged, or when the group reaches
+64 COMMITs or the batch byte limit. A COMMIT with nothing queued behind it
+commits immediately, so a lone writer pays no extra wait.
+
+The group is one storage transaction. It claims one contiguous global range
+for all members in the transaction (as in §10.1) and assigns each member its
+area, realm and global offsets in staging order from the committed heads. Each
+member keeps its own expected-offset check and DROP fence. The transaction
+asserts the allocation head once and every member's deletion cutoffs, so a
+competing grant or DROP aborts the whole group without writing anything.
+
+Each member gets the outcome it would get alone:
+
+- A member whose stored resource offset no longer matches, whose resource was
+  dropped or that has a pending reservation leaves the group and commits alone
+  through the single-resource path. The rest commit together.
+- If the group cannot claim its range in the transaction (an outstanding gap,
+  or a DROP fence at the current head) or the transaction aborts on a
+  conflict, every member commits alone.
+- If the storage outcome is unknown, every member reports the ambiguous
+  failure and global ordering is recovered once, as for a single commit.
+
+Staged commits are never observable before they commit. The actor commits the
+group before handling any message other than a BEGIN, APPEND or COMMIT for a
+resource without a staged commit, and before a BEGIN or APPEND from a client
+session with a staged COMMIT. Reads, LAST, metadata, subscriptions, DROP,
+ROLLBACK, cleanup, admin and maintenance commands, and timers therefore see the
+state that one-at-a-time commits produce. Notification continuations do not
+flush: they deliver only records that are already committed. Replies go out in
+staging order after the transaction is durable, so each client session
+receives its responses in request order. A staged COMMIT's mailbox delivery is acknowledged only after
+its response is routed, so if the family actor stops or panics first, ingress
+reports the failed delivery exactly as it does for a message still queued.

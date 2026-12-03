@@ -261,6 +261,7 @@ impl WatermarkCoordinators {
 
 pub(super) struct StreamFamilyRuntime {
     pub(super) core: StreamFamilyState,
+    pub(super) commit_group: super::commit_group::CommitGroup,
     pub(super) continuation_queued: bool,
     pub(super) last_watermark_generation: u64,
     pub(super) watermark_coordinators: WatermarkCoordinators,
@@ -302,6 +303,7 @@ impl StreamFamilyRuntime {
         );
         Self {
             core,
+            commit_group: super::commit_group::CommitGroup::default(),
             continuation_queued: false,
             last_watermark_generation,
             watermark_coordinators: WatermarkCoordinators::new(),
