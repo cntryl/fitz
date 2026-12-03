@@ -256,14 +256,16 @@ impl StreamDomain {
         let family_config = config.clone();
         let ingress = pool.ingress();
         let idle_ingress = ingress.clone();
+        let commit_ingress = ingress.clone();
         FamilyActorPoolRuntime::spawn_with_family_failed_metric_and_idle(
             pool,
             config.active.clone(),
             move |family| {
-                Some(Box::new(StreamFamilyRuntime::new(StreamFamilyState::new(
-                    &family_config,
-                    family,
-                ))))
+                let mut runtime =
+                    StreamFamilyRuntime::new(StreamFamilyState::new(&family_config, family));
+                runtime.commit_group =
+                    super::commit_group::CommitGroup::with_ingress(commit_ingress.clone());
+                Some(Box::new(runtime))
             },
             move |slot, family, _lane, command| {
                 // The pool retains failed slots. Owning the state across the callback
@@ -271,12 +273,14 @@ impl StreamDomain {
                 let mut state = slot.take().expect("running Stream family has state");
                 state.core.delivery.begin_turn();
                 state.run_command(family, command);
+                state.after_command();
                 state.offer_continuation(&ingress);
                 *slot = Some(state);
             },
             move |slot, _family| {
                 let mut state = slot.take().expect("running Stream family has state");
                 state.core.delivery.begin_turn();
+                state.flush_staged_commits();
                 state.core.dispatch_ready_notifications();
                 state.service_watermark_timers();
                 state.offer_continuation(&idle_ingress);
@@ -469,6 +473,11 @@ impl StreamDomain {
             StreamDomainCommand::BlockForTests(entered, release),
         )
         .expect("enqueue Stream family actor test block");
+    }
+
+    #[cfg(test)]
+    pub(super) fn queued_for_tests(&self, family: RouteFamily) -> usize {
+        self.family_runtime.ingress().queued_len(family)
     }
 
     #[cfg(test)]

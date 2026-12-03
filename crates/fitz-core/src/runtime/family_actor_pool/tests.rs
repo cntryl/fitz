@@ -43,6 +43,25 @@ fn should_cap_shards_at_provisioned_family_count() {
 }
 
 #[test]
+fn should_report_messages_waiting_for_one_family_across_both_lanes() {
+    // Arrange
+    let pool = FamilyActorPool::<u64>::new(&[family(1), family(2)]).expect("pool");
+    let ingress = pool.ingress();
+    ingress
+        .try_enqueue(family(1), FamilyActorLane::Normal, 1)
+        .expect("normal");
+    ingress
+        .try_enqueue(family(1), FamilyActorLane::Control, 2)
+        .expect("control");
+
+    // Act
+    let waiting = [ingress.queued_len(family(1)), ingress.queued_len(family(2))];
+
+    // Assert
+    assert_eq!(waiting, [2, 0]);
+}
+
+#[test]
 fn should_keep_family_affinity_stable() {
     // Arrange
     let families = [family(1), family(2), family(3), family(4)];

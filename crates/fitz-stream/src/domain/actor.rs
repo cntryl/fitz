@@ -22,6 +22,20 @@ struct ActiveAppendSession {
     drop_fence: DropFence,
 }
 
+/// A session batch taken for a durable commit.
+pub(crate) struct PendingSessionCommit {
+    session: ActiveAppendSession,
+    expected_offset: u64,
+}
+
+impl PendingSessionCommit {
+    /// Payload bytes staged in the batch.
+    #[must_use]
+    pub(crate) fn staged_bytes(&self) -> usize {
+        self.session.total_bytes
+    }
+}
+
 /// Warm in-memory append-session state for a single resource stream.
 ///
 /// The actor holds only live session state for the current broker process.
@@ -217,6 +231,25 @@ impl StreamActor {
         stream_session_id: u64,
         mode: StreamWriteMode,
     ) -> Result<CommitSessionResponse, String> {
+        let pending = self.take_commit(owner_session_id, stream_session_id)?;
+        let (params, drop_fence) = self.commit_params(&pending, mode);
+        let result = self.store.commit_records_fenced(params, drop_fence);
+        self.finish_commit(pending, result)
+    }
+
+    /// Take the session's staged batch for a durable commit. Pass the result
+    /// of storing [`StreamActor::commit_params`] to
+    /// [`StreamActor::finish_commit`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the session is missing, empty or uninitialized;
+    /// the session then stays active.
+    pub(crate) fn take_commit(
+        &mut self,
+        owner_session_id: u64,
+        stream_session_id: u64,
+    ) -> Result<PendingSessionCommit, String> {
         self.ensure_session_current(owner_session_id, stream_session_id)?;
         let session = self.active_session.take().ok_or_else(|| {
             StreamStoreError::SessionNotFound
@@ -242,25 +275,51 @@ impl StreamActor {
             self.active_session = Some(session);
             return Err("session not initialized".to_string());
         };
+        Ok(PendingSessionCommit {
+            session,
+            expected_offset,
+        })
+    }
 
-        let response = match self.store.commit_records_fenced(
+    /// Storage parameters for a taken batch.
+    #[must_use]
+    pub(crate) fn commit_params<'a>(
+        &'a self,
+        pending: &'a PendingSessionCommit,
+        mode: StreamWriteMode,
+    ) -> (CommitRecordsParams<'a>, DropFence) {
+        (
             CommitRecordsParams {
                 family: self.family_id.as_u64(),
                 realm: &self.realm,
                 area: &self.area,
                 resource: &self.resource,
-                expected_resource_next_offset: expected_offset,
-                events: &session.staged_events,
-                ingest_metadata: session.ingest_metadata.clone(),
+                expected_resource_next_offset: pending.expected_offset,
+                events: &pending.session.staged_events,
+                ingest_metadata: pending.session.ingest_metadata.clone(),
                 mode,
             },
-            session.drop_fence,
-        ) {
+            pending.session.drop_fence,
+        )
+    }
+
+    /// Apply the storage result of a taken batch. A failure other than a DROP
+    /// returns the session so the client may retry or roll back.
+    ///
+    /// # Errors
+    ///
+    /// Returns the client-facing storage error.
+    pub(crate) fn finish_commit(
+        &mut self,
+        pending: PendingSessionCommit,
+        result: Result<super::store::CommitResponse, String>,
+    ) -> Result<CommitSessionResponse, String> {
+        let response = match result {
             Ok(response) => response,
             Err(error) => {
                 let store_error = StreamStoreError::from_store_message(&error);
                 if store_error != Some(StreamStoreError::Dropped) {
-                    self.active_session = Some(session);
+                    self.active_session = Some(pending.session);
                 }
                 return Err(store_error.map_or(error, |error| error.client_message().to_string()));
             }
