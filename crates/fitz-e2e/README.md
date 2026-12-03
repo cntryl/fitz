@@ -22,7 +22,7 @@ The output also reports how long the driver took to offer each wave, its 99th
 percentile task launch delay, and its own resource samples; check those before
 attributing a result to the broker.
 
-## Single-event Stream Sync latency
+## Stream Sync latency
 
 Build the release broker and the external TCP driver from the workspace root.
 
@@ -32,12 +32,15 @@ cargo build --locked --release -p fitz-e2e --example stream_sync_latency
 target/release/examples/stream_sync_latency target/release/fitz existing 1 1000 100
 target/release/examples/stream_sync_latency target/release/fitz new 1 1000 100
 target/release/examples/stream_sync_latency target/release/fitz midge 1 1000 100
+target/release/examples/stream_sync_latency target/release/fitz existing 1 1000 100 10
 ```
 
-The last three arguments are writers, total measured commits and total warmups.
-Each run starts an isolated local store. The TCP driver authenticates each
-connection, sends a single 128-byte event per BEGIN → APPEND → Sync COMMIT and
-records client-side microseconds for each operation and the complete cycle.
+The next three arguments are writers, total measured commits and total warmups.
+An optional last argument sets events per COMMIT (default 1). Each run starts an
+isolated local store. The TCP driver authenticates each connection, sends that
+many 128-byte APPENDs per BEGIN → APPEND → Sync COMMIT and records client-side
+microseconds for each operation and the complete cycle; `append_us` covers all
+APPENDs of one COMMIT.
 The `cold` row is the first write after startup. `existing` appends to one
 stream per writer, `new` uses a distinct stream per event and `split` assigns
 each writer its own route family. The direct Midge control writes eight

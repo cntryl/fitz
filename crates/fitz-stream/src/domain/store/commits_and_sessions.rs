@@ -158,8 +158,7 @@ impl StreamStore {
             self.resolve_pending_global_reservation(key, pending)?;
             return self.reserve_global_range(family, event_count);
         }
-        let event_fence =
-            sync_event_fence.filter(|_| event_count == 1 && self.sync_write_options.is_sync());
+        let event_fence = sync_event_fence.filter(|_| self.sync_write_options.is_sync());
         self.allocate_global_range(family, event_count, event_fence, None)
     }
 

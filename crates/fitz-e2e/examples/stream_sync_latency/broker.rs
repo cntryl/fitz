@@ -143,12 +143,17 @@ impl Client {
         Ok(body.to_vec())
     }
 
-    pub fn write_event(&mut self, route: &str, offset: u64) -> Result<Sample> {
+    pub fn write_events(&mut self, route: &str, offset: u64, events: u64) -> Result<Sample> {
         let begin = build_stream_begin(route);
         let start = Instant::now();
         let session = parse_stream_session_id(&self.exchange(&begin, 600)?)?;
         let after_begin = Instant::now();
-        self.exchange(&build_stream_append(session, offset, &[0x43; 128]), 601)?;
+        for event in 0..events {
+            self.exchange(
+                &build_stream_append(session, offset + event, &[0x43; 128]),
+                601,
+            )?;
+        }
         let after_append = Instant::now();
         self.exchange(&build_stream_commit(session, 1), 602)?;
         let end = Instant::now();

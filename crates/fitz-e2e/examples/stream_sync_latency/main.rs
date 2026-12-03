@@ -32,6 +32,7 @@ struct Writer {
     client: Client,
     route: String,
     next: u64,
+    events: u64,
 }
 
 impl Writer {
@@ -39,12 +40,16 @@ impl Writer {
         (0..count)
             .map(|_| {
                 let sample = if new_streams {
-                    self.client
-                        .write_event(&format!("{}-{}", self.route, self.next), 0)?
+                    self.client.write_events(
+                        &format!("{}-{}", self.route, self.next),
+                        0,
+                        self.events,
+                    )?
                 } else {
-                    self.client.write_event(&self.route, self.next)?
+                    self.client
+                        .write_events(&self.route, self.next, self.events)?
                 };
-                self.next += 1;
+                self.next += if new_streams { 1 } else { self.events };
                 Ok(sample)
             })
             .collect()
@@ -76,12 +81,22 @@ fn phase(writers: &mut [Writer], count: usize, new_streams: bool) -> Result<Vec<
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let [binary, scenario, writers, count, warmups] = args.as_slice() else {
-        return Err(
-            "usage: stream_sync_latency BROKER existing|new|split|midge WRITERS MEASURED WARMUPS"
+    let (binary, scenario, writers, count, warmups, events) = match args.as_slice() {
+        [binary, scenario, writers, count, warmups] => {
+            (binary, scenario, writers, count, warmups, "1")
+        }
+        [binary, scenario, writers, count, warmups, events] => {
+            (binary, scenario, writers, count, warmups, events.as_str())
+        }
+        _ => return Err(
+            "usage: stream_sync_latency BROKER existing|new|split|midge WRITERS MEASURED WARMUPS [EVENTS_PER_COMMIT]"
                 .into(),
-        );
+        ),
     };
+    let events: u64 = events.parse()?;
+    if events == 0 {
+        return Err("EVENTS_PER_COMMIT must be positive".into());
+    }
     let n: usize = writers.parse()?;
     let count: usize = count.parse()?;
     let warmups: usize = warmups.parse()?;
@@ -105,12 +120,13 @@ fn main() -> Result<()> {
                 client: broker.connect(if split { i + 1 } else { 1 })?,
                 route: format!("stream://bench/orders/stream-{i}"),
                 next: 0,
+                events,
             })
         })
         .collect::<Result<Vec<_>>>()?;
     let cold = writers[0]
         .client
-        .write_event("stream://bench/orders/cold", 0)?;
+        .write_events("stream://bench/orders/cold", 0, events)?;
     phase(&mut writers, warmups, scenario == "new")?;
     let start = Instant::now();
     let samples = phase(&mut writers, count, scenario == "new")?;
@@ -119,6 +135,7 @@ fn main() -> Result<()> {
         "binary": binary,
         "scenario": scenario,
         "writers": n,
+        "events_per_commit": events,
         "warmups": warmups,
         "measured": samples.len(),
         "errors": 0,

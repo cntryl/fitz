@@ -4,16 +4,16 @@ use cntryl_midge::__internal::simulation::{CrashDevice, SimulatedClock};
 use cntryl_midge::{Engine, OpenOptions};
 use std::time::Duration;
 
-struct CrashStore {
+pub(super) struct CrashStore {
     path: tempfile::TempDir,
-    device: CrashDevice,
+    pub(super) device: CrashDevice,
     clock: SimulatedClock,
-    engine: Arc<Engine>,
-    store: StreamStore,
+    pub(super) engine: Arc<Engine>,
+    pub(super) store: StreamStore,
 }
 
 impl CrashStore {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let path = tempfile::tempdir().unwrap();
         let device = CrashDevice::new();
         let clock = SimulatedClock::new();
@@ -45,7 +45,7 @@ impl CrashStore {
         Arc::new(Engine::open(options).unwrap())
     }
 
-    fn recover(&self, image: &CrashDevice) -> StreamStore {
+    pub(super) fn recover(&self, image: &CrashDevice) -> StreamStore {
         image.process_crash();
         image.power_loss_with(|_| 0);
         let clock = self.clock.fork();
@@ -67,7 +67,7 @@ fn write(store: &StreamStore, offset: u64, body: &'static [u8]) -> Result<Commit
     })
 }
 
-fn posted(store: &StreamStore, from_offset: u64) -> Vec<(u64, Bytes)> {
+pub(super) fn posted(store: &StreamStore, from_offset: u64) -> Vec<(u64, Bytes)> {
     let (rows, _) = store
         .read_global_posting(
             &ReadGlobalPostingParams {
