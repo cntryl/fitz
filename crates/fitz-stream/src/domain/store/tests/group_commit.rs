@@ -1,5 +1,5 @@
 use super::super::write_admission::inject_commit_hook;
-use super::single_event_sync::CrashStore;
+use super::single_event_sync::{persisted_global_watermark, CrashStore};
 use super::*;
 
 const RESOURCES: [&str; 3] = ["order-1", "order-2", "order-3"];
@@ -279,7 +279,7 @@ fn should_leave_no_allocation_on_power_loss_before_the_group_commit() {
 }
 
 #[test]
-fn should_replay_a_synced_group_after_power_loss_before_the_replies() {
+fn should_recover_the_synced_group_checkpoint_after_power_loss_before_the_replies() {
     // Arrange
     let fixture = CrashStore::new();
     let events = [event(b"a"), event(b"b")];
@@ -302,6 +302,7 @@ fn should_replay_a_synced_group_after_power_loss_before_the_replies() {
     let recovered = fixture.recover(&image.lock().take().unwrap());
 
     // Assert
+    assert_eq!(persisted_global_watermark(&recovered), 2);
     let bodies: Vec<Bytes> = area_bodies(&recovered)
         .into_iter()
         .map(|row| row.1)
