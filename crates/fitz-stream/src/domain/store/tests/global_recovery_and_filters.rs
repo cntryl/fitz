@@ -611,6 +611,7 @@ fn should_return_first_oversized_global_record_to_advance_cursor() {
 fn should_acknowledge_durable_commit_when_global_watermark_persistence_fails() {
     // Arrange
     let store = StreamStore::new(create_test_engine_with_cfs(vec![1]));
+    super::single_event_sync::reserve_for_next_sync_event(&store, "created", 0);
     StreamStore::fail_next_global_watermark_persist_for_tests();
     let events = single_event(b"durable");
 
@@ -630,6 +631,10 @@ fn should_acknowledge_durable_commit_when_global_watermark_persistence_fails() {
     assert!(
         committed.is_ok(),
         "durable event commit must remain successful"
+    );
+    assert_eq!(
+        super::single_event_sync::persisted_global_watermark(&store),
+        0
     );
     assert_eq!(store.get_global_watermark(1).expect("retried watermark"), 1);
     assert_eq!(

@@ -23,18 +23,37 @@ impl GlobalReservation {
         txn: &mut Transaction,
         end: u64,
     ) -> Result<(), PromotionWriteFailure> {
-        if self.allocation == GlobalAllocation::WithEvent {
-            let current = txn
-                .get(&encode_global_counter_key())
-                .map_err(|error| format!("read global allocation head failed: {error:?}"))?;
-            let head = current.as_deref().map_or(Ok(0), |bytes| {
-                RealmCounterValue::decode(bytes).map(|value| value.next_offset)
-            })?;
-            if head != self.first_offset {
-                return Err(PromotionWriteFailure::ScopeConflict);
-            }
-            stage_global_head(txn, current, end)?;
+        if self.allocation == GlobalAllocation::Reserved {
+            return Ok(());
         }
+
+        let current = txn
+            .get(&encode_global_counter_key())
+            .map_err(|error| format!("read global allocation head failed: {error:?}"))?;
+        let head = current.as_deref().map_or(Ok(0), |bytes| {
+            RealmCounterValue::decode(bytes).map(|value| value.next_offset)
+        })?;
+        if head != self.first_offset {
+            return Err(PromotionWriteFailure::ScopeConflict);
+        }
+
+        // Recheck contiguity in the event transaction before advancing visibility.
+        let key = encode_global_watermark_key();
+        let checkpoint = txn
+            .get(&key)
+            .map_err(|error| format!("read global watermark failed: {error:?}"))?;
+        let watermark = checkpoint.as_deref().map_or(Ok(0), |bytes| {
+            WatermarkValue::decode(bytes).map(|value| value.watermark)
+        })?;
+        if watermark != self.first_offset {
+            return Err(PromotionWriteFailure::ScopeConflict);
+        }
+
+        stage_global_head(txn, current, end)?;
+        txn.assert_value(key.clone(), checkpoint.map(|bytes| bytes.to_vec()))
+            .map_err(|error| format!("assert global watermark failed: {error:?}"))?;
+        txn.put(key, WatermarkValue { watermark: end }.encode(), None)
+            .map_err(|error| format!("write global watermark failed: {error:?}"))?;
         Ok(())
     }
 }

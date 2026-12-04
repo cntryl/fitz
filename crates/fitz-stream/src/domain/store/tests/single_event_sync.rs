@@ -1,4 +1,5 @@
 use super::super::write_admission::inject_commit_hook;
+use super::super::{encode_global_watermark_key, WatermarkValue};
 use super::*;
 use cntryl_midge::__internal::simulation::{CrashDevice, SimulatedClock};
 use cntryl_midge::{Engine, OpenOptions};
@@ -87,6 +88,34 @@ pub(super) fn posted(store: &StreamStore, from_offset: u64) -> Vec<(u64, Bytes)>
         .collect()
 }
 
+pub(super) fn persisted_global_watermark(store: &StreamStore) -> u64 {
+    let tx = store
+        .db
+        .begin_tx(1, cntryl_midge::TransactionMode::ReadOnly)
+        .unwrap();
+    tx.get(&encode_global_watermark_key())
+        .unwrap()
+        .map_or(0, |row| WatermarkValue::decode(&row).unwrap().watermark)
+}
+
+pub(super) fn reserve_for_next_sync_event(store: &StreamStore, resource: &str, offset: u64) {
+    store.ensure_layout_activation_for_family(1).unwrap();
+    let reservation = store.reserve_global_range(1, 1).unwrap();
+    store.pending_global_reservations.lock().insert(
+        (
+            1,
+            "north".to_string(),
+            "orders".to_string(),
+            resource.to_string(),
+        ),
+        PendingGlobalReservation {
+            resource_offset: offset,
+            event_count: 1,
+            reservation,
+        },
+    );
+}
+
 #[test]
 fn should_acknowledge_one_uncontended_event_with_one_strict_wal_receipt() {
     // Arrange
@@ -127,6 +156,7 @@ fn should_leave_no_allocation_on_power_loss_before_the_event_commit() {
     let recovered = fixture.recover(&image.lock().take().unwrap());
 
     // Assert
+    assert_eq!(persisted_global_watermark(&recovered), 0);
     assert_eq!(posted(&recovered, 0), []);
     assert_eq!(
         write(&recovered, 0, b"replacement")
@@ -137,7 +167,7 @@ fn should_leave_no_allocation_on_power_loss_before_the_event_commit() {
 }
 
 #[test]
-fn should_replay_the_synced_event_after_power_loss_before_the_reply() {
+fn should_recover_the_synced_event_checkpoint_after_power_loss_before_the_reply() {
     // Arrange
     let fixture = CrashStore::new();
     let image = Arc::new(Mutex::new(None));
@@ -155,6 +185,7 @@ fn should_replay_the_synced_event_after_power_loss_before_the_reply() {
     let recovered = fixture.recover(&image.lock().take().unwrap());
 
     // Assert
+    assert_eq!(persisted_global_watermark(&recovered), 1);
     assert_eq!(posted(&recovered, 0), [(0, Bytes::from_static(b"placed"))]);
     assert!(write(&recovered, 0, b"duplicate").is_err());
 }
@@ -165,6 +196,7 @@ fn should_resume_from_a_saved_cursor_after_losing_an_acknowledged_event_checkpoi
     let fixture = CrashStore::new();
     write(&fixture.store, 0, b"first").unwrap();
     let saved = fixture.store.get_global_watermark(1).unwrap();
+    reserve_for_next_sync_event(&fixture.store, "order-1", 1);
     StreamStore::fail_next_global_watermark_persist_for_tests();
 
     // Act
@@ -173,6 +205,7 @@ fn should_resume_from_a_saved_cursor_after_losing_an_acknowledged_event_checkpoi
 
     // Assert
     assert_eq!(saved, 1);
+    assert_eq!(persisted_global_watermark(&recovered), saved);
     assert_eq!(
         posted(&recovered, saved),
         [(1, Bytes::from_static(b"second"))]
@@ -184,6 +217,7 @@ fn should_resume_from_a_saved_cursor_after_losing_an_acknowledged_event_checkpoi
 fn should_keep_the_acknowledged_event_after_power_loss_with_a_buffered_checkpoint() {
     // Arrange
     let fixture = CrashStore::new();
+    reserve_for_next_sync_event(&fixture.store, "order-1", 0);
     write(&fixture.store, 0, b"placed").unwrap();
 
     // Act
