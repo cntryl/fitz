@@ -35,11 +35,12 @@ For a batch of `N` records, the resource path reserves this exact global range:
 
 For a local Sync batch with no pending grant and an allocation head equal
 to the visible global watermark, the coordinator returns a tentative range.
-The data transaction compares the stored allocation head and atomically writes
-its successor with the batch. A definite allocation conflict falls back to a
-durable reservation. A tentative range has no identity outside the transaction
-and a failed claim creates no skipped range. Both allocation paths compare the
-head at commit so a concurrent grant always wins its range exclusively. If a
+The data transaction verifies that both the stored allocation head and global
+watermark still match the start of the range. It advances both with the batch
+in one Sync transaction. A definite allocation conflict falls back to a durable
+reservation. A tentative range has no identity outside the transaction and a
+failed claim creates no skipped range. Both allocation paths compare the head at
+commit so each concurrent grant owns its range exclusively. If a
 matching DROP already recorded the current head, the writer takes a separate
 grant so a repeated DROP can fence it even while the resource is empty.
 
@@ -87,7 +88,7 @@ range be allocated.
 
 ### 10.3 Concurrent data transaction
 
-Once the global offset is reserved, one atomic resource transaction writes:
+After the resource obtains a global range, one atomic resource transaction:
 
 1. Reads and transactionally verifies the persisted family writer epoch, then
    includes that key in conflict validation.
@@ -97,10 +98,11 @@ Once the global offset is reserved, one atomic resource transaction writes:
 5. Realm-resource and applicable global posting fragments.
 6. Area and realm counters plus resource metadata; the atomic scope fragments are the durable commit
    evidence used by recovery.
+7. For a tentative local Sync range, advances the global allocation head and
+   watermark through the batch.
 
-The transaction does not advance a broader watermark. It also does not update a
-shared wider-scope tail page: every fragment is keyed by the reservation's
-first scope offset, so concurrent commits do not overwrite one another.
+Each fragment is keyed by the first offset in its scope. Concurrent commits
+write separate fragments.
 
 On success, the resource path reports the exact area, realm, and global ranges
 as committed. On terminal failure a separately granted global range is
@@ -117,18 +119,16 @@ For example, if global range `[100, 110)` is slow and `[110, 120)` commits
 first, global reads remain bounded below 100. When `[100, 110)` commits or is
 durably skipped, the tracker can advance through both ranges in one step.
 
-The global tracker commits the new watermark before treating it as visible or
-publishing a watermark notification. Local storage uses a buffered write for
-this derived checkpoint. The event transaction and every separately issued
-reservation retain their own durability boundaries. A power loss can discard
-the checkpoint. Before accepting traffic, the synchronous recovery fence
-restores it from the allocation head and durable global fragments. Persistence
-failure leaves the old watermark active and retains the completed range for retry. Once the event
-transaction is durable, a later watermark-persistence failure does not turn
-the append into a client-visible failure: reads and later completions retry the
-pending frontier so the client cannot duplicate an already-durable batch.
-Notifications, metrics, and admin projections observe the persisted frontier
-but never define it.
+The tracker uses the persisted watermark for global visibility and watermark
+notifications. A tentative local Sync range persists it with the event. For
+separately reserved ranges, the tracker persists a new checkpoint once all older
+ranges are resolved. Local storage uses a buffered write for that separate
+checkpoint, so a power loss can discard it. Before accepting traffic, the
+synchronous recovery fence restores it from the allocation head and durable
+global fragments. If the separate checkpoint write fails, the old watermark
+remains visible and the append retains its successful result once the event is
+durable. Reads and later completions retry the pending frontier. Notifications,
+metrics, and admin projections observe the persisted frontier.
 
 For area and realm reads, `next_offset - 1` is a safe inclusive frontier because
 the counter and its records commit atomically. Coordinator actors may persist a
