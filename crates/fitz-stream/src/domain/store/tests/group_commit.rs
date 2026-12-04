@@ -227,6 +227,49 @@ fn should_give_every_member_its_single_commit_outcome_when_the_group_transaction
 }
 
 #[test]
+fn should_hold_group_visibility_behind_a_concurrent_durable_grant() {
+    // Arrange
+    let store = Arc::new(store());
+    let events = [event(b"a"), event(b"b")];
+    let items = group(
+        &store,
+        &[(RESOURCES[0], 0, &events[0]), (RESOURCES[1], 0, &events[1])],
+    );
+    let concurrent = store.clone();
+    let _hook = inject_commit_hook(Box::new(move |txn, options| {
+        assert_eq!(
+            concurrent.reserve_global_range(1, 1).unwrap().first_offset,
+            0
+        );
+        txn.commit(options)
+    }));
+
+    // Act
+    let results = store.commit_records_group(&items);
+    let held = persisted_global_watermark(&store);
+    let (before, _) = store.read_global(1, 0, 10, None, None).unwrap();
+    store.resolve_global_range(1, 0, 1).unwrap();
+    let (after, _) = store.read_global(1, 0, 10, None, None).unwrap();
+
+    // Assert
+    assert_eq!(results[0].as_ref().unwrap().first_global_offset, 1);
+    assert_eq!(results[1].as_ref().unwrap().first_global_offset, 2);
+    assert_eq!(held, 0);
+    assert!(event_records(before).is_empty());
+    let visible: Vec<_> = event_records(after)
+        .into_iter()
+        .map(|row| (row.global_offset, row.body))
+        .collect();
+    assert_eq!(
+        visible,
+        [
+            (Some(1), Bytes::from_static(b"a")),
+            (Some(2), Bytes::from_static(b"b")),
+        ]
+    );
+}
+
+#[test]
 fn should_recover_global_order_after_an_unknown_group_outcome() {
     // Arrange
     let store = store();
@@ -274,6 +317,7 @@ fn should_leave_no_allocation_on_power_loss_before_the_group_commit() {
     let recovered = fixture.recover(&image.lock().take().unwrap());
 
     // Assert
+    assert_eq!(persisted_global_watermark(&recovered), 0);
     assert_eq!(area_bodies(&recovered), []);
     assert_eq!(recovered.get_global_watermark(1).unwrap(), 0);
 }
