@@ -1,10 +1,23 @@
 # Performance guidance
 
-Fitz currently publishes no general performance targets or tuning
-recommendations. The benchmark and stress workloads provide diagnostic
-measurements for their stated scenarios; they do not establish guarantees for
-other hardware, configurations, or workloads.
+Fitz publishes no universal performance target. Results depend on hardware,
+data shape, cache warmth, storage mode, and durability policy.
 
-For reproducible measurements, run the relevant target directly, preserve the
-source revision and environment with its report, and compare equivalent runs.
-Do not use the benchmark workflows as a pull-request performance gate.
+## Storage tuning
+
+Midge uses cgroup-aware memory and process/CPU-quota defaults unless Fitz
+receives an explicit override:
+
+- `FITZ_STORAGE_MEMORY_BUDGET_BYTES` sets the engine memory ceiling.
+- `FITZ_STORAGE_CPU_MILLICORES` sets the storage worker CPU allowance.
+- `FITZ_STORAGE_MEMTABLE_BYTES` overrides the memtable size.
+
+Measure memory and CPU usage before tightening a budget. A tight memory ceiling
+can trigger earlier write or read backpressure and is not a throughput guarantee.
+
+## Measuring changes
+
+Run the benchmark closest to the workload, preserve the Fitz and Midge versions,
+source revision, configuration, dataset, and variance, and compare equivalent
+runs. The benchmark and stress workloads are diagnostic tools, not universal
+acceptance gates.

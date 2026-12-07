@@ -59,6 +59,31 @@ fn should_reject_invalid_storage_memtable_bytes() {
 }
 
 #[test]
+#[serial]
+fn should_reject_invalid_storage_resource_budgets() {
+    with_config_env(
+        &[
+            ("FITZ_STORAGE_MEMORY_BUDGET_BYTES", "0"),
+            ("FITZ_STORAGE_CPU_MILLICORES", "small"),
+        ],
+        || {
+            // Arrange
+            let config = BootConfig::default();
+
+            // Act
+            let memory_result = config.validate();
+
+            // Assert
+            assert!(memory_result.is_err());
+            assert!(memory_result
+                .unwrap_err()
+                .to_string()
+                .contains("FITZ_STORAGE_MEMORY_BUDGET_BYTES"));
+        },
+    );
+}
+
+#[test]
 fn should_customize_stream_storage_layout() {
     // Arrange
 
