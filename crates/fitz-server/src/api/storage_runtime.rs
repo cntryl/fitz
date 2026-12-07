@@ -505,6 +505,28 @@ fn build_midge_open_options(
     open_options: cntryl_midge::OpenOptionsBuilder,
     config: &BootConfig,
 ) -> BootResult<cntryl_midge::OpenOptions> {
+    let open_options = match config.storage_memory_budget_bytes {
+        Some(bytes) => {
+            info!(
+                memory_budget_bytes = bytes,
+                "Configuring Midge memory budget from FITZ_STORAGE_MEMORY_BUDGET_BYTES"
+            );
+            open_options.memory_budget(cntryl_midge::MemoryBudget::Bytes(bytes))
+        }
+        None => open_options,
+    };
+
+    let open_options = match config.storage_cpu_millicores {
+        Some(millicores) => {
+            info!(
+                cpu_budget_millicores = millicores,
+                "Configuring Midge CPU budget from FITZ_STORAGE_CPU_MILLICORES"
+            );
+            open_options.cpu_budget_millicores(millicores)
+        }
+        None => open_options,
+    };
+
     let open_options = if matches!(&config.storage_mode, StorageMode::CloudBacked(_))
         && config.storage_memtable_bytes().is_none()
     {

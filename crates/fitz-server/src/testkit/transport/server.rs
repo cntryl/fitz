@@ -506,6 +506,10 @@ impl TestServer {
             } else {
                 crate::boot::runtime::StorageMemtableConfig::Auto
             },
+            storage_memory_budget_bytes: None,
+            storage_memory_budget_error: None,
+            storage_cpu_millicores: None,
+            storage_cpu_error: None,
             storage_lease_ttl_seconds: 30,
             storage_lease_ttl_error: None,
             storage_writer_handoff: Ok(None),

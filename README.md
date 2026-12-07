@@ -53,18 +53,9 @@ For repository-local development:
 docker compose up --build
 ```
 
-The compose file starts an authenticated broker on `4090`/`4091` and an anonymous broker on `4190`/`4191`. These defaults are for local development: ports are loopback-bound, the admin surface is local, and the authenticated broker uses the shared HS256 dev secret `dev-test-secret`.
-
-Provider-specific development profiles use the Sqrzl storage emulator:
-
-```sh
-docker compose -f compose.s3.yml up --build       # S3-compatible emulator
-docker compose -f compose.azure.yml up --build    # Azure Blob emulator
-docker compose -f compose.gcs.yml up --build      # GCS emulator
-```
-
-Each profile starts local brokers and a provider-compatible storage emulator.
-See the compose files for ports and credentials.
+The default compose configuration starts authenticated and anonymous brokers on
+loopback for local development. Provider-specific S3, Azure, and GCS emulator
+profiles are documented in [docs/operations/cloud-setup.md](docs/operations/cloud-setup.md).
 
 ## Runtime Surfaces
 
@@ -86,15 +77,11 @@ Use these references to configure and operate a Fitz process:
 - Operations runbook: [docs/operations/operations-runbook.md](docs/operations/operations-runbook.md)
 - Environment variables: [docs/user-guides/vars.md](docs/user-guides/vars.md)
 
-Important defaults:
-
-- `FITZ_AUTH_REQUIRED` defaults to `true`.
-- `FITZ_ROUTE_FAMILIES` defaults to `1`; configure a contiguous allowlist such as `1,2,3` before serving multiple isolated families.
-- `FITZ_STORAGE_MODE` accepts `memory`, `local`, or `cloud`.
-- Queue is for regenerable or loss-tolerant work. Accepted enqueues and ACKs can
-  be lost before background persistence completes, so an enqueue response is
-  not a durable commit.
-- `FITZ_STORAGE_CLOUD_DURABILITY` accepts `background` or `strict` for broker-selected durable cloud writes.
+Important defaults: authentication is enabled, route-family `1` is provisioned,
+local storage is selected, and broker-selected cloud writes use background
+durability. Queue persistence is always best effort. See the
+[environment variable reference](docs/user-guides/vars.md) for validation rules
+and overrides.
 
 ## Documentation
 

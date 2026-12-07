@@ -941,3 +941,24 @@ pub(super) fn should_read_storage_memtable_bytes_from_environment() {
         assert!(config.validate().is_ok());
     });
 }
+
+#[test]
+#[serial]
+pub(super) fn should_read_midge_resource_budgets_from_environment() {
+    with_config_env(
+        &[
+            ("FITZ_STORAGE_MEMORY_BUDGET_BYTES", "268435456"),
+            ("FITZ_STORAGE_CPU_MILLICORES", "750"),
+        ],
+        || {
+            // Arrange
+            // Act
+            let config = BootConfig::default().with_auth_config(crate::auth::AuthConfig::Disabled);
+
+            // Assert
+            assert_eq!(config.storage_memory_budget_bytes, Some(256 * 1024 * 1024));
+            assert_eq!(config.storage_cpu_millicores, Some(750));
+            assert!(config.validate().is_ok());
+        },
+    );
+}

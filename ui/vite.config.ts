@@ -1,4 +1,5 @@
 import { askr } from "@askrjs/vite";
+import { askrLint } from "@askrjs/lint";
 import autoprefixer from "autoprefixer";
 import { defineConfig } from "vite-plus";
 import { fitzMockApiPlugin } from "./dev/mock-api.ts";
@@ -19,6 +20,7 @@ const config = {
     ignorePatterns: ["src/adapters/generated/**"],
   },
   lint: {
+    ...askrLint,
     ignorePatterns: ["dist/**", "coverage/**", "src/adapters/generated/**"],
     options: {
       typeAware: true,
