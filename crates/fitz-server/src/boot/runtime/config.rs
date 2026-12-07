@@ -13,6 +13,8 @@ const DEFAULT_METRICS_BIND_ADDR: &str = "127.0.0.1";
 const DEFAULT_METRICS_PORT: u16 = 9090;
 const ENV_STORAGE_MEMTABLE_BYTES: &str = "FITZ_STORAGE_MEMTABLE_BYTES";
 const ENV_STORAGE_LEASE_TTL_SECS: &str = "FITZ_STORAGE_LEASE_TTL_SECS";
+const ENV_STORAGE_MEMORY_BUDGET_BYTES: &str = "FITZ_STORAGE_MEMORY_BUDGET_BYTES";
+const ENV_STORAGE_CPU_MILLICORES: &str = "FITZ_STORAGE_CPU_MILLICORES";
 const ENV_QUEUE_WRITE_POLICY: &str = "FITZ_QUEUE_WRITE_POLICY";
 const ENV_QUEUE_LOSS_WINDOW_MS: &str = "FITZ_QUEUE_LOSS_WINDOW_MS";
 const ENV_QUEUE_MAX_ATTEMPTS: &str = "FITZ_QUEUE_MAX_ATTEMPTS";
@@ -399,6 +401,12 @@ impl<'a> StorageConfig<'a> {
             .storage_memtable
             .validate()
             .map_err(boxed_config_error)?;
+        if let Some(error) = &config.storage_memory_budget_error {
+            return Err(error.clone().into());
+        }
+        if let Some(error) = &config.storage_cpu_error {
+            return Err(error.clone().into());
+        }
         config.storage_mode.validate().map_err(boxed_config_error)
     }
 }
@@ -480,6 +488,12 @@ pub struct BootConfig {
     pub cloud_durability: CloudDurabilityMode,
     /// Optional explicit Midge memtable size in bytes.
     pub storage_memtable: StorageMemtableConfig,
+    /// Optional explicit Midge engine memory budget in bytes.
+    pub storage_memory_budget_bytes: Option<usize>,
+    pub(crate) storage_memory_budget_error: Option<String>,
+    /// Optional explicit Midge CPU budget in millicores.
+    pub storage_cpu_millicores: Option<u32>,
+    pub(crate) storage_cpu_error: Option<String>,
     /// TTL for the embedded Midge primary storage-writer lease.
     pub storage_lease_ttl_seconds: u64,
     pub(crate) storage_lease_ttl_error: Option<String>,
@@ -568,6 +582,83 @@ impl BootConfig {
     }
 }
 
+fn storage_memory_budget_bytes_from_env() -> (Option<usize>, Option<String>) {
+    let Ok(raw) = std::env::var(ENV_STORAGE_MEMORY_BUDGET_BYTES) else {
+        return (None, None);
+    };
+    if raw.trim().is_empty() {
+        return (None, None);
+    }
+
+    match raw.parse::<usize>() {
+        Ok(0) => (
+            None,
+            Some(format!(
+                "{ENV_STORAGE_MEMORY_BUDGET_BYTES} must be greater than 0"
+            )),
+        ),
+        Ok(bytes) => (Some(bytes), None),
+        Err(_) => (
+            None,
+            Some(format!(
+                "{ENV_STORAGE_MEMORY_BUDGET_BYTES} must be an unsigned integer byte count"
+            )),
+        ),
+    }
+}
+
+fn storage_cpu_millicores_from_env() -> (Option<u32>, Option<String>) {
+    let Ok(raw) = std::env::var(ENV_STORAGE_CPU_MILLICORES) else {
+        return (None, None);
+    };
+    if raw.trim().is_empty() {
+        return (None, None);
+    }
+
+    match raw.parse::<u32>() {
+        Ok(0) => (
+            None,
+            Some(format!(
+                "{ENV_STORAGE_CPU_MILLICORES} must be greater than 0"
+            )),
+        ),
+        Ok(millicores) => (Some(millicores), None),
+        Err(_) => (
+            None,
+            Some(format!(
+                "{ENV_STORAGE_CPU_MILLICORES} must be an unsigned integer millicore count"
+            )),
+        ),
+    }
+}
+
+fn metrics_listener_from_env() -> (String, u16) {
+    let bind_addr = std::env::var("FITZ_METRICS_BIND_ADDR")
+        .unwrap_or_else(|_| DEFAULT_METRICS_BIND_ADDR.to_string());
+    let port = std::env::var("FITZ_METRICS_PORT")
+        .ok()
+        .and_then(|value| value.parse::<u16>().ok())
+        .unwrap_or(DEFAULT_METRICS_PORT);
+    (bind_addr, port)
+}
+
+fn route_families_from_env() -> Vec<u32> {
+    std::env::var("FITZ_ROUTE_FAMILIES")
+        .unwrap_or_else(|_| "1".to_string())
+        .split(',')
+        .map(|value| value.trim().parse::<u32>().unwrap_or(0))
+        .collect()
+}
+
+fn apply_storage_resource_tuning_from_env(config: &mut BootConfig) {
+    let (memory_budget_bytes, memory_budget_error) = storage_memory_budget_bytes_from_env();
+    let (cpu_millicores, cpu_error) = storage_cpu_millicores_from_env();
+    config.storage_memory_budget_bytes = memory_budget_bytes;
+    config.storage_memory_budget_error = memory_budget_error;
+    config.storage_cpu_millicores = cpu_millicores;
+    config.storage_cpu_error = cpu_error;
+}
+
 impl Default for BootConfig {
     fn default() -> Self {
         let auth_required = std::env::var("FITZ_AUTH_REQUIRED")
@@ -590,12 +681,7 @@ impl Default for BootConfig {
         let (max_pending_connects, max_pending_connects_error) =
             max_pending_connects_from_env(max_connections);
         let bind_addr = std::env::var("FITZ_BIND_ADDR").unwrap_or_else(|_| "0.0.0.0".to_string());
-        let metrics_bind_addr = std::env::var("FITZ_METRICS_BIND_ADDR")
-            .unwrap_or_else(|_| DEFAULT_METRICS_BIND_ADDR.to_string());
-        let metrics_port = std::env::var("FITZ_METRICS_PORT")
-            .ok()
-            .and_then(|value| value.parse::<u16>().ok())
-            .unwrap_or(DEFAULT_METRICS_PORT);
+        let (metrics_bind_addr, metrics_port) = metrics_listener_from_env();
         let assume_external_tls = std::env::var("FITZ_ASSUME_EXTERNAL_TLS")
             .ok()
             .and_then(|value| value.parse::<bool>().ok())
@@ -616,13 +702,9 @@ impl Default for BootConfig {
             schedule_preload_timeout_seconds_from_env();
         let (storage_lease_ttl_seconds, storage_lease_ttl_error) =
             storage_lease_ttl_seconds_from_env();
-        let route_families = std::env::var("FITZ_ROUTE_FAMILIES")
-            .unwrap_or_else(|_| "1".to_string())
-            .split(',')
-            .map(|value| value.trim().parse::<u32>().unwrap_or(0))
-            .collect();
+        let route_families = route_families_from_env();
 
-        Self {
+        let mut config = Self {
             http_port,
             tcp_port,
             tcp_enabled,
@@ -647,6 +729,10 @@ impl Default for BootConfig {
             channel_capacity: 1000,
             cloud_durability: CloudDurabilityMode::from_env(),
             storage_memtable: StorageMemtableConfig::from_env(),
+            storage_memory_budget_bytes: None,
+            storage_memory_budget_error: None,
+            storage_cpu_millicores: None,
+            storage_cpu_error: None,
             storage_lease_ttl_seconds,
             storage_lease_ttl_error,
             storage_writer_handoff: StorageWriterHandoff::from_env(),
@@ -670,7 +756,9 @@ impl Default for BootConfig {
             drain_grace_seconds,
             drain_close_reason: drain_close_reason_from_env(),
             drain_config_error,
-        }
+        };
+        apply_storage_resource_tuning_from_env(&mut config);
+        config
     }
 }
 
@@ -838,6 +926,22 @@ impl BootConfig {
     #[must_use]
     pub fn storage_memtable_bytes(&self) -> Option<usize> {
         self.storage_memtable.bytes()
+    }
+
+    #[must_use]
+    pub fn with_storage_memory_budget_bytes(mut self, bytes: usize) -> Self {
+        self.storage_memory_budget_bytes = Some(bytes);
+        self.storage_memory_budget_error = (bytes == 0)
+            .then(|| format!("{ENV_STORAGE_MEMORY_BUDGET_BYTES} must be greater than 0"));
+        self
+    }
+
+    #[must_use]
+    pub fn with_storage_cpu_millicores(mut self, millicores: u32) -> Self {
+        self.storage_cpu_millicores = Some(millicores);
+        self.storage_cpu_error = (millicores == 0)
+            .then(|| format!("{ENV_STORAGE_CPU_MILLICORES} must be greater than 0"));
+        self
     }
 
     #[must_use]

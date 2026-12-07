@@ -105,6 +105,24 @@ fn should_apply_configured_storage_memtable_bytes_to_midge_options() {
     assert_eq!(open_options.memtable_size_limit(), memtable_bytes);
 }
 
+#[test]
+fn should_apply_configured_midge_resource_budgets_to_open_options() {
+    // Arrange
+    let memory_budget_bytes = 256 * 1024 * 1024;
+    let cpu_budget_millicores = 750;
+    let config = BootConfig::with_memory_storage()
+        .with_storage_memory_budget_bytes(memory_budget_bytes)
+        .with_storage_cpu_millicores(cpu_budget_millicores);
+
+    // Act
+    let open_options = build_midge_open_options(cntryl_midge::OpenOptions::in_memory(), &config)
+        .expect("build memory options");
+
+    // Assert
+    assert_eq!(open_options.memory_budget_bytes(), memory_budget_bytes);
+    assert_eq!(open_options.cpu_budget_millicores(), cpu_budget_millicores);
+}
+
 #[tokio::test]
 async fn should_open_storage_with_configured_midge_memtable_size() {
     // Arrange

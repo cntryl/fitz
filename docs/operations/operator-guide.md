@@ -112,21 +112,13 @@ and local-loopback edge settings out of externally reachable deployments.
 Follow [auth and browser deployment](auth-browser-deployment.md) for the
 required settings and startup validation rules.
 
-## Plan Upgrades as a Coordinated Change
+## Plan Upgrades
 
-Fitz 0.3.x speaks wire format 2 and cannot serve wire format 1 clients. Upgrade
-the broker and all connected SDKs together; mixed generations cannot
-communicate. Storage-format or Midge changes have their own compatibility and
-migration requirements, so a wire-compatible release is not automatically a
-storage-compatible release. Check the [migration guide](migration-guide.md),
-the release's storage notes, and the [support matrix](../development/support-matrix.md)
-before rollout. Keep a tested rollback path and validate probes and one
+Storage-format and Midge changes require their own compatibility review and
+follow the [migration guide](migration-guide.md). A wire-compatible release is
+not automatically storage-compatible. Upgrade the broker and connected SDKs
+coherently, keep a tested rollback path, and validate probes plus one
 authenticated client round trip after replacement.
-
-The planned Wire 3 cutover is a separate, unreleased candidate. It targets the
-deployed 0.1.0 / Wire 1 SDK cohort and requires the broker and all five SDKs to
-move together; use the Wire 3 section of the migration guide when that release
-is qualified.
 
 ## Operational References
 
