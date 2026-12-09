@@ -21,7 +21,7 @@ case exercises Stream history recovery separately. Neither case makes a
 throughput claim.
 
 The manual `qualification-cloud-recovery.yml` workflow runs both catalog
-recovery workloads and the constrained-runtime S3 recovery tests. Supply the
-source commit as `source_sha`, the Fitz image as `runtime_image`, and the
-pinned Sqrzl image as `provider_image`. Both image references must use
-`@sha256:` digests.
+recovery workloads and the constrained-runtime S3 recovery tests. Dispatch it
+from the branch or tag at the commit used to build the Fitz image and supply that
+commit as `source_sha`. Supply the Fitz image as `runtime_image` and the Sqrzl
+image as `provider_image`. Both image references must use `@sha256:` digests.
