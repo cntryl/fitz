@@ -2,7 +2,6 @@ use super::model::{
     ScheduleDomain, ScheduleDomainCommand, ScheduleFamilyState, ScheduleSubscriptionSet,
 };
 use fitz_core::runtime::routing::RouteFamily;
-use std::sync::atomic::Ordering;
 
 impl ScheduleDomain {
     pub(super) fn route_families_for_tests(&self) -> &[RouteFamily] {
@@ -94,20 +93,6 @@ impl ScheduleDomain {
         self.route_families
             .iter()
             .all(|family| self.read_family_for_tests(*family, |core| core.subscriptions.is_empty()))
-    }
-
-    pub(super) fn set_snapshot_dirty_for_tests(&self, dirty: bool) {
-        for family in &self.route_families {
-            self.inspect_family_for_tests(*family, move |core| {
-                core.snapshot_dirty.store(dirty, Ordering::Relaxed);
-            });
-        }
-    }
-
-    pub(super) fn snapshot_dirty_for_tests(&self) -> bool {
-        self.read_family_for_tests(self.route_families[0], |core| {
-            core.snapshot_dirty.load(Ordering::Relaxed)
-        })
     }
 
     pub(super) fn insert_subscriptions_for_tests(

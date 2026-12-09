@@ -55,18 +55,13 @@ impl QueueFamilyState {
     }
 
     pub(super) fn live_counts(&mut self) -> QueueLiveCounts {
-        let mut counts = QueueLiveCounts::default();
-
-        for warm_actor in self.actor_registry.values() {
-            let actor_counts = warm_actor.actor.live_counts();
-            counts.ready = counts.ready.saturating_add(actor_counts.ready);
-            counts.delayed = counts.delayed.saturating_add(actor_counts.delayed);
-            counts.inflight = counts.inflight.saturating_add(actor_counts.inflight);
-            counts.dead_letters = counts
-                .dead_letters
-                .saturating_add(actor_counts.dead_letters);
+        let counts = self.actor_registry.live_counts();
+        QueueLiveCounts {
+            pending: counts.ready.saturating_add(counts.delayed),
+            ready: counts.ready,
+            delayed: counts.delayed,
+            inflight: counts.inflight,
+            dead_letters: counts.dead_letters,
         }
-        counts.pending = counts.ready.saturating_add(counts.delayed);
-        counts
     }
 }

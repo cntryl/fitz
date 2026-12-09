@@ -91,6 +91,8 @@ impl ScheduleActor {
             cron_cache_order: std::collections::VecDeque::new(),
             list_entries: Vec::new(),
             list_entries_by_route: BTreeMap::new(),
+            admin_changed_routes: super::model::FastSet::default(),
+            admin_projection_reset: true,
             write_policy,
             last_scan_time: now,
             scan_dedup_window: super::SCAN_DEDUP_WINDOW,
@@ -126,30 +128,7 @@ impl ScheduleActor {
         let mut snapshot: Vec<_> = self
             .schedules
             .values()
-            .map(|schedule| {
-                let route = &schedule.route_parts;
-                crate::control::admin::ScheduleInfo {
-                    route_family: self.family.as_u64(),
-                    realm: route.realm.clone(),
-                    area: route.area.clone(),
-                    resource: route.resource.clone(),
-                    operation: route.operation.clone(),
-                    cron: schedule.cron.clone(),
-                    delivery_mode: schedule.delivery_mode,
-                    next_run: chrono::DateTime::<chrono::Utc>::from_timestamp_millis(
-                        Self::u64_to_i64_saturating(schedule.next_fire_ms),
-                    )
-                    .map_or_default(|timestamp| timestamp.to_rfc3339()),
-                    last_run: schedule.last_fire_ms.and_then(|timestamp_ms| {
-                        chrono::DateTime::<chrono::Utc>::from_timestamp_millis(
-                            Self::u64_to_i64_saturating(timestamp_ms),
-                        )
-                        .map(|timestamp| timestamp.to_rfc3339())
-                    }),
-                    executions_total: schedule.executions_total,
-                    enabled: true,
-                }
-            })
+            .map(|schedule| self.admin_entry(schedule))
             .collect();
 
         snapshot.sort_by(|left, right| {
@@ -162,6 +141,52 @@ impl ScheduleActor {
         });
 
         snapshot
+    }
+
+    pub(crate) fn publish_admin_changes(&mut self, model: &crate::control::admin::AdminReadModel) {
+        if std::mem::take(&mut self.admin_projection_reset) {
+            model.replace_schedule_family(self.family.as_u64(), self.admin_snapshot());
+            self.admin_changed_routes.clear();
+            return;
+        }
+        for route in std::mem::take(&mut self.admin_changed_routes) {
+            if let Some(schedule) = self.schedules.get(&route) {
+                model.upsert_schedule(self.admin_entry(schedule));
+            } else if let Ok(route) = parse_concrete_schedule_route(&route) {
+                model.remove_schedule(
+                    self.family.as_u64(),
+                    &route.realm,
+                    &route.area,
+                    &route.resource,
+                    &route.operation,
+                );
+            }
+        }
+    }
+
+    fn admin_entry(&self, schedule: &ScheduleDef) -> crate::control::admin::ScheduleInfo {
+        let route = &schedule.route_parts;
+        crate::control::admin::ScheduleInfo {
+            route_family: self.family.as_u64(),
+            realm: route.realm.clone(),
+            area: route.area.clone(),
+            resource: route.resource.clone(),
+            operation: route.operation.clone(),
+            cron: schedule.cron.clone(),
+            delivery_mode: schedule.delivery_mode,
+            next_run: chrono::DateTime::<chrono::Utc>::from_timestamp_millis(
+                Self::u64_to_i64_saturating(schedule.next_fire_ms),
+            )
+            .map_or_default(|timestamp| timestamp.to_rfc3339()),
+            last_run: schedule.last_fire_ms.and_then(|timestamp_ms| {
+                chrono::DateTime::<chrono::Utc>::from_timestamp_millis(Self::u64_to_i64_saturating(
+                    timestamp_ms,
+                ))
+                .map(|timestamp| timestamp.to_rfc3339())
+            }),
+            executions_total: schedule.executions_total,
+            enabled: true,
+        }
     }
 
     fn u64_to_i64_saturating(value: u64) -> i64 {

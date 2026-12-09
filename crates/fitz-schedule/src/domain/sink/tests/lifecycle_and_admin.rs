@@ -486,8 +486,6 @@ fn should_publish_schedule_definition_when_admin_refresh_is_requested() {
         )
         .expect("create schedule");
     sink.insert_actor_for_tests(family, actor);
-    sink.set_snapshot_dirty_for_tests(true);
-    assert!(sink.snapshot_dirty_for_tests());
     assert!(admin_read_model
         .schedules_for_route_family(family.as_u64())
         .is_empty());

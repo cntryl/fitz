@@ -91,6 +91,8 @@ pub struct ScheduleActor {
     pub(super) list_entries: Vec<Arc<ScheduleListEntry>>,
     /// Route-ordered index used to serve bounded LIST pages without sorting all definitions.
     pub(super) list_entries_by_route: BTreeMap<String, Arc<ScheduleListEntry>>,
+    pub(super) admin_changed_routes: FastSet<String>,
+    pub(super) admin_projection_reset: bool,
     /// Write options for persistence.
     pub(super) write_policy: fitz_storage::domains::WritePolicy,
     /// Last scan time to deduplicate rapid scans.

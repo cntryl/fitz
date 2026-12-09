@@ -20,12 +20,12 @@ impl SessionScoped for QueueFamilyState {
         self.reservation_book.remove_session(session_id);
         let mut released_any = false;
         let mut released_counts = Vec::new();
-        for (key, warm_actor) in self.actor_registry.iter_mut() {
+        self.actor_registry.for_each_mut(|key, warm_actor| {
             if warm_actor.actor.cleanup_session_inflight(session_id) > 0 {
                 released_any = true;
                 released_counts.push((key.clone(), warm_actor.actor.live_counts()));
             }
-        }
+        });
         let notifications = released_counts
             .into_iter()
             .filter_map(|(key, counts)| {

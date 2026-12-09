@@ -324,7 +324,7 @@ impl QueueFamilyState {
 
         for key in sweep_keys {
             let (last_used, counts, due_work_changed, unknown_outcome) = {
-                let Some(warm_actor) = self.actor_registry.get_mut(&key) else {
+                let Some(mut warm_actor) = self.actor_registry.get_mut(&key) else {
                     continue;
                 };
                 let last_used = warm_actor.last_used;
@@ -442,7 +442,7 @@ impl QueueFamilyState {
         })?;
         let counts = if reconstructed {
             self.actor_registry
-                .get_mut(key)
+                .get(key)
                 .map_or(counts, |warm_actor| warm_actor.actor.live_counts())
         } else {
             counts
@@ -481,7 +481,7 @@ impl QueueFamilyState {
         })?;
         let counts = if reconstructed {
             self.actor_registry
-                .get_mut(key)
+                .get(key)
                 .map_or(counts, |warm_actor| warm_actor.actor.live_counts())
         } else {
             counts

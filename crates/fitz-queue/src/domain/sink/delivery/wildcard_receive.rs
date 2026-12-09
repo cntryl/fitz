@@ -216,7 +216,7 @@ impl QueueFamilyState {
             }
         })?;
         if reconstructed {
-            if let Some(warm_actor) = self.actor_registry.get_mut(key) {
+            if let Some(warm_actor) = self.actor_registry.get(key) {
                 outcome.counts = warm_actor.actor.live_counts();
                 outcome.changed = true;
             }
