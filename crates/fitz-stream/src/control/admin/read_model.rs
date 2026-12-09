@@ -2,6 +2,7 @@ use super::model::{StreamAreaWatermarkDetail, StreamInfo, StreamRealmWatermarkDe
 use fitz_core::projection::{FamilyRow, FamilyRows};
 use parking_lot::{RwLock, RwLockReadGuard};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 type StreamRealmIdentity = String;
 type StreamAreaIdentity = (String, String);
@@ -20,6 +21,7 @@ fn collect_slice_matches<T: Clone + FamilyRow>(
 #[derive(Default)]
 pub struct AdminReadModel {
     streams: RwLock<FamilyRows<StreamInfo>>,
+    streams_partial: AtomicBool,
     stream_realm_watermarks: RwLock<BTreeMap<StreamRealmIdentity, StreamRealmWatermarkDetail>>,
     stream_area_watermarks: RwLock<BTreeMap<StreamAreaIdentity, StreamAreaWatermarkDetail>>,
     stream_events_total: RwLock<usize>,
@@ -32,7 +34,18 @@ impl AdminReadModel {
     }
 
     pub fn replace_streams(&self, streams: Vec<StreamInfo>) {
-        *self.streams.write() = streams.into();
+        self.publish_stream_sample(streams, false);
+    }
+
+    pub(crate) fn publish_stream_sample(&self, streams: Vec<StreamInfo>, partial: bool) {
+        let mut current = self.streams.write();
+        *current = streams.into();
+        self.streams_partial.store(partial, Ordering::Release);
+    }
+
+    #[must_use]
+    pub fn streams_partial(&self) -> bool {
+        self.streams_partial.load(Ordering::Acquire)
     }
 
     pub fn streams(&self, realm: Option<&str>) -> Vec<StreamInfo> {

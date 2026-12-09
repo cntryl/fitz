@@ -57,7 +57,7 @@ impl AdminReadModel {
     }
 
     pub(crate) fn bounded_snapshot(&self, family: Option<u64>, limit: usize) -> AdminSnapshot {
-        let mut truncated = false;
+        let mut truncated = self.stream.streams_partial();
         macro_rules! page {
             ($rows:expr) => {
                 copy_page($rows, limit, &mut truncated)

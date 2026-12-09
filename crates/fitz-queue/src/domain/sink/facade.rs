@@ -484,7 +484,7 @@ impl QueueDomain {
         )
         .expect("queue key");
         self.inspect_family_for_tests(family, move |state| {
-            let warm_actor = state
+            let mut warm_actor = state
                 .actor_registry
                 .get_mut(&key)
                 .expect("warm queue actor");

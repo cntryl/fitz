@@ -5,7 +5,7 @@ use fitz_storage::utils::storage_key::{self, DomainKeyspace};
 use lexkey::LexKey;
 
 const KV_KEY_SCOPE_MARKER: u8 = 0x01;
-const KV_INVENTORY_SCOPE_MARKER: u8 = 0x02;
+pub(crate) const KV_INVENTORY_SCOPE_MARKER: u8 = 0x02;
 
 /// Separate user-data and inventory ranges for one DROP scope.
 pub(crate) fn drop_prefixes(scope: &crate::domain::KvDropScope) -> [Vec<u8>; 2] {

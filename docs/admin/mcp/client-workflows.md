@@ -163,6 +163,10 @@ read results also carry `_meta` observation and availability fields.
 | `inspect_resource_detail` | `inspect` | `resource` above | Queue counts, age buckets, status and `diagnostics`; domain-specific DTO for other schemes | Catalog `/api/v1/:scheme/:realm/:area/:resource` | Detail |
 | `inspect_resource_timeline` | `inspect` | `timeline` above | `{"domain":"queue","family":1,"derived":true,"limit":5,"events":[]}` | Catalog `/api/v1/:scheme/:realm/:area/:resource/events` | Timeline |
 
+For committed Stream metadata, set `scheme` to `stream` and select a
+`route_family`. Catalog pages examine up to 100 entries and realm boundaries.
+Follow `next_cursor` when a page is empty and `has_more` is true.
+
 The resource catalog's shorthand identifies the shared REST builders. The
 canonical resource URL is
 `/api/v1/{route_family}/{scheme}/realms/{realm}/areas/{area}/resources/{resource}`;

@@ -504,7 +504,7 @@ fn should_aggregate_stream_resource_rollups_across_families() {
     ]);
 
     // Act
-    let collection = collect_stream_resources(&runtime, "prod", "events", None);
+    let collection = scoped_stream_resources(&runtime, "prod", "events", None).unwrap();
 
     // Assert
     assert_eq!(collection.resources.len(), 1);
@@ -546,7 +546,7 @@ fn should_isolate_stream_resource_rollups_by_family() {
     ]);
 
     // Act
-    let collection = collect_stream_resources(&runtime, "prod", "events", Some(1));
+    let collection = scoped_stream_resources(&runtime, "prod", "events", Some(1)).unwrap();
 
     // Assert
     assert_eq!(collection.resources[0].committed_event_count, 3);

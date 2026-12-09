@@ -77,16 +77,32 @@ pub fn collect_resources(resources: &[ResourceRef], realm: &str, area: &str) -> 
     }
 }
 
-#[must_use]
-pub fn collect_stream_resources(
+pub(crate) fn scoped_stream_resources(
     runtime: &Runtime,
     realm: &str,
     area: &str,
     family: Option<u64>,
+) -> Result<StreamResourceCollection, String> {
+    let streams = if let Some(stream) = runtime.stream_inspection() {
+        let route_family = family
+            .map(RouteFamily::try_from)
+            .transpose()
+            .map_err(|_| "Invalid Stream route family".to_string())?;
+        stream.admin_area_resources(route_family, realm, area)?
+    } else {
+        runtime.admin_read_model().streams(Some(realm))
+    };
+    Ok(aggregate_stream_resources(realm, area, family, streams))
+}
+
+fn aggregate_stream_resources(
+    realm: &str,
+    area: &str,
+    family: Option<u64>,
+    streams: Vec<super::StreamInfo>,
 ) -> StreamResourceCollection {
     let mut resources = BTreeMap::<String, StreamResourceEntry>::new();
-    for stream in runtime
-        .stream_list_streams(Some(realm))
+    for stream in streams
         .into_iter()
         .filter(|stream| matches_family(family, stream.route_family) && stream.area == area)
     {
@@ -399,10 +415,9 @@ pub fn collect_kv_resources(
     family: Option<u64>,
 ) -> ResourceCollection {
     let mut resources = runtime
-        .kv_inventory_entries(family)
+        .kv_inventory_area(family, realm, area)
         .unwrap_or_default()
         .into_iter()
-        .filter(|entry| entry.realm == realm && entry.area == area)
         .map(|entry| {
             (
                 entry.resource.clone(),

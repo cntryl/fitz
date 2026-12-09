@@ -38,6 +38,10 @@ impl StreamSessionOwners {
         self.owners.remove(&stream_session_id);
     }
 
+    pub(super) fn scopes(&self) -> impl Iterator<Item = &StreamResourceScope> {
+        self.owners.values().map(|owner| &owner.key)
+    }
+
     pub(super) fn len(&self) -> usize {
         self.owners.len()
     }

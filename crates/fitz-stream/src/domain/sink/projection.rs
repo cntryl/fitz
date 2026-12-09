@@ -45,6 +45,10 @@ impl StreamAdminProjection {
         }
     }
 
+    pub(super) fn seed_stream_sample(&self, streams: Vec<StreamInfo>, partial: bool) {
+        self.read_model.publish_stream_sample(streams, partial);
+    }
+
     pub(super) fn publish(&self, family: u64, snapshot: StreamFamilyAdminSnapshot) {
         let mut families = self.families.lock();
         families.insert(family, snapshot);

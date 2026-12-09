@@ -41,7 +41,7 @@ export default function DomainScopeInventoryTable({
     <DomainDrilldownTable<DomainScopeRow>
       emptyDescription={emptyDescription}
       id={`${domain}-inventory`}
-      metricColumns={metricColumns}
+      metricColumns={rows.length > 0 ? metricColumns : []}
       onRowOpen={(row) => navigate(scopeHref(row))}
       onSearchChange={onSearchChange}
       primaryHeader="Route"

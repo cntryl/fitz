@@ -1,3 +1,4 @@
+import { currentInventoryScope } from "@/features/resource/resource-scope";
 import DomainInventoryPage from "@/components/shared/domain-inventory-page";
 import type { DomainResourceMetricColumn } from "@/components/shared/domain-resource-inventory-table";
 import { createResourceInventoryQuery } from "@/features/resource/resource-query";
@@ -8,7 +9,7 @@ function maybeCount(value: number | undefined) {
 }
 
 export default function RpcPage() {
-  const inventory = createResourceInventoryQuery("rpc");
+  const inventory = createResourceInventoryQuery("rpc", currentInventoryScope());
   const rpcMetricColumns: readonly DomainResourceMetricColumn[] = [
     {
       id: "pending",

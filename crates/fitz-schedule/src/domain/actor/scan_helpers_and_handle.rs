@@ -29,6 +29,7 @@ impl ScheduleActor {
             .map(|entry| entry.route.clone())
             .collect();
 
+        self.admin_projection_reset = true;
         self.ready_heap.clear();
 
         for (idx, route) in routes.into_iter().enumerate() {

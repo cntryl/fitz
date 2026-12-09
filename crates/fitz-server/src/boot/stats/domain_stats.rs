@@ -378,8 +378,10 @@ impl Runtime {
 
     #[must_use]
     pub fn stream_events_total(&self) -> usize {
-        self.refresh_stream_admin_snapshot();
-        self.admin_read_model.stream_events_total()
+        self.stream_durable_metrics_snapshot(0).map_or_else(
+            || self.admin_read_model.stream_events_total(),
+            |metrics| metrics.events_total,
+        )
     }
 
     #[must_use]

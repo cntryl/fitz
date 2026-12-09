@@ -1,5 +1,5 @@
 import { Show } from "@askrjs/askr/control";
-import { currentRoute } from "@askrjs/askr/router";
+import { currentRoute, navigate } from "@askrjs/askr/router";
 import { Alert, Button, Block } from "@askrjs/themes/components";
 import DomainHeader from "./domain-header";
 import type { DomainHeaderProps } from "./domain-header";
@@ -16,7 +16,11 @@ import DomainResourceInventoryTable, {
 } from "./domain-resource-inventory-table";
 import { QueryErrorState, QueryLoadingState, QueryRefreshingState } from "./query-state";
 import { formatUnknownError } from "@/shared/errors/format";
-import { domainTitleForSegment, type DomainSegment } from "@/shared/navigation/domains";
+import {
+  domainScopeHref,
+  domainTitleForSegment,
+  type DomainSegment,
+} from "@/shared/navigation/domains";
 
 export interface DomainInventoryQuery<TInventory extends DomainResourceInventory> {
   data?: TInventory | null;
@@ -168,6 +172,19 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
                 title={tableTitle}
               />
             </Show>
+            {inventory.data?.nextAfter ? (
+              <Button
+                variant="outline"
+                onPress={() => {
+                  const href = domainScopeHref(domain, { realm, area });
+                  navigate(
+                    `${href}?${new URLSearchParams({ after: inventory.data?.nextAfter ?? "" })}`,
+                  );
+                }}
+              >
+                Next page
+              </Button>
+            ) : null}
           </Block>
         </Show>
       </Block>

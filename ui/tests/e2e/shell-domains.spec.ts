@@ -12,7 +12,7 @@ import {
 } from "./shell/resource-mocks";
 
 const primaryInventoryHeaders: Record<string, string> = {
-  kv: "Worst reported read p95 ms",
+  kv: "Records",
   lease: "Waiters",
   notice: "Observed subscribers",
   rpc: "Pending",
@@ -51,7 +51,7 @@ test("captures a domain inventory page", async ({ page }, testInfo) => {
     "/admin/1/queue/default",
   );
   await expect(page.getByRole("columnheader", { name: "Areas" })).toHaveCount(0);
-  await expect(page.getByRole("columnheader", { name: /Dead-lettered/ })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: /Dead-lettered/ })).toHaveCount(0);
   await page.screenshot({
     fullPage: true,
     path: testInfo.outputPath("queue-inventory.png"),
@@ -497,9 +497,9 @@ test.describe("captures domain overview templates", () => {
       await expect(page.getByRole("table", { name: "Realms" })).toBeVisible();
       await expect(page.locator(".domain-summary-strip")).toHaveCount(0);
       await expect(page.locator(".domain-resource-data-table")).toHaveCount(1);
-      if (overviewPage.domain !== "stream") {
-        await expect(page.locator(".domain-row-detail").first()).toBeVisible();
-      }
+      await expect(
+        page.getByRole("table", { name: "Realms" }).getByRole("link").first(),
+      ).toBeVisible();
       expect(
         await page
           .locator(".domain-resource-data-table")
@@ -521,10 +521,23 @@ test.describe("progressive domain drilldown", () => {
     test(`drills ${overviewPage.domain} through realm and area`, async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 1200 });
       await mockDomainOverviewApis(page);
+      const inventoryRequests: string[] = [];
+      page.on("request", (request) => {
+        const url = new URL(request.url());
+        const base = `/api/v1/1/${overviewPage.domain}/`;
+        if (
+          url.pathname.startsWith(base) &&
+          /\/(inventory|realms|areas|resources)$/.test(url.pathname)
+        ) {
+          inventoryRequests.push(url.pathname + url.search);
+        }
+      });
       await page.goto(overviewPage.path);
 
       const realmTable = page.getByRole("table", { name: "Realms" });
       const realmLink = realmTable.getByRole("link").first();
+      await expect(realmLink).toBeVisible();
+      expect(inventoryRequests).toHaveLength(1);
       const realmHref = await realmLink.getAttribute("href");
       expect(realmHref).toBeTruthy();
       await realmLink.click();
@@ -532,6 +545,8 @@ test.describe("progressive domain drilldown", () => {
 
       const areaTable = page.getByRole("table", { name: "Areas" });
       const areaLink = areaTable.getByRole("link").first();
+      await expect(areaLink).toBeVisible();
+      expect(inventoryRequests).toHaveLength(2);
       const areaHref = await areaLink.getAttribute("href");
       expect(areaHref).toBeTruthy();
       await areaLink.click();
@@ -539,6 +554,7 @@ test.describe("progressive domain drilldown", () => {
 
       await expect(page.getByRole("table", { name: "Resource inventory" })).toBeVisible();
       await expectInventoryEvidence(page, overviewPage.domain, false);
+      expect(inventoryRequests).toHaveLength(3);
     });
   }
 });

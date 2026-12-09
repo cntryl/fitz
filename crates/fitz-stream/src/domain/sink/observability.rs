@@ -4,11 +4,11 @@
 //! Projection failure must never affect domain correctness.
 
 use super::model::{
-    u64_to_usize_saturating, AdminStreamReadRequest, StreamAreaSnapshot, StreamFamilyState,
-    StreamLiveCounts, StreamRealmSnapshot,
+    u64_to_usize_saturating, StreamAreaSnapshot, StreamFamilyState, StreamLiveCounts,
+    StreamRealmSnapshot,
 };
 use super::projection::StreamFamilyAdminSnapshot;
-use crate::domain::{StreamClientResponseBody, StreamReadItem};
+use crate::domain::StreamClientResponseBody;
 use std::collections::BTreeMap;
 
 type StreamAdminSnapshotMap =
@@ -61,33 +61,6 @@ impl StreamFamilyState {
         if self.observability.is_dirty() {
             self.sync_admin_snapshot();
         }
-    }
-
-    /// # Errors
-    ///
-    /// Returns an error if the requested route cannot be read or if the stream
-    /// store rejects the read parameters.
-    pub(in crate::domain::sink) fn admin_read_resource_records(
-        &mut self,
-        request: AdminStreamReadRequest<'_>,
-    ) -> Result<(Vec<StreamReadItem>, crate::domain::protocol::ReadCursor), String> {
-        let filter = request
-            .discriminator
-            .map(|value| crate::domain::protocol::StreamFilterSet {
-                clauses: vec![crate::domain::protocol::StreamFilterClause::Equals(value)],
-            });
-        let params = crate::domain::store::ReadResourceParams {
-            family: request.family.as_u64(),
-            realm: request.realm,
-            area: request.area,
-            resource: request.resource,
-            from_offset: request.from_offset,
-            limit: request.limit,
-            max_bytes: None,
-        };
-
-        self.stream_store
-            .read_resource_with_filter(&params, filter.as_ref())
     }
 
     pub(in crate::domain::sink) fn sync_admin_snapshot(&mut self) {

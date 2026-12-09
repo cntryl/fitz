@@ -5,8 +5,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
 use std::time::Instant;
 
-#[cfg_attr(feature = "bench-no-snapshot", allow(dead_code))]
-pub(super) const SCHEDULE_ADMIN_SNAPSHOT_INTERVAL_US: u64 = 250_000;
 pub(super) const EXECUTIONS_WINDOW_MS: u64 = 60_000;
 
 pub(super) fn duration_millis(duration: std::time::Duration) -> u64 {
@@ -33,19 +31,6 @@ pub(super) enum PendingFireState {
 }
 
 pub(super) type PendingFireStates = HashMap<PendingFireKey, PendingFireState>;
-
-#[cfg_attr(feature = "bench-no-snapshot", allow(dead_code))]
-pub(super) fn schedule_admin_snapshot_due(
-    snapshot_dirty: bool,
-    force: bool,
-    now_elapsed_us: u64,
-    last_snapshot_elapsed_us: u64,
-) -> bool {
-    snapshot_dirty
-        && (force
-            || now_elapsed_us.saturating_sub(last_snapshot_elapsed_us)
-                >= SCHEDULE_ADMIN_SNAPSHOT_INTERVAL_US)
-}
 
 pub(super) struct ScheduleSubscription {
     pub(super) pattern: fitz_core::runtime::matcher::Pattern,
@@ -158,12 +143,6 @@ pub(super) struct ScheduleFamilyState {
     pub(super) router: Arc<Router>,
     #[cfg_attr(feature = "bench-no-snapshot", allow(dead_code))]
     pub(super) admin_read_model: Arc<crate::control::admin::AdminReadModel>,
-    pub(super) snapshot_dirty: AtomicBool,
-    #[cfg_attr(feature = "bench-no-snapshot", allow(dead_code))]
-    pub(super) snapshot_syncing: AtomicBool,
-    #[cfg_attr(feature = "bench-no-snapshot", allow(dead_code))]
-    pub(super) last_snapshot_elapsed_us: AtomicU64,
-    pub(super) snapshot_epoch: Instant,
     /// Total number of live publish handoffs that failed to route.
     pub(super) live_publish_failures: u64,
     /// Total number of pending-fire acknowledgement persistence failures.

@@ -307,3 +307,33 @@ async fn should_page_committed_kv_rows_given_route_family_path_segment() {
     assert_eq!(second_items[0]["key"]["utf8"], "user:2");
     assert_eq!(second_items[0]["value"]["utf8"], "bob");
 }
+
+#[tokio::test]
+#[serial]
+async fn should_page_committed_kv_inventory_in_the_selected_area() {
+    // Arrange
+    let (runtime, store) = queue_runtime_with_domains();
+    for (area, name) in [("selected", "a"), ("selected", "b"), ("sibling", "c")] {
+        seed_committed_kv_values(store.clone(), 1, "prod", area, name, &[(b"id", b"value")]);
+    }
+    let cookie = login_cookie(runtime.clone()).await;
+    let req = hyper::http::Request::builder()
+        .uri("/api/v1/1/kv/inventory?realm=prod&area=selected&limit=1&after=a")
+        .header(COOKIE, cookie)
+        .body(Body::default())
+        .unwrap();
+
+    // Act
+    let response = fitz::api::admin::handlers::handle_request(req, runtime)
+        .await
+        .unwrap();
+
+    // Assert
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body::to_bytes(response.into_body()).await.unwrap();
+    let page: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(page["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(page["entries"][0]["resource"], "b");
+    assert_eq!(page["entries"][0]["estimate_complete"], false);
+    assert!(page["next_after"].is_null());
+}

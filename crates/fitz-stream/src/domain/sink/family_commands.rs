@@ -11,6 +11,8 @@ impl StreamFamilyRuntime {
                 command,
                 StreamDomainCommand::ContinueDelivery
                     | StreamDomainCommand::ReadResourceActivity(..)
+                    | StreamDomainCommand::ReadInventoryGroups { .. }
+                    | StreamDomainCommand::ReadInventoryActivity { .. }
             )
         {
             self.flush_staged_commits();
@@ -39,12 +41,6 @@ impl StreamFamilyRuntime {
             StreamDomainCommand::ReadLiveCounts(reply) => {
                 let _ = reply.send(self.core.live_counts());
             }
-            StreamDomainCommand::ReadResourceRecords(command) => {
-                let request = command.request.as_borrowed();
-                let _ = command
-                    .reply
-                    .send(self.core.admin_read_resource_records(request));
-            }
             StreamDomainCommand::ReadResourceActivity(scopes, reply) => {
                 let _ = reply.send(
                     scopes
@@ -53,11 +49,20 @@ impl StreamFamilyRuntime {
                         .collect(),
                 );
             }
-            StreamDomainCommand::CaptureStreamSnapshot(selector, reply) => {
-                let _ = reply.send(self.core.capture_stream_snapshot(&selector));
+            StreamDomainCommand::ReadInventoryGroups { realm, reply } => {
+                let _ = reply.send(self.core.subscriptions.inventory_groups(realm.as_deref()));
             }
-            StreamDomainCommand::RestoreStreamSnapshot(artifact, reply) => {
-                let result = self.restore_stream_snapshot(&artifact);
+            StreamDomainCommand::ReadInventoryActivity { realm, area, reply } => {
+                let _ = reply.send(self.core.read_inventory_activity(&realm, &area));
+            }
+            StreamDomainCommand::RestoreSnapshotBatch {
+                route,
+                expected_offset,
+                fence,
+                events,
+                reply,
+            } => {
+                let result = self.restore_snapshot_batch(&route, expected_offset, fence, &events);
                 self.service_watermark_timers();
                 let _ = reply.send(result);
             }

@@ -1,3 +1,4 @@
+import { currentInventoryScope } from "@/features/resource/resource-scope";
 import DomainInventoryPage from "@/components/shared/domain-inventory-page";
 import {
   domainResourceInventoryRows,
@@ -11,7 +12,7 @@ function maybeCount(value: number | undefined) {
 }
 
 export default function QueuePage() {
-  const inventory = createQueueInventoryQuery();
+  const inventory = createQueueInventoryQuery(currentInventoryScope());
   const rows = domainResourceInventoryRows(inventory.data);
   const hasDeadLetters = rows.some((row) => (row.messagesDeadLettered ?? 0) > 0);
   const queueMetricColumns: readonly DomainResourceMetricColumn[] = [

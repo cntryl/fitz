@@ -498,14 +498,14 @@ describe("service endpoint contracts", () => {
       ),
     );
   });
-  it("keeps every inventory hop in the family captured before navigation", async () => {
+  it("keeps realm inventory in the family captured before navigation", async () => {
     const { resourceService } = await import("@/features/resource/resource-service");
     const realms = {
       ok: true,
       status: 200,
-      data: { realms: [{ realm: "default" }] },
+      data: { entries: [{ resource: "default" }], next_after: null },
     };
-    mocks.apiv1.listKvRealms.mockImplementationOnce(async () => {
+    mocks.apiv1.listKvInventory.mockImplementationOnce(async () => {
       window.history.pushState({}, "", "/admin/8/kv");
       return realms;
     });
@@ -517,11 +517,11 @@ describe("service endpoint contracts", () => {
       window.history.pushState({}, "", "/");
     }
 
-    expect(mocks.apiv1.listKvRealms).toHaveBeenCalledWith(params({ family: "7" }));
-    expect(mocks.apiv1.listKvAreas).toHaveBeenCalledWith(params({ family: "7", realm: "default" }));
-    expect(mocks.apiv1.listKvResources).toHaveBeenCalledWith(
-      params({ area: "ops", family: "7", realm: "default" }),
+    expect(mocks.apiv1.listKvInventory).toHaveBeenCalledWith(
+      expect.objectContaining({ params: { family: "7" } }),
     );
+    expect(mocks.apiv1.listKvAreas).not.toHaveBeenCalled();
+    expect(mocks.apiv1.listKvRealms).not.toHaveBeenCalled();
   });
   it("loads Stream rollups and resource records through scoped stream endpoints", async () => {
     const { streamService } = await import("@/features/stream/stream-service");

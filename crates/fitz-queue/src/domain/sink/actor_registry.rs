@@ -1,8 +1,9 @@
 //! Warm Queue actors and their bounded idle-sweep rotation.
 
 use super::model::WarmQueueActor;
-use crate::domain::{QueueActor, QueueKey};
+use crate::domain::{QueueActor, QueueActorLiveCounts, QueueKey};
 use std::collections::{hash_map::Entry, HashMap, VecDeque};
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -11,6 +12,7 @@ pub(super) struct QueueActorRegistry {
     max_attempts: Option<std::num::NonZeroU32>,
     retention: crate::domain::retention::QueueRetention,
     actors: HashMap<QueueKey, WarmQueueActor>,
+    counts: QueueActorLiveCounts,
     idle_sweep_keys: VecDeque<QueueKey>,
 }
 
@@ -37,7 +39,8 @@ impl QueueActorRegistry {
         match self.actors.entry(key.clone()) {
             Entry::Occupied(mut entry) => {
                 entry.get_mut().last_used = now;
-                Ok((operation(&mut entry.get_mut().actor), false))
+                let mut actor = QueueActorMut::new(entry.get_mut(), &mut self.counts);
+                Ok((operation(&mut actor.actor), false))
             }
             Entry::Vacant(entry) => {
                 let actor = QueueActor::try_new(
@@ -53,7 +56,12 @@ impl QueueActorRegistry {
                     last_used: now,
                 });
                 self.idle_sweep_keys.push_back(key.clone());
-                Ok((operation(&mut warm_actor.actor), true))
+                let mut actor = QueueActorMut {
+                    warm: warm_actor,
+                    counts: &mut self.counts,
+                    previous: QueueActorLiveCounts::default(),
+                };
+                Ok((operation(&mut actor.actor), true))
             }
         }
     }
@@ -67,14 +75,24 @@ impl QueueActorRegistry {
         self.idle_sweep_keys.push_back(key);
     }
 
-    pub(super) fn get_mut(&mut self, key: &QueueKey) -> Option<&mut WarmQueueActor> {
-        self.actors.get_mut(key)
+    pub(super) fn get(&self, key: &QueueKey) -> Option<&WarmQueueActor> {
+        self.actors.get(key)
+    }
+
+    pub(super) fn get_mut(&mut self, key: &QueueKey) -> Option<QueueActorMut<'_>> {
+        let actor = self.actors.get_mut(key)?;
+        Some(QueueActorMut::new(actor, &mut self.counts))
     }
 
     pub(super) fn remove(&mut self, key: &QueueKey) -> Option<WarmQueueActor> {
         let removed = self.actors.remove(key);
-        if removed.is_some() {
+        if let Some(actor) = &removed {
             self.idle_sweep_keys.retain(|candidate| candidate != key);
+            replace_counts(
+                &mut self.counts,
+                actor.actor.live_counts(),
+                QueueActorLiveCounts::default(),
+            );
         }
         removed
     }
@@ -83,12 +101,15 @@ impl QueueActorRegistry {
         self.actors.iter()
     }
 
-    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = (&QueueKey, &mut WarmQueueActor)> {
-        self.actors.iter_mut()
+    pub(super) fn for_each_mut(&mut self, mut update: impl FnMut(&QueueKey, &mut WarmQueueActor)) {
+        for (key, actor) in &mut self.actors {
+            let mut actor = QueueActorMut::new(actor, &mut self.counts);
+            update(key, &mut actor);
+        }
     }
 
-    pub(super) fn values(&self) -> impl Iterator<Item = &WarmQueueActor> {
-        self.actors.values()
+    pub(super) fn live_counts(&self) -> QueueActorLiveCounts {
+        self.counts
     }
 
     #[cfg(test)]
@@ -103,13 +124,18 @@ impl QueueActorRegistry {
 
     #[cfg(test)]
     pub(super) fn insert_for_tests(&mut self, key: QueueKey, actor: QueueActor) {
-        self.actors.insert(
-            key.clone(),
-            WarmQueueActor {
-                actor,
-                last_used: Instant::now(),
-            },
-        );
+        let next = actor.live_counts();
+        let previous = self
+            .actors
+            .insert(
+                key.clone(),
+                WarmQueueActor {
+                    actor,
+                    last_used: Instant::now(),
+                },
+            )
+            .map_or_else(QueueActorLiveCounts::default, |old| old.actor.live_counts());
+        replace_counts(&mut self.counts, previous, next);
         self.idle_sweep_keys.push_back(key);
     }
 
@@ -119,4 +145,53 @@ impl QueueActorRegistry {
             actor.last_used = last_used;
         }
     }
+}
+
+/// All mutations of a warm actor update the family totals before returning.
+pub(super) struct QueueActorMut<'a> {
+    warm: &'a mut WarmQueueActor,
+    counts: &'a mut QueueActorLiveCounts,
+    previous: QueueActorLiveCounts,
+}
+
+impl<'a> QueueActorMut<'a> {
+    fn new(warm: &'a mut WarmQueueActor, counts: &'a mut QueueActorLiveCounts) -> Self {
+        let previous = warm.actor.live_counts();
+        Self {
+            warm,
+            counts,
+            previous,
+        }
+    }
+}
+
+impl Deref for QueueActorMut<'_> {
+    type Target = WarmQueueActor;
+
+    fn deref(&self) -> &Self::Target {
+        self.warm
+    }
+}
+
+impl DerefMut for QueueActorMut<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.warm
+    }
+}
+
+impl Drop for QueueActorMut<'_> {
+    fn drop(&mut self) {
+        replace_counts(self.counts, self.previous, self.warm.actor.live_counts());
+    }
+}
+
+fn replace_counts(
+    total: &mut QueueActorLiveCounts,
+    previous: QueueActorLiveCounts,
+    next: QueueActorLiveCounts,
+) {
+    total.ready = total.ready - previous.ready + next.ready;
+    total.delayed = total.delayed - previous.delayed + next.delayed;
+    total.inflight = total.inflight - previous.inflight + next.inflight;
+    total.dead_letters = total.dead_letters - previous.dead_letters + next.dead_letters;
 }

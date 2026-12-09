@@ -20,6 +20,7 @@ export interface DomainResourceInventoryRealm {
 }
 
 export interface DomainResourceInventory {
+  nextAfter?: string;
   realms: DomainResourceInventoryRealm[];
 }
 

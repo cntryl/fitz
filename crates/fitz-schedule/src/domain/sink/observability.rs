@@ -3,11 +3,7 @@
 //!
 //! Projection failure must never affect domain correctness.
 
-use super::model::{
-    now_epoch_ms, schedule_admin_snapshot_due, ScheduleDomainRuntime, ScheduleLiveCounts,
-    EXECUTIONS_WINDOW_MS,
-};
-use std::sync::atomic::Ordering;
+use super::model::{now_epoch_ms, ScheduleDomainRuntime, ScheduleLiveCounts, EXECUTIONS_WINDOW_MS};
 
 impl ScheduleDomainRuntime<'_> {
     pub(super) fn subscription_count(&mut self) -> usize {
@@ -94,98 +90,31 @@ impl ScheduleDomainRuntime<'_> {
         }
     }
 
-    #[cfg_attr(feature = "bench-no-snapshot", allow(dead_code))]
-    pub(super) fn sync_admin_snapshot(&mut self) {
-        self.publish_family_snapshot();
-        self.refresh_metrics_gauges();
-    }
-
-    pub(super) fn refresh_metrics_gauges(&mut self) {
-        let pending_fire_count = self.pending_fire_count();
-        self.publish_family_snapshot();
-        if let Some(metrics) = &self.core.metrics {
-            let schedule_count = self.core.admin_read_model.schedule_count();
-            let pending_fire_count = self
-                .core
-                .admin_read_model
-                .set_schedule_family_pending_fire_count(
-                    self.core.route_family.as_u64(),
-                    pending_fire_count,
-                );
-            metrics.set_schedule_count(schedule_count);
-            metrics.set_pending_fire_count(pending_fire_count);
-        }
-    }
-
-    fn publish_family_snapshot(&mut self) {
-        let schedules = self
+    pub(super) fn schedule_admin_snapshot(&mut self, force: bool) {
+        if let Some(actor) = self
             .core
             .actor
-            .as_ref()
-            .map_or_else(Vec::new, crate::domain::ScheduleActor::admin_snapshot);
-        let pending_fires = self.pending_fire_count();
-        self.core
-            .admin_read_model
-            .replace_schedule_family(self.core.route_family.as_u64(), schedules);
-        self.core
-            .admin_read_model
-            .set_schedule_family_pending_fire_count(self.core.route_family.as_u64(), pending_fires);
+            .as_mut()
+            .filter(|_| force || !cfg!(feature = "bench-no-snapshot"))
+        {
+            actor.publish_admin_changes(&self.core.admin_read_model);
+        }
+        let pending = self.pending_fire_count();
+        let model = &self.core.admin_read_model;
+        let pending =
+            model.set_schedule_family_pending_fire_count(self.core.route_family.as_u64(), pending);
+        if let Some(metrics) = &self.core.metrics {
+            metrics.set_schedule_count(model.schedule_count());
+            metrics.set_pending_fire_count(pending);
+        }
     }
 
     pub(super) fn schedule_response_is_failure(response: &crate::domain::ScheduleResponse) -> bool {
         matches!(response, crate::domain::ScheduleResponse::Error(_))
     }
 
-    pub(super) fn schedule_admin_snapshot(&mut self, force: bool) {
-        self.publish_family_snapshot();
-        self.core.snapshot_dirty.store(true, Ordering::Relaxed);
-        self.maybe_sync_admin_snapshot(force);
-    }
-
-    pub(super) fn maybe_sync_admin_snapshot(&mut self, force: bool) {
-        #[cfg(feature = "bench-no-snapshot")]
-        if !force {
-            return;
-        }
-
-        let now_elapsed_us =
-            u64::try_from(self.core.snapshot_epoch.elapsed().as_micros()).unwrap_or(u64::MAX);
-        let last_snapshot_elapsed_us = self.core.last_snapshot_elapsed_us.load(Ordering::Relaxed);
-        let snapshot_dirty = self.core.snapshot_dirty.load(Ordering::Relaxed);
-
-        if !schedule_admin_snapshot_due(
-            snapshot_dirty,
-            force,
-            now_elapsed_us,
-            last_snapshot_elapsed_us,
-        ) {
-            return;
-        }
-
-        if self
-            .core
-            .snapshot_syncing
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
-            .is_err()
-        {
-            return;
-        }
-
-        if !self.core.snapshot_dirty.swap(false, Ordering::AcqRel) {
-            self.core.snapshot_syncing.store(false, Ordering::Release);
-            return;
-        }
-
-        self.sync_admin_snapshot();
-        self.core.last_snapshot_elapsed_us.store(
-            u64::try_from(self.core.snapshot_epoch.elapsed().as_micros()).unwrap_or(u64::MAX),
-            Ordering::Relaxed,
-        );
-        self.core.snapshot_syncing.store(false, Ordering::Release);
-    }
-
     pub(super) fn refresh_admin_snapshot_if_dirty(&mut self) {
-        self.maybe_sync_admin_snapshot(true);
+        self.schedule_admin_snapshot(true);
     }
 
     pub(super) fn bench_publish_event(&mut self, event: &fitz_core::runtime::DomainPublishEvent) {

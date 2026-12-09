@@ -3,22 +3,32 @@ use std::fmt::Write as _;
 
 use super::super::rendering::encode_prometheus_label_value;
 
-pub(super) fn append_metrics(output: &mut String, runtime: &Runtime) {
+pub(super) fn append_metrics(
+    output: &mut String,
+    runtime: &Runtime,
+    watermarks: Option<&crate::domains::stream::metrics::StreamDurableMetricsSnapshot>,
+) {
     let metrics = crate::observability::metrics();
-    append_metrics_with_collector(output, runtime, metrics.as_ref());
+    append_metrics_with_collector(output, runtime, metrics.as_ref(), watermarks);
 }
 
 pub(super) fn append_metrics_with_collector(
     output: &mut String,
     runtime: &Runtime,
     metrics: &crate::observability::metrics::MetricsCollector,
+    watermarks: Option<&crate::domains::stream::metrics::StreamDurableMetricsSnapshot>,
 ) {
-    let durable =
-        runtime.stream_durable_metrics_snapshot(crate::api::admin::list::MAX_ADMIN_RECORD_LIMIT);
+    let passive = watermarks
+        .is_none()
+        .then(|| {
+            runtime.stream_durable_metrics_snapshot(crate::api::admin::list::MAX_ADMIN_RECORD_LIMIT)
+        })
+        .flatten();
+    let durable = watermarks.or(passive.as_ref());
     let gauges = crate::domains::stream::metrics::StreamLiveGauges::read(metrics);
-    append_core_metrics(output, runtime, durable.as_ref(), gauges);
-    append_lag_bucket_metrics(output, runtime, durable.as_ref());
-    append_watermark_metrics(output, runtime, durable.as_ref());
+    append_core_metrics(output, runtime, durable, gauges);
+    append_lag_bucket_metrics(output, runtime, durable);
+    append_watermark_metrics(output, runtime, durable);
 }
 
 fn append_core_metrics(

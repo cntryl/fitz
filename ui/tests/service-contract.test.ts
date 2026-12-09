@@ -31,10 +31,29 @@ describe("service endpoint contracts", () => {
     expect(mocks.apiv1.getRpcResource).not.toHaveBeenCalled();
   });
 
-  it("fans out generic resource inventory requests through the domain endpoints", async () => {
+  it("loads KV inventory only at the requested level", async () => {
     const { resourceService } = await import("@/features/resource/resource-service");
 
     await expect(resourceService.getResourceInventory("kv")).resolves.toEqual({
+      domain: "kv",
+      realms: [{ realm: "default", areas: [] }],
+    });
+    expect(mocks.apiv1.listKvAreas).not.toHaveBeenCalled();
+    expect(mocks.apiv1.listKvInventory).toHaveBeenCalledTimes(1);
+
+    await expect(resourceService.getResourceInventory("kv", { realm: "default" })).resolves.toEqual(
+      {
+        domain: "kv",
+        realms: [
+          { realm: "default", areas: [{ area: "ops", resources: [], resourceEntries: [] }] },
+        ],
+      },
+    );
+    expect(mocks.apiv1.listKvInventory).toHaveBeenCalledTimes(2);
+
+    await expect(
+      resourceService.getResourceInventory("kv", { realm: "default", area: "ops" }),
+    ).resolves.toEqual({
       domain: "kv",
       realms: [
         {
@@ -54,12 +73,12 @@ describe("service endpoint contracts", () => {
       ],
     });
 
-    expect(mocks.apiv1.listKvRealms).toHaveBeenCalledTimes(1);
-    expect(mocks.apiv1.listKvAreas).toHaveBeenCalledWith({
-      params: { family: "1", realm: "default" },
-    });
-    expect(mocks.apiv1.listKvResources).toHaveBeenCalledWith({
-      params: { area: "ops", family: "1", realm: "default" },
+    expect(mocks.apiv1.listKvRealms).not.toHaveBeenCalled();
+    expect(mocks.apiv1.listKvAreas).not.toHaveBeenCalled();
+    expect(mocks.apiv1.listKvInventory).toHaveBeenCalledTimes(3);
+    expect(mocks.apiv1.listKvInventory).toHaveBeenCalledWith({
+      params: { family: "1" },
+      query: { area: "ops", realm: "default", after: undefined },
     });
   });
   it("loads committed KV exact key reads through the committed value endpoint", async () => {
@@ -153,7 +172,9 @@ describe("service endpoint contracts", () => {
       queues: [{ resource: "primary" }],
       realm: "default",
     });
-    await expect(queueService.listInventory()).resolves.toMatchObject({
+    await expect(
+      queueService.listInventory({ realm: "default", area: "ops" }),
+    ).resolves.toMatchObject({
       realms: [
         {
           areas: [

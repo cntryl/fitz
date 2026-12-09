@@ -333,6 +333,7 @@ impl ScheduleActor {
             def.next_fire_ms = item.next_fire_ms;
             let payload = def.payload.clone();
             let delivery_mode = def.delivery_mode;
+            self.admin_changed_routes.insert(item.route.clone());
             self.ready_heap
                 .push((Reverse(item.next_fire_ms), item.route.clone()));
             self.insert_pending_claim(
@@ -514,6 +515,7 @@ impl ScheduleActor {
                 if let Some(schedule) = self.schedules.get_mut(route) {
                     schedule.last_fire_ms = Some(acknowledged_at_ms);
                     schedule.executions_total = schedule.executions_total.saturating_add(1);
+                    self.admin_changed_routes.insert(route.clone());
                 }
                 acked += 1;
             }

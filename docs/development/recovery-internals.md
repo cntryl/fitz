@@ -14,6 +14,16 @@ Recovery behavior is designed to preserve committed durability state and reject 
 2. Start the HTTP listener so a separate control path can observe `/targetz` during orchestrated handoff while the data plane remains closed.
 3. Initialize the configured storage backend, acquire the active Midge writer lease, and ensure all configured route-family column families exist. Before domain initialization, wait up to one shared 60-second budget for existing route-family column families to admit writes after replay; pressure guards remain enforced and timeout fails startup.
 4. Register storage-backed domains and synchronously validate or preload durable domain state before marking domains ready. Queue validates persisted queue state for existing families; best-effort startup repair removes incomplete split message remnants and invalidates their derived queue indexes before continuing. A crash may lose that repair, so a later startup validates again. Schedule preloads persisted schedule families and pending fire claims. KV and Stream attach storage-backed sinks. Notice, RPC, and Lease intentionally start with empty live state.
+
+Stream validates its layout and cursor state on startup. The first startup
+for a persisted row format scrubs retained rows and stores a versioned
+validation receipt for each family. Subsequent starts use the receipt and
+validate historical values when they are read. Operators using the embedded
+runtime can run a full read-only check with
+`Runtime::scrub_stream_persisted_state`. A failed scrub identifies the family
+and row category. Storage-level integrity checks and writer fencing still
+apply.
+
 5. Start the TCP listener, mark startup complete, and return `200` from `/healthz` or `/readyz` only when storage, auth configuration, durable domain initialization, startup completion, and traffic acceptance are all true.
 
 Domain startup scans stream their rows rather than collecting a whole shared

@@ -48,6 +48,28 @@ export function domainResponse(
   if (rest[0] === "pending") return json({ requests: rpcPending(family) });
   if (rest[0] === "search") return json(leaseSearch(family));
   if (rest[0] === "missed") return json(scheduleMissed(family));
+  if (domain === "kv" && rest[0] === "inventory") {
+    const realm = query.get("realm");
+    const area = query.get("area");
+    const after = query.get("after");
+    const limit = Number(query.get("limit") || 50);
+    const entries =
+      realm && area
+        ? resources.map((resource) => ({
+            resource,
+            estimated_record_count: 1280,
+            estimated_storage_bytes: 65536,
+          }))
+        : (realm ? areas : realms).map((resource) => ({ resource }));
+    const remaining = entries
+      .filter((entry) => after === null || entry.resource > after)
+      .sort((left, right) => left.resource.localeCompare(right.resource));
+    return json({
+      entries: remaining.slice(0, limit),
+      next_after: remaining.length > limit ? remaining[limit - 1]?.resource : null,
+    });
+  }
+
   if (domain === "stream" && rest[0] === "inventory") {
     const realm = query.get("realm");
     const area = query.get("area");

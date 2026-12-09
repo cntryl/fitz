@@ -526,6 +526,25 @@ export async function mockDomainOverviewApis(
     }
 
     const detail = segments[segments.length - 1];
+    if (domain === "kv" && segments.length === 4 && detail === "inventory") {
+      const realm = parsed.searchParams.get("realm");
+      const area = parsed.searchParams.get("area");
+      const entries =
+        realm && area
+          ? domainResourcesByArea(domain, realm, area).map((entry) => ({
+              resource: entry.resource,
+              estimated_record_count:
+                "estimated_record_count" in entry ? entry.estimated_record_count : 0,
+              estimated_storage_bytes:
+                "estimated_storage_bytes" in entry ? entry.estimated_storage_bytes : 0,
+            }))
+          : (realm
+              ? domainAreasByRealm(domain, realm)
+              : domainFixture.realms.map((entry) => entry.realm)
+            ).map((resource) => ({ resource }));
+      await route.fulfill({ json: { entries, next_after: null } });
+      return;
+    }
     if (domain === "stream" && segments.length === 4 && detail === "inventory") {
       const realm = parsed.searchParams.get("realm");
       const area = parsed.searchParams.get("area");

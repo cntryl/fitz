@@ -1,3 +1,4 @@
+import type { InventoryScope } from "@/features/resource/resource-service";
 import { createQuery, defineQuery, queryScope } from "@askrjs/askr/data";
 import { queueService } from "./queue-service";
 import {
@@ -71,9 +72,10 @@ const queueOverviewQuery = defineQuery<{ family: string }, QueueOverview>({
   fetch: ({ family }, { signal }) => queueService.getOverview({ routeFamily: family, signal }),
 });
 
-const queueInventoryQuery = defineQuery<{ family: string }, QueueInventory>({
-  key: ({ family }) => queueInventoryQueryKey(family),
-  fetch: ({ family }, { signal }) => queueService.listInventory({ routeFamily: family, signal }),
+const queueInventoryQuery = defineQuery<{ family: string } & InventoryScope, QueueInventory>({
+  key: ({ family, realm, area }) => queueQueries.key("inventory", family, realm ?? "", area ?? ""),
+  fetch: ({ family, realm, area }, { signal }) =>
+    queueService.listInventory({ routeFamily: family, realm, area, signal }),
 });
 
 const queueRealmQuery = defineQuery<{ family: string; realm: string }, QueueRealmDetail>({
@@ -107,8 +109,11 @@ export function createQueueOverviewQuery() {
   return createQuery(queueOverviewQuery, { family: currentRouteFamilySegment() });
 }
 
-export function createQueueInventoryQuery() {
-  return createQuery(queueInventoryQuery, { family: currentRouteFamilySegment() });
+export function createQueueInventoryQuery(scope: InventoryScope = {}) {
+  return createQuery(queueInventoryQuery, {
+    family: currentRouteFamilySegment(),
+    ...scope,
+  });
 }
 
 export function createQueueRealmQuery(realm: string) {
