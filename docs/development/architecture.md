@@ -136,8 +136,8 @@ pages with zero matches. The admin UI reads one inventory level at a time.
 Stream and KV inventories page within that level. Legacy Stream collections
 seek group boundaries or read resource metadata only in the requested area.
 Exact resource timelines use point reads. Legacy watermark rollups still count
-every committed resource in their requested scope, using a storage iterator
-outside the family actor.
+every committed resource in their requested scope. They read the count and
+watermark from the same storage snapshot per family, outside the family actor.
 
 ### Critical Invariant: Ephemeral Sessions
 > **Fitz sessions are ephemeral. The broker never restores session state after disconnect. Clients are responsible for rebuilding all state including subscriptions, transactions, workers, leases, and stream resume position.**

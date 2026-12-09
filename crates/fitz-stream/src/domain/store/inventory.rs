@@ -57,6 +57,12 @@ pub struct StreamCatalogPage {
     pub next_after: Option<StreamCatalogPosition>,
 }
 
+pub(in crate::domain) struct ScopedInventoryRollup {
+    pub areas: Vec<String>,
+    pub resource_count: usize,
+    pub watermark: Option<u64>,
+}
+
 impl StreamStore {
     pub(in crate::domain) fn stream_inventory_page(
         &self,
@@ -191,11 +197,7 @@ impl StreamStore {
         let txn = super::read_support::begin_read_tx(self, family, "Stream scoped inventory")?;
         let prefix = resource_prefix(realm, area);
         let rows = txn
-            .scan(
-                &Query::new()
-                    .prefix(prefix.clone())
-                    .cache_fill(CacheFill::Bypass),
-            )
+            .scan(&inventory_query(prefix.clone()))
             .map_err(|error| format!("open Stream resource metadata range: {error}"))?;
         for row in rows {
             let (key, value) =
@@ -216,6 +218,59 @@ impl StreamStore {
         Ok(())
     }
 
+    pub(in crate::domain) fn scoped_inventory_rollup(
+        &self,
+        family: u64,
+        realm: &str,
+        area: Option<&str>,
+    ) -> Result<ScopedInventoryRollup, String> {
+        self.ensure_layout_activation_for_family(family)?;
+        let txn = super::read_support::begin_read_tx(self, family, "Stream inventory rollup")?;
+        Self::scoped_inventory_rollup_in(&txn, realm, area)
+    }
+
+    fn scoped_inventory_rollup_in(
+        txn: &Transaction,
+        realm: &str,
+        area: Option<&str>,
+    ) -> Result<ScopedInventoryRollup, String> {
+        let prefix = resource_prefix(realm, area);
+        let rows = txn
+            .scan(&inventory_query(prefix.clone()))
+            .map_err(|error| format!("open Stream inventory rollup range: {error}"))?;
+        let mut areas = Vec::<String>::new();
+        let mut resource_count = 0;
+        for row in rows {
+            let (key, value) =
+                row.map_err(|error| format!("read Stream inventory rollup: {error}"))?;
+            if ResourceMetaValue::decode(&value)?.next_offset == 0 {
+                continue;
+            }
+            resource_count += 1;
+            if area.is_none() {
+                let (name, _) = inventory_group(&key[prefix.len()..])?;
+                // A realm scan orders resource metadata by area.
+                if areas.last().is_none_or(|previous| previous != name) {
+                    areas.push(name.to_owned());
+                }
+            }
+        }
+        let watermark = if resource_count == 0 {
+            None
+        } else {
+            let end = match area {
+                Some(area) => Self::area_visible_end_in(txn, realm, area)?,
+                None => Self::realm_visible_end_in(txn, realm)?,
+            };
+            Some(end.saturating_sub(1))
+        };
+        Ok(ScopedInventoryRollup {
+            areas,
+            resource_count,
+            watermark,
+        })
+    }
+
     pub(in crate::domain) fn exact_stream_inventory(
         &self,
         family: u64,
@@ -233,9 +288,11 @@ impl StreamStore {
 }
 
 fn resource_query(realm: &str, area: Option<&str>) -> Query {
-    Query::new()
-        .prefix(resource_prefix(realm, area))
-        .cache_fill(CacheFill::Bypass)
+    inventory_query(resource_prefix(realm, area))
+}
+
+fn inventory_query(prefix: Bytes) -> Query {
+    Query::new().prefix(prefix).cache_fill(CacheFill::Bypass)
 }
 
 fn resource_prefix(realm: &str, area: Option<&str>) -> Bytes {
@@ -500,6 +557,47 @@ mod tests {
         assert_eq!(second.entries.len(), 1);
         assert_eq!(second.entries[0].resource, "b");
         assert!(second.next_after.is_none());
+    }
+
+    #[test]
+    fn should_keep_inventory_rollup_consistent_during_commits() {
+        // Arrange
+        use crate::domain::protocol::StreamWriteMode;
+        use crate::domain::store::{CommitRecordsParams, EventPayload};
+
+        let db = create_test_engine_with_cfs(vec![1]);
+        let store = StreamStore::new(db.clone());
+        let events = [EventPayload {
+            body: Bytes::from_static(b"event"),
+            metadata: None,
+            discriminator: None,
+        }];
+        let commit = |resource| {
+            store
+                .commit_records(CommitRecordsParams {
+                    family: 1,
+                    realm: "north",
+                    area: "orders",
+                    resource,
+                    expected_resource_next_offset: 0,
+                    events: &events,
+                    ingest_metadata: None,
+                    mode: StreamWriteMode::Sync,
+                })
+                .unwrap();
+        };
+        commit("first");
+        let before = db.begin_tx(1, TransactionMode::ReadOnly).unwrap();
+        commit("second");
+
+        // Act
+        let frozen = StreamStore::scoped_inventory_rollup_in(&before, "north", None).unwrap();
+        let current = store.scoped_inventory_rollup(1, "north", None).unwrap();
+
+        // Assert
+        assert_eq!((frozen.resource_count, frozen.watermark), (1, Some(0)));
+        assert_eq!((current.resource_count, current.watermark), (2, Some(1)));
+        assert_eq!(current.areas, ["orders"]);
     }
 
     #[test]

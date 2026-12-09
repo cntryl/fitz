@@ -192,19 +192,11 @@ impl StreamDomain {
         let mut watermarks = Vec::new();
         let store = &self.config.stream_store;
         for family in self.inventory_families(family)? {
-            let mut count = 0usize;
-            store.visit_scoped_inventory(family, realm, None, |area, _, _| {
-                count = count.saturating_add(1);
-                if !areas.contains(area) {
-                    areas.insert(area.to_owned());
-                }
-            })?;
-            resource_count = resource_count.saturating_add(count);
-            if count > 0 {
-                watermarks.push(StreamRealmWatermark::snapshot(
-                    family,
-                    store.get_realm_watermark(family, realm)?,
-                ));
+            let rollup = store.scoped_inventory_rollup(family, realm, None)?;
+            resource_count = resource_count.saturating_add(rollup.resource_count);
+            areas.extend(rollup.areas);
+            if let Some(watermark) = rollup.watermark {
+                watermarks.push(StreamRealmWatermark::snapshot(family, watermark));
             }
         }
         Ok(StreamRealmWatermarkDetail::snapshot(
@@ -229,16 +221,10 @@ impl StreamDomain {
         let mut watermarks = Vec::new();
         let store = &self.config.stream_store;
         for family in self.inventory_families(family)? {
-            let mut count = 0usize;
-            store.visit_scoped_inventory(family, realm, Some(area), |_, _, _| {
-                count = count.saturating_add(1);
-            })?;
-            resource_count = resource_count.saturating_add(count);
-            if count > 0 {
-                watermarks.push(StreamAreaWatermark::snapshot(
-                    family,
-                    store.get_watermark(family, realm, area)?,
-                ));
+            let rollup = store.scoped_inventory_rollup(family, realm, Some(area))?;
+            resource_count = resource_count.saturating_add(rollup.resource_count);
+            if let Some(watermark) = rollup.watermark {
+                watermarks.push(StreamAreaWatermark::snapshot(family, watermark));
             }
         }
         Ok(StreamAreaWatermarkDetail::snapshot(
