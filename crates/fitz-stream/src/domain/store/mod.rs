@@ -815,7 +815,11 @@ mod group_commit;
 pub(crate) use group_commit::GroupCommitItem;
 mod global_recovery;
 mod inventory;
-pub use inventory::{StreamInventoryEntry, StreamInventoryPage, StreamInventoryScope};
+mod snapshot_read;
+pub use inventory::{
+    StreamCatalogPage, StreamCatalogPosition, StreamInventoryEntry, StreamInventoryPage,
+    StreamInventoryScope,
+};
 mod maintenance;
 mod write_admission;
 #[cfg(test)]

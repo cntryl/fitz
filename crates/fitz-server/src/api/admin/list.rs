@@ -38,7 +38,8 @@ pub use detail_views::{
 };
 pub(crate) use detail_views::{
     matches_operation_route, matches_resource_route, parse_flexible_route, parse_rpc_operation,
-    scoped_stream_detail,
+    scoped_stream_area_watermark_detail, scoped_stream_detail,
+    scoped_stream_realm_watermark_detail,
 };
 pub use dto_operations::{
     KvByteValue, KvCommittedPair, KvCommittedValueResponse, KvLatencySnapshot,
@@ -82,13 +83,14 @@ pub use query_params::{
     parse_optional_u64_query_param, parse_query_params,
 };
 pub(crate) use resource_inventory::kv_byte_value;
+pub(crate) use resource_inventory::scoped_stream_resources;
 pub use resource_inventory::{
     collect_areas, collect_kv_resources, collect_lease_resources, collect_notice_resources,
     collect_realms, collect_resources, collect_rpc_resources, collect_schedule_resources,
-    collect_stream_resources, kv_committed_value_for_resource, kv_prefix_scan_for_resource,
-    kv_resources, kv_rows_for_resource, kv_transactions_for_resource, lease_resources,
-    list_sessions, list_sessions_for_family, notice_resources, queue_resources, rpc_operations,
-    rpc_resources, schedule_resources, stream_resources,
+    kv_committed_value_for_resource, kv_prefix_scan_for_resource, kv_resources,
+    kv_rows_for_resource, kv_transactions_for_resource, lease_resources, list_sessions,
+    list_sessions_for_family, notice_resources, queue_resources, rpc_operations, rpc_resources,
+    schedule_resources, stream_resources,
 };
 pub(crate) use resource_paths::{
     collect_distinct_entries, collect_resource_refs, matches_family, IntoResourceRef,

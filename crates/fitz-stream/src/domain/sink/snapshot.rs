@@ -1,75 +1,172 @@
-//! Family-serialized Stream snapshot capture.
+//! Stream snapshot artifact compatibility and restore orchestration.
 
-use super::model::{StreamFamilyRuntime, StreamFamilyState, WatermarkCommit};
+use super::model::{StreamDomain, StreamDomainCommand, StreamFamilyRuntime, WatermarkCommit};
+#[cfg(test)]
 use crate::domain::protocol::{ReadCursor, StreamReadItem};
-use crate::domain::store::ReadResourceParams;
-use crate::snapshot::{
-    SnapshotArtifact, SnapshotDomain, SnapshotSelector, SnapshotStreamRecord,
-    SnapshotStreamResource,
-};
+use crate::domain::store::{CommitRecordsParams, DropFence, EventPayload};
+#[cfg(test)]
+use crate::snapshot::SnapshotStreamRecord;
+use crate::snapshot::{SnapshotArtifact, SnapshotDomain, SnapshotSelector, SnapshotStreamResource};
+use fitz_core::runtime::routing::RouteFamily;
 use std::collections::BTreeMap;
 
-impl StreamFamilyState {
-    pub(super) fn capture_stream_snapshot(
+const RESTORE_BATCH_EVENTS: usize = 64;
+const RESTORE_BATCH_BYTES: usize = 2 * 1024 * 1024;
+
+impl StreamDomain {
+    /// Assemble a small compatibility artifact from the consistent capture stream.
+    ///
+    /// # Errors
+    /// Returns an error for an unavailable family, invalid selector, unreadable
+    /// history, or an artifact over the in-memory capture budget.
+    pub fn capture_stream_snapshot(
         &self,
         selector: &SnapshotSelector,
     ) -> Result<SnapshotArtifact, String> {
-        if selector.domain() != SnapshotDomain::Stream {
-            return Err("Stream snapshot capture requires a Stream selector".to_string());
-        }
-        if selector.route_family() != self.family {
-            return Err("Stream snapshot selector family does not match its actor".to_string());
-        }
-        let mut resources = BTreeMap::new();
-        for resource in self
-            .stream_store
-            .list_resource_metadata(self.family.as_u64())?
-        {
-            let route = format!(
-                "stream://{}/{}/{}",
-                resource.realm, resource.area, resource.resource
-            );
-            if !selector.matches(SnapshotDomain::Stream, self.family, &route) {
-                continue;
+        const MAX_ARTIFACT_BYTES: usize = 64 * 1024 * 1024;
+        let mut size = 0usize;
+        let mut resources = BTreeMap::<String, SnapshotStreamResource>::new();
+        self.visit_stream_snapshot(selector, |chunk| {
+            size = size.saturating_add(chunk.route.len()).saturating_add(128);
+            size = chunk.records.iter().fold(size, |size, record| {
+                size.saturating_add(64).saturating_add(record.body.len())
+                    .saturating_add(record.metadata.as_ref().map_or(0, Vec::len))
+            });
+            if size > MAX_ARTIFACT_BYTES {
+                return Err("Stream snapshot exceeds the in-memory capture budget. Use visit_stream_snapshot for a streamed export.".into());
             }
-            let records =
-                capture_resource_records(&route, resource.next_offset, |from_offset, limit| {
-                    self.stream_store.read_resource(&ReadResourceParams {
-                        family: self.family.as_u64(),
-                        realm: &resource.realm,
-                        area: &resource.area,
-                        resource: &resource.resource,
-                        from_offset,
-                        limit,
-                        max_bytes: None,
-                    })
-                })?;
-            resources.insert(
-                route.clone(),
-                SnapshotStreamResource {
-                    route,
-                    captured_watermark: resource.next_offset,
-                    records,
-                },
-            );
-        }
-        if selector.is_exact_resource() && resources.is_empty() {
-            resources.insert(
-                selector.route_pattern().to_string(),
-                SnapshotStreamResource {
-                    route: selector.route_pattern().to_string(),
-                    captured_watermark: 0,
-                    records: Vec::new(),
-                },
-            );
-        }
+            if let Some(resource) = resources.get_mut(&chunk.route) {
+                resource.records.extend(chunk.records);
+            } else {
+                resources.insert(chunk.route.clone(), chunk);
+            }
+            Ok(())
+        })?;
         SnapshotArtifact::from_stream_resources(selector, resources.into_values().collect())
+    }
+
+    /// Replay a validated artifact into an empty destination in bounded actor turns.
+    ///
+    /// # Errors
+    /// Returns an error if the selector matches committed history, another
+    /// restore is running in the family, or a batch fails. A competing append
+    /// or reset can make a later batch fail its offset or deletion fence. Errors report
+    /// what was committed before the failure.
+    pub fn restore_stream_snapshot(
+        &self,
+        artifact: SnapshotArtifact,
+    ) -> Result<Vec<String>, String> {
+        let family = RouteFamily::try_from(artifact.route_family())
+            .map_err(|_| "snapshot route family is invalid".to_string())?;
+        let selector = SnapshotSelector::new(artifact.domain(), family, artifact.selector())?;
+        if selector.domain() != SnapshotDomain::Stream {
+            return Err("Stream snapshot restore requires a Stream artifact".into());
+        }
+        let reservation = self
+            .config
+            .snapshot_restores
+            .get(&family)
+            .ok_or_else(|| "route family is not provisioned".to_string())?;
+        let _restore = reservation.try_lock().ok_or_else(|| {
+            "A Stream restore is already running in this route family".to_string()
+        })?;
+        let store = &self.config.stream_store;
+        store.validate_snapshot_destination(&selector)?;
+        let mut fences = Vec::with_capacity(artifact.stream_resources().len());
+        for resource in artifact.stream_resources() {
+            let (realm, area, name) =
+                parse_stream_resource_route(&resource.route).ok_or_else(|| {
+                    format!(
+                        "invalid Stream resource route in snapshot: {}",
+                        resource.route
+                    )
+                })?;
+            let fence = store.resource_drop_fence(family.as_u64(), realm, area, name)?;
+            if store.get_next_resource_offset(family.as_u64(), realm, area, name)? != 0 {
+                return Err(format!(
+                    "Stream snapshot destination contains matching history at {}",
+                    resource.route
+                ));
+            }
+            fences.push(fence);
+        }
+        let mut completed = Vec::new();
+        for (resource, fence) in artifact.into_resources().into_iter().zip(fences) {
+            self.restore_snapshot_resource(family, &resource, fence, &completed)?;
+            completed.push(resource.route);
+        }
+        Ok(completed)
+    }
+
+    fn restore_snapshot_resource(
+        &self,
+        family: RouteFamily,
+        resource: &SnapshotStreamResource,
+        fence: DropFence,
+        completed: &[String],
+    ) -> Result<(), String> {
+        let mut expected_offset = 0;
+        let mut records = resource.records.iter().peekable();
+        while records.peek().is_some() {
+            let mut batch = Vec::new();
+            let mut bytes = 0usize;
+            while let Some(record) = records.peek() {
+                let next_bytes = bytes
+                    .saturating_add(record.body.len())
+                    .saturating_add(record.metadata.as_ref().map_or(0, Vec::len));
+                if batch.len() == RESTORE_BATCH_EVENTS || next_bytes > RESTORE_BATCH_BYTES {
+                    break;
+                }
+                batch.push(EventPayload {
+                    body: bytes::Bytes::copy_from_slice(&record.body),
+                    metadata: record
+                        .metadata
+                        .as_deref()
+                        .map(bytes::Bytes::copy_from_slice),
+                    discriminator: None,
+                });
+                bytes = next_bytes;
+                records.next();
+            }
+            let operation =
+                self.dispatch_family_snapshot_command(Some(family), "snapshot restore", |reply| {
+                    StreamDomainCommand::RestoreSnapshotBatch {
+                        route: resource.route.clone(),
+                        expected_offset,
+                        fence,
+                        events: batch,
+                        reply,
+                    }
+                });
+            expected_offset = operation.and_then(std::convert::identity).map_err(|error| {
+                format!("Stream snapshot replay failed after resources {completed:?}; resource {} committed {expected_offset} of {} records: {error}",
+                    resource.route, resource.records.len())
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Visit bounded chunks from one frozen committed-storage snapshot.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid selector, unprovisioned family, failed
+    /// read, or failure reported by the receiver. A receiver error stops capture.
+    pub fn visit_stream_snapshot(
+        &self,
+        selector: &SnapshotSelector,
+        visit: impl FnMut(SnapshotStreamResource) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if !self.family_families.contains(&selector.route_family()) {
+            return Err("route family is not provisioned".to_string());
+        }
+        self.config.stream_store.visit_snapshot(selector, visit)
     }
 }
 
 /// Collects one resource's readable records below `next_offset`.
 ///
 /// `read_from(from_offset, limit)` performs one bounded resource read.
+#[cfg(test)]
 pub(super) fn capture_resource_records(
     route: &str,
     next_offset: u64,
@@ -112,135 +209,45 @@ pub(super) fn capture_resource_records(
 }
 
 impl StreamFamilyRuntime {
-    pub(super) fn restore_stream_snapshot(
+    pub(super) fn restore_snapshot_batch(
         &mut self,
-        artifact: &SnapshotArtifact,
-    ) -> Result<Vec<String>, String> {
-        if artifact.domain() != SnapshotDomain::Stream
-            || artifact.route_family() != self.core.family.as_u64()
-        {
-            return Err("Stream snapshot family or domain does not match destination".to_string());
-        }
-        let selector = SnapshotSelector::new(
-            SnapshotDomain::Stream,
-            self.core.family,
-            artifact.selector(),
-        )?;
-        self.validate_empty_stream_destination(artifact, &selector)?;
-        let mut completed = Vec::new();
-        for resource in artifact.stream_resources() {
-            self.restore_stream_resource(resource, &completed)?;
-            completed.push(resource.route.clone());
-        }
-        Ok(completed)
-    }
-
-    fn validate_empty_stream_destination(
-        &self,
-        artifact: &SnapshotArtifact,
-        selector: &SnapshotSelector,
-    ) -> Result<(), String> {
-        let existing = self
-            .core
-            .stream_store
-            .list_resource_metadata(self.core.family.as_u64())?;
-        if existing.iter().any(|resource| {
-            selector.matches(
-                SnapshotDomain::Stream,
-                self.core.family,
-                &format!(
-                    "stream://{}/{}/{}",
-                    resource.realm, resource.area, resource.resource
-                ),
-            )
-        }) {
-            return Err("Stream snapshot destination contains matching history".to_string());
-        }
-        for resource in artifact.stream_resources() {
-            let Some((realm, area, name)) = parse_stream_resource_route(&resource.route) else {
-                return Err(format!(
-                    "invalid Stream resource route in snapshot: {}",
-                    resource.route
-                ));
-            };
-            if self.core.stream_store.get_next_resource_offset(
-                self.core.family.as_u64(),
+        route: &str,
+        expected_offset: u64,
+        fence: DropFence,
+        events: &[EventPayload],
+    ) -> Result<u64, String> {
+        let (realm, area, name) = parse_stream_resource_route(route)
+            .ok_or_else(|| format!("invalid Stream resource route in snapshot: {route}"))?;
+        let commit = self.core.stream_store.commit_records_fenced(
+            CommitRecordsParams {
+                family: self.core.family.as_u64(),
                 realm,
                 area,
-                name,
-            )? != 0
-            {
-                return Err(format!(
-                    "Stream snapshot destination contains matching history at {}",
-                    resource.route
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    fn restore_stream_resource(
-        &mut self,
-        resource: &SnapshotStreamResource,
-        completed: &[String],
-    ) -> Result<(), String> {
-        let Some((realm, area, name)) = parse_stream_resource_route(&resource.route) else {
-            return Err(format!(
-                "invalid Stream resource route in snapshot: {}",
-                resource.route
-            ));
-        };
-        let mut expected_offset = 0_u64;
-        for (index, record) in resource.records.iter().enumerate() {
-            let event = crate::domain::store::EventPayload {
-                body: bytes::Bytes::copy_from_slice(&record.body),
-                metadata: record
-                    .metadata
-                    .as_deref()
-                    .map(bytes::Bytes::copy_from_slice),
-                discriminator: None,
-            };
-            let commit =
-                self.core
-                    .stream_store
-                    .commit_records(crate::domain::store::CommitRecordsParams {
-                        family: self.core.family.as_u64(),
-                        realm,
-                        area,
-                        resource: name,
-                        expected_resource_next_offset: expected_offset,
-                        events: std::slice::from_ref(&event),
-                        ingest_metadata: None,
-                        mode: crate::domain::protocol::StreamWriteMode::Sync,
-                    });
-            let commit = match commit {
-                Ok(commit) => commit,
-                Err(error) => {
-                    return Err(format!(
-                        "Stream snapshot replay failed after resources {completed:?}; resource {} committed {} of {} records: {error}",
-                        resource.route,
-                        index,
-                        resource.records.len()
-                    ));
-                }
-            };
-            expected_offset = commit.last_resource_offset.saturating_add(1);
-            self.enqueue_watermark_commit(WatermarkCommit {
-                targets: crate::domain::sink::model::WatermarkTargets::both(),
-                family: self.core.family,
-                realm: realm.to_string(),
-                area: area.to_string(),
-                batch: crate::domain::protocol::BatchCommitted {
-                    first_area_offset: commit.first_area_offset,
-                    last_area_offset: commit.last_area_offset,
-                    first_realm_offset: commit.first_realm_offset,
-                    last_realm_offset: commit.last_realm_offset,
-                    first_global_offset: commit.first_global_offset,
-                    last_global_offset: commit.last_global_offset,
-                },
-            });
-        }
-        Ok(())
+                resource: name,
+                expected_resource_next_offset: expected_offset,
+                events,
+                ingest_metadata: None,
+                mode: crate::domain::protocol::StreamWriteMode::Sync,
+            },
+            fence,
+        )?;
+        self.core.observability.record_events(events.len());
+        self.core.mark_committed_admin_snapshot_dirty();
+        self.enqueue_watermark_commit(WatermarkCommit {
+            targets: crate::domain::sink::model::WatermarkTargets::both(),
+            family: self.core.family,
+            realm: realm.to_string(),
+            area: area.to_string(),
+            batch: crate::domain::protocol::BatchCommitted {
+                first_area_offset: commit.first_area_offset,
+                last_area_offset: commit.last_area_offset,
+                first_realm_offset: commit.first_realm_offset,
+                last_realm_offset: commit.last_realm_offset,
+                first_global_offset: commit.first_global_offset,
+                last_global_offset: commit.last_global_offset,
+            },
+        });
+        Ok(commit.last_resource_offset.saturating_add(1))
     }
 }
 

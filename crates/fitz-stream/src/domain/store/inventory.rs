@@ -44,6 +44,25 @@ pub struct StreamInventoryPage {
     pub next_after: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, Serialize)]
+pub struct StreamCatalogPosition {
+    pub realm: String,
+    pub area: String,
+    pub resource: String,
+}
+
+pub struct StreamCatalogPage {
+    pub entries: Vec<StreamCatalogPosition>,
+    /// Last key examined, including a realm boundary on a sparse page.
+    pub next_after: Option<StreamCatalogPosition>,
+}
+
+pub(in crate::domain) struct ScopedInventoryRollup {
+    pub areas: Vec<String>,
+    pub resource_count: usize,
+    pub watermark: Option<u64>,
+}
+
 impl StreamStore {
     pub(in crate::domain) fn stream_inventory_page(
         &self,
@@ -66,6 +85,192 @@ impl StreamStore {
         }
     }
 
+    pub(in crate::domain) fn stream_catalog_page(
+        &self,
+        family: u64,
+        realm: Option<&str>,
+        area: Option<&str>,
+        after: Option<StreamCatalogPosition>,
+        budget: usize,
+    ) -> Result<StreamCatalogPage, String> {
+        let txn = super::read_support::begin_read_tx(self, family, "Stream catalog")?;
+        let mut after = after.or_else(|| {
+            realm.map(|realm| StreamCatalogPosition {
+                realm: realm.into(),
+                area: String::new(),
+                resource: String::new(),
+            })
+        });
+        let mut remaining = budget.clamp(1, 100);
+        let mut entries = Vec::with_capacity(remaining);
+        while remaining > 0 {
+            if let Some(position) = &after {
+                let mut query = resource_query(&position.realm, area);
+                if !position.area.is_empty() {
+                    let mut key = encode_resource_meta_key(
+                        &position.realm,
+                        &position.area,
+                        &position.resource,
+                    );
+                    key.push(0);
+                    query = query.start_key(Bytes::from(key));
+                }
+                let rows = txn
+                    .scan(&query.limit(remaining))
+                    .map_err(|error| format!("open Stream catalog range: {error}"))?;
+                let before = entries.len();
+                for row in rows {
+                    let (key, _) =
+                        row.map_err(|error| format!("read Stream catalog row: {error}"))?;
+                    let (realm, area, resource) =
+                        Self::resource_identity_from_key(KeyPrefix::ResourceMeta as u8, &key)?;
+                    entries.push(StreamCatalogPosition {
+                        realm,
+                        area,
+                        resource,
+                    });
+                }
+                remaining -= entries.len() - before;
+                if remaining == 0 {
+                    after = entries.last().cloned();
+                    break;
+                }
+                if realm.is_some() {
+                    return Ok(StreamCatalogPage {
+                        entries,
+                        next_after: None,
+                    });
+                }
+            }
+
+            let start = storage_key::application_realm_start_after(
+                after.as_ref().map(|position| position.realm.as_str()),
+            );
+            let Some(key) = first_key(&txn, Query::new().start_key(Bytes::from(start)))? else {
+                return Ok(StreamCatalogPage {
+                    entries,
+                    next_after: None,
+                });
+            };
+            let (realm, _) = inventory_group(&key)?;
+            after = Some(StreamCatalogPosition {
+                realm: realm.into(),
+                area: String::new(),
+                resource: String::new(),
+            });
+            remaining -= 1;
+        }
+        Ok(StreamCatalogPage {
+            entries,
+            next_after: after,
+        })
+    }
+
+    pub(in crate::domain) fn list_inventory_groups(
+        &self,
+        family: u64,
+        realm: Option<&str>,
+    ) -> Result<Vec<String>, String> {
+        let txn = super::read_support::begin_read_tx(self, family, "Stream inventory groups")?;
+        let mut names = Vec::new();
+        let mut after = None;
+        loop {
+            let page = match realm {
+                Some(realm) => area_page(&txn, realm, after.as_deref(), 100)?,
+                None => realm_page(&txn, after.as_deref(), 100)?,
+            };
+            names.extend(page.entries.into_iter().map(|entry| entry.name));
+            after = page.next_after;
+            if after.is_none() {
+                return Ok(names);
+            }
+        }
+    }
+
+    pub(in crate::domain) fn visit_scoped_inventory(
+        &self,
+        family: u64,
+        realm: &str,
+        area: Option<&str>,
+        mut visit: impl FnMut(&str, &str, ResourceMetaValue),
+    ) -> Result<(), String> {
+        let txn = super::read_support::begin_read_tx(self, family, "Stream scoped inventory")?;
+        let prefix = resource_prefix(realm, area);
+        let rows = txn
+            .scan(&inventory_query(prefix.clone()))
+            .map_err(|error| format!("open Stream resource metadata range: {error}"))?;
+        for row in rows {
+            let (key, value) =
+                row.map_err(|error| format!("read Stream resource metadata: {error}"))?;
+            let meta = ResourceMetaValue::decode(&value)?;
+            if meta.next_offset == 0 {
+                continue;
+            }
+            let suffix = &key[prefix.len()..];
+            let (area, resource) = if let Some(area) = area {
+                (area, suffix)
+            } else {
+                let (area, end) = inventory_group(suffix)?;
+                (area, &suffix[end + 1..])
+            };
+            visit(area, decode_name(resource)?, meta);
+        }
+        Ok(())
+    }
+
+    pub(in crate::domain) fn scoped_inventory_rollup(
+        &self,
+        family: u64,
+        realm: &str,
+        area: Option<&str>,
+    ) -> Result<ScopedInventoryRollup, String> {
+        self.ensure_layout_activation_for_family(family)?;
+        let txn = super::read_support::begin_read_tx(self, family, "Stream inventory rollup")?;
+        Self::scoped_inventory_rollup_in(&txn, realm, area)
+    }
+
+    fn scoped_inventory_rollup_in(
+        txn: &Transaction,
+        realm: &str,
+        area: Option<&str>,
+    ) -> Result<ScopedInventoryRollup, String> {
+        let prefix = resource_prefix(realm, area);
+        let rows = txn
+            .scan(&inventory_query(prefix.clone()))
+            .map_err(|error| format!("open Stream inventory rollup range: {error}"))?;
+        let mut areas = Vec::<String>::new();
+        let mut resource_count = 0;
+        for row in rows {
+            let (key, value) =
+                row.map_err(|error| format!("read Stream inventory rollup: {error}"))?;
+            if ResourceMetaValue::decode(&value)?.next_offset == 0 {
+                continue;
+            }
+            resource_count += 1;
+            if area.is_none() {
+                let (name, _) = inventory_group(&key[prefix.len()..])?;
+                // A realm scan orders resource metadata by area.
+                if areas.last().is_none_or(|previous| previous != name) {
+                    areas.push(name.to_owned());
+                }
+            }
+        }
+        let watermark = if resource_count == 0 {
+            None
+        } else {
+            let end = match area {
+                Some(area) => Self::area_visible_end_in(txn, realm, area)?,
+                None => Self::realm_visible_end_in(txn, realm)?,
+            };
+            Some(end.saturating_sub(1))
+        };
+        Ok(ScopedInventoryRollup {
+            areas,
+            resource_count,
+            watermark,
+        })
+    }
+
     pub(in crate::domain) fn exact_stream_inventory(
         &self,
         family: u64,
@@ -82,7 +287,22 @@ impl StreamStore {
     }
 }
 
-fn resource_meta_prefix(realm: &str) -> Vec<u8> {
+fn resource_query(realm: &str, area: Option<&str>) -> Query {
+    inventory_query(resource_prefix(realm, area))
+}
+
+fn inventory_query(prefix: Bytes) -> Query {
+    Query::new().prefix(prefix).cache_fill(CacheFill::Bypass)
+}
+
+fn resource_prefix(realm: &str, area: Option<&str>) -> Bytes {
+    Bytes::from(area.map_or_else(
+        || resource_meta_prefix(realm),
+        |area| encode_resource_meta_key(realm, area, ""),
+    ))
+}
+
+pub(super) fn resource_meta_prefix(realm: &str) -> Vec<u8> {
     storage_key::domain_marker_encoder(
         realm,
         DomainKeyspace::Stream,
@@ -199,7 +419,7 @@ fn realm_page(
     after: Option<&str>,
     limit: usize,
 ) -> Result<StreamInventoryPage, String> {
-    let mut start = storage_key::realm_range(after.unwrap_or_default()).1;
+    let mut start = storage_key::application_realm_start_after(after);
     let mut entries = Vec::with_capacity(limit);
     let mut last_examined = None;
     // Other domains share this column family. A page can be sparse, but it
@@ -291,10 +511,101 @@ mod tests {
     }
 
     #[test]
+    fn should_resume_a_batched_stream_catalog_in_the_requested_area() {
+        // Arrange
+        let db = create_test_engine_with_cfs(vec![1]);
+        let store = StreamStore::new(db.clone());
+        let mut transaction = db.begin_tx(1, TransactionMode::ReadWrite).unwrap();
+        let value = ResourceMetaValue {
+            next_offset: 1,
+            committed_size_bytes: 1,
+        }
+        .encode();
+        for (area, resource) in [
+            ("orders", "a"),
+            ("orders", "a-1"),
+            ("orders", "b"),
+            ("orders-archive", "excluded"),
+        ] {
+            transaction
+                .put(
+                    encode_resource_meta_key("north", area, resource),
+                    value.clone(),
+                    None,
+                )
+                .unwrap();
+        }
+        transaction.commit(WriteOptions::sync()).unwrap();
+
+        // Act
+        let first = store
+            .stream_catalog_page(1, Some("north"), Some("orders"), None, 2)
+            .unwrap();
+        let second = store
+            .stream_catalog_page(1, Some("north"), Some("orders"), first.next_after, 2)
+            .unwrap();
+
+        // Assert
+        assert_eq!(
+            first
+                .entries
+                .iter()
+                .map(|entry| entry.resource.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "a-1"]
+        );
+        assert_eq!(second.entries.len(), 1);
+        assert_eq!(second.entries[0].resource, "b");
+        assert!(second.next_after.is_none());
+    }
+
+    #[test]
+    fn should_keep_inventory_rollup_consistent_during_commits() {
+        // Arrange
+        use crate::domain::protocol::StreamWriteMode;
+        use crate::domain::store::{CommitRecordsParams, EventPayload};
+
+        let db = create_test_engine_with_cfs(vec![1]);
+        let store = StreamStore::new(db.clone());
+        let events = [EventPayload {
+            body: Bytes::from_static(b"event"),
+            metadata: None,
+            discriminator: None,
+        }];
+        let commit = |resource| {
+            store
+                .commit_records(CommitRecordsParams {
+                    family: 1,
+                    realm: "north",
+                    area: "orders",
+                    resource,
+                    expected_resource_next_offset: 0,
+                    events: &events,
+                    ingest_metadata: None,
+                    mode: StreamWriteMode::Sync,
+                })
+                .unwrap();
+        };
+        commit("first");
+        let before = db.begin_tx(1, TransactionMode::ReadOnly).unwrap();
+        commit("second");
+
+        // Act
+        let frozen = StreamStore::scoped_inventory_rollup_in(&before, "north", None).unwrap();
+        let current = store.scoped_inventory_rollup(1, "north", None).unwrap();
+
+        // Assert
+        assert_eq!((frozen.resource_count, frozen.watermark), (1, Some(0)));
+        assert_eq!((current.resource_count, current.watermark), (2, Some(1)));
+        assert_eq!(current.areas, ["orders"]);
+    }
+
+    #[test]
     fn should_return_continuation_for_a_sparse_realm_page() {
         // Arrange
         let db = create_test_engine_with_cfs(vec![1]);
         let store = StreamStore::new(db.clone());
+        store.ensure_layout_activation_for_family(1).unwrap();
         let mut transaction = db.begin_tx(1, TransactionMode::ReadWrite).unwrap();
         transaction
             .put(

@@ -1,3 +1,4 @@
+import type { InventoryScope } from "@/features/resource/resource-service";
 import { apiParams, apiv1 } from "@/adapters";
 import { ensureResponseOk, unwrapResponse, type ServiceRequestOptions } from "@/shared/errors/api";
 import { apiRouteFamilySegment } from "@/shared/navigation/domains";
@@ -23,33 +24,6 @@ import type {
 } from "./queue-models";
 
 export type { DeadLetterFilters, DeadLetterMessage, QueueResourceRef } from "./queue-models";
-
-const INVENTORY_CONCURRENCY = 4;
-
-async function mapWithConcurrency<T, R>(
-  items: T[],
-  worker: (item: T) => Promise<R>,
-  concurrency: number,
-): Promise<R[]> {
-  const results = Array.from<R | undefined>({ length: items.length });
-  let nextIndex = 0;
-
-  async function runNext() {
-    const currentIndex = nextIndex++;
-    if (currentIndex >= items.length) {
-      return;
-    }
-
-    results[currentIndex] = await worker(items[currentIndex]);
-    await runNext();
-  }
-
-  const workers = Array.from({ length: Math.max(1, Math.min(concurrency, items.length)) }, () =>
-    runNext(),
-  );
-  await Promise.all(workers);
-  return results as R[];
-}
 
 async function getOverview(options: RouteFamilyRequestOptions = {}): Promise<QueueOverview> {
   const { family, requestOptions } = routeFamilyRequest(options);
@@ -107,44 +81,46 @@ async function listDeadLetters(
   return dto.messages.map(mapQueueDeadLetter);
 }
 
-async function listInventory(options: RouteFamilyRequestOptions = {}): Promise<QueueInventory> {
-  const { family, requestOptions } = routeFamilyRequest(options);
-  const realms = unwrapResponse(
-    await apiv1.listQueueRealms(apiParams({ family }, requestOptions)),
-    "Unable to load queue realms for inventory",
-  ).realms;
-
-  const inventoryRealms = await mapWithConcurrency(
-    realms,
-    async ({ realm }) => {
-      const areas = unwrapResponse(
-        await apiv1.listQueueAreas(apiParams({ family, realm }, requestOptions)),
-        `Unable to load queue areas for ${realm}`,
-      ).areas;
-
-      const inventoryAreas = await mapWithConcurrency(
-        areas,
-        async ({ area }) => {
-          const resourceEntries = unwrapResponse(
-            await apiv1.listQueueResources(apiParams({ area, family, realm }, requestOptions)),
-            `Unable to load queue resources for ${realm}/${area}`,
-          ).resources.map(mapQueueResource);
-
-          return {
-            area,
-            resourceEntries,
-            resources: resourceEntries.map((entry) => entry.resource),
-          };
-        },
-        INVENTORY_CONCURRENCY,
-      );
-
-      return { areas: inventoryAreas, realm };
-    },
-    INVENTORY_CONCURRENCY,
+async function listInventory(
+  options: RouteFamilyRequestOptions & InventoryScope = {},
+): Promise<QueueInventory> {
+  const { realm, area, after: _after, ...request } = options;
+  const { family, requestOptions } = routeFamilyRequest(request);
+  if (!realm) {
+    const { realms } = unwrapResponse(
+      await apiv1.listQueueRealms(apiParams({ family }, requestOptions)),
+      "Unable to load queue realms for inventory",
+    );
+    return { domain: "queue", realms: realms.map(({ realm }) => ({ realm, areas: [] })) };
+  }
+  if (!area) {
+    const { areas } = unwrapResponse(
+      await apiv1.listQueueAreas(apiParams({ family, realm }, requestOptions)),
+      `Unable to load queue areas for ${realm}`,
+    );
+    return {
+      domain: "queue",
+      realms: [
+        { realm, areas: areas.map(({ area }) => ({ area, resources: [], resourceEntries: [] })) },
+      ],
+    };
+  }
+  const { resources } = unwrapResponse(
+    await apiv1.listQueueResources(apiParams({ area, family, realm }, requestOptions)),
+    `Unable to load queue resources for ${realm}/${area}`,
   );
-
-  return { domain: "queue", realms: inventoryRealms };
+  const resourceEntries = resources.map(mapQueueResource);
+  return {
+    domain: "queue",
+    realms: [
+      {
+        realm,
+        areas: [
+          { area, resourceEntries, resources: resourceEntries.map((entry) => entry.resource) },
+        ],
+      },
+    ],
+  };
 }
 
 async function replayDeadLetter(

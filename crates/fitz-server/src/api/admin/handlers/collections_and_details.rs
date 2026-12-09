@@ -20,6 +20,9 @@ pub(super) fn handle_realms_collection(
         return super::json_response(list::collect_queue_realms(&queues));
     }
 
+    if let Some(response) = stream_inventory_groups(scheme, runtime, family, None) {
+        return response;
+    }
     let resources = resources_for_scheme(scheme, runtime.as_ref(), family);
     super::json_response(list::collect_realms(&resources))
 }
@@ -39,8 +42,56 @@ pub(super) fn handle_areas_collection(
         return super::json_response(list::collect_queue_areas(&queues, realm));
     }
 
+    if let Some(response) = stream_inventory_groups(scheme, runtime, family, Some(realm)) {
+        return response;
+    }
     let resources = resources_for_scheme(scheme, runtime.as_ref(), family);
     super::json_response(list::collect_areas(&resources, realm))
+}
+
+fn stream_inventory_groups(
+    scheme: &str,
+    runtime: &Runtime,
+    family: Option<u64>,
+    realm: Option<&str>,
+) -> Option<Response> {
+    if scheme != "stream" {
+        return None;
+    }
+    let stream = runtime.stream_inspection()?;
+    let Ok(family) = family
+        .map(crate::runtime::routing::RouteFamily::try_from)
+        .transpose()
+    else {
+        return Some(super::error_response(
+            StatusCode::BAD_REQUEST,
+            "Invalid Stream route family",
+        ));
+    };
+    let names = match stream.admin_inventory_groups(family, realm) {
+        Ok(names) => names,
+        Err(error) => {
+            return Some(super::error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &error,
+            ))
+        }
+    };
+    Some(match realm {
+        Some(realm) => super::json_response(list::AreaCollection {
+            realm: realm.to_owned(),
+            areas: names
+                .into_iter()
+                .map(|area| list::AreaEntry { area })
+                .collect(),
+        }),
+        None => super::json_response(list::RealmCollection {
+            realms: names
+                .into_iter()
+                .map(|realm| list::RealmEntry { realm })
+                .collect(),
+        }),
+    })
 }
 
 pub(super) fn handle_resources_collection(
@@ -70,9 +121,10 @@ pub(super) fn handle_resources_collection(
 
     match scheme {
         "stream" => {
-            return super::json_response(list::collect_stream_resources(
-                runtime, realm, area, family,
-            ));
+            return match list::scoped_stream_resources(runtime, realm, area, family) {
+                Ok(collection) => super::json_response(collection),
+                Err(error) => super::error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
+            };
         }
         "lease" => {
             return super::json_response(list::collect_lease_resources(

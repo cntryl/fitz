@@ -126,7 +126,7 @@ fn collect_resource(
     if truncated {
         return Err(McpToolError::InvalidArguments { tool_name: tool_name.into(), reason: "all-family resource reads exceed the family budget; select an explicit route_family".into() });
     }
-    let snapshot = runtime.admin_read_model().bounded_resource_snapshot(
+    let mut snapshot = runtime.admin_read_model().bounded_resource_snapshot(
         &families,
         crate::control::admin::read_model::InventoryScope {
             realm: Some(&request.realm),
@@ -137,6 +137,27 @@ fn collect_resource(
         DomainKind::from_scheme(&request.scheme).expect("validated domain"),
         512,
     );
+    if request.scheme == "stream" {
+        if let Some(stream) = runtime.stream_inspection() {
+            snapshot.streams.clear();
+            for family in families {
+                let family = crate::runtime::routing::RouteFamily::try_from(family)
+                    .expect("validated route family");
+                let resource = stream
+                    .admin_find_resource(
+                        Some(family),
+                        &request.realm,
+                        &request.area,
+                        &request.resource,
+                    )
+                    .map_err(|reason| McpToolError::InvalidArguments {
+                        tool_name: tool_name.into(),
+                        reason,
+                    })?;
+                snapshot.streams.extend(resource);
+            }
+        }
+    }
     if request.scheme == "stream"
         && invocation.route_family().is_none()
         && snapshot.streams.len() > 1

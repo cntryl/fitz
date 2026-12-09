@@ -1,4 +1,4 @@
-import type { AdminFeaturesResponse, AdminSearchResponse, AreaCollection, AreaDetail, Error, GlobalStats, GlobalTroubleshootingDiagnostics, KvCommittedValueResponse, KvPrefixScanResponse, KvResourceDetail, KvRowsResponse, KvStats, KvTransactionsList, LeaseResourceCollection, LeaseResourceDetail, LeaseSearchResponse, LeaseStats, LoginRequest, MessagingTopology, NoticeDeliveryObservationList, NoticeResourceCollection, NoticeResourceDetail, NoticeStats, NoticeSubscriptionsList, OperationCollection, QueueAreaCollection, QueueAreaDetail, QueueDeadLettersList, QueueInflightList, QueueRealmCollection, QueueRealmDetail, QueueResourceCollection, QueueResourceDetail, QueueStats, RealmCollection, RealmDetail, ResourceCollection, ResourceComparison, ResourceTimeline, RpcCallObservationList, RpcOperationDetail, RpcPendingList, RpcResourceCollection, RpcStats, RpcWorkersList, RuntimeDrainResponse, ScheduleExecutionObservationList, ScheduleMissedObservationList, ScheduleResourceCollection, ScheduleResourceDetail, ScheduleRunNowResponse, ScheduleStats, SessionResponse, SessionsList, StreamAreaWatermarkDetail, StreamInventoryPage, StreamRealmWatermarkDetail, StreamRecordsResponse, StreamResourceCollection, StreamResourceDetail, StreamStats, StructuredMetricsResponse } from "./schemas";
+import type { AdminFeaturesResponse, AdminSearchResponse, AreaCollection, AreaDetail, Error, GlobalStats, GlobalTroubleshootingDiagnostics, KvCommittedValueResponse, KvPrefixScanResponse, KvResourceDetail, KvRowsResponse, KvStats, KvTransactionsList, LeaseResourceCollection, LeaseResourceDetail, LeaseSearchResponse, LeaseStats, LoginRequest, MessagingTopology, NoticeDeliveryObservationList, NoticeResourceCollection, NoticeResourceDetail, NoticeStats, NoticeSubscriptionsList, OperationCollection, QueueAreaCollection, QueueAreaDetail, QueueDeadLettersList, QueueInflightList, QueueRealmCollection, QueueRealmDetail, QueueResourceCollection, QueueResourceDetail, QueueStats, RealmCollection, RealmDetail, ResourceCollection, ResourceComparison, ResourceEntry, ResourceTimeline, RpcCallObservationList, RpcOperationDetail, RpcPendingList, RpcResourceCollection, RpcStats, RpcWorkersList, RuntimeDrainResponse, ScheduleExecutionObservationList, ScheduleMissedObservationList, ScheduleResourceCollection, ScheduleResourceDetail, ScheduleRunNowResponse, ScheduleStats, SessionResponse, SessionsList, StreamAreaWatermarkDetail, StreamInventoryPage, StreamRealmWatermarkDetail, StreamRecordsResponse, StreamResourceCollection, StreamResourceDetail, StreamStats, StructuredMetricsResponse } from "./schemas";
 
 export type GetAllMetricsResponse200 = StructuredMetricsResponse;
 
@@ -88,6 +88,22 @@ export type GetGlobalTroubleshootingGuidanceError_401 = Error;
 export type GetGlobalTroubleshootingGuidanceError_403 = Error;
 
 export type GetGlobalTroubleshootingGuidanceError_503 = Error;
+
+export type ListKvInventoryPath = {
+  "family": string;
+};
+
+export type ListKvInventoryQuery = {
+  "after"?: string;
+  "area"?: string;
+  "limit"?: number;
+  "realm"?: string;
+};
+
+export type ListKvInventoryResponse200 = {
+  "entries": Array<ResourceEntry>;
+  "next_after": string | null;
+};
 
 export type ListKvRealmsPath = {
   "family": string;
@@ -1343,6 +1359,7 @@ export type SearchStreamRecordsPath = {
 
 export type SearchStreamRecordsQuery = {
   "area"?: string;
+  "cursor"?: string;
   "discriminator"?: string;
   "from_offset"?: number;
   "limit"?: number;

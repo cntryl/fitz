@@ -78,6 +78,8 @@ pub enum KeyPrefix {
     GlobalAreaResourcePostingPage = 0xEF,
     /// D4 immutable large-payload blob, keyed by family-global offset.
     PayloadBlob = 0xF0,
+    /// Family-level receipt for the retained Stream row formats scrubbed at activation.
+    ValidationReceipt = 0x1A,
 }
 
 impl TryFrom<u8> for KeyPrefix {
@@ -110,6 +112,7 @@ impl TryFrom<u8> for KeyPrefix {
             0x17 => Ok(Self::DropCutoff),
             0x18 => Ok(Self::DropReclamation),
             0x19 => Ok(Self::DropRevision),
+            0x1A => Ok(Self::ValidationReceipt),
             0xE4 => Ok(Self::CompactAreaPage),
             0xE8 => Ok(Self::CompressedCompactRealmPage),
             0xEA => Ok(Self::CompactResourcePage),

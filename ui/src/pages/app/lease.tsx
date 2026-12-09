@@ -1,3 +1,4 @@
+import { currentInventoryScope } from "@/features/resource/resource-scope";
 import DomainInventoryPage from "@/components/shared/domain-inventory-page";
 import {
   domainResourceInventoryRows,
@@ -11,7 +12,7 @@ function maybeCount(value: number | undefined) {
 }
 
 export default function LeasePage() {
-  const inventory = createResourceInventoryQuery("lease");
+  const inventory = createResourceInventoryQuery("lease", currentInventoryScope());
   const rows = domainResourceInventoryRows(inventory.data);
   const hasWaiters = rows.some((row) => (row.waiters ?? 0) > 0);
   const leaseMetricColumns: readonly DomainResourceMetricColumn[] = [

@@ -7,6 +7,7 @@ use super::{
     StreamRealmWatermarkDetail, StreamResourceDetail,
 };
 use crate::api::admin::troubleshooting::DiagnosticSnapshot;
+use crate::runtime::routing::RouteFamily;
 
 pub fn kv_detail(
     runtime: &Runtime,
@@ -148,17 +149,43 @@ pub fn stream_detail(
     path: &ResourcePath<'_>,
     family: Option<u64>,
 ) -> StreamResourceDetail {
-    let stream = runtime
-        .stream_list_streams(Some(path.realm))
+    scoped_stream_detail(runtime, path, family).unwrap_or_else(|_| {
+        cached_stream_resource(runtime, path, family).map_or_else(
+            || StreamResourceDetail::empty(path),
+            StreamResourceDetail::from_stream,
+        )
+    })
+}
+
+fn cached_stream_resource(
+    runtime: &Runtime,
+    path: &ResourcePath<'_>,
+    family: Option<u64>,
+) -> Option<super::StreamInfo> {
+    runtime
+        .admin_read_model()
+        .streams(Some(path.realm))
         .into_iter()
         .find(|item| {
             matches_family(family, item.route_family)
                 && path.matches(&item.realm, &item.area, &item.resource)
-        });
-    match stream {
-        Some(item) => StreamResourceDetail::from_stream(item),
-        None => StreamResourceDetail::empty(path),
-    }
+        })
+}
+
+pub(super) fn scoped_stream_resource(
+    runtime: &Runtime,
+    path: &ResourcePath<'_>,
+    family: Option<u64>,
+) -> Result<Option<super::StreamInfo>, String> {
+    let Some(stream) = runtime.stream_inspection() else {
+        return Ok(cached_stream_resource(runtime, path, family));
+    };
+    stream.admin_find_resource(
+        stream_route_family(family)?,
+        path.realm,
+        path.area,
+        path.resource,
+    )
 }
 
 pub(crate) fn scoped_stream_detail(
@@ -166,16 +193,30 @@ pub(crate) fn scoped_stream_detail(
     path: &ResourcePath<'_>,
     family: Option<u64>,
 ) -> Result<StreamResourceDetail, String> {
-    if let Some(family) = family {
-        let family = crate::runtime::routing::RouteFamily::try_from(family)
-            .map_err(|_| "Invalid Stream route family".to_string())?;
-        if let Some(result) =
-            runtime.stream_inventory_resource(family, path.realm, path.area, path.resource)
-        {
-            return result.map(StreamResourceDetail::from_stream);
+    let resource = if let Some(stream) = runtime.stream_inspection() {
+        match stream_route_family(family)? {
+            Some(family) => Some(stream.admin_inventory_resource(
+                family,
+                path.realm,
+                path.area,
+                path.resource,
+            )?),
+            None => stream.admin_find_resource(None, path.realm, path.area, path.resource)?,
         }
-    }
-    Ok(stream_detail(runtime, path, family))
+    } else {
+        cached_stream_resource(runtime, path, family)
+    };
+    Ok(resource.map_or_else(
+        || StreamResourceDetail::empty(path),
+        StreamResourceDetail::from_stream,
+    ))
+}
+
+fn stream_route_family(family: Option<u64>) -> Result<Option<RouteFamily>, String> {
+    family
+        .map(RouteFamily::try_from)
+        .transpose()
+        .map_err(|_| "Invalid Stream route family".to_string())
 }
 
 #[must_use]
@@ -184,25 +225,45 @@ pub fn stream_realm_watermark_detail(
     realm: &str,
     family: Option<u64>,
 ) -> StreamRealmWatermarkDetail {
-    let mut detail = runtime
-        .stream_realm_watermark_detail(realm)
+    scoped_stream_realm_watermark_detail(runtime, realm, family)
+        .unwrap_or_else(|_| cached_stream_realm_watermark_detail(runtime, realm, family))
+}
+
+pub(crate) fn scoped_stream_realm_watermark_detail(
+    runtime: &Runtime,
+    realm: &str,
+    family: Option<u64>,
+) -> Result<StreamRealmWatermarkDetail, String> {
+    if let Some(stream) = runtime.stream_inspection() {
+        return stream.admin_realm_watermark_detail(stream_route_family(family)?, realm);
+    }
+    Ok(cached_stream_realm_watermark_detail(runtime, realm, family))
+}
+
+fn cached_stream_realm_watermark_detail(
+    runtime: &Runtime,
+    realm: &str,
+    family: Option<u64>,
+) -> StreamRealmWatermarkDetail {
+    let read_model = runtime.admin_read_model();
+    let mut detail = read_model
+        .stream_realm_watermark(realm)
         .unwrap_or_else(|| StreamRealmWatermarkDetail::snapshot(realm, 0, 0, Vec::new()));
 
     if let Some(family) = family {
         detail
             .family_watermarks
             .retain(|watermark| watermark.family == family);
-        let streams = runtime
-            .stream_list_streams(Some(realm))
-            .into_iter()
-            .filter(|stream| stream.route_family == family && stream.committed_event_count > 0)
-            .collect::<Vec<_>>();
-        detail.area_count = streams
-            .iter()
-            .map(|stream| stream.area.as_str())
-            .collect::<std::collections::BTreeSet<_>>()
-            .len();
-        detail.resource_count = streams.len();
+        let mut areas = std::collections::BTreeSet::new();
+        let mut count = 0;
+        for stream in read_model.streams(Some(realm)) {
+            if stream.route_family == family && stream.committed_event_count > 0 {
+                areas.insert(stream.area);
+                count += 1;
+            }
+        }
+        detail.area_count = areas.len();
+        detail.resource_count = count;
     }
 
     detail
@@ -215,16 +276,41 @@ pub fn stream_area_watermark_detail(
     area: &str,
     family: Option<u64>,
 ) -> StreamAreaWatermarkDetail {
-    let mut detail = runtime
-        .stream_area_watermark_detail(realm, area)
+    scoped_stream_area_watermark_detail(runtime, realm, area, family)
+        .unwrap_or_else(|_| cached_stream_area_watermark_detail(runtime, realm, area, family))
+}
+
+pub(crate) fn scoped_stream_area_watermark_detail(
+    runtime: &Runtime,
+    realm: &str,
+    area: &str,
+    family: Option<u64>,
+) -> Result<StreamAreaWatermarkDetail, String> {
+    if let Some(stream) = runtime.stream_inspection() {
+        return stream.admin_area_watermark_detail(stream_route_family(family)?, realm, area);
+    }
+    Ok(cached_stream_area_watermark_detail(
+        runtime, realm, area, family,
+    ))
+}
+
+fn cached_stream_area_watermark_detail(
+    runtime: &Runtime,
+    realm: &str,
+    area: &str,
+    family: Option<u64>,
+) -> StreamAreaWatermarkDetail {
+    let read_model = runtime.admin_read_model();
+    let mut detail = read_model
+        .stream_area_watermark(realm, area)
         .unwrap_or_else(|| StreamAreaWatermarkDetail::snapshot(realm, area, 0, Vec::new()));
 
     if let Some(family) = family {
         detail
             .family_watermarks
             .retain(|watermark| watermark.family == family);
-        detail.resource_count = runtime
-            .stream_list_streams(Some(realm))
+        detail.resource_count = read_model
+            .streams(Some(realm))
             .into_iter()
             .filter(|stream| {
                 stream.route_family == family

@@ -172,3 +172,72 @@ fn should_allow_exact_resource_inventory_without_revealing_siblings() {
     assert!(result["next_cursor"].is_null());
     assert!(!result.to_string().contains("beta"));
 }
+
+fn seed_committed_stream(fixture: &crate::testkit::DomainRuntimeFixture) {
+    use crate::testkit::domain_internals::stream::{
+        CommitRecordsParams, EventPayload, StreamStore,
+    };
+    use fitz_stream::protocol::StreamWriteMode;
+
+    StreamStore::new(fixture.store())
+        .commit_records(CommitRecordsParams {
+            family: 1,
+            realm: "acme",
+            area: "jobs",
+            resource: "alpha",
+            expected_resource_next_offset: 0,
+            events: &[EventPayload {
+                body: bytes::Bytes::from_static(b"event"),
+                metadata: None,
+                discriminator: None,
+            }],
+            ingest_metadata: None,
+            mode: StreamWriteMode::Sync,
+        })
+        .unwrap();
+}
+
+#[test]
+fn should_resume_persisted_stream_inventory_after_an_empty_page() {
+    // Arrange
+    let fixture = crate::testkit::create_domain_runtime_fixture();
+    let runtime = fixture.runtime();
+    seed_committed_stream(&fixture);
+    let context = context("stream-reader", "stream://**#read");
+    let mut arguments = json!({ "route_family": 1, "scheme": "stream", "limit": 1 });
+    let first = page(&runtime, &context, &arguments).unwrap();
+    assert_eq!(first["items"], json!([]));
+    arguments["cursor"] = first["next_cursor"].clone();
+
+    // Act
+    let second = page(&runtime, &context, &arguments).unwrap();
+
+    // Assert
+    assert_eq!(second["items"][0]["resource"], "alpha");
+    assert_eq!(second["_meta"]["cached_projection"], false);
+}
+
+#[test]
+fn should_observe_committed_stream_timeline_after_startup() {
+    // Arrange
+    let fixture = crate::testkit::create_domain_runtime_fixture();
+    seed_committed_stream(&fixture);
+    let context = context("stream-reader", "stream://acme/jobs/alpha#read");
+
+    // Act
+    let result = McpToolRegistry::read_only()
+        .execute(
+            "inspect_resource_timeline",
+            &fixture.runtime(),
+            &context,
+            &super::super::McpCapabilityPolicy::read_only(),
+            Some(&json!({
+                "route_family": 1, "scheme": "stream", "realm": "acme", "area": "jobs", "resource": "alpha",
+            })),
+        )
+        .unwrap();
+
+    // Assert
+    assert_eq!(result["events"].as_array().unwrap().len(), 1);
+    assert_eq!(result["events"][0]["kind"], "observation");
+}

@@ -84,7 +84,7 @@ impl QueueFamilyState {
             let Ok(key) = Self::queue_key_for_route(family_id, &route) else {
                 continue;
             };
-            let Some(warm_actor) = self.actor_registry.get_mut(&key) else {
+            let Some(mut warm_actor) = self.actor_registry.get_mut(&key) else {
                 continue;
             };
             if warm_actor
@@ -586,7 +586,7 @@ impl QueueFamilyState {
         };
         let counts = if reconstructed {
             self.actor_registry
-                .get_mut(key)
+                .get(key)
                 .map_or(counts, |warm_actor| warm_actor.actor.live_counts())
         } else {
             counts

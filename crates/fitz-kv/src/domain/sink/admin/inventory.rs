@@ -43,6 +43,78 @@ impl KvFamilyRuntime<'_> {
         )))
     }
 
+    pub(super) fn admin_inventory_group_page(
+        &self,
+        family: fitz_core::runtime::routing::RouteFamily,
+        realm: Option<&str>,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<(Vec<String>, Option<String>), String> {
+        use cntryl_midge::Query;
+        use fitz_storage::utils::storage_key::{application_realm_start_after, prefix_range_end};
+
+        let tx = self
+            .core
+            .store
+            .begin(
+                key_layout::resolve_column_family(family)?,
+                crate::domain::TxMode::ReadOnly,
+            )
+            .map_err(|error| error.to_string())?;
+        let first = |query| {
+            tx.first_inventory_key(query)
+                .map_err(|error| error.to_string())
+        };
+        let mut names = Vec::new();
+        if let Some(realm) = realm {
+            let prefix = bytes::Bytes::from(key_layout::inventory_realm_prefix(realm));
+            let mut start = after.map_or_else(
+                || prefix.clone(),
+                |area| {
+                    bytes::Bytes::from(prefix_range_end(&key_layout::inventory_area_prefix(
+                        realm, area,
+                    )))
+                },
+            );
+            for _ in 0..limit {
+                let Some(key) = first(Query::new().prefix(prefix.clone()).start_key(start))? else {
+                    return Ok((names, None));
+                };
+                let (_, area, _) = key_layout::parse_inventory_metadata_key(&key)
+                    .ok_or_else(|| "invalid KV inventory key".to_string())?;
+                start = bytes::Bytes::from(prefix_range_end(&key_layout::inventory_area_prefix(
+                    realm, &area,
+                )));
+                names.push(area);
+            }
+            let more = first(Query::new().prefix(prefix).start_key(start))?.is_some();
+            let after = more.then(|| names.last().cloned()).flatten();
+            return Ok((names, after));
+        }
+        let mut start = application_realm_start_after(after);
+        let mut last = None;
+        // A mixed-domain database can have realms with no KV resources.
+        // Each page has a fixed realm probe budget even in that case.
+        for _ in 0..limit {
+            let Some(key) = first(Query::new().start_key(bytes::Bytes::from(start)))? else {
+                return Ok((names, None));
+            };
+            let end = key
+                .iter()
+                .position(|byte| *byte == lexkey::LexKey::SEPARATOR)
+                .ok_or_else(|| "missing KV inventory realm separator".to_string())?;
+            let realm = std::str::from_utf8(&key[..end]).map_err(|error| error.to_string())?;
+            start = prefix_range_end(&key[..=end]);
+            last = Some(realm.to_owned());
+            let prefix = bytes::Bytes::from(key_layout::inventory_realm_prefix(realm));
+            if first(Query::new().prefix(prefix))?.is_some() {
+                names.push(realm.to_owned());
+            }
+        }
+        let more = first(Query::new().start_key(bytes::Bytes::from(start)))?.is_some();
+        Ok((names, if more { last } else { None }))
+    }
+
     /// Page persisted inventory estimates in one known realm without scanning user values.
     pub(super) fn admin_inventory_page(
         &self,
@@ -109,6 +181,14 @@ impl KvFamilyRuntime<'_> {
         &self,
         family: Option<fitz_core::runtime::routing::RouteFamily>,
     ) -> Result<Vec<crate::control::admin::KvResourceInventoryEntry>, String> {
+        self.admin_inventory_scoped(family, None)
+    }
+
+    pub(super) fn admin_inventory_scoped(
+        &self,
+        family: Option<fitz_core::runtime::routing::RouteFamily>,
+        scope: Option<(&str, &str)>,
+    ) -> Result<Vec<crate::control::admin::KvResourceInventoryEntry>, String> {
         let families = if let Some(family) = family {
             vec![family.id()]
         } else {
@@ -123,7 +203,7 @@ impl KvFamilyRuntime<'_> {
 
         let mut entries = Vec::new();
         for family_id in families {
-            entries.extend(self.admin_inventory_for_family(u64::from(family_id))?);
+            entries.extend(self.admin_inventory_for_scope(u64::from(family_id), scope)?);
         }
         entries.sort_by(|left, right| {
             (
@@ -185,9 +265,10 @@ impl KvFamilyRuntime<'_> {
         )))
     }
 
-    pub(super) fn admin_inventory_for_family(
+    pub(super) fn admin_inventory_for_scope(
         &self,
         family_id: u64,
+        scope: Option<(&str, &str)>,
     ) -> Result<Vec<crate::control::admin::KvResourceInventoryEntry>, String> {
         let route_family = fitz_core::runtime::routing::RouteFamily::try_from(family_id)
             .map_err(|_| format!("invalid route family ID: {family_id}"))?;
@@ -197,18 +278,31 @@ impl KvFamilyRuntime<'_> {
             .store
             .begin(column_family, crate::domain::TxMode::ReadOnly)
             .map_err(|error| error.to_string())?;
-        let iterator = tx.scan_all().map_err(|error| error.to_string())?;
         let mut discovered = Vec::new();
-
-        for (key, value) in iterator {
-            let Some((realm, area, resource)) = key_layout::parse_inventory_metadata_key(&key)
-            else {
-                continue;
-            };
-            let estimate = decode_estimate(&value)?;
-            discovered.push((realm, area, resource, estimate));
+        let mut read = |key: &[u8], value: &[u8]| -> Result<(), String> {
+            if let Some((realm, area, resource)) = key_layout::parse_inventory_metadata_key(key) {
+                discovered.push((realm, area, resource, decode_estimate(value)?));
+            }
+            Ok(())
+        };
+        if let Some((realm, area)) = scope {
+            let prefix = key_layout::inventory_area_prefix(realm, area);
+            let rows = tx
+                .scan_inventory_prefix(prefix)
+                .map_err(|error| error.to_string())?;
+            for row in rows {
+                let (key, value) = row.map_err(|error| error.to_string())?;
+                read(&key, &value)?;
+            }
+        } else {
+            let rows = tx
+                .scan_inventory_metadata()
+                .map_err(|error| error.to_string())?;
+            for row in rows {
+                let (key, value) = row.map_err(|error| error.to_string())?;
+                read(&key, &value)?;
+            }
         }
-
         drop(tx);
 
         discovered

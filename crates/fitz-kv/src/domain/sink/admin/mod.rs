@@ -88,7 +88,7 @@ impl KvDomain {
         family_id: u64,
     ) -> Result<Vec<crate::control::admin::KvResourceInventoryEntry>, String> {
         let mut core = self.admin_core();
-        KvFamilyRuntime { core: &mut core }.admin_inventory_for_family(family_id)
+        KvFamilyRuntime { core: &mut core }.admin_inventory_for_scope(family_id, None)
     }
 
     /// Build an admin inventory snapshot for the requested route family scope.
@@ -101,6 +101,35 @@ impl KvDomain {
     ) -> Result<Vec<crate::control::admin::KvResourceInventoryEntry>, String> {
         let mut core = self.admin_core();
         KvFamilyRuntime { core: &mut core }.admin_inventory(family)
+    }
+
+    /// Page the named realms or areas containing committed KV metadata.
+    ///
+    /// # Errors
+    /// Returns a storage, key decoding, or family selection error.
+    pub fn admin_inventory_group_page(
+        &self,
+        family: RouteFamily,
+        realm: Option<&str>,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<(Vec<String>, Option<String>), String> {
+        let mut core = self.admin_core();
+        KvFamilyRuntime { core: &mut core }.admin_inventory_group_page(family, realm, after, limit)
+    }
+
+    /// List legacy KV inventory metrics for one realm and area.
+    ///
+    /// # Errors
+    /// Returns storage or estimate-refresh errors.
+    pub fn admin_inventory_area(
+        &self,
+        family: Option<RouteFamily>,
+        realm: &str,
+        area: &str,
+    ) -> Result<Vec<crate::control::admin::KvResourceInventoryEntry>, String> {
+        let mut core = self.admin_core();
+        KvFamilyRuntime { core: &mut core }.admin_inventory_scoped(family, Some((realm, area)))
     }
 
     ///

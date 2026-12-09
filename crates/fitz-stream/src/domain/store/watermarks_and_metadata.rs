@@ -281,16 +281,17 @@ impl StreamStore {
     ) -> Result<u64, String> {
         self.ensure_layout_activation_for_family(family)?;
 
+        let txn = super::read_support::begin_read_tx(self, family, "Stream area watermark")?;
+        Self::area_visible_end_in(&txn, realm, area)
+    }
+
+    pub(super) fn area_visible_end_in(
+        txn: &cntryl_midge::Transaction,
+        realm: &str,
+        area: &str,
+    ) -> Result<u64, String> {
         let key = encode_watermark_key(realm, area);
         let counter_key = encode_area_counter_key(realm, area);
-
-        let txn = self
-            .db
-            .begin_tx(
-                family_to_storage_partition(family),
-                cntryl_midge::TransactionMode::ReadOnly,
-            )
-            .map_err(|e| format!("failed to begin tx: {e:?}"))?;
         // The advisory row stores an inclusive offset; the counter stores the
         // exclusive next offset and commits atomically with the records. An
         // absent counter in this layout contributes no committed offset.
@@ -400,16 +401,16 @@ impl StreamStore {
     pub(crate) fn realm_visible_end(&self, family: u64, realm: &str) -> Result<u64, String> {
         self.ensure_layout_activation_for_family(family)?;
 
+        let txn = super::read_support::begin_read_tx(self, family, "Stream realm watermark")?;
+        Self::realm_visible_end_in(&txn, realm)
+    }
+
+    pub(super) fn realm_visible_end_in(
+        txn: &cntryl_midge::Transaction,
+        realm: &str,
+    ) -> Result<u64, String> {
         let key = crate::domain::storage::encode_realm_watermark_key(realm);
         let counter_key = encode_realm_counter_key(realm);
-
-        let txn = self
-            .db
-            .begin_tx(
-                family_to_storage_partition(family),
-                cntryl_midge::TransactionMode::ReadOnly,
-            )
-            .map_err(|e| format!("failed to begin tx: {e:?}"))?;
         // The advisory row stores an inclusive offset; the counter already
         // stores the exclusive next offset, and commits it atomically with the
         // records. An absent counter in this layout contributes no committed

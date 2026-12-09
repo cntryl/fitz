@@ -56,6 +56,51 @@ fn append_event_at(
 }
 
 #[test]
+fn should_reject_snapshot_batch_after_resource_recreation() {
+    // Arrange
+    use crate::domain::sink::model::StreamDomainCommand;
+    use crate::domain::store::EventPayload;
+
+    let context = setup_test_context();
+    let family = context.family;
+    let route = "stream://acme/jobs/orders";
+    let store = &context.sink.config.stream_store;
+    append_event_at(store, family, 0);
+    let fence = store
+        .resource_drop_fence(family.as_u64(), "acme", "jobs", "orders")
+        .unwrap();
+    assert_eq!(super::drop::drop_stream(&context, route).as_ref(), &[0]);
+    append_event_at(store, family, 0);
+
+    // Act
+    let result = context
+        .sink
+        .dispatch_family_snapshot_command(Some(family), "test restore", |reply| {
+            StreamDomainCommand::RestoreSnapshotBatch {
+                route: route.to_owned(),
+                expected_offset: 1,
+                fence,
+                events: vec![EventPayload {
+                    body: Bytes::from_static(b"next snapshot event"),
+                    metadata: None,
+                    discriminator: None,
+                }],
+                reply,
+            }
+        })
+        .unwrap();
+
+    // Assert
+    assert_eq!(result.unwrap_err(), "ERR_STREAM_DROPPED");
+    assert_eq!(
+        store
+            .get_next_resource_offset(family.as_u64(), "acme", "jobs", "orders")
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
 fn should_round_trip_readable_stream_history_for_selected_scope() {
     // Arrange
     let context = setup_test_context();
@@ -326,7 +371,7 @@ fn should_capture_empty_stream_realm_pattern_without_resources() {
 }
 
 #[test]
-fn should_wait_for_snapshot_capture_when_family_actor_is_delayed() {
+fn should_capture_snapshot_while_family_actor_is_delayed() {
     // Arrange
     let context = setup_test_context();
     let family = context.family;
@@ -351,19 +396,15 @@ fn should_wait_for_snapshot_capture_when_family_actor_is_delayed() {
     });
 
     // Act
-    let early_result = result_rx.recv_timeout(Duration::from_millis(1_200));
+    let result = result_rx.recv_timeout(Duration::from_secs(1));
     release_tx
         .send(())
         .expect("release the Stream family actor");
-    let result = match early_result {
-        Err(crossbeam_channel::RecvTimeoutError::Timeout) => result_rx
-            .recv_timeout(Duration::from_secs(1))
-            .expect("receive snapshot after the actor is released"),
-        other => panic!("snapshot returned while its actor was blocked: {other:?}"),
-    };
 
     // Assert
-    assert!(result.is_ok());
+    assert!(result
+        .expect("capture did not wait on the blocked actor")
+        .is_ok());
 }
 
 #[test]

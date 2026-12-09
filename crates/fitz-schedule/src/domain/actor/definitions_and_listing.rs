@@ -488,6 +488,7 @@ impl ScheduleActor {
             delivery_mode,
             payload: payload.clone(),
         });
+        self.admin_changed_routes.insert(route.to_string());
         self.list_entries_by_route
             .insert(route.to_string(), entry.clone());
         if let Some(index) = current_index {
@@ -505,8 +506,9 @@ impl ScheduleActor {
             return;
         }
 
-        self.list_entries_by_route
-            .remove(&self.list_entries[index].route);
+        let route = &self.list_entries[index].route;
+        self.admin_changed_routes.insert(route.clone());
+        self.list_entries_by_route.remove(route);
         self.list_entries.swap_remove(index);
         if let Some(swapped_entry) = self.list_entries.get(index) {
             if let Some(swapped_def) = self.schedules.get_mut(&swapped_entry.route) {

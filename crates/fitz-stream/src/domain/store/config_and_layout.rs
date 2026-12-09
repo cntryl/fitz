@@ -22,6 +22,21 @@ pub(super) fn before_next_layout_commit_for_tests(hook: Box<dyn FnOnce()>) {
 use parking_lot::Mutex;
 use std::{collections::HashMap, sync::Arc};
 
+// Increment when the set of persisted row codecs requires another legacy scrub.
+// A receipt does not certify the bytes of future writes. Midge checks storage
+// integrity and the Stream decoder validates records again when they are read.
+const STREAM_VALIDATION_VERSION: [u8; 1] = [1];
+
+fn validation_receipt_key() -> Vec<u8> {
+    fitz_storage::utils::storage_key::domain_marker_encoder(
+        "",
+        fitz_storage::utils::storage_key::DomainKeyspace::Stream,
+        KeyPrefix::ValidationReceipt as u8,
+        0,
+    )
+    .into_vec()
+}
+
 fn u64_to_u32_saturating(value: u64) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
@@ -268,6 +283,47 @@ impl StreamStore {
         Ok(())
     }
 
+    pub(crate) fn validate_state_on_startup(&self) -> Result<(), String> {
+        for family in self.column_family_ids()?.into_iter().filter(|id| *id != 0) {
+            let key = validation_receipt_key();
+            let mut txn = self
+                .db
+                .begin_tx(
+                    u64_to_u32_saturating(family),
+                    cntryl_midge::TransactionMode::ReadWrite,
+                )
+                .map_err(|error| format!("open Stream validation receipt: {error}"))?;
+            let receipt = txn
+                .get(&key)
+                .map_err(|error| format!("read Stream validation receipt: {error}"))?;
+            if receipt.as_deref() == Some(&STREAM_VALIDATION_VERSION) {
+                for key in [
+                    super::encode_global_counter_key(),
+                    super::encode_global_watermark_key(),
+                    super::encode_family_writer_epoch_key(),
+                ] {
+                    if let Some(value) = txn
+                        .get(&key)
+                        .map_err(|error| format!("read Stream family ordering state: {error}"))?
+                    {
+                        Self::validate_persisted_row(&key, &value).map_err(|(category, error)| {
+                            format!("stream validation failed: family={family} key_category={category} error={error}")
+                        })?;
+                    }
+                }
+                continue;
+            }
+            self.validate_persisted_state_for_family(family)?;
+            txn.assert_value(key.clone(), receipt.map(|value| value.to_vec()))
+                .map_err(|error| format!("fence Stream validation receipt: {error}"))?;
+            txn.put(key, STREAM_VALIDATION_VERSION.to_vec(), None)
+                .map_err(|error| format!("write Stream validation receipt: {error}"))?;
+            txn.commit(self.sync_write_options)
+                .map_err(|error| format!("commit Stream validation receipt: {error}"))?;
+        }
+        Ok(())
+    }
+
     /// # Errors
     ///
     /// Returns an error if column families cannot be listed or if any persisted
@@ -431,25 +487,39 @@ impl StreamStore {
             KeyPrefix::GlobalWatermark => WatermarkValue::decode(value)
                 .map(|_| ())
                 .map_err(|error| ("global_watermark", error)),
-            KeyPrefix::CursorState => {
-                if value.len() == 2 && value[0] == 1 {
-                    Ok(())
-                } else {
-                    Err((
-                        "cursor_state",
-                        "invalid cursor state version or budget".to_string(),
-                    ))
-                }
-            }
+            KeyPrefix::CursorState => Self::validate_cursor_state(value),
             KeyPrefix::PayloadBlob => super::decode_payload_blob(value)
                 .map(|_| ())
                 .map_err(|error| ("payload_blob", error)),
+            KeyPrefix::ValidationReceipt => Self::validate_receipt(value),
             KeyPrefix::Staging
             | KeyPrefix::LayoutMarker
             | KeyPrefix::ResourceDiscriminator
             | KeyPrefix::AreaDiscriminator
             | KeyPrefix::RealmDiscriminator
             | KeyPrefix::GlobalDiscriminator => Ok(()),
+        }
+    }
+
+    fn validate_receipt(value: &[u8]) -> Result<(), (&'static str, String)> {
+        if value.len() == STREAM_VALIDATION_VERSION.len() {
+            Ok(())
+        } else {
+            Err((
+                "validation_receipt",
+                "invalid validation receipt".to_string(),
+            ))
+        }
+    }
+
+    fn validate_cursor_state(value: &[u8]) -> Result<(), (&'static str, String)> {
+        if value.len() == 2 && value[0] == 1 {
+            Ok(())
+        } else {
+            Err((
+                "cursor_state",
+                "invalid cursor state version or budget".to_string(),
+            ))
         }
     }
 
@@ -560,13 +630,13 @@ impl StreamStore {
                 LayoutActivationFailure::Other(format!("cursor tx failed: {error:?}"))
             })?;
         let key = encode_cursor_state_key();
-        if txn
-            .get(&key)
-            .map_err(|error| {
-                LayoutActivationFailure::Other(format!("cursor read failed: {error:?}"))
-            })?
-            .is_none()
-        {
+        let state = txn.get(&key).map_err(|error| {
+            LayoutActivationFailure::Other(format!("cursor read failed: {error:?}"))
+        })?;
+        if let Some(state) = state {
+            Self::validate_cursor_state(&state)
+                .map_err(|(_, error)| LayoutActivationFailure::Other(error))?;
+        } else {
             txn.put(key, vec![1, 1], None).map_err(|error| {
                 LayoutActivationFailure::Other(format!("cursor write failed: {error:?}"))
             })?;

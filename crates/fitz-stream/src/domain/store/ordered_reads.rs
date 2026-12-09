@@ -43,13 +43,24 @@ impl StreamStore {
     ///
     /// Returns an error if layout activation, storage transaction creation,
     /// page scanning, page decoding, or discriminator loading fails.
-    #[allow(clippy::too_many_lines)]
     pub fn read_resource_with_filter(
         &self,
         params: &ReadResourceParams,
         filter: Option<&StreamFilterSet>,
     ) -> Result<(Vec<StreamReadItem>, ReadCursor), String> {
         self.ensure_layout_activation_for_family(params.family)?;
+        let txn = begin_read_tx(self, params.family, "resource")?;
+        self.read_resource_from_snapshot(&txn, params, filter, self.now_epoch_ms())
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn read_resource_from_snapshot(
+        &self,
+        txn: &cntryl_midge::Transaction,
+        params: &ReadResourceParams<'_>,
+        filter: Option<&StreamFilterSet>,
+        now_epoch_ms: u64,
+    ) -> Result<(Vec<StreamReadItem>, ReadCursor), String> {
         if params.limit == 0 {
             return Ok((
                 Vec::new(),
@@ -66,9 +77,8 @@ impl StreamStore {
         }
         let route = stream_route(params.realm, params.area, params.resource);
 
-        let txn = begin_read_tx(self, params.family, "resource")?;
         let (results, fragments_exhausted) = bounded_fragment_rows(
-            &txn,
+            txn,
             encode_compact_resource_page_key(
                 params.realm,
                 params.area,
@@ -92,7 +102,6 @@ impl StreamStore {
         let max_bytes_limit = bounded_max_bytes(params.max_bytes, self.response_payload_limit);
         let mut has_more = false;
         let mut previous_fragment_end = None;
-        let now_epoch_ms = self.now_epoch_ms();
 
         'page_scan: for (key_bytes, value_bytes) in results {
             let page_start = decode_resource_offset_from_key(&key_bytes)?;
@@ -135,7 +144,7 @@ impl StreamStore {
                 |_, record| Ok(record_is_expired(record.expires_at, now_epoch_ms)),
                 |resource_offset, _page_record| {
                     Self::load_optional_discriminator(
-                        &txn,
+                        txn,
                         &crate::domain::storage::encode_resource_discriminator_key(
                             params.realm,
                             params.area,
@@ -145,7 +154,7 @@ impl StreamStore {
                     )
                 },
                 |page_record, matches_filter| {
-                    resolve_blob_payload(&txn, &mut page_record.body, &mut page_record.metadata)?;
+                    resolve_blob_payload(txn, &mut page_record.body, &mut page_record.metadata)?;
                     Ok(stream_read_item_wire_bytes(
                         matches_filter,
                         route.as_str().len(),

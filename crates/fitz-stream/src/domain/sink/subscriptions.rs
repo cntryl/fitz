@@ -279,47 +279,96 @@ impl SubscriptionRegistry {
         count
     }
 
+    pub(super) fn inventory_groups(&self, realm: Option<&str>) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        for key in self.buckets.keys() {
+            if let Some((entry_realm, area, _)) = exact_selector(key) {
+                let name = match realm {
+                    Some(realm) if realm == entry_realm => area,
+                    None => entry_realm,
+                    _ => continue,
+                };
+                if !names.contains(name) {
+                    names.insert(name.to_owned());
+                }
+            }
+        }
+        names
+    }
+
+    pub(super) fn inventory_counts(&self, realm: &str, area: &str) -> HashMap<Arc<str>, usize> {
+        self.buckets
+            .iter()
+            .filter_map(|(key, bucket)| {
+                let (selector_realm, tail) = key.split_once('/')?;
+                let (selector_area, _) = tail.split_once('/')?;
+                let matches_realm = selector_realm == "*" || selector_realm == realm;
+                let matches_area = selector_area == "*" || selector_area == area;
+                (matches_realm && matches_area).then(|| (key.clone(), bucket.ids.len()))
+            })
+            .collect()
+    }
+
     pub(super) fn for_each_match(
         &self,
         parts: &fitz_core::runtime::routing::RouteTriplet<'_>,
         mut visit: impl FnMut(&Arc<str>, &BTreeSet<u64>, StreamRouteShape<'_>),
     ) {
-        // The canonical spelling is derived from the same grammar as SUBSCRIBE and READ.
-        use StreamRouteShape::{
-            Area, Global, GlobalFilterArea, GlobalFilterAreaResource, GlobalFilterResource, Realm,
-            RealmFilterResource, Resource,
-        };
-        let (realm, area, resource) = (parts.realm, parts.area, parts.resource);
-        let shapes = [
-            Resource {
-                realm,
-                area,
-                resource,
-            },
-            Area { realm, area },
-            RealmFilterResource { realm, resource },
-            Realm { realm },
-            GlobalFilterAreaResource { area, resource },
-            GlobalFilterArea { area },
-            GlobalFilterResource { resource },
-            Global,
-        ];
-        let count = if self.has_wildcards() {
-            shapes.len()
-        } else {
-            1
-        };
         if self.buckets.is_empty() {
             return;
         }
-        let mut key = String::with_capacity(realm.len() + area.len() + resource.len() + 2);
-        for shape in &shapes[..count] {
-            key.clear();
-            shape.write_canonical(&mut key);
-            if let Some((canonical, bucket)) = self.buckets.get_key_value(key.as_str()) {
-                visit(canonical, &bucket.ids, *shape);
-            }
-        }
+        for_each_matching_selector(
+            parts.realm,
+            parts.area,
+            parts.resource,
+            self.has_wildcards(),
+            |key, shape| {
+                if let Some((canonical, bucket)) = self.buckets.get_key_value(key) {
+                    visit(canonical, &bucket.ids, shape);
+                }
+            },
+        );
+    }
+}
+
+pub(super) fn exact_selector(selector: &str) -> Option<(&str, &str, &str)> {
+    let (realm, tail) = selector.split_once('/')?;
+    let (area, resource) = tail.split_once('/')?;
+    (!selector.contains('*')).then_some((realm, area, resource))
+}
+
+pub(super) fn for_each_matching_selector<'a>(
+    realm: &'a str,
+    area: &'a str,
+    resource: &'a str,
+    wildcard: bool,
+    mut visit: impl FnMut(&str, StreamRouteShape<'a>),
+) {
+    // Keep reads, subscriptions, and admin observations on the same route grammar.
+    use StreamRouteShape::{
+        Area, Global, GlobalFilterArea, GlobalFilterAreaResource, GlobalFilterResource, Realm,
+        RealmFilterResource, Resource,
+    };
+    let shapes = [
+        Resource {
+            realm,
+            area,
+            resource,
+        },
+        Area { realm, area },
+        RealmFilterResource { realm, resource },
+        Realm { realm },
+        GlobalFilterAreaResource { area, resource },
+        GlobalFilterArea { area },
+        GlobalFilterResource { resource },
+        Global,
+    ];
+    let count = if wildcard { shapes.len() } else { 1 };
+    let mut key = String::with_capacity(realm.len() + area.len() + resource.len() + 2);
+    for shape in &shapes[..count] {
+        key.clear();
+        shape.write_canonical(&mut key);
+        visit(&key, *shape);
     }
 }
 

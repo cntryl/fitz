@@ -1,3 +1,4 @@
+import { currentInventoryScope } from "@/features/resource/resource-scope";
 import { Show } from "@askrjs/askr/control";
 import { currentRoute } from "@askrjs/askr/router";
 import { Badge, Block } from "@askrjs/themes/components";
@@ -68,7 +69,7 @@ function parseLimit(value: string | null) {
 }
 
 function NoticeLandingPage() {
-  const inventory = createResourceInventoryQuery("notice");
+  const inventory = createResourceInventoryQuery("notice", currentInventoryScope());
   return (
     <DomainInventoryPage
       domain="notice"

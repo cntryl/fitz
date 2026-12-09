@@ -1,3 +1,5 @@
+import { apiParamsQuery, apiv1 } from "@/adapters";
+import { unwrapResponse } from "@/shared/errors/api";
 import {
   routeFamilyRequest,
   type RouteFamilyRequestOptions,
@@ -8,25 +10,7 @@ import {
 } from "./resource-domain-adapters";
 import type { DomainId, ResourceInventory, ResourceInventoryResource } from "./resource-models";
 
-const RESOURCE_INVENTORY_CONCURRENCY = 4;
-
-async function mapWithConcurrency<T, R>(items: T[], worker: (item: T) => Promise<R>): Promise<R[]> {
-  const results = Array.from<R | undefined>({ length: items.length });
-  let nextIndex = 0;
-
-  async function run() {
-    while (nextIndex < items.length) {
-      const currentIndex = nextIndex++;
-      results[currentIndex] = await worker(items[currentIndex]);
-    }
-  }
-
-  await Promise.all(
-    Array.from({ length: Math.min(RESOURCE_INVENTORY_CONCURRENCY, items.length) }, () => run()),
-  );
-
-  return results as R[];
-}
+export type InventoryScope = { realm?: string; area?: string; after?: string };
 
 export function mapInventoryResource(entry: InventoryResourceEntry): ResourceInventoryResource {
   const resource: ResourceInventoryResource = {
@@ -89,29 +73,82 @@ export function mapInventoryResource(entry: InventoryResourceEntry): ResourceInv
 
 export async function getResourceInventory(
   domain: DomainId,
-  options: RouteFamilyRequestOptions = {},
+  options: RouteFamilyRequestOptions & InventoryScope = {},
 ): Promise<ResourceInventory> {
-  const { family, requestOptions } = routeFamilyRequest(options);
-  const adapter = getResourceInventoryAdapter(domain);
-  const realms = await adapter.listRealms(family, requestOptions);
-  const inventoryRealms = await mapWithConcurrency(realms, async ({ realm }) => {
-    const areas = await adapter.listAreas(realm, family, requestOptions);
-    const inventoryAreas = await mapWithConcurrency(areas, async ({ area }) => {
-      const resourceEntries = (
-        await adapter.listResources({ area, realm }, family, requestOptions)
-      ).map(mapInventoryResource);
-
+  const { realm, area, after, ...request } = options;
+  const { family, requestOptions } = routeFamilyRequest(request);
+  if (domain === "kv") {
+    const page = unwrapResponse(
+      await apiv1.listKvInventory(
+        apiParamsQuery({ family }, { realm, area, after }, requestOptions),
+      ),
+      "Unable to load KV inventory",
+    );
+    const nextAfter = page.next_after ?? undefined;
+    if (!realm) {
       return {
-        area,
-        resourceEntries,
-        resources: resourceEntries.map((entry) => entry.resource),
+        domain,
+        nextAfter,
+        realms: page.entries.map((entry) => ({ realm: entry.resource, areas: [] })),
       };
-    });
-
-    return { areas: inventoryAreas, realm };
-  });
-
-  return { domain, realms: inventoryRealms };
+    }
+    if (!area) {
+      return {
+        domain,
+        nextAfter,
+        realms: [
+          {
+            realm,
+            areas: page.entries.map((entry) => ({
+              area: entry.resource,
+              resources: [],
+              resourceEntries: [],
+            })),
+          },
+        ],
+      };
+    }
+    const resourceEntries = page.entries.map(mapInventoryResource);
+    return {
+      domain,
+      nextAfter,
+      realms: [
+        {
+          realm,
+          areas: [
+            { area, resourceEntries, resources: resourceEntries.map((entry) => entry.resource) },
+          ],
+        },
+      ],
+    };
+  }
+  const adapter = getResourceInventoryAdapter(domain);
+  if (!realm) {
+    const realms = await adapter.listRealms(family, requestOptions);
+    return { domain, realms: realms.map(({ realm }) => ({ realm, areas: [] })) };
+  }
+  if (!area) {
+    const areas = await adapter.listAreas(realm, family, requestOptions);
+    return {
+      domain,
+      realms: [
+        { realm, areas: areas.map(({ area }) => ({ area, resources: [], resourceEntries: [] })) },
+      ],
+    };
+  }
+  const entries = await adapter.listResources({ area, realm }, family, requestOptions);
+  const resourceEntries = entries.map(mapInventoryResource);
+  return {
+    domain,
+    realms: [
+      {
+        realm,
+        areas: [
+          { area, resourceEntries, resources: resourceEntries.map((entry) => entry.resource) },
+        ],
+      },
+    ],
+  };
 }
 
 export const resourceService = {

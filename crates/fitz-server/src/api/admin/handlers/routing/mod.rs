@@ -1,5 +1,6 @@
 // ! Main HTTP request handler for admin API
 
+mod domain_inventory;
 mod hierarchical_get;
 mod hierarchical_mutations;
 

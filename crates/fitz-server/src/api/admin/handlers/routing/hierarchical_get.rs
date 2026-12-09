@@ -2,6 +2,7 @@ use super::super::collections_and_details::{
     handle_areas_collection, handle_realms_collection, handle_resource_detail,
     handle_resources_collection,
 };
+use super::domain_inventory::{kv_inventory, stream_inventory};
 use super::{
     error_response, json_response, not_found, parse_domain_path, parse_event_limit,
     parse_optional_allowed_family_param, parse_optional_u64_param,
@@ -93,6 +94,7 @@ fn handle_domain_collection_routes(
         ["inventory"] if scheme == "stream" => {
             Some(stream_inventory(uri, runtime, principal, scope))
         }
+        ["inventory"] if scheme == "kv" => Some(kv_inventory(uri, runtime, principal, scope)),
         ["search"] if scheme == "stream" => {
             let request = match build_stream_search_request(uri, principal, scope) {
                 Ok(request) => request,
@@ -145,49 +147,6 @@ fn handle_domain_collection_routes(
     response
 }
 
-fn stream_inventory(
-    uri: &hyper::Uri,
-    runtime: &Runtime,
-    principal: &AdminPrincipal,
-    family_scope: AdminFamilyScope,
-) -> Response {
-    use crate::domains::stream::admin::StreamInventoryScope;
-    use crate::runtime::routing::RouteFamily;
-
-    let family = match require_concrete_route_family(family_scope, uri, principal) {
-        Ok(family) => RouteFamily::try_from(family).expect("admin route family is validated"),
-        Err(response) => return *response,
-    };
-    let limit = match parse_admin_record_limit(uri) {
-        Ok(limit) => limit,
-        Err(response) => return *response,
-    };
-    let realm = list::parse_optional_string_query_param(uri, "realm");
-    let area = list::parse_optional_string_query_param(uri, "area");
-    let after = list::parse_optional_string_query_param(uri, "after");
-    if [&realm, &area, &after]
-        .into_iter()
-        .flatten()
-        .any(|segment| {
-            segment.len() > fitz_core::utils::route_shape::MAX_ROUTE_BYTES
-                || segment.contains(['/', '*'])
-                || fitz_core::utils::route_shape::contains_control_character(segment)
-        })
-    {
-        return error_response(StatusCode::BAD_REQUEST, "Invalid Stream inventory segment");
-    }
-    let scope = match (realm.as_deref(), area.as_deref()) {
-        (None, None) => StreamInventoryScope::Realms,
-        (Some(realm), None) => StreamInventoryScope::Areas { realm },
-        (Some(realm), Some(area)) => StreamInventoryScope::Resources { realm, area },
-        (None, Some(_)) => return error_response(StatusCode::BAD_REQUEST, "Area requires a realm"),
-    };
-    match runtime.stream_inventory_page(family, scope, after.as_deref(), limit) {
-        Ok(page) => json_response(page),
-        Err(error) => error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
-    }
-}
-
 fn handle_resource_collection_routes(
     uri: &hyper::Uri,
     runtime: &Arc<Runtime>,
@@ -195,57 +154,60 @@ fn handle_resource_collection_routes(
     scheme: &str,
     tail: &[&str],
 ) -> Option<Response> {
-    let response =
-        match tail {
-            ["realms"] => Some(handle_realms_collection(scheme, runtime, scope.filter())),
-            ["realms", realm, "watermarks"] if scheme == "stream" => Some(json_response(
-                list::stream_realm_watermark_detail(runtime.as_ref(), realm, scope.filter()),
-            )),
-            ["realms", realm] if scheme == "queue" => Some(json_response(
-                list::queue_realm_detail(runtime.as_ref(), realm, scope.filter()),
-            )),
-            ["realms", realm] => Some(json_response(list::RealmDetail {
-                realm: (*realm).to_string(),
-            })),
-            ["realms", realm, "areas"] => Some(handle_areas_collection(
-                scheme,
-                runtime,
-                realm,
-                scope.filter(),
-            )),
-            ["realms", realm, "areas", area, "watermarks"] if scheme == "stream" => {
-                Some(json_response(list::stream_area_watermark_detail(
-                    runtime.as_ref(),
-                    realm,
-                    area,
-                    scope.filter(),
-                )))
-            }
-            ["realms", realm, "areas", area] if scheme == "queue" => Some(json_response(
-                list::queue_area_detail(runtime.as_ref(), realm, area, scope.filter()),
-            )),
-            ["realms", realm, "areas", area] => Some(json_response(list::AreaDetail {
-                realm: (*realm).to_string(),
-                area: (*area).to_string(),
-            })),
-            ["realms", realm, "areas", area, "resources"] => Some(handle_resources_collection(
-                scheme,
-                runtime,
-                realm,
-                area,
-                scope.filter(),
-            )),
-            ["realms", realm, "areas", area, "resources", resource] => {
-                let family = match resource_family_filter(scope, uri, scheme) {
-                    Ok(family) => family,
-                    Err(response) => return Some(*response),
-                };
-                Some(handle_resource_detail(
-                    scheme, runtime, realm, area, resource, family,
-                ))
-            }
-            _ => None,
-        };
+    let response = match tail {
+        ["realms"] => Some(handle_realms_collection(scheme, runtime, scope.filter())),
+        ["realms", realm, "watermarks"] if scheme == "stream" => Some(
+            list::scoped_stream_realm_watermark_detail(runtime, realm, scope.filter()).map_or_else(
+                |error| error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
+                json_response,
+            ),
+        ),
+        ["realms", realm] if scheme == "queue" => Some(json_response(list::queue_realm_detail(
+            runtime.as_ref(),
+            realm,
+            scope.filter(),
+        ))),
+        ["realms", realm] => Some(json_response(list::RealmDetail {
+            realm: (*realm).to_string(),
+        })),
+        ["realms", realm, "areas"] => Some(handle_areas_collection(
+            scheme,
+            runtime,
+            realm,
+            scope.filter(),
+        )),
+        ["realms", realm, "areas", area, "watermarks"] if scheme == "stream" => Some(
+            list::scoped_stream_area_watermark_detail(runtime, realm, area, scope.filter())
+                .map_or_else(
+                    |error| error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
+                    json_response,
+                ),
+        ),
+        ["realms", realm, "areas", area] if scheme == "queue" => Some(json_response(
+            list::queue_area_detail(runtime.as_ref(), realm, area, scope.filter()),
+        )),
+        ["realms", realm, "areas", area] => Some(json_response(list::AreaDetail {
+            realm: (*realm).to_string(),
+            area: (*area).to_string(),
+        })),
+        ["realms", realm, "areas", area, "resources"] => Some(handle_resources_collection(
+            scheme,
+            runtime,
+            realm,
+            area,
+            scope.filter(),
+        )),
+        ["realms", realm, "areas", area, "resources", resource] => {
+            let family = match resource_family_filter(scope, uri, scheme) {
+                Ok(family) => family,
+                Err(response) => return Some(*response),
+            };
+            Some(handle_resource_detail(
+                scheme, runtime, realm, area, resource, family,
+            ))
+        }
+        _ => None,
+    };
 
     response
 }
@@ -840,6 +802,7 @@ fn build_stream_search_request(
     scope: AdminFamilyScope,
 ) -> Result<list::StreamSearchRequest, HttpError> {
     Ok(list::StreamSearchRequest {
+        cursor: list::parse_optional_string_query_param(uri, "cursor"),
         family: require_family_for_search(uri, principal, scope)?,
         realm: list::parse_optional_string_query_param(uri, "realm"),
         area: list::parse_optional_string_query_param(uri, "area"),

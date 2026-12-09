@@ -24,7 +24,6 @@ type LivePublishCandidate = (
 struct DueScanPlan {
     live_publish_candidates: Vec<LivePublishCandidate>,
     ack_retry_candidates: PendingAckRetryMap,
-    snapshot_dirty: bool,
 }
 
 impl ScheduleDomainRuntime<'_> {
@@ -32,17 +31,10 @@ impl ScheduleDomainRuntime<'_> {
         let DueScanPlan {
             live_publish_candidates,
             mut ack_retry_candidates,
-            snapshot_dirty,
         } = self.claim_due();
-        let had_live_handoffs =
-            self.deliver_claims(live_publish_candidates, &mut ack_retry_candidates);
-        let acknowledged_handoffs = self.acknowledge_delivered(ack_retry_candidates);
-
-        if snapshot_dirty || had_live_handoffs || acknowledged_handoffs {
-            self.schedule_admin_snapshot(false);
-        }
-
-        self.refresh_metrics_gauges();
+        self.deliver_claims(live_publish_candidates, &mut ack_retry_candidates);
+        self.acknowledge_delivered(ack_retry_candidates);
+        self.schedule_admin_snapshot(false);
     }
 
     pub(super) fn force_due_scan_for_tests(&mut self, ready_count: usize) {
@@ -60,7 +52,6 @@ impl ScheduleDomainRuntime<'_> {
     fn claim_due(&mut self) -> DueScanPlan {
         let mut live_publish_candidates = Vec::new();
         let mut ack_retry_candidates = PendingAckRetryMap::new();
-        let mut snapshot_dirty = false;
         let actor = &mut self.core.actor;
         let pending_ack_retries = &mut self.core.pending_ack_retries;
 
@@ -69,12 +60,9 @@ impl ScheduleDomainRuntime<'_> {
                 return DueScanPlan {
                     live_publish_candidates,
                     ack_retry_candidates,
-                    snapshot_dirty,
                 };
             }
-            if !actor.claim_due_fires().is_empty() {
-                snapshot_dirty = true;
-            }
+            actor.claim_due_fires();
 
             Self::collect_family_pending_fires(
                 self.core.route_family,
@@ -88,7 +76,6 @@ impl ScheduleDomainRuntime<'_> {
         DueScanPlan {
             live_publish_candidates,
             ack_retry_candidates,
-            snapshot_dirty,
         }
     }
 

@@ -1,3 +1,4 @@
+import { currentInventoryScope } from "@/features/resource/resource-scope";
 import DomainInventoryPage from "@/components/shared/domain-inventory-page";
 import {
   domainResourceInventoryRows,
@@ -11,7 +12,7 @@ function maybeCount(value: number | undefined) {
 }
 
 export default function SchedulePage() {
-  const inventory = createResourceInventoryQuery("schedule");
+  const inventory = createResourceInventoryQuery("schedule", currentInventoryScope());
   const rows = domainResourceInventoryRows(inventory.data);
   const hasPendingClaims = rows.some((row) => (row.pendingClaims ?? 0) > 0);
   const scheduleMetricColumns: readonly DomainResourceMetricColumn[] = [

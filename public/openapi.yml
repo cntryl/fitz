@@ -1427,6 +1427,35 @@ paths:
               schema:
                 $ref: "#/components/schemas/StreamResourceDetail"
 
+  /api/v1/{family}/kv/inventory:
+    get:
+      tags: [KV]
+      summary: Read one scope of committed KV inventory
+      operationId: listKvInventory
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/FamilyPath"
+        - { name: realm, in: query, schema: { type: string } }
+        - { name: area, in: query, schema: { type: string } }
+        - { name: after, in: query, schema: { type: string } }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50, minimum: 1, maximum: 100 }
+      responses:
+        "200":
+          description: Stored resource estimates. Reading a page does not rebuild estimates.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries, next_after]
+                properties:
+                  entries:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ResourceEntry"
+                  next_after:
+                    type: [string, "null"]
   /api/v1/{family}/stream/search:
     get:
       tags: [Stream]
@@ -1466,6 +1495,12 @@ paths:
         - name: q
           in: query
           required: false
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          required: false
+          description: Continuation from a page with the same scope and filters. A page can be empty and still have a continuation.
           schema:
             type: string
         - name: limit
@@ -5592,6 +5627,9 @@ components:
           type: integer
         has_more:
           type: boolean
+        next_cursor:
+          type: string
+          description: Search continuation when the response or scan budget is reached.
         records:
           type: array
           items:

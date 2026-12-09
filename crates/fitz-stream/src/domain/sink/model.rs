@@ -116,43 +116,6 @@ impl StreamStorageWriteOptions {
     }
 }
 
-pub(super) struct StreamAdminReadCommand {
-    pub(super) request: AdminStreamReadRequestOwned,
-    pub(super) reply: crossbeam_channel::Sender<
-        Result<
-            (
-                Vec<crate::domain::protocol::StreamReadItem>,
-                crate::domain::protocol::ReadCursor,
-            ),
-            String,
-        >,
-    >,
-}
-
-pub(super) struct AdminStreamReadRequestOwned {
-    pub(super) family: RouteFamily,
-    pub(super) realm: String,
-    pub(super) area: String,
-    pub(super) resource: String,
-    pub(super) from_offset: u64,
-    pub(super) limit: u64,
-    pub(super) discriminator: Option<String>,
-}
-
-impl AdminStreamReadRequestOwned {
-    pub(super) fn as_borrowed(&self) -> AdminStreamReadRequest<'_> {
-        AdminStreamReadRequest {
-            family: self.family,
-            realm: &self.realm,
-            area: &self.area,
-            resource: &self.resource,
-            from_offset: self.from_offset,
-            limit: self.limit,
-            discriminator: self.discriminator.clone(),
-        }
-    }
-}
-
 #[derive(Debug, Clone, Eq, Hash, PartialEq)]
 pub(super) struct StreamResourceScope {
     pub(super) family: RouteFamily,
@@ -340,19 +303,26 @@ pub(super) enum StreamDomainCommand {
         crossbeam_channel::Sender<Result<(), DeliveryError>>,
     ),
     ReadLiveCounts(crossbeam_channel::Sender<StreamLiveCounts>),
-    ReadResourceRecords(StreamAdminReadCommand),
     ReadResourceActivity(
         Vec<StreamResourceScope>,
-        crossbeam_channel::Sender<Vec<(usize, usize)>>,
+        crossbeam_channel::Sender<Vec<super::inventory::ResourceActivity>>,
     ),
-    CaptureStreamSnapshot(
-        crate::snapshot::SnapshotSelector,
-        crossbeam_channel::Sender<Result<crate::snapshot::SnapshotArtifact, String>>,
-    ),
-    RestoreStreamSnapshot(
-        crate::snapshot::SnapshotArtifact,
-        crossbeam_channel::Sender<Result<Vec<String>, String>>,
-    ),
+    ReadInventoryGroups {
+        realm: Option<String>,
+        reply: crossbeam_channel::Sender<std::collections::BTreeSet<String>>,
+    },
+    ReadInventoryActivity {
+        realm: String,
+        area: String,
+        reply: crossbeam_channel::Sender<super::compatibility_inventory::InventoryActivity>,
+    },
+    RestoreSnapshotBatch {
+        route: String,
+        expected_offset: u64,
+        fence: crate::domain::store::DropFence,
+        events: Vec<crate::domain::store::EventPayload>,
+        reply: crossbeam_channel::Sender<Result<u64, String>>,
+    },
     RefreshAdminSnapshotIfDirty(crossbeam_channel::Sender<()>),
     RunMaintenance {
         family: u64,
@@ -413,6 +383,7 @@ pub(super) struct StreamDomainConfig {
     pub(super) cursor_integrity_key: Arc<[u8; 32]>,
     pub(super) router: Arc<Router>,
     pub(super) admin_projection: Arc<super::projection::StreamAdminProjection>,
+    pub(super) snapshot_restores: Arc<HashMap<RouteFamily, parking_lot::Mutex<()>>>,
     pub(super) admin_dirty_flags: Arc<HashMap<RouteFamily, Arc<AtomicBool>>>,
     pub(super) admin_provisioned_families: Vec<u64>,
     pub(super) admin_unprovisioned_owner: RouteFamily,
