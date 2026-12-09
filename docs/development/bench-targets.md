@@ -7,16 +7,16 @@ Cloud recovery qualification is a separate acceptance lane, not a throughput
 benchmark. It requires an exact source commit and immutable runtime and provider
 images supplied to the manual workflow.
 
-| Workflow | Coverage | Trigger |
+| Workflow | Coverage | Trigger (UTC) |
 | --- | --- | --- |
-| **Bench Tiers 1–3** (`bench-tiers.yml`) | Hot paths, subsystems, and system benches | Manual or daily |
-| **Bench Gates** (`bench-gates.yml`) | Tier 4 cross-component gates, ladders, and contention | Manual or weekly |
-| **Bench Endurance** (`bench-endurance.yml`) | Sustained pressure, concurrency, and queue drain workloads | Manual or weekly |
-| **Bench Soak** (`bench-soak.yml`) | Long-running workload for each broker domain | Manual or monthly |
-| **Qualification Cloud Recovery** (`qualification-cloud-recovery.yml`) | Explicit candidate-image recovery acceptance | Manual |
-| **Bench Run** (`bench-run.yml`) | Shared execution for every bench workflow | Reusable |
+| **Bench / Tiers 1–3** (`bench-tiers.yml`) | Hot paths, subsystems, and system benches | Manual or Monday at 05:17 |
+| **Bench / Tier 4 Gates** (`bench-gates.yml`) | Tier 4 cross-component gates, ladders, and contention | Manual or Wednesday at 05:17 |
+| **Bench / Endurance** (`bench-endurance.yml`) | Sustained pressure, concurrency, and queue drain workloads | Manual or Friday at 05:17 |
+| **Bench / Soak** (`bench-soak.yml`) | Long-running workload for each broker domain | Manual or the first of each month at 09:17 |
+| **Qualify / Cloud Recovery** (`qualification-cloud-recovery.yml`) | Explicit candidate-image recovery acceptance | Manual |
+| **Bench / Runner** (`bench-run.yml`) | Shared execution for every bench workflow | Reusable |
 
-Tiers 1–3 run one job per package and Gates run one job per domain; each job
+Tiers 1–3 run one job per package and Tier 4 Gates runs one job per domain. Each job
 builds its package once and runs its benches in sequence. Endurance and Soak
 run one job per workload because each workload lasts the full profile duration.
 

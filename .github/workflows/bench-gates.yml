@@ -1,5 +1,5 @@
-name: Bench Gates
-run-name: Bench Gates (${{ inputs.profile || 'standard' }})
+name: Bench / Tier 4 Gates
+run-name: Bench / Tier 4 Gates (${{ inputs.profile || 'standard' }})
 
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ on:
         options: [smoke, standard, full]
         default: standard
   schedule:
-    - cron: "37 14 * * 5"
+    - cron: "17 5 * * 3"
 
 permissions:
   contents: read

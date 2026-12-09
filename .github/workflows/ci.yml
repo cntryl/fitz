@@ -1,8 +1,6 @@
 name: CI
 
 on:
-  schedule:
-    - cron: "43 2 * * *"
   pull_request:
     branches:
       - develop
@@ -13,7 +11,7 @@ on:
       - main
   workflow_dispatch:
 
-# The event suffix keeps the nightly run from cancelling a push run on the same branch.
+# The event suffix keeps a manual run from cancelling a push run on the same branch.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
   cancel-in-progress: true

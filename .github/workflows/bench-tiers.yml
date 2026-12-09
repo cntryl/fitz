@@ -1,5 +1,5 @@
-name: Bench Tiers 1–3
-run-name: Bench Tiers 1–3 (${{ inputs.tier || 'all' }}, ${{ inputs.profile || 'standard' }})
+name: Bench / Tiers 1–3
+run-name: Bench / Tiers 1–3 (${{ inputs.tier || 'all' }}, ${{ inputs.profile || 'standard' }})
 
 on:
   workflow_dispatch:
@@ -15,7 +15,7 @@ on:
         options: [smoke, standard, full]
         default: standard
   schedule:
-    - cron: "13 5 * * *"
+    - cron: "17 5 * * 1"
 
 permissions:
   contents: read
