@@ -11,7 +11,7 @@ impl StreamFamilyState {
         let sessions = usize::from(
             self.actors
                 .get(scope)
-                .is_some_and(|actor| actor.has_active_session()),
+                .is_some_and(crate::domain::StreamActor::has_active_session),
         );
         let route = format!("stream://{}/{}/{}", scope.realm, scope.area, scope.resource);
         (sessions, self.subscriptions.matching_count(&route))

@@ -84,9 +84,9 @@ and a continuation when a page window contains realms from other domains.
 
 The admin browser requests one page for the current scope. The resource list
 uses a storage prefix seek outside the Stream actor and requests live counters
-only for the returned resources. An exact resource detail uses one metadata
-lookup plus live counters for that resource. Event payloads are loaded
-separately on request.
+only for the returned resources. Inventory scans bypass block cache insertion.
+An exact resource detail uses one metadata lookup plus live counters for that
+resource. Event payloads are loaded separately on request.
 
 #### List Stream Resources In An Area
 ```

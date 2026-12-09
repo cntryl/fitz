@@ -2,7 +2,7 @@
 
 use super::{encode_resource_meta_key, KeyPrefix, ResourceMetaValue, StreamStore};
 use bytes::Bytes;
-use cntryl_midge::{Query, Transaction};
+use cntryl_midge::{CacheFill, Query, Transaction};
 use fitz_storage::utils::storage_key::{self, DomainKeyspace};
 use serde::Serialize;
 
@@ -59,7 +59,7 @@ impl StreamStore {
             StreamInventoryScope::Areas { realm } => area_page(&transaction, realm, after, limit),
             StreamInventoryScope::Resources { realm, area } => resource_page(
                 &transaction,
-                encode_resource_meta_key(realm, area, ""),
+                &encode_resource_meta_key(realm, area, ""),
                 after,
                 limit,
             ),
@@ -98,15 +98,16 @@ fn decode_name(value: &[u8]) -> Result<&str, String> {
 
 fn resource_page(
     transaction: &Transaction,
-    prefix: Vec<u8>,
+    prefix: &[u8],
     after: Option<&str>,
     limit: usize,
 ) -> Result<StreamInventoryPage, String> {
     let mut query = Query::new()
-        .prefix(Bytes::copy_from_slice(&prefix))
+        .prefix(Bytes::copy_from_slice(prefix))
+        .cache_fill(CacheFill::Bypass)
         .limit(limit + 1);
     if let Some(after) = after {
-        let mut start = prefix.clone();
+        let mut start = prefix.to_vec();
         storage_key::push_segment(&mut start, after);
         query = query.start_key(Bytes::from(start));
     }
@@ -140,7 +141,7 @@ fn resource_page(
 
 fn first_key(transaction: &Transaction, query: Query) -> Result<Option<Bytes>, String> {
     transaction
-        .scan(&query.limit(1))
+        .scan(&query.cache_fill(CacheFill::Bypass).limit(1))
         .map_err(|error| format!("open Stream inventory seek: {error}"))?
         .next()
         .transpose()
