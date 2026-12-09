@@ -14,6 +14,8 @@ const DEFAULT_METRICS_PORT: u16 = 9090;
 const ENV_STORAGE_MEMTABLE_BYTES: &str = "FITZ_STORAGE_MEMTABLE_BYTES";
 const ENV_STORAGE_LEASE_TTL_SECS: &str = "FITZ_STORAGE_LEASE_TTL_SECS";
 const ENV_STORAGE_MEMORY_BUDGET_BYTES: &str = "FITZ_STORAGE_MEMORY_BUDGET_BYTES";
+const ENV_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES: &str =
+    "FITZ_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES";
 const ENV_STORAGE_CPU_MILLICORES: &str = "FITZ_STORAGE_CPU_MILLICORES";
 const ENV_QUEUE_WRITE_POLICY: &str = "FITZ_QUEUE_WRITE_POLICY";
 const ENV_QUEUE_LOSS_WINDOW_MS: &str = "FITZ_QUEUE_LOSS_WINDOW_MS";
@@ -404,6 +406,9 @@ impl<'a> StorageConfig<'a> {
         if let Some(error) = &config.storage_memory_budget_error {
             return Err(error.clone().into());
         }
+        if let Some(error) = &config.storage_cloud_wal_recovery_memory_error {
+            return Err(error.clone().into());
+        }
         if let Some(error) = &config.storage_cpu_error {
             return Err(error.clone().into());
         }
@@ -491,6 +496,9 @@ pub struct BootConfig {
     /// Optional explicit Midge engine memory budget in bytes.
     pub storage_memory_budget_bytes: Option<usize>,
     pub(crate) storage_memory_budget_error: Option<String>,
+    /// Optional explicit Midge cloud startup WAL recovery memory allowance.
+    pub storage_cloud_wal_recovery_memory_bytes: Option<usize>,
+    pub(crate) storage_cloud_wal_recovery_memory_error: Option<String>,
     /// Optional explicit Midge CPU budget in millicores.
     pub storage_cpu_millicores: Option<u32>,
     pub(crate) storage_cpu_error: Option<String>,
@@ -607,6 +615,31 @@ fn storage_memory_budget_bytes_from_env() -> (Option<usize>, Option<String>) {
     }
 }
 
+fn storage_cloud_wal_recovery_memory_bytes_from_env() -> (Option<usize>, Option<String>) {
+    let Ok(raw) = std::env::var(ENV_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES) else {
+        return (None, None);
+    };
+    if raw.trim().is_empty() {
+        return (None, None);
+    }
+
+    match raw.parse::<usize>() {
+        Ok(0) => (
+            None,
+            Some(format!(
+                "{ENV_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES} must be greater than 0"
+            )),
+        ),
+        Ok(bytes) => (Some(bytes), None),
+        Err(_) => (
+            None,
+            Some(format!(
+                "{ENV_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES} must be an unsigned integer byte count"
+            )),
+        ),
+    }
+}
+
 fn storage_cpu_millicores_from_env() -> (Option<u32>, Option<String>) {
     let Ok(raw) = std::env::var(ENV_STORAGE_CPU_MILLICORES) else {
         return (None, None);
@@ -652,9 +685,13 @@ fn route_families_from_env() -> Vec<u32> {
 
 fn apply_storage_resource_tuning_from_env(config: &mut BootConfig) {
     let (memory_budget_bytes, memory_budget_error) = storage_memory_budget_bytes_from_env();
+    let (cloud_wal_recovery_memory_bytes, cloud_wal_recovery_memory_error) =
+        storage_cloud_wal_recovery_memory_bytes_from_env();
     let (cpu_millicores, cpu_error) = storage_cpu_millicores_from_env();
     config.storage_memory_budget_bytes = memory_budget_bytes;
     config.storage_memory_budget_error = memory_budget_error;
+    config.storage_cloud_wal_recovery_memory_bytes = cloud_wal_recovery_memory_bytes;
+    config.storage_cloud_wal_recovery_memory_error = cloud_wal_recovery_memory_error;
     config.storage_cpu_millicores = cpu_millicores;
     config.storage_cpu_error = cpu_error;
 }
@@ -731,6 +768,8 @@ impl Default for BootConfig {
             storage_memtable: StorageMemtableConfig::from_env(),
             storage_memory_budget_bytes: None,
             storage_memory_budget_error: None,
+            storage_cloud_wal_recovery_memory_bytes: None,
+            storage_cloud_wal_recovery_memory_error: None,
             storage_cpu_millicores: None,
             storage_cpu_error: None,
             storage_lease_ttl_seconds,
@@ -933,6 +972,15 @@ impl BootConfig {
         self.storage_memory_budget_bytes = Some(bytes);
         self.storage_memory_budget_error = (bytes == 0)
             .then(|| format!("{ENV_STORAGE_MEMORY_BUDGET_BYTES} must be greater than 0"));
+        self
+    }
+
+    #[must_use]
+    pub fn with_storage_cloud_wal_recovery_memory_bytes(mut self, bytes: usize) -> Self {
+        self.storage_cloud_wal_recovery_memory_bytes = Some(bytes);
+        self.storage_cloud_wal_recovery_memory_error = (bytes == 0).then(|| {
+            format!("{ENV_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES} must be greater than 0")
+        });
         self
     }
 

@@ -170,10 +170,10 @@ async fn verify_reopened(server: &TestServer, report: &mut Report) -> Result<(),
 }
 
 async fn restart(path: &std::path::Path, report: &mut Report) -> Result<(), String> {
-    let reopened = bounded(
+    let reopened = Box::pin(bounded(
         TestServer::start_with_local_storage(path.to_string_lossy()),
         "broker reopen",
-    )
+    ))
     .await;
     let server = match reopened {
         Ok(server) => server,
@@ -215,10 +215,10 @@ async fn execute(config: Config) -> Result<(), String> {
     let mut report = Report::new(config, path.clone())?;
     report.save()?;
     eprintln!("Stream pressure artifact: {}", report.path.display());
-    let server = bounded(
+    let server = Box::pin(bounded(
         TestServer::start_with_local_storage(path.to_string_lossy()),
         "broker startup",
-    )
+    ))
     .await;
     let mut result = match server {
         Ok(server) => {
@@ -245,7 +245,7 @@ async fn execute(config: Config) -> Result<(), String> {
         }
     };
     if result.is_ok() {
-        result = restart(&path, &mut report).await;
+        result = Box::pin(restart(&path, &mut report)).await;
     }
     if result.is_ok() {
         if let Some(directory) = storage.0.take() {

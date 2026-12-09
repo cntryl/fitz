@@ -17,6 +17,45 @@ pub(crate) fn run(ctx: &mut StressContext) -> StressResult {
     execute(ctx).map_err(|error| StressError::new(error.to_string()))
 }
 
+async fn run_campaign(
+    ctx: &StressContext,
+    report: &mut Report,
+    server: &mut Option<TestServer>,
+) -> Result<(), BenchFailure> {
+    *server = Some(
+        Box::pin(io::bounded(async {
+            TestServer::start_with_local_storage(
+                report.local_storage_path.to_string_lossy().into_owned(),
+            )
+            .await
+            .map_err(BenchFailure::transport)
+        }))
+        .await?,
+    );
+    let mut generation = 0;
+    for count in report.counts.clone() {
+        for mode in [0, 1] {
+            generation += 1;
+            Box::pin(campaign::stage(
+                ctx, server, report, count, mode, generation, false,
+            ))
+            .await?;
+        }
+    }
+    Box::pin(campaign::stage(
+        ctx,
+        server,
+        report,
+        1,
+        0,
+        generation + 1,
+        true,
+    ))
+    .await?;
+    report.recovery_probe_passed = true;
+    Ok(())
+}
+
 fn execute(ctx: &mut StressContext) -> Result<(), BenchFailure> {
     let directory = StorageDirectory::new(StorageProfile::LocalDisk)?;
     let path = directory.path().expect("local storage").to_path_buf();
@@ -44,37 +83,8 @@ fn execute(ctx: &mut StressContext) -> Result<(), BenchFailure> {
     );
     report.save()?;
     let mut server = None;
-    let mut result: Result<(), BenchFailure> = shared_bench_runtime().block_on(async {
-        server = Some(
-            io::bounded(async {
-                TestServer::start_with_local_storage(
-                    report.local_storage_path.to_string_lossy().into_owned(),
-                )
-                .await
-                .map_err(BenchFailure::transport)
-            })
-            .await?,
-        );
-        let mut generation = 0;
-        for count in report.counts.clone() {
-            for mode in [0, 1] {
-                generation += 1;
-                campaign::stage(
-                    ctx,
-                    &mut server,
-                    &mut report,
-                    count,
-                    mode,
-                    generation,
-                    false,
-                )
-                .await?;
-            }
-        }
-        campaign::stage(ctx, &mut server, &mut report, 1, 0, generation + 1, true).await?;
-        report.recovery_probe_passed = true;
-        Ok(())
-    });
+    let mut result: Result<(), BenchFailure> =
+        shared_bench_runtime().block_on(Box::pin(run_campaign(ctx, &mut report, &mut server)));
     if let Err(error) = &result {
         report.failure = Some(error.to_string());
     }

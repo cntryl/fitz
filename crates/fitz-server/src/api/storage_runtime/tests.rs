@@ -123,6 +123,32 @@ fn should_apply_configured_midge_resource_budgets_to_open_options() {
     assert_eq!(open_options.cpu_budget_millicores(), cpu_budget_millicores);
 }
 
+#[test]
+fn should_apply_configured_cloud_wal_recovery_budget_to_midge_options() {
+    // Arrange
+    let recovery_bytes = 512 * 1024 * 1024;
+    let config = BootConfig::with_memory_storage()
+        .with_storage_cloud_wal_recovery_memory_bytes(recovery_bytes);
+    let temp_dir = TempDir::new().expect("temporary cloud cache");
+
+    // Act
+    let open_options = build_midge_open_options(
+        cntryl_midge::OpenOptions::cloud_simulated(
+            temp_dir.path(),
+            "fitz-recovery-budget",
+            "recovery-budget",
+        ),
+        &config,
+    )
+    .expect("build cloud options");
+
+    // Assert
+    assert_eq!(
+        open_options.cloud_wal_recovery_memory_budget_bytes(),
+        Some(recovery_bytes)
+    );
+}
+
 #[tokio::test]
 async fn should_open_storage_with_configured_midge_memtable_size() {
     // Arrange

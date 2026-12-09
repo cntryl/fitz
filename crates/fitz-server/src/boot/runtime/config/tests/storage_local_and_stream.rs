@@ -84,6 +84,28 @@ fn should_reject_invalid_storage_resource_budgets() {
 }
 
 #[test]
+#[serial]
+fn should_reject_zero_cloud_wal_recovery_memory_budget() {
+    with_config_env(
+        &[("FITZ_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES", "0")],
+        || {
+            // Arrange
+            let config = BootConfig::default();
+
+            // Act
+            let result = config.validate();
+
+            // Assert
+            assert!(result.is_err());
+            assert!(result
+                .unwrap_err()
+                .to_string()
+                .contains("FITZ_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES must be greater than 0"));
+        },
+    );
+}
+
+#[test]
 fn should_customize_stream_storage_layout() {
     // Arrange
 

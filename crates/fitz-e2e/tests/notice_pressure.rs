@@ -313,7 +313,7 @@ async fn should_push_notice_slow_receiver_limits() {
     report.save().expect("initial artifact");
     let mut server = None;
     // Act
-    let result = async {
+    let result = Box::pin(async {
         let configured =
             std::env::var("FITZ_NOTICE_PRESSURE_BURSTS").unwrap_or_else(|_| "100,1000".into());
         let bursts = configured
@@ -326,7 +326,12 @@ async fn should_push_notice_slow_receiver_limits() {
         }
         report.planned_bursts.clone_from(&bursts);
         report.save()?;
-        server = Some(bounded(60, async { TestServer::start().await.map_err(error) }).await?);
+        server = Some(
+            Box::pin(bounded(60, async {
+                TestServer::start().await.map_err(error)
+            }))
+            .await?,
+        );
         let active = server.as_ref().expect("startup completed");
         bounded(10, probe(active)).await?;
         report.baseline_passed = true;
@@ -336,7 +341,7 @@ async fn should_push_notice_slow_receiver_limits() {
         }
         report.recovery_passed = true;
         Ok::<_, String>(())
-    }
+    })
     .await;
     report.failure = result.err();
     if let Err(e) = report.save() {
