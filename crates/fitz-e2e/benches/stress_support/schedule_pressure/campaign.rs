@@ -33,7 +33,7 @@ pub async fn stage(
         ..Stage::default()
     });
     report.save()?;
-    let result = execute(ctx, server, report, count, mode, generation).await;
+    let result = Box::pin(execute(ctx, server, report, count, mode, generation)).await;
     if let Err(error) = &result {
         report.stages.last_mut().expect("stage exists").failure = Some(error.to_string());
     }
@@ -73,13 +73,13 @@ async fn execute(
     let restart_started = Instant::now();
     io::bounded(async { old.shutdown().await.map_err(BenchFailure::transport) }).await?;
     *server = Some(
-        io::bounded(async {
+        Box::pin(io::bounded(async {
             TestServer::start_with_local_storage(
                 report.local_storage_path.to_string_lossy().into_owned(),
             )
             .await
             .map_err(BenchFailure::transport)
-        })
+        }))
         .await?,
     );
     let active = server.as_ref().expect("restarted server");

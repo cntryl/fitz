@@ -268,7 +268,7 @@ async fn should_recover_rpc_admission_capacity_after_pressure() {
     report.save().expect("initial artifact");
     let mut server = None;
     // Act
-    let result = async {
+    let result = Box::pin(async {
         let stages =
             std::env::var("FITZ_RPC_PRESSURE_BURSTS").unwrap_or_else(|_| "1,32,256".into());
         let bursts = stages
@@ -281,7 +281,12 @@ async fn should_recover_rpc_admission_capacity_after_pressure() {
         }
         report.planned_bursts.clone_from(&bursts);
         report.save()?;
-        server = Some(bounded(60, async { TestServer::start().await.map_err(error) }).await?);
+        server = Some(
+            Box::pin(bounded(60, async {
+                TestServer::start().await.map_err(error)
+            }))
+            .await?,
+        );
         let active = server.as_ref().expect("startup completed");
         for offered in bursts {
             stage(active, offered, &mut report).await?;
@@ -305,7 +310,7 @@ async fn should_recover_rpc_admission_capacity_after_pressure() {
         wait_for_cleanup(active, &mut report).await?;
         report.recovery_passed = true;
         Ok::<_, String>(())
-    }
+    })
     .await;
     report.failure = result.err();
     if let Err(e) = report.save() {
