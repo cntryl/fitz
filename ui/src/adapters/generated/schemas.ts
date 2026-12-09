@@ -979,6 +979,19 @@ export type StreamAreaWatermarkDetail = {
   "family_watermarks": Array<StreamAreaWatermark>;
 };
 
+export type StreamInventoryEntry = {
+  "name": string;
+  "committed_event_count"?: number;
+  "size_bytes"?: number;
+  "sessions_active"?: number;
+  "subscriptions_active"?: number;
+};
+
+export type StreamInventoryPage = {
+  "entries": Array<StreamInventoryEntry>;
+  "next_after": string | null;
+};
+
 export type StreamLagBuckets = {
   "caught_up": number;
   "under_10": number;

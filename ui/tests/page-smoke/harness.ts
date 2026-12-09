@@ -137,6 +137,15 @@ vi.mock("@/features/schedule/schedule-query", () => ({
 
 vi.mock("@/features/stream/stream-query", () => ({
   createStreamAreaQuery: () => mocks.queryStates.streamArea,
+  createStreamInventoryQuery: ({ area, realm }: { area?: string; realm?: string }) =>
+    mocks.queryStates.streamInventory ??
+    mockQuery(
+      {
+        entries: [{ name: area ? "primary" : realm ? "ops" : "default" }],
+        next_after: null,
+      },
+      queryOptions(),
+    ),
   createStreamOverviewQuery: () => mocks.queryStates.stream,
   createStreamRealmQuery: () => mocks.queryStates.streamRealm,
   createStreamRecordsQuery: vi.fn(() => mocks.queryStates.streamRecords),
@@ -186,6 +195,7 @@ import {
 } from "./fixtures";
 
 export function resetQueries() {
+  delete mocks.queryStates.streamInventory;
   mocks.queryStates.currentSession = mockQuery(
     {
       authenticated: true,

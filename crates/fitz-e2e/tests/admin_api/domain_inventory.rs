@@ -31,6 +31,34 @@ async fn should_list_kv_realms_with_valid_cookie() {
 
 #[tokio::test]
 #[serial]
+async fn should_return_only_the_requested_stream_inventory_page() {
+    // Arrange
+    let (runtime, store) = queue_runtime_with_domains();
+    seed_stream_snapshot_data(store);
+    let cookie = login_cookie(runtime.clone()).await;
+    let request = hyper::http::Request::builder()
+        .uri("/api/v1/1/stream/inventory?realm=prod&area=logs&limit=1&after=application")
+        .header(COOKIE, cookie)
+        .body(Body::default())
+        .unwrap();
+
+    // Act
+    let response = fitz::api::admin::handlers::handle_request(request, runtime)
+        .await
+        .unwrap();
+
+    // Assert
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body::to_bytes(response.into_body()).await.unwrap();
+    let page: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(page["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(page["entries"][0]["name"], "system");
+    assert_eq!(page["entries"][0]["committed_event_count"], 1);
+    assert!(page["next_after"].is_null());
+}
+
+#[tokio::test]
+#[serial]
 async fn should_return_area_collection_route() {
     // Arrange
     let runtime = test_runtime();

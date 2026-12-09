@@ -51,6 +51,7 @@ pub use sink::StreamStorageWriteOptions;
 /// Admin read port: request types for operator Stream inspection.
 pub mod admin {
     pub use super::sink::AdminStreamReadRequest;
+    pub use super::store::{StreamInventoryEntry, StreamInventoryPage, StreamInventoryScope};
 }
 pub(crate) mod storage;
 pub(crate) mod store;

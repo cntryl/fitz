@@ -486,6 +486,28 @@ impl DomainAdminPorts {
         self.stream.admin_read_resource_records(request)
     }
 
+    pub(crate) fn stream_inventory_page(
+        &self,
+        family: RouteFamily,
+        scope: crate::domains::stream::admin::StreamInventoryScope<'_>,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<crate::domains::stream::admin::StreamInventoryPage, String> {
+        self.stream
+            .admin_inventory_page(family, scope, after, limit)
+    }
+
+    pub(crate) fn stream_inventory_resource(
+        &self,
+        family: RouteFamily,
+        realm: &str,
+        area: &str,
+        resource: &str,
+    ) -> Result<crate::control::admin::StreamInfo, String> {
+        self.stream
+            .admin_inventory_resource(family, realm, area, resource)
+    }
+
     pub(crate) fn stream_count(&self) -> usize {
         self.stream.stream_count()
     }

@@ -1,61 +1,164 @@
-import DomainInventoryPage from "@/components/shared/domain-inventory-page";
-import type { DomainResourceMetricColumn } from "@/components/shared/domain-resource-inventory-table";
-import { createResourceInventoryQuery } from "@/features/resource/resource-query";
+import { currentRoute, navigate } from "@askrjs/askr/router";
+import { Block, Button } from "@askrjs/themes/components";
+import { Form, Input, Label } from "@askrjs/ui";
+import type { StreamInventoryEntry } from "@/adapters";
+import DomainDrilldownTable, {
+  type DomainDrilldownMetricColumn,
+} from "@/components/shared/domain-drilldown-table";
+import DomainHeader from "@/components/shared/domain-header";
+import DomainPageFrame from "@/components/shared/domain-page-frame";
+import {
+  decodeRouteParam,
+  ROUTE_SEARCH_QUERY_PARAM,
+  setRouteSearchQuery,
+} from "@/components/shared/domain-resource-inventory-table";
+import { queryHeaderStatus } from "@/components/shared/query-header-status";
+import { QueryErrorState, QueryLoadingState } from "@/components/shared/query-state";
+import { createStreamInventoryQuery } from "@/features/stream/stream-query";
 import { formatBytes, formatNumber } from "@/shared/format";
+import { domainScopeHref, formatFitzRoute } from "@/shared/navigation/domains";
 
-function maybeCount(value: number | undefined) {
-  return value === undefined ? "--" : formatNumber(value);
-}
+const metrics: readonly DomainDrilldownMetricColumn<StreamInventoryEntry>[] = [
+  {
+    id: "committed",
+    header: "Committed",
+    width: "18%",
+    cell: (row) => formatNumber(row.committed_event_count ?? 0),
+    sortValue: (row) => row.committed_event_count,
+  },
+  {
+    id: "subscriptions",
+    header: "Live subscriptions",
+    width: "18%",
+    cell: (row) =>
+      row.subscriptions_active === undefined ? "--" : formatNumber(row.subscriptions_active),
+    sortValue: (row) => row.subscriptions_active,
+  },
+  {
+    id: "sessions",
+    header: "Append sessions",
+    priority: "secondary",
+    width: "18%",
+    cell: (row) => (row.sessions_active === undefined ? "--" : formatNumber(row.sessions_active)),
+    sortValue: (row) => row.sessions_active,
+  },
+  {
+    id: "storage",
+    header: "Storage",
+    width: "18%",
+    cell: (row) => formatBytes(row.size_bytes ?? 0),
+    sortValue: (row) => row.size_bytes,
+  },
+];
 
 export default function StreamPage() {
-  const inventory = createResourceInventoryQuery("stream");
-  const streamMetricColumns: readonly DomainResourceMetricColumn[] = [
-    {
-      id: "committed",
-      header: "Committed",
-      width: "14%",
-      cell: (row) => maybeCount(row.committedEventCount),
-      sortValue: (row) => row.committedEventCount,
-    },
-    {
-      id: "subscriptions",
-      header: "Live subscriptions",
-      width: "18%",
-      cell: (row) => maybeCount(row.subscriptionsActive),
-      sortValue: (row) => row.subscriptionsActive,
-    },
-    {
-      id: "storage",
-      priority: "secondary",
-      header: "Storage",
-      width: "14%",
-      cell: (row) => (row.sizeBytes === undefined ? "--" : formatBytes(row.sizeBytes)),
-      sortValue: (row) => row.sizeBytes,
-    },
-    {
-      id: "sessions",
-      priority: "secondary",
-      header: "Append sessions",
-      width: "18%",
-      cell: (row) => maybeCount(row.sessionsActive),
-      sortValue: (row) => row.sessionsActive,
-    },
-  ];
+  const route = currentRoute();
+  const realm = decodeRouteParam(route.params.realm);
+  const area = decodeRouteParam(route.params.area);
+  const after = route.query.get("after") || undefined;
+  const inventory = createStreamInventoryQuery({ after, area, realm });
+  const page = inventory.data;
+  const title = area ? "Resource inventory" : realm ? "Areas" : "Realms";
+
+  function rowScope({ name }: StreamInventoryEntry) {
+    if (area) return { realm, area, resource: name };
+    if (realm) return { realm, area: name };
+    return { realm: name };
+  }
+
+  const rowHref = (entry: StreamInventoryEntry) => domainScopeHref("stream", rowScope(entry));
+
+  function openPage(cursor?: string) {
+    const href = domainScopeHref("stream", { realm, area });
+    navigate(cursor ? `${href}?${new URLSearchParams({ after: cursor })}` : href);
+  }
+
+  function openResource(event: Event) {
+    event.preventDefault();
+    const resource = new FormData(event.currentTarget as HTMLFormElement).get("resource");
+    if (typeof resource === "string" && resource.length > 0 && !/[/*]/.test(resource)) {
+      navigate(domainScopeHref("stream", { realm, area, resource }));
+    }
+  }
 
   return (
-    <DomainInventoryPage
-      domain="stream"
-      eyebrow="Durable history"
-      title="Stream inventory"
-      refreshLabel="Refresh stream"
-      inventory={inventory}
-      loadingDescription="Loading stream inventory..."
-      errorTitle="Unable to load stream inventory"
-      refreshingDescription="Refreshing stream inventory..."
-      emptyDescription="No stream resources are currently visible. Check the selected Route Family or broaden scope."
-      tableTitle="Resource inventory"
-      metricColumns={streamMetricColumns}
-      status={inventory.data ? { label: "Consumer health unavailable", tone: "info" } : undefined}
-    />
+    <DomainPageFrame>
+      <Block direction="column" gap="sm">
+        <DomainHeader
+          compact={true}
+          eyebrow={area ? "Stream area" : realm ? "Stream realm" : "Durable history"}
+          title={area ?? realm ?? "Stream inventory"}
+          status={queryHeaderStatus(
+            inventory,
+            realm ? {} : { label: "Consumer health unavailable", tone: "info" },
+          )}
+          primaryAction={{
+            busy: inventory.refreshing,
+            disabled: inventory.refreshing,
+            label: "Refresh stream",
+            onPress: () => void inventory.refresh(),
+          }}
+        />
+        {!page && inventory.loading ? (
+          <QueryLoadingState description="Loading stream inventory..." />
+        ) : null}
+        {inventory.error ? (
+          <QueryErrorState
+            title="Unable to load stream inventory"
+            error={inventory.error}
+            onRetry={() => void inventory.refresh()}
+          />
+        ) : null}
+        {page ? (
+          <>
+            {area ? (
+              <Form onSubmit={openResource}>
+                <Block direction="row" align="end" gap="sm" wrap={true}>
+                  <Block direction="column" gap="xs">
+                    <Label for="stream-resource-name">Exact stream name</Label>
+                    <Input id="stream-resource-name" name="resource" required={true} />
+                  </Block>
+                  <Button type="submit" variant="outline">
+                    Open stream
+                  </Button>
+                </Block>
+              </Form>
+            ) : null}
+            <DomainDrilldownTable<StreamInventoryEntry>
+              id="stream-inventory"
+              title={title}
+              emptyDescription={
+                page.next_after
+                  ? "No committed streams on this page."
+                  : "No stream resources are currently visible."
+              }
+              metricColumns={area ? metrics : []}
+              onRowOpen={(entry) => navigate(rowHref(entry))}
+              onSearchChange={(value) => setRouteSearchQuery(ROUTE_SEARCH_QUERY_PARAM, value)}
+              primaryHeader="Route"
+              primaryText={(entry) => formatFitzRoute("stream", rowScope(entry))}
+              rowHref={rowHref}
+              rowKey={(entry) => entry.name}
+              rows={page.entries}
+              searchLabel={`Filter this page of ${title.toLowerCase()}`}
+              searchText={(entry) => formatFitzRoute("stream", rowScope(entry))}
+              searchValue={route.query.get(ROUTE_SEARCH_QUERY_PARAM) ?? ""}
+            />
+            <Block direction="row" gap="sm">
+              {after ? (
+                <Button variant="outline" onPress={() => openPage()}>
+                  First page
+                </Button>
+              ) : null}
+              {page.next_after ? (
+                <Button variant="outline" onPress={() => openPage(page.next_after ?? undefined)}>
+                  Next page
+                </Button>
+              ) : null}
+            </Block>
+          </>
+        ) : null}
+      </Block>
+    </DomainPageFrame>
   );
 }

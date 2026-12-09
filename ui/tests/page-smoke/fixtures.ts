@@ -620,7 +620,7 @@ export const domainOverviews = [
   },
   {
     assertText: "Stream inventory",
-    inventoryKey: "inventory",
+    inventoryKey: "streamInventory",
     module: () => import("@/pages/app/stream"),
     path: "/stream",
     routePath: "/stream",
@@ -629,7 +629,7 @@ export const domainOverviews = [
     errorText: "Stream inventory unavailable",
     loadingText: "Loading stream inventory",
     resourceHref: "/admin/1/stream/default/ops/primary",
-    statLabels: ["Committed", "Live subscriptions", "Storage"],
+    statLabels: [],
   },
   {
     assertText: "Queue inventory",

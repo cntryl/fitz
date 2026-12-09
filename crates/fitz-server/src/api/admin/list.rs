@@ -38,6 +38,7 @@ pub use detail_views::{
 };
 pub(crate) use detail_views::{
     matches_operation_route, matches_resource_route, parse_flexible_route, parse_rpc_operation,
+    scoped_stream_detail,
 };
 pub use dto_operations::{
     KvByteValue, KvCommittedPair, KvCommittedValueResponse, KvLatencySnapshot,

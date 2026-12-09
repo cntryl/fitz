@@ -526,6 +526,35 @@ export async function mockDomainOverviewApis(
     }
 
     const detail = segments[segments.length - 1];
+    if (domain === "stream" && segments.length === 4 && detail === "inventory") {
+      const realm = parsed.searchParams.get("realm");
+      const area = parsed.searchParams.get("area");
+      const after = parsed.searchParams.get("after");
+      let page = {
+        entries: [] as Array<{ name: string; committed_event_count?: number; size_bytes?: number }>,
+        next_after: null as string | null,
+      };
+      if (realm && area) {
+        const entries = domainResourcesByArea(domain, realm, area).map((entry) => ({
+          name: entry.resource,
+          committed_event_count: "committed_event_count" in entry ? entry.committed_event_count : 0,
+          size_bytes: "size_bytes" in entry ? entry.size_bytes : 0,
+        }));
+        page = after
+          ? { entries: entries.slice(1), next_after: null }
+          : {
+              entries: entries.slice(0, 1),
+              next_after: entries.length > 1 ? (entries[0]?.name ?? null) : null,
+            };
+      } else {
+        const names = realm
+          ? domainAreasByRealm(domain, realm)
+          : domainFixture.realms.map((entry) => entry.realm);
+        page.entries = names.map((name) => ({ name }));
+      }
+      await route.fulfill({ json: page });
+      return;
+    }
     if (segments.length === 4 && detail === "stats") {
       await route.fulfill({
         json: domainFixture.stats,

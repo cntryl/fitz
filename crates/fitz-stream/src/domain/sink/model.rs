@@ -341,6 +341,10 @@ pub(super) enum StreamDomainCommand {
     ),
     ReadLiveCounts(crossbeam_channel::Sender<StreamLiveCounts>),
     ReadResourceRecords(StreamAdminReadCommand),
+    ReadResourceActivity(
+        Vec<StreamResourceScope>,
+        crossbeam_channel::Sender<Vec<(usize, usize)>>,
+    ),
     CaptureStreamSnapshot(
         crate::snapshot::SnapshotSelector,
         crossbeam_channel::Sender<Result<crate::snapshot::SnapshotArtifact, String>>,

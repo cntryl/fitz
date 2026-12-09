@@ -5,8 +5,14 @@ use fitz_core::runtime::{DeliveryError, FamilyActorIngress, FamilyActorLane};
 impl StreamFamilyRuntime {
     pub(super) fn run_command(&mut self, family: RouteFamily, command: StreamDomainCommand) {
         let is_delivery = matches!(command, StreamDomainCommand::Deliver(..));
-        // Notification continuations only hand off already-committed work.
-        if !is_delivery && !matches!(command, StreamDomainCommand::ContinueDelivery) {
+        // These observations do not depend on staged commits.
+        if !is_delivery
+            && !matches!(
+                command,
+                StreamDomainCommand::ContinueDelivery
+                    | StreamDomainCommand::ReadResourceActivity(..)
+            )
+        {
             self.flush_staged_commits();
         }
         match command {
@@ -38,6 +44,14 @@ impl StreamFamilyRuntime {
                 let _ = command
                     .reply
                     .send(self.core.admin_read_resource_records(request));
+            }
+            StreamDomainCommand::ReadResourceActivity(scopes, reply) => {
+                let _ = reply.send(
+                    scopes
+                        .iter()
+                        .map(|scope| self.core.inventory_resource_activity(scope))
+                        .collect(),
+                );
             }
             StreamDomainCommand::CaptureStreamSnapshot(selector, reply) => {
                 let _ = reply.send(self.core.capture_stream_snapshot(&selector));
