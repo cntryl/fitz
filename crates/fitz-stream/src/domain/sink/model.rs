@@ -305,8 +305,17 @@ pub(super) enum StreamDomainCommand {
     ReadLiveCounts(crossbeam_channel::Sender<StreamLiveCounts>),
     ReadResourceActivity(
         Vec<StreamResourceScope>,
-        crossbeam_channel::Sender<Vec<(usize, usize)>>,
+        crossbeam_channel::Sender<Vec<super::inventory::ResourceActivity>>,
     ),
+    ReadInventoryGroups {
+        realm: Option<String>,
+        reply: crossbeam_channel::Sender<std::collections::BTreeSet<String>>,
+    },
+    ReadInventoryActivity {
+        realm: String,
+        area: String,
+        reply: crossbeam_channel::Sender<super::compatibility_inventory::InventoryActivity>,
+    },
     RestoreSnapshotBatch {
         route: String,
         expected_offset: u64,

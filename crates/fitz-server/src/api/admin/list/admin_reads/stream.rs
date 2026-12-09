@@ -1,6 +1,6 @@
 use super::super::{
-    kv_byte_value, matches_family, troubleshooting, AdminStreamReadRequest, ResourcePath, Response,
-    RouteFamily, Runtime, StreamAdminRecord, StreamRecordsResponse,
+    kv_byte_value, troubleshooting, AdminStreamReadRequest, ResourcePath, Response, RouteFamily,
+    Runtime, StreamAdminRecord, StreamRecordsResponse,
 };
 
 pub(super) fn stream_read_item_to_admin_record(
@@ -90,12 +90,14 @@ pub fn stream_events_for_resource(
     family: Option<u64>,
     limit: usize,
 ) -> Response {
-    let streams = runtime
-        .stream_list_streams(Some(path.realm))
-        .into_iter()
-        .filter(|stream| matches_family(family, stream.route_family))
-        .collect::<Vec<_>>();
-    crate::api::admin::json_response(troubleshooting::stream_resource_timeline(
-        &streams, path, limit,
-    ))
+    match super::super::detail_views::scoped_stream_resource(runtime, path, family) {
+        Ok(stream) => crate::api::admin::json_response(troubleshooting::stream_resource_timeline(
+            stream.as_slice(),
+            path,
+            limit,
+        )),
+        Err(error) => {
+            crate::api::admin::error_response(hyper::StatusCode::SERVICE_UNAVAILABLE, &error)
+        }
+    }
 }

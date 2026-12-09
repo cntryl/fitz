@@ -11,6 +11,8 @@ impl StreamFamilyRuntime {
                 command,
                 StreamDomainCommand::ContinueDelivery
                     | StreamDomainCommand::ReadResourceActivity(..)
+                    | StreamDomainCommand::ReadInventoryGroups { .. }
+                    | StreamDomainCommand::ReadInventoryActivity { .. }
             )
         {
             self.flush_staged_commits();
@@ -46,6 +48,12 @@ impl StreamFamilyRuntime {
                         .map(|scope| self.core.inventory_resource_activity(scope))
                         .collect(),
                 );
+            }
+            StreamDomainCommand::ReadInventoryGroups { realm, reply } => {
+                let _ = reply.send(self.core.subscriptions.inventory_groups(realm.as_deref()));
+            }
+            StreamDomainCommand::ReadInventoryActivity { realm, area, reply } => {
+                let _ = reply.send(self.core.read_inventory_activity(&realm, &area));
             }
             StreamDomainCommand::RestoreSnapshotBatch {
                 route,

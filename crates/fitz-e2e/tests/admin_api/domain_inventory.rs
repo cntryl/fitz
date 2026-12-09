@@ -1,6 +1,4 @@
 use super::common::*;
-use fitz_e2e::testkit::scaled_test_timeout;
-use std::time::Duration;
 
 #[tokio::test]
 #[serial]
@@ -289,20 +287,37 @@ async fn should_return_leaf_resource_detail() {
 
 #[tokio::test]
 #[serial]
+async fn should_return_stream_timeline_from_committed_history() {
+    // Arrange
+    let (runtime, store) = queue_runtime_with_domains();
+    seed_stream_snapshot_data(store);
+    let cookie = login_cookie(runtime.clone()).await;
+    let request = hyper::http::Request::builder()
+        .uri("/api/v1/1/stream/realms/prod/areas/logs/resources/application/events")
+        .header(COOKIE, cookie)
+        .body(Body::default())
+        .unwrap();
+
+    // Act
+    let response = fitz::api::admin::handlers::handle_request(request, runtime)
+        .await
+        .unwrap();
+
+    // Assert
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body::to_bytes(response.into_body()).await.unwrap();
+    let timeline: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(timeline["resource"], "application");
+    assert_eq!(timeline["events"].as_array().unwrap().len(), 1);
+    assert_eq!(timeline["events"][0]["kind"], "observation");
+}
+
+#[tokio::test]
+#[serial]
 async fn should_return_stream_realm_watermarks_given_committed_stream_history() {
     // Arrange
     let (runtime, store) = queue_runtime_with_domains();
     seed_stream_snapshot_data(store);
-    // The fixture seeds storage directly. Wait for the family actor to publish
-    // that history before checking the HTTP response.
-    tokio::time::timeout(scaled_test_timeout(Duration::from_secs(5)), async {
-        while runtime.stream_list_realm_watermarks("prod").is_empty() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("publish seeded Stream realm watermarks");
-
     let cookie = login_cookie(runtime.clone()).await;
 
     let req = hyper::http::Request::builder()
@@ -334,19 +349,6 @@ async fn should_return_stream_area_watermarks_given_committed_stream_history() {
     // Arrange
     let (runtime, store) = queue_runtime_with_domains();
     seed_stream_snapshot_data(store);
-    // The fixture seeds storage directly. Wait for the family actor to publish
-    // that history before checking the HTTP response.
-    tokio::time::timeout(scaled_test_timeout(Duration::from_secs(5)), async {
-        while runtime
-            .stream_list_area_watermarks("prod", "logs")
-            .is_empty()
-        {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("publish seeded Stream area watermarks");
-
     let cookie = login_cookie(runtime.clone()).await;
 
     let req = hyper::http::Request::builder()

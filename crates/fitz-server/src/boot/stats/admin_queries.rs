@@ -57,6 +57,15 @@ impl Runtime {
         }
     }
 
+    pub(crate) fn stream_inspection(
+        &self,
+    ) -> Option<std::sync::Arc<crate::domains::stream::StreamDomain>> {
+        self.domain_admins
+            .read()
+            .as_ref()
+            .map(DomainAdminPorts::stream_inspection)
+    }
+
     pub(crate) fn refresh_stream_admin_snapshot(&self) {
         let domains = self.domain_admins.read().clone();
         if let Some(domains) = domains {
@@ -459,17 +468,6 @@ impl Runtime {
             .clone()
             .ok_or_else(|| "Stream domain is not initialized".to_string())?;
         domains.stream_inventory_page(family, scope, after, limit)
-    }
-
-    pub(crate) fn stream_inventory_resource(
-        &self,
-        family: RouteFamily,
-        realm: &str,
-        area: &str,
-        resource: &str,
-    ) -> Option<Result<crate::control::admin::StreamInfo, String>> {
-        let domains = self.domain_admins.read().clone()?;
-        Some(domains.stream_inventory_resource(family, realm, area, resource))
     }
 
     /// Read committed stream records for one resource.

@@ -273,6 +273,10 @@ impl DomainAdminPorts {
         self.schedule.refresh_admin_snapshot_if_dirty();
     }
 
+    pub(crate) fn stream_inspection(&self) -> Arc<StreamDomain> {
+        self.stream.clone()
+    }
+
     pub(crate) fn refresh_stream_admin_snapshot(&self) {
         self.stream.refresh_admin_snapshot_if_dirty();
     }
@@ -555,17 +559,6 @@ impl DomainAdminPorts {
     ) -> Result<crate::domains::stream::admin::StreamInventoryPage, String> {
         self.stream
             .admin_inventory_page(family, scope, after, limit)
-    }
-
-    pub(crate) fn stream_inventory_resource(
-        &self,
-        family: RouteFamily,
-        realm: &str,
-        area: &str,
-        resource: &str,
-    ) -> Result<crate::control::admin::StreamInfo, String> {
-        self.stream
-            .admin_inventory_resource(family, realm, area, resource)
     }
 
     pub(crate) fn stream_count(&self) -> usize {

@@ -95,31 +95,39 @@ impl StreamStore {
                 resource: String::new(),
             })
         });
-        let mut entries = Vec::new();
-        for _ in 0..budget.clamp(1, 100) {
-            let current_realm = after.as_ref().map(|position| position.realm.as_str());
-            if let Some(current_realm) = current_realm {
-                let prefix = area.map_or_else(
-                    || resource_meta_prefix(current_realm),
-                    |area| encode_resource_meta_key(current_realm, area, ""),
-                );
-                let mut query = Query::new().prefix(Bytes::from(prefix));
-                if let Some(last) = after.as_ref().filter(|last| !last.area.is_empty()) {
-                    let mut key = encode_resource_meta_key(&last.realm, &last.area, &last.resource);
+        let mut remaining = budget.clamp(1, 100);
+        let mut entries = Vec::with_capacity(remaining);
+        while remaining > 0 {
+            if let Some(position) = &after {
+                let mut query = resource_query(&position.realm, area);
+                if !position.area.is_empty() {
+                    let mut key = encode_resource_meta_key(
+                        &position.realm,
+                        &position.area,
+                        &position.resource,
+                    );
                     key.push(0);
                     query = query.start_key(Bytes::from(key));
                 }
-                if let Some(key) = first_key(&txn, query)? {
+                let rows = txn
+                    .scan(&query.limit(remaining))
+                    .map_err(|error| format!("open Stream catalog range: {error}"))?;
+                let before = entries.len();
+                for row in rows {
+                    let (key, _) =
+                        row.map_err(|error| format!("read Stream catalog row: {error}"))?;
                     let (realm, area, resource) =
                         Self::resource_identity_from_key(KeyPrefix::ResourceMeta as u8, &key)?;
-                    let next = StreamCatalogPosition {
+                    entries.push(StreamCatalogPosition {
                         realm,
                         area,
                         resource,
-                    };
-                    entries.push(next.clone());
-                    after = Some(next);
-                    continue;
+                    });
+                }
+                remaining -= entries.len() - before;
+                if remaining == 0 {
+                    after = entries.last().cloned();
+                    break;
                 }
                 if realm.is_some() {
                     return Ok(StreamCatalogPage {
@@ -129,7 +137,9 @@ impl StreamStore {
                 }
             }
 
-            let start = storage_key::application_realm_start_after(current_realm);
+            let start = storage_key::application_realm_start_after(
+                after.as_ref().map(|position| position.realm.as_str()),
+            );
             let Some(key) = first_key(&txn, Query::new().start_key(Bytes::from(start)))? else {
                 return Ok(StreamCatalogPage {
                     entries,
@@ -142,11 +152,68 @@ impl StreamStore {
                 area: String::new(),
                 resource: String::new(),
             });
+            remaining -= 1;
         }
         Ok(StreamCatalogPage {
             entries,
             next_after: after,
         })
+    }
+
+    pub(in crate::domain) fn list_inventory_groups(
+        &self,
+        family: u64,
+        realm: Option<&str>,
+    ) -> Result<Vec<String>, String> {
+        let txn = super::read_support::begin_read_tx(self, family, "Stream inventory groups")?;
+        let mut names = Vec::new();
+        let mut after = None;
+        loop {
+            let page = match realm {
+                Some(realm) => area_page(&txn, realm, after.as_deref(), 100)?,
+                None => realm_page(&txn, after.as_deref(), 100)?,
+            };
+            names.extend(page.entries.into_iter().map(|entry| entry.name));
+            after = page.next_after;
+            if after.is_none() {
+                return Ok(names);
+            }
+        }
+    }
+
+    pub(in crate::domain) fn visit_scoped_inventory(
+        &self,
+        family: u64,
+        realm: &str,
+        area: Option<&str>,
+        mut visit: impl FnMut(&str, &str, ResourceMetaValue),
+    ) -> Result<(), String> {
+        let txn = super::read_support::begin_read_tx(self, family, "Stream scoped inventory")?;
+        let prefix = resource_prefix(realm, area);
+        let rows = txn
+            .scan(
+                &Query::new()
+                    .prefix(prefix.clone())
+                    .cache_fill(CacheFill::Bypass),
+            )
+            .map_err(|error| format!("open Stream resource metadata range: {error}"))?;
+        for row in rows {
+            let (key, value) =
+                row.map_err(|error| format!("read Stream resource metadata: {error}"))?;
+            let meta = ResourceMetaValue::decode(&value)?;
+            if meta.next_offset == 0 {
+                continue;
+            }
+            let suffix = &key[prefix.len()..];
+            let (area, resource) = if let Some(area) = area {
+                (area, suffix)
+            } else {
+                let (area, end) = inventory_group(suffix)?;
+                (area, &suffix[end + 1..])
+            };
+            visit(area, decode_name(resource)?, meta);
+        }
+        Ok(())
     }
 
     pub(in crate::domain) fn exact_stream_inventory(
@@ -163,6 +230,19 @@ impl StreamStore {
             .map(|value| ResourceMetaValue::decode(&value))
             .transpose()
     }
+}
+
+fn resource_query(realm: &str, area: Option<&str>) -> Query {
+    Query::new()
+        .prefix(resource_prefix(realm, area))
+        .cache_fill(CacheFill::Bypass)
+}
+
+fn resource_prefix(realm: &str, area: Option<&str>) -> Bytes {
+    Bytes::from(area.map_or_else(
+        || resource_meta_prefix(realm),
+        |area| encode_resource_meta_key(realm, area, ""),
+    ))
 }
 
 pub(super) fn resource_meta_prefix(realm: &str) -> Vec<u8> {
@@ -371,6 +451,55 @@ mod tests {
         assert_eq!(page.entries[0].name, "a-1");
         assert_eq!(page.entries[0].committed_event_count, Some(2));
         assert_eq!(page.next_after.as_deref(), Some("a-1"));
+    }
+
+    #[test]
+    fn should_resume_a_batched_stream_catalog_in_the_requested_area() {
+        // Arrange
+        let db = create_test_engine_with_cfs(vec![1]);
+        let store = StreamStore::new(db.clone());
+        let mut transaction = db.begin_tx(1, TransactionMode::ReadWrite).unwrap();
+        let value = ResourceMetaValue {
+            next_offset: 1,
+            committed_size_bytes: 1,
+        }
+        .encode();
+        for (area, resource) in [
+            ("orders", "a"),
+            ("orders", "a-1"),
+            ("orders", "b"),
+            ("orders-archive", "excluded"),
+        ] {
+            transaction
+                .put(
+                    encode_resource_meta_key("north", area, resource),
+                    value.clone(),
+                    None,
+                )
+                .unwrap();
+        }
+        transaction.commit(WriteOptions::sync()).unwrap();
+
+        // Act
+        let first = store
+            .stream_catalog_page(1, Some("north"), Some("orders"), None, 2)
+            .unwrap();
+        let second = store
+            .stream_catalog_page(1, Some("north"), Some("orders"), first.next_after, 2)
+            .unwrap();
+
+        // Assert
+        assert_eq!(
+            first
+                .entries
+                .iter()
+                .map(|entry| entry.resource.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "a-1"]
+        );
+        assert_eq!(second.entries.len(), 1);
+        assert_eq!(second.entries[0].resource, "b");
+        assert!(second.next_after.is_none());
     }
 
     #[test]

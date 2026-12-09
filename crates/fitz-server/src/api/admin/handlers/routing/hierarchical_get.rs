@@ -154,57 +154,60 @@ fn handle_resource_collection_routes(
     scheme: &str,
     tail: &[&str],
 ) -> Option<Response> {
-    let response =
-        match tail {
-            ["realms"] => Some(handle_realms_collection(scheme, runtime, scope.filter())),
-            ["realms", realm, "watermarks"] if scheme == "stream" => Some(json_response(
-                list::stream_realm_watermark_detail(runtime.as_ref(), realm, scope.filter()),
-            )),
-            ["realms", realm] if scheme == "queue" => Some(json_response(
-                list::queue_realm_detail(runtime.as_ref(), realm, scope.filter()),
-            )),
-            ["realms", realm] => Some(json_response(list::RealmDetail {
-                realm: (*realm).to_string(),
-            })),
-            ["realms", realm, "areas"] => Some(handle_areas_collection(
-                scheme,
-                runtime,
-                realm,
-                scope.filter(),
-            )),
-            ["realms", realm, "areas", area, "watermarks"] if scheme == "stream" => {
-                Some(json_response(list::stream_area_watermark_detail(
-                    runtime.as_ref(),
-                    realm,
-                    area,
-                    scope.filter(),
-                )))
-            }
-            ["realms", realm, "areas", area] if scheme == "queue" => Some(json_response(
-                list::queue_area_detail(runtime.as_ref(), realm, area, scope.filter()),
-            )),
-            ["realms", realm, "areas", area] => Some(json_response(list::AreaDetail {
-                realm: (*realm).to_string(),
-                area: (*area).to_string(),
-            })),
-            ["realms", realm, "areas", area, "resources"] => Some(handle_resources_collection(
-                scheme,
-                runtime,
-                realm,
-                area,
-                scope.filter(),
-            )),
-            ["realms", realm, "areas", area, "resources", resource] => {
-                let family = match resource_family_filter(scope, uri, scheme) {
-                    Ok(family) => family,
-                    Err(response) => return Some(*response),
-                };
-                Some(handle_resource_detail(
-                    scheme, runtime, realm, area, resource, family,
-                ))
-            }
-            _ => None,
-        };
+    let response = match tail {
+        ["realms"] => Some(handle_realms_collection(scheme, runtime, scope.filter())),
+        ["realms", realm, "watermarks"] if scheme == "stream" => Some(
+            list::scoped_stream_realm_watermark_detail(runtime, realm, scope.filter()).map_or_else(
+                |error| error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
+                json_response,
+            ),
+        ),
+        ["realms", realm] if scheme == "queue" => Some(json_response(list::queue_realm_detail(
+            runtime.as_ref(),
+            realm,
+            scope.filter(),
+        ))),
+        ["realms", realm] => Some(json_response(list::RealmDetail {
+            realm: (*realm).to_string(),
+        })),
+        ["realms", realm, "areas"] => Some(handle_areas_collection(
+            scheme,
+            runtime,
+            realm,
+            scope.filter(),
+        )),
+        ["realms", realm, "areas", area, "watermarks"] if scheme == "stream" => Some(
+            list::scoped_stream_area_watermark_detail(runtime, realm, area, scope.filter())
+                .map_or_else(
+                    |error| error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
+                    json_response,
+                ),
+        ),
+        ["realms", realm, "areas", area] if scheme == "queue" => Some(json_response(
+            list::queue_area_detail(runtime.as_ref(), realm, area, scope.filter()),
+        )),
+        ["realms", realm, "areas", area] => Some(json_response(list::AreaDetail {
+            realm: (*realm).to_string(),
+            area: (*area).to_string(),
+        })),
+        ["realms", realm, "areas", area, "resources"] => Some(handle_resources_collection(
+            scheme,
+            runtime,
+            realm,
+            area,
+            scope.filter(),
+        )),
+        ["realms", realm, "areas", area, "resources", resource] => {
+            let family = match resource_family_filter(scope, uri, scheme) {
+                Ok(family) => family,
+                Err(response) => return Some(*response),
+            };
+            Some(handle_resource_detail(
+                scheme, runtime, realm, area, resource, family,
+            ))
+        }
+        _ => None,
+    };
 
     response
 }

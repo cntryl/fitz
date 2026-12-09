@@ -5,18 +5,30 @@ use crate::domain::admin::{
 };
 use fitz_core::runtime::routing::RouteFamily;
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct ResourceActivity {
+    sessions: usize,
+    subscriptions: usize,
+    has_exact_subscription: bool,
+}
+
 impl StreamFamilyState {
     pub(super) fn inventory_resource_activity(
         &self,
         scope: &StreamResourceScope,
-    ) -> (usize, usize) {
+    ) -> ResourceActivity {
         let sessions = usize::from(
             self.actors
                 .get(scope)
                 .is_some_and(crate::domain::StreamActor::has_active_session),
         );
-        let route = format!("stream://{}/{}/{}", scope.realm, scope.area, scope.resource);
-        (sessions, self.subscriptions.matching_count(&route))
+        let selector = format!("{}/{}/{}", scope.realm, scope.area, scope.resource);
+        ResourceActivity {
+            sessions,
+            subscriptions: self.subscriptions.matching_count(&selector),
+            has_exact_subscription: super::subscriptions::exact_selector(&selector).is_some()
+                && self.subscriptions.ids(&selector).is_some(),
+        }
     }
 }
 
@@ -189,8 +201,7 @@ impl StreamDomain {
                     partial = true;
                     continue;
                 };
-                let (sessions_active, subscriptions_active) =
-                    activity.get(index).copied().unwrap_or_default();
+                let activity = activity.get(index).copied().unwrap_or_default();
                 let offset = meta.next_offset.saturating_sub(1);
                 streams.push(StreamInfo {
                     route_family: family.as_u64(),
@@ -201,8 +212,8 @@ impl StreamDomain {
                     size_bytes: meta.committed_size_bytes,
                     offset,
                     watermark: offset,
-                    sessions_active,
-                    subscriptions_active,
+                    sessions_active: activity.sessions,
+                    subscriptions_active: activity.subscriptions,
                 });
             }
         }
@@ -239,9 +250,9 @@ impl StreamDomain {
             area,
             page.entries.iter().map(|entry| entry.name.clone()),
         ) {
-            for (entry, (sessions, subscriptions)) in page.entries.iter_mut().zip(activity) {
-                entry.sessions_active = Some(sessions);
-                entry.subscriptions_active = Some(subscriptions);
+            for (entry, activity) in page.entries.iter_mut().zip(activity) {
+                entry.sessions_active = Some(activity.sessions);
+                entry.subscriptions_active = Some(activity.subscriptions);
             }
         }
         Ok(page)
@@ -261,19 +272,59 @@ impl StreamDomain {
         if !self.family_families.contains(&family) {
             return Err("route family is not provisioned".to_string());
         }
+        self.read_inventory_resource(family, realm, area, resource)
+            .map(|(stream, _)| stream)
+    }
+
+    /// Find the first family in scope with committed metadata or an exact subscription.
+    ///
+    /// # Errors
+    /// Returns an error if storage or the active family cannot be queried.
+    pub fn admin_find_resource(
+        &self,
+        family: Option<RouteFamily>,
+        realm: &str,
+        area: &str,
+        resource: &str,
+    ) -> Result<Option<StreamInfo>, String> {
+        for id in self.inventory_families(family)? {
+            let family = RouteFamily::try_from(id).map_err(|error| error.to_string())?;
+            let (stream, known) = self.read_inventory_resource(family, realm, area, resource)?;
+            if known {
+                return Ok(Some(stream));
+            }
+        }
+        Ok(None)
+    }
+
+    fn read_inventory_resource(
+        &self,
+        family: RouteFamily,
+        realm: &str,
+        area: &str,
+        resource: &str,
+    ) -> Result<(StreamInfo, bool), String> {
         let meta = self.config.stream_store.exact_stream_inventory(
             family.as_u64(),
             realm,
             area,
             resource,
         )?;
-        let (sessions_active, subscriptions_active) = self
-            .inventory_resource_activity(family, realm, area, std::iter::once(resource.to_owned()))?
+        let activity = if self.family_families.contains(&family) {
+            self.inventory_resource_activity(
+                family,
+                realm,
+                area,
+                std::iter::once(resource.to_owned()),
+            )?
             .pop()
-            .ok_or_else(|| "Missing Stream resource activity".to_string())?;
+            .ok_or_else(|| "Missing Stream resource activity".to_string())?
+        } else {
+            ResourceActivity::default()
+        };
         let committed_event_count = meta.as_ref().map_or(0, |value| value.next_offset);
         let offset = committed_event_count.saturating_sub(1);
-        Ok(StreamInfo {
+        let stream = StreamInfo {
             route_family: family.as_u64(),
             realm: realm.to_owned(),
             area: area.to_owned(),
@@ -282,9 +333,13 @@ impl StreamDomain {
             offset,
             watermark: offset,
             size_bytes: meta.map_or(0, |value| value.committed_size_bytes),
-            sessions_active,
-            subscriptions_active,
-        })
+            sessions_active: activity.sessions,
+            subscriptions_active: activity.subscriptions,
+        };
+        Ok((
+            stream,
+            committed_event_count > 0 || activity.has_exact_subscription,
+        ))
     }
 
     fn inventory_resource_activity(
@@ -293,7 +348,7 @@ impl StreamDomain {
         realm: &str,
         area: &str,
         resources: impl Iterator<Item = String>,
-    ) -> Result<Vec<(usize, usize)>, String> {
+    ) -> Result<Vec<ResourceActivity>, String> {
         let scopes = resources
             .map(|resource| StreamResourceScope {
                 family,
