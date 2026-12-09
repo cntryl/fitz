@@ -260,8 +260,7 @@ impl StreamStore {
     ///
     /// # Errors
     ///
-    /// Returns an error if layout activation, storage reads, counter decoding,
-    /// or fallback offset scanning fails.
+    /// Returns an error if layout activation, storage reads, or counter decoding fails.
     pub fn get_watermark(&self, family: u64, realm: &str, area: &str) -> Result<u64, String> {
         self.area_visible_end(family, realm, area)
             .map(|visible_end| visible_end.saturating_sub(1))
@@ -273,8 +272,7 @@ impl StreamStore {
     ///
     /// # Errors
     ///
-    /// Returns an error if layout activation, storage reads, counter decoding,
-    /// or fallback offset scanning fails.
+    /// Returns an error if layout activation, storage reads, or counter decoding fails.
     pub(crate) fn area_visible_end(
         &self,
         family: u64,
@@ -294,7 +292,8 @@ impl StreamStore {
             )
             .map_err(|e| format!("failed to begin tx: {e:?}"))?;
         // The advisory row stores an inclusive offset; the counter stores the
-        // exclusive next offset and commits atomically with the records.
+        // exclusive next offset and commits atomically with the records. An
+        // absent counter in this layout contributes no committed offset.
         let persisted_end = txn
             .get(&key)
             .map_err(|e| format!("midge get error: {e:?}"))?
@@ -303,13 +302,12 @@ impl StreamStore {
             })
             .transpose()?
             .unwrap_or(0);
-        let committed_end = match txn
+        let committed_end = txn
             .get(&counter_key)
             .map_err(|e| format!("midge get error: {e:?}"))?
-        {
-            Some(bytes) => AreaCounterValue::decode(&bytes)?.next_offset,
-            None => self.scan_next_area_offset(family, realm, area)?,
-        };
+            .map(|bytes| AreaCounterValue::decode(&bytes).map(|value| value.next_offset))
+            .transpose()?
+            .unwrap_or(0);
         Ok(persisted_end.max(committed_end))
     }
 
@@ -381,8 +379,7 @@ impl StreamStore {
     ///
     /// # Errors
     ///
-    /// Returns an error if layout activation, storage reads, counter decoding,
-    /// or fallback offset scanning fails.
+    /// Returns an error if layout activation, storage reads, or counter decoding fails.
     pub fn get_realm_watermark(&self, family: u64, realm: &str) -> Result<u64, String> {
         self.realm_visible_end(family, realm)
             .map(|visible_end| visible_end.saturating_sub(1))
@@ -399,8 +396,7 @@ impl StreamStore {
     ///
     /// # Errors
     ///
-    /// Returns an error if layout activation, storage reads, counter decoding,
-    /// or fallback offset scanning fails.
+    /// Returns an error if layout activation, storage reads, or counter decoding fails.
     pub(crate) fn realm_visible_end(&self, family: u64, realm: &str) -> Result<u64, String> {
         self.ensure_layout_activation_for_family(family)?;
 
@@ -416,7 +412,8 @@ impl StreamStore {
             .map_err(|e| format!("failed to begin tx: {e:?}"))?;
         // The advisory row stores an inclusive offset; the counter already
         // stores the exclusive next offset, and commits it atomically with the
-        // records, which is why it stays the authoritative floor.
+        // records. An absent counter in this layout contributes no committed
+        // offset.
         let persisted_end = txn
             .get(&key)
             .map_err(|e| format!("midge get error: {e:?}"))?
@@ -425,13 +422,12 @@ impl StreamStore {
             })
             .transpose()?
             .unwrap_or(0);
-        let committed_end = match txn
+        let committed_end = txn
             .get(&counter_key)
             .map_err(|e| format!("midge get error: {e:?}"))?
-        {
-            Some(bytes) => RealmCounterValue::decode(&bytes)?.next_offset,
-            None => self.scan_next_realm_offset(family, realm)?,
-        };
+            .map(|bytes| RealmCounterValue::decode(&bytes).map(|value| value.next_offset))
+            .transpose()?
+            .unwrap_or(0);
         Ok(persisted_end.max(committed_end))
     }
 

@@ -373,6 +373,27 @@ discriminator_tests!(
 );
 
 #[test]
+fn should_read_unwritten_scope_heads_in_one_snapshot() {
+    // Arrange
+    let db = create_test_engine_with_cfs(vec![1]);
+    let store = StreamStore::new(db.clone());
+    store.ensure_layout_activation_for_family(1).unwrap();
+    let before = db.read_path_diagnostics_snapshot_for_benchmarks();
+
+    // Act
+    let area = store.area_visible_end(1, "unwritten", "orders").unwrap();
+    let realm = store.realm_visible_end(1, "unwritten").unwrap();
+
+    // Assert
+    let after = db.read_path_diagnostics_snapshot_for_benchmarks();
+    assert_eq!((area, realm), (0, 0));
+    assert_eq!(
+        after.read_only_begin_tx_count - before.read_only_begin_tx_count,
+        2
+    );
+}
+
+#[test]
 fn should_skip_earlier_fragments_when_area_and_realm_replay_are_caught_up() {
     // Arrange
     let store = StreamStore::new(create_test_engine_with_cfs(vec![1]));
