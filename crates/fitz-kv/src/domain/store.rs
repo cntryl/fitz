@@ -210,6 +210,19 @@ impl KvTransaction {
             .map_err(|error| KvStore::map_error(&error))
     }
 
+    pub(crate) fn scan_inventory_prefix(
+        &self,
+        prefix: Vec<u8>,
+    ) -> Result<impl Iterator<Item = Result<(Bytes, Bytes), KvError>> + '_, KvError> {
+        let query = cntryl_midge::Query::new()
+            .prefix(Bytes::from(prefix))
+            .cache_fill(cntryl_midge::CacheFill::Bypass);
+        self.inner
+            .scan(&query)
+            .map(|rows| rows.map(|row| row.map_err(|error| KvStore::map_error(&error))))
+            .map_err(|error| KvStore::map_error(&error))
+    }
+
     pub(crate) fn scan_inventory_metadata(
         &self,
     ) -> Result<impl Iterator<Item = Result<(Bytes, Bytes), KvError>> + '_, KvError> {

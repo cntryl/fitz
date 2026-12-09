@@ -6,6 +6,8 @@ use super::{
 use crate::auth::Access;
 use crate::boot::Runtime;
 use crate::control::admin::read_model::{InventoryEntry, InventoryScope};
+use crate::domains::stream::{admin::StreamCatalogPosition, StreamDomain};
+use crate::runtime::routing::RouteFamily;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -37,11 +39,17 @@ const CURSOR_TTL: Duration = Duration::from_secs(300);
 
 impl McpToolRegistry {
     pub(super) fn inventory_tool() -> McpToolDefinition {
-        McpToolDefinition::new(McpToolDescriptor {
-            name: "list_resource_inventory".into(), capability: McpCapabilityClass::Inspect,
-            summary: "Page authorized realm/area/resource names from shared projections; does not read payloads".into(),
-            rest_path: "/api/v1/:route_family/:scheme/realms".into(), budget: McpCostBudget::collection(),
-        }, inventory)
+        McpToolDefinition::new(
+            McpToolDescriptor {
+                name: "list_resource_inventory".into(),
+                capability: McpCapabilityClass::Inspect,
+                summary: "Page authorized realm/area/resource names without reading payloads"
+                    .into(),
+                rest_path: "/api/v1/:route_family/:scheme/realms".into(),
+                budget: McpCostBudget::collection(),
+            },
+            inventory,
+        )
     }
 }
 
@@ -71,29 +79,20 @@ fn inventory(
             .map(|principal| &principal.route_family_access),
         context.permissions.authority_fingerprint()
     );
-    let after = if let Some(token) = &request.cursor {
-        let cache = CURSORS.get_or_init(Default::default).lock();
-        let cursor = cache
-            .get(token)
-            .ok_or_else(|| error("unknown or expired inventory cursor"))?;
-        if cursor.created.elapsed() > CURSOR_TTL
-            || cursor.owner != owner
-            || cursor.request != bound_request
-        {
-            return Err(error(
-                "inventory cursor does not match this authority and query",
-            ));
-        }
-        Some(cursor.after.clone())
-    } else {
-        None
-    };
+    let after = resume_cursor(&owner, &bound_request, request.cursor.as_deref())?;
     let limit = request.limit.unwrap_or(100).clamp(1, 256);
     let mut stored_estimates = Vec::new();
     let persisted_kv = request.scheme.as_deref() == Some("kv")
         && request.route_family.is_some()
         && request.realm.is_some();
-    let (scanned, has_more) = if persisted_kv {
+    let stream_scope = request
+        .route_family
+        .filter(|_| request.scheme.as_deref() == Some("stream"))
+        .and_then(|family| runtime.stream_inspection().map(|stream| (stream, family)));
+    let persisted_stream = stream_scope.is_some();
+    let (scanned, next_after) = if let Some((stream, family)) = stream_scope {
+        stream_inventory_page(&stream, family, request, after, limit)?
+    } else if persisted_kv {
         let (entries, has_more) = if let Some(resource) = request.resource.as_deref() {
             let entry = runtime
                 .kv_inventory_metadata_resource(
@@ -117,7 +116,7 @@ fn inventory(
                 )
                 .map_err(|_| error("persisted KV metadata is unavailable"))?
         };
-        let names = entries
+        let names: Vec<_> = entries
             .iter()
             .map(|entry| InventoryEntry {
                 route_family: entry.route_family,
@@ -128,9 +127,10 @@ fn inventory(
             })
             .collect();
         stored_estimates = entries;
-        (names, has_more)
+        let next = continuation(&names, has_more);
+        (names, next)
     } else {
-        runtime.admin_read_model().inventory_page(
+        let (names, has_more) = runtime.admin_read_model().inventory_page(
             InventoryScope {
                 family: request.route_family,
                 realm: request.realm.as_deref(),
@@ -140,14 +140,17 @@ fn inventory(
             },
             after.as_ref(),
             limit,
-        )
+        );
+        let next = continuation(&names, has_more);
+        (names, next)
     };
-    let stream_sample_partial = request
-        .scheme
-        .as_deref()
-        .is_none_or(|scheme| scheme == "stream")
-        && runtime.admin_read_model().stream.streams_partial();
-    let last = scanned.last().cloned();
+    let stream_sample_partial = !persisted_stream
+        && request
+            .scheme
+            .as_deref()
+            .is_none_or(|scheme| scheme == "stream")
+        && (runtime.admin_read_model().stream.streams_partial()
+            || runtime.stream_inspection().is_some());
     let items = scanned
         .into_iter()
         .filter(|entry| {
@@ -196,37 +199,147 @@ fn inventory(
             value
         })
         .collect::<Vec<_>>();
-    let next_cursor = if has_more {
-        if let Some(after) = last {
-            let mut random = [0u8; 16];
-            getrandom::fill(&mut random).map_err(|_| error("cursor generation unavailable"))?;
-            let token = hex::encode(random);
-            let mut cache = CURSORS.get_or_init(Default::default).lock();
-            cache.retain(|_, cursor| cursor.created.elapsed() <= CURSOR_TTL);
-            if cache.len() >= MAX_CURSORS {
-                return Err(error("inventory cursor capacity exhausted"));
-            }
-            cache.insert(
-                token.clone(),
-                Cursor {
-                    owner,
-                    request: bound_request,
-                    after,
-                    created: Instant::now(),
-                },
-            );
-            Some(token)
-        } else {
-            None
+    let next_cursor = next_after
+        .map(|after| issue_cursor(owner, bound_request, after))
+        .transpose()?;
+    let (source, unavailable) = if persisted_stream {
+        (
+            "persisted Stream resource metadata",
+            vec![
+                "payloads and durable event history",
+                "subscription-only resources in catalog pages",
+            ],
+        )
+    } else if persisted_kv {
+        ("persisted KV inventory estimates; metadata-only read", vec!["live transaction counters and latency histories use unknown/default placeholders; payloads are not returned"])
+    } else {
+        ("shared admin projections", vec!["inactive KV resources outside current projections; select scheme kv and a known realm for persisted metadata", "payloads and durable event history", "complete Stream inventory; select scheme stream and a route family for persisted metadata"])
+    };
+    let has_more = next_cursor.is_some();
+    Ok(serde_json::json!({
+        "route_family": request.route_family,
+        "items": items,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+        "limit": limit,
+        "_meta": {
+            "source": source,
+            "cached_projection": !(persisted_kv || persisted_stream),
+            "partial": has_more || stream_sample_partial,
+            "unavailable": unavailable,
+            "cursor_ttl_seconds": 300,
+            "cursor_capacity": MAX_CURSORS,
+            "scan_limit_per_projection": limit + 2
         }
+    }))
+}
+
+fn resume_cursor(
+    owner: &str,
+    request: &InventoryRequest,
+    token: Option<&str>,
+) -> McpToolResult<Option<InventoryEntry>> {
+    let Some(token) = token else {
+        return Ok(None);
+    };
+    let cache = CURSORS.get_or_init(Default::default).lock();
+    let cursor = cache
+        .get(token)
+        .ok_or_else(|| error("unknown or expired inventory cursor"))?;
+    if cursor.created.elapsed() > CURSOR_TTL || cursor.owner != owner || &cursor.request != request
+    {
+        return Err(error(
+            "inventory cursor does not match this authority and query",
+        ));
+    }
+    Ok(Some(cursor.after.clone()))
+}
+
+fn issue_cursor(
+    owner: String,
+    request: InventoryRequest,
+    after: InventoryEntry,
+) -> McpToolResult<String> {
+    let mut random = [0u8; 16];
+    getrandom::fill(&mut random).map_err(|_| error("cursor generation unavailable"))?;
+    let token = hex::encode(random);
+    let mut cache = CURSORS.get_or_init(Default::default).lock();
+    cache.retain(|_, cursor| cursor.created.elapsed() <= CURSOR_TTL);
+    if cache.len() >= MAX_CURSORS {
+        return Err(error("inventory cursor capacity exhausted"));
+    }
+    cache.insert(
+        token.clone(),
+        Cursor {
+            owner,
+            request,
+            after,
+            created: Instant::now(),
+        },
+    );
+    Ok(token)
+}
+
+fn continuation(entries: &[InventoryEntry], has_more: bool) -> Option<InventoryEntry> {
+    if has_more {
+        entries.last().cloned()
     } else {
         None
+    }
+}
+
+fn stream_inventory_page(
+    stream: &StreamDomain,
+    family: u64,
+    request: &InventoryRequest,
+    after: Option<InventoryEntry>,
+    limit: usize,
+) -> McpToolResult<(Vec<InventoryEntry>, Option<InventoryEntry>)> {
+    let route_family =
+        RouteFamily::try_from(family).map_err(|_| error("invalid Stream route family"))?;
+    let into_entry = |position: StreamCatalogPosition| InventoryEntry {
+        route_family: family,
+        realm: position.realm,
+        area: position.area,
+        resource: position.resource,
+        scheme: "stream".to_owned(),
     };
-    Ok(
-        serde_json::json!({ "route_family": request.route_family, "items": items, "next_cursor": next_cursor, "has_more": has_more, "limit": limit,
-            "_meta": { "source": if persisted_kv { "persisted KV inventory estimates; metadata-only read" } else { "shared admin projections" }, "cached_projection": !persisted_kv, "partial": has_more || stream_sample_partial, "unavailable": if persisted_kv { vec!["live transaction counters and latency histories use unknown/default placeholders; payloads are not returned"] } else { vec!["inactive KV resources outside current projections; select scheme kv and a known realm for persisted metadata", "payloads and durable event history"] }, "cursor_ttl_seconds": 300, "cursor_capacity": MAX_CURSORS, "scan_limit_per_projection": limit + 2 }
-        }),
-    )
+    if let (Some(realm), Some(area), Some(resource)) =
+        (&request.realm, &request.area, &request.resource)
+    {
+        let found = stream
+            .admin_find_resource(Some(route_family), realm, area, resource)
+            .map_err(|_| error("Stream resource metadata is unavailable"))?;
+        let entries = found
+            .into_iter()
+            .map(|row| {
+                into_entry(StreamCatalogPosition {
+                    realm: row.realm,
+                    area: row.area,
+                    resource: row.resource,
+                })
+            })
+            .collect();
+        return Ok((entries, None));
+    }
+    let after = after.map(|entry| StreamCatalogPosition {
+        realm: entry.realm,
+        area: entry.area,
+        resource: entry.resource,
+    });
+    let page = stream
+        .admin_catalog_page(
+            route_family,
+            request.realm.as_deref(),
+            request.area.as_deref(),
+            after,
+            limit,
+        )
+        .map_err(|_| error("persisted Stream inventory is unavailable"))?;
+    Ok((
+        page.entries.into_iter().map(into_entry).collect(),
+        page.next_after.map(into_entry),
+    ))
 }
 
 #[cfg(test)]

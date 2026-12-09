@@ -287,11 +287,11 @@ impl KvFamilyRuntime<'_> {
         };
         if let Some((realm, area)) = scope {
             let prefix = key_layout::inventory_area_prefix(realm, area);
-            let end = fitz_storage::utils::storage_key::prefix_range_end(&prefix);
-            for (key, value) in tx
-                .scan(&prefix, prefix.clone(), end, usize::MAX, false)
-                .map_err(|error| error.to_string())?
-            {
+            let rows = tx
+                .scan_inventory_prefix(prefix)
+                .map_err(|error| error.to_string())?;
+            for row in rows {
+                let (key, value) = row.map_err(|error| error.to_string())?;
                 read(&key, &value)?;
             }
         } else {

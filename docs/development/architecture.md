@@ -138,6 +138,8 @@ seek group boundaries or read resource metadata only in the requested area.
 Exact resource timelines use point reads. Legacy watermark rollups still count
 every committed resource in their requested scope. They read the count and
 watermark from the same storage snapshot per family, outside the family actor.
+MCP Stream inventory with an explicit route family pages committed metadata
+directly. Mixed-domain inventory can include a partial Stream sample.
 
 ### Critical Invariant: Ephemeral Sessions
 > **Fitz sessions are ephemeral. The broker never restores session state after disconnect. Clients are responsible for rebuilding all state including subscriptions, transactions, workers, leases, and stream resume position.**
