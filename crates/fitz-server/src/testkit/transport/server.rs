@@ -508,6 +508,8 @@ impl TestServer {
             },
             storage_memory_budget_bytes: None,
             storage_memory_budget_error: None,
+            storage_cloud_wal_recovery_memory_bytes: None,
+            storage_cloud_wal_recovery_memory_error: None,
             storage_cpu_millicores: None,
             storage_cpu_error: None,
             storage_lease_ttl_seconds: 30,
