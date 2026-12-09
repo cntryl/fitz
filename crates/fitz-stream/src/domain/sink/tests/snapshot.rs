@@ -326,7 +326,7 @@ fn should_capture_empty_stream_realm_pattern_without_resources() {
 }
 
 #[test]
-fn should_wait_for_snapshot_capture_when_family_actor_is_delayed() {
+fn should_capture_snapshot_while_family_actor_is_delayed() {
     // Arrange
     let context = setup_test_context();
     let family = context.family;
@@ -351,19 +351,15 @@ fn should_wait_for_snapshot_capture_when_family_actor_is_delayed() {
     });
 
     // Act
-    let early_result = result_rx.recv_timeout(Duration::from_millis(1_200));
+    let result = result_rx.recv_timeout(Duration::from_secs(1));
     release_tx
         .send(())
         .expect("release the Stream family actor");
-    let result = match early_result {
-        Err(crossbeam_channel::RecvTimeoutError::Timeout) => result_rx
-            .recv_timeout(Duration::from_secs(1))
-            .expect("receive snapshot after the actor is released"),
-        other => panic!("snapshot returned while its actor was blocked: {other:?}"),
-    };
 
     // Assert
-    assert!(result.is_ok());
+    assert!(result
+        .expect("capture did not wait on the blocked actor")
+        .is_ok());
 }
 
 #[test]

@@ -1031,6 +1031,7 @@ export type StreamRecordsResponse = {
   "from_offset": number;
   "limit": number;
   "has_more": boolean;
+  "next_cursor"?: string;
   "records": Array<StreamAdminRecord>;
 };
 

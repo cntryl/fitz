@@ -1,3 +1,4 @@
+import { currentInventoryScope } from "@/features/resource/resource-scope";
 import DomainInventoryPage from "@/components/shared/domain-inventory-page";
 import {
   domainResourceInventoryRows,
@@ -29,7 +30,7 @@ function formatLatency(value: number | undefined) {
 }
 
 export default function KvPage() {
-  const inventory = createResourceInventoryQuery("kv");
+  const inventory = createResourceInventoryQuery("kv", currentInventoryScope());
   const inventoryRows = domainResourceInventoryRows(inventory.data);
   const metricCandidates: readonly AvailableMetricColumn[] = [
     {

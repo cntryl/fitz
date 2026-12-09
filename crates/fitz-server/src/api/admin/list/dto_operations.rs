@@ -69,6 +69,8 @@ pub struct StreamRecordsResponse {
     pub from_offset: u64,
     pub limit: usize,
     pub has_more: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
     pub records: Vec<StreamAdminRecord>,
 }
 
@@ -207,6 +209,7 @@ pub struct RpcCallObservation {
 }
 
 pub(crate) struct StreamSearchRequest {
+    pub cursor: Option<String>,
     pub family: u64,
     pub realm: Option<String>,
     pub area: Option<String>,

@@ -47,6 +47,7 @@ export interface ResourceInventoryRealm {
 }
 
 export interface ResourceInventory {
+  nextAfter?: string;
   domain: DomainId;
   realms: ResourceInventoryRealm[];
 }

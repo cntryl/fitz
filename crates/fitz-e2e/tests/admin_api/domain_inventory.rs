@@ -761,3 +761,61 @@ async fn should_return_schedule_stats_with_pending_claim_age() {
         cancel_persistence_before + 7,
     );
 }
+
+#[tokio::test]
+#[serial]
+async fn should_continue_stream_search_after_an_empty_budgeted_page() {
+    // Arrange
+    use fitz::domains::stream::protocol::StreamDiscriminator;
+
+    let (runtime, store) = queue_runtime_with_domains();
+    let store = StreamStore::new(store);
+    for index in 0..20 {
+        let events = [EventPayload {
+            body: Bytes::from_static(b"event"),
+            metadata: None,
+            discriminator: Some(StreamDiscriminator(
+                if index == 19 { "match" } else { "other" }.to_string(),
+            )),
+        }];
+        store
+            .commit_records(CommitRecordsParams {
+                family: 1,
+                realm: "prod",
+                area: "aggregate",
+                resource: &format!("instance-{index:02}"),
+                expected_resource_next_offset: 0,
+                events: &events,
+                ingest_metadata: None,
+                mode: StreamWriteMode::Sync,
+            })
+            .expect("seed aggregate history");
+    }
+    let cookie = login_cookie(runtime.clone()).await;
+    let base = "/api/v1/1/stream/search?realm=prod&area=aggregate&discriminator=match&limit=1";
+
+    // Act
+    let first = get_search_page(runtime.clone(), &cookie, base).await;
+    let cursor = first["next_cursor"].as_str().expect("budget continuation");
+    let second = get_search_page(runtime, &cookie, &format!("{base}&cursor={cursor}")).await;
+
+    // Assert
+    assert_eq!(first["records"], serde_json::json!([]));
+    assert_eq!(first["has_more"], true);
+    assert_eq!(second["records"][0]["resource"], "instance-19");
+    assert_eq!(second["has_more"], false);
+}
+
+async fn get_search_page(runtime: Arc<Runtime>, cookie: &str, uri: &str) -> serde_json::Value {
+    let request = hyper::http::Request::builder()
+        .uri(uri)
+        .header(COOKIE, cookie)
+        .body(Body::default())
+        .unwrap();
+    let response = fitz::api::admin::handlers::handle_request(request, runtime)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body::to_bytes(response.into_body()).await.unwrap();
+    serde_json::from_slice(&body).unwrap()
+}

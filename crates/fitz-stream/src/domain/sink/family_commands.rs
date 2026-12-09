@@ -39,12 +39,6 @@ impl StreamFamilyRuntime {
             StreamDomainCommand::ReadLiveCounts(reply) => {
                 let _ = reply.send(self.core.live_counts());
             }
-            StreamDomainCommand::ReadResourceRecords(command) => {
-                let request = command.request.as_borrowed();
-                let _ = command
-                    .reply
-                    .send(self.core.admin_read_resource_records(request));
-            }
             StreamDomainCommand::ReadResourceActivity(scopes, reply) => {
                 let _ = reply.send(
                     scopes
@@ -53,11 +47,13 @@ impl StreamFamilyRuntime {
                         .collect(),
                 );
             }
-            StreamDomainCommand::CaptureStreamSnapshot(selector, reply) => {
-                let _ = reply.send(self.core.capture_stream_snapshot(&selector));
-            }
-            StreamDomainCommand::RestoreStreamSnapshot(artifact, reply) => {
-                let result = self.restore_stream_snapshot(&artifact);
+            StreamDomainCommand::RestoreSnapshotBatch {
+                route,
+                expected_offset,
+                events,
+                reply,
+            } => {
+                let result = self.restore_snapshot_batch(&route, expected_offset, &events);
                 self.service_watermark_timers();
                 let _ = reply.send(result);
             }

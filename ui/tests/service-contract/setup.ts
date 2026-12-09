@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
     listQueueResources: vi.fn(),
     listQueueResourceEvents: vi.fn(),
     listKvAreas: vi.fn(),
+    listKvInventory: vi.fn(),
     listKvRealms: vi.fn(),
     listKvTransactions: vi.fn(),
     listKvResourceEvents: vi.fn(),
@@ -92,6 +93,14 @@ beforeEach(() => {
     status: 200,
     data: { areas: [{ area: "ops" }] },
   });
+  mocks.apiv1.listKvInventory.mockImplementation(async ({ query }) => ({
+    ok: true,
+    status: 200,
+    data: {
+      entries: [{ resource: query.area ? "primary" : query.realm ? "ops" : "default" }],
+      next_after: null,
+    },
+  }));
   mocks.apiv1.listKvResources.mockResolvedValue({
     ok: true,
     status: 200,

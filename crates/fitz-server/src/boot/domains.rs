@@ -282,7 +282,6 @@ impl DomainAdminPorts {
         self.refresh_rpc_admin_snapshot();
         self.refresh_notice_admin_snapshot();
         self.refresh_schedule_admin_snapshot();
-        self.refresh_stream_admin_snapshot();
     }
 
     pub(crate) fn stream_durable_metrics_snapshot(
@@ -323,6 +322,26 @@ impl DomainAdminPorts {
     ) -> Result<Option<crate::control::admin::KvResourceInventoryEntry>, String> {
         self.kv
             .admin_inventory_metadata_resource(family, realm, area, resource)
+    }
+
+    pub(crate) fn kv_admin_inventory_group_page(
+        &self,
+        family: RouteFamily,
+        realm: Option<&str>,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<(Vec<String>, Option<String>), String> {
+        self.kv
+            .admin_inventory_group_page(family, realm, after, limit)
+    }
+
+    pub(crate) fn kv_admin_inventory_area(
+        &self,
+        family: Option<RouteFamily>,
+        realm: &str,
+        area: &str,
+    ) -> Result<Vec<crate::control::admin::KvResourceInventoryEntry>, String> {
+        self.kv.admin_inventory_area(family, realm, area)
     }
 
     pub(crate) fn kv_admin_inventory_page(
@@ -394,6 +413,19 @@ impl DomainAdminPorts {
                 selector.domain_selector(),
                 artifact.kv_resources().to_vec(),
             )?)
+    }
+
+    pub(crate) fn visit_stream_snapshot(
+        &self,
+        selector: &crate::snapshot::SnapshotSelector,
+        visit: impl FnMut(crate::snapshot::SnapshotStreamResource) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.stream
+            .visit_stream_snapshot(selector.domain_selector(), visit)
+    }
+
+    pub(crate) fn scrub_stream_persisted_state(&self) -> Result<(), String> {
+        self.stream.scrub_persisted_state()
     }
 
     pub(crate) fn stream_admin_capture_snapshot(
@@ -484,6 +516,34 @@ impl DomainAdminPorts {
         String,
     > {
         self.stream.admin_read_resource_records(request)
+    }
+
+    pub(crate) fn stream_admin_watermarks(
+        &self,
+        family: Option<RouteFamily>,
+        limit: usize,
+    ) -> crate::domains::stream::metrics::StreamDurableMetricsSnapshot {
+        self.stream.admin_watermarks(family, limit)
+    }
+
+    pub(crate) fn stream_admin_summary(
+        &self,
+        family: Option<RouteFamily>,
+        limit: usize,
+    ) -> (Vec<crate::control::admin::StreamInfo>, bool) {
+        self.stream.admin_summary(family, limit)
+    }
+
+    pub(crate) fn stream_catalog_page(
+        &self,
+        family: RouteFamily,
+        realm: Option<&str>,
+        area: Option<&str>,
+        after: Option<crate::domains::stream::admin::StreamCatalogPosition>,
+        budget: usize,
+    ) -> Result<crate::domains::stream::admin::StreamCatalogPage, String> {
+        self.stream
+            .admin_catalog_page(family, realm, area, after, budget)
     }
 
     pub(crate) fn stream_inventory_page(

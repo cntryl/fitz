@@ -399,10 +399,9 @@ pub fn collect_kv_resources(
     family: Option<u64>,
 ) -> ResourceCollection {
     let mut resources = runtime
-        .kv_inventory_entries(family)
+        .kv_inventory_area(family, realm, area)
         .unwrap_or_default()
         .into_iter()
-        .filter(|entry| entry.realm == realm && entry.area == area)
         .map(|entry| {
             (
                 entry.resource.clone(),

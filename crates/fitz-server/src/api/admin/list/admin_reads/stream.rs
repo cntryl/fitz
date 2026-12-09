@@ -1,9 +1,9 @@
 use super::super::{
     kv_byte_value, matches_family, troubleshooting, AdminStreamReadRequest, ResourcePath, Response,
-    RouteFamily, Runtime, StreamAdminRecord, StreamRecordsResponse, StreamSearchRequest,
+    RouteFamily, Runtime, StreamAdminRecord, StreamRecordsResponse,
 };
 
-fn stream_read_item_to_admin_record(
+pub(super) fn stream_read_item_to_admin_record(
     route_family: u64,
     path: &ResourcePath<'_>,
     item: crate::domains::stream::protocol::StreamReadItem,
@@ -68,6 +68,7 @@ pub fn stream_records_for_resource(
                 from_offset,
                 limit,
                 has_more: cursor.has_more,
+                next_cursor: None,
                 records,
             })
         }
@@ -75,84 +76,6 @@ pub fn stream_records_for_resource(
             crate::api::admin::error_response(hyper::StatusCode::SERVICE_UNAVAILABLE, &error)
         }
     }
-}
-
-/// # Panics
-///
-/// Panics if called without prior HTTP-boundary validation of the request family.
-pub(crate) fn stream_search(runtime: &Runtime, request: &StreamSearchRequest) -> Response {
-    let mut remaining = request.limit;
-    let mut has_more = false;
-    let mut records = Vec::new();
-    let streams = runtime
-        .stream_list_streams(request.realm.as_deref())
-        .into_iter()
-        .filter(|item| item.route_family == request.family)
-        .filter(|item| {
-            request
-                .area
-                .as_ref()
-                .is_none_or(|value| item.area == *value)
-        })
-        .filter(|item| {
-            request
-                .resource
-                .as_ref()
-                .is_none_or(|value| item.resource == *value)
-        })
-        .collect::<Vec<_>>();
-
-    for stream in streams {
-        if remaining == 0 {
-            has_more = true;
-            break;
-        }
-        let path = ResourcePath {
-            realm: &stream.realm,
-            area: &stream.area,
-            resource: &stream.resource,
-        };
-        let response = runtime.stream_read_resource_records(&AdminStreamReadRequest {
-            family: RouteFamily::try_from(request.family)
-                .expect("admin route family is validated at the HTTP boundary"),
-            realm: &stream.realm,
-            area: &stream.area,
-            resource: &stream.resource,
-            from_offset: request.from_offset,
-            limit: u64::try_from(remaining).unwrap_or(u64::MAX),
-            discriminator: request.discriminator.clone(),
-        });
-        let (items, cursor) = match response {
-            Ok(value) => value,
-            Err(error) => {
-                return crate::api::admin::error_response(
-                    hyper::StatusCode::SERVICE_UNAVAILABLE,
-                    &error,
-                );
-            }
-        };
-        has_more = has_more || cursor.has_more;
-        for item in items {
-            if let Some(record) = stream_read_item_to_admin_record(request.family, &path, item) {
-                records.push(record);
-                remaining = remaining.saturating_sub(1);
-                if remaining == 0 {
-                    break;
-                }
-            }
-        }
-    }
-
-    crate::api::admin::json_response(StreamRecordsResponse {
-        route_family: request.family,
-        realm: request.realm.clone(),
-        area: request.area.clone(),
-        resource: request.resource.clone(),
-        from_offset: request.from_offset,
-        limit: request.limit,
-        has_more,
-        records,
-    })
 }
 
 /// Returns recent stream timeline events for the given resource.

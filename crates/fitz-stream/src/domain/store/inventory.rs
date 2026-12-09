@@ -44,6 +44,19 @@ pub struct StreamInventoryPage {
     pub next_after: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, Serialize)]
+pub struct StreamCatalogPosition {
+    pub realm: String,
+    pub area: String,
+    pub resource: String,
+}
+
+pub struct StreamCatalogPage {
+    pub entries: Vec<StreamCatalogPosition>,
+    /// Last key examined, including a realm boundary on a sparse page.
+    pub next_after: Option<StreamCatalogPosition>,
+}
+
 impl StreamStore {
     pub(in crate::domain) fn stream_inventory_page(
         &self,
@@ -66,6 +79,76 @@ impl StreamStore {
         }
     }
 
+    pub(in crate::domain) fn stream_catalog_page(
+        &self,
+        family: u64,
+        realm: Option<&str>,
+        area: Option<&str>,
+        after: Option<StreamCatalogPosition>,
+        budget: usize,
+    ) -> Result<StreamCatalogPage, String> {
+        let txn = super::read_support::begin_read_tx(self, family, "Stream catalog")?;
+        let mut after = after.or_else(|| {
+            realm.map(|realm| StreamCatalogPosition {
+                realm: realm.into(),
+                area: String::new(),
+                resource: String::new(),
+            })
+        });
+        let mut entries = Vec::new();
+        for _ in 0..budget.clamp(1, 100) {
+            let current_realm = after.as_ref().map(|position| position.realm.as_str());
+            if let Some(current_realm) = current_realm {
+                let prefix = area.map_or_else(
+                    || resource_meta_prefix(current_realm),
+                    |area| encode_resource_meta_key(current_realm, area, ""),
+                );
+                let mut query = Query::new().prefix(Bytes::from(prefix));
+                if let Some(last) = after.as_ref().filter(|last| !last.area.is_empty()) {
+                    let mut key = encode_resource_meta_key(&last.realm, &last.area, &last.resource);
+                    key.push(0);
+                    query = query.start_key(Bytes::from(key));
+                }
+                if let Some(key) = first_key(&txn, query)? {
+                    let (realm, area, resource) =
+                        Self::resource_identity_from_key(KeyPrefix::ResourceMeta as u8, &key)?;
+                    let next = StreamCatalogPosition {
+                        realm,
+                        area,
+                        resource,
+                    };
+                    entries.push(next.clone());
+                    after = Some(next);
+                    continue;
+                }
+                if realm.is_some() {
+                    return Ok(StreamCatalogPage {
+                        entries,
+                        next_after: None,
+                    });
+                }
+            }
+
+            let start = storage_key::application_realm_start_after(current_realm);
+            let Some(key) = first_key(&txn, Query::new().start_key(Bytes::from(start)))? else {
+                return Ok(StreamCatalogPage {
+                    entries,
+                    next_after: None,
+                });
+            };
+            let (realm, _) = inventory_group(&key)?;
+            after = Some(StreamCatalogPosition {
+                realm: realm.into(),
+                area: String::new(),
+                resource: String::new(),
+            });
+        }
+        Ok(StreamCatalogPage {
+            entries,
+            next_after: after,
+        })
+    }
+
     pub(in crate::domain) fn exact_stream_inventory(
         &self,
         family: u64,
@@ -82,7 +165,7 @@ impl StreamStore {
     }
 }
 
-fn resource_meta_prefix(realm: &str) -> Vec<u8> {
+pub(super) fn resource_meta_prefix(realm: &str) -> Vec<u8> {
     storage_key::domain_marker_encoder(
         realm,
         DomainKeyspace::Stream,
@@ -199,7 +282,7 @@ fn realm_page(
     after: Option<&str>,
     limit: usize,
 ) -> Result<StreamInventoryPage, String> {
-    let mut start = storage_key::realm_range(after.unwrap_or_default()).1;
+    let mut start = storage_key::application_realm_start_after(after);
     let mut entries = Vec::with_capacity(limit);
     let mut last_examined = None;
     // Other domains share this column family. A page can be sparse, but it
@@ -295,6 +378,7 @@ mod tests {
         // Arrange
         let db = create_test_engine_with_cfs(vec![1]);
         let store = StreamStore::new(db.clone());
+        store.ensure_layout_activation_for_family(1).unwrap();
         let mut transaction = db.begin_tx(1, TransactionMode::ReadWrite).unwrap();
         transaction
             .put(

@@ -43,20 +43,27 @@ during the restore do not receive them later.
 
 ## Stream
 
-Capture runs on the selected family actor. It records each selected resource's
-exclusive committed resource watermark and the readable event bodies and
-metadata below that watermark. The artifact preserves per-resource event order.
-Expired events omitted by normal Stream reads are not recreated. Capture stops
-reading a resource once storage reports no further records, so a tail removed
-below the watermark (for example by TTL maintenance) costs no extra reads per
-missing offset. The artifact still records the watermark from resource metadata.
+Capture reads one frozen committed-storage snapshot outside the family actor.
+Exact selectors look up their resource metadata directly. Pattern selectors
+walk matching metadata ranges and read resource history a page at a time.
+`Runtime::visit_stream_snapshot` passes ordered resource chunks to a caller
+provided visitor. Chunks for a resource carry the same exclusive watermark.
+Returning an error from the visitor stops capture and releases the storage
+snapshot. Each chunk includes only events readable at capture time, including
+the normal expiration rules.
 
-Restore requires every matching destination resource to have no committed
-history before replay starts. It writes events through the Stream storage
-commit path, assigning new resource, area, realm, and family offsets. Source
-offsets, watermarks, cursors, append sessions, and subscriptions are not
-restored. A replay failure reports completed routes and progress within the
-resource that failed; earlier commits are not rolled back.
+`Runtime::capture_stream_snapshot` assembles the versioned JSON artifact for
+small exports. It enforces a 64 MiB in-memory capture budget. Use the visitor for
+larger exports and store chunks incrementally.
+
+Restore checks that the destination scope has no committed history before
+starting. A single restore per route family submits synchronous batches of up
+to 64 events and 2 MiB, giving normal broker work a turn between batches. Each
+batch uses the expected resource offset. A competing append can make a
+later batch fail that check, so quiesce writers to the destination scope
+when restoring an artifact. Replay assigns new offsets. The response reports
+completed resources and the record count committed in the resource that
+failed. Earlier successful batches stay committed.
 
 KV and Stream captures are separate operations and do not form one consistent
 cross-domain cut. These APIs are domain data movement primitives, not a

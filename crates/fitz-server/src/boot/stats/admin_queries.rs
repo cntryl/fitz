@@ -79,7 +79,36 @@ impl Runtime {
         limit: usize,
     ) -> crate::control::admin::read_model::AdminSnapshot {
         self.refresh_admin_snapshots();
-        self.admin_read_model.bounded_snapshot(family, limit)
+        self.admin_summary_snapshot(family, limit)
+    }
+
+    pub(crate) fn admin_summary_snapshot(
+        &self,
+        family: Option<u64>,
+        limit: usize,
+    ) -> crate::control::admin::read_model::AdminSnapshot {
+        let mut snapshot = self.admin_read_model.bounded_snapshot(family, limit);
+        if let Some(domains) = self.domain_admins.read().clone() {
+            let family = family.map(|family| {
+                RouteFamily::try_from(family)
+                    .expect("admin route family is validated at the HTTP boundary")
+            });
+            let (streams, partial) = domains.stream_admin_summary(family, limit);
+            snapshot.streams = streams;
+            snapshot.truncated |= partial;
+        }
+        snapshot
+    }
+
+    pub(crate) fn stream_admin_watermarks(
+        &self,
+        family: Option<u64>,
+        limit: usize,
+    ) -> Option<crate::domains::stream::metrics::StreamDurableMetricsSnapshot> {
+        let domains = self.domain_admins.read().clone()?;
+        let family = family
+            .map(|family| RouteFamily::try_from(family).expect("admin route family is validated"));
+        Some(domains.stream_admin_watermarks(family, limit))
     }
 
     pub(crate) fn stream_durable_metrics_snapshot(
@@ -153,6 +182,43 @@ impl Runtime {
             realm,
             area,
             resource,
+        )
+    }
+
+    pub(crate) fn kv_inventory_group_page(
+        &self,
+        family: u64,
+        realm: Option<&str>,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<(Vec<String>, Option<String>), String> {
+        let domains = self
+            .domain_admins
+            .read()
+            .clone()
+            .ok_or_else(|| "KV domain is not initialized".to_string())?;
+        let family = RouteFamily::try_from(family).expect("admin route family is validated");
+        domains.kv_admin_inventory_group_page(family, realm, after, limit)
+    }
+
+    pub(crate) fn kv_inventory_area(
+        &self,
+        family: Option<u64>,
+        realm: &str,
+        area: &str,
+    ) -> Result<Vec<crate::control::admin::KvResourceInventoryEntry>, String> {
+        let domains = self
+            .domain_admins
+            .read()
+            .clone()
+            .ok_or_else(|| "KV domain is not initialized".to_string())?;
+        domains.kv_admin_inventory_area(
+            family.map(|family| {
+                RouteFamily::try_from(family)
+                    .expect("admin route family is validated at the HTTP boundary")
+            }),
+            realm,
+            area,
         )
     }
 
@@ -293,7 +359,38 @@ impl Runtime {
         domains.kv_admin_restore_snapshot(bytes)
     }
 
-    /// Capture committed readable Stream history through the family actor.
+    /// Visit bounded chunks of a consistent committed Stream snapshot.
+    ///
+    /// # Errors
+    /// Returns an error for invalid selectors, unavailable storage, unreadable
+    /// history, or if the visitor cancels by returning an error.
+    pub fn visit_stream_snapshot(
+        &self,
+        selector: &crate::snapshot::SnapshotSelector,
+        visit: impl FnMut(crate::snapshot::SnapshotStreamResource) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let domains = self
+            .domain_admins
+            .read()
+            .clone()
+            .ok_or_else(|| "Stream domain is not initialized".to_string())?;
+        domains.visit_stream_snapshot(selector, visit)
+    }
+
+    /// Check every retained Stream row against its codec from read-only snapshots.
+    ///
+    /// # Errors
+    /// Reports the first invalid row, unavailable domain, or storage failure.
+    pub fn scrub_stream_persisted_state(&self) -> Result<(), String> {
+        let domains = self
+            .domain_admins
+            .read()
+            .clone()
+            .ok_or_else(|| "Stream domain is not initialized".to_string())?;
+        domains.scrub_stream_persisted_state()
+    }
+
+    /// Capture committed readable Stream history into a size-bounded artifact.
     ///
     /// # Errors
     /// Returns an error when the selector is invalid, the family is
@@ -331,6 +428,22 @@ impl Runtime {
     ) -> Vec<crate::control::admin::StreamInfo> {
         self.refresh_stream_admin_snapshot();
         self.admin_read_model.streams(realm)
+    }
+
+    pub(crate) fn stream_catalog_page(
+        &self,
+        family: RouteFamily,
+        realm: Option<&str>,
+        area: Option<&str>,
+        after: Option<crate::domains::stream::admin::StreamCatalogPosition>,
+        budget: usize,
+    ) -> Result<crate::domains::stream::admin::StreamCatalogPage, String> {
+        let domains = self
+            .domain_admins
+            .read()
+            .clone()
+            .ok_or_else(|| "Stream domain is not initialized".to_string())?;
+        domains.stream_catalog_page(family, realm, area, after, budget)
     }
 
     pub(crate) fn stream_inventory_page(

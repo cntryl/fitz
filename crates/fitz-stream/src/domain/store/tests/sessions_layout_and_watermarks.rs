@@ -870,3 +870,33 @@ pub(super) fn should_preserve_realm_watermark_given_nonincreasing_updates() {
     // Assert
     assert_eq!(watermarks, [10, 10]);
 }
+
+#[test]
+pub(super) fn should_use_validation_receipt_on_normal_startup() {
+    // Arrange
+    let db = create_test_engine_with_cfs(vec![1]);
+    let store = StreamStore::new(db.clone());
+    store
+        .ensure_layout_activation_for_existing_families()
+        .unwrap();
+    store.validate_state_on_startup().unwrap();
+    let mut txn = db
+        .begin_tx(1, cntryl_midge::TransactionMode::ReadWrite)
+        .unwrap();
+    txn.put(
+        super::super::encode_payload_blob_key(0),
+        b"broken".to_vec(),
+        None,
+    )
+    .unwrap();
+    txn.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+    let reopened = StreamStore::new(db);
+
+    // Act
+    let ready = reopened.validate_state_on_startup();
+    let scrub = reopened.validate_persisted_state_for_existing_families();
+
+    // Assert
+    assert!(ready.is_ok());
+    assert!(scrub.unwrap_err().contains("key_category=payload_blob"));
+}

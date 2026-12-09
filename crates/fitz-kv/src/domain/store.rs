@@ -197,6 +197,31 @@ impl KvTransaction {
             .map_err(|error| KvStore::map_error(&error))
     }
 
+    pub(super) fn first_inventory_key(
+        &self,
+        query: cntryl_midge::Query,
+    ) -> Result<Option<Bytes>, KvError> {
+        self.inner
+            .scan(&query.cache_fill(cntryl_midge::CacheFill::Bypass).limit(1))
+            .map_err(|error| KvStore::map_error(&error))?
+            .next()
+            .transpose()
+            .map(|row| row.map(|(key, _)| key))
+            .map_err(|error| KvStore::map_error(&error))
+    }
+
+    pub(crate) fn scan_inventory_metadata(
+        &self,
+    ) -> Result<impl Iterator<Item = Result<(Bytes, Bytes), KvError>> + '_, KvError> {
+        fitz_storage::storage::domain_scan::scan_domain_marker_rows(
+            &self.inner,
+            fitz_storage::utils::storage_key::DomainKeyspace::Kv,
+            |marker| marker == super::key_layout::KV_INVENTORY_SCOPE_MARKER,
+        )
+        .map(|rows| rows.map(|row| row.map_err(|error| KvStore::map_error(&error))))
+        .map_err(|error| KvStore::map_error(&error))
+    }
+
     pub(crate) fn scan_all(&self) -> Result<Vec<(Bytes, Bytes)>, KvError> {
         self.inner
             .scan(&cntryl_midge::Query::new())

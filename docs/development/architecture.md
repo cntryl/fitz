@@ -122,9 +122,18 @@ Raw Prometheus is served by the dedicated unauthenticated
 listener returns `404` for `/metrics`. Admin consumers use structured JSON at
 `/api/v1/{family}/metrics`; broker-global samples are available only at
 `/api/v1/all/metrics` with wildcard authority.
-Prometheus rendering reads Stream counts and durable progress from in-process
-metric projections initialized during startup and advanced on committed work; a
-scrape must not scan storage or enqueue admin work onto a domain actor.
+Prometheus rendering reads Stream counters and watermark observations from
+in-process metrics. Startup seeds a bounded sample of persisted watermarks.
+Committed work advances the counters and supplies current watermark observations.
+A scrape performs no storage scan or domain actor dispatch.
+
+Structured metrics and topology use capped Stream catalog samples for resource
+evidence. These paths read the storage catalog independently of the Stream
+actor. Topology can request live counts in one bounded call per sampled family.
+A Stream record search uses the selected family and scope. It reports a
+continuation when it reaches the catalog, record, or response budget, including
+pages with zero matches. The admin UI reads one inventory level at a time.
+Stream and KV inventories page within that level.
 ### Critical Invariant: Ephemeral Sessions
 > **Fitz sessions are ephemeral. The broker never restores session state after disconnect. Clients are responsible for rebuilding all state including subscriptions, transactions, workers, leases, and stream resume position.**
 

@@ -46,7 +46,11 @@ pub(crate) struct StructuredMetricSample {
 /// Handle the authenticated structured metrics contract.
 pub(crate) fn handle_structured_metrics(runtime: &Runtime, family: Option<u64>) -> Response {
     runtime.refresh_admin_snapshots();
-    let mut samples = structured_samples(&generate_prometheus_metrics(runtime), family);
+    let watermarks = runtime.stream_admin_watermarks(family, super::list::MAX_ADMIN_RECORD_LIMIT);
+    let mut samples = structured_samples(
+        &render_prometheus_metrics(runtime, watermarks.as_ref()),
+        family,
+    );
     if let Some(family) = family {
         samples.extend(family_attributable_samples(runtime, family));
         sort_samples(&mut samples);
@@ -94,13 +98,20 @@ pub(crate) fn mcp_structured_metrics_value(
 
 /// Generate Prometheus-format metrics
 fn generate_prometheus_metrics(runtime: &Runtime) -> String {
+    render_prometheus_metrics(runtime, None)
+}
+
+fn render_prometheus_metrics(
+    runtime: &Runtime,
+    watermarks: Option<&crate::domains::stream::metrics::StreamDurableMetricsSnapshot>,
+) -> String {
     let mut output = String::new();
 
     runtime.refresh_cleanup_inflight_age();
 
     broker::append_broker_metrics(&mut output, runtime);
     collector::append_observability_metrics(&mut output);
-    domains::append_domain_metrics(&mut output, runtime);
+    domains::append_domain_metrics(&mut output, runtime, watermarks);
     crate::api::mcp::telemetry::append_prometheus_metrics(&mut output);
     append_admin_observation_metrics(&mut output);
 
@@ -177,7 +188,7 @@ fn structured_samples(metrics: &str, family: Option<u64>) -> Vec<StructuredMetri
 
 #[allow(clippy::too_many_lines)]
 fn family_attributable_samples(runtime: &Runtime, family: u64) -> Vec<StructuredMetricSample> {
-    let snapshot = runtime.admin_read_model().bounded_snapshot(
+    let snapshot = runtime.admin_summary_snapshot(
         Some(family),
         crate::api::admin::list::MAX_ADMIN_RECORD_LIMIT,
     );
