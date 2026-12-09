@@ -134,8 +134,10 @@ For area and realm reads, `next_offset - 1` is a safe inclusive frontier because
 the counter and its records commit atomically. Coordinator actors may persist a
 buffered local checkpoint and publish ephemeral watermark notices, but reads and
 subscription gating use the maximum of that advisory row and the committed
-counter. When a checkpoint lags after restart, the next queued notice can
-repair the missing prefix from that committed counter under the current DROP fence.
+counter. An absent counter contributes an exclusive offset of zero. A new
+scope can report its head with point reads in one snapshot. When a checkpoint
+lags after restart, the next queued notice can repair the missing prefix from
+that committed counter under the current DROP fence.
 Coordinator capacity is bounded without evicting live actors. A full
 coordinator pool or mailbox can lose an ephemeral notice; it cannot discard an
 existing coordinator or hide durable history.
