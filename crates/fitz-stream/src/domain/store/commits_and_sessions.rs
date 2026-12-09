@@ -27,6 +27,7 @@ impl StreamStore {
     ///
     /// # Errors
     /// Returns an error on an invalid frontier, deletion race, or storage failure.
+    #[cfg(any(test, feature = "test-support", feature = "benchkit"))]
     pub fn commit_records(
         &self,
         params: CommitRecordsParams<'_>,

@@ -59,9 +59,10 @@ larger exports and store chunks incrementally.
 Restore checks that the destination scope has no committed history before
 starting. A single restore per route family submits synchronous batches of up
 to 64 events and 2 MiB, giving normal broker work a turn between batches. Each
-batch uses the expected resource offset. A competing append can make a
-later batch fail that check, so quiesce writers to the destination scope
-when restoring an artifact. Replay assigns new offsets. The response reports
+batch checks the expected resource offset and preserves the resource's
+deletion fence across the restore. A competing append or DROP can make a
+later batch fail, so quiesce writers to the destination scope when restoring
+an artifact. Replay assigns new offsets. The response reports
 completed resources and the record count committed in the resource that
 failed. Earlier successful batches stay committed.
 

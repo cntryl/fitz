@@ -3,7 +3,7 @@
 use super::model::{StreamDomain, StreamDomainCommand, StreamFamilyRuntime, WatermarkCommit};
 #[cfg(test)]
 use crate::domain::protocol::{ReadCursor, StreamReadItem};
-use crate::domain::store::{CommitRecordsParams, EventPayload};
+use crate::domain::store::{CommitRecordsParams, DropFence, EventPayload};
 #[cfg(test)]
 use crate::snapshot::SnapshotStreamRecord;
 use crate::snapshot::{SnapshotArtifact, SnapshotDomain, SnapshotSelector, SnapshotStreamResource};
@@ -50,7 +50,7 @@ impl StreamDomain {
     /// # Errors
     /// Returns an error if the selector matches committed history, another
     /// restore is running in the family, or a batch fails. A competing append
-    /// can make a later batch fail its expected-offset check. Errors report
+    /// or reset can make a later batch fail its offset or deletion fence. Errors report
     /// what was committed before the failure.
     pub fn restore_stream_snapshot(
         &self,
@@ -72,6 +72,7 @@ impl StreamDomain {
         })?;
         let store = &self.config.stream_store;
         store.validate_snapshot_destination(&selector)?;
+        let mut fences = Vec::with_capacity(artifact.stream_resources().len());
         for resource in artifact.stream_resources() {
             let (realm, area, name) =
                 parse_stream_resource_route(&resource.route).ok_or_else(|| {
@@ -80,16 +81,18 @@ impl StreamDomain {
                         resource.route
                     )
                 })?;
+            let fence = store.resource_drop_fence(family.as_u64(), realm, area, name)?;
             if store.get_next_resource_offset(family.as_u64(), realm, area, name)? != 0 {
                 return Err(format!(
                     "Stream snapshot destination contains matching history at {}",
                     resource.route
                 ));
             }
+            fences.push(fence);
         }
         let mut completed = Vec::new();
-        for resource in artifact.into_resources() {
-            self.restore_snapshot_resource(family, &resource, &completed)?;
+        for (resource, fence) in artifact.into_resources().into_iter().zip(fences) {
+            self.restore_snapshot_resource(family, &resource, fence, &completed)?;
             completed.push(resource.route);
         }
         Ok(completed)
@@ -99,6 +102,7 @@ impl StreamDomain {
         &self,
         family: RouteFamily,
         resource: &SnapshotStreamResource,
+        fence: DropFence,
         completed: &[String],
     ) -> Result<(), String> {
         let mut expected_offset = 0;
@@ -129,6 +133,7 @@ impl StreamDomain {
                     StreamDomainCommand::RestoreSnapshotBatch {
                         route: resource.route.clone(),
                         expected_offset,
+                        fence,
                         events: batch,
                         reply,
                     }
@@ -208,20 +213,24 @@ impl StreamFamilyRuntime {
         &mut self,
         route: &str,
         expected_offset: u64,
+        fence: DropFence,
         events: &[EventPayload],
     ) -> Result<u64, String> {
         let (realm, area, name) = parse_stream_resource_route(route)
             .ok_or_else(|| format!("invalid Stream resource route in snapshot: {route}"))?;
-        let commit = self.core.stream_store.commit_records(CommitRecordsParams {
-            family: self.core.family.as_u64(),
-            realm,
-            area,
-            resource: name,
-            expected_resource_next_offset: expected_offset,
-            events,
-            ingest_metadata: None,
-            mode: crate::domain::protocol::StreamWriteMode::Sync,
-        })?;
+        let commit = self.core.stream_store.commit_records_fenced(
+            CommitRecordsParams {
+                family: self.core.family.as_u64(),
+                realm,
+                area,
+                resource: name,
+                expected_resource_next_offset: expected_offset,
+                events,
+                ingest_metadata: None,
+                mode: crate::domain::protocol::StreamWriteMode::Sync,
+            },
+            fence,
+        )?;
         self.core.observability.record_events(events.len());
         self.core.mark_committed_admin_snapshot_dirty();
         self.enqueue_watermark_commit(WatermarkCommit {

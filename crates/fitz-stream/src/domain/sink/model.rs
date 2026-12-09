@@ -319,6 +319,7 @@ pub(super) enum StreamDomainCommand {
     RestoreSnapshotBatch {
         route: String,
         expected_offset: u64,
+        fence: crate::domain::store::DropFence,
         events: Vec<crate::domain::store::EventPayload>,
         reply: crossbeam_channel::Sender<Result<u64, String>>,
     },

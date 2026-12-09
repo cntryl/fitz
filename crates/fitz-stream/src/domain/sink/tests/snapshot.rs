@@ -56,6 +56,51 @@ fn append_event_at(
 }
 
 #[test]
+fn should_reject_snapshot_batch_after_resource_recreation() {
+    // Arrange
+    use crate::domain::sink::model::StreamDomainCommand;
+    use crate::domain::store::EventPayload;
+
+    let context = setup_test_context();
+    let family = context.family;
+    let route = "stream://acme/jobs/orders";
+    let store = &context.sink.config.stream_store;
+    append_event_at(store, family, 0);
+    let fence = store
+        .resource_drop_fence(family.as_u64(), "acme", "jobs", "orders")
+        .unwrap();
+    assert_eq!(super::drop::drop_stream(&context, route).as_ref(), &[0]);
+    append_event_at(store, family, 0);
+
+    // Act
+    let result = context
+        .sink
+        .dispatch_family_snapshot_command(Some(family), "test restore", |reply| {
+            StreamDomainCommand::RestoreSnapshotBatch {
+                route: route.to_owned(),
+                expected_offset: 1,
+                fence,
+                events: vec![EventPayload {
+                    body: Bytes::from_static(b"next snapshot event"),
+                    metadata: None,
+                    discriminator: None,
+                }],
+                reply,
+            }
+        })
+        .unwrap();
+
+    // Assert
+    assert_eq!(result.unwrap_err(), "ERR_STREAM_DROPPED");
+    assert_eq!(
+        store
+            .get_next_resource_offset(family.as_u64(), "acme", "jobs", "orders")
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
 fn should_round_trip_readable_stream_history_for_selected_scope() {
     // Arrange
     let context = setup_test_context();

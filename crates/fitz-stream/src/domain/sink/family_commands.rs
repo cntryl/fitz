@@ -58,10 +58,11 @@ impl StreamFamilyRuntime {
             StreamDomainCommand::RestoreSnapshotBatch {
                 route,
                 expected_offset,
+                fence,
                 events,
                 reply,
             } => {
-                let result = self.restore_snapshot_batch(&route, expected_offset, &events);
+                let result = self.restore_snapshot_batch(&route, expected_offset, fence, &events);
                 self.service_watermark_timers();
                 let _ = reply.send(result);
             }
