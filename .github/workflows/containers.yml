@@ -1,4 +1,4 @@
-name: Containers
+name: Delivery / Containers
 
 on:
   # Keep moving branch images synchronized with their source branches. Stable
@@ -203,7 +203,7 @@ jobs:
           if [[ "${RELEASE}" == "true" || "${SEMVER}" == *-* ]]; then
             semver_tag="${image}:${SEMVER}"
           else
-            echo "Skipping stable SemVer alias ${SEMVER}; use the Release workflow to publish it"
+            echo "Skipping stable SemVer alias ${SEMVER}; use the Delivery / Release workflow to publish it"
           fi
 
           if [[ "${REF}" == "refs/heads/main" ]]; then

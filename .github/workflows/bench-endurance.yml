@@ -1,5 +1,5 @@
-name: Bench Endurance
-run-name: Bench Endurance (${{ inputs.profile || 'standard' }})
+name: Bench / Endurance
+run-name: Bench / Endurance (${{ inputs.profile || 'standard' }})
 
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ on:
         options: [smoke, standard, full]
         default: standard
   schedule:
-    - cron: "19 6 * * 1"
+    - cron: "17 5 * * 5"
 
 permissions:
   contents: read

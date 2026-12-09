@@ -1,4 +1,4 @@
-name: Bench Run
+name: Bench / Runner
 
 # Shared runner for every benchmark workflow. Without a workload it runs the
 # listed bench targets in one build; with a workload it runs one stress target.

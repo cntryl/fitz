@@ -1,4 +1,4 @@
-name: Qualification Cloud Recovery
+name: Qualify / Cloud Recovery
 
 on:
   workflow_dispatch:
