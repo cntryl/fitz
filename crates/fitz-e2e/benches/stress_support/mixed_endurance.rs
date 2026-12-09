@@ -143,7 +143,7 @@ async fn exercise(ctx: &mut StressContext, duration: Duration) -> Result<(), Ben
         .path()
         .and_then(std::path::Path::to_str)
         .ok_or_else(|| BenchFailure::validation("storage path must be UTF-8"))?;
-    let server = bounded(open(path)).await?;
+    let server = Box::pin(bounded(open(path))).await?;
     let mut queue = bounded(QueueDriver::open(server.tcp_addr, 0)).await?;
     let mut kv = bounded(KvDriver::connect(server.tcp_addr, 0)).await?;
     let mut stream = bounded(StreamDriver::connect(server.tcp_addr, 0)).await?;
@@ -202,7 +202,7 @@ async fn exercise(ctx: &mut StressContext, duration: Duration) -> Result<(), Ben
     bounded(async { server.shutdown().await.map_err(BenchFailure::transport) }).await?;
     progress.advance();
 
-    let reopened = bounded(open(path)).await?;
+    let reopened = Box::pin(bounded(open(path))).await?;
     let mut queue = bounded(QueueDriver::open(reopened.tcp_addr, 0)).await?;
     let mut stream = bounded(StreamDriver::open(reopened.tcp_addr, 0)).await?;
     let mut subscriber = bounded(ScheduleSubscriber::connect(&reopened)).await?;

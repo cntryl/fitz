@@ -948,6 +948,7 @@ pub(super) fn should_read_midge_resource_budgets_from_environment() {
     with_config_env(
         &[
             ("FITZ_STORAGE_MEMORY_BUDGET_BYTES", "268435456"),
+            ("FITZ_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES", "536870912"),
             ("FITZ_STORAGE_CPU_MILLICORES", "750"),
         ],
         || {
@@ -957,6 +958,10 @@ pub(super) fn should_read_midge_resource_budgets_from_environment() {
 
             // Assert
             assert_eq!(config.storage_memory_budget_bytes, Some(256 * 1024 * 1024));
+            assert_eq!(
+                config.storage_cloud_wal_recovery_memory_bytes,
+                Some(512 * 1024 * 1024)
+            );
             assert_eq!(config.storage_cpu_millicores, Some(750));
             assert!(config.validate().is_ok());
         },

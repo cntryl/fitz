@@ -9,6 +9,10 @@ Midge uses cgroup-aware memory and process/CPU-quota defaults unless Fitz
 receives an explicit override:
 
 - `FITZ_STORAGE_MEMORY_BUDGET_BYTES` sets the engine memory ceiling.
+- `FITZ_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES` sets a separate startup WAL
+  recovery allowance for cloud-backed storage. If unset, Midge derives the
+  recovery allowance from the engine memory budget. Explicit recovery memory
+  is used during startup and is checkpointed before Midge admits runtime work.
 - `FITZ_STORAGE_CPU_MILLICORES` sets the storage worker CPU allowance.
 - `FITZ_STORAGE_MEMTABLE_BYTES` overrides the memtable size.
 

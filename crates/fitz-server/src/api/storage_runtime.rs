@@ -516,6 +516,17 @@ fn build_midge_open_options(
         None => open_options,
     };
 
+    let open_options = match config.storage_cloud_wal_recovery_memory_bytes {
+        Some(bytes) => {
+            info!(
+                cloud_wal_recovery_memory_bytes = bytes,
+                "Configuring Midge cloud WAL recovery memory allowance"
+            );
+            open_options.cloud_wal_recovery_memory_budget(bytes)
+        }
+        None => open_options,
+    };
+
     let open_options = match config.storage_cpu_millicores {
         Some(millicores) => {
             info!(
