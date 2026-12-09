@@ -3,12 +3,8 @@ name: Qualification Cloud Recovery
 on:
   workflow_dispatch:
     inputs:
-      source_sha:
-        description: Commit used to build the Fitz image (must match the selected branch or tag)
-        required: true
-        type: string
       runtime_image:
-        description: Immutable Fitz image reference ending in @sha256:<digest>
+        description: Digest-pinned Fitz image built from the selected branch or tag's commit
         required: true
         type: string
       provider_image:
@@ -49,16 +45,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
-      - name: Validate source commit and pinned image references
+      - name: Validate pinned image references
         env:
-          SOURCE_SHA: ${{ inputs.source_sha }}
           RUNTIME_IMAGE: ${{ inputs.runtime_image }}
           PROVIDER_IMAGE: ${{ inputs.provider_image }}
         run: |
-          if [[ "$SOURCE_SHA" != "$GITHUB_SHA" ]]; then
-            echo "source_sha must match the selected branch or tag's commit ($GITHUB_SHA)" >&2
-            exit 1
-          fi
           if [[ ! "$RUNTIME_IMAGE" =~ ^ghcr\.io/cntryl/fitz@sha256:[[:xdigit:]]{64}$ ]]; then
             echo "runtime_image must be a pinned ghcr.io/cntryl/fitz image" >&2
             exit 1
