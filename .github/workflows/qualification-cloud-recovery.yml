@@ -3,12 +3,8 @@ name: Qualification Cloud Recovery
 on:
   workflow_dispatch:
     inputs:
-      source_sha:
-        description: Commit used to build the Fitz image
-        required: true
-        type: string
       runtime_image:
-        description: Immutable Fitz image reference ending in @sha256:<digest>
+        description: Digest-pinned Fitz image built from the selected branch or tag's commit
         required: true
         type: string
       provider_image:
@@ -16,8 +12,7 @@ on:
         required: true
         type: string
 
-# The job runs code from an arbitrary commit, so it gets no cache writes, no
-# registry login, and no persisted token. Both pinned images are public.
+# Run the workflow and recovery code from the same ref so they share its trust boundary.
 permissions:
   contents: read
 
@@ -32,7 +27,7 @@ env:
   OTEL_ENABLED: "false"
   FITZ_TEST_IMAGE: ${{ inputs.runtime_image }}
   FITZ_S3_PROVIDER_IMAGE: ${{ inputs.provider_image }}
-  FITZ_RESOURCE_SOURCE_SHA: ${{ inputs.source_sha }}
+  FITZ_RESOURCE_SOURCE_SHA: ${{ github.sha }}
   FITZ_S3_NETWORK: fitz-s3-qualification
   FITZ_S3_TEST_ENDPOINT: http://127.0.0.1:9000
   FITZ_S3_REPORT_DIR: ${{ github.workspace }}/target/fitz-stress/cloud-recovery
@@ -52,14 +47,9 @@ jobs:
     steps:
       - name: Validate pinned image references
         env:
-          SOURCE_SHA: ${{ inputs.source_sha }}
           RUNTIME_IMAGE: ${{ inputs.runtime_image }}
           PROVIDER_IMAGE: ${{ inputs.provider_image }}
         run: |
-          if [[ ! "$SOURCE_SHA" =~ ^[[:xdigit:]]{40}$ ]]; then
-            echo "source_sha must be a 40-character commit SHA" >&2
-            exit 1
-          fi
           if [[ ! "$RUNTIME_IMAGE" =~ ^ghcr\.io/cntryl/fitz@sha256:[[:xdigit:]]{64}$ ]]; then
             echo "runtime_image must be a pinned ghcr.io/cntryl/fitz image" >&2
             exit 1
@@ -72,7 +62,6 @@ jobs:
       - name: Checkout qualification source
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.source_sha }}
           persist-credentials: false
 
       - name: Install Rust
@@ -131,7 +120,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: cloud-recovery-${{ inputs.source_sha }}-${{ github.run_id }}
+          name: cloud-recovery-${{ github.sha }}-${{ github.run_id }}
           path: |
             target/fitz-stress/**
             target/stress/**
