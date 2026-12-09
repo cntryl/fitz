@@ -264,8 +264,6 @@ describe("admin domain detail smoke tests", () => {
     expect(formatScheduleTiming("not-a-timestamp", reference)).toBe("not-a-timestamp");
   });
   it("keeps Stream consumer progress unavailable without consumer positions", async () => {
-    mocks.queryStates.inventory = mockQuery(inventory, queryOptions());
-
     const { default: StreamPage } = await import("@/pages/app/stream");
     const root = await mountRoute("/stream", "/stream", StreamPage);
     const text = root.textContent ?? "";
@@ -273,8 +271,6 @@ describe("admin domain detail smoke tests", () => {
     expect(text).toContain("Stream inventory");
     expect(text).toContain("Realms");
     expect(text).toContain("Consumer health unavailable");
-    expect(text).toContain("Committed");
-    expect(text).toContain("Live subscriptions");
     expect(text).not.toContain("subscriber watermarks are behind");
     expect(root.querySelector(".domain-status-reason")).toBeNull();
     expect(root.querySelector('a[href="/admin/1/stream/default"]')).toBeTruthy();

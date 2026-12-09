@@ -1247,6 +1247,36 @@ paths:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
+  /api/v1/{family}/stream/inventory:
+    get:
+      tags: [Stream]
+      summary: Browse committed Stream inventory one scope at a time
+      operationId: listStreamInventory
+      description: The selected Route Family must be concrete. Omit realm and area to list realms, supply realm to list its areas, and supply both to list committed resources. Pass next_after as after to continue within the same scope. A realm page can be sparse when the broker also contains realms from other domains.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/FamilyPath"
+        - name: realm
+          in: query
+          schema: { type: string }
+        - name: area
+          in: query
+          schema: { type: string }
+        - name: after
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        "200":
+          description: One bounded Stream inventory page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StreamInventoryPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
   /api/v1/{family}/stream/realms:
     get:
       parameters:
@@ -4999,6 +5029,25 @@ components:
           items:
             $ref: "#/components/schemas/ResourceEntry"
 
+    StreamInventoryPage:
+      type: object
+      required: [entries, next_after]
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/StreamInventoryEntry"
+        next_after:
+          type: [string, "null"]
+    StreamInventoryEntry:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        committed_event_count: { type: integer, x-format: int64 }
+        size_bytes: { type: integer, x-format: int64 }
+        sessions_active: { type: integer }
+        subscriptions_active: { type: integer }
     StreamResourceCollection:
       type: object
       description: Resource rollups combining durable committed Stream metadata with current-process append sessions and live subscriptions.

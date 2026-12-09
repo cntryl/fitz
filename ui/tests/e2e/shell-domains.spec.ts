@@ -349,6 +349,52 @@ test("captures stream overview empty state", async ({ page }, testInfo) => {
   });
 });
 
+test("loads Stream inventory only for the scope opened by the operator", async ({ page }) => {
+  await mockDomainOverviewApis(page);
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith("/api/v1/1/stream/")) {
+      requests.push(url.pathname + url.search);
+    }
+  });
+
+  await page.goto("/admin/1/stream");
+  await expect(page.getByRole("link", { name: "stream://default" })).toBeVisible();
+  expect(requests).toEqual(["/api/v1/1/stream/inventory"]);
+
+  await page.getByRole("link", { name: "stream://default" }).click();
+  await expect(page.getByRole("link", { name: "stream://default/default" })).toBeVisible();
+  expect(requests[1]).toBe("/api/v1/1/stream/inventory?realm=default");
+
+  await page.getByRole("link", { name: "stream://default/default" }).click();
+  await expect(page.getByRole("link", { name: "stream://default/default/primary" })).toBeVisible();
+  expect(requests).toHaveLength(3);
+  expect(Object.fromEntries(new URL(requests[2]!, "http://localhost").searchParams)).toEqual({
+    realm: "default",
+    area: "default",
+  });
+  await page.getByRole("button", { name: "Next page" }).click();
+  await expect(page.getByRole("button", { name: "First page" })).toBeVisible();
+  expect(requests).toHaveLength(4);
+  expect(new URL(requests[3]!, "http://localhost").searchParams.get("after")).toBe("primary");
+
+  await mockResourceDetailApis(page, "stream", {
+    realm: "default",
+    area: "default",
+    resource: "primary",
+  });
+  await page.getByLabel("Exact stream name").fill("primary");
+  await page.getByRole("button", { name: "Open stream" }).click();
+  await expect(page.getByRole("heading", { name: "Stream state" })).toBeVisible();
+  expect(requests).toHaveLength(5);
+  expect(requests[4]).toContain("/areas/default/resources/primary");
+
+  const recordRequest = page.waitForRequest(/\/resources\/primary\/records\?/);
+  await page.getByRole("link", { name: "Load records" }).click();
+  await recordRequest;
+});
+
 test("captures rpc overview empty state", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1200 });
   await mockDomainOverviewApis(page, {
@@ -451,7 +497,9 @@ test.describe("captures domain overview templates", () => {
       await expect(page.getByRole("table", { name: "Realms" })).toBeVisible();
       await expect(page.locator(".domain-summary-strip")).toHaveCount(0);
       await expect(page.locator(".domain-resource-data-table")).toHaveCount(1);
-      await expect(page.locator(".domain-row-detail").first()).toBeVisible();
+      if (overviewPage.domain !== "stream") {
+        await expect(page.locator(".domain-row-detail").first()).toBeVisible();
+      }
       expect(
         await page
           .locator(".domain-resource-data-table")

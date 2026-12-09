@@ -161,6 +161,23 @@ pub fn stream_detail(
     }
 }
 
+pub(crate) fn scoped_stream_detail(
+    runtime: &Runtime,
+    path: &ResourcePath<'_>,
+    family: Option<u64>,
+) -> Result<StreamResourceDetail, String> {
+    if let Some(family) = family {
+        let family = crate::runtime::routing::RouteFamily::try_from(family)
+            .map_err(|_| "Invalid Stream route family".to_string())?;
+        if let Some(result) =
+            runtime.stream_inventory_resource(family, path.realm, path.area, path.resource)
+        {
+            return result.map(StreamResourceDetail::from_stream);
+        }
+    }
+    Ok(stream_detail(runtime, path, family))
+}
+
 #[must_use]
 pub fn stream_realm_watermark_detail(
     runtime: &Runtime,

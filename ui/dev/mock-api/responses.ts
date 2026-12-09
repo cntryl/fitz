@@ -38,6 +38,7 @@ export function domainResponse(
   familyValue: string,
   domain: Domain,
   rest: string[],
+  query: URLSearchParams,
 ): MockResponse | null {
   const family = routeFamilyFrom(familyValue);
 
@@ -47,6 +48,20 @@ export function domainResponse(
   if (rest[0] === "pending") return json({ requests: rpcPending(family) });
   if (rest[0] === "search") return json(leaseSearch(family));
   if (rest[0] === "missed") return json(scheduleMissed(family));
+  if (domain === "stream" && rest[0] === "inventory") {
+    const realm = query.get("realm");
+    const area = query.get("area");
+    const after = query.get("after");
+    const entries =
+      realm && area
+        ? resources.map((name) => ({ name, committed_event_count: 384, size_bytes: 65536 }))
+        : (realm ? areas : realms).map((name) => ({ name }));
+
+    return json({
+      entries: entries.filter((entry) => after === null || entry.name > after),
+      next_after: null,
+    });
+  }
 
   if (rest[0] !== "realms") return null;
   if (rest.length === 1) return json({ realms: realms.map((realm) => ({ realm })) });
@@ -593,7 +608,7 @@ export function apiResponse(method: string, url: URL, requestBody?: unknown): Mo
   const domain = parts[3] as Domain | undefined;
 
   if (parts[0] === "api" && parts[1] === "v1" && domain && domains.includes(domain)) {
-    return domainResponse(parts[2] ?? "7", domain, parts.slice(4));
+    return domainResponse(parts[2] ?? "7", domain, parts.slice(4), url.searchParams);
   }
 
   return null;

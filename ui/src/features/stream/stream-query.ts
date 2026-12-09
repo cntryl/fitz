@@ -1,10 +1,28 @@
 import { createQuery, defineQuery, queryScope } from "@askrjs/askr/data";
 import { streamService } from "./stream-service";
 import type { StreamAreaRollup, StreamOverview, StreamRealmRollup } from "./stream-models";
-import type { StreamRecordsResponse, StreamResourceDetail } from "@/adapters";
+import type { StreamInventoryPage, StreamRecordsResponse, StreamResourceDetail } from "@/adapters";
 import { currentRouteFamilySegment } from "@/shared/navigation/domains";
 
 const streamQueries = queryScope("stream");
+
+interface StreamInventoryInput {
+  after?: string;
+  area?: string;
+  family: string;
+  realm?: string;
+}
+
+const streamInventoryQuery = defineQuery<StreamInventoryInput, StreamInventoryPage>({
+  key: ({ after, area, family, realm }) =>
+    streamQueries.key("inventory", family, realm ?? "", area ?? "", after ?? ""),
+  fetch: ({ family, ...scope }, { signal }) =>
+    streamService.getInventoryPage(scope, { routeFamily: family, signal }),
+});
+
+export function createStreamInventoryQuery(scope: Omit<StreamInventoryInput, "family">) {
+  return createQuery(streamInventoryQuery, { ...scope, family: currentRouteFamilySegment() });
+}
 
 export function streamRealmQueryKey(realm: string, family = currentRouteFamilySegment()) {
   return streamQueries.key("realm", family, realm);

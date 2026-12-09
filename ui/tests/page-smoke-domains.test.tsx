@@ -16,24 +16,13 @@ const mocks = pageSmokeMocks();
 
 describe("admin domain inventory smoke tests", () => {
   it("shows active subscription counts in the stream resource inventory", async () => {
-    mocks.queryStates.inventory = mockQuery(
+    mocks.queryStates.streamInventory = mockQuery(
       {
-        ...inventory,
-        realms: [
-          {
-            realm: "default",
-            areas: [
-              {
-                area: "events",
-                resources: ["idle", "orders"],
-                resourceEntries: [
-                  { resource: "idle", committedEventCount: 0, subscriptionsActive: 0 },
-                  { resource: "orders", committedEventCount: 12, subscriptionsActive: 3 },
-                ],
-              },
-            ],
-          },
+        entries: [
+          { name: "idle", committed_event_count: 1, subscriptions_active: 0 },
+          { name: "orders", committed_event_count: 12, subscriptions_active: 3 },
         ],
+        next_after: null,
       },
       queryOptions(),
     );
@@ -290,6 +279,11 @@ describe("admin domain inventory smoke tests", () => {
             ...queueInventory,
             realms: [],
           },
+          queryOptions(),
+        );
+      } else if (page.inventoryKey === "streamInventory") {
+        mocks.queryStates.streamInventory = mockQuery(
+          { entries: [], next_after: null },
           queryOptions(),
         );
       } else {

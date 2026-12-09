@@ -121,7 +121,10 @@ pub(super) fn handle_resource_detail(
             super::json_response(list::queue_detail(runtime.as_ref(), &path, queue_family))
         }
         Some(crate::runtime::DomainKind::Stream) => {
-            super::json_response(list::stream_detail(runtime.as_ref(), &path, queue_family))
+            match list::scoped_stream_detail(runtime.as_ref(), &path, queue_family) {
+                Ok(detail) => super::json_response(detail),
+                Err(error) => super::error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
+            }
         }
         Some(crate::runtime::DomainKind::Lease) => {
             super::json_response(list::lease_detail(runtime.as_ref(), &path, queue_family))

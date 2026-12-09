@@ -1,0 +1,372 @@
+//! Bounded reads of the durable Stream inventory using its existing keys.
+
+use super::{encode_resource_meta_key, KeyPrefix, ResourceMetaValue, StreamStore};
+use bytes::Bytes;
+use cntryl_midge::{Query, Transaction};
+use fitz_storage::utils::storage_key::{self, DomainKeyspace};
+use serde::Serialize;
+
+#[derive(Clone, Copy)]
+pub enum StreamInventoryScope<'a> {
+    Realms,
+    Areas { realm: &'a str },
+    Resources { realm: &'a str, area: &'a str },
+}
+
+#[derive(Serialize)]
+pub struct StreamInventoryEntry {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub committed_event_count: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sessions_active: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subscriptions_active: Option<usize>,
+}
+
+impl StreamInventoryEntry {
+    fn named(name: String) -> Self {
+        Self {
+            name,
+            committed_event_count: None,
+            size_bytes: None,
+            sessions_active: None,
+            subscriptions_active: None,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct StreamInventoryPage {
+    pub entries: Vec<StreamInventoryEntry>,
+    pub next_after: Option<String>,
+}
+
+impl StreamStore {
+    pub(in crate::domain) fn stream_inventory_page(
+        &self,
+        family: u64,
+        scope: StreamInventoryScope<'_>,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<StreamInventoryPage, String> {
+        let transaction = super::read_support::begin_read_tx(self, family, "Stream inventory")?;
+        let limit = limit.clamp(1, 100);
+        match scope {
+            StreamInventoryScope::Realms => realm_page(&transaction, after, limit),
+            StreamInventoryScope::Areas { realm } => area_page(&transaction, realm, after, limit),
+            StreamInventoryScope::Resources { realm, area } => resource_page(
+                &transaction,
+                encode_resource_meta_key(realm, area, ""),
+                after,
+                limit,
+            ),
+        }
+    }
+
+    pub(in crate::domain) fn exact_stream_inventory(
+        &self,
+        family: u64,
+        realm: &str,
+        area: &str,
+        resource: &str,
+    ) -> Result<Option<ResourceMetaValue>, String> {
+        let transaction = super::read_support::begin_read_tx(self, family, "Stream resource")?;
+        transaction
+            .get(&encode_resource_meta_key(realm, area, resource))
+            .map_err(|error| format!("read Stream metadata: {error}"))?
+            .map(|value| ResourceMetaValue::decode(&value))
+            .transpose()
+    }
+}
+
+fn resource_meta_prefix(realm: &str) -> Vec<u8> {
+    storage_key::domain_marker_encoder(
+        realm,
+        DomainKeyspace::Stream,
+        KeyPrefix::ResourceMeta as u8,
+        0,
+    )
+    .into_vec()
+}
+
+fn decode_name(value: &[u8]) -> Result<&str, String> {
+    std::str::from_utf8(value).map_err(|error| format!("invalid Stream inventory key: {error}"))
+}
+
+fn resource_page(
+    transaction: &Transaction,
+    prefix: Vec<u8>,
+    after: Option<&str>,
+    limit: usize,
+) -> Result<StreamInventoryPage, String> {
+    let mut query = Query::new()
+        .prefix(Bytes::copy_from_slice(&prefix))
+        .limit(limit + 1);
+    if let Some(after) = after {
+        let mut start = prefix.clone();
+        storage_key::push_segment(&mut start, after);
+        query = query.start_key(Bytes::from(start));
+    }
+    let mut rows = transaction
+        .scan(&query)
+        .map_err(|error| format!("open Stream inventory page: {error}"))?;
+    let mut entries = Vec::with_capacity(limit);
+    for row in rows.by_ref().take(limit) {
+        let (key, value) = row.map_err(|error| format!("read Stream inventory row: {error}"))?;
+        let mut entry = StreamInventoryEntry::named(decode_name(&key[prefix.len()..])?.to_owned());
+        let meta = ResourceMetaValue::decode(&value)?;
+        entry.committed_event_count = Some(meta.next_offset);
+        entry.size_bytes = Some(meta.committed_size_bytes);
+        entries.push(entry);
+    }
+    let more = rows
+        .next()
+        .transpose()
+        .map_err(|error| format!("read Stream inventory lookahead: {error}"))?
+        .is_some();
+    let next_after = if more {
+        entries.last().map(|entry| entry.name.clone())
+    } else {
+        None
+    };
+    Ok(StreamInventoryPage {
+        entries,
+        next_after,
+    })
+}
+
+fn first_key(transaction: &Transaction, query: Query) -> Result<Option<Bytes>, String> {
+    transaction
+        .scan(&query.limit(1))
+        .map_err(|error| format!("open Stream inventory seek: {error}"))?
+        .next()
+        .transpose()
+        .map(|row| row.map(|(key, _)| key))
+        .map_err(|error| format!("seek Stream inventory: {error}"))
+}
+
+fn inventory_group(key: &[u8]) -> Result<(&str, usize), String> {
+    let end = key
+        .iter()
+        .position(|byte| *byte == lexkey::LexKey::SEPARATOR)
+        .ok_or_else(|| "Stream inventory key has no scope separator".to_string())?;
+    Ok((decode_name(&key[..end])?, end))
+}
+
+fn area_page(
+    transaction: &Transaction,
+    realm: &str,
+    after: Option<&str>,
+    limit: usize,
+) -> Result<StreamInventoryPage, String> {
+    let prefix = Bytes::from(resource_meta_prefix(realm));
+    let mut start = prefix.clone();
+    if let Some(after) = after {
+        start = Bytes::from(storage_key::prefix_range_end(&encode_resource_meta_key(
+            realm, after, "",
+        )));
+    }
+    let mut entries = Vec::with_capacity(limit);
+    while let Some(key) = first_key(
+        transaction,
+        Query::new().prefix(prefix.clone()).start_key(start),
+    )? {
+        if entries.len() == limit {
+            let next_after = entries
+                .last()
+                .map(|entry: &StreamInventoryEntry| entry.name.clone());
+            return Ok(StreamInventoryPage {
+                entries,
+                next_after,
+            });
+        }
+        let (area, end) = inventory_group(&key[prefix.len()..])?;
+        entries.push(StreamInventoryEntry::named(area.to_owned()));
+        start = Bytes::from(storage_key::prefix_range_end(&key[..=prefix.len() + end]));
+    }
+    Ok(StreamInventoryPage {
+        entries,
+        next_after: None,
+    })
+}
+
+fn realm_page(
+    transaction: &Transaction,
+    after: Option<&str>,
+    limit: usize,
+) -> Result<StreamInventoryPage, String> {
+    let mut start = storage_key::realm_range(after.unwrap_or_default()).1;
+    let mut entries = Vec::with_capacity(limit);
+    let mut last_examined = None;
+    // Other domains share this column family. A page can be sparse, but it
+    // only seeks to the next realm and checks for one committed resource there.
+    for _ in 0..limit {
+        let Some(key) = first_key(transaction, Query::new().start_key(Bytes::from(start)))? else {
+            return Ok(StreamInventoryPage {
+                entries,
+                next_after: None,
+            });
+        };
+        let (realm, realm_end) = inventory_group(&key)?;
+        start = storage_key::prefix_range_end(&key[..=realm_end]);
+        last_examined = Some(realm.to_owned());
+        if first_key(
+            transaction,
+            Query::new().prefix(Bytes::from(resource_meta_prefix(realm))),
+        )?
+        .is_some()
+        {
+            entries.push(StreamInventoryEntry::named(realm.to_owned()));
+        }
+    }
+    let next_after =
+        if first_key(transaction, Query::new().start_key(Bytes::from(start)))?.is_some() {
+            last_examined
+        } else {
+            None
+        };
+    Ok(StreamInventoryPage {
+        entries,
+        next_after,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cntryl_midge::{TransactionMode, WriteOptions};
+    use fitz_storage::testkit::create_test_engine_with_cfs;
+
+    #[test]
+    fn should_resume_resource_inventory_after_exact_key() {
+        // Arrange
+        let db = create_test_engine_with_cfs(vec![1]);
+        let store = StreamStore::new(db.clone());
+        let mut transaction = db.begin_tx(1, TransactionMode::ReadWrite).unwrap();
+        let value = ResourceMetaValue {
+            next_offset: 2,
+            committed_size_bytes: 19,
+        }
+        .encode();
+        for resource in ["a", "a-1", "b"] {
+            transaction
+                .put(
+                    encode_resource_meta_key("north", "orders", resource),
+                    value.clone(),
+                    None,
+                )
+                .unwrap();
+        }
+        transaction
+            .put(
+                encode_resource_meta_key("north", "other", "a-1"),
+                value,
+                None,
+            )
+            .unwrap();
+        transaction.commit(WriteOptions::sync()).unwrap();
+
+        // Act
+        let page = store
+            .stream_inventory_page(
+                1,
+                StreamInventoryScope::Resources {
+                    realm: "north",
+                    area: "orders",
+                },
+                Some("a"),
+                1,
+            )
+            .unwrap();
+
+        // Assert
+        assert_eq!(page.entries.len(), 1);
+        assert_eq!(page.entries[0].name, "a-1");
+        assert_eq!(page.entries[0].committed_event_count, Some(2));
+        assert_eq!(page.next_after.as_deref(), Some("a-1"));
+    }
+
+    #[test]
+    fn should_return_continuation_for_a_sparse_realm_page() {
+        // Arrange
+        let db = create_test_engine_with_cfs(vec![1]);
+        let store = StreamStore::new(db.clone());
+        let mut transaction = db.begin_tx(1, TransactionMode::ReadWrite).unwrap();
+        transaction
+            .put(
+                storage_key::prefixed_key("kv-only", DomainKeyspace::Kv, b"key"),
+                vec![1],
+                None,
+            )
+            .unwrap();
+        transaction
+            .put(
+                encode_resource_meta_key("north", "orders", "a"),
+                ResourceMetaValue {
+                    next_offset: 1,
+                    committed_size_bytes: 1,
+                }
+                .encode(),
+                None,
+            )
+            .unwrap();
+        transaction.commit(WriteOptions::sync()).unwrap();
+
+        // Act
+        let page = store
+            .stream_inventory_page(1, StreamInventoryScope::Realms, None, 1)
+            .unwrap();
+
+        // Assert
+        assert!(page.entries.is_empty());
+        assert_eq!(page.next_after.as_deref(), Some("kv-only"));
+    }
+
+    #[test]
+    fn should_seek_to_the_next_area_after_a_dense_area() {
+        // Arrange
+        let db = create_test_engine_with_cfs(vec![1]);
+        let store = StreamStore::new(db.clone());
+        let mut transaction = db.begin_tx(1, TransactionMode::ReadWrite).unwrap();
+        let value = ResourceMetaValue {
+            next_offset: 1,
+            committed_size_bytes: 8,
+        }
+        .encode();
+        for index in 0..1024 {
+            transaction
+                .put(
+                    encode_resource_meta_key("north", "orders", &format!("order-{index:04}")),
+                    value.clone(),
+                    None,
+                )
+                .unwrap();
+        }
+        transaction
+            .put(
+                encode_resource_meta_key("north", "orders-archive", "archive"),
+                value,
+                None,
+            )
+            .unwrap();
+        transaction.commit(WriteOptions::sync()).unwrap();
+
+        // Act
+        let page = store
+            .stream_inventory_page(
+                1,
+                StreamInventoryScope::Areas { realm: "north" },
+                Some("orders"),
+                1,
+            )
+            .unwrap();
+
+        // Assert
+        assert_eq!(page.entries.len(), 1);
+        assert_eq!(page.entries[0].name, "orders-archive");
+        assert_eq!(page.next_after, None);
+    }
+}
