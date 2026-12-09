@@ -90,6 +90,9 @@ fn handle_domain_collection_routes(
             scheme,
             scope.filter(),
         )),
+        ["inventory"] if scheme == "stream" => {
+            Some(stream_inventory(uri, runtime, principal, scope))
+        }
         ["search"] if scheme == "stream" => {
             let request = match build_stream_search_request(uri, principal, scope) {
                 Ok(request) => request,
@@ -140,6 +143,49 @@ fn handle_domain_collection_routes(
     };
 
     response
+}
+
+fn stream_inventory(
+    uri: &hyper::Uri,
+    runtime: &Runtime,
+    principal: &AdminPrincipal,
+    family_scope: AdminFamilyScope,
+) -> Response {
+    use crate::domains::stream::admin::StreamInventoryScope;
+    use crate::runtime::routing::RouteFamily;
+
+    let family = match require_concrete_route_family(family_scope, uri, principal) {
+        Ok(family) => RouteFamily::try_from(family).expect("admin route family is validated"),
+        Err(response) => return *response,
+    };
+    let limit = match parse_admin_record_limit(uri) {
+        Ok(limit) => limit,
+        Err(response) => return *response,
+    };
+    let realm = list::parse_optional_string_query_param(uri, "realm");
+    let area = list::parse_optional_string_query_param(uri, "area");
+    let after = list::parse_optional_string_query_param(uri, "after");
+    if [&realm, &area, &after]
+        .into_iter()
+        .flatten()
+        .any(|segment| {
+            segment.len() > fitz_core::utils::route_shape::MAX_ROUTE_BYTES
+                || segment.contains(['/', '*'])
+                || fitz_core::utils::route_shape::contains_control_character(segment)
+        })
+    {
+        return error_response(StatusCode::BAD_REQUEST, "Invalid Stream inventory segment");
+    }
+    let scope = match (realm.as_deref(), area.as_deref()) {
+        (None, None) => StreamInventoryScope::Realms,
+        (Some(realm), None) => StreamInventoryScope::Areas { realm },
+        (Some(realm), Some(area)) => StreamInventoryScope::Resources { realm, area },
+        (None, Some(_)) => return error_response(StatusCode::BAD_REQUEST, "Area requires a realm"),
+    };
+    match runtime.stream_inventory_page(family, scope, after.as_deref(), limit) {
+        Ok(page) => json_response(page),
+        Err(error) => error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
+    }
 }
 
 fn handle_resource_collection_routes(

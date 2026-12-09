@@ -1,5 +1,5 @@
 import { apiParams, apiParamsQuery, apiv1 } from "@/adapters";
-import type { StreamRecordsResponse, StreamResourceDetail } from "@/adapters";
+import type { StreamInventoryPage, StreamRecordsResponse, StreamResourceDetail } from "@/adapters";
 import { unwrapResponse, type ServiceRequestOptions } from "@/shared/errors/api";
 import { apiRouteFamilySegment } from "@/shared/navigation/domains";
 import {
@@ -13,6 +13,18 @@ import type {
   StreamRealmRollup,
   StreamRecordSearchRequest,
 } from "./stream-models";
+
+async function getInventoryPage(
+  scope: { after?: string; area?: string; realm?: string },
+  options: RouteFamilyRequestOptions = {},
+): Promise<StreamInventoryPage> {
+  const { family, requestOptions } = routeFamilyRequest(options);
+
+  return unwrapResponse(
+    await apiv1.listStreamInventory(apiParamsQuery({ family }, scope, requestOptions)),
+    "Unable to load stream inventory",
+  );
+}
 
 async function getOverview(options: RouteFamilyRequestOptions = {}): Promise<StreamOverview> {
   const { family, requestOptions } = routeFamilyRequest(options);
@@ -163,6 +175,7 @@ async function getResourceDetail(
 
 export const streamService = {
   getAreaRollup,
+  getInventoryPage,
   getOverview,
   getRealmRollup,
   getResourceDetail,

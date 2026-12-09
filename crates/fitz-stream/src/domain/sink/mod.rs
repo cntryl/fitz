@@ -5,6 +5,7 @@ mod delivery;
 mod drop_scope;
 mod facade;
 mod family_commands;
+mod inventory;
 mod live_gauges;
 mod mailbox_sink_impl;
 mod model;

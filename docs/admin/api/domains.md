@@ -72,6 +72,22 @@ metadata. `sessions_active` counts only live append sessions on the current
 broker process and resets on disconnect cleanup or broker restart. Consumer
 cursors remain client-managed; there are no durable broker-side cursor groups.
 
+#### Browse Stream Inventory
+
+`GET /api/v1/{family}/stream/inventory` returns a bounded page of committed
+inventory for one concrete route family. Omit both scope parameters to browse
+realms, add `realm` to browse its areas, and add `area` to browse that area's
+resources. Resources include committed event counts and stored sizes. Pass
+`next_after` as `after` in the same scope to continue. The default page limit
+is 50 and the maximum is 100. A realm page may have an empty `entries` array
+and a continuation when a page window contains realms from other domains.
+
+The admin browser requests one page for the current scope. The resource list
+uses a storage prefix seek outside the Stream actor and requests live counters
+only for the returned resources. Inventory scans bypass block cache insertion.
+An exact resource detail uses one metadata lookup plus live counters for that
+resource. Event payloads are loaded separately on request.
+
 #### List Stream Resources In An Area
 ```
 GET /api/v1/stream/realms/{realm}/areas/{area}/resources

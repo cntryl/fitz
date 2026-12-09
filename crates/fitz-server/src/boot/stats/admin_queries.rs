@@ -3,6 +3,7 @@ use crate::boot::domains::DomainAdminPorts;
 use crate::domains::kv::admin::{AdminKvRowsError, AdminKvRowsRequest, AdminKvRowsResult};
 use crate::domains::queue::{MessageId, QueueKey};
 use crate::domains::stream::admin::AdminStreamReadRequest;
+use crate::domains::stream::admin::{StreamInventoryPage, StreamInventoryScope};
 use crate::runtime::routing::RouteFamily;
 use chrono::{DateTime, Utc};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -330,6 +331,32 @@ impl Runtime {
     ) -> Vec<crate::control::admin::StreamInfo> {
         self.refresh_stream_admin_snapshot();
         self.admin_read_model.streams(realm)
+    }
+
+    pub(crate) fn stream_inventory_page(
+        &self,
+        family: RouteFamily,
+        scope: StreamInventoryScope<'_>,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<StreamInventoryPage, String> {
+        let domains = self
+            .domain_admins
+            .read()
+            .clone()
+            .ok_or_else(|| "Stream domain is not initialized".to_string())?;
+        domains.stream_inventory_page(family, scope, after, limit)
+    }
+
+    pub(crate) fn stream_inventory_resource(
+        &self,
+        family: RouteFamily,
+        realm: &str,
+        area: &str,
+        resource: &str,
+    ) -> Option<Result<crate::control::admin::StreamInfo, String>> {
+        let domains = self.domain_admins.read().clone()?;
+        Some(domains.stream_inventory_resource(family, realm, area, resource))
     }
 
     /// Read committed stream records for one resource.

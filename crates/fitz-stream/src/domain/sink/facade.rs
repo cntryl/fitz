@@ -750,7 +750,7 @@ impl StreamDomain {
         }
     }
 
-    fn dispatch_family_command<T>(
+    pub(super) fn dispatch_family_command<T>(
         &self,
         family: Option<RouteFamily>,
         operation: &'static str,
