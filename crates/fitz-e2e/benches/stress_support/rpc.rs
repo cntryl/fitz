@@ -179,14 +179,16 @@ fn validate_worker_request(
     let body = body_for(frame, 302)?;
     let correlation = frame_uuid(body)?;
     let mut decoder = PayloadDecoder::new(&body[16..]);
-    if decoder.get_string_ref().map_err(BenchFailure::validation)? != route
-        || decoder.get_bytes().map_err(BenchFailure::validation)? != *expected
-    {
+    let delivered_route = decoder.get_string_ref().map_err(BenchFailure::validation)?;
+    let delivered_body = decoder.get_bytes().map_err(BenchFailure::validation)?;
+    let cancellation_supported = decoder.get_u8().map_err(BenchFailure::validation)?;
+    let _remaining_budget_ms = decoder.get_u32().map_err(BenchFailure::validation)?;
+    finish(&decoder)?;
+    if cancellation_supported != 1 || delivered_route != route || delivered_body != *expected {
         return Err(BenchFailure::verification(
             "RPC worker received a different route or lane/sequence/payload",
         ));
     }
-    finish(&decoder)?;
     Ok(correlation)
 }
 
