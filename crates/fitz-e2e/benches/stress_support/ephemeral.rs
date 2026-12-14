@@ -61,21 +61,7 @@ impl EphemeralDriver {
     }
 }
 
-pub(super) fn single_field(frame: &[u8]) -> Result<(u16, &[u8]), BenchFailure> {
-    let (header, value) = fitz::protocol::wire2::header::decode_message(frame, u32::MAX)
-        .map_err(|error| BenchFailure::validation(format!("malformed TCP frame: {error}")))?;
-    Ok((header.message_type, value))
-}
-
-pub(super) fn body_for(frame: &[u8], expected_type: u16) -> Result<&[u8], BenchFailure> {
-    let (message_type, body) = single_field(frame)?;
-    if message_type != expected_type {
-        return Err(BenchFailure::validation(format!(
-            "expected message type {expected_type}, received {message_type}"
-        )));
-    }
-    Ok(body)
-}
+pub(super) use super::response::body_for;
 
 pub(super) fn finish(decoder: &PayloadDecoder<'_>) -> Result<(), BenchFailure> {
     if decoder.is_complete() {
