@@ -277,7 +277,7 @@ impl StreamStore {
             .claim_with_event(&mut txn, end_global_offset)
             .map_err(|_| GroupAttempt::Fallback)?;
         for ((member, plan), &index) in planned.iter().zip(members) {
-            match self.guard_append_reset(&mut txn, member) {
+            match Self::guard_append_reset(&mut txn, member) {
                 Ok(()) => {}
                 Err(PromotionWriteFailure::Dropped) => return Err(GroupAttempt::Single(index)),
                 Err(_) => return Err(GroupAttempt::Fallback),

@@ -210,8 +210,6 @@ impl SchedulePersistence for ScheduleStore {
     }
 }
 
-pub(super) type ScheduleRows = Vec<(Vec<u8>, Vec<u8>)>;
-
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct DecodedDefinitionRow {
     pub(super) next_fire_ms: u64,

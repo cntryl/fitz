@@ -64,16 +64,6 @@ impl StreamStore {
         let next_epoch = current_epoch
             .checked_add(1)
             .ok_or_else(|| "ERR_STREAM_WRITER_EPOCH_EXHAUSTED".to_string())?;
-        txn.put(
-            epoch_key,
-            RealmCounterValue {
-                next_offset: next_epoch,
-            }
-            .encode(),
-            None,
-        )
-        .map_err(|error| format!("write writer epoch during recovery failed: {error:?}"))?;
-
         let counter_key = encode_global_counter_key();
         let persisted_head = txn
             .get(&counter_key)
@@ -83,26 +73,34 @@ impl StreamStore {
             })?;
         let mut prefix = encode_compact_global_page_key(0);
         prefix.truncate(prefix.len().saturating_sub(24));
-        let mut rows = txn
-            .scan(
-                &cntryl_midge::Query::new()
-                    .prefix(Bytes::from(prefix))
-                    .reverse()
-                    .limit(1),
-            )
-            .map_err(|error| format!("scan global fragments during recovery failed: {error:?}"))?;
-        let durable_head = if let Some(row) = rows.next() {
-            let (key, value) =
-                row.map_err(|error| format!("read last global fragment failed: {error:?}"))?;
-            let first = super::decode_realm_offset_from_key(&key)?;
-            let page = CompactGlobalPageValue::try_decode(&value)?;
-            let count = u64::try_from(page.records.len())
-                .map_err(|_| "ERR_STREAM_OFFSET_EXHAUSTED".to_string())?;
-            first.saturating_add(count)
-        } else {
-            0
-        };
-        drop(rows);
+        // Delay staging writes until after the scan so Midge can read the
+        // snapshot directly without merging a transaction write set.
+        let query = cntryl_midge::Query::new()
+            .prefix(Bytes::from(prefix))
+            .reverse()
+            .limit(1);
+        let durable_head = fitz_storage::storage::domain_scan::try_fold_scan(
+            &txn,
+            &query,
+            "scan global fragments during recovery failed",
+            0,
+            |_, key, value| {
+                let first = super::decode_realm_offset_from_key(key)?;
+                let page = CompactGlobalPageValue::try_decode(value)?;
+                let count = u64::try_from(page.records.len())
+                    .map_err(|_| "ERR_STREAM_OFFSET_EXHAUSTED".to_string())?;
+                Ok(std::ops::ControlFlow::Break(first.saturating_add(count)))
+            },
+        )?;
+        txn.put(
+            epoch_key,
+            RealmCounterValue {
+                next_offset: next_epoch,
+            }
+            .encode(),
+            None,
+        )
+        .map_err(|error| format!("write writer epoch during recovery failed: {error:?}"))?;
         // The durable epoch fence above makes every missing reservation below
         // the allocation head terminal: an old writer either committed before
         // this transaction or conflicts on the epoch key afterward. Those

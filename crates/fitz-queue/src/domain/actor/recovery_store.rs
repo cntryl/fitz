@@ -7,6 +7,7 @@ use super::{
 use bytes::Bytes;
 use cntryl_midge::Query;
 use std::collections::VecDeque;
+use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -277,6 +278,22 @@ impl QueueTransaction {
         result
     }
 
+    // Queue row kinds follow the queue identity, so every owned marker is relevant.
+    pub(crate) fn visit_rows(
+        &self,
+        context: &str,
+        visit: impl FnMut(&[u8], &[u8]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        fitz_storage::storage::domain_scan::visit_domain_marker_rows(
+            &self.inner,
+            fitz_storage::utils::storage_key::DomainKeyspace::Queue,
+            |_| true,
+            context,
+            visit,
+        )
+    }
+
+    #[cfg(test)]
     pub(crate) fn scan_all(
         &self,
     ) -> Result<impl Iterator<Item = Result<(Bytes, Bytes), QueueStoreError>> + '_, QueueStoreError>
@@ -289,11 +306,38 @@ impl QueueTransaction {
         .map_err(QueueStoreError::from_midge)
     }
 
-    fn scan_prefix(&self, prefix: Bytes) -> Result<Vec<(Bytes, Bytes)>, QueueStoreError> {
+    fn scan_prefix<'a, T>(
+        &'a self,
+        prefix: &'a Bytes,
+        label: &'static str,
+        decode: impl Fn(&[u8], &[u8], &[u8]) -> Result<T, String> + 'a,
+    ) -> Result<impl Iterator<Item = Result<T, String>> + 'a, String> {
+        let scan_error = move |error| {
+            format!(
+                "Failed to scan queue {label}: {:?}",
+                QueueStoreError::from_midge(error)
+            )
+        };
+        let rows = self
+            .inner
+            .scan(&Query::new().prefix(prefix.clone()))
+            .map_err(scan_error)?;
+        Ok(rows.map(move |row| {
+            let (key, value) = row.map_err(scan_error)?;
+            decode(&key, &value, prefix)
+        }))
+    }
+
+    fn collect_prefix_keys(
+        &self,
+        prefix: Bytes,
+        keys: &mut Vec<Vec<u8>>,
+    ) -> Result<(), QueueStoreError> {
         self.inner
-            .scan(&Query::new().prefix(prefix))
-            .map_err(QueueStoreError::from_midge)?
-            .collect::<Result<Vec<_>, _>>()
+            .try_fold_scan(&Query::new().prefix(prefix), (), |(), key, _| {
+                keys.push(key.to_vec());
+                Ok(ControlFlow::Continue(()))
+            })
             .map_err(QueueStoreError::from_midge)
     }
 }
@@ -386,52 +430,38 @@ impl QueueRecoveryStore {
         &'a self,
         snapshot: &'a QueueRecoverySnapshot,
     ) -> Result<impl Iterator<Item = Result<ReadyRange, String>> + 'a, String> {
-        let rows = snapshot
+        snapshot
             .0
-            .scan_prefix(self.ready_index_prefix.clone())
-            .map_err(|error| format!("Failed to scan queue ready index: {error:?}"))?;
-        Ok(rows
-            .into_iter()
-            .map(|(key, value)| decode_ready(&key, &value, &self.ready_index_prefix)))
+            .scan_prefix(&self.ready_index_prefix, "ready index", decode_ready)
     }
 
     pub(super) fn delayed_entries<'a>(
         &'a self,
         snapshot: &'a QueueRecoverySnapshot,
     ) -> Result<impl Iterator<Item = Result<TimedIndexEntry, String>> + 'a, String> {
-        let rows = snapshot
+        snapshot
             .0
-            .scan_prefix(self.delayed_index_prefix.clone())
-            .map_err(|error| format!("Failed to scan queue delayed index: {error:?}"))?;
-        Ok(rows
-            .into_iter()
-            .map(|(key, value)| decode_delayed(&key, &value, &self.delayed_index_prefix)))
+            .scan_prefix(&self.delayed_index_prefix, "delayed index", decode_delayed)
     }
 
     pub(super) fn dead_letters<'a>(
         &'a self,
         snapshot: &'a QueueRecoverySnapshot,
     ) -> Result<impl Iterator<Item = Result<TimedIndexEntry, String>> + 'a, String> {
-        let rows = snapshot
+        snapshot
             .0
-            .scan_prefix(self.dlq_index_prefix.clone())
-            .map_err(|error| format!("Failed to scan queue DLQ index: {error:?}"))?;
-        Ok(rows
-            .into_iter()
-            .map(|(key, value)| decode_dlq(&key, &value, &self.dlq_index_prefix)))
+            .scan_prefix(&self.dlq_index_prefix, "DLQ index", decode_dlq)
     }
 
     pub(super) fn headers<'a>(
         &'a self,
         snapshot: &'a QueueRecoverySnapshot,
     ) -> Result<impl Iterator<Item = Result<(MessageId, QueueRecord), String>> + 'a, String> {
-        let rows = snapshot
-            .0
-            .scan_prefix(self.header_key_prefix.clone())
-            .map_err(|error| format!("Failed to scan queue headers for recovery: {error:?}"))?;
-        Ok(rows
-            .into_iter()
-            .map(|(key, value)| decode_header(&key, &value, &self.header_key_prefix)))
+        snapshot.0.scan_prefix(
+            &self.header_key_prefix,
+            "headers for recovery",
+            decode_header,
+        )
     }
 
     pub(super) fn replace_index(&self, state: &QueueIndexRebuild<'_>) -> Result<(), String> {
@@ -449,16 +479,13 @@ impl QueueRecoveryStore {
             (delayed_prefix, "delayed"),
             (dlq_prefix, "DLQ"),
         ] {
-            let rows = transaction
-                .scan_prefix(prefix.clone())
+            transaction
+                .collect_prefix_keys(prefix.clone(), &mut stale_keys)
                 .map_err(|error| format!("Failed to scan {label} index for rebuild: {error:?}"))?;
-            for (key, _) in rows {
-                stale_keys.push(key);
-            }
         }
         for key in stale_keys {
             transaction
-                .delete(key.to_vec())
+                .delete(key)
                 .map_err(|error| format!("Failed to delete stale queue index key: {error:?}"))?;
         }
         for (shard, ranges) in state.ready.iter().enumerate() {

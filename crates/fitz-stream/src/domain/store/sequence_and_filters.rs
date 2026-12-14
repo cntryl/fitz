@@ -1,12 +1,15 @@
 use super::{
     decode_area_offset_from_key, decode_realm_offset_from_key, decode_resource_offset_from_key,
     encode_area_counter_key, encode_realm_counter_key, encode_resource_meta_key,
-    family_to_storage_partition, usize_to_u64_saturating, AreaCounterValue, Bytes,
-    CompactAreaPageValue, CompactResourcePageValue, CompressedCompactRealmPageValue,
-    DiscriminatorWriteRowsParams, Entry, EventPayload, RealmCounterValue, ResourceMetaValue,
-    SequenceGuard, StreamFilterSet, StreamStore, WatermarkValue,
+    usize_to_u64_saturating, AreaCounterValue, Bytes, CompactAreaPageValue,
+    CompactResourcePageValue, CompressedCompactRealmPageValue, DiscriminatorWriteRowsParams, Entry,
+    EventPayload, RealmCounterValue, ResourceMetaValue, SequenceGuard, StreamFilterSet,
+    StreamStore, WatermarkValue,
 };
+use cntryl_midge::{Direction, Query, Transaction};
+use fitz_storage::storage::domain_scan::try_fold_scan;
 use parking_lot::Mutex;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -343,140 +346,140 @@ impl StreamStore {
         ))
     }
 
-    pub(super) fn scan_resource_stats(
-        &self,
-        family: u64,
+    fn fold_resource_pages<A>(
+        txn: &Transaction,
+        (realm, area, resource): (&str, &str, &str),
+        direction: Direction,
+        init: A,
+        mut step: impl FnMut(A, u64, CompactResourcePageValue) -> ControlFlow<A, A>,
+    ) -> Result<A, String> {
+        let mut query = Query::new().prefix(Bytes::from(Self::build_compact_resource_page_prefix(
+            realm, area, resource,
+        )));
+        query.direction = direction;
+        try_fold_scan(
+            txn,
+            &query,
+            "scan Stream resource pages",
+            init,
+            |state, key, value| {
+                let page_start = decode_resource_offset_from_key(key)?;
+                let page = CompactResourcePageValue::try_decode(value).map_err(|error| {
+                    Self::invalid_compact_resource_page_error(
+                        realm, area, resource, page_start, &error,
+                    )
+                })?;
+                Ok(step(state, page_start, page))
+            },
+        )
+    }
+
+    fn scan_resource_stats(
+        txn: &Transaction,
         realm: &str,
         area: &str,
         resource: &str,
-    ) -> Result<(u64, u64), String> {
-        let query = cntryl_midge::Query::new().prefix(Bytes::from(
-            Self::build_compact_resource_page_prefix(realm, area, resource),
-        ));
-        let txn = self
-            .db
-            .begin_tx(
-                family_to_storage_partition(family),
-                cntryl_midge::TransactionMode::ReadOnly,
-            )
-            .map_err(|e| format!("failed to begin tx: {e:?}"))?;
-        let iter = txn.scan(&query).map_err(|e| format!("scan error: {e:?}"))?;
-        let results = iter
-            .try_collect()
-            .map_err(|e| format!("scan error: {e:?}"))?;
-
-        let mut next_offset = 0_u64;
-        let mut committed_size_bytes = 0_u64;
-        for (key_bytes, value_bytes) in results {
-            let page_start = decode_resource_offset_from_key(&key_bytes)?;
-            let page = CompactResourcePageValue::try_decode(&value_bytes).map_err(|error| {
-                Self::invalid_compact_resource_page_error(realm, area, resource, page_start, &error)
-            })?;
-            next_offset = next_offset
-                .max(page_start.saturating_add(usize_to_u64_saturating(page.records.len())));
-            for record in page.records {
-                let record_bytes = usize_to_u64_saturating(record.body.len()).saturating_add(
-                    usize_to_u64_saturating(record.metadata.as_ref().map_or(0, Bytes::len)),
-                );
-                committed_size_bytes = committed_size_bytes.saturating_add(record_bytes);
-            }
-        }
-
-        Ok((next_offset, committed_size_bytes))
+    ) -> Result<ResourceMetaValue, String> {
+        Self::fold_resource_pages(
+            txn,
+            (realm, area, resource),
+            Direction::Forward,
+            ResourceMetaValue {
+                next_offset: 0,
+                committed_size_bytes: 0,
+            },
+            |mut meta, page_start, page| {
+                if page.records.is_empty() {
+                    return ControlFlow::Continue(meta);
+                }
+                meta.next_offset = meta
+                    .next_offset
+                    .max(page_start.saturating_add(usize_to_u64_saturating(page.records.len())));
+                for record in page.records {
+                    let bytes = usize_to_u64_saturating(record.body.len()).saturating_add(
+                        usize_to_u64_saturating(record.metadata.as_ref().map_or(0, Bytes::len)),
+                    );
+                    meta.committed_size_bytes = meta.committed_size_bytes.saturating_add(bytes);
+                }
+                ControlFlow::Continue(meta)
+            },
+        )
     }
 
     pub(super) fn scan_next_area_offset(
-        &self,
-        family: u64,
+        txn: &Transaction,
         realm: &str,
         area: &str,
     ) -> Result<u64, String> {
-        let query = cntryl_midge::Query::new()
+        let query = Query::new()
             .prefix(Bytes::from(Self::build_compact_area_page_prefix(
                 realm, area,
             )))
             .reverse()
             .limit(1);
-        let txn = self
-            .db
-            .begin_tx(
-                family_to_storage_partition(family),
-                cntryl_midge::TransactionMode::ReadOnly,
-            )
-            .map_err(|e| format!("failed to begin tx: {e:?}"))?;
-        let mut iter = txn.scan(&query).map_err(|e| format!("scan error: {e:?}"))?;
-        if let Some(row) = iter.next() {
-            let (key, value) = row.map_err(|e| format!("scan error: {e:?}"))?;
-            let page_start = decode_area_offset_from_key(&key)?;
-            let page = CompactAreaPageValue::try_decode(&value).map_err(|error| {
-                Self::invalid_compact_area_page_error(realm, area, page_start, &error)
+        try_fold_scan(txn, &query, "scan Stream area tail", 0, |_, key, value| {
+            let start = decode_area_offset_from_key(key)?;
+            let page = CompactAreaPageValue::try_decode(value).map_err(|error| {
+                Self::invalid_compact_area_page_error(realm, area, start, &error)
             })?;
-            Ok(page_start.saturating_add(usize_to_u64_saturating(page.records.len())))
-        } else {
-            Ok(0)
-        }
+            Ok(ControlFlow::Break(start.saturating_add(
+                usize_to_u64_saturating(page.records.len()),
+            )))
+        })
     }
 
-    pub(super) fn scan_next_realm_offset(&self, family: u64, realm: &str) -> Result<u64, String> {
-        let query = cntryl_midge::Query::new()
+    pub(super) fn scan_next_realm_offset(txn: &Transaction, realm: &str) -> Result<u64, String> {
+        let query = Query::new()
             .prefix(Bytes::from(
                 Self::build_compressed_compact_realm_page_prefix(realm),
             ))
             .reverse()
             .limit(1);
-        let txn = self
-            .db
-            .begin_tx(
-                family_to_storage_partition(family),
-                cntryl_midge::TransactionMode::ReadOnly,
-            )
-            .map_err(|e| format!("failed to begin tx: {e:?}"))?;
-        let mut iter = txn.scan(&query).map_err(|e| format!("scan error: {e:?}"))?;
-        if let Some(row) = iter.next() {
-            let (key, value) = row.map_err(|e| format!("scan error: {e:?}"))?;
-            let page_start_offset = decode_realm_offset_from_key(&key)?;
-            let page = CompressedCompactRealmPageValue::try_decode(&value)
-                .map_err(|error| Self::invalid_compact_realm_page_error(page_start_offset, &error))?
-                .into_compact_realm_page();
-            Ok(page_start_offset.saturating_add(usize_to_u64_saturating(page.records.len())))
-        } else {
-            Ok(0)
-        }
+        try_fold_scan(txn, &query, "scan Stream realm tail", 0, |_, key, value| {
+            let start = decode_realm_offset_from_key(key)?;
+            let page = CompressedCompactRealmPageValue::try_decode(value)
+                .map_err(|error| Self::invalid_compact_realm_page_error(start, &error))?;
+            Ok(ControlFlow::Break(start.saturating_add(
+                usize_to_u64_saturating(page.records.len()),
+            )))
+        })
+    }
+
+    pub(super) fn scan_resource_offset(
+        txn: &Transaction,
+        realm: &str,
+        area: &str,
+        resource: &str,
+        direction: Direction,
+    ) -> Result<Option<u64>, String> {
+        // Keys sort by bucket, then first offset and generation. An empty
+        // fragment cannot establish either boundary, so a row limit is unsafe.
+        Self::fold_resource_pages(
+            txn,
+            (realm, area, resource),
+            direction,
+            None,
+            |_, page_start, page| {
+                let Some(last) = page.records.len().checked_sub(1) else {
+                    return ControlFlow::Continue(None);
+                };
+                let offset = match direction {
+                    Direction::Forward => page_start,
+                    Direction::Reverse => page_start.saturating_add(usize_to_u64_saturating(last)),
+                };
+                ControlFlow::Break(Some(offset))
+            },
+        )
     }
 
     pub(super) fn scan_next_resource_offset(
-        &self,
-        family: u64,
+        txn: &Transaction,
         realm: &str,
         area: &str,
         resource: &str,
     ) -> Result<u64, String> {
-        let query = cntryl_midge::Query::new().prefix(Bytes::from(
-            Self::build_compact_resource_page_prefix(realm, area, resource),
-        ));
-        let txn = self
-            .db
-            .begin_tx(
-                family_to_storage_partition(family),
-                cntryl_midge::TransactionMode::ReadOnly,
-            )
-            .map_err(|e| format!("failed to begin tx: {e:?}"))?;
-        let iter = txn.scan(&query).map_err(|e| format!("scan error: {e:?}"))?;
-        let results = iter
-            .try_collect()
-            .map_err(|e| format!("scan error: {e:?}"))?;
-
-        for (key, value) in results.into_iter().rev() {
-            let page_start = decode_resource_offset_from_key(&key)?;
-            let page = CompactResourcePageValue::try_decode(&value).map_err(|error| {
-                Self::invalid_compact_resource_page_error(realm, area, resource, page_start, &error)
-            })?;
-            if !page.records.is_empty() {
-                return Ok(page_start.saturating_add(usize_to_u64_saturating(page.records.len())));
-            }
-        }
-
-        Ok(0)
+        let last = Self::scan_resource_offset(txn, realm, area, resource, Direction::Reverse)?;
+        Ok(last.map_or(0, |offset| offset.saturating_add(1)))
     }
 
     pub(super) fn load_resource_meta_snapshot(
@@ -487,13 +490,7 @@ impl StreamStore {
         resource: &str,
     ) -> Result<(ResourceMetaValue, bool), String> {
         let meta_key = encode_resource_meta_key(realm, area, resource);
-        let txn = self
-            .db
-            .begin_tx(
-                family_to_storage_partition(family),
-                cntryl_midge::TransactionMode::ReadOnly,
-            )
-            .map_err(|e| format!("failed to begin tx: {e:?}"))?;
+        let txn = super::read_support::begin_read_tx(self, family, "Stream resource metadata")?;
 
         if let Some(bytes) = txn
             .get(&meta_key)
@@ -501,22 +498,15 @@ impl StreamStore {
         {
             Ok((ResourceMetaValue::decode(&bytes)?, false))
         } else {
-            let (next_offset, committed_size_bytes) =
-                self.scan_resource_stats(family, realm, area, resource)?;
             Ok((
-                ResourceMetaValue {
-                    next_offset,
-                    committed_size_bytes,
-                },
+                Self::scan_resource_stats(&txn, realm, area, resource)?,
                 true,
             ))
         }
     }
 
     pub(super) fn load_next_resource_offset_from_txn(
-        &self,
-        txn: &cntryl_midge::Transaction,
-        family: u64,
+        txn: &Transaction,
         realm: &str,
         area: &str,
         resource: &str,
@@ -528,7 +518,7 @@ impl StreamStore {
             .map_err(|e| format!("get error: {e:?}"))?
         {
             Some(value_bytes) => Ok(ResourceMetaValue::decode(&value_bytes)?.next_offset),
-            None => self.scan_next_resource_offset(family, realm, area, resource),
+            None => Self::scan_next_resource_offset(txn, realm, area, resource),
         }
     }
 
@@ -539,17 +529,11 @@ impl StreamStore {
         area: &str,
     ) -> Result<(u64, bool), String> {
         let key = encode_area_counter_key(realm, area);
-        let txn = self
-            .db
-            .begin_tx(
-                family_to_storage_partition(family),
-                cntryl_midge::TransactionMode::ReadOnly,
-            )
-            .map_err(|e| format!("failed to begin tx: {e:?}"))?;
+        let txn = super::read_support::begin_read_tx(self, family, "Stream area counter")?;
 
         match txn.get(&key).map_err(|e| format!("get error: {e:?}"))? {
             Some(bytes) => Ok((AreaCounterValue::decode(&bytes)?.next_offset, false)),
-            None => Ok((self.scan_next_area_offset(family, realm, area)?, true)),
+            None => Ok((Self::scan_next_area_offset(&txn, realm, area)?, true)),
         }
     }
 
@@ -559,17 +543,11 @@ impl StreamStore {
         realm: &str,
     ) -> Result<(u64, bool), String> {
         let key = encode_realm_counter_key(realm);
-        let txn = self
-            .db
-            .begin_tx(
-                family_to_storage_partition(family),
-                cntryl_midge::TransactionMode::ReadOnly,
-            )
-            .map_err(|e| format!("failed to begin tx: {e:?}"))?;
+        let txn = super::read_support::begin_read_tx(self, family, "Stream realm counter")?;
 
         match txn.get(&key).map_err(|e| format!("get error: {e:?}"))? {
             Some(bytes) => Ok((RealmCounterValue::decode(&bytes)?.next_offset, false)),
-            None => Ok((self.scan_next_realm_offset(family, realm)?, true)),
+            None => Ok((Self::scan_next_realm_offset(&txn, realm)?, true)),
         }
     }
 }

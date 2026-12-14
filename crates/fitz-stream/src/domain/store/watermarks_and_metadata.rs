@@ -1,9 +1,9 @@
 use super::{
-    decode_resource_offset_from_key, encode_area_counter_key, encode_global_watermark_key,
-    encode_realm_counter_key, encode_watermark_key, family_to_storage_partition,
-    usize_to_u64_saturating, AreaCounterValue, Bytes, CompactResourcePageValue, RealmCounterValue,
+    encode_area_counter_key, encode_global_watermark_key, encode_realm_counter_key,
+    encode_watermark_key, family_to_storage_partition, AreaCounterValue, RealmCounterValue,
     StreamStore, WatermarkValue,
 };
+use cntryl_midge::Direction;
 
 #[cfg(test)]
 use super::{
@@ -510,11 +510,17 @@ impl StreamStore {
         area: &str,
         resource: &str,
     ) -> Result<crate::domain::protocol::StreamMetadata, String> {
+        self.ensure_layout_activation_for_family(family)?;
+        let txn = super::read_support::begin_read_tx(self, family, "Stream metadata")?;
         let first_resource_offset =
-            self.get_first_resource_offset(family, realm, area, resource)?;
-        let last_resource_offset = self.get_last_resource_offset(family, realm, area, resource)?;
-        let area_watermark = self.get_watermark(family, realm, area)?;
-        let realm_watermark = self.get_realm_watermark(family, realm)?;
+            Self::scan_resource_offset(&txn, realm, area, resource, Direction::Forward)?;
+        let last_resource_offset = if first_resource_offset.is_some() {
+            Self::scan_resource_offset(&txn, realm, area, resource, Direction::Reverse)?
+        } else {
+            None
+        };
+        let area_watermark = Self::area_visible_end_in(&txn, realm, area)?.saturating_sub(1);
+        let realm_watermark = Self::realm_visible_end_in(&txn, realm)?.saturating_sub(1);
         let resource_count = match (first_resource_offset, last_resource_offset) {
             (Some(first_offset), Some(last_offset)) if last_offset >= first_offset => {
                 last_offset.saturating_sub(first_offset).saturating_add(1)
@@ -560,35 +566,8 @@ impl StreamStore {
         resource: &str,
     ) -> Result<Option<u64>, String> {
         self.ensure_layout_activation_for_family(family)?;
-        let query = cntryl_midge::Query::new().prefix(Bytes::from(
-            Self::build_compact_resource_page_prefix(realm, area, resource),
-        ));
-        let txn = self
-            .db
-            .begin_tx(
-                family_to_storage_partition(family),
-                cntryl_midge::TransactionMode::ReadOnly,
-            )
-            .map_err(|e| format!("failed to begin tx: {e:?}"))?;
-        let iter = txn.scan(&query).map_err(|e| format!("scan error: {e:?}"))?;
-        let results = iter
-            .try_collect()
-            .map_err(|e| format!("scan error: {e:?}"))?;
-
-        for (key, value) in results.into_iter().rev() {
-            let page_start = decode_resource_offset_from_key(&key)?;
-            let page = CompactResourcePageValue::try_decode(&value).map_err(|error| {
-                Self::invalid_compact_resource_page_error(realm, area, resource, page_start, &error)
-            })?;
-
-            if let Some(last_record) = page.records.len().checked_sub(1) {
-                return Ok(Some(
-                    page_start.saturating_add(usize_to_u64_saturating(last_record)),
-                ));
-            }
-        }
-
-        Ok(None)
+        let txn = super::read_support::begin_read_tx(self, family, "Stream resource tail")?;
+        Self::scan_resource_offset(&txn, realm, area, resource, Direction::Reverse)
     }
 
     /// Get the first committed resource offset that is still readable.
@@ -600,6 +579,7 @@ impl StreamStore {
     ///
     /// Returns an error if layout activation, storage transaction creation,
     /// page scanning, or page decoding fails.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn get_first_resource_offset(
         &self,
         family: u64,
@@ -608,33 +588,8 @@ impl StreamStore {
         resource: &str,
     ) -> Result<Option<u64>, String> {
         self.ensure_layout_activation_for_family(family)?;
-        let query = cntryl_midge::Query::new().prefix(Bytes::from(
-            Self::build_compact_resource_page_prefix(realm, area, resource),
-        ));
-        let txn = self
-            .db
-            .begin_tx(
-                family_to_storage_partition(family),
-                cntryl_midge::TransactionMode::ReadOnly,
-            )
-            .map_err(|e| format!("failed to begin tx: {e:?}"))?;
-        let iter = txn.scan(&query).map_err(|e| format!("scan error: {e:?}"))?;
-        let results = iter
-            .try_collect()
-            .map_err(|e| format!("scan error: {e:?}"))?;
-
-        for (key, value) in results {
-            let page_start = decode_resource_offset_from_key(&key)?;
-            let page = CompactResourcePageValue::try_decode(&value).map_err(|error| {
-                Self::invalid_compact_resource_page_error(realm, area, resource, page_start, &error)
-            })?;
-
-            if !page.records.is_empty() {
-                return Ok(Some(page_start));
-            }
-        }
-
-        Ok(None)
+        let txn = super::read_support::begin_read_tx(self, family, "Stream resource head")?;
+        Self::scan_resource_offset(&txn, realm, area, resource, Direction::Forward)
     }
 
     /// Get the next resource offset from durable stream metadata.
@@ -653,13 +608,7 @@ impl StreamStore {
         resource: &str,
     ) -> Result<u64, String> {
         self.ensure_layout_activation_for_family(family)?;
-        let txn = self
-            .db
-            .begin_tx(
-                family_to_storage_partition(family),
-                cntryl_midge::TransactionMode::ReadOnly,
-            )
-            .map_err(|e| format!("failed to begin tx: {e:?}"))?;
-        self.load_next_resource_offset_from_txn(&txn, family, realm, area, resource)
+        let txn = super::read_support::begin_read_tx(self, family, "Stream resource offset")?;
+        Self::load_next_resource_offset_from_txn(&txn, realm, area, resource)
     }
 }

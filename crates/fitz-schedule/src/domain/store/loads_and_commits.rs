@@ -1,10 +1,11 @@
 use super::model::{
     PersistedPendingFireClaim, PersistedSchedule, SchedulePersistenceError, ScheduleStore,
-    DEFINITION_PREFIX, DUE_INDEX_VALUE, DUE_PREFIX, PENDING_FIRE_PREFIX,
+    BODY_PREFIX, DEFINITION_PREFIX, DUE_INDEX_VALUE, DUE_PREFIX, PENDING_FIRE_PREFIX,
 };
 use crate::domain::route_grammar::parse_concrete_schedule_route;
-use bytes::Bytes;
 use fitz_storage::domains::WritePolicy;
+use fitz_storage::storage::domain_scan::visit_domain_marker_rows;
+use fitz_storage::utils::storage_key::DomainKeyspace;
 use std::collections::BTreeMap;
 
 impl ScheduleStore {
@@ -26,30 +27,66 @@ impl ScheduleStore {
             .begin_tx(cf_id_u32, cntryl_midge::TransactionMode::ReadOnly)
             .map_err(|e| format!("begin_tx failed: {e:?}"))?;
 
-        let mut schedules = BTreeMap::<String, PersistedSchedule>::new();
-        let mut metadata_rows = BTreeMap::<String, (u64, Option<u64>, u64)>::new();
-
-        let definition_rows = Self::scan_schedule_rows(&read_tx, DEFINITION_PREFIX)?;
-        let body_rows = Self::scan_schedule_rows(&read_tx, super::model::BODY_PREFIX)?;
-        Self::decode_definition_rows(definition_rows, &mut metadata_rows)?;
-
-        let mut body_definitions = BTreeMap::new();
-        Self::decode_body_rows(body_rows, &mut body_definitions)?;
-
-        Self::merge_metadata_rows(metadata_rows, &body_definitions, &mut schedules)?;
-
-        let due_rows = Self::scan_schedule_rows(&read_tx, DUE_PREFIX)?;
+        // Decode both halves of each definition on one pass. Only stale due
+        // keys need to survive the scan for the atomic index replacement.
+        let mut metadata = BTreeMap::new();
+        let mut bodies = BTreeMap::new();
+        let mut due_keys = Vec::new();
+        visit_domain_marker_rows(
+            &read_tx,
+            DomainKeyspace::Schedule,
+            |marker| [DEFINITION_PREFIX[0], BODY_PREFIX[0], DUE_PREFIX[0]].contains(&marker),
+            "scan schedule rows failed",
+            |key, value| {
+                let suffix = Self::schedule_key_suffix(key);
+                if suffix.starts_with(DEFINITION_PREFIX) {
+                    let invalid =
+                        |error| format!("decode persisted schedule definition failed: {error}");
+                    let route = Self::decode_definition_key(key).map_err(invalid)?;
+                    metadata.insert(
+                        route,
+                        Self::decode_definition_value(value).map_err(invalid)?,
+                    );
+                } else if suffix.starts_with(BODY_PREFIX) {
+                    let invalid = |error| format!("decode persisted schedule body failed: {error}");
+                    let route = Self::decode_body_key(key).map_err(invalid)?;
+                    bodies.insert(
+                        route,
+                        Self::decode_definition_body_value(value).map_err(invalid)?,
+                    );
+                } else if suffix.starts_with(DUE_PREFIX) {
+                    due_keys.push(key.to_vec());
+                }
+                Ok(())
+            },
+        )?;
         drop(read_tx);
+
+        let mut schedules = Vec::with_capacity(metadata.len());
+        for (route, row) in metadata {
+            let (cron, delivery_mode, payload) = bodies.remove(&route).ok_or_else(|| {
+                format!("missing schedule body row for persisted definition: {route}")
+            })?;
+            schedules.push(PersistedSchedule {
+                route,
+                cron,
+                delivery_mode,
+                payload,
+                next_fire_ms: row.next_fire_ms,
+                last_fire_ms: row.last_fire_ms,
+                executions_total: row.executions_total,
+            });
+        }
 
         let mut write_tx = self
             .db
             .begin_tx(cf_id_u32, cntryl_midge::TransactionMode::ReadWrite)
             .map_err(|e| format!("begin schedule load tx failed: {e:?}"))?;
 
-        Self::rewrite_due_index(&mut write_tx, due_rows, schedules.values())?;
+        Self::rewrite_due_index(&mut write_tx, due_keys, &schedules)?;
 
         self.commit_or_inject(write_tx, write_policy)?;
-        Ok(schedules.into_values().collect())
+        Ok(schedules)
     }
 
     /// # Errors
@@ -65,28 +102,30 @@ impl ScheduleStore {
             .begin_tx(cf_id_u32, cntryl_midge::TransactionMode::ReadOnly)
             .map_err(|e| format!("begin_tx failed: {e:?}"))?;
 
-        let rows = Self::scan_schedule_rows(&read_tx, PENDING_FIRE_PREFIX)?;
-
-        let mut pending = Vec::with_capacity(rows.len());
-        for (key, value) in rows {
-            match (
-                Self::decode_pending_fire_key(&key),
-                Self::decode_pending_fire_value(&value),
-            ) {
-                (Ok((fire_ms, route)), Ok((claimed_at_ms, delivery_mode, payload))) => {
-                    pending.push(PersistedPendingFireClaim {
-                        route,
-                        payload,
-                        delivery_mode,
-                        claimed_at_ms,
-                        fire_ms,
-                    });
+        let mut pending = Vec::new();
+        visit_domain_marker_rows(
+            &read_tx,
+            DomainKeyspace::Schedule,
+            |marker| marker == PENDING_FIRE_PREFIX[0],
+            "scan schedule rows failed",
+            |key, value| {
+                if !Self::schedule_key_suffix(key).starts_with(PENDING_FIRE_PREFIX) {
+                    return Ok(());
                 }
-                (Err(error), _) | (_, Err(error)) => {
-                    return Err(format!("decode pending schedule fire failed: {error}"));
-                }
-            }
-        }
+                let invalid = |error| format!("decode pending schedule fire failed: {error}");
+                let (fire_ms, route) = Self::decode_pending_fire_key(key).map_err(invalid)?;
+                let (claimed_at_ms, delivery_mode, payload) =
+                    Self::decode_pending_fire_value(value).map_err(invalid)?;
+                pending.push(PersistedPendingFireClaim {
+                    route,
+                    payload,
+                    delivery_mode,
+                    claimed_at_ms,
+                    fire_ms,
+                });
+                Ok(())
+            },
+        )?;
 
         pending.sort_by(|left, right| {
             (left.fire_ms, left.route.as_str()).cmp(&(right.fire_ms, right.route.as_str()))
@@ -141,98 +180,16 @@ impl ScheduleStore {
         u32::try_from(value).map_err(|_| format!("column family id {value} exceeds u32"))
     }
 
-    fn decode_definition_rows(
-        definition_rows: Vec<(Vec<u8>, Vec<u8>)>,
-        metadata_rows: &mut BTreeMap<String, (u64, Option<u64>, u64)>,
-    ) -> Result<(), String> {
-        for (key, value) in definition_rows {
-            match (
-                Self::decode_definition_key(&key),
-                Self::decode_definition_value(&value),
-            ) {
-                (
-                    Ok(route),
-                    Ok(super::model::DecodedDefinitionRow {
-                        next_fire_ms,
-                        last_fire_ms,
-                        executions_total,
-                    }),
-                ) => {
-                    metadata_rows.insert(route, (next_fire_ms, last_fire_ms, executions_total));
-                }
-                (Err(error), _) | (_, Err(error)) => {
-                    return Err(format!(
-                        "decode persisted schedule definition failed: {error}"
-                    ));
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    fn decode_body_rows(
-        body_rows: Vec<(Vec<u8>, Vec<u8>)>,
-        body_definitions: &mut BTreeMap<
-            String,
-            (String, crate::domain::ScheduleDeliveryMode, Bytes),
-        >,
-    ) -> Result<(), String> {
-        for (key, value) in body_rows {
-            match (
-                Self::decode_body_key(&key),
-                Self::decode_definition_body_value(&value),
-            ) {
-                (Ok(route), Ok((cron, delivery_mode, payload))) => {
-                    body_definitions.insert(route, (cron, delivery_mode, payload));
-                }
-                (Err(error), _) | (_, Err(error)) => {
-                    return Err(format!("decode persisted schedule body failed: {error}"));
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    fn merge_metadata_rows(
-        metadata_rows: BTreeMap<String, (u64, Option<u64>, u64)>,
-        body_definitions: &BTreeMap<String, (String, crate::domain::ScheduleDeliveryMode, Bytes)>,
-        schedules: &mut BTreeMap<String, PersistedSchedule>,
-    ) -> Result<(), String> {
-        for (route, (next_fire_ms, last_fire_ms, executions_total)) in metadata_rows {
-            match body_definitions.get(&route) {
-                Some((cron, delivery_mode, payload)) => {
-                    schedules.insert(
-                        route.clone(),
-                        PersistedSchedule {
-                            route,
-                            cron: cron.clone(),
-                            delivery_mode: *delivery_mode,
-                            payload: payload.clone(),
-                            next_fire_ms,
-                            last_fire_ms,
-                            executions_total,
-                        },
-                    );
-                }
-                None => {
-                    return Err(format!(
-                        "missing schedule body row for persisted definition: {route}"
-                    ));
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    fn rewrite_due_index<'a>(
+    fn rewrite_due_index(
         write_tx: &mut cntryl_midge::Transaction,
-        due_rows: Vec<(Vec<u8>, Vec<u8>)>,
-        schedules: impl Iterator<Item = &'a PersistedSchedule>,
+        due_keys: Vec<Vec<u8>>,
+        schedules: &[PersistedSchedule],
     ) -> Result<(), String> {
-        Self::delete_rows(write_tx, due_rows, "delete stale due index failed")?;
+        for key in due_keys {
+            write_tx
+                .delete(key)
+                .map_err(|e| format!("delete stale due index failed: {e:?}"))?;
+        }
 
         for schedule in schedules {
             let parsed = parse_concrete_schedule_route(&schedule.route)?;
@@ -248,20 +205,6 @@ impl ScheduleStore {
                     None,
                 )
                 .map_err(|e| format!("rebuild due index failed: {e:?}"))?;
-        }
-
-        Ok(())
-    }
-
-    fn delete_rows(
-        write_tx: &mut cntryl_midge::Transaction,
-        rows: Vec<(Vec<u8>, Vec<u8>)>,
-        error_prefix: &str,
-    ) -> Result<(), String> {
-        for (key, _) in rows {
-            write_tx
-                .delete(key)
-                .map_err(|e| format!("{error_prefix}: {e:?}"))?;
         }
 
         Ok(())

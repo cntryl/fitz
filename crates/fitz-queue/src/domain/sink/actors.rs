@@ -64,24 +64,20 @@ impl QueueFamilyState {
                 .map_err(|error| {
                     format!("queue inventory transaction failed: family={family} error={error:?}")
                 })?;
-            let rows = txn.scan_all().map_err(|error| {
-                format!("queue inventory scan failed: family={family} error={error:?}")
-            })?;
-
-            for row in rows {
-                let (key, value) = row.map_err(|error| {
-                    format!("queue inventory scan failed: family={family} error={error:?}")
-                })?;
-                drop(value);
-                if let Some(queue_key) =
-                    crate::domain::QueueActor::queue_key_from_authoritative_storage_key(
-                        route_family,
-                        &key,
-                    )
-                {
-                    known_queue_keys.insert(queue_key);
-                }
-            }
+            txn.visit_rows(
+                &format!("queue inventory scan failed: family={family}"),
+                |key, _| {
+                    if let Some(queue_key) =
+                        crate::domain::QueueActor::queue_key_from_authoritative_storage_key(
+                            route_family,
+                            key,
+                        )
+                    {
+                        known_queue_keys.insert(queue_key);
+                    }
+                    Ok(())
+                },
+            )?;
         }
 
         Ok(known_queue_keys)

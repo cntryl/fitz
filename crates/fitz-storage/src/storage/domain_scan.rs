@@ -2,19 +2,67 @@
 
 use crate::utils::storage_key::{prefix_range_end, strip_domain_prefix, DomainKeyspace};
 use bytes::Bytes;
-use cntryl_midge::{MidgeResult, Query, TransactionApi};
+use cntryl_midge::{MidgeError, MidgeResult, Query, TransactionApi};
+use std::ops::ControlFlow;
 
-/// Scan selected owned row kinds while preserving unknown/legacy namespaces.
-/// Non-selected owned kinds are skipped with a range seek, not row filtering.
+enum ScanError {
+    Storage(MidgeError),
+    Domain(String),
+}
+
+impl From<MidgeError> for ScanError {
+    fn from(error: MidgeError) -> Self {
+        Self::Storage(error)
+    }
+}
+
+/// Reduce borrowed rows, preserving domain errors and adding context to storage failures.
 ///
 /// # Errors
-/// Returns an error if the initial scan cannot be opened. Later scan errors are returned by the iterator.
-pub fn scan_domain_marker_rows<'a>(
-    transaction: &'a impl TransactionApi,
+/// Returns the first scan or callback failure, including loss of read authority.
+pub fn try_fold_scan<A>(
+    transaction: &impl TransactionApi,
+    query: &Query,
+    context: &str,
+    init: A,
+    mut step: impl FnMut(A, &[u8], &[u8]) -> Result<ControlFlow<A, A>, String>,
+) -> Result<A, String> {
+    transaction
+        .try_fold_scan(query, init, |state, key, value| {
+            step(state, key, value).map_err(ScanError::Domain)
+        })
+        .map_err(|error| match error {
+            ScanError::Storage(error) => format!("{context}: {error}"),
+            ScanError::Domain(message) => message,
+        })
+}
+
+/// Visit borrowed rows with the same range skips and legacy visibility as
+/// [`scan_domain_marker_rows`]. A skipped range resumes on the same snapshot.
+///
+/// # Errors
+/// Returns the first storage or visitor failure. Earlier callbacks may have run.
+pub fn visit_domain_marker_rows(
+    transaction: &impl TransactionApi,
     domain: DomainKeyspace,
-    include_marker: impl Fn(u8) -> bool + 'a,
-) -> MidgeResult<impl Iterator<Item = MidgeResult<(Bytes, Bytes)>> + 'a> {
-    scan_rows(transaction, domain, include_marker)
+    include_marker: impl Fn(u8) -> bool,
+    context: &str,
+    mut visit: impl FnMut(&[u8], &[u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut query = Query::new();
+    loop {
+        let resume = try_fold_scan(transaction, &query, context, None, |_, key, value| {
+            if let Some(end) = skip_range(key, domain, &include_marker) {
+                return Ok(ControlFlow::Break(Some(end)));
+            }
+            visit(key, value)?;
+            Ok(ControlFlow::Continue(None))
+        })?;
+        let Some(start) = resume else {
+            return Ok(());
+        };
+        query = Query::new().start_key(Bytes::from(start));
+    }
 }
 
 /// Scan owned and unrecognized rows from one transaction snapshot.
@@ -29,10 +77,15 @@ pub fn scan_domain_rows(
     transaction: &impl TransactionApi,
     domain: DomainKeyspace,
 ) -> MidgeResult<impl Iterator<Item = MidgeResult<(Bytes, Bytes)>> + '_> {
-    scan_rows(transaction, domain, |_| true)
+    scan_domain_marker_rows(transaction, domain, |_| true)
 }
 
-fn scan_rows<'a>(
+/// Scan selected owned row kinds while preserving unknown/legacy namespaces.
+/// Non-selected owned kinds are skipped with a range seek.
+///
+/// # Errors
+/// Returns an error if the initial scan cannot be opened. Later scan errors are returned by the iterator.
+pub fn scan_domain_marker_rows<'a>(
     transaction: &'a impl TransactionApi,
     domain: DomainKeyspace,
     include_marker: impl Fn(u8) -> bool + 'a,
@@ -47,9 +100,7 @@ fn scan_rows<'a>(
                 return Some(Err(error));
             }
         };
-        let end = foreign_domain_end(&key, domain)
-            .or_else(|| unselected_marker_end(&key, domain, &include_marker));
-        let Some(end) = end else {
+        let Some(end) = skip_range(&key, domain, &include_marker) else {
             return Some(Ok((key, value)));
         };
         // An unwanted row identifies its domain or row-kind range. Seek past
@@ -63,23 +114,11 @@ fn scan_rows<'a>(
     }))
 }
 
-fn unselected_marker_end(
+fn skip_range(
     key: &[u8],
     domain: DomainKeyspace,
     include_marker: &impl Fn(u8) -> bool,
 ) -> Option<Vec<u8>> {
-    let first = *key.first()?;
-    if first != lexkey::LexKey::SEPARATOR && !first.is_ascii_graphic() {
-        return None;
-    }
-    let suffix = strip_domain_prefix(key, domain)?;
-    if include_marker(*suffix.first()?) {
-        return None;
-    }
-    Some(prefix_range_end(&key[..=key.len() - suffix.len()]))
-}
-
-fn foreign_domain_end(key: &[u8], domain: DomainKeyspace) -> Option<Vec<u8>> {
     // Legacy Stream keys begin with a raw control or high-byte marker. Their
     // binary suffix can resemble a realm/domain prefix by coincidence. Keep
     // them visible; non-ASCII realm prefixes conservatively use the full scan.
@@ -88,6 +127,11 @@ fn foreign_domain_end(key: &[u8], domain: DomainKeyspace) -> Option<Vec<u8>> {
     let first = *key.first()?;
     if first != lexkey::LexKey::SEPARATOR && !first.is_ascii_graphic() {
         return None;
+    }
+    // Most visited rows belong to this domain. Parse their prefix once.
+    if let Some(suffix) = strip_domain_prefix(key, domain) {
+        return (!include_marker(*suffix.first()?))
+            .then(|| prefix_range_end(&key[..=key.len() - suffix.len()]));
     }
     for other in [
         DomainKeyspace::Kv,
@@ -115,7 +159,7 @@ mod tests {
     use super::*;
     use crate::testkit::create_test_engine_with_cfs;
     use crate::utils::storage_key::prefixed_key;
-    use cntryl_midge::{Direction, MidgeError, ScanIterator, TransactionMode, WriteOptions};
+    use cntryl_midge::{Direction, ScanIterator, TransactionMode, WriteOptions};
 
     struct FailingScan;
 
@@ -170,6 +214,36 @@ mod tests {
         assert!(matches!(failure, MidgeError::Internal(message) if message == "late scan failure"));
     }
 
+    #[test]
+    fn should_reject_partial_results_on_a_late_storage_error() {
+        // Arrange
+        let query = Query::new();
+
+        // Act
+        let result = try_fold_scan(&FailingScan, &query, "inventory", 0, |count, _, _| {
+            Ok(ControlFlow::Continue(count + 1))
+        });
+
+        // Assert
+        let error = result.unwrap_err();
+        assert!(error.starts_with("inventory: "));
+        assert!(error.contains("late scan failure"));
+    }
+
+    #[test]
+    fn should_preserve_a_domain_error_before_a_late_storage_error() {
+        // Arrange
+        let query = Query::new();
+
+        // Act
+        let result = try_fold_scan(&FailingScan, &query, "inventory", (), |(), _, _| {
+            Err("invalid metadata".into())
+        });
+
+        // Assert
+        assert_eq!(result.unwrap_err(), "invalid metadata");
+    }
+
     const RESOURCE_META: u8 = 0x08;
     const COMPACT_AREA_PAGE: u8 = 0xe4;
     const COMPACT_RESOURCE_PAGE: u8 = 0xea;
@@ -214,6 +288,41 @@ mod tests {
             .unwrap()
             .map(|row| row.unwrap().0.to_vec())
             .collect::<Vec<_>>();
+
+        // Assert
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn should_visit_only_selected_or_unknown_rows_across_range_skips() {
+        // Arrange
+        let expected = vec![
+            b"\0unknown\0row".to_vec(),
+            prefixed_key("a", DomainKeyspace::Stream, &[RESOURCE_META, 0]),
+            prefixed_key("z", DomainKeyspace::Stream, &[RESOURCE_META, 255]),
+        ];
+        let mut keys = expected.clone();
+        keys.extend([
+            payload_blob_key(0),
+            prefixed_key("a", DomainKeyspace::Stream, &[RESOURCE_META + 1]),
+            prefixed_key("b", DomainKeyspace::Queue, b"header"),
+        ]);
+        let engine = seeded_engine(&keys);
+        let tx = engine.begin_tx(1, TransactionMode::ReadOnly).unwrap();
+        let mut actual = Vec::new();
+
+        // Act
+        visit_domain_marker_rows(
+            &tx,
+            DomainKeyspace::Stream,
+            |marker| marker == RESOURCE_META,
+            "inventory",
+            |key, _| {
+                actual.push(key.to_vec());
+                Ok(())
+            },
+        )
+        .unwrap();
 
         // Assert
         assert_eq!(actual, expected);

@@ -61,7 +61,7 @@ impl KvActor {
     }
 
     fn collect_scan_items(
-        iterator: Vec<(Bytes, Bytes)>,
+        iterator: impl IntoIterator<Item = Result<(Bytes, Bytes), KvError>>,
         prefix: &[u8],
         effective_limit: usize,
     ) -> KvResponse {
@@ -70,7 +70,11 @@ impl KvActor {
         let mut used = 0usize;
         let mut has_more = false;
         let mut unresumable_boundary: Option<Bytes> = None;
-        for (mut key, value) in iterator {
+        for row in iterator {
+            let (mut key, value) = match row {
+                Ok(pair) => pair,
+                Err(error) => return KvResponse::Error { error },
+            };
             let Some(user_key) = key.strip_prefix(prefix) else {
                 continue;
             };
@@ -219,7 +223,7 @@ mod tests {
 
         // Act
         let response =
-            KvActor::collect_scan_items(vec![(key, Bytes::from_static(b"value"))], &prefix, 1);
+            KvActor::collect_scan_items([Ok((key, Bytes::from_static(b"value")))], &prefix, 1);
 
         // Assert
         let KvResponse::ScanResult { items, has_more } = response else {
@@ -228,5 +232,22 @@ mod tests {
         assert!(released.load(Ordering::SeqCst));
         assert!(!has_more);
         assert_eq!(items[0].key, Bytes::from_static(b"k"));
+    }
+
+    #[test]
+    fn should_fail_the_page_when_a_scan_errors_after_a_visible_row() {
+        // Arrange
+        let rows = [
+            Ok((Bytes::from_static(b"prefix/key"), Bytes::new())),
+            Err(KvError::BackendError("scan failed".into())),
+        ];
+
+        // Act
+        let response = KvActor::collect_scan_items(rows, b"prefix/", 2);
+
+        // Assert
+        assert!(
+            matches!(response, KvResponse::Error { error: KvError::BackendError(message) } if message == "scan failed")
+        );
     }
 }

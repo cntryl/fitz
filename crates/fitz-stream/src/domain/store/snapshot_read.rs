@@ -1,12 +1,10 @@
 //! Portable capture reads one storage snapshot and releases each page to its caller.
-use super::{
-    encode_resource_meta_key, KeyPrefix, ReadResourceParams, ResourceMetaValue, StreamStore,
-};
+use super::{ReadResourceParams, ResourceMetaValue, StreamStore};
 use crate::domain::protocol::StreamReadItem;
 use crate::snapshot::{
     SnapshotDomain, SnapshotSelector, SnapshotStreamRecord, SnapshotStreamResource,
 };
-use cntryl_midge::{CacheFill, Query, Transaction};
+use cntryl_midge::Transaction;
 
 impl StreamStore {
     pub(in crate::domain) fn visit_snapshot(
@@ -31,7 +29,7 @@ impl StreamStore {
                 return Err("invalid concrete Stream snapshot selector".into());
             };
             let next_offset =
-                self.load_next_resource_offset_from_txn(&txn, family, realm, area, resource)?;
+                Self::load_next_resource_offset_from_txn(&txn, realm, area, resource)?;
             return self.visit_snapshot_resource(
                 &txn,
                 family,
@@ -81,50 +79,21 @@ impl StreamStore {
         let mut parts = pattern.split('/');
         let literal_realm = parts.next().filter(|part| !part.contains('*'));
         let literal_area = parts.next().filter(|part| !part.contains('*'));
-        let mut read =
-            |row: cntryl_midge::MidgeResult<(bytes::Bytes, bytes::Bytes)>| -> Result<(), String> {
-                let (key, value) =
-                    row.map_err(|error| format!("read Stream snapshot catalog: {error}"))?;
-                let Ok(path) =
-                    Self::resource_identity_from_key(KeyPrefix::ResourceMeta as u8, &key)
-                else {
-                    return Ok(());
-                };
+        super::inventory::visit_resource_metadata(
+            txn,
+            literal_realm,
+            literal_area,
+            |path, value| {
                 let route = format!("stream://{}/{}/{}", path.0, path.1, path.2);
                 if selector.matches(SnapshotDomain::Stream, selector.route_family(), &route) {
-                    let meta = ResourceMetaValue::decode(&value)?;
+                    let meta = ResourceMetaValue::decode(value)?;
                     if meta.next_offset > 0 {
                         visit(path, meta.next_offset)?;
                     }
                 }
                 Ok(())
-            };
-        if let Some(realm) = literal_realm {
-            let prefix = literal_area.map_or_else(
-                || super::inventory::resource_meta_prefix(realm),
-                |area| encode_resource_meta_key(realm, area, ""),
-            );
-            let query = Query::new()
-                .prefix(bytes::Bytes::from(prefix))
-                .cache_fill(CacheFill::Bypass);
-            for row in txn
-                .scan(&query)
-                .map_err(|error| format!("scan Stream snapshot scope: {error}"))?
-            {
-                read(row)?;
-            }
-        } else {
-            let rows = fitz_storage::storage::domain_scan::scan_domain_marker_rows(
-                txn,
-                fitz_storage::utils::storage_key::DomainKeyspace::Stream,
-                |marker| marker == KeyPrefix::ResourceMeta as u8,
-            )
-            .map_err(|error| format!("scan Stream snapshot catalog: {error}"))?;
-            for row in rows {
-                read(row)?;
-            }
-        }
-        Ok(())
+            },
+        )
     }
 
     fn visit_snapshot_resource(

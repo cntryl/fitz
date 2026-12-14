@@ -29,6 +29,37 @@ fn commit_value(
 }
 
 #[test]
+fn should_capture_only_matching_kv_user_rows_across_wildcard_realms() {
+    // Arrange
+    let mut actor = test_actor();
+    let family = RouteFamily::new(1);
+    for (realm, area) in [("acme", "jobs"), ("other", "jobs"), ("other", "excluded")] {
+        commit_value(
+            &mut actor,
+            KvResourceScope::new(family, realm, area, "orders"),
+            b"\xff\0",
+            b"value",
+        );
+    }
+    let selector = SnapshotSelector::new(SnapshotDomain::Kv, family, "kv://*/jobs/*").unwrap();
+
+    // Act
+    let resources = KvActor::snapshot_committed_resources(&actor.store, &selector).unwrap();
+
+    // Assert
+    assert_eq!(
+        resources
+            .iter()
+            .map(|resource| resource.route.as_str())
+            .collect::<Vec<_>>(),
+        ["kv://acme/jobs/orders", "kv://other/jobs/orders"]
+    );
+    assert!(resources
+        .iter()
+        .all(|resource| resource.entries.len() == 1 && resource.entries[0].key == b"\xff\0"));
+}
+
+#[test]
 fn should_capture_only_committed_rows_from_one_kv_resource() {
     // Arrange
     let mut actor = test_actor();

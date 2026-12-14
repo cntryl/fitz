@@ -1,10 +1,13 @@
 //! Sole Midge boundary for KV data transactions.
 
 use bytes::Bytes;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use super::{KvError, TxMode};
 use fitz_storage::domains::WritePolicy;
+use fitz_storage::storage::domain_scan;
+use fitz_storage::utils::storage_key::DomainKeyspace;
 
 mod drop_scope;
 mod inventory_coordination;
@@ -181,7 +184,7 @@ impl KvTransaction {
         end: Vec<u8>,
         limit: usize,
         reverse: bool,
-    ) -> Result<Vec<(Bytes, Bytes)>, KvError> {
+    ) -> Result<impl Iterator<Item = Result<(Bytes, Bytes), KvError>> + '_, KvError> {
         let mut query = cntryl_midge::Query::new()
             .prefix(Bytes::copy_from_slice(prefix))
             .start_key(Bytes::from(start))
@@ -192,9 +195,33 @@ impl KvTransaction {
         }
         self.inner
             .scan(&query)
-            .map_err(|error| KvStore::map_error(&error))?
-            .collect::<Result<Vec<_>, _>>()
+            .map(|rows| rows.map(|row| row.map_err(|error| KvStore::map_error(&error))))
             .map_err(|error| KvStore::map_error(&error))
+    }
+
+    /// Reduce borrowed rows without retaining storage buffers for the whole scan.
+    pub(super) fn try_fold_prefix<A>(
+        &self,
+        prefix: Vec<u8>,
+        start: Option<Vec<u8>>,
+        limit: Option<usize>,
+        init: A,
+        mut step: impl FnMut(A, &[u8], &[u8]) -> Result<A, String>,
+    ) -> Result<A, String> {
+        let mut query = cntryl_midge::Query::new().prefix(Bytes::from(prefix));
+        if let Some(start) = start {
+            query = query.start_key(Bytes::from(start));
+        }
+        if let Some(limit) = limit {
+            query = query.limit(limit);
+        }
+        domain_scan::try_fold_scan(
+            &self.inner,
+            &query,
+            "scan KV prefix",
+            init,
+            |state, key, value| step(state, key, value).map(ControlFlow::Continue),
+        )
     }
 
     pub(super) fn first_inventory_key(
@@ -210,37 +237,31 @@ impl KvTransaction {
             .map_err(|error| KvStore::map_error(&error))
     }
 
-    pub(crate) fn scan_inventory_prefix(
-        &self,
-        prefix: Vec<u8>,
-    ) -> Result<impl Iterator<Item = Result<(Bytes, Bytes), KvError>> + '_, KvError> {
-        let query = cntryl_midge::Query::new()
-            .prefix(Bytes::from(prefix))
-            .cache_fill(cntryl_midge::CacheFill::Bypass);
+    pub(super) fn has_inventory_row(&self, query: cntryl_midge::Query) -> Result<bool, KvError> {
         self.inner
-            .scan(&query)
-            .map(|rows| rows.map(|row| row.map_err(|error| KvStore::map_error(&error))))
+            .count_scan(&query.cache_fill(cntryl_midge::CacheFill::Bypass).limit(1))
+            .map(|count| count != 0)
             .map_err(|error| KvStore::map_error(&error))
     }
 
-    pub(crate) fn scan_inventory_metadata(
+    /// Use a single range for a known prefix or skip unrelated markers across realms.
+    pub(super) fn visit_scope(
         &self,
-    ) -> Result<impl Iterator<Item = Result<(Bytes, Bytes), KvError>> + '_, KvError> {
-        fitz_storage::storage::domain_scan::scan_domain_marker_rows(
+        marker: u8,
+        prefix: Option<Vec<u8>>,
+        mut visit: impl FnMut(&[u8], &[u8]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if let Some(prefix) = prefix {
+            return self
+                .try_fold_prefix(prefix, None, None, (), |(), key, value| visit(key, value));
+        }
+        domain_scan::visit_domain_marker_rows(
             &self.inner,
-            fitz_storage::utils::storage_key::DomainKeyspace::Kv,
-            |marker| marker == super::key_layout::KV_INVENTORY_SCOPE_MARKER,
+            DomainKeyspace::Kv,
+            |candidate| candidate == marker,
+            "scan KV rows",
+            visit,
         )
-        .map(|rows| rows.map(|row| row.map_err(|error| KvStore::map_error(&error))))
-        .map_err(|error| KvStore::map_error(&error))
-    }
-
-    pub(crate) fn scan_all(&self) -> Result<Vec<(Bytes, Bytes)>, KvError> {
-        self.inner
-            .scan(&cntryl_midge::Query::new())
-            .map_err(|error| KvStore::map_error(&error))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| KvStore::map_error(&error))
     }
 
     pub(crate) fn commit(self, policy: WritePolicy) -> Result<(), KvError> {

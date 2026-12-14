@@ -50,6 +50,59 @@ fn sink() -> KvDomain {
 }
 
 #[test]
+fn should_return_the_current_page_when_the_inventory_lookahead_value_is_invalid() {
+    // Arrange
+    let sink = KvDomain::new(
+        crate::testkit::midge::create_in_memory_test_engine_with_cfs(&[1]),
+        Arc::new(Router::new()),
+        crate::control::admin::AdminReadModel::new(),
+    );
+    let family = RouteFamily::new(1);
+    let mut tx = sink
+        .admin_core()
+        .store
+        .begin(family.id(), crate::domain::TxMode::ReadWrite)
+        .unwrap();
+    tx.put(
+        key_layout::inventory_metadata_key("acme", "jobs", "alpha"),
+        encode_estimate(KvInventoryEstimate::default()),
+    )
+    .unwrap();
+    tx.put(
+        key_layout::inventory_metadata_key("acme", "jobs", "beta"),
+        b"invalid estimate".to_vec(),
+    )
+    .unwrap();
+    tx.commit(fitz_storage::domains::WritePolicy::Sync).unwrap();
+
+    // Act
+    let (entries, more) = sink
+        .admin_inventory_page(family, "acme", Some("jobs"), None, 1)
+        .unwrap();
+
+    // Assert
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].resource, "alpha");
+    assert!(more);
+}
+
+#[test]
+fn should_keep_the_next_area_cursor_when_more_kv_metadata_exists() {
+    // Arrange
+    let sink = sink();
+    let family = RouteFamily::new(1);
+
+    // Act
+    let (areas, cursor) = sink
+        .admin_inventory_group_page(family, Some("acme"), None, 1)
+        .unwrap();
+
+    // Assert
+    assert_eq!(areas, ["jobs"]);
+    assert_eq!(cursor.as_deref(), Some("jobs"));
+}
+
+#[test]
 fn should_page_only_selected_kv_metadata_scope() {
     // Arrange
     let sink = sink();

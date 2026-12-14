@@ -281,30 +281,29 @@ pub(super) fn scan_maintenance_buckets(
         )
         .map_err(|error| format!("begin Stream maintenance scan failed: {error:?}"))?;
     let mut buckets: BTreeMap<Vec<u8>, usize> = BTreeMap::new();
-    for row in fitz_storage::storage::domain_scan::scan_domain_marker_rows(
+    fitz_storage::storage::domain_scan::visit_domain_marker_rows(
         &txn,
         fitz_storage::utils::storage_key::DomainKeyspace::Stream,
         |marker| compactable_plane(marker).is_some(),
-    )
-    .map_err(|error| format!("scan Stream maintenance rows failed: {error:?}"))?
-    {
-        let (key, _) =
-            row.map_err(|error| format!("read Stream maintenance row failed: {error:?}"))?;
-        let suffix = crate::domain::storage::stream_key_suffix(&key);
-        if suffix
-            .first()
-            .copied()
-            .and_then(compactable_plane)
-            .is_none()
-        {
-            continue;
-        }
-        if key.len() < 24 {
-            return Err("ERR_STREAM_CORRUPT_FRAGMENT: compactable key too short".to_string());
-        }
-        let group_key = key[..key.len() - 16].to_vec();
-        *buckets.entry(group_key).or_default() += 1;
-    }
+        "scan Stream maintenance rows failed",
+        |key, _| {
+            let suffix = crate::domain::storage::stream_key_suffix(key);
+            if suffix
+                .first()
+                .copied()
+                .and_then(compactable_plane)
+                .is_none()
+            {
+                return Ok(());
+            }
+            if key.len() < 24 {
+                return Err("ERR_STREAM_CORRUPT_FRAGMENT: compactable key too short".to_string());
+            }
+            let group_key = key[..key.len() - 16].to_vec();
+            *buckets.entry(group_key).or_default() += 1;
+            Ok(())
+        },
+    )?;
     Ok(buckets)
 }
 

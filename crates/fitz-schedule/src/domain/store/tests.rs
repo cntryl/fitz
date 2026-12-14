@@ -47,16 +47,16 @@ fn read_raw_value(db: &Arc<cntryl_midge::Engine>, cf_id: u64, key: &[u8]) -> Opt
         .map(|value| value.to_vec())
 }
 
-fn count_prefix(db: &Arc<cntryl_midge::Engine>, cf_id: u64, prefix: &'static [u8]) -> usize {
+fn count_acme_rows(db: &cntryl_midge::Engine, cf_id: u64, marker: u8) -> u64 {
     let txn = db
         .begin_tx(
             u64_to_u32_saturating(cf_id),
             cntryl_midge::TransactionMode::ReadOnly,
         )
         .expect("begin read tx");
-    ScheduleStore::scan_schedule_rows(&txn, prefix)
-        .expect("scan prefix")
-        .len()
+    let prefix = storage_key::domain_marker_encoder("acme", DomainKeyspace::Schedule, marker, 0);
+    txn.count_scan(&cntryl_midge::Query::new().prefix(prefix.into_vec().into()))
+        .expect("count schedule rows")
 }
 
 #[test]
@@ -145,12 +145,12 @@ fn should_persist_definition_without_due_index_for_inserted_schedule() {
         )
     );
     assert_eq!(
-        count_prefix(&db, 1, BODY_PREFIX),
+        count_acme_rows(&db, 1, BODY_PREFIX[0]),
         1,
         "body row should be persisted alongside metadata"
     );
     assert_eq!(
-        count_prefix(&db, 1, DEFINITION_PREFIX),
+        count_acme_rows(&db, 1, DEFINITION_PREFIX[0]),
         1,
         "definition metadata row should be persisted"
     );
@@ -205,6 +205,58 @@ fn should_rebuild_due_index_from_inserted_schedule_definitions_on_load() {
         read_raw_value(&db, 1, &expected_due_key),
         Some(DUE_INDEX_VALUE.to_vec())
     );
+}
+
+#[test]
+fn should_rebuild_due_keys_across_realms_without_loading_pending_claims() {
+    // Arrange
+    let (store, db) = make_store();
+    let routes = ["schedule://a/jobs/one/run", "schedule://z/jobs/two/run"];
+    for route in routes {
+        store
+            .insert(
+                1,
+                ScheduleInsert {
+                    route,
+                    cron: "* * * * *",
+                    delivery_mode: ScheduleDeliveryMode::Broadcast,
+                    payload: &Bytes::from_static(b"body"),
+                    next_fire_ms: 42,
+                    previous_fire_ms: None,
+                    last_fire_ms: None,
+                    executions_total: 0,
+                },
+                WritePolicy::Buffered,
+            )
+            .unwrap();
+    }
+    let stale = ScheduleStore::encode_due_key(41, routes[0]);
+    put_raw(&db, 1, stale.clone(), DUE_INDEX_VALUE.to_vec()).unwrap();
+    let pending = ScheduleStore::encode_pending_fire_key(41, routes[0]);
+    put_raw(&db, 1, pending.clone(), b"invalid claim".to_vec()).unwrap();
+
+    // Act
+    let loaded = store.load_all(1, WritePolicy::Buffered).unwrap();
+
+    // Assert
+    assert_eq!(
+        loaded
+            .iter()
+            .map(|row| row.route.as_str())
+            .collect::<Vec<_>>(),
+        routes
+    );
+    assert_eq!(read_raw_value(&db, 1, &stale), None);
+    assert_eq!(
+        read_raw_value(&db, 1, &pending),
+        Some(b"invalid claim".to_vec())
+    );
+    for route in routes {
+        assert_eq!(
+            read_raw_value(&db, 1, &ScheduleStore::encode_due_key(42, route)),
+            Some(DUE_INDEX_VALUE.to_vec())
+        );
+    }
 }
 
 #[test]
