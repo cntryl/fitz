@@ -310,6 +310,86 @@ fn should_resume_every_scope_after_missing_counters_across_page_boundaries() {
 }
 
 #[test]
+fn should_recover_original_resource_size_for_blob_backed_events() {
+    // Arrange
+    let store = StreamStore::new(create_test_engine_with_cfs(vec![1]));
+    let events = [
+        EventPayload {
+            body: Bytes::from(vec![7; INLINE_PAYLOAD_LIMIT + 1]),
+            metadata: Some(Bytes::from_static(b"metadata")),
+            discriminator: Some("created".into()),
+        },
+        EventPayload {
+            body: Bytes::copy_from_slice(&PAYLOAD_BLOB_REF_MARKER),
+            metadata: None,
+            discriminator: None,
+        },
+    ];
+    append_orders(&store, 0, &events);
+    let original = store
+        .load_resource_meta_snapshot(1, "test", "events", "orders")
+        .unwrap()
+        .0;
+    let mut txn = store
+        .db
+        .begin_tx(1, cntryl_midge::TransactionMode::ReadWrite)
+        .unwrap();
+    txn.delete(encode_resource_meta_key("test", "events", "orders"))
+        .unwrap();
+    txn.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+
+    // Act
+    let (recovered, missing) = store
+        .load_resource_meta_snapshot(1, "test", "events", "orders")
+        .unwrap();
+
+    // Assert
+    assert!(missing);
+    assert_eq!(
+        recovered.committed_size_bytes,
+        original.committed_size_bytes
+    );
+}
+
+#[test]
+fn should_resume_offsets_when_an_expired_blob_is_gone_during_metadata_recovery() {
+    // Arrange
+    let clock = Arc::new(TestStreamClock::new(1_000));
+    let store = StreamStore::with_config(
+        create_test_engine_with_cfs(vec![1]),
+        BatchLimits::default(),
+        StreamTTL::with_seconds(1),
+    )
+    .with_clock_for_tests(clock.clone());
+    let event = EventPayload {
+        body: Bytes::from(vec![7; INLINE_PAYLOAD_LIMIT + 1]),
+        metadata: None,
+        discriminator: Some("expired".into()),
+    };
+    let committed = append_orders(&store, 0, &[event]);
+    clock.set(2_000);
+    let mut txn = store
+        .db
+        .begin_tx(1, cntryl_midge::TransactionMode::ReadWrite)
+        .unwrap();
+    txn.delete(encode_resource_meta_key("test", "events", "orders"))
+        .unwrap();
+    txn.delete(encode_payload_blob_key(committed.first_global_offset))
+        .unwrap();
+    txn.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+
+    // Act
+    let next = append_orders(&store, 1, &single_event(b"next"));
+
+    // Assert
+    assert_eq!(next.first_resource_offset, 1);
+    let (meta, _) = store
+        .load_resource_meta_snapshot(1, "test", "events", "orders")
+        .unwrap();
+    assert_eq!(meta.committed_size_bytes, 4);
+}
+
+#[test]
 fn should_recover_missing_resource_metadata_from_the_original_snapshot() {
     // Arrange
     let store = store_without_counters();

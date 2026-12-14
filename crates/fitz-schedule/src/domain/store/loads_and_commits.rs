@@ -5,7 +5,7 @@ use super::model::{
 use crate::domain::route_grammar::parse_concrete_schedule_route;
 use fitz_storage::domains::WritePolicy;
 use fitz_storage::storage::domain_scan::visit_domain_marker_rows;
-use fitz_storage::utils::storage_key::DomainKeyspace;
+use fitz_storage::utils::storage_key::{self, DomainKeyspace};
 use std::collections::BTreeMap;
 
 impl ScheduleStore {
@@ -54,7 +54,11 @@ impl ScheduleStore {
                         route,
                         Self::decode_definition_body_value(value).map_err(invalid)?,
                     );
-                } else if suffix.starts_with(DUE_PREFIX) {
+                } else if suffix.starts_with(DUE_PREFIX)
+                    && storage_key::split_domain_key(key, DomainKeyspace::Schedule).is_some()
+                {
+                    // Legacy binary keys also reach this visitor. A leading
+                    // due marker alone does not establish Schedule ownership.
                     due_keys.push(key.to_vec());
                 }
                 Ok(())

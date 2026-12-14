@@ -363,6 +363,11 @@ including fallback scans for missing Stream counters, use the same snapshot.
   The [shared scan helpers](../../crates/fitz-storage/src/storage/domain_scan.rs)
   seek past unrelated domains and preserve unknown rows for validation.
 
+Schedule only removes stale due keys under its own namespace. When Stream
+resource metadata is missing, the fallback scan uses the original payload
+and discriminator sizes. Expired fragments still establish the next offset
+even after the underlying blobs have expired.
+
 **Key-value schema for each domain:**
 - **KV:** `{realm}/{area}/{resource}/{key}` → `{value}`
 - **Stream:** D4 stores committed history as 64-offset-bucketed resource,

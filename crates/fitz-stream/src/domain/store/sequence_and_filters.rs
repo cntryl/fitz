@@ -351,7 +351,7 @@ impl StreamStore {
         (realm, area, resource): (&str, &str, &str),
         direction: Direction,
         init: A,
-        mut step: impl FnMut(A, u64, CompactResourcePageValue) -> ControlFlow<A, A>,
+        mut step: impl FnMut(A, u64, CompactResourcePageValue) -> Result<ControlFlow<A, A>, String>,
     ) -> Result<A, String> {
         let mut query = Query::new().prefix(Bytes::from(Self::build_compact_resource_page_prefix(
             realm, area, resource,
@@ -369,18 +369,47 @@ impl StreamStore {
                         realm, area, resource, page_start, &error,
                     )
                 })?;
-                Ok(step(state, page_start, page))
+                step(state, page_start, page)
             },
         )
     }
 
     fn scan_resource_stats(
+        &self,
         txn: &Transaction,
         realm: &str,
         area: &str,
         resource: &str,
     ) -> Result<ResourceMetaValue, String> {
-        Self::fold_resource_pages(
+        let now = self.now_epoch_ms();
+        // Count sparse discriminator rows once per contiguous run of live
+        // offsets. A sidecar can outlive the event's absolute deadline.
+        let mut live = 0..0;
+        let discriminator_bytes = |offsets: std::ops::Range<u64>| {
+            if offsets.is_empty() {
+                return Ok(0);
+            }
+            let key = |offset| {
+                Bytes::from(crate::domain::storage::encode_resource_discriminator_key(
+                    realm, area, resource, offset,
+                ))
+            };
+            let query = Query::new()
+                .start_key(key(offsets.start))
+                .end_key(key(offsets.end));
+            try_fold_scan(
+                txn,
+                &query,
+                "scan Stream resource discriminators",
+                0_u64,
+                |size, _, value| {
+                    Ok(ControlFlow::Continue(
+                        size.saturating_add(usize_to_u64_saturating(value.len())),
+                    ))
+                },
+            )
+        };
+        let mut meta = Self::fold_resource_pages(
             txn,
             (realm, area, resource),
             Direction::Forward,
@@ -390,20 +419,42 @@ impl StreamStore {
             },
             |mut meta, page_start, page| {
                 if page.records.is_empty() {
-                    return ControlFlow::Continue(meta);
+                    return Ok(ControlFlow::Continue(meta));
                 }
                 meta.next_offset = meta
                     .next_offset
                     .max(page_start.saturating_add(usize_to_u64_saturating(page.records.len())));
-                for record in page.records {
+                for (index, mut record) in page.records.into_iter().enumerate() {
+                    // Fragments retain their offsets beyond the lifetime of
+                    // the corresponding payload blobs.
+                    if super::record_is_expired(record.expires_at, now) {
+                        continue;
+                    }
+                    let offset = page_start.saturating_add(usize_to_u64_saturating(index));
+                    if offset != live.end {
+                        meta.committed_size_bytes = meta
+                            .committed_size_bytes
+                            .saturating_add(discriminator_bytes(live.clone())?);
+                        live.start = offset;
+                    }
+                    live.end = offset.saturating_add(1);
+                    super::read_support::resolve_blob_payload(
+                        txn,
+                        &mut record.body,
+                        &mut record.metadata,
+                    )?;
                     let bytes = usize_to_u64_saturating(record.body.len()).saturating_add(
                         usize_to_u64_saturating(record.metadata.as_ref().map_or(0, Bytes::len)),
                     );
                     meta.committed_size_bytes = meta.committed_size_bytes.saturating_add(bytes);
                 }
-                ControlFlow::Continue(meta)
+                Ok(ControlFlow::Continue(meta))
             },
-        )
+        )?;
+        meta.committed_size_bytes = meta
+            .committed_size_bytes
+            .saturating_add(discriminator_bytes(live)?);
+        Ok(meta)
     }
 
     pub(super) fn scan_next_area_offset(
@@ -461,13 +512,13 @@ impl StreamStore {
             None,
             |_, page_start, page| {
                 let Some(last) = page.records.len().checked_sub(1) else {
-                    return ControlFlow::Continue(None);
+                    return Ok(ControlFlow::Continue(None));
                 };
                 let offset = match direction {
                     Direction::Forward => page_start,
                     Direction::Reverse => page_start.saturating_add(usize_to_u64_saturating(last)),
                 };
-                ControlFlow::Break(Some(offset))
+                Ok(ControlFlow::Break(Some(offset)))
             },
         )
     }
@@ -498,10 +549,7 @@ impl StreamStore {
         {
             Ok((ResourceMetaValue::decode(&bytes)?, false))
         } else {
-            Ok((
-                Self::scan_resource_stats(&txn, realm, area, resource)?,
-                true,
-            ))
+            Ok((self.scan_resource_stats(&txn, realm, area, resource)?, true))
         }
     }
 

@@ -260,6 +260,20 @@ fn should_rebuild_due_keys_across_realms_without_loading_pending_claims() {
 }
 
 #[test]
+fn should_preserve_unowned_binary_keys_when_rebuilding_the_due_index() {
+    // Arrange
+    let (store, db) = make_store();
+    let key = b"\x03\0st\0legacy";
+    put_raw(&db, 1, key.to_vec(), b"other".to_vec()).unwrap();
+
+    // Act
+    store.load_all(1, WritePolicy::Buffered).unwrap();
+
+    // Assert
+    assert_eq!(read_raw_value(&db, 1, key), Some(b"other".to_vec()));
+}
+
+#[test]
 fn should_remove_definition_with_due_index_when_canceling_schedule() {
     // Arrange
     let (store, db) = make_store();
