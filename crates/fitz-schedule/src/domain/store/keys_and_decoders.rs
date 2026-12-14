@@ -1,7 +1,7 @@
 use super::model::{
-    DecodedDefinitionRow, ScheduleDefinitionData, SchedulePersistenceError, ScheduleRows,
-    ScheduleStore, BODY_PREFIX, BODY_VALUE_VERSION_V2, DEFINITION_PREFIX,
-    DEFINITION_VALUE_VERSION_V3, PENDING_FIRE_PREFIX, PENDING_FIRE_VALUE_VERSION_V3,
+    DecodedDefinitionRow, ScheduleDefinitionData, SchedulePersistenceError, ScheduleStore,
+    BODY_PREFIX, BODY_VALUE_VERSION_V2, DEFINITION_PREFIX, DEFINITION_VALUE_VERSION_V3,
+    PENDING_FIRE_PREFIX, PENDING_FIRE_VALUE_VERSION_V3,
 };
 use crate::domain::protocol::ScheduleDeliveryMode;
 use crate::domain::route_grammar::{parse_concrete_schedule_route, ConcreteScheduleRoute};
@@ -197,23 +197,6 @@ impl ScheduleStore {
             route,
             suffix_prefix,
         )
-    }
-
-    pub(super) fn scan_schedule_rows(
-        tx: &cntryl_midge::Transaction,
-        suffix_prefix: &[u8],
-    ) -> Result<ScheduleRows, String> {
-        let scan =
-            fitz_storage::storage::domain_scan::scan_domain_rows(tx, DomainKeyspace::Schedule)
-                .map_err(|e| format!("scan schedule rows failed: {e:?}"))?;
-        let mut rows = Vec::new();
-        for row in scan {
-            let (key, value) = row.map_err(|e| format!("scan schedule rows failed: {e:?}"))?;
-            if Self::schedule_key_suffix(&key).starts_with(suffix_prefix) {
-                rows.push((key.to_vec(), value.to_vec()));
-            }
-        }
-        Ok(rows)
     }
 
     pub(crate) fn encode_definition_key(route: &str) -> Vec<u8> {

@@ -38,6 +38,7 @@ tracing.workspace = true
 [dev-dependencies]
 cntryl-midge = { workspace = true, features = ["internal-testing"] }
 fitz-core = { workspace = true, features = ["bench-support"] }
+fitz-stream = { workspace = true, features = ["test-support"] }
 cntryl-stress.workspace = true
 proptest.workspace = true
 
@@ -45,7 +46,3 @@ proptest.workspace = true
 name = "tier4_stream_compacted"
 harness = false
 required-features = ["benchkit"]
-
-[dev-dependencies.fitz-stream]
-workspace = true
-features = ["test-support"]

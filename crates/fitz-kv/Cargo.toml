@@ -32,13 +32,10 @@ tracing.workspace = true
 
 [dev-dependencies]
 fitz-core = { workspace = true, features = ["bench-support"] }
+fitz-kv = { workspace = true, features = ["test-support"] }
 cntryl-stress.workspace = true
 proptest.workspace = true
 
 [[bench]]
 name = "tier3_system_kv"
 harness = false
-
-[dev-dependencies.fitz-kv]
-workspace = true
-features = ["test-support"]

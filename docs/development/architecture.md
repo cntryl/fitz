@@ -350,18 +350,24 @@ impl XFamilyState {
 - NEVER perform blocking I/O (use storage API synchronously)
 - Return typed `DomainResponse` immediately
 ### Layer 5: Storage
-**File:** Midge LSM (external crate)
-**API:**
-```rust
-pub struct Engine { /* LSM state */ }
-impl Engine {
-    pub fn get(&self, key: &[u8]) -> Result<Vec<u8>>;
-    pub fn put(&mut self, key: &[u8], value: &[u8]) -> Result<()>;
-    pub fn delete(&mut self, key: &[u8]) -> Result<()>;
-    pub fn scan(&self, start: &[u8], end: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>>;
-    pub fn transaction<F>(&mut self, f: F) -> Result<()> where F: FnOnce(&mut Txn);
-}
-```
+
+Domain stores open synchronous Midge transactions through `FitzStorageEngine`.
+Each transaction selects one route family's column family. Related reads,
+including fallback scans for missing Stream counters, use the same snapshot.
+
+- Use `get` for an exact key and `count_scan` with a one-row limit for an
+  existence check that needs no decoding.
+- Use `try_fold_scan` for reductions over borrowed keys and values. A callback
+  can stop early. Propagate scan errors before publishing the result.
+- Use `scan` when a response retains owned `Bytes` or needs a lazy iterator.
+  The [shared scan helpers](../../crates/fitz-storage/src/storage/domain_scan.rs)
+  seek past unrelated domains and preserve unknown rows for validation.
+
+Schedule only removes stale due keys under its own namespace. When Stream
+resource metadata is missing, the fallback scan uses the original payload
+and discriminator sizes. Expired fragments still establish the next offset
+even after the underlying blobs have expired.
+
 **Key-value schema for each domain:**
 - **KV:** `{realm}/{area}/{resource}/{key}` → `{value}`
 - **Stream:** D4 stores committed history as 64-offset-bucketed resource,

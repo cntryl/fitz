@@ -166,9 +166,18 @@ same position. This is a clean client wire break; older CREATE payloads are
 rejected and there is no negotiation shim. New writes use versioned rows that
 persist the mode.
 
+## Midge 0.11.2
+
+The update from `cntryl-midge` 0.11.0 to 0.11.2 keeps database FORMAT 9
+and the existing Fitz row encodings. It requires no data conversion.
+During manifest replay, Midge can now recognize an unwritten page in the
+final interrupted journal append and retain the verified history before it.
+Damage followed by evidence of a later durable append still fails recovery.
+Fitz continues to use the same commit policies for each domain.
+
 ## Midge 0.5 storage formats
 
-Fitz embeds the official crates.io `cntryl-midge` 0.5.0 release: database
+The `cntryl-midge` 0.5.0 release introduced database
 FORMAT 9, SST V5, and cloud metadata layout v2 with lease v4 and initialization
 sentinel v3. Cloud WAL publication catalog v3 and segment v2 are unchanged, but
 FORMAT 8 and the previous cloud metadata cannot be opened in place. Move the
