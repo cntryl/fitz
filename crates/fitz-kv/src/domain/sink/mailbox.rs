@@ -49,7 +49,7 @@ impl KvFamilyRuntime<'_> {
                 let _ = reply.send(self.capture_kv_snapshot(&selector));
             }
             KvDomainCommand::RestoreSnapshot(artifact, reply) => {
-                let _ = reply.send(self.restore_kv_snapshot(&artifact));
+                let _ = reply.send(self.restore_kv_snapshot(artifact));
             }
             #[cfg(test)]
             KvDomainCommand::SyncAdminSnapshot(reply) => {

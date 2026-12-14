@@ -211,19 +211,7 @@ fn should_ignore_empty_tail_page_during_resource_recovery() {
     // Arrange
     let db = create_test_engine_with_cfs(vec![1]);
     let store = StreamStore::new(db.clone());
-    let events = single_event(b"first");
-    store
-        .commit_records(CommitRecordsParams {
-            family: 1,
-            realm: "test",
-            area: "events",
-            resource: "orders",
-            expected_resource_next_offset: 0,
-            events: &events,
-            ingest_metadata: None,
-            mode: StreamWriteMode::Buffered,
-        })
-        .expect("commit resource event");
+    append_orders(&store, 0, &single_event(b"first"));
     let mut txn = db
         .begin_tx(1, cntryl_midge::TransactionMode::ReadWrite)
         .expect("begin sparse page transaction");
@@ -253,8 +241,172 @@ fn should_ignore_empty_tail_page_during_resource_recovery() {
     let next_offset = store
         .get_next_resource_offset(1, "test", "events", "orders")
         .expect("recover next resource offset");
+    let (meta, _) = store
+        .load_resource_meta_snapshot(1, "test", "events", "orders")
+        .expect("rebuild metadata from populated pages");
 
     // Assert
     assert_eq!(last_offset, Some(0));
     assert_eq!(next_offset, 1);
+    assert_eq!(meta.next_offset, next_offset);
+}
+
+fn store_without_counters() -> StreamStore {
+    let store = StreamStore::new(create_test_engine_with_cfs(vec![1]));
+    let events = vec![
+        EventPayload {
+            body: Bytes::from_static(b"abc"),
+            metadata: Some(Bytes::from_static(b"d")),
+            discriminator: None,
+        };
+        66
+    ];
+    append_orders(&store, 0, &events);
+    let mut txn = store
+        .db
+        .begin_tx(1, cntryl_midge::TransactionMode::ReadWrite)
+        .unwrap();
+    txn.delete(encode_resource_meta_key("test", "events", "orders"))
+        .unwrap();
+    txn.delete(encode_area_counter_key("test", "events"))
+        .unwrap();
+    txn.delete(encode_realm_counter_key("test")).unwrap();
+    txn.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+    store
+}
+
+fn append_orders(store: &StreamStore, expected: u64, events: &[EventPayload]) -> CommitResponse {
+    store
+        .commit_records(CommitRecordsParams {
+            family: 1,
+            realm: "test",
+            area: "events",
+            resource: "orders",
+            expected_resource_next_offset: expected,
+            events,
+            ingest_metadata: None,
+            mode: StreamWriteMode::Buffered,
+        })
+        .unwrap()
+}
+
+#[test]
+fn should_resume_every_scope_after_missing_counters_across_page_boundaries() {
+    // Arrange
+    let store = store_without_counters();
+
+    // Act
+    let commit = append_orders(&store, 66, &single_event(b"next"));
+
+    // Assert
+    assert_eq!(commit.first_resource_offset, 66);
+    assert_eq!(commit.first_area_offset, 66);
+    assert_eq!(commit.first_realm_offset, 66);
+    let (meta, missing) = store
+        .load_resource_meta_snapshot(1, "test", "events", "orders")
+        .unwrap();
+    assert!(!missing);
+    assert_eq!(meta.committed_size_bytes, 67 * 4);
+}
+
+#[test]
+fn should_recover_original_resource_size_for_blob_backed_events() {
+    // Arrange
+    let store = StreamStore::new(create_test_engine_with_cfs(vec![1]));
+    let events = [
+        EventPayload {
+            body: Bytes::from(vec![7; INLINE_PAYLOAD_LIMIT + 1]),
+            metadata: Some(Bytes::from_static(b"metadata")),
+            discriminator: Some("created".into()),
+        },
+        EventPayload {
+            body: Bytes::copy_from_slice(&PAYLOAD_BLOB_REF_MARKER),
+            metadata: None,
+            discriminator: None,
+        },
+    ];
+    append_orders(&store, 0, &events);
+    let original = store
+        .load_resource_meta_snapshot(1, "test", "events", "orders")
+        .unwrap()
+        .0;
+    let mut txn = store
+        .db
+        .begin_tx(1, cntryl_midge::TransactionMode::ReadWrite)
+        .unwrap();
+    txn.delete(encode_resource_meta_key("test", "events", "orders"))
+        .unwrap();
+    txn.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+
+    // Act
+    let (recovered, missing) = store
+        .load_resource_meta_snapshot(1, "test", "events", "orders")
+        .unwrap();
+
+    // Assert
+    assert!(missing);
+    assert_eq!(
+        recovered.committed_size_bytes,
+        original.committed_size_bytes
+    );
+}
+
+#[test]
+fn should_resume_offsets_when_an_expired_blob_is_gone_during_metadata_recovery() {
+    // Arrange
+    let clock = Arc::new(TestStreamClock::new(1_000));
+    let store = StreamStore::with_config(
+        create_test_engine_with_cfs(vec![1]),
+        BatchLimits::default(),
+        StreamTTL::with_seconds(1),
+    )
+    .with_clock_for_tests(clock.clone());
+    let event = EventPayload {
+        body: Bytes::from(vec![7; INLINE_PAYLOAD_LIMIT + 1]),
+        metadata: None,
+        discriminator: Some("expired".into()),
+    };
+    let committed = append_orders(&store, 0, &[event]);
+    clock.set(2_000);
+    let mut txn = store
+        .db
+        .begin_tx(1, cntryl_midge::TransactionMode::ReadWrite)
+        .unwrap();
+    txn.delete(encode_resource_meta_key("test", "events", "orders"))
+        .unwrap();
+    txn.delete(encode_payload_blob_key(committed.first_global_offset))
+        .unwrap();
+    txn.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+
+    // Act
+    let next = append_orders(&store, 1, &single_event(b"next"));
+
+    // Assert
+    assert_eq!(next.first_resource_offset, 1);
+    let (meta, _) = store
+        .load_resource_meta_snapshot(1, "test", "events", "orders")
+        .unwrap();
+    assert_eq!(meta.committed_size_bytes, 4);
+}
+
+#[test]
+fn should_recover_missing_resource_metadata_from_the_original_snapshot() {
+    // Arrange
+    let store = store_without_counters();
+    let snapshot = store.db.read_tx(1);
+    append_orders(&store, 66, &single_event(b"next"));
+
+    // Act
+    let next =
+        StreamStore::load_next_resource_offset_from_txn(&snapshot, "test", "events", "orders")
+            .unwrap();
+
+    // Assert
+    assert_eq!(next, 66);
+    assert_eq!(
+        store
+            .get_next_resource_offset(1, "test", "events", "orders")
+            .unwrap(),
+        67
+    );
 }

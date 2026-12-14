@@ -52,20 +52,9 @@ impl QueueActor {
         };
         self.index_meta_written = true;
         self.reset_recovery_state();
-        let scan = || -> Result<_, String> {
-            Ok((
-                store.ready_ranges(snapshot)?,
-                store.delayed_entries(snapshot)?,
-                store.dead_letters(snapshot)?,
-            ))
-        };
-        let (mut ready, mut delayed, mut dlq) = match scan() {
-            Ok(rows) => rows,
-            Err(reason) => return IndexRecoveryAttempt::Error { reason },
-        };
-        let stats = match self.scan_index_entries(&mut ready, &mut delayed, &mut dlq) {
+        let stats = match self.scan_index_entries(store, snapshot) {
             Ok(stats) => stats,
-            Err(error) => return error,
+            Err(reason) => return IndexRecoveryAttempt::Error { reason },
         };
 
         self.populate_live_ready_from_persisted(&stats.matured_delayed_ids);
@@ -261,17 +250,22 @@ impl QueueActor {
 
     fn scan_index_entries(
         &mut self,
-        ready_iter: &mut impl Iterator<Item = Result<super::ReadyRange, String>>,
-        delayed_iter: &mut impl Iterator<Item = Result<TimedIndexEntry, String>>,
-        dlq_iter: &mut impl Iterator<Item = Result<TimedIndexEntry, String>>,
-    ) -> Result<IndexScanStats, IndexRecoveryAttempt> {
+        store: &QueueRecoveryStore,
+        snapshot: &QueueRecoverySnapshot,
+    ) -> Result<IndexScanStats, String> {
         let now_epoch_ms = self.clock.now_epoch_ms();
         let now_instant = self.clock.now_instant();
         let mut stats = IndexScanStats::new();
 
-        self.scan_ready_ranges(ready_iter, &mut stats)?;
-        self.scan_delayed_entries(delayed_iter, now_epoch_ms, now_instant, &mut stats)?;
-        self.scan_dlq_entries(dlq_iter, &mut stats)?;
+        // Release each scan's read buffers before opening the next on this snapshot.
+        self.scan_ready_ranges(store.ready_ranges(snapshot)?, &mut stats)?;
+        self.scan_delayed_entries(
+            store.delayed_entries(snapshot)?,
+            now_epoch_ms,
+            now_instant,
+            &mut stats,
+        )?;
+        self.scan_dlq_entries(store.dead_letters(snapshot)?, &mut stats)?;
 
         if self.delayed.is_empty() {
             self.next_delayed_deadline = now_instant + QUEUE_IDLE_HORIZON;
@@ -282,11 +276,11 @@ impl QueueActor {
 
     fn scan_ready_ranges(
         &mut self,
-        ready_iter: &mut impl Iterator<Item = Result<super::ReadyRange, String>>,
+        ready_iter: impl Iterator<Item = Result<super::ReadyRange, String>>,
         stats: &mut IndexScanStats,
-    ) -> Result<(), IndexRecoveryAttempt> {
-        for entry in ready_iter.by_ref() {
-            let range = entry.map_err(|reason| IndexRecoveryAttempt::Error { reason })?;
+    ) -> Result<(), String> {
+        for entry in ready_iter {
+            let range = entry?;
 
             self.push_persisted_ready_range(range);
             stats.scanned_ready_count += Self::usize_to_u64(Self::range_len(range));
@@ -302,17 +296,17 @@ impl QueueActor {
 
     fn scan_delayed_entries(
         &mut self,
-        delayed_iter: &mut impl Iterator<Item = Result<TimedIndexEntry, String>>,
+        delayed_iter: impl Iterator<Item = Result<TimedIndexEntry, String>>,
         now_epoch_ms: u64,
         now_instant: Instant,
         stats: &mut IndexScanStats,
-    ) -> Result<(), IndexRecoveryAttempt> {
-        for entry in delayed_iter.by_ref() {
+    ) -> Result<(), String> {
+        for entry in delayed_iter {
             let TimedIndexEntry {
                 timestamp: visible_at_ms,
                 id,
                 expires_at_ms,
-            } = entry.map_err(|reason| IndexRecoveryAttempt::Error { reason })?;
+            } = entry?;
 
             stats.scanned_delayed_count += 1;
             stats.scanned_next_delayed = Some(
@@ -349,15 +343,15 @@ impl QueueActor {
 
     fn scan_dlq_entries(
         &mut self,
-        dlq_iter: &mut impl Iterator<Item = Result<TimedIndexEntry, String>>,
+        dlq_iter: impl Iterator<Item = Result<TimedIndexEntry, String>>,
         stats: &mut IndexScanStats,
-    ) -> Result<(), IndexRecoveryAttempt> {
-        for entry in dlq_iter.by_ref() {
+    ) -> Result<(), String> {
+        for entry in dlq_iter {
             let TimedIndexEntry {
                 timestamp: dead_lettered_at_ms,
                 id,
                 expires_at_ms,
-            } = entry.map_err(|reason| IndexRecoveryAttempt::Error { reason })?;
+            } = entry?;
 
             stats.max_id = Some(
                 stats

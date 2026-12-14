@@ -4,7 +4,7 @@ use fitz_core::runtime::routing::RouteFamily;
 use fitz_storage::utils::storage_key::{self, DomainKeyspace};
 use lexkey::LexKey;
 
-const KV_KEY_SCOPE_MARKER: u8 = 0x01;
+pub(super) const KV_KEY_SCOPE_MARKER: u8 = 0x01;
 pub(crate) const KV_INVENTORY_SCOPE_MARKER: u8 = 0x02;
 
 /// Separate user-data and inventory ranges for one DROP scope.
@@ -47,6 +47,20 @@ pub(crate) fn realm_resource_prefix(realm: &str, area: &str, resource: &str) -> 
     scope_prefix(realm, KV_KEY_SCOPE_MARKER, &[area, resource])
 }
 
+/// Only leading literal segments of a validated selector constrain a single range.
+pub(super) fn snapshot_prefix(pattern: &str) -> Option<Vec<u8>> {
+    let mut literals = pattern
+        .strip_prefix("kv://")?
+        .split('/')
+        .take_while(|part| !part.contains('*'));
+    let realm = literals.next()?;
+    Some(scope_prefix(
+        realm,
+        KV_KEY_SCOPE_MARKER,
+        &literals.collect::<Vec<_>>(),
+    ))
+}
+
 pub(crate) fn inventory_metadata_key(realm: &str, area: &str, resource: &str) -> Vec<u8> {
     scope_prefix(realm, KV_INVENTORY_SCOPE_MARKER, &[area, resource])
 }
@@ -72,22 +86,22 @@ fn scope_prefix(realm: &str, marker: u8, segments: &[&str]) -> Vec<u8> {
 pub(crate) fn parse_inventory_metadata_key(key: &[u8]) -> Option<(String, String, String)> {
     let scope = parse_scope_key(key, KV_INVENTORY_SCOPE_MARKER)?;
     // Metadata ends at the resource separator; it has no client-key suffix.
-    if scope.suffix != Some(&[]) {
+    if !scope.suffix.is_empty() {
         return None;
     }
     Some(scope.into_owned())
 }
 
-pub(crate) fn parse_user_scope_key(key: &[u8]) -> Option<(String, String, String)> {
+pub(super) fn parse_user_scope_key(key: &[u8]) -> Option<ParsedScopeKey<'_>> {
     // User keys may have arbitrary binary bytes after the scope boundary.
-    parse_scope_key(key, KV_KEY_SCOPE_MARKER).map(ParsedScopeKey::into_owned)
+    parse_scope_key(key, KV_KEY_SCOPE_MARKER)
 }
 
-struct ParsedScopeKey<'a> {
-    realm: &'a str,
-    area: &'a str,
-    resource: &'a str,
-    suffix: Option<&'a [u8]>,
+pub(super) struct ParsedScopeKey<'a> {
+    pub(super) realm: &'a str,
+    pub(super) area: &'a str,
+    pub(super) resource: &'a str,
+    pub(super) suffix: &'a [u8],
 }
 
 impl ParsedScopeKey<'_> {
@@ -113,7 +127,7 @@ fn parse_scope_key(key: &[u8], marker: u8) -> Option<ParsedScopeKey<'_>> {
         realm,
         area: std::str::from_utf8(area).ok()?,
         resource: std::str::from_utf8(resource).ok()?,
-        suffix: parts.next(),
+        suffix: parts.next()?,
     })
 }
 
@@ -175,14 +189,20 @@ mod tests {
         // Arrange
         let prefix = realm_resource_prefix("acme", "app", "rows");
         let suffixes = [b"".as_slice(), b"key", b"\0\xff\0raw", b"\xff\xff"];
+        let keys = suffixes.map(|suffix| encode_scoped_key(&prefix, suffix));
 
         // Act
-        let scopes =
-            suffixes.map(|suffix| parse_user_scope_key(&encode_scoped_key(&prefix, suffix)));
+        let scopes = keys
+            .each_ref()
+            .map(|key| parse_user_scope_key(key).unwrap());
 
         // Assert
-        for scope in scopes {
-            assert_eq!(scope, Some(("acme".into(), "app".into(), "rows".into())));
+        for (scope, suffix) in scopes.into_iter().zip(suffixes) {
+            assert_eq!(
+                (scope.realm, scope.area, scope.resource),
+                ("acme", "app", "rows")
+            );
+            assert_eq!(scope.suffix, suffix);
         }
     }
 

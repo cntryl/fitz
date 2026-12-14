@@ -108,32 +108,24 @@ impl QueueActor {
         txn: &super::recovery_store::QueueTransaction,
         family: u32,
     ) -> Result<QueueValidationScan, String> {
-        let iter = txn.scan_all().map_err(|error| {
-            format!("queue validation failed: family={family} key_category=scan error={error:?}")
-        })?;
         let mut scan = QueueValidationScan::default();
-
-        for row in iter {
-            let (key, value) = row.map_err(|error| {
-                format!(
-                    "queue validation failed: family={family} key_category=scan error={error:?}"
-                )
-            })?;
-            let Some(suffix) = storage_key::strip_domain_prefix(&key, DomainKeyspace::Queue) else {
-                continue;
+        let context = format!("queue validation failed: family={family} key_category=scan");
+        txn.visit_rows(&context, |key, value| {
+            let Some(suffix) = storage_key::strip_domain_prefix(key, DomainKeyspace::Queue) else {
+                return Ok(());
             };
 
             let Some((queue_prefix, family_marker, suffix_tail)) =
                 Self::split_authoritative_key(suffix)
             else {
-                continue;
+                return Ok(());
             };
             let mut queue_storage_prefix = key[..key.len() - suffix.len()].to_vec();
             queue_storage_prefix.extend_from_slice(queue_prefix);
 
             match family_marker {
                 QUEUE_KEY_FAMILY_META => {
-                    let Some(next_id) = Self::decode_meta(&value) else {
+                    let Some(next_id) = Self::decode_meta(value) else {
                         return Err(format!(
                             "queue validation failed: family={family} key_category=meta error=invalid encoding"
                         ));
@@ -146,7 +138,7 @@ impl QueueActor {
                 }
                 QUEUE_KEY_FAMILY_HEADER => {
                     Self::validate_authoritative_message_id(family, "header", suffix_tail)?;
-                    if Self::decode_record_header(&value).is_err() {
+                    if Self::decode_record_header(value).is_err() {
                         return Err(format!(
                             "queue validation failed: family={family} key_category=header error=invalid encoding"
                         ));
@@ -190,7 +182,8 @@ impl QueueActor {
                 }
                 _ => {}
             }
-        }
+            Ok(())
+        })?;
 
         Ok(scan)
     }

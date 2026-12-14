@@ -352,24 +352,17 @@ impl StreamStore {
                 cntryl_midge::TransactionMode::ReadOnly,
             )
             .map_err(|e| format!("stream validation failed: family={family} begin_tx: {e:?}"))?;
-        let iter = fitz_storage::storage::domain_scan::scan_domain_rows(
+        fitz_storage::storage::domain_scan::visit_domain_marker_rows(
             &txn,
             fitz_storage::utils::storage_key::DomainKeyspace::Stream,
+            |_| true,
+            &format!("stream validation failed: family={family} scan"),
+            |key, value| {
+                Self::validate_persisted_row(key, value).map_err(|(category, error)| {
+                    format!("stream validation failed: family={family} key_category={category} error={error}")
+                })
+            },
         )
-        .map_err(|e| format!("stream validation failed: family={family} scan: {e:?}"))?;
-
-        for row in iter {
-            let (key, value) =
-                row.map_err(|e| format!("stream validation failed: family={family} scan: {e:?}"))?;
-            let validation = Self::validate_persisted_row(&key, &value);
-            if let Err((category, error)) = validation {
-                return Err(format!(
-                    "stream validation failed: family={family} key_category={category} error={error}"
-                ));
-            }
-        }
-
-        Ok(())
     }
 
     pub(super) fn validate_persisted_row(

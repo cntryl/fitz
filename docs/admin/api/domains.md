@@ -19,8 +19,10 @@ disappear on disconnect cleanup or broker restart and do not imply durable
 transaction recovery.
 
 For committed-row browsing, `cursor` is the base64 `next_cursor` from a prior
-page with the same `starts_with` prefix. Invalid encoding or a cursor outside
-that prefix is a client request error (`400`); an unavailable KV backend is
+page with the same `starts_with` prefix. Each page starts strictly after the
+cursor key. When more matching rows remain, `has_more` is true and
+`next_cursor` identifies the last key returned. Invalid encoding or a cursor
+outside that prefix is a client request error (`400`). An unavailable KV backend is
 reported as `503`. Neither result changes committed data.
 
 #### Get KV Resource
@@ -84,7 +86,9 @@ and a continuation when a page window contains realms from other domains.
 
 The admin browser requests one page for the current scope. The resource list
 uses a storage prefix seek outside the Stream actor and requests live counters
-only for the returned resources. Inventory scans bypass block cache insertion.
+only for the returned resources. Midge caches the block where an inventory
+scan starts in each sorted table and skips caching subsequent blocks, so a
+long scan leaves more room for point reads.
 An exact resource detail uses one metadata lookup plus live counters for that
 resource. Event payloads are loaded separately on request.
 

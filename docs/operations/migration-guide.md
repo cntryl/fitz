@@ -2,6 +2,13 @@
 
 This guide covers safe upgrades between Fitz releases.
 
+## Midge 0.11.0 to 0.11.2
+
+Stop the old broker cleanly and start the updated broker with the same storage
+configuration. This update keeps [database FORMAT 9 and the Fitz row
+encodings](../development/format-compatibility.md#midge-0112). Existing 0.11.0
+stores need no data conversion.
+
 ## 0.4.0 to 0.5.0
 
 Upgrade the broker with your existing Wire 3 SDKs. CONNECT negotiation,

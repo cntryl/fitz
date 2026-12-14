@@ -635,7 +635,7 @@ impl StreamStore {
         plan: &PromotionFrontierBatchWritePlan,
     ) -> Result<cntryl_midge::Transaction, PromotionWriteFailure> {
         let mut txn = self.begin_promotion_frontier_tx(params.family)?;
-        self.guard_append_reset(&mut txn, params)?;
+        Self::guard_append_reset(&mut txn, params)?;
         self.assert_promotion_writer_epoch(&mut txn, params.family, params.global.writer_epoch)?;
         params
             .global
@@ -717,7 +717,7 @@ impl StreamStore {
         params: &CommitPromotionFrontierBatchParams<'_>,
         plan: &PromotionFrontierBatchWritePlan,
     ) -> Result<(), PromotionWriteFailure> {
-        self.reserve_broad_scope_ranges(txn, params, plan)?;
+        Self::reserve_broad_scope_ranges(txn, params, plan)?;
 
         let stored_events = self.write_large_payload_blobs(txn, params)?;
 
@@ -779,7 +779,6 @@ impl StreamStore {
     }
 
     fn reserve_broad_scope_ranges(
-        &self,
         txn: &mut cntryl_midge::Transaction,
         params: &CommitPromotionFrontierBatchParams<'_>,
         plan: &PromotionFrontierBatchWritePlan,
@@ -791,7 +790,7 @@ impl StreamStore {
                 PromotionWriteFailure::Other(format!("read area counter failed: {error:?}"))
             })?
             .map_or_else(
-                || self.scan_next_area_offset(params.family, params.realm, params.area),
+                || Self::scan_next_area_offset(txn, params.realm, params.area),
                 |bytes| AreaCounterValue::decode(&bytes).map(|value| value.next_offset),
             )
             .map_err(PromotionWriteFailure::Other)?;
@@ -806,7 +805,7 @@ impl StreamStore {
                 PromotionWriteFailure::Other(format!("read realm counter failed: {error:?}"))
             })?
             .map_or_else(
-                || self.scan_next_realm_offset(params.family, params.realm),
+                || Self::scan_next_realm_offset(txn, params.realm),
                 |bytes| RealmCounterValue::decode(&bytes).map(|value| value.next_offset),
             )
             .map_err(PromotionWriteFailure::Other)?;

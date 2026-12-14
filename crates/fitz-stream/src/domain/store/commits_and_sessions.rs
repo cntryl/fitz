@@ -10,10 +10,6 @@ use super::{
     StreamStore, StreamStoreError, StreamWriteMode,
 };
 
-fn u64_to_u32_saturating(value: u64) -> u32 {
-    u32::try_from(value).unwrap_or(u32::MAX)
-}
-
 const MAX_SCOPE_CONFLICT_RETRIES: usize = 8;
 
 #[cfg(test)]
@@ -356,42 +352,26 @@ impl StreamStore {
     /// be completed from storage.
     pub fn list_resource_metadata(&self, family: u64) -> Result<Vec<StreamAdminRecord>, String> {
         self.ensure_layout_activation_for_family(family)?;
-        let txn = self
-            .db
-            .begin_tx(
-                u64_to_u32_saturating(family),
-                cntryl_midge::TransactionMode::ReadOnly,
-            )
-            .map_err(|e| format!("failed to begin tx: {e:?}"))?;
-
-        let resource_meta_iter = fitz_storage::storage::domain_scan::scan_domain_marker_rows(
-            &txn,
-            fitz_storage::utils::storage_key::DomainKeyspace::Stream,
-            |marker| marker == crate::domain::storage::KeyPrefix::ResourceMeta as u8,
-        )
-        .map_err(|e| format!("scan error: {e:?}"))?;
-
+        let txn = super::read_support::begin_read_tx(self, family, "Stream resource metadata")?;
         let mut values = Vec::new();
-        for row in resource_meta_iter {
-            let (key, value) = row.map_err(|e| format!("scan error: {e:?}"))?;
-            let Ok((realm, area, resource)) = Self::resource_identity_from_key(
-                crate::domain::storage::KeyPrefix::ResourceMeta as u8,
-                &key,
-            ) else {
-                continue;
-            };
-            let meta = ResourceMetaValue::decode(&value)?;
-            if meta.next_offset == 0 {
-                continue;
-            }
-            values.push(StreamAdminRecord {
-                realm,
-                area,
-                resource,
-                next_offset: meta.next_offset,
-                committed_size_bytes: meta.committed_size_bytes,
-            });
-        }
+        super::inventory::visit_resource_metadata(
+            &txn,
+            None,
+            None,
+            |(realm, area, resource), value| {
+                let meta = ResourceMetaValue::decode(value)?;
+                if meta.next_offset > 0 {
+                    values.push(StreamAdminRecord {
+                        realm,
+                        area,
+                        resource,
+                        next_offset: meta.next_offset,
+                        committed_size_bytes: meta.committed_size_bytes,
+                    });
+                }
+                Ok(())
+            },
+        )?;
 
         values.sort_by(|left, right| {
             (&left.realm, &left.area, &left.resource).cmp(&(

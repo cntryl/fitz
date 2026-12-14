@@ -118,7 +118,6 @@ pub(super) fn cutoff_snapshot(
 
 impl StreamStore {
     pub(super) fn guard_append_reset(
-        &self,
         txn: &mut cntryl_midge::Transaction,
         params: &super::CommitPromotionFrontierBatchParams<'_>,
     ) -> Result<(), super::PromotionWriteFailure> {
@@ -136,14 +135,7 @@ impl StreamStore {
             .get(&resource_key)
             .map_err(|error| format!("read resource head failed: {error:?}"))?;
         let resource_head = resource_bytes.as_ref().map_or_else(
-            || {
-                self.scan_next_resource_offset(
-                    params.family,
-                    params.realm,
-                    params.area,
-                    params.resource,
-                )
-            },
+            || Self::scan_next_resource_offset(txn, params.realm, params.area, params.resource),
             |bytes| super::ResourceMetaValue::decode(bytes).map(|value| value.next_offset),
         )?;
         if resource_head != params.first_resource_offset {

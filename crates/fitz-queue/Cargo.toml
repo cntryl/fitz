@@ -36,8 +36,5 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+fitz-queue = { workspace = true, features = ["test-support"] }
 proptest.workspace = true
-
-[dev-dependencies.fitz-queue]
-workspace = true
-features = ["test-support"]

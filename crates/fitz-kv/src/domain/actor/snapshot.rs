@@ -1,4 +1,4 @@
-//! Family-scoped committed-row reads for KV snapshot capture.
+//! Family-scoped committed-row reads for KV snapshot capture and restore.
 
 use super::KvActor;
 use crate::domain::key_layout;
@@ -20,6 +20,24 @@ impl KvActor {
         store: &super::super::store::KvStore,
         selector: &SnapshotSelector,
     ) -> Result<Vec<SnapshotKvResource>, String> {
+        let mut resources = BTreeMap::<String, Vec<SnapshotKvEntry>>::new();
+        Self::visit_snapshot_rows(store, selector, |route, key, value| {
+            resources.entry(route).or_default().push(SnapshotKvEntry {
+                key: key.to_vec(),
+                value: value.to_vec(),
+            });
+        })?;
+        Ok(resources
+            .into_iter()
+            .map(|(route, entries)| SnapshotKvResource { route, entries })
+            .collect())
+    }
+
+    pub(in crate::domain) fn visit_snapshot_rows(
+        store: &super::super::store::KvStore,
+        selector: &SnapshotSelector,
+        mut visit: impl FnMut(String, &[u8], &[u8]),
+    ) -> Result<(), String> {
         if selector.domain() != SnapshotDomain::Kv {
             return Err("KV snapshot requires a KV selector".to_string());
         }
@@ -27,30 +45,16 @@ impl KvActor {
         let read = store
             .begin(column_family, TxMode::ReadOnly)
             .map_err(|error| error.to_string())?;
-        let rows = read.scan_all().map_err(|error| error.to_string())?;
-        let mut resources = BTreeMap::<String, Vec<SnapshotKvEntry>>::new();
-
-        for (key, value) in rows {
-            let Some((realm, area, resource)) = key_layout::parse_user_scope_key(&key) else {
-                continue;
+        let prefix = key_layout::snapshot_prefix(selector.route_pattern());
+        read.visit_scope(key_layout::KV_KEY_SCOPE_MARKER, prefix, |key, value| {
+            let Some(scope) = key_layout::parse_user_scope_key(key) else {
+                return Ok(());
             };
-            let route = format!("kv://{realm}/{area}/{resource}");
-            if !selector.matches(SnapshotDomain::Kv, selector.route_family(), &route) {
-                continue;
+            let route = format!("kv://{}/{}/{}", scope.realm, scope.area, scope.resource);
+            if selector.matches(SnapshotDomain::Kv, selector.route_family(), &route) {
+                visit(route, scope.suffix, value);
             }
-            let prefix = key_layout::realm_resource_prefix(&realm, &area, &resource);
-            let Some(key) = key_layout::strip_scoped_prefix(&prefix, &key) else {
-                continue;
-            };
-            resources.entry(route).or_default().push(SnapshotKvEntry {
-                key,
-                value: value.to_vec(),
-            });
-        }
-
-        Ok(resources
-            .into_iter()
-            .map(|(route, entries)| SnapshotKvResource { route, entries })
-            .collect())
+            Ok(())
+        })
     }
 }

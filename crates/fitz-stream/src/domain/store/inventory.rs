@@ -3,8 +3,10 @@
 use super::{encode_resource_meta_key, KeyPrefix, ResourceMetaValue, StreamStore};
 use bytes::Bytes;
 use cntryl_midge::{CacheFill, Query, Transaction};
+use fitz_storage::storage::domain_scan::{try_fold_scan, visit_domain_marker_rows};
 use fitz_storage::utils::storage_key::{self, DomainKeyspace};
 use serde::Serialize;
+use std::ops::ControlFlow;
 
 #[derive(Clone, Copy)]
 pub enum StreamInventoryScope<'a> {
@@ -115,21 +117,23 @@ impl StreamStore {
                     key.push(0);
                     query = query.start_key(Bytes::from(key));
                 }
-                let rows = txn
-                    .scan(&query.limit(remaining))
-                    .map_err(|error| format!("open Stream catalog range: {error}"))?;
                 let before = entries.len();
-                for row in rows {
-                    let (key, _) =
-                        row.map_err(|error| format!("read Stream catalog row: {error}"))?;
-                    let (realm, area, resource) =
-                        Self::resource_identity_from_key(KeyPrefix::ResourceMeta as u8, &key)?;
-                    entries.push(StreamCatalogPosition {
-                        realm,
-                        area,
-                        resource,
-                    });
-                }
+                try_fold_scan(
+                    &txn,
+                    &query.limit(remaining),
+                    "read Stream catalog",
+                    (),
+                    |(), key, _| {
+                        let (realm, area, resource) =
+                            Self::resource_identity_from_key(KeyPrefix::ResourceMeta as u8, key)?;
+                        entries.push(StreamCatalogPosition {
+                            realm,
+                            area,
+                            resource,
+                        });
+                        Ok(ControlFlow::Continue(()))
+                    },
+                )?;
                 remaining -= entries.len() - before;
                 if remaining == 0 {
                     after = entries.last().cloned();
@@ -195,18 +199,7 @@ impl StreamStore {
         mut visit: impl FnMut(&str, &str, ResourceMetaValue),
     ) -> Result<(), String> {
         let txn = super::read_support::begin_read_tx(self, family, "Stream scoped inventory")?;
-        let prefix = resource_prefix(realm, area);
-        let rows = txn
-            .scan(&inventory_query(prefix.clone()))
-            .map_err(|error| format!("open Stream resource metadata range: {error}"))?;
-        for row in rows {
-            let (key, value) =
-                row.map_err(|error| format!("read Stream resource metadata: {error}"))?;
-            let meta = ResourceMetaValue::decode(&value)?;
-            if meta.next_offset == 0 {
-                continue;
-            }
-            let suffix = &key[prefix.len()..];
+        visit_scoped_metadata(&txn, realm, area, |suffix, meta| {
             let (area, resource) = if let Some(area) = area {
                 (area, suffix)
             } else {
@@ -214,8 +207,8 @@ impl StreamStore {
                 (area, &suffix[end + 1..])
             };
             visit(area, decode_name(resource)?, meta);
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     pub(in crate::domain) fn scoped_inventory_rollup(
@@ -234,27 +227,19 @@ impl StreamStore {
         realm: &str,
         area: Option<&str>,
     ) -> Result<ScopedInventoryRollup, String> {
-        let prefix = resource_prefix(realm, area);
-        let rows = txn
-            .scan(&inventory_query(prefix.clone()))
-            .map_err(|error| format!("open Stream inventory rollup range: {error}"))?;
         let mut areas = Vec::<String>::new();
         let mut resource_count = 0;
-        for row in rows {
-            let (key, value) =
-                row.map_err(|error| format!("read Stream inventory rollup: {error}"))?;
-            if ResourceMetaValue::decode(&value)?.next_offset == 0 {
-                continue;
-            }
+        visit_scoped_metadata(txn, realm, area, |suffix, _| {
             resource_count += 1;
             if area.is_none() {
-                let (name, _) = inventory_group(&key[prefix.len()..])?;
+                let (name, _) = inventory_group(suffix)?;
                 // A realm scan orders resource metadata by area.
                 if areas.last().is_none_or(|previous| previous != name) {
                     areas.push(name.to_owned());
                 }
             }
-        }
+            Ok(())
+        })?;
         let watermark = if resource_count == 0 {
             None
         } else {
@@ -287,6 +272,66 @@ impl StreamStore {
     }
 }
 
+/// Pass the encoded value through so snapshot selectors can filter before decoding.
+pub(super) fn visit_resource_metadata(
+    txn: &Transaction,
+    realm: Option<&str>,
+    area: Option<&str>,
+    mut visit: impl FnMut((String, String, String), &[u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut read = |key: &[u8], value: &[u8]| -> Result<(), String> {
+        if let Ok(path) =
+            StreamStore::resource_identity_from_key(KeyPrefix::ResourceMeta as u8, key)
+        {
+            visit(path, value)?;
+        }
+        Ok(())
+    };
+    if let Some(realm) = realm {
+        try_fold_scan(
+            txn,
+            &resource_query(realm, area),
+            "scan Stream resource metadata",
+            (),
+            |(), key, value| {
+                read(key, value)?;
+                Ok(ControlFlow::Continue(()))
+            },
+        )
+    } else {
+        visit_domain_marker_rows(
+            txn,
+            DomainKeyspace::Stream,
+            |marker| marker == KeyPrefix::ResourceMeta as u8,
+            "scan Stream resource metadata",
+            read,
+        )
+    }
+}
+
+fn visit_scoped_metadata(
+    txn: &Transaction,
+    realm: &str,
+    area: Option<&str>,
+    mut visit: impl FnMut(&[u8], ResourceMetaValue) -> Result<(), String>,
+) -> Result<(), String> {
+    let prefix = resource_prefix(realm, area);
+    let prefix_len = prefix.len();
+    try_fold_scan(
+        txn,
+        &inventory_query(prefix),
+        "read Stream resource metadata",
+        (),
+        |(), key, value| {
+            let meta = ResourceMetaValue::decode(value)?;
+            if meta.next_offset > 0 {
+                visit(&key[prefix_len..], meta)?;
+            }
+            Ok(ControlFlow::Continue(()))
+        },
+    )
+}
+
 fn resource_query(realm: &str, area: Option<&str>) -> Query {
     inventory_query(resource_prefix(realm, area))
 }
@@ -302,7 +347,7 @@ fn resource_prefix(realm: &str, area: Option<&str>) -> Bytes {
     ))
 }
 
-pub(super) fn resource_meta_prefix(realm: &str) -> Vec<u8> {
+fn resource_meta_prefix(realm: &str) -> Vec<u8> {
     storage_key::domain_marker_encoder(
         realm,
         DomainKeyspace::Stream,
@@ -331,23 +376,25 @@ fn resource_page(
         storage_key::push_segment(&mut start, after);
         query = query.start_key(Bytes::from(start));
     }
-    let mut rows = transaction
-        .scan(&query)
-        .map_err(|error| format!("open Stream inventory page: {error}"))?;
     let mut entries = Vec::with_capacity(limit);
-    for row in rows.by_ref().take(limit) {
-        let (key, value) = row.map_err(|error| format!("read Stream inventory row: {error}"))?;
-        let mut entry = StreamInventoryEntry::named(decode_name(&key[prefix.len()..])?.to_owned());
-        let meta = ResourceMetaValue::decode(&value)?;
-        entry.committed_event_count = Some(meta.next_offset);
-        entry.size_bytes = Some(meta.committed_size_bytes);
-        entries.push(entry);
-    }
-    let more = rows
-        .next()
-        .transpose()
-        .map_err(|error| format!("read Stream inventory lookahead: {error}"))?
-        .is_some();
+    let more = try_fold_scan(
+        transaction,
+        &query,
+        "read Stream inventory page",
+        false,
+        |_, key, value| {
+            if entries.len() == limit {
+                return Ok(ControlFlow::Break(true));
+            }
+            let mut entry =
+                StreamInventoryEntry::named(decode_name(&key[prefix.len()..])?.to_owned());
+            let meta = ResourceMetaValue::decode(value)?;
+            entry.committed_event_count = Some(meta.next_offset);
+            entry.size_bytes = Some(meta.committed_size_bytes);
+            entries.push(entry);
+            Ok(ControlFlow::Continue(false))
+        },
+    )?;
     let next_after = if more {
         entries.last().map(|entry| entry.name.clone())
     } else {
@@ -367,6 +414,13 @@ fn first_key(transaction: &Transaction, query: Query) -> Result<Option<Bytes>, S
         .transpose()
         .map(|row| row.map(|(key, _)| key))
         .map_err(|error| format!("seek Stream inventory: {error}"))
+}
+
+fn has_inventory_row(transaction: &Transaction, query: Query) -> Result<bool, String> {
+    transaction
+        .count_scan(&query.cache_fill(CacheFill::Bypass).limit(1))
+        .map(|count| count != 0)
+        .map_err(|error| format!("probe Stream inventory: {error}"))
 }
 
 fn inventory_group(key: &[u8]) -> Result<(&str, usize), String> {
@@ -391,26 +445,27 @@ fn area_page(
         )));
     }
     let mut entries = Vec::with_capacity(limit);
-    while let Some(key) = first_key(
-        transaction,
-        Query::new().prefix(prefix.clone()).start_key(start),
-    )? {
-        if entries.len() == limit {
-            let next_after = entries
-                .last()
-                .map(|entry: &StreamInventoryEntry| entry.name.clone());
+    for _ in 0..limit {
+        let query = Query::new().prefix(prefix.clone()).start_key(start);
+        let Some(key) = first_key(transaction, query)? else {
             return Ok(StreamInventoryPage {
                 entries,
-                next_after,
+                next_after: None,
             });
-        }
+        };
         let (area, end) = inventory_group(&key[prefix.len()..])?;
         entries.push(StreamInventoryEntry::named(area.to_owned()));
         start = Bytes::from(storage_key::prefix_range_end(&key[..=prefix.len() + end]));
     }
+    let next_after =
+        if has_inventory_row(transaction, Query::new().prefix(prefix).start_key(start))? {
+            entries.last().map(|entry| entry.name.clone())
+        } else {
+            None
+        };
     Ok(StreamInventoryPage {
         entries,
-        next_after: None,
+        next_after,
     })
 }
 
@@ -434,21 +489,19 @@ fn realm_page(
         let (realm, realm_end) = inventory_group(&key)?;
         start = storage_key::prefix_range_end(&key[..=realm_end]);
         last_examined = Some(realm.to_owned());
-        if first_key(
+        if has_inventory_row(
             transaction,
             Query::new().prefix(Bytes::from(resource_meta_prefix(realm))),
-        )?
-        .is_some()
-        {
+        )? {
             entries.push(StreamInventoryEntry::named(realm.to_owned()));
         }
     }
-    let next_after =
-        if first_key(transaction, Query::new().start_key(Bytes::from(start)))?.is_some() {
-            last_examined
-        } else {
-            None
-        };
+    let next_after = if has_inventory_row(transaction, Query::new().start_key(Bytes::from(start)))?
+    {
+        last_examined
+    } else {
+        None
+    };
     Ok(StreamInventoryPage {
         entries,
         next_after,

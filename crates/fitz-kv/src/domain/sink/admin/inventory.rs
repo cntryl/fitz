@@ -7,8 +7,37 @@ use super::super::locks::KvResourceLockKey;
 use super::super::state::KvFamilyRuntime;
 use crate::domain::inventory::{decode_estimate, encode_estimate, KvInventoryEstimate};
 use crate::domain::key_layout;
+use crate::domain::store::KvTransaction;
+use cntryl_midge::Query;
 
 const ADMIN_INVENTORY_REFRESH_LIMIT: usize = 10_000;
+
+fn estimate_inventory(
+    tx: &KvTransaction,
+    resource_prefix: Vec<u8>,
+    limit: usize,
+) -> Result<KvInventoryEstimate, String> {
+    let prefix_len = resource_prefix.len();
+    tx.try_fold_prefix(
+        resource_prefix,
+        None,
+        Some(limit.saturating_add(1)),
+        KvInventoryEstimate::default(),
+        |mut estimate, key, value| {
+            // The extra row indicates an incomplete estimate but contributes no bytes.
+            if estimate.estimated_record_count == limit as u64 {
+                estimate.estimate_complete = false;
+            } else {
+                estimate.estimated_record_count += 1;
+                estimate.estimated_storage_bytes = estimate
+                    .estimated_storage_bytes
+                    .saturating_add((key.len() - prefix_len) as u64)
+                    .saturating_add(value.len() as u64);
+            }
+            Ok(estimate)
+        },
+    )
+}
 
 impl KvFamilyRuntime<'_> {
     /// Read only the persisted metadata estimate for one resource; never refresh user values.
@@ -50,7 +79,6 @@ impl KvFamilyRuntime<'_> {
         after: Option<&str>,
         limit: usize,
     ) -> Result<(Vec<String>, Option<String>), String> {
-        use cntryl_midge::Query;
         use fitz_storage::utils::storage_key::{application_realm_start_after, prefix_range_end};
 
         let tx = self
@@ -63,6 +91,10 @@ impl KvFamilyRuntime<'_> {
             .map_err(|error| error.to_string())?;
         let first = |query| {
             tx.first_inventory_key(query)
+                .map_err(|error| error.to_string())
+        };
+        let exists = |query| {
+            tx.has_inventory_row(query)
                 .map_err(|error| error.to_string())
         };
         let mut names = Vec::new();
@@ -87,7 +119,7 @@ impl KvFamilyRuntime<'_> {
                 )));
                 names.push(area);
             }
-            let more = first(Query::new().prefix(prefix).start_key(start))?.is_some();
+            let more = exists(Query::new().prefix(prefix).start_key(start))?;
             let after = more.then(|| names.last().cloned()).flatten();
             return Ok((names, after));
         }
@@ -107,11 +139,11 @@ impl KvFamilyRuntime<'_> {
             start = prefix_range_end(&key[..=end]);
             last = Some(realm.to_owned());
             let prefix = bytes::Bytes::from(key_layout::inventory_realm_prefix(realm));
-            if first(Query::new().prefix(prefix))?.is_some() {
+            if exists(Query::new().prefix(prefix))? {
                 names.push(realm.to_owned());
             }
         }
-        let more = first(Query::new().start_key(bytes::Bytes::from(start)))?.is_some();
+        let more = exists(Query::new().start_key(bytes::Bytes::from(start)))?;
         Ok((names, if more { last } else { None }))
     }
 
@@ -129,14 +161,11 @@ impl KvFamilyRuntime<'_> {
             || key_layout::inventory_realm_prefix(realm),
             |area| key_layout::inventory_area_prefix(realm, area),
         );
-        let start = after.map_or_else(
-            || prefix.clone(),
-            |(area, resource)| {
-                let mut key = key_layout::inventory_metadata_key(realm, area, resource);
-                key.push(0);
-                key
-            },
-        );
+        let start = after.map(|(area, resource)| {
+            let mut key = key_layout::inventory_metadata_key(realm, area, resource);
+            key.push(0);
+            key
+        });
         let tx = self
             .core
             .store
@@ -145,33 +174,33 @@ impl KvFamilyRuntime<'_> {
                 crate::domain::TxMode::ReadOnly,
             )
             .map_err(|error| error.to_string())?;
-        let mut rows = tx
-            .scan(
-                &prefix,
-                start,
-                fitz_storage::utils::storage_key::prefix_range_end(&prefix),
-                limit.saturating_add(1),
-                false,
-            )
-            .map_err(|error| error.to_string())?;
-        let has_more = rows.len() > limit;
-        rows.truncate(limit);
-        let entries = rows
-            .into_iter()
-            .filter_map(|(key, value)| {
-                key_layout::parse_inventory_metadata_key(&key)
-                    .map(|(realm, area, resource)| (realm, area, resource, value))
-            })
-            .map(|(realm, area, resource, value)| {
-                let estimate = decode_estimate(&value)?;
-                // Estimates can be incomplete. Read-only diagnostics never refresh or write them.
-                Ok(Self::inventory_metadata_entry_from_estimate(
-                    family, &realm, &area, &resource, estimate,
-                ))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        Ok((entries, has_more))
+        let mut entries = Vec::new();
+        let scanned = tx.try_fold_prefix(
+            prefix,
+            start,
+            Some(limit.saturating_add(1)),
+            0_usize,
+            |seen, key, value| {
+                // Keep the page bound on raw rows and leave the lookahead undecoded.
+                if seen == limit {
+                    return Ok(seen + 1);
+                }
+                if let Some((realm, area, resource)) = key_layout::parse_inventory_metadata_key(key)
+                {
+                    entries.push(Self::inventory_metadata_entry_from_estimate(
+                        family,
+                        &realm,
+                        &area,
+                        &resource,
+                        decode_estimate(value)?,
+                    ));
+                }
+                Ok(seen + 1)
+            },
+        )?;
+        Ok((entries, scanned > limit))
     }
+
     /// Build an admin inventory snapshot for the requested route family scope.
     ///
     /// # Errors
@@ -279,30 +308,18 @@ impl KvFamilyRuntime<'_> {
             .begin(column_family, crate::domain::TxMode::ReadOnly)
             .map_err(|error| error.to_string())?;
         let mut discovered = Vec::new();
-        let mut read = |key: &[u8], value: &[u8]| -> Result<(), String> {
-            if let Some((realm, area, resource)) = key_layout::parse_inventory_metadata_key(key) {
-                discovered.push((realm, area, resource, decode_estimate(value)?));
-            }
-            Ok(())
-        };
-        if let Some((realm, area)) = scope {
-            let prefix = key_layout::inventory_area_prefix(realm, area);
-            let rows = tx
-                .scan_inventory_prefix(prefix)
-                .map_err(|error| error.to_string())?;
-            for row in rows {
-                let (key, value) = row.map_err(|error| error.to_string())?;
-                read(&key, &value)?;
-            }
-        } else {
-            let rows = tx
-                .scan_inventory_metadata()
-                .map_err(|error| error.to_string())?;
-            for row in rows {
-                let (key, value) = row.map_err(|error| error.to_string())?;
-                read(&key, &value)?;
-            }
-        }
+        let prefix = scope.map(|(realm, area)| key_layout::inventory_area_prefix(realm, area));
+        tx.visit_scope(
+            key_layout::KV_INVENTORY_SCOPE_MARKER,
+            prefix,
+            |key, value| {
+                if let Some((realm, area, resource)) = key_layout::parse_inventory_metadata_key(key)
+                {
+                    discovered.push((realm, area, resource, decode_estimate(value)?));
+                }
+                Ok(())
+            },
+        )?;
         drop(tx);
 
         discovered
@@ -350,28 +367,7 @@ impl KvFamilyRuntime<'_> {
         let resource_prefix = key_layout::realm_resource_prefix(realm, area, resource);
         let metadata_key = key_layout::inventory_metadata_key(realm, area, resource);
         let original_metadata = tx.get(&metadata_key).map_err(|error| error.to_string())?;
-        let mut rows = Self::scan_scoped_prefix(
-            &tx,
-            &resource_prefix,
-            &resource_prefix,
-            &resource_prefix,
-            ADMIN_INVENTORY_REFRESH_LIMIT.saturating_add(1),
-        )?;
-        let has_more = rows.len() > ADMIN_INVENTORY_REFRESH_LIMIT;
-        rows.truncate(ADMIN_INVENTORY_REFRESH_LIMIT);
-        let count = u64::try_from(rows.len()).unwrap_or(u64::MAX);
-        let storage_bytes = rows.iter().fold(0u64, |total, item| {
-            total
-                .saturating_add(item.key.len() as u64)
-                .saturating_add(item.value.len() as u64)
-        });
-
-        let estimate_complete = !has_more;
-        let estimate = KvInventoryEstimate {
-            estimated_record_count: count,
-            estimated_storage_bytes: storage_bytes,
-            estimate_complete,
-        };
+        let estimate = estimate_inventory(&tx, resource_prefix, ADMIN_INVENTORY_REFRESH_LIMIT)?;
 
         if (persist_empty && original_metadata.is_some())
             || estimate.estimated_record_count > 0
@@ -444,6 +440,32 @@ impl KvFamilyRuntime<'_> {
 mod tests {
     use super::*;
     use crate::domain::sink::KvDomain;
+
+    #[test]
+    fn should_estimate_only_user_bytes_within_the_inventory_limit() {
+        // Arrange
+        let engine = crate::testkit::midge::create_in_memory_test_engine_with_cfs(&[1]);
+        let store = crate::domain::store::KvStore::new(engine);
+        let prefix = key_layout::realm_resource_prefix("acme", "jobs", "orders");
+        let mut tx = store.begin(1, crate::domain::TxMode::ReadWrite).unwrap();
+        tx.put(key_layout::encode_scoped_key(&prefix, b"\xff"), vec![1, 2])
+            .unwrap();
+        tx.put(
+            key_layout::encode_scoped_key(&prefix, b"\xff\0"),
+            vec![3; 100],
+        )
+        .unwrap();
+        tx.commit(fitz_storage::domains::WritePolicy::Sync).unwrap();
+        let read = store.begin(1, crate::domain::TxMode::ReadWrite).unwrap();
+
+        // Act
+        let estimate = estimate_inventory(&read, prefix, 1).unwrap();
+
+        // Assert
+        assert_eq!(estimate.estimated_record_count, 1);
+        assert_eq!(estimate.estimated_storage_bytes, 3);
+        assert!(!estimate.estimate_complete);
+    }
 
     #[test]
     fn should_keep_dropped_inventory_absent_when_refresh_requests_an_empty_estimate() {

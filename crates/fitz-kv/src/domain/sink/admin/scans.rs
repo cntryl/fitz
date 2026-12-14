@@ -8,6 +8,13 @@ use super::{
 };
 use crate::domain::key_layout;
 use crate::domain::KvActor;
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+struct RestoreResource {
+    existing_keys: Vec<Vec<u8>>,
+    entries: Vec<crate::snapshot::SnapshotKvEntry>,
+}
 
 fn parse_kv_resource_route(route: &str) -> Option<(&str, &str, &str)> {
     let rest = route.strip_prefix("kv://")?;
@@ -50,7 +57,7 @@ impl KvFamilyRuntime<'_> {
 
     pub(crate) fn restore_kv_snapshot(
         &mut self,
-        artifact: &crate::snapshot::SnapshotArtifact,
+        artifact: crate::snapshot::SnapshotArtifact,
     ) -> Result<Vec<String>, String> {
         if artifact.domain() != crate::snapshot::SnapshotDomain::Kv {
             return Err("KV snapshot restore requires a KV artifact".to_string());
@@ -62,35 +69,36 @@ impl KvFamilyRuntime<'_> {
             family,
             artifact.selector(),
         )?;
-        let mut resources = std::collections::BTreeMap::new();
-        let mut existing_keys = std::collections::BTreeMap::new();
-        for resource in KvActor::snapshot_committed_resources(&self.core.store, &selector)? {
-            existing_keys.insert(
-                resource.route.clone(),
-                resource
-                    .entries
-                    .iter()
-                    .map(|entry| entry.key.clone())
-                    .collect::<Vec<_>>(),
-            );
-            resources.insert(resource.route, Vec::new());
-        }
-        for resource in artifact.kv_resources() {
-            resources.insert(resource.route.clone(), resource.entries.clone());
+        let mut resources = BTreeMap::<String, RestoreResource>::new();
+        KvActor::visit_snapshot_rows(&self.core.store, &selector, |route, key, _| {
+            resources
+                .entry(route)
+                .or_default()
+                .existing_keys
+                .push(key.to_vec());
+        })?;
+        for resource in artifact.into_resources() {
+            resources.entry(resource.route).or_default().entries = resource.entries;
         }
 
         self.reject_restore_of_locked_resources(family, resources.keys())?;
 
         let column_family = key_layout::resolve_column_family(family)?;
         let mut completed = Vec::new();
-        for (route, entries) in resources {
+        for (
+            route,
+            RestoreResource {
+                existing_keys,
+                entries,
+            },
+        ) in resources
+        {
             let Some((realm, area, name)) = parse_kv_resource_route(&route) else {
                 return Err(format!("invalid KV resource route in snapshot: {route}"));
             };
             let prefix = key_layout::realm_resource_prefix(realm, area, name);
             let record_count = u64::try_from(entries.len()).unwrap_or(u64::MAX);
-            let keys_to_delete = existing_keys.get(&route).map_or(&[][..], Vec::as_slice);
-            let mutation_count = u64::try_from(keys_to_delete.len())
+            let mutation_count = u64::try_from(existing_keys.len())
                 .unwrap_or(u64::MAX)
                 .saturating_add(record_count);
             let mut tx = self
@@ -100,8 +108,8 @@ impl KvFamilyRuntime<'_> {
                 .map_err(|error| {
                     format!("restore failed after resources {completed:?}: {error}")
                 })?;
-            for key in keys_to_delete {
-                let scoped_key = key_layout::encode_scoped_key(&prefix, key);
+            for key in existing_keys {
+                let scoped_key = key_layout::encode_scoped_key(&prefix, &key);
                 tx.delete(scoped_key).map_err(|error| {
                     format!("restore failed after resources {completed:?}: {error}")
                 })?;
@@ -206,24 +214,12 @@ impl KvFamilyRuntime<'_> {
             .map_err(|error| error.to_string())?;
         let resource_prefix = key_layout::realm_resource_prefix(realm, area, resource);
         let scoped_prefix = key_layout::encode_scoped_key(&resource_prefix, key_prefix);
-        let mut rows = Self::scan_scoped_prefix(
-            &tx,
-            &resource_prefix,
-            &scoped_prefix,
-            &scoped_prefix,
-            limit.saturating_add(1),
-        )?;
-
-        let has_more = rows.len() > limit;
-        rows.truncate(limit);
+        let page = Self::scan_scoped_prefix(&tx, &resource_prefix, scoped_prefix, None, limit)?;
         self.record_read_latency(
             &KvResourceLockKey::new(route_family.as_u64(), realm, area, resource),
             started_at,
         );
-        Ok(AdminKvPrefixScanResult {
-            items: rows,
-            has_more,
-        })
+        Ok(page)
     }
 
     pub(super) fn admin_scan_committed_rows(
@@ -247,28 +243,16 @@ impl KvFamilyRuntime<'_> {
         let resource_prefix =
             key_layout::realm_resource_prefix(request.realm, request.area, request.resource);
         let scoped_prefix = key_layout::encode_scoped_key(&resource_prefix, request.starts_with);
-        let scoped_start = request.cursor.map_or_else(
-            || scoped_prefix.clone(),
-            |cursor| key_layout::encode_scoped_key(&resource_prefix, cursor),
-        );
-        let mut rows = Self::scan_scoped_prefix(
+        let AdminKvPrefixScanResult { items, has_more } = Self::scan_scoped_prefix(
             &tx,
             &resource_prefix,
-            &scoped_prefix,
-            &scoped_start,
-            request.limit.saturating_add(1),
+            scoped_prefix,
+            request.cursor,
+            request.limit,
         )
         .map_err(AdminKvRowsError::Backend)?;
-        rows.retain(|item| {
-            request
-                .cursor
-                .is_none_or(|cursor| item.key.as_slice() > cursor)
-        });
-
-        let has_more = rows.len() > request.limit;
-        rows.truncate(request.limit);
         let next_cursor = if has_more {
-            rows.last().map(|item| item.key.clone())
+            items.last().map(|item| item.key.clone())
         } else {
             None
         };
@@ -282,37 +266,105 @@ impl KvFamilyRuntime<'_> {
             started_at,
         );
         Ok(AdminKvRowsResult {
-            items: rows,
+            items,
             next_cursor,
             has_more,
         })
     }
 
-    pub(super) fn scan_scoped_prefix(
+    fn scan_scoped_prefix(
         tx: &crate::domain::store::KvTransaction,
         resource_prefix: &[u8],
-        scoped_prefix: &[u8],
-        scoped_start: &[u8],
+        scoped_prefix: Vec<u8>,
+        cursor: Option<&[u8]>,
         limit: usize,
-    ) -> Result<Vec<AdminKvCommittedPair>, String> {
-        let iterator = tx
-            .scan(
-                scoped_prefix,
-                scoped_start.to_vec(),
-                fitz_storage::utils::storage_key::prefix_range_end(scoped_prefix),
-                limit,
-                false,
-            )
-            .map_err(|error| error.to_string())?;
-        let mut rows = Vec::new();
-        for (scoped_key, value) in iterator {
-            if let Some(user_key) = key_layout::strip_scoped_prefix(resource_prefix, &scoped_key) {
-                rows.push(AdminKvCommittedPair {
-                    key: user_key,
-                    value: value.to_vec(),
-                });
-            }
+    ) -> Result<AdminKvPrefixScanResult, String> {
+        let start = cursor.map(|cursor| {
+            // Midge starts inclusively. Seek just past the cursor so the
+            // lookahead row survives even when the cursor still exists.
+            let mut start = key_layout::encode_scoped_key(resource_prefix, cursor);
+            start.push(0);
+            start
+        });
+        let page = AdminKvPrefixScanResult {
+            items: Vec::new(),
+            has_more: false,
+        };
+        tx.try_fold_prefix(
+            scoped_prefix,
+            start,
+            Some(limit.saturating_add(1)),
+            page,
+            |mut page, scoped_key, value| {
+                if page.items.len() == limit {
+                    page.has_more = true;
+                } else if let Some(key) =
+                    key_layout::strip_scoped_prefix(resource_prefix, scoped_key)
+                {
+                    page.items.push(AdminKvCommittedPair {
+                        key,
+                        value: value.to_vec(),
+                    });
+                }
+                Ok(page)
+            },
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::sink::KvDomain;
+    use fitz_core::runtime::routing::RouteFamily;
+
+    #[test]
+    fn should_keep_a_third_admin_page_reachable_after_a_binary_cursor() {
+        // Arrange
+        let sink = KvDomain::new(
+            crate::testkit::midge::create_in_memory_test_engine_with_cfs(&[1]),
+            std::sync::Arc::new(fitz_core::runtime::Router::new()),
+            crate::control::admin::AdminReadModel::new(),
+        );
+        let prefix = key_layout::realm_resource_prefix("acme", "jobs", "orders");
+        let mut tx = sink
+            .admin_core()
+            .store
+            .begin(1, crate::domain::TxMode::ReadWrite)
+            .unwrap();
+        for key in [b"\xff".as_slice(), b"\xff\0", b"\xff\xff"] {
+            tx.put(key_layout::encode_scoped_key(&prefix, key), vec![42])
+                .unwrap();
         }
-        Ok(rows)
+        tx.commit(fitz_storage::domains::WritePolicy::Sync).unwrap();
+        let mut request = AdminKvRowsRequest {
+            route_family: RouteFamily::new(1),
+            realm: "acme",
+            area: "jobs",
+            resource: "orders",
+            starts_with: b"",
+            cursor: None,
+            limit: 1,
+        };
+
+        // Act
+        let first = sink.admin_scan_committed_rows(&request).unwrap();
+        request.cursor = first.next_cursor.as_deref();
+        let second = sink.admin_scan_committed_rows(&request).unwrap();
+        request.cursor = second.next_cursor.as_deref();
+        let third = sink.admin_scan_committed_rows(&request).unwrap();
+
+        // Assert
+        assert_eq!(first.next_cursor.as_deref(), Some(b"\xff".as_slice()));
+        assert_eq!(second.next_cursor.as_deref(), Some(b"\xff\0".as_slice()));
+        assert!(first.has_more && second.has_more);
+        assert!(!third.has_more);
+        assert_eq!(third.next_cursor, None);
+        let keys = [first, second, third]
+            .into_iter()
+            .flat_map(|page| page.items)
+            .map(|item| item.key)
+            .collect::<Vec<_>>();
+        assert_eq!(keys, [b"\xff".as_slice(), b"\xff\0", b"\xff\xff"]);
     }
 }

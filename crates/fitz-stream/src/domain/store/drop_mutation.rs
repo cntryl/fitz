@@ -73,11 +73,8 @@ fn scope_has_rows(
         }
     };
     transaction
-        .scan(&cntryl_midge::Query::new().prefix(prefix.into()).limit(1))
-        .map_err(|error| error.to_string())?
-        .next()
-        .transpose()
-        .map(|row| row.is_some())
+        .count_scan(&cntryl_midge::Query::new().prefix(prefix.into()).limit(1))
+        .map(|count| count != 0)
         .map_err(|error| error.to_string())
 }
 
