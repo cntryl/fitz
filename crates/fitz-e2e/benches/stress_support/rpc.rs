@@ -1,7 +1,10 @@
-//! One live RPC exchange per lane, using the explicit legacy wire contract.
-//! The worker echoes its delivered opaque UUID; cancellation is not negotiated.
+//! One live RPC exchange per lane. The worker echoes its dispatch UUID and
+//! receives a remaining budget even though it declines cancellation controls.
 
 use super::{body_for, finish, payload};
+use crate::stress_support::rpc_exchange::{
+    frame_uuid, require_rpc_busy, send_reply, validate_rpc_worker_request,
+};
 use crate::stress_support::types::{BenchFailure, StepOutcome};
 use bytes::Bytes;
 use fitz::benchkit::{build_rpc_request, build_rpc_response_frame_bytes, build_rpc_subscribe};
@@ -79,38 +82,34 @@ impl RpcDriver {
         let worker_frame = match first {
             FirstFrame::Caller(frame) => {
                 let response = parse_response(&frame, caller_uuid)?;
-                let (code, message) =
-                    decode_error_body(&response.body).map_err(BenchFailure::validation)?;
-                return if code == rpc::ERR_BUSY {
-                    Ok(StepOutcome::CapacityRejected(u32::from(code)))
-                } else {
-                    Err(BenchFailure::verification(format!(
-                        "RPC rejected before dispatch with {code}: {message}"
-                    )))
-                };
+                require_rpc_busy(&response.body, "RPC request")?;
+                return Ok(StepOutcome::CapacityRejected(u32::from(rpc::ERR_BUSY)));
             }
             FirstFrame::Worker(frame) => frame,
         };
-        let worker_uuid = validate_worker_request(&worker_frame, &self.route, &expected)?;
-        self.worker
-            .send_frame_bytes(build_rpc_response_frame_bytes(
-                worker_uuid,
-                expected.clone(),
-            ))
-            .await
-            .map_err(BenchFailure::transport)?;
-        let frame = self
-            .caller
-            .recv_frame_bytes_without_timeout()
-            .await
-            .map_err(BenchFailure::transport)?;
+        let worker_uuid =
+            validate_rpc_worker_request(body_for(&worker_frame, 302)?, &self.route, &expected)?;
+        let reply = build_rpc_response_frame_bytes(worker_uuid, expected.clone());
+        let (frame, rejections) = send_reply(&mut self.worker, &mut self.caller, reply).await?;
         let response = parse_response(&frame, caller_uuid)?;
         if response.body != expected {
+            if let Ok((code, message)) = decode_error_body(&response.body) {
+                return Err(BenchFailure::domain_error(format!(
+                    "RPC failed after dispatch with {code}: {message}"
+                )));
+            }
             return Err(BenchFailure::verification(
                 "RPC response body did not match the dispatched lane/sequence/payload",
             ));
         }
-        Ok(StepOutcome::Completed)
+        Ok(if rejections == 0 {
+            StepOutcome::Completed
+        } else {
+            StepOutcome::CompletedWithCapacityRejections {
+                code: u32::from(rpc::ERR_BUSY),
+                count: rejections,
+            }
+        })
     }
 
     pub(super) async fn verify(&mut self) -> Result<u64, BenchFailure> {
@@ -161,33 +160,6 @@ fn require_registration_success(frame: &[u8], expected_type: u16) -> Result<(), 
         return Err(BenchFailure::validation("unexpected RPC registration data"));
     }
     finish(&decoder)
-}
-
-fn frame_uuid(body: &[u8]) -> Result<Uuid, BenchFailure> {
-    Uuid::from_slice(
-        body.get(..16)
-            .ok_or_else(|| BenchFailure::validation("missing RPC correlation UUID"))?,
-    )
-    .map_err(|error| BenchFailure::validation(error.to_string()))
-}
-
-fn validate_worker_request(
-    frame: &[u8],
-    route: &str,
-    expected: &Bytes,
-) -> Result<Uuid, BenchFailure> {
-    let body = body_for(frame, 302)?;
-    let correlation = frame_uuid(body)?;
-    let mut decoder = PayloadDecoder::new(&body[16..]);
-    if decoder.get_string_ref().map_err(BenchFailure::validation)? != route
-        || decoder.get_bytes().map_err(BenchFailure::validation)? != *expected
-    {
-        return Err(BenchFailure::verification(
-            "RPC worker received a different route or lane/sequence/payload",
-        ));
-    }
-    finish(&decoder)?;
-    Ok(correlation)
 }
 
 fn parse_response(frame: &[u8], expected_uuid: Uuid) -> Result<Response, BenchFailure> {
