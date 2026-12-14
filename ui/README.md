@@ -4,6 +4,8 @@ The `ui/` workspace contains the Askr-based admin SPA for Fitz.
 
 ## Local Development
 
+Use Node.js 26 or later with npm 12.
+
 From `ui/`:
 
 ```bash
@@ -27,6 +29,17 @@ npm run dev:mock
 
 The mock server returns DTO-shaped admin payloads for the shell, overview, diagnostics, metrics,
 and domain inventory/resource pages.
+
+## Health trends
+
+The overview keeps up to 60 readings for the selected route family in page memory. It polls every
+10 seconds by default. After the second reading, select queue backlog, dead letters, pending RPCs,
+or active sessions to see the trend. Choose **View data** for exact readings. Switching families,
+leaving the overview, or pausing polling for an extended period starts a fresh history.
+
+Family stats and metrics use bounded snapshots. The broker includes up to 100 sessions, 100
+pending RPCs, and 100 queues. Message counts sum the reported queues. A flat line at the record
+limit can hide additional activity. A failed refresh leaves the last successful reading in place.
 
 ## Build and Verification
 
@@ -74,4 +87,5 @@ The SPA uses the existing admin session endpoints at `/api/v1/session`.
 - `@askrjs/ui` for lower-level headless primitives
 - `@askrjs/themes` for the default theme baseline and themed composition helpers
 - `@askrjs/lucide` for icon components
+- `@askrjs/charts` for health trends, queue message counts, and RPC worker latency distributions
 - Vite+ for build, lint, format, and test tooling

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, vi } from "vite-plus/test";
+import { Path2D } from "@napi-rs/canvas";
 import { createRouteRegistry, route } from "@askrjs/askr/router";
 import type { DataRuntime, Query } from "@askrjs/askr/data";
 import type { RouteHandler } from "@askrjs/askr/router";
@@ -339,9 +340,12 @@ afterEach(() => {
   activeRender?.cleanup();
   activeRender = null;
   document.body.innerHTML = "";
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
 beforeEach(() => {
+  // jsdom delegates canvas drawing to @napi-rs/canvas but omits this constructor.
+  vi.stubGlobal("Path2D", Path2D);
   resetQueries();
 });

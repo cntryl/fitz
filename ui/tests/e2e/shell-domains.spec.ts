@@ -59,6 +59,32 @@ test("captures a domain inventory page", async ({ page }, testInfo) => {
   });
 });
 
+test("retries a failed KV inventory load and refreshes its record counts", async ({ page }) => {
+  await mockDomainOverviewApis(page);
+  let records: number | null = null;
+  await page.route("**/api/v1/1/kv/inventory**", (route) => {
+    if (records === null) return route.fulfill({ status: 503 });
+    return route.fulfill({
+      json: {
+        entries: [{ resource: "orders", estimated_record_count: records }],
+        next_after: null,
+      },
+    });
+  });
+  await page.goto("/admin/1/kv/default/ops");
+  const retry = page.getByRole("button", { name: "Retry" });
+  await expect(retry).toBeVisible();
+
+  records = 12;
+  await retry.click();
+  const orders = page.getByRole("row").filter({ hasText: "orders" });
+  await expect(orders).toContainText("12");
+
+  records = 25;
+  await page.getByRole("button", { name: "Refresh KV" }).click();
+  await expect(orders).toContainText("25");
+});
+
 test("omits comparison controls from queue resource inspection", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1200 });
   const queueScope = {

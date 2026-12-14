@@ -40,7 +40,6 @@ export interface DomainInventoryPageProps<TInventory extends DomainResourceInven
   loadingDescription: string;
   metricColumns?: readonly DomainResourceMetricColumn[];
   refreshing?: boolean;
-  refreshers?: Array<() => unknown>;
   refreshLabel: string;
   refreshingDescription: string;
   status?: DomainHeaderProps["status"];
@@ -48,13 +47,6 @@ export interface DomainInventoryPageProps<TInventory extends DomainResourceInven
   title: string;
 }
 
-function refreshAll(refreshers: Array<() => unknown>) {
-  for (const refresh of refreshers) {
-    void refresh();
-  }
-}
-
-/** Only primitive cells can be summarised; a cell rendering markup is skipped. */
 export default function DomainInventoryPage<TInventory extends DomainResourceInventory>({
   domain,
   emptyDescription,
@@ -64,7 +56,6 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
   loadingDescription,
   metricColumns = [],
   refreshing,
-  refreshers,
   refreshLabel,
   refreshingDescription,
   status,
@@ -80,7 +71,7 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
   const scopedRows = scopeDomainResourceInventoryRows(allRows, { area, realm });
   const pageTitle = area ?? realm ?? title;
   const pageEyebrow = area ? `${domainTitle} area` : realm ? `${domainTitle} realm` : eyebrow;
-  const onRefresh = () => refreshAll(refreshers ?? [inventory.refresh]);
+  const onRefresh = () => void inventory.refresh();
   const isRefreshing = refreshing ?? inventory.refreshing;
   const hasScopedInventory = Boolean(realm || area);
   const freshness = isRefreshing
@@ -129,7 +120,7 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
         </Show>
 
         <Show when={!inventory.data && inventory.error}>
-          <QueryErrorState title={errorTitle} error={inventory.error} onRetry={inventory.refresh} />
+          <QueryErrorState title={errorTitle} error={inventory.error} onRetry={onRefresh} />
         </Show>
 
         <Show when={inventory.data}>
@@ -143,7 +134,7 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
                 title="Refresh failed"
                 description={`Showing the last available snapshot. ${formatUnknownError(inventory.error)}`}
                 actions={
-                  <Button variant="outline" onPress={inventory.refresh}>
+                  <Button variant="outline" onPress={onRefresh}>
                     Retry
                   </Button>
                 }
