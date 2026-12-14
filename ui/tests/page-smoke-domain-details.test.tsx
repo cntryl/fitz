@@ -437,7 +437,7 @@ describe("admin domain detail smoke tests", () => {
     text = root.textContent ?? "";
     expect(text).toContain("RPC operation");
     expect(text).toContain("Slowest worker average");
-    expect(text).toContain("Under 25 ms");
+    expect(text).toContain("5 to <25 ms 1");
     expect(text).toContain("Live call evidence");
     expect(text).toContain("worker-1");
     expect(text).toContain("Worker Registered");

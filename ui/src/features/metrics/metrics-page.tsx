@@ -14,6 +14,7 @@ import {
   CollapsibleTrigger,
 } from "@askrjs/themes/components";
 import DomainHeader from "@/components/shared/domain-header";
+import CountChart from "@/components/shared/count-chart";
 import DataTable, { type DataTableColumn } from "@/components/shared/data-table";
 import TitledCell from "@/components/shared/titled-cell";
 import DomainMetricTable from "@/components/shared/domain-metric-table";
@@ -86,7 +87,20 @@ function buildFamilyIndex(families: MetricFamily[]) {
 function observedFamilyValue(index: Map<string, MetricFamily>, name: string) {
   const family = index.get(name);
 
-  return family ? family.samples.reduce((sum, sample) => sum + sample.value, 0) : null;
+  return family?.samples.length
+    ? family.samples.reduce((sum, sample) => sum + sample.value, 0)
+    : null;
+}
+
+function queueMessageCounts(index: Map<string, MetricFamily>) {
+  return [
+    { label: "Pending", name: "fitz_queue_messages_pending" },
+    { label: "In flight", name: "fitz_queue_inflight_active" },
+    { label: "Dead-lettered", name: "fitz_queue_messages_dead_lettered", tone: "danger" as const },
+  ].flatMap(({ label, name, tone }) => {
+    const count = observedFamilyValue(index, name);
+    return count === null ? [] : [{ label, count, tone }];
+  });
 }
 
 function familyValue(index: Map<string, MetricFamily>, name: string) {
@@ -183,16 +197,6 @@ function familyCardMetrics(index: Map<string, MetricFamily>) {
       {
         label: "Queue ready",
         value: familyValue(index, "fitz_queue_ready_gauge"),
-        caption: "messages",
-      },
-      {
-        label: "Queue inflight",
-        value: familyValue(index, "fitz_queue_inflight_active"),
-        caption: "messages",
-      },
-      {
-        label: "Queue pending",
-        value: familyValue(index, "fitz_queue_messages_pending"),
         caption: "messages",
       },
       {
@@ -475,6 +479,7 @@ export default function MetricsPage() {
   const data = metrics.data;
   const filterValue = filter().trim().toLowerCase();
   const familyIndex = data ? buildFamilyIndex(data.families) : null;
+  const queueCounts = familyIndex ? queueMessageCounts(familyIndex) : [];
   const families =
     data?.families.filter((family) => familyNameMatches(family.name.toLowerCase(), filterValue)) ??
     [];
@@ -586,6 +591,19 @@ export default function MetricsPage() {
                   </div>
                 </div>
                 <div class="chart-grid">
+                  {queueCounts.length > 0 ? (
+                    <Card padding="sm" variant="default">
+                      <CardContent>
+                        <CountChart
+                          title="Queue messages"
+                          description="Pending includes ready and delayed messages. The snapshot may cover only some queues."
+                          headingLevel={3}
+                          unit="message"
+                          rows={queueCounts}
+                        />
+                      </CardContent>
+                    </Card>
+                  ) : null}
                   {summaryCards.broker.length > 0 ? (
                     <DomainMetricTable
                       title="Broker snapshot"
@@ -626,7 +644,7 @@ export default function MetricsPage() {
                     />
                   ) : null}
                 </div>
-                {summaryMetricCount === 0 ? (
+                {summaryMetricCount === 0 && queueCounts.length === 0 ? (
                   <QueryCompactEmptyState
                     title="No known summary metrics"
                     description="The snapshot has samples, but none match the summary gauges on this page. Use the sample filter below."

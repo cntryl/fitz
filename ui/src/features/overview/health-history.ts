@@ -1,0 +1,39 @@
+import { appendPlotRows, trimPlotRows } from "@askrjs/charts";
+import type { SystemOverview } from "@/features/system/system-models";
+
+export interface HealthSample {
+  family: string;
+  time: number;
+  backlog: number;
+  deadLetters: number;
+  pendingRpc: number;
+  sessions: number;
+}
+
+export function recordHealth(
+  history: readonly HealthSample[],
+  family: string,
+  system: SystemOverview,
+  intervalMs: number,
+): readonly HealthSample[] {
+  const time = Date.parse(system.fetchedAt);
+  const last = history[history.length - 1];
+  const sameFamily = last?.family === family;
+  if (!Number.isFinite(time)) return sameFamily ? history : [];
+  if (sameFamily && time <= last.time) return history;
+
+  // Do not draw a continuous line across a family switch or a gap in polling.
+  const previous = sameFamily && time - last.time <= intervalMs * 2.5 ? history : [];
+  const { queue, rpc } = system.domains;
+  return trimPlotRows(
+    appendPlotRows(previous, {
+      family,
+      time,
+      backlog: queue.messagesPending,
+      deadLetters: queue.messagesDeadLettered,
+      pendingRpc: rpc.requestsPending,
+      sessions: system.broker.sessions,
+    }),
+    60,
+  );
+}
