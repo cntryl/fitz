@@ -12,6 +12,7 @@ pub(crate) mod mixed_endurance;
 #[allow(dead_code)]
 mod queue_pressure;
 mod response;
+mod rpc_exchange;
 mod runner;
 #[allow(dead_code)]
 mod schedule_pressure;
