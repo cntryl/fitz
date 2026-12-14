@@ -2,6 +2,7 @@ import { Show } from "@askrjs/askr/control";
 import { currentRoute } from "@askrjs/askr/router";
 import { Badge, Block } from "@askrjs/themes/components";
 import DataTable, { type DataTableColumn } from "@/components/shared/data-table";
+import CountChart from "@/components/shared/count-chart";
 import DomainDataSection from "@/components/shared/domain-data-section";
 import DomainHeader from "@/components/shared/domain-header";
 import DomainPageFrame from "@/components/shared/domain-page-frame";
@@ -16,7 +17,7 @@ import {
 import TitledCell from "@/components/shared/titled-cell";
 import type { RpcCallObservation } from "@/adapters";
 import { createRpcOperationQuery } from "@/features/rpc/rpc-query";
-import { formatNumber, formatTimestamp } from "@/shared/format";
+import { formatDisplayValue, formatNumber, formatTimestamp } from "@/shared/format";
 
 function decodeParam(value: string | undefined) {
   if (!value) return "";
@@ -159,21 +160,28 @@ export default function RpcOperationPage() {
               />
               <details class="domain-evidence-disclosure">
                 <summary>Worker averages and handled counts</summary>
-                <DomainFacts
-                  id="rpc-worker-average-distribution"
+                <CountChart
                   title="Workers by average latency"
-                  items={[
-                    { label: "Under 5 ms", value: detail.worker_latency_buckets.under_5ms },
-                    { label: "Under 25 ms", value: detail.worker_latency_buckets.under_25ms },
-                    { label: "Under 100 ms", value: detail.worker_latency_buckets.under_100ms },
-                    { label: "100 ms and over", value: detail.worker_latency_buckets.over_100ms },
+                  description="The under 5 ms group includes workers that have not handled a request."
+                  headingLevel={2}
+                  unit="worker"
+                  rows={[
+                    { label: "Under 5 ms", count: detail.worker_latency_buckets.under_5ms },
+                    { label: "5 to <25 ms", count: detail.worker_latency_buckets.under_25ms },
+                    { label: "25 to <100 ms", count: detail.worker_latency_buckets.under_100ms },
                     {
-                      label: "Handled by exact live workers",
-                      value: detail.requests_handled_by_live_workers ?? "--",
-                      title: "Wildcard registrations prevent exact operation attribution.",
+                      label: "100 ms and over",
+                      count: detail.worker_latency_buckets.over_100ms,
+                      tone: "warning",
                     },
                   ]}
                 />
+                <p title="Wildcard registrations prevent exact operation attribution.">
+                  Handled by exact live workers{" "}
+                  <strong>
+                    {formatDisplayValue(detail.requests_handled_by_live_workers ?? "--")}
+                  </strong>
+                </p>
               </details>
               <DomainDataSection
                 id="rpc-live-call-evidence"

@@ -113,6 +113,38 @@ test("shows dashboard refresh while the topology request is pending", async ({
   await expect(refreshing).toBeHidden();
 });
 
+test("keeps focus on the same queue issue when polling changes its rank", async ({ page }) => {
+  await page.clock.install();
+  await mockAdminFeatures(page);
+  let resources = ["billing", "events", "orders"];
+  await page.route("**/api/v1/1/topology", (route) => {
+    const topology = structuredClone(topologyApiPayload);
+    topology.diagnostics.hotspots = resources.map((resource, index) => ({
+      ...topologyApiPayload.diagnostics.hotspots[0],
+      resource,
+      current_stage: "dead_letter_pressure",
+      likely_bottleneck: "dead-letter pressure",
+      dead_letters: resources.length - index,
+      severity: "high",
+    }));
+    return route.fulfill({ json: topology });
+  });
+  await page.goto("/admin/1");
+  const queues = page
+    .getByRole("region", { name: "Actionable issues" })
+    .getByRole("listitem")
+    .filter({ hasText: "Dead-letter pressure" });
+  const orders = queues.filter({ hasText: "orders" }).getByRole("link");
+  await expect(queues.last()).toContainText("orders");
+  await orders.focus();
+
+  resources = ["orders", "billing", "events"];
+  await page.clock.fastForward(10_000);
+
+  await expect(queues.first()).toContainText("orders");
+  await expect(orders).toBeFocused();
+});
+
 test("captures desktop domain navigation", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1200 });
   await openDashboard(page);

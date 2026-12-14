@@ -381,7 +381,12 @@ export function rpcOperation(
     requests_handled_by_live_workers: 1480,
     resource,
     slowest_worker_average_latency_ms: 184.2,
-    worker_latency_buckets: { over_100ms: 1, under_100ms: 3, under_25ms: 7, under_5ms: 12 },
+    worker_latency_buckets: {
+      over_100ms: 1,
+      under_100ms: family === 1 ? 1 : 2,
+      under_25ms: 0,
+      under_5ms: 0,
+    },
     workers_registered: family === 1 ? 2 : 3,
   };
 }

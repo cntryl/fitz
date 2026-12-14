@@ -77,3 +77,23 @@ a {
 main#main-content.route-transition-surface:focus {
   outline: none;
 }
+
+.domain-evidence-disclosure > .snapshot-chart {
+  margin-block: var(--ak-space-3, 0.75rem);
+}
+
+/* The bars already have direct labels on the axis and in the summary. */
+.count-chart [data-slot="plot-legends"] {
+  display: none;
+}
+
+/* The first two columns hold the source values. Askr appends the internal
+   mark coordinates, which duplicate them and overflow narrow screens. */
+.snapshot-chart [data-slot="plot-data-table"] tr > :nth-child(n + 3) {
+  display: none;
+}
+
+.snapshot-chart [data-slot="plot-data-table"] :is(th, td) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

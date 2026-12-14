@@ -11,6 +11,8 @@ import {
   type OverviewTone,
 } from "@/features/overview/overview-status";
 import { createCurrentSessionQuery } from "@/features/session/session-query";
+import HealthTrends from "@/features/overview/health-trends";
+import { currentRouteFamilySegment } from "@/shared/navigation/domains";
 import { createSystemOverviewQuery } from "@/features/system/system-query";
 import { createMessagingTopologyQuery } from "@/features/topology/topology-query";
 import { formatUnknownError } from "@/shared/errors/format";
@@ -126,8 +128,9 @@ function BrokerVitals({ overview }: { overview: OverviewStatus }) {
 
 export default function Home() {
   const session = createCurrentSessionQuery();
-  const topologyQuery = createMessagingTopologyQuery();
-  const systemQuery = createSystemOverviewQuery();
+  const family = currentRouteFamilySegment();
+  const topologyQuery = createMessagingTopologyQuery(family);
+  const systemQuery = createSystemOverviewQuery(family);
 
   const topology = topologyQuery.data;
   const system = systemQuery.data;
@@ -220,6 +223,7 @@ export default function Home() {
 
             <OverviewStatusBand overview={overview} />
             <OverviewIssues overview={overview} />
+            {system ? <HealthTrends family={family} system={system} /> : null}
             <BrokerVitals overview={overview} />
           </Show>
         </Block>

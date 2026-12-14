@@ -550,7 +550,21 @@ const structuredMetricSamples = [
     kind: "gauge" as const,
     labels: {},
     name: "fitz_queue_messages_pending",
-    value: 37,
+    value: domainStats.queue.messages_pending,
+  },
+  {
+    help: "Active queue deliveries",
+    kind: "gauge" as const,
+    labels: {},
+    name: "fitz_queue_inflight_active",
+    value: domainStats.queue.inflight_active,
+  },
+  {
+    help: "Dead-lettered queue messages",
+    kind: "gauge" as const,
+    labels: {},
+    name: "fitz_queue_messages_dead_lettered",
+    value: domainStats.queue.messages_dead_lettered,
   },
   {
     help: "Pending RPC requests",
