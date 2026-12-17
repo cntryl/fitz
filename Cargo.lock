@@ -408,9 +408,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12fc3814f6c126fd6a2b43e2bf382eb9a86ee63f8edc57aea5990079f89b8fb3"
+checksum = "fab3291850d1bc490301847e6538929364a60e5351d02f4f9a43c06b65ccec29"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -426,6 +426,7 @@ dependencies = [
  "libc",
  "opentelemetry",
  "parking_lot 0.13.0",
+ "rand 0.10.5",
  "serde",
  "serde_json",
  "sha2",
@@ -438,9 +439,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-core"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b1bcb394d7a56d6602aa30081ae5aee71cdd5f4396dcf8f75197135d319e2b0"
+checksum = "19d0aa136610a5fb87e043d4104075a38f914347aa7dfb205b31093c2765258d"
 dependencies = [
  "bytes",
  "crc32c",
@@ -457,9 +458,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-durability"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "62902b77f57199046b942e6d44433f6dda0c4f0f9e74c8b34b2a35930d707d4e"
+checksum = "5f9d96a14634c46bbf5f13ffd25b0dea61f4d4d9625c636e7dfa6744aee00e96"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -484,9 +485,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-storage"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f7e58c2d2e72b067f16ca0df53b99746800566236e1e4d9d938c994fd2d0800"
+checksum = "fca67ea014d3565b282d178573c3ffac9af79fcfabe9fea8bf131a8eaacf024d"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -517,9 +518,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-table"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9044a5d1cd1190787be17ed584a7960118270bb9595b5aa79f08fda51df09891"
+checksum = "0ec1fe351f6eec341b33b131e8c486aab6bee81cd9b171d373e500417ff093fb"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -831,7 +832,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "fitz"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "argon2",
  "async-trait",
@@ -897,7 +898,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-core"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "ahash",
  "bytes",
@@ -915,7 +916,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-e2e"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "async-trait",
  "bytes",
@@ -946,7 +947,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-kv"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "bytes",
  "chrono",
@@ -967,7 +968,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-lease"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "bytes",
  "chrono",
@@ -981,7 +982,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-notice"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "bytes",
  "chrono",
@@ -997,7 +998,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-queue"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "bytes",
  "chrono",
@@ -1022,7 +1023,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-rpc"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "bytes",
  "chrono",
@@ -1039,7 +1040,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-schedule"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "bytes",
  "chrono",
@@ -1063,7 +1064,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-storage"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "bytes",
  "cntryl-lexkey",
@@ -1074,7 +1075,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-stream"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "bytes",
  "cntryl-lexkey",
@@ -3518,9 +3519,9 @@ dependencies = [
 
 [[package]]
 name = "toml_edit"
-version = "0.25.21+spec-1.1.0"
+version = "0.25.22+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "88497dab46de5bf343ec66b05c251e48c6213f3e9170c70a70a823f7abe886a4"
+checksum = "6b9e2f174230a9e221833335599d494f42b5888d57ba05bad4ea1eea52708a79"
 dependencies = [
  "indexmap",
  "toml_datetime",
