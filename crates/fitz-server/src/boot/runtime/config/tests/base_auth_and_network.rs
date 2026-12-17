@@ -200,6 +200,33 @@ fn should_accept_legacy_fast_queue_setting_as_best_effort() {
 
 #[test]
 #[serial]
+pub(super) fn should_default_idle_transaction_ttl_to_twenty_seconds() {
+    // Arrange
+
+    // Act
+    let config = with_config_env(&[], BootConfig::default);
+
+    // Assert
+    assert_eq!(config.kv_idle_transaction_ttl_seconds, 20);
+}
+
+#[test]
+#[serial]
+pub(super) fn should_accept_configured_idle_transaction_ttl() {
+    with_config_env(&[("FITZ_KV_IDLE_TRANSACTION_TTL_SECS", "300")], || {
+        // Arrange
+        let config = BootConfig::new();
+
+        // Act
+        let ttl = config.kv_idle_transaction_ttl_seconds;
+
+        // Assert
+        assert_eq!(ttl, 300);
+    });
+}
+
+#[test]
+#[serial]
 pub(super) fn should_use_implicit_local_ws_allowed_origins_by_default() {
     with_config_env(&[("FITZ_AUTH_REQUIRED", "false")], || {
         // Arrange
