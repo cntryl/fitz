@@ -522,7 +522,7 @@ impl TestServer {
             queue_max_attempts_error: None,
             queue_retention,
             queue_retention_error: None,
-            kv_idle_transaction_ttl_seconds: 300,
+            kv_idle_transaction_ttl_seconds: 20,
             kv_idle_transaction_ttl_error: None,
             schedule_preload_timeout_seconds:
                 crate::domains::schedule::DEFAULT_SCHEDULE_PRELOAD_TIMEOUT.as_secs(),

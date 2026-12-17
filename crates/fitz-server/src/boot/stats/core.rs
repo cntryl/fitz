@@ -169,7 +169,7 @@ impl Runtime {
                 stream_storage_layout: crate::domains::stream::StreamStorageLayout::default(),
                 stream_subscription_limits:
                     crate::domains::stream::StreamSubscriptionLimits::default(),
-                kv_idle_transaction_ttl: Duration::from_mins(5),
+                kv_idle_transaction_ttl: Duration::from_secs(20),
                 schedule_preload_timeout:
                     crate::domains::schedule::DEFAULT_SCHEDULE_PRELOAD_TIMEOUT,
             },
