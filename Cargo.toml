@@ -64,7 +64,7 @@ parking_lot = "0.13"
 percent-encoding = "2"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
-rmcp = { version = "=3.13.0", default-features = false, features = [
+rmcp = { version = "=3.16.0", default-features = false, features = [
     "client",
     "server",
     "transport-child-process",
