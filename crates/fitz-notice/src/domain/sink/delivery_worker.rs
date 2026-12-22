@@ -29,6 +29,7 @@ pub(super) struct NoticeDeliveryJob {
     targets: NoticeDeliveryTargets,
     route: Route,
     payload: Bytes,
+    trace_context: Option<Bytes>,
 }
 
 impl NoticeDeliveryJob {
@@ -37,7 +38,14 @@ impl NoticeDeliveryJob {
             targets,
             route,
             payload,
+            trace_context: None,
         }
+    }
+
+    /// Pass the publisher's `trace_context` through to every subscriber.
+    pub(super) fn with_trace_context(mut self, trace_context: Option<&Bytes>) -> Self {
+        self.trace_context = trace_context.cloned();
+        self
     }
 
     pub(super) fn target_count(&self) -> usize {
@@ -57,7 +65,7 @@ pub(super) fn spawn_notice_delivery_worker(
         .spawn(move || {
             while let Ok(job) = receiver.recv() {
                 for target in &job.targets {
-                    deliver_notice(&router, target, &job.route, &job.payload, metrics.as_ref());
+                    deliver_notice(&router, target, &job, metrics.as_ref());
                 }
             }
         })?;
@@ -115,12 +123,11 @@ pub(super) fn record_delivery_drops(
 fn deliver_notice(
     router: &Router,
     target: &NoticeDeliveryTarget,
-    route: &Route,
-    payload: &Bytes,
+    job: &NoticeDeliveryJob,
     metrics: Option<&crate::domain::metrics::NoticeMetrics>,
 ) {
     deliver_with_retry(router, &target.subscriber, metrics, || {
-        build_notify_envelope(target, route, payload)
+        build_notify_envelope(target, job)
     });
 }
 
@@ -189,11 +196,8 @@ fn deliver_with_retry_for(
     }
 }
 
-fn build_notify_envelope(
-    target: &NoticeDeliveryTarget,
-    route: &Route,
-    payload: &Bytes,
-) -> Envelope {
+fn build_notify_envelope(target: &NoticeDeliveryTarget, job: &NoticeDeliveryJob) -> Envelope {
+    let (route, payload) = (&job.route, &job.payload);
     #[cfg(test)]
     let notification = {
         use crate::wire::frame::ChannelId;
@@ -221,7 +225,8 @@ fn build_notify_envelope(
         target.subscription_id,
         route.clone(),
         payload.clone(),
-    );
+    )
+    .with_trace_context(job.trace_context.clone());
 
     Envelope::new(target.subscriber.clone(), notification)
 }

@@ -76,6 +76,13 @@ impl RpcFamilyRuntime<'_> {
     ) -> DeliveryOutcome {
         self.expire_timed_out_requests_inline_if_due();
         self.counter_inc("rpc_requests_total");
+        let trace_context = envelope.trace_context().map(|value| {
+            let key = super::state_model::RpcCorrelationKey {
+                family: meta.route_family,
+                correlation_id: req.correlation_id,
+            };
+            (key, value.clone())
+        });
         let caller_inbox_addr = envelope
             .source()
             .cloned()
@@ -109,7 +116,16 @@ impl RpcFamilyRuntime<'_> {
             Some(global_pending_count.as_ref()),
         );
         let state_hold_us = state_hold_start.map_or(0, Self::elapsed_micros_u64);
-        let _ = state;
+        // A rejected duplicate must not replace the live request's context.
+        if let (Some((key, value)), false) = (
+            trace_context,
+            matches!(
+                dispatch,
+                super::state_model::RpcRequestDispatch::Rejected { .. }
+            ),
+        ) {
+            state.pending.set_trace_context(&key, &value);
+        }
 
         self.observe_request_state_metrics(0, state_wait_us, state_hold_us, 0);
 
@@ -377,6 +393,8 @@ impl RpcFamilyRuntime<'_> {
         worker: &RpcWorkerDispatch,
         expires_at: Instant,
     ) -> Result<(), fitz_core::runtime::RouteError> {
+        #[cfg(not(test))]
+        let original_correlation_id = req.correlation_id;
         let mut worker_request = req.clone();
         if worker.supports_cancellation {
             worker_request.correlation_id = self
@@ -392,6 +410,16 @@ impl RpcFamilyRuntime<'_> {
                 .worker_correlation_id;
         }
         let req = &worker_request;
+        #[cfg(not(test))]
+        let trace_context = self
+            .core
+            .state
+            .pending
+            .pending_for_key(&super::state_model::RpcCorrelationKey {
+                family: *worker.addr.family(),
+                correlation_id: original_correlation_id,
+            })
+            .and_then(|pending| pending.dispatch_info.trace_context.clone());
         let remaining_budget_ms = Self::remaining_budget_millis(expires_at);
         #[cfg(test)]
         let request_envelope = {
@@ -413,7 +441,8 @@ impl RpcFamilyRuntime<'_> {
                 *worker.addr.family(),
                 req.clone(),
                 remaining_budget_ms,
-            ),
+            )
+            .with_trace_context(trace_context),
         );
 
         self.core.router.route(request_envelope)

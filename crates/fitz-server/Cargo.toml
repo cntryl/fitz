@@ -81,6 +81,7 @@ fitz-schedule = { workspace = true, features = ["test-support"] }
 fitz-stream = { workspace = true, features = ["test-support"] }
 cntryl-stress.workspace = true
 jsonschema.workspace = true
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
 rcgen.workspace = true
 serial_test.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

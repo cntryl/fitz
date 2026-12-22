@@ -325,11 +325,15 @@ enum MissingRouteKind {
 impl Router {
     fn route_span(dest: &RouteAddress, domain: &str) -> Option<tracing::Span> {
         if should_sample_hot_path() {
-            Some(tracing::debug_span!(
+            let span = tracing::debug_span!(
                 obs::SPAN_ROUTE_MATCH,
-                route = %dest,
+                route = tracing::field::Empty,
                 domain = domain,
-            ))
+            );
+            if crate::observability::operation::record_routes() {
+                span.record("route", tracing::field::display(dest));
+            }
+            Some(span)
         } else {
             None
         }

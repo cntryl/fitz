@@ -5,24 +5,21 @@
 /// - OpenTelemetry OTLP exporter initialization
 /// - Metrics collector creation and global setup
 /// - Sampling rate configuration
+use crate::observability::broker_metrics::export_broker_metrics;
 use crate::observability::metrics::MetricsCollector;
+use crate::observability::trace_layer::{log_filter, sampler, trace_layer};
+use fitz_core::observability::operation::set_record_routes;
 use once_cell::sync::OnceCell;
+use opentelemetry::metrics::MeterProvider as _;
+use opentelemetry::trace::TracerProvider as _;
 use opentelemetry::{global, KeyValue};
 use opentelemetry_otlp::{MetricExporter, SpanExporter, WithExportConfig};
 use opentelemetry_sdk::{
-    metrics::SdkMeterProvider,
-    propagation::TraceContextPropagator,
-    trace::{self as sdktrace, SdkTracerProvider},
+    metrics::SdkMeterProvider, propagation::TraceContextPropagator, trace::SdkTracerProvider,
     Resource,
 };
 use std::sync::{Arc, Mutex};
-use tracing_subscriber::{
-    filter::{filter_fn, FilterExt},
-    fmt,
-    prelude::*,
-    util::SubscriberInitExt,
-    EnvFilter,
-};
+use tracing_subscriber::{fmt, prelude::*, util::SubscriberInitExt, EnvFilter};
 use uuid::Uuid;
 
 pub use fitz_core::observability::global::*;
@@ -105,14 +102,7 @@ fn default_env_filter(log_level: &str, quiet_test_dependencies: bool) -> EnvFilt
     }
 }
 
-fn is_midge_telemetry(metadata: &tracing::Metadata<'_>) -> bool {
-    metadata.target().starts_with("cntryl_midge") && metadata.name().starts_with("midge.")
-}
-
-fn storage_meter_provider(
-    endpoint: &str,
-    resource: &Resource,
-) -> Result<Option<SdkMeterProvider>, String> {
+fn meter_provider(endpoint: &str, resource: &Resource) -> Result<Option<SdkMeterProvider>, String> {
     if std::env::var("OTEL_METRICS_EXPORTER").as_deref() != Ok("otlp") {
         return Ok(None);
     }
@@ -136,10 +126,10 @@ fn build_otel_providers(endpoint: &str, resource: Resource) -> Result<OtelProvid
         .with_endpoint(endpoint)
         .build()
         .map_err(|error| format!("Failed to init OTLP trace exporter: {error}"))?;
-    let meter = storage_meter_provider(endpoint, &resource)?;
+    let meter = meter_provider(endpoint, &resource)?;
     let tracer = SdkTracerProvider::builder()
         .with_resource(resource)
-        .with_sampler(sdktrace::Sampler::TraceIdRatioBased(
+        .with_sampler(sampler(
             std::env::var("FITZ_OTEL_SAMPLE_RATIO")
                 .ok()
                 .and_then(|value| value.parse::<f64>().ok())
@@ -183,7 +173,8 @@ fn service_identity() -> (String, String) {
 /// - `FITZ_LOG_LEVEL` (off|trace|debug|info|warn): Log level. Default: info
 /// - `OTEL_ENABLED` (true|false): Enable OTLP export. Default: true
 /// - `OTEL_EXPORTER_OTLP_ENDPOINT`: OTLP collector endpoint. Default: <http://localhost:4317>
-/// - `OTEL_METRICS_EXPORTER=otlp`: Also export Midge metrics to the OTLP endpoint.
+/// - `OTEL_METRICS_EXPORTER=otlp`: Also export broker and Midge metrics to the OTLP endpoint.
+/// - `FITZ_OTEL_RECORD_ROUTES` (true|false): record concrete routes on spans. Default: false
 /// - `FITZ_METRICS_BIND_ADDR`: unauthenticated Prometheus bind address. Default: 127.0.0.1
 /// - `FITZ_METRICS_PORT`: dedicated Prometheus listener port. Default: 9090
 /// - `RUST_LOG`: Legacy env var for log filtering (takes precedence if set)
@@ -212,6 +203,11 @@ fn init_observability_with_options(
     ignore_env_overrides: bool,
     quiet_test_dependencies: bool,
 ) -> Result<Arc<MetricsCollector>, Box<dyn std::error::Error>> {
+    set_record_routes(
+        !ignore_env_overrides
+            && std::env::var("FITZ_OTEL_RECORD_ROUTES").is_ok_and(|value| value == "true"),
+    );
+
     // Detect logging format
     let log_format = std::env::var("FITZ_LOG_FORMAT")
         .unwrap_or_else(|_| "text".to_string())
@@ -291,31 +287,28 @@ fn init_observability_with_options(
         global::set_tracer_provider(providers.tracer.clone());
         if let Some(provider) = &providers.meter {
             global::set_meter_provider(provider.clone());
+            export_broker_metrics(
+                &metrics(),
+                provider.meter(crate::observability::SERVICE_NAME),
+            );
         }
+        let tracer = providers.tracer.tracer(crate::observability::SERVICE_NAME);
         OTEL_PROVIDERS
             .get_or_init(|| Mutex::new(Vec::new()))
             .lock()
             .expect("OpenTelemetry provider lock poisoned")
             .push(providers);
-        let tracer = global::tracer(crate::observability::SERVICE_NAME);
-        let trace_filter = env_filter.clone().or(filter_fn(move |metadata| {
-            include_midge && is_midge_telemetry(metadata)
-        }));
 
         tracing_subscriber::registry()
-            .with(fmt_layer.with_filter(env_filter))
-            .with(
-                tracing_opentelemetry::layer()
-                    .with_tracer(tracer)
-                    .with_filter(trace_filter),
-            )
+            .with(fmt_layer.with_filter(log_filter(env_filter.clone())))
+            .with(trace_layer(tracer, env_filter, include_midge))
             .try_init()
             .ok();
 
         tracing::info!("OpenTelemetry enabled, exporting to: {}", otel_endpoint);
     } else {
         tracing_subscriber::registry()
-            .with(fmt_layer.with_filter(env_filter))
+            .with(fmt_layer.with_filter(log_filter(env_filter)))
             .try_init()
             .ok();
 
@@ -369,7 +362,7 @@ mod tests {
     use super::{shutdown_otel_providers, OtelProviders};
     use cntryl_midge::{Engine, OpenOptions, TransactionMode, WriteOptions};
     use opentelemetry::metrics::MeterProvider as _;
-    use opentelemetry::trace::{Span, Tracer, TracerProvider};
+    use opentelemetry::trace::{Span, Tracer, TracerProvider as _};
     use opentelemetry_sdk::{
         error::OTelSdkResult,
         metrics::{

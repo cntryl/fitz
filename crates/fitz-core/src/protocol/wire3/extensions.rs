@@ -10,6 +10,10 @@ pub const CONNECT_MESSAGE_TYPE: u16 = 1;
 pub const HELLO_MESSAGE_TYPE: u16 = 2;
 pub const CAPABILITY_IDS_FIELD_ID: u16 = 1;
 pub const QUEUE_TTL_HOURS_FIELD_ID: u16 = 1;
+/// `trace_context` on ENQUEUE, where field 1 is the TTL.
+pub const ENQUEUE_TRACE_CONTEXT_FIELD_ID: u16 = 2;
+/// `trace_context` on every other request and on live deliveries.
+pub const TRACE_CONTEXT_FIELD_ID: u16 = 1;
 const EXTENSION_HEADER_LEN: usize = 6;
 const CAPABILITY_COUNT_LEN: usize = 2;
 
@@ -101,6 +105,9 @@ pub struct DecodedPayload<'a> {
     pub fields: KnownFields,
     pub capability_ids: Option<&'a [u8]>,
     pub registration_limits: Option<RegistrationLimits>,
+    /// A client request's `trace_context` value, unvalidated. Absent when the
+    /// field is repeated: it is optional telemetry and never rejects a frame.
+    pub trace_context: Option<&'a [u8]>,
 }
 
 impl CorePayloadRange {
@@ -263,6 +270,7 @@ pub fn decode_payload(
             fields: KnownFields::default(),
             capability_ids: None,
             registration_limits: None,
+            trace_context: None,
         });
     }
     if payload.len() < 4 {
@@ -281,11 +289,8 @@ pub fn decode_payload(
     }
 
     let mut cursor = core_end;
-    let mut capability_field_seen = false;
     let mut extension_field_seen = false;
-    let mut fields = KnownFields::default();
-    let mut capability_ids = None;
-    let mut registration_limits = None;
+    let mut known = Accepted::default();
     while cursor < payload.len() {
         let remaining = payload.len() - cursor;
         if remaining < EXTENSION_HEADER_LEN {
@@ -310,28 +315,12 @@ pub fn decode_payload(
             return Err(ExtensionError::FieldValueTruncated);
         }
 
-        if is_capability_field(direction, message_type, field_id) {
-            if capability_field_seen {
-                return Err(ExtensionError::KnownSingletonRepeated);
-            }
-            capability_field_seen = true;
-            validate_capability_ids(&payload[value_start..value_end])?;
-            capability_ids = Some(&payload[value_start + 2..value_end]);
-        }
-        if is_queue_ttl_field(direction, message_type, field_id) {
-            if fields.queue_ttl_hours.is_some() {
-                return Err(ExtensionError::KnownSingletonRepeated);
-            }
-            fields.queue_ttl_hours = Some(queue_ttl_hours(&payload[value_start..value_end])?);
-        }
-        if is_registration_limits_field(direction, message_type, field_id) {
-            if registration_limits.is_some() {
-                return Err(ExtensionError::KnownSingletonRepeated);
-            }
-            registration_limits = Some(RegistrationLimits::decode(
-                &payload[value_start..value_end],
-            )?);
-        }
+        known.accept(
+            direction,
+            message_type,
+            field_id,
+            &payload[value_start..value_end],
+        )?;
         extension_field_seen = true;
         cursor = value_end;
     }
@@ -339,7 +328,7 @@ pub fn decode_payload(
     if !extension_field_seen {
         return Err(ExtensionError::NoExtensionFields);
     }
-    if requires_capability_field(direction, message_type) && !capability_field_seen {
+    if requires_capability_field(direction, message_type) && known.capability_ids.is_none() {
         return Err(ExtensionError::CapabilityListMissing);
     }
 
@@ -348,16 +337,78 @@ pub fn decode_payload(
             offset: core_start,
             length: core_length,
         },
-        fields,
-        capability_ids,
-        registration_limits,
+        fields: known.fields,
+        capability_ids: known.capability_ids,
+        registration_limits: known.registration_limits,
+        trace_context: known
+            .trace_context
+            .filter(|_| !known.trace_context_repeated),
     })
+}
+
+/// The known fields of one envelope, collected as they are walked.
+#[derive(Default)]
+struct Accepted<'a> {
+    fields: KnownFields,
+    capability_ids: Option<&'a [u8]>,
+    registration_limits: Option<RegistrationLimits>,
+    trace_context: Option<&'a [u8]>,
+    trace_context_repeated: bool,
+}
+
+impl<'a> Accepted<'a> {
+    fn accept(
+        &mut self,
+        direction: ExtensionDirection,
+        message_type: u16,
+        field_id: u16,
+        value: &'a [u8],
+    ) -> Result<(), ExtensionError> {
+        if is_capability_field(direction, message_type, field_id) {
+            if self.capability_ids.is_some() {
+                return Err(ExtensionError::KnownSingletonRepeated);
+            }
+            validate_capability_ids(value)?;
+            self.capability_ids = Some(&value[2..]);
+        }
+        if is_queue_ttl_field(direction, message_type, field_id) {
+            if self.fields.queue_ttl_hours.is_some() {
+                return Err(ExtensionError::KnownSingletonRepeated);
+            }
+            self.fields.queue_ttl_hours = Some(queue_ttl_hours(value)?);
+        }
+        if is_registration_limits_field(direction, message_type, field_id) {
+            if self.registration_limits.is_some() {
+                return Err(ExtensionError::KnownSingletonRepeated);
+            }
+            self.registration_limits = Some(RegistrationLimits::decode(value)?);
+        }
+        if is_request_trace_context_field(direction, message_type, field_id) {
+            self.trace_context_repeated |= self.trace_context.replace(value).is_some();
+        }
+        Ok(())
+    }
 }
 
 fn is_queue_ttl_field(direction: ExtensionDirection, message_type: u16, field_id: u16) -> bool {
     direction == ExtensionDirection::ClientToBroker
         && message_type == 200
         && field_id == QUEUE_TTL_HOURS_FIELD_ID
+}
+
+fn is_request_trace_context_field(
+    direction: ExtensionDirection,
+    message_type: u16,
+    field_id: u16,
+) -> bool {
+    let assigned = if message_type == 200 {
+        ENQUEUE_TRACE_CONTEXT_FIELD_ID
+    } else {
+        TRACE_CONTEXT_FIELD_ID
+    };
+    direction == ExtensionDirection::ClientToBroker
+        && message_type != CONNECT_MESSAGE_TYPE
+        && field_id == assigned
 }
 
 fn queue_ttl_hours(value: &[u8]) -> Result<std::num::NonZeroU32, ExtensionError> {

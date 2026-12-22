@@ -31,6 +31,7 @@ pub mod jwks;
 pub mod mcp;
 pub mod origin;
 pub mod outbound;
+pub(crate) mod request_telemetry;
 pub mod runtime_ingress;
 pub mod session;
 pub mod tcp;

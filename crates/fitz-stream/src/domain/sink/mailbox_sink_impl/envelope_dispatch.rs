@@ -17,6 +17,7 @@ impl super::super::model::StreamFamilyRuntime {
         envelope: &Envelope,
     ) -> Result<(), DeliveryError> {
         self.flush_staged_commits_before(envelope);
+        let _operation = envelope.enter_operation();
         if self.core.handle_cleanup_envelope(envelope) {
             return Ok(());
         }
