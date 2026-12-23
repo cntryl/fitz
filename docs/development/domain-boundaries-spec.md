@@ -94,7 +94,7 @@ a per-concrete-route round-robin cursor. Strict whole-segment `*` and `**`
 patterns are session-scoped and `RouteFamily`-isolated. The cursor and
 registrations are ephemeral; an occurrence advances even when there are no
 matches or every live handoff is rejected. A cursor is discarded once no live
-registration matches its concrete route.
+registration matches its concrete route, or once its schedule is cancelled.
 
 The complete live-delivery behavior is:
 

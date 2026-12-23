@@ -9,6 +9,9 @@ use fitz_core::runtime::{CleanedUpSessions, SessionScoped};
 impl ScheduleDomain {
     /// Remove every Schedule subscription owned by one disconnected session.
     ///
+    /// A session belongs to one route family for its whole life, so only that
+    /// family is involved and a failed sibling cannot block the cleanup.
+    ///
     /// This crosses the mailbox (high-priority lane); the work itself happens
     /// in `ScheduleDomainRuntime::unsubscribe_all`.
     ///
@@ -18,24 +21,18 @@ impl ScheduleDomain {
     /// cleanup execution cannot be confirmed.
     pub fn cleanup_session(
         &self,
+        family: fitz_core::runtime::routing::RouteFamily,
         session_id: u64,
     ) -> Result<(), fitz_core::runtime::DeliveryError> {
-        let mut replies = Vec::with_capacity(self.route_families.len());
-        for family in &self.route_families {
-            let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-            self.try_send(
-                *family,
-                fitz_core::runtime::FamilyActorLane::Control,
-                ScheduleDomainCommand::CleanupSession(session_id, reply_tx),
-            )?;
-            replies.push(reply_rx);
-        }
-        for reply in replies {
-            reply
-                .recv_timeout(std::time::Duration::from_secs(1))
-                .map_err(fitz_core::runtime::reply_wait::map_reply_wait_error)?;
-        }
-        Ok(())
+        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+        self.try_send(
+            family,
+            fitz_core::runtime::FamilyActorLane::Control,
+            ScheduleDomainCommand::CleanupSession(session_id, reply_tx),
+        )?;
+        reply_rx
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .map_err(fitz_core::runtime::reply_wait::map_reply_wait_error)
     }
 }
 

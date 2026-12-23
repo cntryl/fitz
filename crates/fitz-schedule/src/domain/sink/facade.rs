@@ -1,12 +1,12 @@
 //! Public `ScheduleDomain` API and actor lifecycle management.
 
 use super::model::{
-    duration_millis, ScheduleDomain, ScheduleDomainCommand, ScheduleDomainConfig,
+    duration_millis, DueScanPermit, ScheduleDomain, ScheduleDomainCommand, ScheduleDomainConfig,
     ScheduleDomainRuntime, ScheduleFamilyState, ScheduleLiveCounts,
 };
 use crate::domain::ScheduleMetrics;
 use fitz_core::runtime::routing::RouteFamily;
-use fitz_core::runtime::Router;
+use fitz_core::runtime::{FamilyActorIngress, Router};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -16,7 +16,11 @@ pub const DEFAULT_SCHEDULE_PRELOAD_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(120);
 
 impl ScheduleFamilyState {
-    fn new_family(config: &ScheduleDomainConfig, route_family: RouteFamily) -> Self {
+    fn new_family(
+        config: &ScheduleDomainConfig,
+        route_family: RouteFamily,
+        ingress: FamilyActorIngress<ScheduleDomainCommand>,
+    ) -> Self {
         Self {
             route_family,
             store: config.store.for_family(),
@@ -34,6 +38,9 @@ impl ScheduleFamilyState {
             recent_acknowledgement_ms: VecDeque::new(),
             write_policy: config.write_policy,
             metrics: config.metrics.clone(),
+            ingress,
+            follow_up_scan_queued: false,
+            burst_recipient_full: false,
         }
     }
 }
@@ -91,6 +98,7 @@ impl ScheduleDomain {
         Self {
             family_runtime,
             route_families: route_families.to_vec(),
+            due_scans_taken: route_families.iter().map(|_| Arc::default()).collect(),
             active,
             config,
         }
@@ -103,10 +111,11 @@ impl ScheduleDomain {
     ) -> fitz_core::runtime::FamilyActorPoolRuntime<ScheduleDomainCommand> {
         let pool = fitz_core::runtime::FamilyActorPool::new(route_families)
             .expect("validated Schedule family actor pool configuration");
+        let ingress = pool.ingress();
         fitz_core::runtime::FamilyActorPoolRuntime::spawn_with_family_failed_metric(
             pool,
             active,
-            move |family| ScheduleFamilyState::new_family(&config, family),
+            move |family| ScheduleFamilyState::new_family(&config, family, ingress.clone()),
             |state, _, _, command| ScheduleDomainRuntime { core: state }.receive(command),
             crate::domain::metrics::METRIC_FAMILY_FAILED_CLOSED_TOTAL,
         )
@@ -283,12 +292,17 @@ impl ScheduleDomain {
         self.active.load(Ordering::Relaxed)
     }
 
+    /// Ask every family to fire its due schedules. A family still busy with the
+    /// previous request is skipped, so ticks cannot fill its control lane.
     pub fn scan_due_schedules(&self) {
-        for family in &self.route_families {
+        for (family, taken) in self.route_families.iter().zip(&self.due_scans_taken) {
+            let Some(permit) = DueScanPermit::try_acquire(taken) else {
+                continue;
+            };
             if let Err(error) = self.try_send(
                 *family,
                 fitz_core::runtime::FamilyActorLane::Control,
-                ScheduleDomainCommand::ScanDueSchedules,
+                ScheduleDomainCommand::ScanDueSchedules(permit),
             ) {
                 tracing::warn!(domain = "schedule", route_family = family.id(), error = %error, "Schedule due scan enqueue failed");
             }
