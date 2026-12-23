@@ -580,6 +580,8 @@ The worker MUST use `correlation_id` when sending RESPONSE frames back. The brok
 
 **Design Note:** `stream_end` is bit `0x01` in the RESPONSE (303) flags byte, not a separate user frame type. It indicates whether this RESPONSE frame is the last one for that correlation_id. A valid terminal response releases pending state and worker credit; [Cancellation and capacity](../../development/rpc-cancellation-lifecycle.md#cancellation-and-capacity) lists the other ways a call ends.
 
+**Overload:** A RESPONSE has no reply, so the broker never answers one with BUSY. When it is busy it waits up to 5 seconds to take the frame, and reads no further frame of that connection meanwhile. If it still cannot take the frame, it closes the worker's connection, and the callers of the worker's running calls receive 6050. The same applies to a cleanup acknowledgment (304, kind 3).
+
 #### Usage Example
 
 **Recommended User-Facing API (WorkerSubscription Object):**
