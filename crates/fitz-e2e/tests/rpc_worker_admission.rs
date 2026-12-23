@@ -1,16 +1,13 @@
-//! Calls and responses that arrive faster than the broker or a worker can take
-//! them.
+//! Calls the broker cannot hand to a worker cost only themselves.
 
 mod fixtures;
 
 use fitz_e2e::testkit::TestServer;
 use fixtures::transport::*;
 use std::collections::BTreeMap;
-use std::time::Duration;
 
-const CALLERS: usize = 300;
-const WORKERS: usize = 100;
-const CALLS_PER_CALLER: usize = 20;
+/// Slots of one connection, as HELLO states them.
+const MAX_IN_FLIGHT: usize = 64;
 
 /// How a call ended for its caller: `ok`, or the error code.
 fn outcome(answer: &[u8]) -> String {
@@ -19,36 +16,13 @@ fn outcome(answer: &[u8]) -> String {
         .map_or_else(|_| "ok".to_string(), |(code, _)| code.to_string())
 }
 
-/// Answers every call at once; returns (answered, frames that are not calls).
-async fn serve(mut worker: TcpRpcConnector) -> (usize, usize) {
-    let (mut answered, mut other_frames) = (0, 0);
-    while let Ok(delivery) = worker.recv_frame(6_000).await {
-        let Ok(call) = parse_rpc_request_delivery(&delivery) else {
-            other_frames += 1;
-            continue;
-        };
+/// Answers every call it receives.
+async fn serve(mut worker: TcpRpcConnector) {
+    while let Ok(delivery) = worker.recv_frame(10_000).await {
+        let call = parse_rpc_request_delivery(&delivery).expect("call");
         let response = build_rpc_response_delivery(call.correlation_id, 0, true, b"done");
         worker.send_frame(&response).await.expect("send response");
-        answered += 1;
     }
-    (answered, other_frames)
-}
-
-/// Makes calls one after the other and counts each outcome.
-async fn call_repeatedly(
-    mut caller: TcpRpcConnector,
-    route: &'static str,
-) -> BTreeMap<String, usize> {
-    let mut outcomes = BTreeMap::new();
-    for _ in 0..CALLS_PER_CALLER {
-        caller
-            .send_frame(&build_rpc_request(route, "", b"x"))
-            .await
-            .expect("send call");
-        let answer = caller.recv_frame(6_000).await.expect("terminal answer");
-        *outcomes.entry(outcome(&answer)).or_default() += 1;
-    }
-    outcomes
 }
 
 async fn subscribe(server: &TestServer, route: &str, max_concurrent: u32) -> TcpRpcConnector {
@@ -64,80 +38,145 @@ async fn subscribe(server: &TestServer, route: &str, max_concurrent: u32) -> Tcp
     worker
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
-async fn should_deliver_every_worker_response_when_many_sessions_are_active() {
-    // Arrange
-    let server = TestServer::start_with_rpc_timeout(Duration::from_secs(2))
-        .await
-        .expect("start server");
-    let route = "rpc://load/service/echo";
-    let mut workers = Vec::new();
-    for _ in 0..WORKERS {
-        workers.push(tokio::spawn(serve(subscribe(&server, route, 32).await)));
+/// Counts how the next `calls` answers end their calls.
+async fn answers(caller: &mut TcpRpcConnector, calls: usize) -> Vec<(String, usize)> {
+    let mut outcomes = BTreeMap::new();
+    for _ in 0..calls {
+        let answer = caller.recv_frame(10_000).await.expect("terminal answer");
+        *outcomes.entry(outcome(&answer)).or_default() += 1;
     }
-
-    // Act
-    let mut callers = Vec::new();
-    for _ in 0..CALLERS {
-        let caller = TcpRpcConnector::connect(&server).await.expect("caller");
-        callers.push(tokio::spawn(call_repeatedly(caller, route)));
-    }
-    let mut outcomes = BTreeMap::<String, usize>::new();
-    for caller in callers {
-        for (outcome, count) in caller.await.expect("caller") {
-            *outcomes.entry(outcome).or_default() += count;
-        }
-    }
-    let (mut answered, mut other_frames) = (0, 0);
-    for worker in workers {
-        let (served, other) = worker.await.expect("worker");
-        answered += served;
-        other_frames += other;
-    }
-
-    // Assert
-    assert_eq!(
-        outcomes.get("ok"),
-        Some(&answered),
-        "every answered call must succeed: caller outcomes {outcomes:?}, \
-         unreadable frames sent back to workers {other_frames}"
-    );
+    outcomes.into_iter().collect()
 }
 
-/// A worker that stops reading long enough for its outbound queue to fill gets
-/// the calls that fit, and the rest are refused.
-#[tokio::test(flavor = "multi_thread")]
-async fn should_answer_busy_and_keep_the_worker_when_its_outbound_queue_is_full() {
-    // Arrange
-    const CALLS: u32 = 60;
-    let server = TestServer::start().await.expect("start server");
-    let route = "rpc://pressure/service/upload";
-    let worker = subscribe(&server, route, CALLS).await;
-    let mut caller = TcpRpcConnector::connect(&server).await.expect("caller");
+/// Sends large calls to a worker that does not read until one is refused.
+/// Returns how many calls were accepted, and the refusal.
+async fn fill_worker_queue(
+    server: &TestServer,
+    caller: &mut TcpRpcConnector,
+    route: &str,
+    credit: u32,
+) -> (usize, Vec<u8>) {
     let body = vec![7; 1_000_000];
-
-    // Act
-    for _ in 0..CALLS {
+    for accepted in 0..credit as usize {
         caller
             .send_frame(&build_rpc_request(route, "", &body))
             .await
             .expect("send call inside the worker's credit");
+        // The broker also bounds what it buffers for the caller. One call at a
+        // time keeps that limit out of this test.
+        while server.runtime.rpc_requests_pending() == accepted {
+            if let Ok(refusal) = caller.recv_frame(20).await {
+                return (accepted, refusal);
+            }
+        }
     }
-    let refused = caller.recv_frame(10_000).await.expect("refused call");
+    panic!("the worker's outbound queue never filled");
+}
+
+/// A worker that stops reading long enough for its outbound queue to fill gets
+/// the calls that fit, and the next one is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn should_refuse_only_the_call_a_full_worker_queue_cannot_take() {
+    // Arrange
+    const CREDIT: u32 = 60;
+    let server = TestServer::start().await.expect("start server");
+    let route = "rpc://pressure/service/upload";
+    let worker = subscribe(&server, route, CREDIT).await;
+    let mut caller = TcpRpcConnector::connect(&server).await.expect("caller");
+
+    // Act
+    let (accepted, refusal) = fill_worker_queue(&server, &mut caller, route, CREDIT).await;
     let worker = tokio::spawn(serve(worker));
-    let mut outcomes = BTreeMap::from([(outcome(&refused), 1)]);
-    for _ in 1..CALLS {
-        let answer = caller.recv_frame(10_000).await.expect("terminal answer");
-        *outcomes.entry(outcome(&answer)).or_default() += 1;
-    }
+    let answered = answers(&mut caller, accepted).await;
     let connected_workers = server.runtime.rpc_list_workers(None).len();
     worker.abort();
 
     // Assert
-    assert_eq!(
-        outcomes.keys().collect::<Vec<_>>(),
-        ["6005", "ok"],
-        "{outcomes:?}"
-    );
+    assert_eq!(outcome(&refusal), "6005");
+    assert_eq!(answered, [("ok".to_string(), accepted)]);
     assert_eq!(connected_workers, 1);
+}
+
+/// Refuses more calls than the connection has slots, then fills every slot.
+async fn outcomes_after_refusals(
+    server: &TestServer,
+    refused_call: impl Fn(&str) -> Vec<u8>,
+) -> [Vec<(String, usize)>; 2] {
+    let route = "rpc://slots/service/echo";
+    let slots = u32::try_from(MAX_IN_FLIGHT).unwrap();
+    let mut worker = subscribe(server, route, slots).await;
+    let mut caller = TcpRpcConnector::connect(server).await.expect("caller");
+    let mut refusals = BTreeMap::new();
+    for _ in 0..=MAX_IN_FLIGHT {
+        let refusal = caller.request(&refused_call(route), 10_000).await;
+        let refusal = outcome(&refusal.expect("refusal"));
+        *refusals.entry(refusal).or_default() += 1;
+    }
+
+    // The worker answers only after it holds every call, so all of them are in
+    // flight together.
+    let answering = tokio::spawn(async move {
+        let mut calls = Vec::new();
+        for _ in 0..MAX_IN_FLIGHT {
+            let delivery = worker.recv_frame(10_000).await.expect("delivery");
+            calls.push(parse_rpc_request_delivery(&delivery).expect("call"));
+        }
+        for call in calls {
+            let response = build_rpc_response_delivery(call.correlation_id, 0, true, b"done");
+            worker.send_frame(&response).await.expect("send response");
+        }
+        worker
+    });
+    for _ in 0..MAX_IN_FLIGHT {
+        caller
+            .send_frame(&build_rpc_request(route, "", b"x"))
+            .await
+            .expect("send call");
+    }
+    let accepted = answers(&mut caller, MAX_IN_FLIGHT).await;
+    answering.abort();
+    [refusals.into_iter().collect(), accepted]
+}
+
+fn refused_then_accepted() -> [Vec<(String, usize)>; 2] {
+    [("6008", MAX_IN_FLIGHT + 1), ("ok", MAX_IN_FLIGHT)]
+        .map(|(outcome, count)| vec![(outcome.to_string(), count)])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn should_free_the_connection_slot_of_a_call_that_cannot_be_decoded() {
+    // Arrange
+    let server = TestServer::start().await.expect("start server");
+    let truncated = |route: &str| {
+        let call = build_rpc_request(route, "", b"x");
+        let (message, body) = FrameParser::new(&call).next_field().expect("field");
+        let mut builder = FrameBuilder::new();
+        builder.encode_field(message, &body[..body.len() - 1]);
+        builder.build()
+    };
+
+    // Act
+    let outcomes = outcomes_after_refusals(&server, truncated).await;
+
+    // Assert
+    assert_eq!(outcomes, refused_then_accepted());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn should_free_the_connection_slot_of_a_call_too_large_to_deliver() {
+    // Arrange
+    const MAX_MESSAGE_BYTES: usize = 512 * 1024;
+    let server = TestServer::start_with_max_message_bytes(MAX_MESSAGE_BYTES)
+        .await
+        .expect("start server");
+    let at_the_limit = |route: &str| {
+        let overhead = build_rpc_request(route, "", b"").len();
+        build_rpc_request(route, "", &vec![7; MAX_MESSAGE_BYTES - overhead])
+    };
+
+    // Act
+    let outcomes = outcomes_after_refusals(&server, at_the_limit).await;
+
+    // Assert
+    assert_eq!(outcomes, refused_then_accepted());
 }

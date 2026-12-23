@@ -1,5 +1,7 @@
-//! Frames that report finished RPC work have no reply, so ingress must never
-//! refuse them the way it refuses a request.
+//! Where RPC calls and their results pass between a session and the domain.
+//!
+//! Frames that report finished work have no reply, so ingress must never refuse
+//! them the way it refuses a request.
 
 use super::*;
 use crate::api::runtime_ingress::blocking_domain_dispatch::{FrameRole, COMPLETION_WAIT};
@@ -119,8 +121,8 @@ fn should_treat_only_worker_results_as_completions() {
         frames.map(|(message, payload)| FrameRole::of(DispatchDomain::Rpc, message, &payload));
 
     // Assert
-    use FrameRole::{Completion, Request};
-    assert_eq!(roles, [Completion, Completion, Request, Request, Request]);
+    let [done, starts] = [FrameRole::Completion, FrameRole::Request];
+    assert_eq!(roles, [done, done, starts, starts, starts]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -133,7 +135,7 @@ async fn should_hold_completions_until_a_place_is_free() {
         let mut sent = std::pin::pin!(edge.send(WORKER, completion));
 
         // Act
-        let almost_all = COMPLETION_WAIT - Duration::from_millis(100);
+        let almost_all = COMPLETION_WAIT.mul_f32(0.9);
         let while_full = tokio::time::timeout(almost_all, &mut sent).await.ok();
         drop(places);
         let decision = match &while_full {
@@ -228,6 +230,49 @@ async fn should_answer_the_caller_when_a_response_cannot_be_accepted() {
     assert_eq!(
         code,
         crate::protocol::error_codes::rpc::ERR_WORKER_NOT_FOUND
+    );
+}
+
+/// The domain and the worker's session disagree about the message limit here, so
+/// the call passes the domain's check and only the session finds it too large.
+#[tokio::test]
+async fn should_keep_the_worker_session_open_when_a_delivery_cannot_be_encoded() {
+    // Arrange
+    const SESSION_LIMIT: usize = 256;
+    let router = Arc::new(crate::runtime::Router::new());
+    let family = RouteFamily::new(FAMILY);
+    let domain = Arc::new(RpcDomain::new_with_families(
+        router.clone(),
+        AdminReadModel::new().rpc.clone(),
+        &[family],
+    ));
+    let edge = RpcEdge::open(domain.clone(), router.clone()).await;
+    let (outbound, mut delivered) = tokio::sync::mpsc::channel(8);
+    let (worker, close) = crate::api::outbound::SessionOutboundSink::with_close_signal(outbound);
+    router.register(
+        crate::runtime::routing::session_inbox_address(family, WORKER),
+        Arc::new(worker.with_max_message_bytes(SESSION_LIMIT)),
+    );
+    let route = "rpc://acme/system/resource";
+    let subscribe = crate::benchkit::build_rpc_subscribe(route);
+    let subscribe = crate::benchkit::extract_single_tlv_field(&subscribe);
+    assert_eq!(edge.send(WORKER, subscribe).await, IngressDecision::Accept);
+    delivered.recv().await.expect("subscribe answer");
+    let call = crate::benchkit::build_rpc_request(route, &[7; SESSION_LIMIT]);
+    let call = crate::benchkit::extract_single_tlv_field(&call);
+
+    // Act
+    let decision = edge.send(CALLER, call).await;
+
+    // Assert
+    assert_eq!(decision, IngressDecision::Accept);
+    let answer = parse_rpc_response_frame(&receive_frame(&edge.caller, "terminal answer"));
+    let (code, _) = crate::protocol::rpc_codec::decode_error_body(&answer.body).unwrap();
+    assert_eq!(code, crate::protocol::error_codes::rpc::ERR_BAD_REQUEST);
+    assert_eq!(*close.borrow(), None, "the worker's session stays open");
+    assert_eq!(
+        (domain.worker_count(), domain.pending_request_count()),
+        (1, 0)
     );
 }
 
