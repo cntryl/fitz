@@ -41,48 +41,27 @@ pub use protocol::{
     LeaseMessage, LeaseResponse, LeaseSubscriptionMessage,
 };
 
-/// Canonicalize a Lease route for authorization.
+/// Check a Lease route for authorization and return it unchanged.
 ///
-/// Lease carries two route shapes that must NOT canonicalize the same
-/// way:
+/// Every route must start with exactly `lease://`. No other form is rewritten
+/// into a Lease route, so the authorized route is the one the sink reads.
 ///
-/// - **Concrete routes** (`ACQUIRE`/`EXTEND`/`RELEASE`/`QUERY`) never
-///   contain a wildcard segment; they must be exactly three non-empty
-///   segments, matching `LeaseKey::from_route_str`'s own exact-only
-///   parsing. Routing them through the truncating (non-exact) triplet
-///   parser would let an over-long route authorize under a silently
-///   shortened identity that the sink then rejects outright.
+/// - **Concrete routes** (`ACQUIRE`/`RENEW`/`RELEASE`/`QUERY`) are split by the
+///   same function `LeaseKey` uses.
 ///
-/// - **Selectors** (`SUBSCRIBE`/`UNSUBSCRIBE`/`LIST`) accept the shared
-///   depth-three `*`/`**` grammar (routing-design.md §4), which lets a
-///   selector resolve to fewer than three raw segments (`lease://**`) or
-///   more than three when `**` collapses several (`lease://x/**/y/z`).
-///   The generic (non-exact) triplet parser requires at least three raw
-///   segments to succeed at all and truncates anything past the third,
-///   so it would reject the short forms and silently narrow the long
-///   ones to a different selector than the one the sink actually
-///   matches against — authorizing a pattern the sink never sees.
-///   Selectors are therefore scheme-qualified without truncation;
-///   `compile_registration_pattern` (called separately by
-///   `extract_auth_route_for_domain`) performs the actual shape and
-///   depth validation against the same grammar the sink uses, so
-///   authorization and the sink cannot accept different pattern
-///   languages.
-///
-/// Splitting on the presence of a wildcard (mirroring
-/// the Stream `canonical_auth_route`) is safe because exact-route Lease
-/// operations never carry one: the wire parser rejects any `*`/`**`
-/// segment for `ACQUIRE`/`EXTEND`/`RELEASE`/`QUERY` before this is ever
-/// reached.
+/// - **Selectors** (`SUBSCRIBE`/`UNSUBSCRIBE`/`LIST`) may contain `*` and `**`,
+///   which let them have fewer or more than three segments. Ingress and the
+///   sink both compile them with `compile_registration_pattern`, which checks
+///   the grammar (routing-design.md §4). The codec refuses a wildcard in a
+///   concrete operation before it gets here.
 ///
 /// # Errors
-/// Returns an error if the route is neither a supported selector nor a concrete Lease route.
+/// Returns an error if the route is neither a Lease selector nor a concrete Lease route.
 pub fn canonical_auth_route(route: &str) -> Result<std::borrow::Cow<'_, str>, String> {
     if route.contains('*') {
-        return Ok(fitz_core::runtime::auth_route::scheme_prefixed_route(
-            "lease", route,
-        ));
+        protocol::lease_path(route)?;
+    } else {
+        protocol::concrete_segments(route)?;
     }
-
-    fitz_core::runtime::auth_route::canonical_triplet_route("lease", route, true)
+    Ok(std::borrow::Cow::Borrowed(route))
 }

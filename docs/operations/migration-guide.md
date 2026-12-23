@@ -2,6 +2,14 @@
 
 This guide covers safe upgrades between Fitz releases.
 
+## Lease routes must start with `lease://`
+
+The broker now refuses every Lease `route` or `pattern` that does not start with
+exactly `lease://`. It used to accept a bare `realm/area/resource`, another
+scheme, an extra leading `/`, and routes over 4,096 bytes. Update clients that
+send one of those forms before upgrading. See the
+[Lease route form](../clients/spec/lease.md) for the error codes.
+
 ## Midge 0.11.0 to 0.11.2
 
 Stop the old broker cleanly and start the updated broker with the same storage
