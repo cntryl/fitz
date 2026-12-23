@@ -1084,6 +1084,23 @@ impl BootConfig {
         self.auth_config
             .validate(self.auth_required && workload_identity.is_none())
             .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
+        self.validate_route_families()?;
+        self.auth_claims_config
+            .validate()
+            .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
+        self.route_family_resolver
+            .validate(&self.route_families, self.generic_auth_required())
+            .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
+        Ok(())
+    }
+
+    /// Check what a command needs that opens storage but no listener.
+    pub(crate) fn validate_storage_access(&self) -> BootResult<()> {
+        StorageConfig::from_boot_config(self).validate()?;
+        self.validate_route_families()
+    }
+
+    fn validate_route_families(&self) -> BootResult<()> {
         if self.route_families.is_empty() {
             return Err("FITZ_ROUTE_FAMILIES must contain at least one family".into());
         }
@@ -1098,12 +1115,6 @@ impl BootConfig {
                 .into());
             }
         }
-        self.auth_claims_config
-            .validate()
-            .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
-        self.route_family_resolver
-            .validate(&self.route_families, self.generic_auth_required())
-            .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
         Ok(())
     }
 }
