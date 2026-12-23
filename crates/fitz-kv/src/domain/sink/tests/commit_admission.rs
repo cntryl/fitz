@@ -31,12 +31,17 @@ impl Waiting {
             .put(1, 8, writer, WRITER, (b"key", b"value"))
             .expect("PUT");
         broker.send(1, 8, 101, encode_kv_commit(writer, WRITER, 0));
-        Self {
+        let waiting = Self {
             broker,
             reader,
             writer,
             _directory: directory,
+        };
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while waiting.parked() == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
         }
+        waiting
     }
 
     /// Let the family give up on the COMMIT as it does after its time limit.

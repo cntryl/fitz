@@ -68,6 +68,26 @@ fn should_not_write_storage_when_reading_an_unchanged_large_resource_again() {
 }
 
 #[test]
+fn should_not_count_the_rows_of_an_unchanged_large_resource_again() {
+    // Arrange
+    let engine = crate::testkit::create_test_engine_with_cfs(vec![1]);
+    let store = KvStore::new(engine.clone());
+    write_rows(&store, 0..10_001);
+    let broker = Broker::with_store(store, &[1], |sink| sink);
+    let first = listed(&broker);
+    // Without this row, another count would find that 10,000 rows are all.
+    let prefix = crate::domain::key_layout::realm_resource_prefix("acme", "app", "users");
+    let row = crate::domain::key_layout::encode_scoped_key(&prefix, &0_u32.to_be_bytes());
+    change_storage(&engine, |tx| tx.delete(row));
+
+    // Act
+    let second = listed(&broker);
+
+    // Assert
+    assert_eq!((first, second), ((10_000, false), (10_000, false)));
+}
+
+#[test]
 fn should_count_a_large_resource_again_after_a_client_write() {
     // Arrange
     let (store, _) = observed_store();
@@ -125,11 +145,18 @@ fn should_keep_accepting_commits_when_an_estimate_row_is_unreadable() {
 
 fn damage_estimate(engine: &cntryl_midge::Engine) {
     let key = crate::domain::key_layout::inventory_metadata_key("acme", "app", "users");
-    let mut damage = engine
+    change_storage(engine, |tx| tx.put(key, b"x".to_vec(), None));
+}
+
+/// Change storage without the broker noticing.
+fn change_storage(
+    engine: &cntryl_midge::Engine,
+    change: impl FnOnce(&mut cntryl_midge::Transaction) -> cntryl_midge::MidgeResult<()>,
+) {
+    let mut tx = engine
         .begin_tx(1, cntryl_midge::TransactionMode::ReadWrite)
         .expect("begin");
-    damage.put(key, b"x".to_vec(), None).expect("stage");
-    damage
-        .commit(cntryl_midge::WriteOptions::buffered())
+    change(&mut tx).expect("stage");
+    tx.commit(cntryl_midge::WriteOptions::buffered())
         .expect("commit");
 }

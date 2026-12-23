@@ -94,6 +94,7 @@ fn should_not_expire_a_transaction_whose_next_request_already_arrived() {
     // Act
     delay_requests(&mut broker, |broker| {
         broker.send(1, 7, 104, encode_kv_put(tx, ROUTE, b"key", b"value"));
+        std::thread::sleep(TTL + Duration::from_millis(100));
         broker.sink.run_maintenance();
     });
     let put = broker.receive(1, 7);
