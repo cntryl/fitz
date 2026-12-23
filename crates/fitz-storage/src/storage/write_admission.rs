@@ -1,4 +1,8 @@
-//! The pinned Midge rejection below is emitted before WAL submission.
+//! Midge write rejections that prove the write never took effect.
+//!
+//! Midge emits each rejection matched here before WAL submission. It exposes no
+//! structured variant for them, so they are recognized by their exact wording.
+//! Tests produce the real rejections, so a Midge rewording fails CI.
 
 #[must_use]
 pub fn is_l0_admission_rejection(error: &cntryl_midge::MidgeError, family: u32) -> bool {
@@ -6,9 +10,91 @@ pub fn is_l0_admission_rejection(error: &cntryl_midge::MidgeError, family: u32) 
         if detail.starts_with(&format!("column family {family} has no free L0 slot (")))
 }
 
+/// Whether Midge rejected a write for memory pressure before WAL submission.
+///
+/// The first wording reports pressure seen by the family's previous write. The
+/// second reports flushed memtables that readers still hold.
+#[must_use]
+pub fn is_memory_admission_rejection(error: &cntryl_midge::MidgeError, family: u32) -> bool {
+    matches!(error, cntryl_midge::MidgeError::WriteStall(detail)
+        if *detail == format!("Memory budget exceeded for CF {family}")
+            || detail == "memtable memory is held by retired generations")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cntryl_midge::{Engine, OpenOptions, TransactionMode, WriteOptions};
+
+    const MEMTABLE_BYTES: usize = 1024 * 1024;
+
+    fn commit_row(engine: &Engine, family: u32, bytes: usize) -> cntryl_midge::MidgeResult<()> {
+        let mut txn = engine
+            .begin_tx(family, TransactionMode::ReadWrite)
+            .expect("begin write");
+        txn.put(b"row".to_vec(), vec![7; bytes], None)
+            .expect("stage row");
+        txn.commit(WriteOptions::best_effort())
+    }
+
+    /// Two families whose memtables reach Midge's hard limit after one 3 MiB row.
+    fn small_engine(directory: &tempfile::TempDir) -> Engine {
+        let options = OpenOptions::local(directory.path())
+            .with_memtable_size_limit(MEMTABLE_BYTES)
+            .with_memtable_flush_threshold(MEMTABLE_BYTES)
+            .build()
+            .expect("build Midge options");
+        let engine = Engine::open(options).expect("open Midge engine");
+        for name in ["cf_1", "cf_2"] {
+            engine
+                .create_column_family(name)
+                .expect("create column family");
+        }
+        engine
+    }
+
+    #[test]
+    fn should_recognize_the_real_midge_memory_budget_rejection() {
+        // Arrange
+        let directory = tempfile::tempdir().expect("create Midge directory");
+        let engine = small_engine(&directory);
+        commit_row(&engine, 1, 3 * MEMTABLE_BYTES).expect("the write that causes pressure");
+
+        // Act
+        let rejection = commit_row(&engine, 1, 1).expect_err("the family is under pressure");
+
+        // Assert
+        assert!(is_memory_admission_rejection(&rejection, 1), "{rejection}");
+        assert!(!is_memory_admission_rejection(&rejection, 2));
+    }
+
+    #[test]
+    fn should_recognize_the_real_midge_retired_memtable_rejection() {
+        // Arrange
+        let directory = tempfile::tempdir().expect("create Midge directory");
+        let engine = small_engine(&directory);
+        commit_row(&engine, 1, 3 * MEMTABLE_BYTES).expect("the write that causes pressure");
+        let reader = engine
+            .begin_tx(1, TransactionMode::ReadOnly)
+            .expect("begin read");
+        let mut rows = reader
+            .scan(&cntryl_midge::Query::new())
+            .expect("open a scan that holds the memtable");
+        let family = engine
+            .list_column_families()
+            .expect("list column families")
+            .into_iter()
+            .find(|family| family.id() == 1)
+            .expect("family 1 exists");
+        engine.flush_cf(&family).expect("retire the held memtable");
+
+        // Act
+        let rejection = commit_row(&engine, 2, 1).expect_err("retired memory is still held");
+
+        // Assert
+        assert!(is_memory_admission_rejection(&rejection, 2), "{rejection}");
+        assert!(rows.next().is_some(), "the scan outlives the rejection");
+    }
 
     #[test]
     fn should_accept_only_the_pinned_family_specific_pre_wal_rejection() {

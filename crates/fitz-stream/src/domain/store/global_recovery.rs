@@ -19,12 +19,14 @@ impl StreamStore {
         self.recover_global_ordering_locked(family, None)
     }
 
-    /// The caller holds this family's sequencing mutex.
+    /// The caller holds this family's sequencing mutex. `deadline` is the DROP
+    /// request's deadline when a DROP runs the recovery.
     pub(super) fn recover_global_ordering_locked(
         &self,
         family: u64,
         deadline: Option<std::time::Instant>,
     ) -> Result<(), String> {
+        let admission = super::write_admission::StreamWriteAdmission::within_drop(family, deadline);
         loop {
             let (txn, repaired_head) = self.prepare_global_recovery(family)?;
             match txn.commit(self.sync_write_options) {
@@ -33,6 +35,9 @@ impl StreamStore {
                     if deadline.is_some_and(|limit| std::time::Instant::now() >= limit) {
                         return Err(super::drop_mutation::timeout());
                     }
+                }
+                Err(error) if admission.is_rejection(&error) => {
+                    admission.wait_after_rejection(&self.db)?;
                 }
                 Err(error) => return Err(format!("commit global recovery failed: {error:?}")),
             }

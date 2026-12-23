@@ -65,6 +65,7 @@ mod global_ordering;
 mod global_recovery_and_filters;
 mod group_commit;
 mod maintenance_and_payloads;
+mod memory_pressure;
 mod model_based;
 mod offsets_and_reads;
 mod overflow_and_recovery;

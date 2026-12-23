@@ -48,6 +48,11 @@ impl StreamStore {
         &self,
         items: &[GroupCommitItem<'_>],
     ) -> Vec<Result<CommitResponse, String>> {
+        let Some(first) = items.first() else {
+            return Vec::new();
+        };
+        // One budget for the whole group, however often storage rejects it.
+        let admission = super::write_admission::StreamWriteAdmission::new(first.params.family);
         let mut results: Vec<Option<Result<CommitResponse, String>>> =
             (0..items.len()).map(|_| None).collect();
         let mut members: Vec<usize> = (0..items.len()).collect();
@@ -70,10 +75,7 @@ impl StreamStore {
                     }
                 }
                 GroupAttempt::Retry => {
-                    let family = items[members[0]].params.family;
-                    if let Err(error) =
-                        super::write_admission::StreamWriteAdmission::new(family).wait(&self.db)
-                    {
+                    if let Err(error) = admission.wait_after_rejection(&self.db) {
                         for index in members.drain(..) {
                             results[index] = Some(Err(error.clone()));
                         }
@@ -295,10 +297,7 @@ impl StreamStore {
     fn commit_group_tx(&self, family: u64, txn: cntryl_midge::Transaction) -> Option<GroupAttempt> {
         match self.commit_promotion_frontier_tx(txn, family, StreamWriteMode::Sync) {
             Ok(()) => None,
-            Err(PromotionTransactionFailure::AdmissionRejected) => {
-                super::write_admission::StreamWriteAdmission::new(family).rejected();
-                Some(GroupAttempt::Retry)
-            }
+            Err(PromotionTransactionFailure::AdmissionRejected) => Some(GroupAttempt::Retry),
             Err(PromotionTransactionFailure::Ambiguous(error)) => Some(GroupAttempt::Ambiguous(
                 match self.recover_global_ordering_after_unknown_commit(family) {
                     Ok(()) => error,

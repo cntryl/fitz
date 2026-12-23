@@ -525,9 +525,8 @@ impl StreamStore {
             match self.commit_promotion_frontier_tx(txn, params.family, params.mode) {
                 Ok(()) => break resource_meta_after,
                 Err(PromotionTransactionFailure::AdmissionRejected) => {
-                    admission.rejected();
                     admission
-                        .wait(&self.db)
+                        .wait_after_rejection(&self.db)
                         .map_err(PromotionCommitFailure::Retryable)?;
                 }
                 Err(PromotionTransactionFailure::WriteConflict) => {
