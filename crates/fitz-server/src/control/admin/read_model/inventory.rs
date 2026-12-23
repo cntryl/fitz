@@ -95,7 +95,6 @@ impl AdminReadModel {
                 }
             };
         }
-        append_rows!("kv", kv, kv_transactions_rows);
         append_rows!("stream", stream, streams_rows);
         append_rows!("notice", notice, notice_subscriptions_rows);
         append_rows!("notice", notice, notice_routes_rows);
@@ -103,6 +102,13 @@ impl AdminReadModel {
         append_rows!("rpc", rpc, rpc_workers_rows);
         append_rows!("rpc", rpc, rpc_pending_rows);
         let start = identity.unwrap_or_else(|| scope.start());
+        if scope.allows_domain("kv") {
+            append(
+                "kv",
+                self.kv
+                    .resources_from(&start, scan_limit, |key| scope.contains(key)),
+            );
+        }
         if scope.allows_domain("lease") {
             append(
                 "lease",
