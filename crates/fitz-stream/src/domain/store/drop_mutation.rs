@@ -296,13 +296,18 @@ impl StreamStore {
             if Instant::now() >= deadline {
                 return Err(timeout());
             }
-            self.inspect_and_activate_layout_for_family(u64::from(family))?;
+            self.inspect_and_activate_layout_for_family_detailed(u64::from(family), Some(deadline))
+                .map_err(super::LayoutActivationFailure::into_string)?;
             self.recover_global_ordering_locked(u64::from(family), Some(deadline))?;
         }
         let options = match mode {
             StreamWriteMode::Sync => self.sync_write_options,
             StreamWriteMode::Buffered => self.buffered_write_options,
         };
+        let admission = super::write_admission::StreamWriteAdmission::within_drop(
+            u64::from(family),
+            Some(deadline),
+        );
         loop {
             if Instant::now() >= deadline {
                 return Err(timeout());
@@ -314,21 +319,8 @@ impl StreamStore {
             match Self::commit_storage_transaction(transaction, options) {
                 Ok(()) => return Ok(()),
                 Err(cntryl_midge::MidgeError::WriteConflict(_)) => {}
-                Err(error)
-                    if fitz_storage::storage::write_admission::is_l0_admission_rejection(
-                        &error, family,
-                    ) =>
-                {
-                    let remaining = deadline.saturating_duration_since(Instant::now());
-                    if remaining.is_zero()
-                        || !self
-                            .db
-                            .wait_for_write_stall_clear(family, remaining)
-                            .map_err(|error| error.to_string())?
-                    {
-                        return Err(timeout());
-                    }
-                    std::thread::yield_now();
+                Err(error) if admission.is_rejection(&error) => {
+                    admission.wait_after_rejection(&self.db)?;
                 }
                 Err(error) => return Err(format!("Stream DROP commit failed: {error:?}")),
             }

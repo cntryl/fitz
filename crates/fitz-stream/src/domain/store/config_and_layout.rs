@@ -276,7 +276,7 @@ impl StreamStore {
             if family.id() == 0 {
                 continue;
             }
-            self.inspect_and_activate_layout_for_family_detailed(u64::from(family.id()))
+            self.inspect_and_activate_layout_for_family_detailed(u64::from(family.id()), None)
                 .map_err(LayoutActivationFailure::into_string)?;
         }
 
@@ -529,14 +529,19 @@ impl StreamStore {
     }
 
     pub(super) fn inspect_and_activate_layout_for_family(&self, family: u64) -> Result<(), String> {
-        self.inspect_and_activate_layout_for_family_detailed(family)
+        self.inspect_and_activate_layout_for_family_detailed(family, None)
             .map_err(LayoutActivationFailure::into_string)
     }
 
+    /// `drop_deadline` is the DROP request's deadline when a DROP activates the
+    /// family.
     pub(super) fn inspect_and_activate_layout_for_family_detailed(
         &self,
         family: u64,
+        drop_deadline: Option<std::time::Instant>,
     ) -> Result<(), LayoutActivationFailure> {
+        let admission =
+            super::write_admission::StreamWriteAdmission::within_drop(family, drop_deadline);
         loop {
             let marker_key = encode_stream_layout_marker_key();
             let mut txn = self
@@ -565,8 +570,10 @@ impl StreamStore {
                     ));
                 }
 
-                Self::ensure_cursor_state(&self.db, family, self.sync_write_options)?;
-                return Ok(());
+                // An open snapshot keeps flushed memtables in memory, which can
+                // hold the very pressure the cursor write would wait out.
+                drop(txn);
+                return self.ensure_cursor_state(family, &admission);
             }
 
             if Self::txn_has_stream_data(&txn).map_err(LayoutActivationFailure::Other)? {
@@ -596,6 +603,12 @@ impl StreamStore {
             match txn.commit(self.sync_write_options) {
                 Ok(()) => {}
                 Err(cntryl_midge::MidgeError::WriteConflict(_)) => continue,
+                Err(error) if admission.is_rejection(&error) => {
+                    admission
+                        .wait_after_rejection(&self.db)
+                        .map_err(LayoutActivationFailure::Other)?;
+                    continue;
+                }
                 Err(error) => {
                     return Err(LayoutActivationFailure::Other(format!(
                         "midge commit error: {error:?}"
@@ -603,41 +616,48 @@ impl StreamStore {
                 }
             }
 
-            Self::ensure_cursor_state(&self.db, family, self.sync_write_options)?;
-
-            return Ok(());
+            return self.ensure_cursor_state(family, &admission);
         }
     }
 
     fn ensure_cursor_state(
-        db: &fitz_storage::storage::FitzStorageEngine,
+        &self,
         family: u64,
-        write_options: cntryl_midge::WriteOptions,
+        admission: &super::write_admission::StreamWriteAdmission,
     ) -> Result<(), LayoutActivationFailure> {
-        let mut txn = db
-            .begin_tx(
-                u64_to_u32_saturating(family),
-                cntryl_midge::TransactionMode::ReadWrite,
-            )
-            .map_err(|error| {
-                LayoutActivationFailure::Other(format!("cursor tx failed: {error:?}"))
+        loop {
+            let mut txn = self
+                .db
+                .begin_tx(
+                    u64_to_u32_saturating(family),
+                    cntryl_midge::TransactionMode::ReadWrite,
+                )
+                .map_err(|error| {
+                    LayoutActivationFailure::Other(format!("cursor tx failed: {error:?}"))
+                })?;
+            let key = encode_cursor_state_key();
+            let state = txn.get(&key).map_err(|error| {
+                LayoutActivationFailure::Other(format!("cursor read failed: {error:?}"))
             })?;
-        let key = encode_cursor_state_key();
-        let state = txn.get(&key).map_err(|error| {
-            LayoutActivationFailure::Other(format!("cursor read failed: {error:?}"))
-        })?;
-        if let Some(state) = state {
-            Self::validate_cursor_state(&state)
-                .map_err(|(_, error)| LayoutActivationFailure::Other(error))?;
-        } else {
+            if let Some(state) = state {
+                return Self::validate_cursor_state(&state)
+                    .map_err(|(_, error)| LayoutActivationFailure::Other(error));
+            }
             txn.put(key, vec![1, 1], None).map_err(|error| {
                 LayoutActivationFailure::Other(format!("cursor write failed: {error:?}"))
             })?;
-            txn.commit(write_options).map_err(|error| {
-                LayoutActivationFailure::Other(format!("cursor commit failed: {error:?}"))
-            })?;
+            match txn.commit(self.sync_write_options) {
+                Ok(()) => return Ok(()),
+                Err(error) if admission.is_rejection(&error) => admission
+                    .wait_after_rejection(&self.db)
+                    .map_err(LayoutActivationFailure::Other)?,
+                Err(error) => {
+                    return Err(LayoutActivationFailure::Other(format!(
+                        "cursor commit failed: {error:?}"
+                    )))
+                }
+            }
         }
-        Ok(())
     }
 
     pub(super) fn txn_has_stream_data(txn: &cntryl_midge::Transaction) -> Result<bool, String> {
