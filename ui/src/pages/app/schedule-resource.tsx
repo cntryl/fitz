@@ -14,7 +14,7 @@ import {
   QueryRefreshingState,
 } from "@/components/shared/query-state";
 import { createScheduleResourceQuery } from "@/features/schedule/schedule-query";
-import { decodeScheduleParam, formatScheduleTimestamp } from "@/features/schedule/schedule-format";
+import { formatScheduleTimestamp } from "@/features/schedule/schedule-format";
 import { formatNumber, formatRelativeTime } from "@/shared/format";
 import { domainResourceHref } from "@/shared/navigation/domains";
 
@@ -82,11 +82,8 @@ function schedulePageHref(
 
 export default function ScheduleResourcePage() {
   const route = currentRoute();
-  const ref = {
-    area: decodeScheduleParam(route.params.area),
-    realm: decodeScheduleParam(route.params.realm),
-    resource: decodeScheduleParam(route.params.resource),
-  };
+  const { area, realm, resource } = route.params;
+  const ref = { area, realm, resource };
   const offset = parseOffset(route.query.get("offset"));
   const query = createScheduleResourceQuery({
     ...ref,
@@ -113,7 +110,7 @@ export default function ScheduleResourcePage() {
         />
 
         <Show when={!data && query.loading}>
-          <QueryLoadingState description="Loading schedules..." />
+          <QueryLoadingState layout="inventory" description="Loading schedules..." />
         </Show>
 
         <Show when={!data && query.error}>

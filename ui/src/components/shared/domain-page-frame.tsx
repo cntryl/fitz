@@ -6,42 +6,14 @@ export interface DomainPageFrameProps {
   children?: unknown;
 }
 
-function routePageTitle(main: HTMLElement, explicitTitle?: string) {
-  const titleSource =
-    explicitTitle === undefined
-      ? (main.querySelector(".domain-header-title-row > span:first-child") ??
-        main.querySelector("h1"))
-      : null;
-  const pageTitle = explicitTitle?.trim() || titleSource?.textContent?.trim();
-
+export function setPageTitle(title: string) {
+  const pageTitle = title.trim();
   document.title = pageTitle ? `${pageTitle} · Fitz Admin` : "Fitz Admin";
 }
 
 export function manageRoutePageContext(explicitTitle?: string) {
-  if (typeof document === "undefined") return;
-
-  let cancelled = false;
-  let observer: MutationObserver | null = null;
-
-  queueMicrotask(() => {
-    if (cancelled) return;
-
-    const main = document.getElementById("main-content");
-    if (!(main instanceof HTMLElement)) return;
-
-    routePageTitle(main, explicitTitle);
-    main.focus({ preventScroll: true });
-
-    if (explicitTitle === undefined) {
-      observer = new MutationObserver(() => routePageTitle(main));
-      observer.observe(main, { childList: true, characterData: true, subtree: true });
-    }
-  });
-
-  return () => {
-    cancelled = true;
-    observer?.disconnect();
-  };
+  if (explicitTitle !== undefined) setPageTitle(explicitTitle);
+  document.getElementById("main-content")?.focus({ preventScroll: true });
 }
 
 export default function DomainPageFrame({ children }: DomainPageFrameProps) {

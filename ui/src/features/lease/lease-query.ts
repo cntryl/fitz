@@ -1,9 +1,6 @@
 import { createQuery, defineQuery, queryScope } from "@askrjs/askr/data";
 import { leaseService } from "./lease-service";
-import {
-  currentRouteFamilySegment,
-  DEFAULT_ROUTE_FAMILY_SEGMENT,
-} from "@/shared/navigation/domains";
+import { currentRouteFamilySegment } from "@/shared/navigation/domains";
 import type {
   LeaseAreaResourceRows,
   LeaseOverview,
@@ -13,7 +10,7 @@ import type {
 
 const leaseQueries = queryScope("lease");
 
-export const LEASE_OVERVIEW_KEY = leaseQueries.key("overview", DEFAULT_ROUTE_FAMILY_SEGMENT);
+export const LEASE_OVERVIEW_KEY = leaseQueries.prefix("overview");
 export const LEASE_INVENTORY_KEY = LEASE_OVERVIEW_KEY;
 
 export function leaseOverviewQueryKey(family = currentRouteFamilySegment()) {

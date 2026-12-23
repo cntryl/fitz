@@ -73,7 +73,7 @@ export function filterDrilldownRows<Row>(
   const filter = searchValue.trim().toLowerCase();
 
   return filter.length === 0
-    ? [...rows]
+    ? rows
     : rows.filter((row) => searchText(row).toLowerCase().includes(filter));
 }
 
@@ -89,7 +89,7 @@ export function sortDrilldownRows<Row>(
   sort: DomainDrilldownSortState | null,
 ) {
   if (!sort) {
-    return [...rows];
+    return rows;
   }
 
   const column = metricColumns.find(
@@ -97,7 +97,7 @@ export function sortDrilldownRows<Row>(
   );
 
   if (!column) {
-    return [...rows];
+    return rows;
   }
 
   return rows
@@ -165,9 +165,7 @@ export default function DomainDrilldownTable<Row>({
   const searchable = Boolean(onSearchChange);
   const rowText = searchText ?? primaryText;
   const routeFilter = searchValue.trim().toLowerCase();
-  const filteredRows = searchable
-    ? filterDrilldownRows(allRows, searchValue, rowText)
-    : [...allRows];
+  const filteredRows = searchable ? filterDrilldownRows(allRows, searchValue, rowText) : allRows;
   const rows = sortDrilldownRows(filteredRows, metricColumns, currentSort);
   const hasMetrics = metricColumns.length > 0;
   const secondaryColumns = metricColumns.filter((column) => column.priority === "secondary");
@@ -294,7 +292,7 @@ export default function DomainDrilldownTable<Row>({
           class="domain-resource-data-table"
           dataHasMetrics={hasMetrics}
           columns={columns}
-          getKey={(row) => rowKey(row)}
+          getKey={rowKey}
           onRowClick={(row, _rowIndex, _rowKey, event) => {
             if (!shouldIgnoreRowClick(event)) {
               onRowOpen(row);

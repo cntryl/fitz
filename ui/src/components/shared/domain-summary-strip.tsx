@@ -41,7 +41,7 @@ export default function DomainSummaryStrip({
 
   return (
     <Section
-      className={`domain-summary-strip${className ? ` ${className}` : ""}`}
+      class={`domain-summary-strip${className ? ` ${className}` : ""}`}
       direction="column"
       gap="sm"
       paddingY="0"
@@ -49,7 +49,7 @@ export default function DomainSummaryStrip({
       aria-labelledby={titleId}
     >
       {title || description ? (
-        <Block as="header" className="domain-summary-header">
+        <Block as="header" class="domain-summary-header">
           {title ? <h2 id={titleId}>{title}</h2> : null}
           {description ? (
             <Text tone="muted" size="sm">
@@ -58,8 +58,8 @@ export default function DomainSummaryStrip({
           ) : null}
         </Block>
       ) : null}
-      <Block className="domain-summary-items">
-        <For each={items as DomainSummaryItem[]} by={(item) => item.label}>
+      <Block class="domain-summary-items">
+        <For each={items} by={(item) => item.label}>
           {(item) => (
             <Card class="domain-summary-item" padding="sm" variant="default">
               <CardContent>

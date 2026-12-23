@@ -19,16 +19,6 @@ import type { RpcCallObservation } from "@/adapters";
 import { createRpcOperationQuery } from "@/features/rpc/rpc-query";
 import { formatDisplayValue, formatNumber, formatTimestamp } from "@/shared/format";
 
-function decodeParam(value: string | undefined) {
-  if (!value) return "";
-
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
-
 function parseLimit(value: string | null) {
   const parsed = Number(value ?? 50);
   return Number.isFinite(parsed) ? Math.max(1, Math.min(100, Math.floor(parsed))) : 50;
@@ -87,7 +77,12 @@ function RpcCallEvidenceList(props: { rows: RpcCallObservation[] }) {
       ariaLabel="Live call evidence"
       class="domain-resource-data-table"
       columns={callColumns}
-      getKey={(row, index) => `${index}-${row.correlation_id ?? row.state}`}
+      getKey={(row, index) =>
+        row.correlation_id ??
+        (row.worker_session_id
+          ? JSON.stringify([row.worker_session_id, row.registered_at])
+          : "anonymous-" + index)
+      }
       rows={props.rows}
     />
   );
@@ -95,10 +90,7 @@ function RpcCallEvidenceList(props: { rows: RpcCallObservation[] }) {
 
 export default function RpcOperationPage() {
   const route = currentRoute();
-  const realm = decodeParam(route.params.realm);
-  const area = decodeParam(route.params.area);
-  const resource = decodeParam(route.params.resource);
-  const operation = decodeParam(route.params.operation);
+  const { realm, area, resource, operation } = route.params;
   const limit = parseLimit(route.query.get("limit"));
   const query = createRpcOperationQuery({ area, limit, operation, realm, resource });
   const data = query.data;
@@ -125,7 +117,7 @@ export default function RpcOperationPage() {
           )}
         />
         <Show when={!data && query.loading}>
-          <QueryLoadingState description="Loading RPC operation..." />
+          <QueryLoadingState layout="detail" factCount={3} description="Loading RPC operation..." />
         </Show>
         <Show when={!data && query.error}>
           <QueryErrorState

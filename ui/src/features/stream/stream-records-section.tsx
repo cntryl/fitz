@@ -107,7 +107,7 @@ export default function StreamRecordsSection({
           Refresh records
         </Button>
       </Block>
-      <Show when={recordsQuery.loading}>
+      <Show when={recordsQuery.loading && !recordsWindow}>
         <QueryLoadingState description="Loading committed stream records..." />
       </Show>
       <Show when={recordsQuery.refreshing}>

@@ -49,16 +49,6 @@ const noticeMetricColumns: readonly DomainResourceMetricColumn[] = [
   },
 ];
 
-function decodeParam(value: string | undefined) {
-  if (!value) return undefined;
-
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
-
 function parseLimit(value: string | null) {
   if (!value) return 50;
 
@@ -133,7 +123,7 @@ function NoticeResourcePage(props: { realm: string; area: string; resource: stri
           status={queryHeaderStatus(rowsQuery)}
         />
         <Show when={!data && rowsQuery.loading}>
-          <QueryLoadingState description="Loading notice operation rows..." />
+          <QueryLoadingState layout="inventory" description="Loading notice operation rows..." />
         </Show>
         <Show when={!data && rowsQuery.error}>
           <QueryErrorState
@@ -171,15 +161,10 @@ function NoticeResourcePage(props: { realm: string; area: string; resource: stri
 
 export default function NoticePage() {
   const route = currentRoute();
-  const realm = decodeParam(route.params.realm);
-  const area = decodeParam(route.params.area);
-  const resource = decodeParam(route.params.resource);
-  const operation = decodeParam(route.params.operation);
+  const { realm, area, resource, operation } = route.params;
 
   if (realm && area && resource && operation) {
-    return (
-      <NoticeOperationPage area={area} operation={operation} realm={realm} resource={resource} />
-    );
+    return <NoticeOperationPage />;
   }
 
   if (realm && area && resource) {

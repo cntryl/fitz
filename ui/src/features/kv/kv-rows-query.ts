@@ -23,7 +23,7 @@ export function kvRowsQueryKey(
     scope.area,
     scope.resource,
     state.startsWith,
-    state.cursor ?? "start",
+    state.cursor ?? null,
     state.limit,
   );
 }

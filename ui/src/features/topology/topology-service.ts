@@ -10,7 +10,10 @@ async function getOverview(
 ): Promise<MessagingTopologyOverview> {
   const response = await apiv1.getFamilyTopology(apiParams({ family }, options));
 
-  return mapMessagingTopology(unwrapResponse(response, "Unable to load messaging topology"));
+  return mapMessagingTopology(
+    unwrapResponse(response, "Unable to load messaging topology"),
+    family,
+  );
 }
 
 export const topologyService = {

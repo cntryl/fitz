@@ -422,7 +422,6 @@ function buildSummaryShortcuts(families: MetricFamily[]) {
       label: shortcut.label,
       query: shortcut.query,
       count: families.filter((family) => shortcut.test(family.name.toLowerCase())).length,
-      test: shortcut.test,
     }))
     .filter((shortcut) => shortcut.count > 0);
 }
@@ -452,39 +451,151 @@ function MetricsShortcuts({
         )}
       </For>
 
-      <For each={filterValue.length > 0 ? ["clear"] : []} by={() => "clear-filters"}>
-        {() => (
-          <Button
-            size="sm"
-            class="metrics-shortcut"
-            variant="ghost"
-            onPress={() => {
-              setFilter("");
-              queueMicrotask(() => document.getElementById("metrics-filter")?.focus());
-            }}
-          >
-            Clear filters
-          </Button>
-        )}
-      </For>
+      <Show when={filterValue}>
+        <Button
+          size="sm"
+          class="metrics-shortcut"
+          variant="ghost"
+          onPress={() => {
+            setFilter("");
+            queueMicrotask(() => document.getElementById("metrics-filter")?.focus());
+          }}
+        >
+          Clear filters
+        </Button>
+      </Show>
     </div>
   );
 }
 
-export default function MetricsPage() {
-  const payloadOpen = state(false);
-  const metrics = createMetricsOverviewQuery();
-  const filter = () => currentRoute().query.get("q") ?? "";
+const sampleColumns: readonly DataTableColumn<MetricsSampleRow>[] = [
+  {
+    id: "metric",
+    header: "Metric",
+    width: "60%",
+    cellComponent: ({ row }) => (
+      <TitledCell subtitle={row.labels}>
+        <span class="metrics-family-cell">{row.family}</span>
+      </TitledCell>
+    ),
+  },
+  {
+    id: "type",
+    header: "Type",
+    width: "18%",
+    cellComponent: ({ row }) => <span>{row.type}</span>,
+  },
+  {
+    id: "value",
+    header: "Value",
+    width: "22%",
+    cellComponent: ({ row }) => (
+      <Text
+        as="span"
+        class="metrics-value-cell"
+        font="mono"
+        numeric="tabular"
+        size="sm"
+        title={String(row.value)}
+        weight="medium"
+      >
+        {row.value}
+      </Text>
+    ),
+  },
+];
+
+function sampleKey(row: MetricsSampleRow) {
+  return JSON.stringify([row.family, row.labels]);
+}
+
+function MetricSamples({ families }: { families: MetricFamily[] }) {
+  const filter = currentRoute().query.get("q") ?? "";
+  const filterValue = filter.trim().toLowerCase();
   const setFilter = (value: string) => updateRouteQuery({ q: value || null });
+  const sampleRows = buildRows(families, filterValue);
+  const sampleCount = families.reduce((sum, family) => sum + family.samples.length, 0);
+  const shortcutCards = buildSummaryShortcuts(families);
+
+  return (
+    <Card padding="sm" variant="default">
+      <CardHeader>
+        <CardTitle titleAs="h2">Metric samples</CardTitle>
+        <CardDescription role="status" aria-live="polite" aria-atomic="true">
+          {sampleRows.length === 0
+            ? `${formatNumber(sampleRows.length)} visible samples`
+            : `Showing ${formatNumber(sampleRows.length)} of ${formatNumber(sampleCount)} samples`}
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <div class="metrics-toolbar">
+          <div class="metrics-filter">
+            <Input
+              id="metrics-filter"
+              aria-label="Filter metrics"
+              placeholder="Search metric families"
+              type="search"
+              value={filter}
+              onInput={(event: Event) => setFilter((event.target as HTMLInputElement).value)}
+            />
+          </div>
+
+          <MetricsShortcuts
+            filterValue={filterValue}
+            setFilter={setFilter}
+            shortcutCards={shortcutCards}
+          />
+        </div>
+        {sampleRows.length === 0 ? (
+          <QueryEmptyState
+            title={filterValue.length > 0 ? "No matching metrics" : "No metrics available"}
+            description={
+              filterValue.length > 0
+                ? `No metric families match "${filterValue}". Use clear filters to return to the full table.`
+                : "No metric families were returned in this snapshot."
+            }
+          />
+        ) : (
+          <DataTable<MetricsSampleRow>
+            ariaLabel="Metric samples"
+            class="metrics-sample-data-table"
+            columns={sampleColumns}
+            getKey={sampleKey}
+            rows={sampleRows}
+          />
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function MetricsPayload({ raw }: { raw: string }) {
+  const [open, setOpen] = state(false);
+  return (
+    <section class="domain-section metrics-structured-payload">
+      <Collapsible open={open()} onOpenChange={setOpen}>
+        <div class="domain-section-header">
+          <div>
+            <h2>Structured payload</h2>
+            <p>Exact route-family JSON snapshot for copy, diffing, and troubleshooting.</p>
+          </div>
+          <CollapsibleTrigger asChild>
+            <Button variant="outline">View structured payload</Button>
+          </CollapsibleTrigger>
+        </div>
+        <CollapsibleContent>
+          <pre class="resource-raw">{raw}</pre>
+        </CollapsibleContent>
+      </Collapsible>
+    </section>
+  );
+}
+
+export default function MetricsPage() {
+  const metrics = createMetricsOverviewQuery();
   const data = metrics.data;
-  const filterValue = filter().trim().toLowerCase();
   const familyIndex = data ? buildFamilyIndex(data.families) : null;
   const queueCounts = familyIndex ? queueMessageCounts(familyIndex) : [];
-  const families =
-    data?.families.filter((family) => familyNameMatches(family.name.toLowerCase(), filterValue)) ??
-    [];
-  const sampleRows = data ? buildRows(data.families, filterValue) : [];
-  const sampleCount = data?.families.reduce((sum, family) => sum + family.samples.length, 0) ?? 0;
   const snapshotSummary = familyIndex ? summarizeSnapshot(familyIndex) : null;
   const rawSummaryCards = familyIndex ? familyCardMetrics(familyIndex) : emptySummaryCards;
   const summaryCards = {
@@ -498,43 +609,6 @@ export default function MetricsPage() {
     (sum, metricsForCategory) => sum + metricsForCategory.length,
     0,
   );
-  const shortcutCards = data ? buildSummaryShortcuts(data.families) : [];
-  const sampleColumns: readonly DataTableColumn<MetricsSampleRow>[] = [
-    {
-      id: "metric",
-      header: "Metric",
-      width: "60%",
-      cellComponent: ({ row }) => (
-        <TitledCell subtitle={row.labels}>
-          <span class="metrics-family-cell">{row.family}</span>
-        </TitledCell>
-      ),
-    },
-    {
-      id: "type",
-      header: "Type",
-      width: "18%",
-      cellComponent: ({ row }) => <span>{row.type}</span>,
-    },
-    {
-      id: "value",
-      header: "Value",
-      width: "22%",
-      cellComponent: ({ row }) => (
-        <Text
-          as="span"
-          class="metrics-value-cell"
-          font="mono"
-          numeric="tabular"
-          size="sm"
-          title={String(row.value)}
-          weight="medium"
-        >
-          {row.value}
-        </Text>
-      ),
-    },
-  ];
   const headerStatus: { label: string; tone: MetricsHeaderTone } = snapshotSummary
     ? {
         label: metrics.refreshing ? "Refreshing" : metrics.stale ? "Stale" : snapshotSummary.label,
@@ -567,10 +641,7 @@ export default function MetricsPage() {
         />
 
         <Show when={!data && metrics.loading}>
-          <QueryLoadingState
-            title="Loading metrics snapshot"
-            description="Reading the current structured route-family metrics snapshot."
-          />
+          <QueryLoadingState layout="metrics" description="Loading metrics snapshot..." />
         </Show>
 
         <Show when={!data && metrics.error}>
@@ -652,79 +723,9 @@ export default function MetricsPage() {
                 ) : null}
               </section>
 
-              <Card padding="sm" variant="default">
-                <CardHeader>
-                  <CardTitle titleAs="h2">Metric samples</CardTitle>
-                  <CardDescription role="status" aria-live="polite" aria-atomic="true">
-                    {data
-                      ? families.length === 0
-                        ? `${formatNumber(sampleRows.length)} visible samples`
-                        : `Showing ${formatNumber(sampleRows.length)} of ${formatNumber(sampleCount)} samples`
-                      : "Loading metric samples"}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <div class="metrics-toolbar">
-                    <div class="metrics-filter">
-                      <Input
-                        id="metrics-filter"
-                        aria-label="Filter metrics"
-                        placeholder="Search metric families"
-                        type="search"
-                        value={filter()}
-                        onInput={(event: Event) =>
-                          setFilter((event.target as HTMLInputElement).value)
-                        }
-                      />
-                    </div>
+              <MetricSamples families={data.families} />
 
-                    <MetricsShortcuts
-                      filterValue={filterValue}
-                      setFilter={setFilter}
-                      shortcutCards={shortcutCards}
-                    />
-                  </div>
-                  {data && sampleRows.length === 0 ? (
-                    <QueryEmptyState
-                      title={
-                        filterValue.length > 0 ? "No matching metrics" : "No metrics available"
-                      }
-                      description={
-                        filterValue.length > 0
-                          ? `No metric families match "${filterValue}". Use clear filters to return to the full table.`
-                          : "No metric families were returned in this snapshot."
-                      }
-                    />
-                  ) : (
-                    <DataTable<MetricsSampleRow>
-                      ariaLabel="Metric samples"
-                      class="metrics-sample-data-table"
-                      columns={sampleColumns}
-                      getKey={(row) => `${row.family}:${row.labels}:${row.value}`}
-                      rows={sampleRows}
-                    />
-                  )}
-                </CardContent>
-              </Card>
-
-              <section class="domain-section metrics-structured-payload">
-                <Collapsible open={payloadOpen()} onOpenChange={(open) => payloadOpen.set(open)}>
-                  <div class="domain-section-header">
-                    <div>
-                      <h2>Structured payload</h2>
-                      <p>
-                        Exact route-family JSON snapshot for copy, diffing, and troubleshooting.
-                      </p>
-                    </div>
-                    <CollapsibleTrigger asChild>
-                      <Button variant="outline">View structured payload</Button>
-                    </CollapsibleTrigger>
-                  </div>
-                  <CollapsibleContent>
-                    <pre class="resource-raw">{data.raw}</pre>
-                  </CollapsibleContent>
-                </Collapsible>
-              </section>
+              <MetricsPayload raw={data.raw} />
             </Block>
           )}
         </Show>

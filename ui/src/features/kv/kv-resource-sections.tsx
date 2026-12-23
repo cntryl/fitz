@@ -70,6 +70,30 @@ export function rowsHref(
   return `${domainResourceHref("kv", scope)}?${query.toString()}`;
 }
 
+const rowColumns: readonly DataTableColumn<KvCommittedPair>[] = [
+  {
+    id: "key",
+    header: "Key",
+    width: "80%",
+    cellComponent: ({ row }) => (
+      <TitledCell
+        title={row.key.base64}
+        subtitle={`${bytePreview(row.value)} (${bytePreviewKind(row.value)}) · key ${formatNumber(
+          row.key.lenBytes,
+        )} B · value ${formatNumber(row.value.lenBytes)} B`}
+      >
+        {bytePreview(row.key)} ({bytePreviewKind(row.key)})
+      </TitledCell>
+    ),
+  },
+  {
+    id: "actions",
+    header: "Action",
+    width: "20%",
+    cellComponent: ({ row }) => <CopyTextButton label="Copy value" text={bytePreview(row.value)} />,
+  },
+];
+
 export interface KvRowsSectionProps {
   cursor: string | null;
   cursorTrail: readonly string[];
@@ -93,31 +117,6 @@ export function KvRowsSection({
 }: KvRowsSectionProps) {
   const rowsQuery = createKvRowsQuery(scope, { cursor, limit, startsWith });
   const rows = rowsQuery.data?.items ?? [];
-  const rowColumns: readonly DataTableColumn<KvCommittedPair>[] = [
-    {
-      id: "key",
-      header: "Key",
-      width: "80%",
-      cellComponent: ({ row }) => (
-        <TitledCell
-          title={row.key.base64}
-          subtitle={`${bytePreview(row.value)} (${bytePreviewKind(row.value)}) · key ${formatNumber(
-            row.key.lenBytes,
-          )} B · value ${formatNumber(row.value.lenBytes)} B`}
-        >
-          {bytePreview(row.key)} ({bytePreviewKind(row.key)})
-        </TitledCell>
-      ),
-    },
-    {
-      id: "actions",
-      header: "Action",
-      width: "20%",
-      cellComponent: ({ row }) => (
-        <CopyTextButton label="Copy value" text={bytePreview(row.value)} />
-      ),
-    },
-  ];
   const nextCursor = rowsQuery.data?.nextCursor ?? null;
   const previousCursor = cursorTrail[cursorTrail.length - 1] ?? null;
   const previousCursorTrail = cursorTrail.slice(0, -1);
@@ -135,7 +134,7 @@ export function KvRowsSection({
           Refresh rows
         </Button>
       </Block>
-      <Show when={rowsQuery.loading}>
+      <Show when={rowsQuery.loading && !rowsQuery.data}>
         <QueryLoadingState description="Loading committed KV rows..." />
       </Show>
 
@@ -222,28 +221,29 @@ function formatTransactionDetail(transaction: KvTransaction) {
   ].join(" · ");
 }
 
+// Mode, start, and operation count fold under the id so the table never scrolls sideways.
+const transactionColumns: readonly DataTableColumn<KvTransaction>[] = [
+  {
+    id: "transaction",
+    header: "Transaction",
+    width: "72%",
+    cellComponent: ({ row }) => (
+      <TitledCell subtitle={formatTransactionDetail(row)}>{row.txId ?? "--"}</TitledCell>
+    ),
+  },
+  {
+    id: "idle",
+    header: "Idle",
+    width: "28%",
+    cellComponent: ({ row }) => (
+      <span>{row.idleSeconds === undefined ? "--" : `${formatNumber(row.idleSeconds)}s`}</span>
+    ),
+  },
+];
+
 export function KvTransactionsSection({ scope }: { scope: KvResourceScope }) {
   const query = createKvTransactionsQuery(scope);
   const transactions = query.data ?? [];
-  // Mode, start, and operation count fold under the id so the table never scrolls sideways.
-  const transactionColumns: readonly DataTableColumn<KvTransaction>[] = [
-    {
-      id: "transaction",
-      header: "Transaction",
-      width: "72%",
-      cellComponent: ({ row }) => (
-        <TitledCell subtitle={formatTransactionDetail(row)}>{row.txId ?? "--"}</TitledCell>
-      ),
-    },
-    {
-      id: "idle",
-      header: "Idle",
-      width: "28%",
-      cellComponent: ({ row }) => (
-        <span>{row.idleSeconds === undefined ? "--" : `${formatNumber(row.idleSeconds)}s`}</span>
-      ),
-    },
-  ];
 
   return (
     <DomainDataSection id="kv-active-transactions" title="Active transactions">
@@ -269,7 +269,7 @@ export function KvTransactionsSection({ scope }: { scope: KvResourceScope }) {
             ariaLabel="Active transactions"
             class="domain-resource-data-table"
             columns={transactionColumns}
-            getKey={(transaction, index) => `${index}-${transaction.txId ?? "none"}`}
+            getKey={(transaction, index) => transaction.txId ?? "unknown-" + index}
             rows={transactions}
           />
         </Show>
@@ -291,8 +291,8 @@ export function KvValueLookupResult({ lookup, routeFamily, scope }: KvValueLooku
 
   return (
     <Block direction="column" gap="sm">
-      <Show when={valueQuery.loading}>
-        <QueryLoadingState description="Looking up the committed KV value..." />
+      <Show when={valueQuery.loading && !valueResult}>
+        <QueryLoadingState layout="list" description="Looking up the committed KV value..." />
       </Show>
       <Show when={valueQuery.error}>
         <QueryErrorState

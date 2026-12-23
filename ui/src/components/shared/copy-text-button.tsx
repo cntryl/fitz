@@ -3,16 +3,17 @@ import { CheckIcon, CopyIcon } from "@askrjs/lucide";
 import { Button } from "@askrjs/themes/components";
 
 export default function CopyTextButton({ label, text }: { label: string; text: string }) {
-  const [copied, setCopied] = state(false);
+  const copiedText = state<string | null>(null);
+  const copied = copiedText() === text;
 
   async function copyText() {
     if (!navigator.clipboard) return;
 
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(true);
+      copiedText.set(text);
     } catch {
-      setCopied(false);
+      copiedText.set(null);
     }
   }
 
@@ -21,11 +22,11 @@ export default function CopyTextButton({ label, text }: { label: string; text: s
       type="button"
       size="icon"
       variant="ghost"
-      aria-label={copied() ? `${label} copied` : label}
-      title={copied() ? `${label} copied` : label}
+      aria-label={copied ? `${label} copied` : label}
+      title={copied ? `${label} copied` : label}
       onPress={() => void copyText()}
     >
-      {copied() ? (
+      {copied ? (
         <CheckIcon size={14} aria-hidden="true" />
       ) : (
         <CopyIcon size={14} aria-hidden="true" />

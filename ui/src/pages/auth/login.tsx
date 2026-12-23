@@ -1,4 +1,3 @@
-import { state } from "@askrjs/askr";
 import { task, watch } from "@askrjs/askr/resources";
 import { currentRoute, navigate } from "@askrjs/askr/router";
 import {
@@ -12,6 +11,7 @@ import {
   Spinner,
 } from "@askrjs/themes/components";
 import AuthBrand from "@/components/shared/auth-brand";
+import { QueryLoadingState } from "@/components/shared/query-state";
 import { createSignInMutation } from "@/features/session/session-mutation";
 import { createCurrentSessionQuery } from "@/features/session/session-query";
 import { manageRoutePageContext } from "@/components/shared/domain-page-frame";
@@ -44,9 +44,6 @@ function openProvider(next: string) {
 }
 
 export default function Login() {
-  const [username, setUsername] = state("");
-  const [password, setPassword] = state("");
-
   task(() => manageRoutePageContext("Sign in"));
 
   const signIn = createSignInMutation();
@@ -76,7 +73,8 @@ export default function Login() {
     },
   );
 
-  if (currentSession.loading || currentSession.error || currentSession.data?.oidcEnabled) {
+  const checkingOptions = currentSession.loading && !currentSession.data;
+  if (checkingOptions || currentSession.error || currentSession.data?.oidcEnabled) {
     const title = currentSession.error
       ? "Could not verify your session"
       : callbackFailed
@@ -92,10 +90,10 @@ export default function Login() {
         </Block>
         {currentSession.error ? (
           <Button onPress={() => void currentSession.refresh()}>Retry</Button>
-        ) : currentSession.loading || !stopped ? (
-          <Spinner
-            label={currentSession.loading ? "Checking sign-in options" : "Opening sign-in provider"}
-          />
+        ) : checkingOptions ? (
+          <QueryLoadingState layout="form" description="Checking sign-in options" />
+        ) : !stopped ? (
+          <Spinner label="Opening sign-in provider" />
         ) : (
           <Button variant="primary" width="full" onPress={() => openProvider(nextTarget)}>
             {callbackFailed ? "Try again" : "Sign in"}
@@ -108,13 +106,14 @@ export default function Login() {
   async function onSubmit(event: Event) {
     event.preventDefault();
 
-    signIn.reset();
+    if (signIn.pending) return;
+    const credentials = new FormData(event.currentTarget as HTMLFormElement);
+    const username = credentials.get("username");
+    const password = credentials.get("password");
+    if (typeof username !== "string" || typeof password !== "string") return;
 
     try {
-      await signIn.execute({
-        username: username(),
-        password: password(),
-      });
+      await signIn.execute({ username, password });
       navigate(nextTarget, { history: "replace" });
     } catch {
       return;
@@ -156,8 +155,6 @@ export default function Login() {
                 name="username"
                 autocomplete="username"
                 required
-                value={username()}
-                onInput={(event: Event) => setUsername((event.target as HTMLInputElement).value)}
                 placeholder="root"
               />
             </Field>
@@ -170,8 +167,6 @@ export default function Login() {
                 name="password"
                 autocomplete="current-password"
                 required
-                value={password()}
-                onInput={(event: Event) => setPassword((event.target as HTMLInputElement).value)}
                 placeholder="Enter your password"
               />
             </Field>

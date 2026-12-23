@@ -10,45 +10,24 @@ import DomainHeader from "@/components/shared/domain-header";
 import DomainPageFrame from "@/components/shared/domain-page-frame";
 import DomainFacts from "@/components/shared/domain-facts";
 import { queryHeaderStatus } from "@/components/shared/query-header-status";
+import { QueryErrorState, QueryLoadingState } from "@/components/shared/query-state";
 import { createStreamResourceQuery } from "@/features/stream/stream-query";
 import StreamRecordsSection, {
   DEFAULT_RECORDS_LIMIT,
   recordsHref,
+  type StreamRecordsSectionProps,
 } from "@/features/stream/stream-records-section";
 import { formatBytes, formatNumber } from "@/shared/format";
-
-function decodeParam(value: string | undefined) {
-  if (!value) return "";
-
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
 
 function parsePositiveInt(value: string | null, fallback: number) {
   const parsed = Number(value ?? fallback);
   return Number.isFinite(parsed) ? Math.max(0, Math.floor(parsed)) : fallback;
 }
 
-export default function StreamResourcePage() {
-  const route = currentRoute();
-  const scope = {
-    area: decodeParam(route.params.area),
-    realm: decodeParam(route.params.realm),
-    resource: decodeParam(route.params.resource),
-  };
-  const fromOffset = parsePositiveInt(route.query.get("fromOffset"), 0);
-  const limit = Math.min(parsePositiveInt(route.query.get("limit"), DEFAULT_RECORDS_LIMIT), 200);
-  const discriminator = route.query.get("discriminator") ?? "";
+function RecordFilters({ scope, fromOffset, limit, discriminator }: StreamRecordsSectionProps) {
   const [fromOffsetDraft, setFromOffsetDraft] = state(fromOffset.toString());
   const [limitDraft, setLimitDraft] = state(limit.toString());
   const [discriminatorDraft, setDiscriminatorDraft] = state(discriminator);
-  const recordsRequested = hasRowsRequest(route.query, ["fromOffset", "discriminator"]);
-  const detailQuery = createStreamResourceQuery(scope);
-  const detail = detailQuery.data;
-  const headerStatus = queryHeaderStatus(detailQuery);
 
   function applyFilters(event: Event) {
     event.preventDefault();
@@ -60,6 +39,62 @@ export default function StreamResourcePage() {
       }),
     );
   }
+
+  return (
+    <Form onSubmit={applyFilters}>
+      <Block
+        direction={{ base: "column", sm: "row" }}
+        align={{ base: "stretch", sm: "end" }}
+        gap="sm"
+        wrap={true}
+      >
+        <Block direction="column" gap="xs" width={{ base: "full", sm: "auto" }}>
+          <Label for="stream-from-offset">From offset</Label>
+          <Input
+            id="stream-from-offset"
+            min={0}
+            type="number"
+            value={() => fromOffsetDraft()}
+            onInput={(event: Event) => setFromOffsetDraft((event.target as HTMLInputElement).value)}
+          />
+        </Block>
+        <Block direction="column" gap="xs" width={{ base: "full", sm: "auto" }}>
+          <Label for="stream-discriminator">Discriminator</Label>
+          <Input
+            id="stream-discriminator"
+            value={() => discriminatorDraft()}
+            onInput={(event: Event) =>
+              setDiscriminatorDraft((event.target as HTMLInputElement).value)
+            }
+          />
+        </Block>
+        <Block direction="column" gap="xs" width={{ base: "full", sm: "auto" }}>
+          <Label for="stream-limit">Limit</Label>
+          <Input
+            id="stream-limit"
+            min={1}
+            type="number"
+            value={() => limitDraft()}
+            onInput={(event: Event) => setLimitDraft((event.target as HTMLInputElement).value)}
+          />
+        </Block>
+        <Button type="submit">Apply filters</Button>
+      </Block>
+    </Form>
+  );
+}
+
+export default function StreamResourcePage() {
+  const route = currentRoute();
+  const { area, realm, resource } = route.params;
+  const scope = { area, realm, resource };
+  const fromOffset = parsePositiveInt(route.query.get("fromOffset"), 0);
+  const limit = Math.min(parsePositiveInt(route.query.get("limit"), DEFAULT_RECORDS_LIMIT), 200);
+  const discriminator = route.query.get("discriminator") ?? "";
+  const recordsRequested = hasRowsRequest(route.query, ["fromOffset", "discriminator"]);
+  const detailQuery = createStreamResourceQuery(scope);
+  const detail = detailQuery.data;
+  const headerStatus = queryHeaderStatus(detailQuery);
 
   return (
     <DomainPageFrame>
@@ -77,6 +112,16 @@ export default function StreamResourcePage() {
           }}
           status={headerStatus}
         />
+        <Show when={detailQuery.loading && !detail}>
+          <QueryLoadingState layout="facts" factCount={5} description="Loading stream state..." />
+        </Show>
+        <Show when={detailQuery.error && !detail}>
+          <QueryErrorState
+            title="Unable to load stream state"
+            error={detailQuery.error}
+            onRetry={() => detailQuery.refresh()}
+          />
+        </Show>
         {detail ? (
           <DomainFacts
             id="stream-current-state"
@@ -113,50 +158,13 @@ export default function StreamResourcePage() {
           title="Record filters"
           description="Read committed records by from offset, optional discriminator, and limit."
         >
-          <Form onSubmit={applyFilters}>
-            <Block
-              direction={{ base: "column", sm: "row" }}
-              align={{ base: "stretch", sm: "end" }}
-              gap="sm"
-              wrap={true}
-            >
-              <Block direction="column" gap="xs" width={{ base: "full", sm: "auto" }}>
-                <Label for="stream-from-offset">From offset</Label>
-                <Input
-                  id="stream-from-offset"
-                  {...({ min: 0 } as Record<string, unknown>)}
-                  type="number"
-                  value={fromOffsetDraft()}
-                  onInput={(event: Event) =>
-                    setFromOffsetDraft((event.target as HTMLInputElement).value)
-                  }
-                />
-              </Block>
-              <Block direction="column" gap="xs" width={{ base: "full", sm: "auto" }}>
-                <Label for="stream-discriminator">Discriminator</Label>
-                <Input
-                  id="stream-discriminator"
-                  value={discriminatorDraft()}
-                  onInput={(event: Event) =>
-                    setDiscriminatorDraft((event.target as HTMLInputElement).value)
-                  }
-                />
-              </Block>
-              <Block direction="column" gap="xs" width={{ base: "full", sm: "auto" }}>
-                <Label for="stream-limit">Limit</Label>
-                <Input
-                  id="stream-limit"
-                  {...({ min: 1 } as Record<string, unknown>)}
-                  type="number"
-                  value={limitDraft()}
-                  onInput={(event: Event) =>
-                    setLimitDraft((event.target as HTMLInputElement).value)
-                  }
-                />
-              </Block>
-              <Button type="submit">Apply filters</Button>
-            </Block>
-          </Form>
+          <RecordFilters
+            key={JSON.stringify([fromOffset, limit, discriminator])}
+            scope={scope}
+            fromOffset={fromOffset}
+            limit={limit}
+            discriminator={discriminator}
+          />
         </DomainDataSection>
         <Show when={!recordsRequested}>
           <RowsRequestPrompt

@@ -46,7 +46,7 @@ export default function SessionTable({ sessions }: SessionTableProps) {
     />
   );
 
-  const visibleSessions = sessions.slice(0, 500);
+  const visibleSessions = sessions.length > 500 ? sessions.slice(0, 500) : sessions;
 
   return (
     <Show when={sessions.length > 0} fallback={emptyState}>
@@ -56,7 +56,7 @@ export default function SessionTable({ sessions }: SessionTableProps) {
           <p>Each item is one live broker or admin connection and the context reported for it.</p>
         </header>
         <ul class="session-list" aria-label="Live sessions">
-          <For each={visibleSessions} by={(session) => session.key}>
+          <For each={visibleSessions} by={(session) => session.key} rowDeps={[]}>
             {(session) => (
               <li class="session-list-item">
                 <div class="session-list-heading">

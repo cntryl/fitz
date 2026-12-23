@@ -16,16 +16,6 @@ import { createRpcResourceQuery } from "@/features/rpc/rpc-query";
 import type { RpcResourceOperationRows } from "@/features/rpc/rpc-models";
 import { formatNumber } from "@/shared/format";
 
-function decodeParam(value: string | undefined) {
-  if (!value) return "";
-
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
-
 type RpcOperationRow = RpcResourceOperationRows["operations"][number];
 
 const rpcOperationColumns: readonly DomainOperationMetricColumn<RpcOperationRow>[] = [
@@ -63,9 +53,7 @@ const rpcOperationColumns: readonly DomainOperationMetricColumn<RpcOperationRow>
 
 export default function RpcResourcePage() {
   const route = currentRoute();
-  const realm = decodeParam(route.params.realm);
-  const area = decodeParam(route.params.area);
-  const resource = decodeParam(route.params.resource);
+  const { realm, area, resource } = route.params;
   const query = createRpcResourceQuery(realm, area, resource);
   const data = query.data;
   const pendingRequests = data?.totalPendingRequests ?? 0;
@@ -89,7 +77,7 @@ export default function RpcResourcePage() {
           )}
         />
         <Show when={!data && query.loading}>
-          <QueryLoadingState description="Loading RPC operations..." />
+          <QueryLoadingState layout="inventory" description="Loading RPC operations..." />
         </Show>
         <Show when={!data && query.error}>
           <QueryErrorState

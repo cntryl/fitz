@@ -1,5 +1,7 @@
+import { watch } from "@askrjs/askr/resources";
 import { RefreshCwIcon } from "@askrjs/lucide";
 import { Badge, Block, Button, PageHeader, Text } from "@askrjs/themes/components";
+import { setPageTitle } from "./domain-page-frame";
 
 export interface DomainHeaderProps {
   compact?: boolean;
@@ -49,6 +51,8 @@ export default function DomainHeader({
   title,
   onRefresh,
 }: DomainHeaderProps) {
+  watch(() => title, setPageTitle);
+
   const action =
     primaryAction ??
     (onRefresh

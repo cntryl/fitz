@@ -333,13 +333,23 @@ describe("admin page smoke tests", () => {
   });
   it("renders domain overview loading states consistently", async () => {
     for (const page of domainOverviews) {
+      // Arrange
       resetQueries();
       mocks.queryStates[page.inventoryKey] = mockQuery.loading(queryOptions());
 
       const { default: Component } = await page.module();
+
+      // Act
       const root = await mountRoute(page.path, page.routePath, Component);
 
-      expect(root.textContent).toContain(page.loadingText);
+      // Assert
+      const statuses = Array.from(
+        root.querySelectorAll('[role="status"]'),
+        (node) => node.textContent,
+      );
+      expect(statuses).toContainEqual(expect.stringContaining(page.loadingText));
+      expect(root.querySelector('[aria-busy="true"] [data-slot="skeleton"]')).toBeTruthy();
+      expect(root.querySelector("table")).toBeNull();
       expect(root.querySelectorAll("main#main-content")).toHaveLength(1);
 
       cleanupApp(root);

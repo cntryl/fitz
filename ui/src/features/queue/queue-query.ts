@@ -57,10 +57,13 @@ export function queueDeadLettersQueryKey(
   );
 }
 
-export function queueDeadLettersQueryPrefix(resourceRef: QueueResourceRef) {
+export function queueDeadLettersQueryPrefix(
+  resourceRef: QueueResourceRef,
+  family = currentRouteFamilySegment(),
+) {
   return queueQueries.prefix(
     "dead-letters",
-    currentRouteFamilySegment(),
+    family,
     resourceRef.realm,
     resourceRef.area,
     resourceRef.resource,

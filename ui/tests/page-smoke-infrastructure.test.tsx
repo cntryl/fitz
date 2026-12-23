@@ -111,6 +111,27 @@ describe("admin infrastructure smoke tests", () => {
 
     expect(mocks.refresh).toHaveBeenCalledTimes(3);
   });
+  it("keeps loaded diagnostics available while topology is pending", async () => {
+    // Arrange
+    const { default: DiagnosticsPage } = await import("@/pages/app/diagnostics");
+    mocks.queryStates.topology = mockQuery.loading(queryOptions());
+
+    // Act
+    const root = await mountRoute(
+      "/admin/1/diagnostics",
+      "/admin/{family}/diagnostics",
+      DiagnosticsPage,
+    );
+
+    // Assert
+    const signals = root.querySelector('table[aria-label="Infrastructure diagnostic signals"]');
+    expect(signals?.textContent).toContain("Connections");
+    expect(signals?.querySelector('[data-slot="skeleton"]')).toBeTruthy();
+    expect(root.querySelector('#diagnostic-hotspots [role="status"]')?.textContent).toContain(
+      "Loading topology hotspots",
+    );
+    expect(root.textContent).toContain("fitz_rpc_latency_histogram");
+  });
   it("marks diagnostics partial when secondary inputs fail", async () => {
     const { default: DiagnosticsPage } = await import("@/pages/app/diagnostics");
     mocks.queryStates.metrics = mockQuery.error(
@@ -131,7 +152,30 @@ describe("admin infrastructure smoke tests", () => {
     expect(root.textContent).toContain("Partial");
     expect(root.textContent).toContain("metrics unavailable");
     expect(root.textContent).toContain("topology unavailable");
+    expect(
+      root.querySelector('table[aria-label="Infrastructure diagnostic signals"]')?.textContent,
+    ).toContain("Unavailable");
+    expect(root.querySelector('[data-slot="skeleton"]')).toBeNull();
   });
+  it("waits for a submitted search before mounting the diagnostics query", async () => {
+    // Arrange
+    const { default: DiagnosticsPage } = await import("@/pages/app/diagnostics");
+    const { createAdminSearchQuery } = await import("@/features/search/search-query");
+    const root = await mountRoute(
+      "/admin/1/diagnostics",
+      "/admin/{family}/diagnostics",
+      DiagnosticsPage,
+    );
+
+    // Act
+    type(root.querySelector<HTMLInputElement>("#diagnostics-query")!, "orders");
+
+    // Assert
+    expect(createAdminSearchQuery).not.toHaveBeenCalled();
+    expect(root.querySelector("[data-diagnostics-search-results]")).toBeNull();
+    expect(window.location.search).toBe("");
+  });
+
   it("searches diagnostics through the URL and opens a family-scoped result", async () => {
     const { default: DiagnosticsPage } = await import("@/pages/app/diagnostics");
     const root = await mountRoute(

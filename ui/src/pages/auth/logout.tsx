@@ -1,4 +1,3 @@
-import { state } from "@askrjs/askr";
 import { task } from "@askrjs/askr/resources";
 import { navigate } from "@askrjs/askr/router";
 import { Block, Button, PageHeader, Spinner, Text } from "@askrjs/themes/components";
@@ -7,36 +6,27 @@ import { createSignOutMutation } from "@/features/session/session-mutation";
 import { manageRoutePageContext } from "@/components/shared/domain-page-frame";
 import { formatUnknownError } from "@/shared/errors/format";
 
-type LogoutPhase = "pending" | "error";
-
 export default function Logout() {
   const signOut = createSignOutMutation();
-  const [phase, setPhase] = state<LogoutPhase>("pending");
-  const [error, setError] = state("");
 
   task(() => manageRoutePageContext("Sign out"));
   task(() => signOutAndRedirect());
 
   async function signOutAndRedirect() {
-    setPhase("pending");
-    setError("");
-
+    if (signOut.pending) return;
     try {
       const result = await signOut.execute(undefined);
       navigate(result?.oidcEnabled ? "/login?signed_out=1" : "/login", { history: "replace" });
-    } catch (err) {
-      setError(formatUnknownError(err));
-      setPhase("error");
+    } catch {
+      // The mutation exposes the error and clears it on retry.
     }
   }
 
-  const currentPhase = phase();
-  const errorMessage = error();
-  const title = currentPhase === "error" ? "Sign out failed" : "Signing out";
-  const description =
-    currentPhase === "error"
-      ? "We could not clear your session. You may still be signed in."
-      : "Clearing your Fitz Admin session.";
+  const error = signOut.error;
+  const title = error ? "Sign out failed" : "Signing out";
+  const description = error
+    ? "We could not clear your session. You may still be signed in."
+    : "Clearing your Fitz Admin session.";
 
   return (
     <Block direction="column" gap="xl">
@@ -46,18 +36,18 @@ export default function Logout() {
       </Block>
 
       <Block direction="column" align="start" gap="md" aria-live="polite" aria-atomic="true">
-        {currentPhase === "pending" ? <Spinner label="Signing out" /> : null}
-
-        {currentPhase === "error" ? (
+        {error ? (
           <Block direction="column" align="start" gap="md" role="alert">
             <Text tone="danger" size="sm">
-              {errorMessage || "We could not clear your session."} Your session may still be active.
+              {formatUnknownError(error)} Your session may still be active.
             </Text>
             <Button variant="outline" onPress={() => void signOutAndRedirect()}>
               Retry
             </Button>
           </Block>
-        ) : null}
+        ) : (
+          <Spinner label="Signing out" />
+        )}
       </Block>
     </Block>
   );

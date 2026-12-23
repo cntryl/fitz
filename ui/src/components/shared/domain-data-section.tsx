@@ -20,13 +20,13 @@ export default function DomainDataSection({
 }: DomainDataSectionProps) {
   return (
     <Section
-      className={`domain-data-section${className ? ` ${className}` : ""}`}
+      class={`domain-data-section${className ? ` ${className}` : ""}`}
       aria-labelledby={id}
       direction="column"
       gap="sm"
       paddingY="0"
     >
-      <Block as="header" className="domain-section-header">
+      <Block as="header" class="domain-section-header">
         <Block direction="column" gap="xs">
           <h2 id={id}>{title}</h2>
           {description ? (

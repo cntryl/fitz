@@ -1,9 +1,9 @@
 import { state } from "@askrjs/askr";
-import { Show } from "@askrjs/askr/control";
+import { For, Show } from "@askrjs/askr/control";
 import { currentRoute } from "@askrjs/askr/router";
 import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from "@askrjs/ui";
 import { Badge, Block } from "@askrjs/themes/components";
-import type { ScheduleMissedObservation, ScheduleRunNowResponse } from "@/adapters";
+import type { ScheduleMissedObservation } from "@/adapters";
 import DomainHeader from "@/components/shared/domain-header";
 import DomainDataSection from "@/components/shared/domain-data-section";
 import DomainFacts from "@/components/shared/domain-facts";
@@ -15,13 +15,9 @@ import {
   QueryLoadingState,
   QueryRefreshingState,
 } from "@/components/shared/query-state";
-import {
-  decodeScheduleParam,
-  formatScheduleTimestamp,
-  scheduleTimingMetric,
-} from "@/features/schedule/schedule-format";
+import { formatScheduleTimestamp, scheduleTimingMetric } from "@/features/schedule/schedule-format";
 import { createScheduleOperationQuery } from "@/features/schedule/schedule-query";
-import { scheduleService } from "@/features/schedule/schedule-service";
+import { createRunScheduleNowMutation } from "@/features/schedule/schedule-mutation";
 import ScheduleRunNowDialog from "@/features/schedule/schedule-run-now-dialog";
 import ScheduleRunNowResult from "@/features/schedule/schedule-run-now-result";
 import TitledCell from "@/components/shared/titled-cell";
@@ -48,19 +44,21 @@ function MissedRows(props: { rows: ScheduleMissedObservation[] }) {
             </TableRow>
           </TableHead>
           <TableBody>
-            {props.rows.map((row) => (
-              <TableRow>
-                <TableCell>
-                  <TitledCell
-                    subtitle={`Claimed ${formatTimestamp(row.claimed_at)} · ${row.delivery_mode}`}
-                  >
-                    {formatTimestamp(row.fire_at)}
-                  </TitledCell>
-                </TableCell>
-                <TableCell>{formatDurationSeconds(row.age_seconds)}</TableCell>
-                <TableCell>{row.status}</TableCell>
-              </TableRow>
-            ))}
+            <For each={props.rows} by={(row) => row.fire_ms}>
+              {(row) => (
+                <TableRow>
+                  <TableCell>
+                    <TitledCell
+                      subtitle={`Claimed ${formatTimestamp(row.claimed_at)} · ${row.delivery_mode}`}
+                    >
+                      {formatTimestamp(row.fire_at)}
+                    </TitledCell>
+                  </TableCell>
+                  <TableCell>{formatDurationSeconds(row.age_seconds)}</TableCell>
+                  <TableCell>{row.status}</TableCell>
+                </TableRow>
+              )}
+            </For>
           </TableBody>
         </Table>
       </div>
@@ -70,16 +68,11 @@ function MissedRows(props: { rows: ScheduleMissedObservation[] }) {
 
 export default function ScheduleOperationPage() {
   const route = currentRoute();
-  const ref = {
-    area: decodeScheduleParam(route.params.area),
-    realm: decodeScheduleParam(route.params.realm),
-    resource: decodeScheduleParam(route.params.resource),
-  };
-  const operation = decodeScheduleParam(route.params.operation);
+  const { area, realm, resource, operation } = route.params;
+  const ref = { area, realm, resource, operation };
   const query = createScheduleOperationQuery({
     ...ref,
     limit: RESOURCE_SCHEDULE_LIMIT,
-    operation,
   });
   const data = query.data;
   const scheduleRow = data?.executionObservations.observations[0];
@@ -87,25 +80,15 @@ export default function ScheduleOperationPage() {
   const missedTruncated = missedRows.length >= RESOURCE_SCHEDULE_LIMIT;
   const timingMetric = scheduleTimingMetric(scheduleRow?.next_run);
   const [runNowOpen, setRunNowOpen] = state(false);
-  const [runNowPending, setRunNowPending] = state(false);
-  const [runNowError, setRunNowError] = state<unknown>(null);
-  const [runNowResult, setRunNowResult] = state<ScheduleRunNowResponse | null>(null);
+  const runNow = createRunScheduleNowMutation({ ...ref, routeFamily: currentRouteFamilySegment() });
 
-  async function runNow() {
-    setRunNowPending(true);
-    setRunNowError(null);
+  async function confirmRun() {
+    if (runNow.pending) return;
     try {
-      const result = await scheduleService.runScheduleNow({
-        ...ref,
-        operation,
-        routeFamily: currentRouteFamilySegment(),
-      });
-      setRunNowResult(result);
+      await runNow.execute(undefined);
       setRunNowOpen(false);
-    } catch (error) {
-      setRunNowError(error);
-    } finally {
-      setRunNowPending(false);
+    } catch {
+      // Keep the confirmation open with the mutation error for retry.
     }
   }
 
@@ -117,14 +100,14 @@ export default function ScheduleOperationPage() {
           eyebrow="Schedule"
           title={operation}
           primaryAction={{
-            busy: runNowPending(),
-            disabled: runNowPending() || !scheduleRow,
-            label: runNowPending() ? "Running…" : "Run now",
+            busy: runNow.pending,
+            disabled: runNow.pending || !scheduleRow,
+            label: runNow.pending ? "Running…" : "Run now",
             onPress: () => setRunNowOpen(true),
           }}
           secondaryAction={{
             busy: query.refreshing,
-            disabled: query.refreshing || runNowPending(),
+            disabled: query.refreshing || runNow.pending,
             label: "Refresh schedule",
             onPress: () => query.refresh(),
           }}
@@ -137,7 +120,7 @@ export default function ScheduleOperationPage() {
         />
 
         <Show when={!data && query.loading}>
-          <QueryLoadingState description="Loading schedule..." />
+          <QueryLoadingState layout="detail" factCount={5} description="Loading schedule..." />
         </Show>
 
         <Show when={!data && query.error}>
@@ -175,7 +158,7 @@ export default function ScheduleOperationPage() {
             />
 
             <Block direction="row" gap="sm">
-              <ScheduleRunNowResult result={runNowResult()} />
+              <ScheduleRunNowResult result={runNow.result} />
             </Block>
 
             <DomainDataSection
@@ -195,13 +178,15 @@ export default function ScheduleOperationPage() {
         </Show>
         <ScheduleRunNowDialog
           open={runNowOpen()}
-          actionPending={runNowPending()}
-          actionError={runNowError()}
-          routeLabel={`schedule://${ref.realm}/${ref.area}/${ref.resource}/${operation}`}
+          actionPending={runNow.pending}
+          actionError={runNow.error}
+          routeLabel={`schedule://${realm}/${area}/${resource}/${operation}`}
           onOpenChange={(open) => {
-            if (!runNowPending()) setRunNowOpen(open);
+            if (runNow.pending) return;
+            if (!open && runNow.error) runNow.reset();
+            setRunNowOpen(open);
           }}
-          onRunAction={runNow}
+          onRunAction={confirmRun}
         />
       </Block>
     </DomainPageFrame>

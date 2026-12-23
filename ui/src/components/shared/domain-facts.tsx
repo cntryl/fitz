@@ -17,7 +17,7 @@ export default function DomainFacts({ id, items, title }: DomainFactsProps) {
     <section class="domain-facts-section" aria-labelledby={id}>
       <h2 id={id}>{title}</h2>
       <dl class="domain-facts">
-        <For each={items as DomainFact[]} by={(item) => item.label}>
+        <For each={items} by={(item) => item.label}>
           {(item) => (
             <div class="domain-fact">
               <dt>{item.label}</dt>

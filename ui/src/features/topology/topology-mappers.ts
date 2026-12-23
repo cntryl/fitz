@@ -18,7 +18,11 @@ import {
   type TopologyTrendPoint,
   type TrendDirection,
 } from "./topology-models";
-import { domainHref, domainResourceHref } from "@/shared/navigation/domains";
+import {
+  currentRouteFamilySegment,
+  domainHref,
+  domainResourceHref,
+} from "@/shared/navigation/domains";
 
 const LANE_ORDER: TopologyDomain[] = [
   "queue",
@@ -135,8 +139,12 @@ function domainForConnection(connection: TopologyConnectionDto): TopologyDomain 
   return isTopologyDomain(brokerFlowTarget) ? brokerFlowTarget : "queue";
 }
 
-export function topologyScopeHref(domain: TopologyDomain, scope: TopologyScope): string {
-  const family = scope.routeFamily?.toString();
+export function topologyScopeHref(
+  domain: TopologyDomain,
+  scope: TopologyScope,
+  requestFamily?: string,
+): string {
+  const family = scope.routeFamily?.toString() ?? requestFamily;
 
   if (!scope.realm || !scope.area || !scope.resource) {
     return domainHref(domain, family);
@@ -156,13 +164,14 @@ export function topologyScopeHref(domain: TopologyDomain, scope: TopologyScope):
 function mapResource(
   domain: TopologyDomain,
   resource: TopologyLaneDto["top_scoped_resources"][number],
+  family: string,
 ): TopologyScopedResource {
   const scope = mapScope(resource.scope);
 
   return {
     counters: resource.counters.map(mapCounter),
     domain,
-    href: topologyScopeHref(domain, scope),
+    href: topologyScopeHref(domain, scope, family),
     id: resource.id,
     label: resource.label,
     scope,
@@ -170,7 +179,7 @@ function mapResource(
   };
 }
 
-function mapLane(lane: TopologyLaneDto): TopologyLane {
+function mapLane(lane: TopologyLaneDto, family: string): TopologyLane {
   const domain: TopologyDomain = lane.id;
 
   return {
@@ -178,23 +187,23 @@ function mapLane(lane: TopologyLaneDto): TopologyLane {
     consumers: lane.consumers,
     counters: lane.counters.map(mapCounter),
     diagnostics: lane.diagnostics,
-    href: domainHref(domain),
+    href: domainHref(domain, family),
     id: domain,
     observers: lane.observers,
-    resources: lane.top_scoped_resources.map((resource) => mapResource(domain, resource)),
+    resources: lane.top_scoped_resources.map((resource) => mapResource(domain, resource, family)),
     state: lane.state,
     title: lane.title,
   };
 }
 
-function mapConnection(connection: TopologyConnectionDto): TopologyConnection {
+function mapConnection(connection: TopologyConnectionDto, family: string): TopologyConnection {
   const domain = domainForConnection(connection);
   const scope = mapScope(connection.scope);
 
   return {
     counters: connection.metrics.map(mapCounter),
     domain,
-    href: topologyScopeHref(domain, scope),
+    href: topologyScopeHref(domain, scope, family),
     id: connection.id,
     kind: connection.kind,
     label: connection.label,
@@ -205,7 +214,10 @@ function mapConnection(connection: TopologyConnectionDto): TopologyConnection {
   };
 }
 
-export function mapMessagingTopology(dto: MessagingTopology): MessagingTopologyOverview {
+export function mapMessagingTopology(
+  dto: MessagingTopology,
+  family = currentRouteFamilySegment(),
+): MessagingTopologyOverview {
   return {
     broker: {
       connections: dto.broker.connections,
@@ -217,7 +229,7 @@ export function mapMessagingTopology(dto: MessagingTopology): MessagingTopologyO
       uptimeSeconds: dto.broker.uptime_seconds,
     },
     connections: {
-      items: dto.connections.items.map(mapConnection),
+      items: dto.connections.items.map((connection) => mapConnection(connection, family)),
       limit: dto.connections.limit,
       total: dto.connections.total,
       truncated: dto.connections.truncated,
@@ -225,7 +237,7 @@ export function mapMessagingTopology(dto: MessagingTopology): MessagingTopologyO
     diagnostics: dto.diagnostics,
     fetchedAt: new Date().toISOString(),
     generatedAt: dto.generated_at,
-    lanes: dto.lanes.map(mapLane),
+    lanes: dto.lanes.map((lane) => mapLane(lane, family)),
     sessionGroups: dto.session_groups.map((group) => ({
       maxIdleSeconds: group.max_idle_seconds,
       messagesReceived: group.messages_received,

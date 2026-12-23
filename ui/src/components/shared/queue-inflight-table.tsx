@@ -7,27 +7,28 @@ export interface QueueInflightTableProps {
   messages: QueueInflightMessage[];
 }
 
+const columns: readonly DataTableColumn<QueueInflightMessage>[] = [
+  {
+    id: "message",
+    header: "Message",
+    width: "76%",
+    cellComponent: ({ row }) => (
+      <TitledCell
+        subtitle={`Expires ${formatTimestamp(row.expiresAt)} · session ${row.sessionId} · token ${row.inflightToken}`}
+      >
+        {row.messageId}
+      </TitledCell>
+    ),
+  },
+  {
+    id: "attempts",
+    header: "Attempts",
+    width: "24%",
+    cellComponent: ({ row }) => <span>{row.attempts}</span>,
+  },
+];
+
 export default function QueueInflightTable({ messages }: QueueInflightTableProps) {
-  const columns: readonly DataTableColumn<QueueInflightMessage>[] = [
-    {
-      id: "message",
-      header: "Message",
-      width: "76%",
-      cellComponent: ({ row }) => (
-        <TitledCell
-          subtitle={`Expires ${formatTimestamp(row.expiresAt)} · session ${row.sessionId} · token ${row.inflightToken}`}
-        >
-          {row.messageId}
-        </TitledCell>
-      ),
-    },
-    {
-      id: "attempts",
-      header: "Attempts",
-      width: "24%",
-      cellComponent: ({ row }) => <span>{row.attempts}</span>,
-    },
-  ];
   return (
     <DataTable<QueueInflightMessage>
       ariaLabel="Inflight queue messages"

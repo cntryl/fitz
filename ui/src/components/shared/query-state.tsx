@@ -1,6 +1,13 @@
-import { EmptyState, Spinner, Block, Text } from "@askrjs/themes/components";
-import { Badge } from "@askrjs/themes/components";
-import { Button } from "@askrjs/themes/components";
+import {
+  Badge,
+  Block,
+  Button,
+  EmptyState,
+  Spinner,
+  Text,
+  VisuallyHidden,
+} from "@askrjs/themes/components";
+import QuerySkeleton, { type QuerySkeletonProps } from "./query-skeleton";
 import { formatUnknownError } from "@/shared/errors/format";
 import { AppApiError } from "@/shared/errors/api";
 
@@ -35,21 +42,15 @@ function QueryStateCard({
 }
 
 export function QueryLoadingState({
-  class: className = "domain-state",
   description,
-  title = "Loading",
-}: QueryStateProps) {
+  ...skeleton
+}: { description: string } & QuerySkeletonProps) {
   return (
-    <div role="status" aria-live="polite" aria-busy="true">
-      <QueryStateCard className={className}>
-        <EmptyState
-          minHeight="auto"
-          padding="lg"
-          title={title}
-          icon={<Spinner label={title} />}
-          description={description}
-        />
-      </QueryStateCard>
+    <div>
+      <VisuallyHidden role="status">{description}</VisuallyHidden>
+      <div aria-busy="true">
+        <QuerySkeleton {...skeleton} />
+      </div>
     </div>
   );
 }
@@ -109,7 +110,7 @@ export function QueryCompactEmptyState({
   title = "Nothing to show",
 }: QueryStateProps) {
   return (
-    <Block className={`query-compact-layout ${className}`} paddingY="sm" borderTop borderBottom>
+    <Block class={`query-compact-layout ${className}`} paddingY="sm" borderTop borderBottom>
       <Text as="strong" weight="semibold">
         {title}
       </Text>

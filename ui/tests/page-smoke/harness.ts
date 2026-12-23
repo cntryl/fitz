@@ -3,36 +3,13 @@ import { Path2D } from "@napi-rs/canvas";
 import { createRouteRegistry, route } from "@askrjs/askr/router";
 import type { DataRuntime, Query } from "@askrjs/askr/data";
 import type { RouteHandler } from "@askrjs/askr/router";
-import { mockQuery, renderRoute, type RenderResult } from "@askrjs/askr/testing";
+import { mockQuery, mutationState, renderRoute, type RenderResult } from "@askrjs/askr/testing";
 
-type MutationState = {
-  abort: ReturnType<typeof vi.fn>;
-  error: Error | null;
-  execute: ReturnType<typeof vi.fn>;
-  pending: boolean;
-  reset: ReturnType<typeof vi.fn>;
-  result: boolean | null;
-  status: "idle" | "pending" | "success" | "error";
+const mocks = {
+  queryStates: {} as Record<string, Query<{}>>,
+  refresh: vi.fn(async () => undefined),
+  mutation: mutationState(),
 };
-
-const mocks = vi.hoisted(() => {
-  const refresh = vi.fn(async () => undefined);
-  const mutation: MutationState = {
-    abort: vi.fn(),
-    error: null,
-    execute: vi.fn(async () => true),
-    pending: false,
-    reset: vi.fn(),
-    result: null,
-    status: "idle",
-  };
-
-  return {
-    queryStates: {} as Record<string, Query<{}>>,
-    refresh,
-    mutation,
-  };
-});
 
 let activeRender: RenderResult | null = null;
 
@@ -67,7 +44,7 @@ vi.mock("@/features/metrics/metrics-query", () => ({
 }));
 
 vi.mock("@/features/search/search-query", () => ({
-  createAdminSearchQuery: () => mocks.queryStates.search,
+  createAdminSearchQuery: vi.fn(() => mocks.queryStates.search),
 }));
 
 vi.mock("@/features/queue/queue-query", () => ({
@@ -85,8 +62,7 @@ vi.mock("@/features/queue/queue-resource-query", () => ({
 }));
 
 vi.mock("@/features/queue/queue-actions", () => ({
-  createPurgeQueueDeadLetterMutation: () => mocks.mutation,
-  createReplayQueueDeadLetterMutation: () => mocks.mutation,
+  createDeadLetterMutation: () => mocks.mutation,
 }));
 
 vi.mock("@/features/kv/kv-query", () => ({
@@ -303,9 +279,7 @@ export function resetQueries() {
     },
     queryOptions(),
   );
-  mocks.mutation.error = null;
-  mocks.mutation.pending = false;
-  mocks.mutation.result = null;
+  mocks.mutation = mutationState();
 }
 
 export async function mountRoute(

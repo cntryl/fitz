@@ -32,16 +32,6 @@ function countObservedSubscribers(deliveries: NoticeDeliveryRow[]) {
   ).size;
 }
 
-function decodeParam(value: string | undefined) {
-  if (!value) return undefined;
-
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
-
 function parseLimit(value: string | null) {
   if (!value) return 50;
 
@@ -94,17 +84,9 @@ function NoticeDeliveryList(props: { rows: NoticeDeliveryRows["observations"] })
   );
 }
 
-export default function NoticeOperationPage(props: {
-  realm?: string;
-  area?: string;
-  resource?: string;
-  operation?: string;
-}) {
+export default function NoticeOperationPage() {
   const route = currentRoute();
-  const realm = props.realm ?? decodeParam(route.params.realm) ?? "";
-  const area = props.area ?? decodeParam(route.params.area) ?? "";
-  const resource = props.resource ?? decodeParam(route.params.resource) ?? "";
-  const query = decodeParam(route.params.operation) ?? props.operation ?? "";
+  const { realm, area, resource, operation: query } = route.params;
   const limit = parseLimit(route.query.get("limit"));
 
   const rowsQuery = createNoticeOperationRowsQuery({
@@ -139,7 +121,11 @@ export default function NoticeOperationPage(props: {
           status={queryHeaderStatus(rowsQuery)}
         />
         <Show when={!data && rowsQuery.loading}>
-          <QueryLoadingState description="Loading notice operation deliveries..." />
+          <QueryLoadingState
+            layout="detail"
+            factCount={3}
+            description="Loading notice operation deliveries..."
+          />
         </Show>
         <Show when={!data && rowsQuery.error}>
           <QueryErrorState
