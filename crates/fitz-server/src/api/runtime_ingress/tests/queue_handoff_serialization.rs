@@ -390,7 +390,7 @@ impl StalledFamily {
     /// once the first was refused.
     async fn saturate(&self) -> tokio::task::JoinSet<Result<(), RouteError>> {
         let mut requests = tokio::task::JoinSet::new();
-        for _ in 0..2 * WAITING_REQUESTS_PER_FAMILY + 1 {
+        for _ in 0..=2 * WAITING_REQUESTS_PER_FAMILY {
             requests.spawn(self.dispatch(1));
         }
         let first = requests.join_next().await.unwrap().unwrap();

@@ -221,6 +221,15 @@ impl DomainFrameDispatcher {
         (addr, source, descriptor)
     }
 
+    fn record_dispatch_latency(started_at: Instant) {
+        if let Ok(collector) = std::panic::catch_unwind(crate::observability::metrics) {
+            collector.histogram_observe_us(
+                obs::METRIC_INGRESS_DOMAIN_DISPATCH_LATENCY,
+                Self::elapsed_micros_u64(started_at),
+            );
+        }
+    }
+
     pub(super) async fn dispatch_domain_frame(
         &self,
         dispatch: DomainDispatchRequest<'_>,
@@ -284,12 +293,7 @@ impl DomainFrameDispatcher {
             let dispatch_result = self
                 .route_client_domain(router, domain, role, envelope, retry_started_at)
                 .await;
-            if let Ok(collector) = std::panic::catch_unwind(crate::observability::metrics) {
-                collector.histogram_observe_us(
-                    obs::METRIC_INGRESS_DOMAIN_DISPATCH_LATENCY,
-                    Self::elapsed_micros_u64(dispatch_start),
-                );
-            }
+            Self::record_dispatch_latency(dispatch_start);
 
             match dispatch_result {
                 Ok(()) => {

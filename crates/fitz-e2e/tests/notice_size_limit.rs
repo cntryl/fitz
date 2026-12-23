@@ -32,7 +32,7 @@ fn answer_code(answer: &[u8], correlation: u64) -> Option<u16> {
     let (header, body) = decode_message(answer, u32::MAX).expect("answer frame");
     assert_eq!(header.message_type, 500);
     assert_eq!(header.correlation, NonZeroU64::new(correlation));
-    (body[0] != 0).then(|| decode_error_body(&body).expect("error envelope").0)
+    (body[0] != 0).then(|| decode_error_body(body).expect("error envelope").0)
 }
 
 #[tokio::test]
@@ -42,11 +42,11 @@ async fn should_accept_only_a_publish_that_fits_its_delivery() {
         .await
         .expect("server");
     let mut subscriber = TestClient::new(server.tcp_addr).await.expect("connect");
-    let subscribed = subscriber
+    let answer = subscriber
         .request(&build_notice_subscribe(ROUTE), 2_000)
         .await
         .expect("subscribed");
-    assert_eq!(parse_notice_response(&subscribed).1, 0);
+    assert_eq!(parse_notice_response(&answer).1, 0);
     let mut publisher = TestClient::new(server.tcp_addr).await.expect("connect");
     let largest = LIMIT - SUBSCRIPTION_ID_BYTES;
     let acknowledged = HeaderFlags::ack_requested();

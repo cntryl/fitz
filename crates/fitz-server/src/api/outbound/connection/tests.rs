@@ -243,7 +243,7 @@ fn free_slots_after(cancels: u64, answers: impl Fn(uuid::Uuid) -> Vec<Bytes>) ->
     for answer in answers(call) {
         state.sent(&answer);
     }
-    (0..)
+    (0..=MAX_IN_FLIGHT as u64)
         .take_while(|id| state.admit(&request(400, 200 + id, &[])))
         .count()
 }
@@ -335,7 +335,7 @@ fn frame(message: u16, body: &[u8]) -> Vec<u8> {
 /// One connection cancels more running calls than it has slots, then has as
 /// many cancellations refused. Neither may cost it capacity.
 #[tokio::test(flavor = "multi_thread")]
-async fn should_keep_full_capacity_after_cancelled_calls_and_refused_cancellations() {
+async fn should_keep_full_connection_capacity_after_many_cancellations() {
     // Arrange
     use crate::protocol::payload_codec::PayloadEncoder;
     use crate::testkit::transport::{TestClient, TestServer};
