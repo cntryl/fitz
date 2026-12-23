@@ -1,6 +1,6 @@
 //! Concrete Schedule identity parsing, shared by actor and storage adapters.
 
-use fitz_core::runtime::routing::{route_exact_quad, route_scheme};
+use fitz_core::runtime::routing::{route_exact_quad, split_scheme};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConcreteScheduleRoute {
@@ -15,13 +15,20 @@ pub struct ConcreteScheduleRoute {
 /// Returns an error when `route` is not a concrete `schedule://` route with
 /// non-empty realm, area, resource, and operation segments.
 pub fn parse_concrete_schedule_route(route: &str) -> Result<ConcreteScheduleRoute, String> {
-    let Some(scheme) = route_scheme(route) else {
+    let Some((scheme, path)) = split_scheme(route) else {
         return Err(
             "schedule route must be schedule://{realm}/{area}/{resource}/{operation}".to_string(),
         );
     };
     if scheme != "schedule" {
         return Err("schedule route scheme must be schedule".to_string());
+    }
+    // `route_exact_quad` skips leading slashes. Accepting them here would give
+    // one set of storage rows a second route identity.
+    if path.starts_with('/') {
+        return Err(
+            "schedule route must be schedule://{realm}/{area}/{resource}/{operation}".to_string(),
+        );
     }
 
     let Some(parts) = route_exact_quad(route) else {
