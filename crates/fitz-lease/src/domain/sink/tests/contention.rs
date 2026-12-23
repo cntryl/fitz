@@ -242,7 +242,7 @@ fn should_grant_the_oldest_waiter_whose_wait_outlasted_the_lease() {
     // Arrange
     type End = fn(&Contended);
     let ago = Duration::from_millis;
-    let paths: [End; 3] = [
+    let paths: [End; 4] = [
         |lease| lease.sink.sweep_expired_state(),
         |lease| {
             let late = lease
@@ -251,6 +251,12 @@ fn should_grant_the_oldest_waiter_whose_wait_outlasted_the_lease() {
             assert_eq!(late, LeaseResponse::Expired);
         },
         |lease| lease.sink.cleanup_session(7).expect("holder disconnect"),
+        |lease| {
+            let family = lease.key.family;
+            let _ = lease
+                .sink
+                .acquire_for_bench(&lease.key, 10, "newcomer", 30, family);
+        },
     ];
     let answers = |end: End, waits_ended: [Duration; 2]| {
         let lease = contended(30);
@@ -258,7 +264,13 @@ fn should_grant_the_oldest_waiter_whose_wait_outlasted_the_lease() {
             .sink
             .backdate_for_tests(&lease.key, ago(20), &waits_ended);
         end(&lease);
-        [&lease.inboxes[2], &lease.inboxes[3]].map(|inbox| answer_to_waiter(inbox))
+        let waiters = [&lease.inboxes[2], &lease.inboxes[3]];
+        let answers = waiters.map(|inbox| answer_to_waiter(inbox));
+        lease.sink.sweep_expired_state();
+        for inbox in waiters {
+            assert_eq!(message_types(inbox), [], "one answer to each waiter");
+        }
+        answers
     };
 
     for end in paths {

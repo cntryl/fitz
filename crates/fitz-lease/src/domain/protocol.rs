@@ -764,11 +764,13 @@ pub enum LeaseResponse {
     /// Lease is held by another owner
     HeldByOther { current_owner: String },
 
-    /// The lease is free, or the token is current but belongs to another owner.
+    /// The lease is free, or another owner holds it and the token is not older
+    /// than theirs.
     NotHeld,
 
-    /// The lease is live and the token is not its current one. The current
-    /// token is given only to the holder.
+    /// The lease is live and the token is older than its current one, or the
+    /// holder itself sent a wrong token. Only the holder is told the current
+    /// token.
     Fenced { current_token: Option<u64> },
 
     /// Lease has expired

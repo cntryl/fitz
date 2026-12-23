@@ -587,3 +587,33 @@ fn should_answer_not_held_when_another_session_uses_the_current_token() {
         0
     );
 }
+
+/// A queued waiter knows the token it will get, which is newer than the
+/// holder's. It was never superseded.
+#[test]
+fn should_answer_not_held_when_a_waiter_uses_its_token_before_the_grant() {
+    // Arrange
+    let sink = new_correctness_lease_sink(Arc::new(Router::new()));
+    let holder = lease_acquire_request(30, 0);
+    let waiter = LeaseAcquireRequest {
+        owner_session_id: 8,
+        owner_id: "waiter".to_string(),
+        reply_destination: Some(holder.reply_source.clone()),
+        ..lease_acquire_request(30, 30)
+    };
+    let key = holder.key.clone();
+    let _ = sink.acquire_for_tests(holder);
+    let queued = sink.acquire_for_tests(waiter);
+
+    // Act
+    let renewed = sink.extend_for_tests(&key, "waiter", 2, 30);
+    let released = sink.release_for_bench(&key, "waiter", 2);
+
+    // Assert
+    assert_eq!(queued, LeaseResponse::Queued { fencing_token: 2 });
+    assert_eq!(
+        (renewed, released),
+        (LeaseResponse::NotHeld, LeaseResponse::NotHeld)
+    );
+    assert_eq!(sink.pending_waiter_count_for_tests(&key), 1);
+}

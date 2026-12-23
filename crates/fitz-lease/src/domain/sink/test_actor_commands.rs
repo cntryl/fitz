@@ -181,8 +181,7 @@ impl LeaseDomain {
         let ago = move |elapsed| now.checked_sub(elapsed).expect("past instant");
         self.inspect_family_for_tests(key.family, move |state| {
             assert!(state.leases.renew(&key, ago(lease_ended)));
-            let waiters: Vec<_> =
-                std::iter::from_fn(|| state.pending_acquires.pop(&key)).collect();
+            let waiters: Vec<_> = std::iter::from_fn(|| state.pending_acquires.pop(&key)).collect();
             assert_eq!(waiters.len(), waits_ended.len());
             for (mut waiter, wait_ended) in waiters.into_iter().zip(waits_ended) {
                 waiter.expires_at = ago(wait_ended);

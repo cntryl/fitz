@@ -192,9 +192,9 @@ before a request reaches a domain.
 | 5009 | NOT_FOUND | 9 | NOT_APPLIED | new | |
 | 5010 | UNSUPPORTED | 10 | NOT_APPLIED | new | |
 | 5050 | HELD | 0 | NOT_APPLIED | 5001 | Immediate rejection with `wait_seconds=0` |
-| 5051 | INVALID_FENCE | 8 | NOT_APPLIED | 5002 | Fencing token invalid or out of order |
+| 5051 | INVALID_FENCE | 8 | NOT_APPLIED | 5002 | Fencing token invalid or out of order; a former holder gets this once the lease is held again |
 | 5052 | EXPIRED | 0 | NOT_APPLIED | 5003 | Lease no longer valid |
-| 5053 | LEASE_NOT_FOUND | 9 | NOT_APPLIED | 5004 | |
+| 5053 | LEASE_NOT_FOUND | 9 | NOT_APPLIED | 5004 | The lease is free, or someone else holds it and the token is not older than theirs |
 | 5054 | INVALID_TOKEN | 8 | NOT_APPLIED | 5005 | |
 | 5055 | ACQUIRE_WAIT_EXPIRED | 0 | NOT_APPLIED | 5006 | The caller's `wait_seconds` elapsed without a grant |
 | 5056 | WAITERS_LIMIT | 5 | NOT_APPLIED | 5007 (waiters case) | Too many pending waiters on the key; back off |

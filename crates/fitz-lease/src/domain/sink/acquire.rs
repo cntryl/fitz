@@ -17,15 +17,19 @@ enum LeaseAuthorization {
     Missing,
     Expired,
     NotOwner,
-    /// The token is not the live one, which only the holder may learn.
+    /// The token is not the live one, which only the holder is told.
     Fenced {
         current_token: Option<u64>,
     },
     Authorized,
 }
 
-/// Checks the token before the owner: a former holder has both wrong, and must
-/// be told that it was superseded.
+/// Decides whether the caller may renew or release the lease.
+///
+/// Tokens only grow, so a caller with an older one than the live lease is behind
+/// it: if it ever held the lease, it was superseded. That needs no memory of who
+/// held it before. A newer token was never granted for this key (a queued waiter
+/// already knows its own), so its owner is told only that it holds nothing.
 fn authorize_owned_lease(
     state: Option<&SinkLeaseState>,
     owner_id: &str,
@@ -38,14 +42,18 @@ fn authorize_owned_lease(
     let is_owner = state.record.owner_id == owner_id;
     if state.expiry <= now {
         LeaseAuthorization::Expired
-    } else if state.record.fencing_token != fencing_token {
+    } else if is_owner && state.record.fencing_token != fencing_token {
         LeaseAuthorization::Fenced {
-            current_token: is_owner.then_some(state.record.fencing_token),
+            current_token: Some(state.record.fencing_token),
         }
-    } else if !is_owner {
-        LeaseAuthorization::NotOwner
-    } else {
+    } else if is_owner {
         LeaseAuthorization::Authorized
+    } else if fencing_token < state.record.fencing_token {
+        LeaseAuthorization::Fenced {
+            current_token: None,
+        }
+    } else {
+        LeaseAuthorization::NotOwner
     }
 }
 

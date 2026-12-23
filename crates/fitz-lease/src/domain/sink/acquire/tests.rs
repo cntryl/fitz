@@ -40,7 +40,10 @@ fn should_report_current_token_for_fenced_owner() {
     let authorization = authorize_owned_lease(Some(&lease), "owner", 9, now);
 
     // Assert
-    assert_eq!(authorization, LeaseAuthorization::Fenced {
+    assert_eq!(
+        authorization,
+        LeaseAuthorization::Fenced {
             current_token: Some(11)
-        });
+        }
+    );
 }
