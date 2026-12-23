@@ -1,5 +1,6 @@
 //! FIFO queues of the acquires waiting for held keys.
 
+use super::deadlines::Deadlines;
 use super::model::PendingAcquire;
 use crate::domain::protocol::LeaseKey;
 use std::collections::{HashMap, VecDeque};
@@ -11,9 +12,8 @@ pub(super) struct WaiterQueues {
     queues: HashMap<LeaseKey, VecDeque<PendingAcquire>>,
     /// Waiters across all queues.
     total: usize,
-    /// No waiter times out before this. A waiter that leaves early can leave it
-    /// too early, which costs one extra scan and never delays a timeout.
-    earliest_expiry: Option<Instant>,
+    /// Each waiter's timeout, by key and queued token.
+    deadlines: Deadlines<(LeaseKey, u64)>,
 }
 
 impl WaiterQueues {
@@ -36,9 +36,8 @@ impl WaiterQueues {
     }
 
     pub(super) fn push(&mut self, key: LeaseKey, waiter: PendingAcquire) {
-        self.earliest_expiry = Some(self.earliest_expiry.map_or(waiter.expires_at, |earliest| {
-            earliest.min(waiter.expires_at)
-        }));
+        self.deadlines
+            .push(waiter.expires_at, (key.clone(), waiter.queued_token));
         self.queues.entry(key).or_default().push_back(waiter);
         self.total += 1;
     }
@@ -69,20 +68,14 @@ impl WaiterQueues {
             .unwrap_or_default()
     }
 
-    /// Remove every waiter that has timed out by `now`. The queues are scanned
-    /// only once one of them can have.
+    /// Remove every waiter that has timed out by `now`, earliest first.
     pub(super) fn take_expired(&mut self, now: Instant) -> Vec<(LeaseKey, PendingAcquire)> {
-        if self.earliest_expiry.is_none_or(|earliest| earliest > now) {
-            return Vec::new();
-        }
         let mut expired = Vec::new();
-        self.queues.retain(|key, queue| {
-            let timed_out = drain_expired(queue, now);
-            expired.extend(timed_out.into_iter().map(|waiter| (key.clone(), waiter)));
-            !queue.is_empty()
-        });
-        self.total -= expired.len();
-        self.earliest_expiry = self.iter().map(|(_, waiter)| waiter.expires_at).min();
+        while let Some((_, (key, queued_token))) = self.deadlines.pop_due(now) {
+            if let Some(waiter) = self.remove(&key, queued_token) {
+                expired.push((key, waiter));
+            }
+        }
         expired
     }
 
@@ -99,6 +92,14 @@ impl WaiterQueues {
         self.total -= before - after;
         if after == 0 {
             self.queues.remove(key);
+        }
+        if self.deadlines.is_crowded(self.total) {
+            let waiters = self.queues.iter().flat_map(|(key, queue)| {
+                queue
+                    .iter()
+                    .map(move |waiter| (waiter.expires_at, (key.clone(), waiter.queued_token)))
+            });
+            self.deadlines.reset(waiters);
         }
         Some(result)
     }
@@ -195,5 +196,22 @@ mod tests {
         // Assert
         assert_eq!(expired, [vec![], vec![2, 4], vec![3], vec![], vec![1]]);
         assert_eq!(queues.total(), 0);
+    }
+
+    #[test]
+    fn should_not_pile_up_deadlines_when_waiters_leave_early() {
+        // Arrange
+        let later = Instant::now() + Duration::from_secs(300);
+        let mut queues = WaiterQueues::default();
+
+        // Act
+        for token in 0..10_000 {
+            queues.push(key("a"), waiter(token, later));
+            queues.pop(&key("a"));
+        }
+
+        // Assert
+        assert_eq!(queues.total(), 0);
+        assert!(queues.deadlines.len() < 100);
     }
 }

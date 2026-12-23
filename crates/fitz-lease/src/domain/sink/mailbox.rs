@@ -86,7 +86,7 @@ impl LeaseFamilyRuntime<'_> {
                 let past = std::time::Instant::now()
                     .checked_sub(std::time::Duration::from_millis(1))
                     .expect("past instant");
-                let _ = reply.send(runtime.core.leases.set_expiry(&key, past).is_some());
+                let _ = reply.send(runtime.core.leases.renew(&key, past));
             }
             #[cfg(test)]
             LeaseDomainCommand::ReadPendingWaiterCountForTests(key, reply) => {

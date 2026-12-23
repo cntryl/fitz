@@ -1,19 +1,25 @@
-//! The leases one family holds, and when the next of them can expire.
+//! The leases one family holds, and when each of them comes due.
 
+use super::deadlines::Deadlines;
 use super::model::SinkLeaseState;
 use crate::domain::protocol::LeaseKey;
 use std::collections::BTreeMap;
 use std::ops::RangeBounds;
 use std::time::Instant;
 
+struct HeldLease {
+    state: SinkLeaseState,
+    /// When the sweep next looks at this lease, never after it expires. A
+    /// renewal leaves this alone, and the sweep moves it on when it comes due.
+    deadline: Instant,
+}
+
 /// Held leases ordered by [`LeaseKey`], which `LIST` relies on to scan them in
 /// route order (see `LeaseListSnapshot`).
 #[derive(Default)]
 pub(super) struct HeldLeases {
-    leases: BTreeMap<LeaseKey, SinkLeaseState>,
-    /// No held lease expires before this. A renewal or release can leave it too
-    /// early, which costs one extra scan and never delays an expiry.
-    earliest_expiry: Option<Instant>,
+    leases: BTreeMap<LeaseKey, HeldLease>,
+    deadlines: Deadlines<LeaseKey>,
 }
 
 impl HeldLeases {
@@ -22,7 +28,7 @@ impl HeldLeases {
     }
 
     pub(super) fn get(&self, key: &LeaseKey) -> Option<&SinkLeaseState> {
-        self.leases.get(key)
+        self.leases.get(key).map(|held| &held.state)
     }
 
     pub(super) fn contains_key(&self, key: &LeaseKey) -> bool {
@@ -33,49 +39,64 @@ impl HeldLeases {
         &self,
         range: impl RangeBounds<LeaseKey>,
     ) -> impl Iterator<Item = (&LeaseKey, &SinkLeaseState)> {
-        self.leases.range(range)
+        self.leases
+            .range(range)
+            .map(|(key, held)| (key, &held.state))
     }
 
     pub(super) fn insert(&mut self, key: LeaseKey, state: SinkLeaseState) {
-        self.expect_expiry(state.expiry);
-        self.leases.insert(key, state);
+        let deadline = state.expiry;
+        self.deadlines.push(deadline, key.clone());
+        self.leases.insert(key, HeldLease { state, deadline });
+        self.drop_leftover_deadlines();
     }
 
-    /// Move a held lease's expiry, in either direction.
-    pub(super) fn set_expiry(
-        &mut self,
-        key: &LeaseKey,
-        expiry: Instant,
-    ) -> Option<&SinkLeaseState> {
-        self.expect_expiry(expiry);
-        let state = self.leases.get_mut(key)?;
-        state.expiry = expiry;
-        Some(state)
+    /// Renew a held lease, which can move its expiry in either direction.
+    /// Returns whether the lease is held.
+    pub(super) fn renew(&mut self, key: &LeaseKey, expiry: Instant) -> bool {
+        let Some(held) = self.leases.get_mut(key) else {
+            return false;
+        };
+        held.state.expiry = expiry;
+        held.state.record.renew(expiry);
+        if expiry < held.deadline {
+            held.deadline = expiry;
+            self.deadlines.push(expiry, key.clone());
+            self.drop_leftover_deadlines();
+        }
+        true
     }
 
     pub(super) fn remove(&mut self, key: &LeaseKey) -> Option<SinkLeaseState> {
-        self.leases.remove(key)
+        let held = self.leases.remove(key)?;
+        self.drop_leftover_deadlines();
+        Some(held.state)
     }
 
-    /// Remove every lease that has expired by `now`, in key order. The leases
-    /// are scanned only once one of them can have expired.
+    /// Remove every lease that has expired by `now`, earliest deadline first.
     pub(super) fn take_expired(&mut self, now: Instant) -> Vec<(LeaseKey, SinkLeaseState)> {
-        if self.earliest_expiry.is_none_or(|earliest| earliest > now) {
-            return Vec::new();
+        let mut expired = Vec::new();
+        while let Some((deadline, key)) = self.deadlines.pop_due(now) {
+            let held = self.leases.get_mut(&key);
+            let Some(held) = held.filter(|held| held.deadline == deadline) else {
+                continue;
+            };
+            if held.state.expiry > now {
+                held.deadline = held.state.expiry;
+                self.deadlines.push(held.deadline, key);
+            } else if let Some(state) = self.remove(&key) {
+                expired.push((key, state));
+            }
         }
-        let expired = self
-            .leases
-            .extract_if(.., |_, state| state.expiry <= now)
-            .collect();
-        self.earliest_expiry = self.leases.values().map(|state| state.expiry).min();
         expired
     }
 
-    fn expect_expiry(&mut self, expiry: Instant) {
-        self.earliest_expiry = Some(
-            self.earliest_expiry
-                .map_or(expiry, |earliest| earliest.min(expiry)),
-        );
+    fn drop_leftover_deadlines(&mut self) {
+        if self.deadlines.is_crowded(self.leases.len()) {
+            let leases = self.leases.iter();
+            self.deadlines
+                .reset(leases.map(|(key, held)| (held.deadline, key.clone())));
+        }
     }
 }
 
@@ -134,8 +155,8 @@ mod tests {
         hold(&mut leases, "shortened", start + Duration::from_secs(30));
 
         // Act
-        leases.set_expiry(&key("extended"), start + Duration::from_secs(40));
-        leases.set_expiry(&key("shortened"), start + Duration::from_secs(5));
+        leases.renew(&key("extended"), start + Duration::from_secs(40));
+        leases.renew(&key("shortened"), start + Duration::from_secs(5));
         let shortened = take_expired(&mut leases, start + Duration::from_secs(5));
         let not_yet = take_expired(&mut leases, start + Duration::from_secs(39));
         let extended = take_expired(&mut leases, start + Duration::from_secs(40));
@@ -144,5 +165,66 @@ mod tests {
         assert_eq!(shortened, [key("shortened")]);
         assert_eq!(not_yet, []);
         assert_eq!(extended, [key("extended")]);
+    }
+
+    #[test]
+    fn should_ignore_the_old_deadline_when_key_is_held_again() {
+        // Arrange
+        let start = Instant::now();
+        let mut leases = HeldLeases::default();
+        hold(&mut leases, "a", start + Duration::from_secs(10));
+        leases.remove(&key("a"));
+        hold(&mut leases, "a", start + Duration::from_secs(20));
+
+        // Act
+        let at_old_expiry = take_expired(&mut leases, start + Duration::from_secs(10));
+        let at_new_expiry = take_expired(&mut leases, start + Duration::from_secs(20));
+
+        // Assert
+        assert_eq!(at_old_expiry, []);
+        assert_eq!(at_new_expiry, [key("a")]);
+    }
+
+    #[test]
+    fn should_not_pile_up_deadlines_when_leases_churn() {
+        // Arrange
+        let expiry = Instant::now() + Duration::from_secs(3600);
+        let mut leases = HeldLeases::default();
+        for index in 0..1_000 {
+            hold(&mut leases, &format!("held-{index}"), expiry);
+        }
+
+        // Act
+        for index in 0..10_000 {
+            hold(&mut leases, &format!("brief-{index}"), expiry);
+            leases.remove(&key(&format!("brief-{index}")));
+        }
+        let while_held = leases.deadlines.len();
+        for index in 0..1_000 {
+            leases.remove(&key(&format!("held-{index}")));
+        }
+        let once_released = leases.deadlines.len();
+
+        // Assert
+        assert!(while_held < 2_100, "{while_held} deadlines, 1000 leases");
+        assert!(once_released < 100, "{once_released} deadlines, no leases");
+    }
+
+    #[test]
+    fn should_not_pile_up_deadlines_when_renewals_keep_shortening_a_lease() {
+        // Arrange
+        let start = Instant::now();
+        let mut leases = HeldLeases::default();
+        hold(&mut leases, "a", start + Duration::from_secs(20_000));
+
+        // Act
+        for elapsed in 0..10_000 {
+            leases.renew(&key("a"), start + Duration::from_secs(19_999 - elapsed));
+        }
+        let expired = take_expired(&mut leases, start + Duration::from_secs(10_000));
+
+        // Assert
+        assert_eq!(expired, [key("a")]);
+        assert!(leases.deadlines.len() < 100);
     }
 }

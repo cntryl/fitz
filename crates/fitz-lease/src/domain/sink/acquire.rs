@@ -276,9 +276,7 @@ impl LeaseFamilyRuntime<'_> {
                 // between "still the same owner, renewed" and "superseded by a
                 // new acquirer", which defeats the purpose of the fencing check
                 // for clients that fail closed on any token change.
-                if let Some(state) = self.core.leases.set_expiry(key, expiry) {
-                    state.record.renew(expiry);
-                }
+                self.core.leases.renew(key, expiry);
                 LeaseResponse::Extended { fencing_token }
             }
         }
