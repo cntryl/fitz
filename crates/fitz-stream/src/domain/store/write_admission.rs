@@ -6,9 +6,20 @@ use std::time::{Duration, Instant};
 #[cfg(test)]
 use std::sync::atomic::Ordering;
 
+/// One storage operation's budget for waiting out Midge write pressure.
 pub(super) struct StreamWriteAdmission {
     family: u32,
     deadline: Instant,
+    expired: fn() -> String,
+}
+
+/// Whether Midge rejected the write before WAL submission, so that rebuilding
+/// and retrying it cannot apply it twice.
+fn is_pre_wal_rejection(error: &cntryl_midge::MidgeError, family: u32) -> bool {
+    use fitz_storage::storage::write_admission as rejections;
+
+    rejections::is_l0_admission_rejection(error, family)
+        || rejections::is_memory_admission_rejection(error, family)
 }
 
 impl StreamWriteAdmission {
@@ -21,28 +32,34 @@ impl StreamWriteAdmission {
         Self {
             family: family_to_storage_partition(family),
             deadline: Instant::now() + budget,
+            expired: || {
+                "Stream storage admission remained stalled for its 30-second budget".to_string()
+            },
         }
     }
 
-    pub(super) fn wait(
+    /// A budget that also ends at the DROP request's deadline, if there is one.
+    pub(super) fn within_drop(family: u64, drop_deadline: Option<Instant>) -> Self {
+        let admission = Self::new(family);
+        match drop_deadline {
+            Some(deadline) => Self {
+                deadline: admission.deadline.min(deadline),
+                expired: super::drop_mutation::timeout,
+                ..admission
+            },
+            None => admission,
+        }
+    }
+
+    pub(super) fn is_rejection(&self, error: &cntryl_midge::MidgeError) -> bool {
+        is_pre_wal_rejection(error, self.family)
+    }
+
+    /// Wait until Midge admits writes again, within the original budget.
+    pub(super) fn wait_after_rejection(
         &self,
         storage: &fitz_storage::storage::FitzStorageEngine,
     ) -> Result<(), String> {
-        let remaining = self.deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero()
-            || !storage
-                .wait_for_write_stall_clear(self.family, remaining)
-                .map_err(|error| format!("Stream storage admission failed: {error:?}"))?
-            || Instant::now() >= self.deadline
-        {
-            return Err(
-                "Stream storage admission remained stalled for its 30-second budget".to_string(),
-            );
-        }
-        Ok(())
-    }
-
-    pub(super) fn rejected(&self) {
         // Pending flush slots can briefly outlive the write-stall hint.
         // Yield to storage work without restarting the admission budget.
         std::thread::sleep(
@@ -50,6 +67,16 @@ impl StreamWriteAdmission {
                 .saturating_duration_since(Instant::now())
                 .min(Duration::from_millis(1)),
         );
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero()
+            || !storage
+                .wait_for_write_stall_clear(self.family, remaining)
+                .map_err(|error| format!("Stream storage admission failed: {error:?}"))?
+            || Instant::now() >= self.deadline
+        {
+            return Err((self.expired)());
+        }
+        Ok(())
     }
 }
 
@@ -247,12 +274,7 @@ impl StreamStore {
                     "{prefix}midge commit error: {error:?}"
                 ))
             }
-            other
-                if fitz_storage::storage::write_admission::is_l0_admission_rejection(
-                    &other,
-                    family_to_storage_partition(family),
-                ) =>
-            {
+            other if is_pre_wal_rejection(&other, family_to_storage_partition(family)) => {
                 PromotionTransactionFailure::AdmissionRejected
             }
             other => PromotionTransactionFailure::Other(format!("midge commit error: {other:?}")),

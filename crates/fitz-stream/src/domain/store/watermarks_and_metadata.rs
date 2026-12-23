@@ -230,14 +230,8 @@ impl StreamStore {
             match Self::commit_storage_transaction(txn, options) {
                 Ok(()) => return Ok(()),
                 Err(cntryl_midge::MidgeError::WriteConflict(_)) => {}
-                Err(error)
-                    if fitz_storage::storage::write_admission::is_l0_admission_rejection(
-                        &error,
-                        family_to_storage_partition(family),
-                    ) =>
-                {
-                    admission.rejected();
-                    admission.wait(&self.db)?;
+                Err(error) if admission.is_rejection(&error) => {
+                    admission.wait_after_rejection(&self.db)?;
                 }
                 Err(error) => {
                     let prefix = if matches!(&error, cntryl_midge::MidgeError::Timeout(_)) {
