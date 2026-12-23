@@ -11,10 +11,10 @@ pub fn validate_run_now_route(route: &str) -> Result<(), ScheduleRunNowError> {
     let parsed = crate::domain::route_grammar::parse_concrete_schedule_route(route)
         .map_err(ScheduleRunNowError::InvalidRoute)?;
     if [
-        parsed.realm.as_str(),
-        parsed.area.as_str(),
-        parsed.resource.as_str(),
-        parsed.operation.as_str(),
+        parsed.realm,
+        parsed.area,
+        parsed.resource,
+        parsed.operation,
     ]
     .iter()
     .any(|segment| segment.trim().is_empty())

@@ -8,7 +8,7 @@ mod tests;
 
 pub use model::{
     LoadedSchedules, PersistedPendingFireClaim, PersistedSchedule, ScheduleAckDefinition,
-    ScheduleBatchInsert, ScheduleFireClaim, ScheduleInsert, ScheduleNormalization,
+    ScheduleFireClaim, ScheduleInsert, ScheduleNormalization,
     SchedulePendingFireClaimAck, SchedulePersistence, SchedulePersistenceError, ScheduleStore,
 };
 
