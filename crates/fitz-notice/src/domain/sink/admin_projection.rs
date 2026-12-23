@@ -22,7 +22,7 @@ impl NoticeFamilyState {
         });
         route.add_subscriber();
         self.admin_read_model
-            .publish_subscription(subscription.record.clone());
+            .publish_subscription(subscription.target.record.clone());
         let state = self.families.entry(family_id).or_default();
         state.insert(family_id, subscription);
         self.refresh_subscription_gauge();
@@ -31,7 +31,7 @@ impl NoticeFamilyState {
     /// Ends one subscription, if the session owns it. Returns whether it did.
     pub(super) fn remove_subscription(&mut self, session_id: u64, subscription_id: u64) -> bool {
         self.remove_subscriptions(session_id, |subscription| {
-            subscription.subscription_id == subscription_id
+            subscription.target.subscription_id == subscription_id
         }) > 0
     }
 
@@ -50,22 +50,22 @@ impl NoticeFamilyState {
                     .filter(|subscription| ends(subscription))
                     .map(|subscription| {
                         (
-                            subscription.subscription_id,
                             subscription.pattern_route.clone(),
-                            subscription.record.clone(),
+                            subscription.target.clone(),
                         )
                     }),
             );
-            for (subscription_id, ..) in &ended[first..] {
-                state.remove_subscription_for_session(*family_id, session_id, *subscription_id);
+            for (_, target) in &ended[first..] {
+                let id = target.subscription_id;
+                state.remove_subscription_for_session(*family_id, session_id, id);
             }
         }
         if ended.is_empty() {
             return 0;
         }
         self.families.retain(|_, state| !state.is_empty());
-        for (_, pattern, record) in &ended {
-            self.admin_read_model.withdraw_subscription(record);
+        for (pattern, target) in &ended {
+            self.admin_read_model.withdraw_subscription(&target.record);
             self.release_route(pattern);
         }
         self.refresh_subscription_gauge();

@@ -76,7 +76,8 @@ fn should_show_each_change_right_after_it_happened() {
     let (_first, first_id) = fixture.subscribe(7, ROUTE);
     let _second = fixture.subscribe(8, ROUTE);
     let subscribed = view();
-    fixture.publish_acknowledged(ROUTE).expect("publish");
+    let answer = fixture.publish_acknowledged(ROUTE, b"event");
+    answer.expect("publish");
     let published = view();
     let unsubscribe = encode_notice_unsubscribe(first_id);
     let _ = fixture.request(7, 502, unsubscribe);

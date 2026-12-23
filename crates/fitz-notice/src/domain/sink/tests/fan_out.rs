@@ -2,7 +2,7 @@
 
 use super::fixture::{job_for, wait_until, Fixture, ROUTE};
 use super::*;
-use crate::domain::sink::delivery_worker::{NoticeDeliveryWorker, NOTICE_BACKLOG_DELIVERIES};
+use crate::domain::sink::delivery_worker::NoticeDeliveryWorker;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const BUSY: u16 = crate::wire::error_codes::notice::ERR_BUSY;
@@ -48,7 +48,7 @@ fn should_reach_every_subscriber_of_a_very_large_audience() {
     }
 
     // Act
-    let answer = fixture.publish_acknowledged(ROUTE);
+    let answer = fixture.publish_acknowledged(ROUTE, b"event");
     let delivered = || audience.0.load(Ordering::Relaxed);
     wait_until("every attempt", || {
         delivered() + usize::try_from(fixture.dropped()).expect("drops") >= SESSIONS
@@ -57,6 +57,40 @@ fn should_reach_every_subscriber_of_a_very_large_audience() {
     // Assert
     assert_eq!(answer, Ok(()));
     assert_eq!((delivered(), fixture.dropped()), (SESSIONS, 0));
+}
+
+/// The delivery thread is held up while the whole burst arrives.
+#[test]
+fn should_deliver_a_whole_burst_to_healthy_subscribers() {
+    const SESSIONS: usize = 100;
+    const PUBLISHES: usize = 1_000;
+
+    // Arrange
+    let fixture = Fixture::new();
+    let audience = Arc::new(CountingSink(AtomicUsize::new(0)));
+    for session in 100..200 {
+        let _ = fixture.subscribe(session, ROUTE);
+        fixture.connect(session, audience.clone());
+    }
+    let (blocked, entered, release) = blocked_session();
+    let _ = fixture.subscribe(7, "notice://acme/app/blocked");
+    fixture.connect(7, blocked);
+    fixture.publish("notice://acme/app/blocked", b"event");
+    let in_progress = entered.recv_timeout(Duration::from_secs(10));
+    in_progress.expect("the first delivery blocks");
+
+    // Act
+    for _ in 0..PUBLISHES {
+        fixture.publish(ROUTE, b"event");
+    }
+    drop(release);
+    let delivered = || audience.0.load(Ordering::Relaxed);
+    wait_until("every attempt", || {
+        delivered() + usize::try_from(fixture.dropped()).expect("drops") >= SESSIONS * PUBLISHES
+    });
+
+    // Assert
+    assert_eq!((delivered(), fixture.dropped()), (SESSIONS * PUBLISHES, 0));
 }
 
 #[test]
@@ -72,17 +106,18 @@ fn should_answer_busy_when_no_subscriber_gets_an_acknowledged_publish() {
     fixture.publish(ROUTE, b"event");
     let first = entered.recv_timeout(Duration::from_secs(10));
     first.expect("the first delivery blocks");
-    let _ = (0..NOTICE_BACKLOG_DELIVERIES)
-        .take_while(|_| fixture.publish_acknowledged(ROUTE).is_ok())
+    let large = vec![0; 1024 * 1024];
+    let _ = (0..100)
+        .take_while(|_| fixture.publish_acknowledged(ROUTE, &large).is_ok())
         .count();
     let dropped_before = fixture.dropped();
 
     // Act
-    let answer = fixture.publish_acknowledged(ROUTE);
+    let answer = fixture.publish_acknowledged(ROUTE, b"event");
     let dropped = fixture.dropped() - dropped_before;
     drop(release);
     wait_until("room in the backlog", || {
-        fixture.publish_acknowledged(ROUTE).is_ok()
+        fixture.publish_acknowledged(ROUTE, b"event").is_ok()
     });
 
     // Assert
@@ -100,7 +135,7 @@ fn should_answer_success_when_only_some_subscribers_get_a_publish() {
     let (healthy, _) = fixture.subscribe(8, ROUTE);
 
     // Act
-    let answer = fixture.publish_acknowledged(ROUTE);
+    let answer = fixture.publish_acknowledged(ROUTE, b"event");
     let delivery = healthy.receiver().recv_timeout(Duration::from_secs(10));
     wait_until("the failed delivery", || fixture.dropped() > 0);
 
@@ -117,43 +152,47 @@ fn should_answer_success_when_nobody_subscribes_to_an_acknowledged_publish() {
     let _ = fixture.subscribe(7, "notice://acme/app/other");
 
     // Act
-    let answer = fixture.publish_acknowledged(ROUTE);
+    let answer = fixture.publish_acknowledged(ROUTE, b"event");
 
     // Assert
     assert_eq!(answer, Ok(()));
     assert_eq!(fixture.dropped(), 0);
 }
 
-/// One publish is in progress, and the worker is blocked in it.
 #[test]
 fn should_refuse_a_publish_when_the_backlog_is_full() {
+    const MIB: usize = 1024 * 1024;
+
     // Arrange
     let family = RouteFamily::new(1);
     let address = RouteAddress::new(family, Route::new("inbox://session/7"));
-    let accepted_until_refused = |deliveries: usize, bytes: usize| {
+    let accepted = |publishes: &[(usize, usize)]| {
         let router = Arc::new(Router::new());
-        let (blocked, entered, release) = blocked_session();
+        let (blocked, entered, _release) = blocked_session();
         router.register(address.clone(), blocked);
         let worker = NoticeDeliveryWorker::spawn(router, family, None).expect("worker");
-        let payload = Bytes::from(vec![0; bytes]);
-        assert!(worker.accept(job_for(&address, 1, &payload)));
-        entered
-            .recv_timeout(Duration::from_secs(10))
-            .expect("first delivery");
-        let accepted = (0..100_000)
-            .take_while(|_| worker.accept(job_for(&address, deliveries, &payload)))
-            .count();
-        drop(release);
-        accepted
+        assert!(worker.accept(job_for(&address, 1, &Bytes::new())));
+        let in_progress = entered.recv_timeout(Duration::from_secs(10));
+        in_progress.expect("the first delivery blocks");
+        let answers = publishes.iter().map(|(deliveries, bytes)| {
+            worker.accept(job_for(
+                &address,
+                *deliveries,
+                &Bytes::from(vec![0; *bytes]),
+            ))
+        });
+        answers.collect::<Vec<_>>()
     };
 
     // Act
-    let small = accepted_until_refused(NOTICE_BACKLOG_DELIVERIES / 4, 0);
-    let oversized = accepted_until_refused(NOTICE_BACKLOG_DELIVERIES + 1, 0);
-    let heavy = accepted_until_refused(1, 1024 * 1024);
+    let small = accepted(&[(1, 63 * MIB), (1, 0), (1, 0)]);
+    let many_bytes = accepted(&[(1, 32 * MIB), (1, 32 * MIB), (1, 0)]);
+    let many_deliveries = accepted(&[(1, 63 * MIB), (MIB / size_of::<usize>(), 0), (1, 0)]);
+    let oversized = accepted(&[(1, 65 * MIB), (1, 0)]);
 
     // Assert
-    assert_eq!(small, 4);
-    assert_eq!(oversized, 1, "an audience above the bound is still served");
-    assert_eq!(heavy, 64);
+    assert_eq!(small, [true, true, true]);
+    assert_eq!(many_bytes, [true, true, false]);
+    assert_eq!(many_deliveries, [true, true, false]);
+    assert_eq!(oversized, [true, false], "nothing waited before it");
 }

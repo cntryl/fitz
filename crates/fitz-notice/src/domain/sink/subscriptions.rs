@@ -2,8 +2,8 @@
 //! index in response to a client request.
 
 use super::{
-    subscription_limit_error, Arc, NoticeFamilyState, NoticeSubscriber, NoticeSubscription,
-    Ordering, PublishOutcome,
+    subscription_limit_error, Arc, NoticeDeliveryTarget, NoticeFamilyState, NoticeSubscriber,
+    NoticeSubscription, Ordering, PublishOutcome,
 };
 use crate::control::admin::SubscriptionRecord;
 use crate::domain::NoticeClientError;
@@ -154,9 +154,11 @@ impl NoticeFamilyState {
         let subscription = NoticeSubscription {
             pattern: compiled,
             pattern_route: Arc::from(pattern),
-            subscription_id: new_id,
-            subscriber: self.subscriber(sub_msg),
-            record: Arc::new(record),
+            target: Arc::new(NoticeDeliveryTarget {
+                subscription_id: new_id,
+                subscriber: self.subscriber(sub_msg),
+                record: Arc::new(record),
+            }),
         };
         self.insert_subscription(sub_msg.family_id, subscription);
 
@@ -184,7 +186,7 @@ impl NoticeFamilyState {
         self.families
             .values()
             .flat_map(|state| state.values_for_session(session_id))
-            .map(|subscription| &subscription.subscriber)
+            .map(|subscription| &subscription.target.subscriber)
             .find(|subscriber| subscriber.address == sub_msg.subscriber)
             .cloned()
             .unwrap_or_else(|| {

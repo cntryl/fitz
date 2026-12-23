@@ -17,21 +17,25 @@ use std::time::{Duration, Instant};
 const NOTICE_MAILBOX_RETRY_TIMEOUT: Duration = Duration::from_millis(5);
 /// Publishes that may queue up behind such a wait before it ends early.
 const NOTICE_PATIENT_PUBLISHES: usize = 64;
-/// Deliveries that may wait before another publish is refused.
-pub(super) const NOTICE_BACKLOG_DELIVERIES: usize = 65_536;
-/// Bytes of messages that may wait before another publish is refused.
+/// Memory that waiting publishes may hold before another one is refused. The
+/// family thread is much faster than delivery, so a low bound would lose bursts
+/// to healthy subscribers.
 const NOTICE_BACKLOG_BYTES: usize = 64 * 1024 * 1024;
 
 /// One publish and everybody who should get it.
 pub(super) struct NoticeDeliveryJob {
-    targets: Vec<NoticeDeliveryTarget>,
+    targets: Vec<Arc<NoticeDeliveryTarget>>,
     route: Route,
     payload: Bytes,
     trace_context: Option<Bytes>,
 }
 
 impl NoticeDeliveryJob {
-    pub(super) fn new(targets: Vec<NoticeDeliveryTarget>, route: Route, payload: Bytes) -> Self {
+    pub(super) fn new(
+        targets: Vec<Arc<NoticeDeliveryTarget>>,
+        route: Route,
+        payload: Bytes,
+    ) -> Self {
         Self {
             targets,
             route,
@@ -46,41 +50,14 @@ impl NoticeDeliveryJob {
         self
     }
 
-    /// What the message itself occupies while it waits.
+    /// The memory it holds while it waits.
     fn bytes(&self) -> usize {
         let trace_context = self.trace_context.as_ref().map_or(0, Bytes::len);
-        self.payload.len() + self.route.as_str().len() + trace_context
-    }
-}
-
-/// What waits for the delivery thread.
-///
-/// Only the family thread adds, so nothing can fill the room that it just saw.
-#[derive(Default)]
-struct NoticeBacklog {
-    deliveries: AtomicUsize,
-    bytes: AtomicUsize,
-}
-
-impl NoticeBacklog {
-    /// Whether another publish may wait, whatever its size. An audience larger
-    /// than the whole backlog is therefore still served, and the backlog exceeds
-    /// its bounds by one publish at most.
-    fn has_room(&self) -> bool {
-        self.deliveries.load(Ordering::Relaxed) < NOTICE_BACKLOG_DELIVERIES
-            && self.bytes.load(Ordering::Relaxed) < NOTICE_BACKLOG_BYTES
-    }
-
-    fn add(&self, job: &NoticeDeliveryJob) {
-        self.deliveries
-            .fetch_add(job.targets.len(), Ordering::Relaxed);
-        self.bytes.fetch_add(job.bytes(), Ordering::Relaxed);
-    }
-
-    fn remove(&self, job: &NoticeDeliveryJob) {
-        self.deliveries
-            .fetch_sub(job.targets.len(), Ordering::Relaxed);
-        self.bytes.fetch_sub(job.bytes(), Ordering::Relaxed);
+        size_of::<Self>()
+            + self.targets.capacity() * size_of::<Arc<NoticeDeliveryTarget>>()
+            + self.route.as_str().len()
+            + self.payload.len()
+            + trace_context
     }
 }
 
@@ -88,7 +65,9 @@ impl NoticeBacklog {
 /// backlog when this is dropped.
 pub(super) struct NoticeDeliveryWorker {
     jobs: crossbeam_channel::Sender<NoticeDeliveryJob>,
-    backlog: Arc<NoticeBacklog>,
+    /// The memory of all publishes that wait. Only the family thread adds to it,
+    /// so nothing else can fill the room that it just saw.
+    waiting_bytes: Arc<AtomicUsize>,
 }
 
 impl NoticeDeliveryWorker {
@@ -97,30 +76,36 @@ impl NoticeDeliveryWorker {
         family: RouteFamily,
         metrics: Option<NoticeMetrics>,
     ) -> std::io::Result<Self> {
-        // The backlog bounds this channel. Every job has at least one delivery.
+        // The backlog bounds this channel, because every job holds some memory.
         let (jobs, receiver) = crossbeam_channel::unbounded::<NoticeDeliveryJob>();
-        let backlog = Arc::new(NoticeBacklog::default());
-        let worker_backlog = backlog.clone();
+        let waiting_bytes = Arc::new(AtomicUsize::new(0));
+        let waiting = waiting_bytes.clone();
         std::thread::Builder::new()
             .name(format!("fitz-notice-delivery-{}", family.as_u64()))
             .spawn(move || {
                 while let Ok(job) = receiver.recv() {
-                    worker_backlog.remove(&job);
+                    waiting.fetch_sub(job.bytes(), Ordering::Relaxed);
                     let can_wait = || receiver.len() < NOTICE_PATIENT_PUBLISHES;
                     let timeout = NOTICE_MAILBOX_RETRY_TIMEOUT;
                     deliver_job(&router, &job, timeout, can_wait, metrics.as_ref());
                 }
             })?;
-        Ok(Self { jobs, backlog })
+        Ok(Self {
+            jobs,
+            waiting_bytes,
+        })
     }
 
     /// Hands over a publish for all its subscribers, or refuses it for all of
     /// them. Returns whether it was accepted.
+    ///
+    /// Its own size does not matter, so an audience larger than the whole backlog
+    /// is still served. The backlog exceeds its bound by one publish at most.
     pub(super) fn accept(&self, job: NoticeDeliveryJob) -> bool {
-        if !self.backlog.has_room() {
+        if self.waiting_bytes.load(Ordering::Relaxed) >= NOTICE_BACKLOG_BYTES {
             return false;
         }
-        self.backlog.add(&job);
+        self.waiting_bytes.fetch_add(job.bytes(), Ordering::Relaxed);
         self.jobs.send(job).is_ok()
     }
 }

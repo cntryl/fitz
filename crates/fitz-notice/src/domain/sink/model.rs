@@ -38,8 +38,8 @@ impl NoticeSubscriber {
     }
 }
 
-/// Delivery-only projection of `NoticeSubscription`; matching state stays in the index.
-#[derive(Clone)]
+/// What delivery needs of a subscription. Waiting publishes share it, so each
+/// delivery that waits costs one pointer.
 pub(super) struct NoticeDeliveryTarget {
     pub(super) subscription_id: u64,
     pub(super) subscriber: Arc<NoticeSubscriber>,
@@ -49,9 +49,7 @@ pub(super) struct NoticeDeliveryTarget {
 pub(super) struct NoticeSubscription {
     pub(super) pattern: fitz_core::runtime::matcher::Pattern,
     pub(super) pattern_route: Arc<str>,
-    pub(super) subscription_id: u64,
-    pub(super) subscriber: Arc<NoticeSubscriber>,
-    pub(super) record: Arc<SubscriptionRecord>,
+    pub(super) target: Arc<NoticeDeliveryTarget>,
 }
 
 impl RoutedSubscription for NoticeSubscription {
@@ -64,21 +62,11 @@ impl RoutedSubscription for NoticeSubscription {
     }
 
     fn session_id(&self) -> u64 {
-        self.subscriber.session_id
+        self.target.subscriber.session_id
     }
 
     fn subscription_id(&self) -> u64 {
-        self.subscription_id
-    }
-}
-
-impl From<&NoticeSubscription> for NoticeDeliveryTarget {
-    fn from(subscription: &NoticeSubscription) -> Self {
-        Self {
-            subscription_id: subscription.subscription_id,
-            subscriber: subscription.subscriber.clone(),
-            record: subscription.record.clone(),
-        }
+        self.target.subscription_id
     }
 }
 

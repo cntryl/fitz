@@ -74,10 +74,10 @@ impl Fixture {
     }
 
     /// Publishes with `ACK_REQUESTED` and returns the error code of the answer.
-    pub(super) fn publish_acknowledged(&self, route: &str) -> Result<(), u16> {
+    pub(super) fn publish_acknowledged(&self, route: &str, payload: &[u8]) -> Result<(), u16> {
         let mailbox = Arc::new(Mailbox::new(1));
         self.connect(PUBLISHER, mailbox.clone());
-        self.deliver(PUBLISHER, self.publish_request(route, b"event", true));
+        self.deliver(PUBLISHER, self.publish_request(route, payload, true));
         let answer = answer(&mailbox);
         if answer[..] == [0] {
             return Ok(());
@@ -120,11 +120,11 @@ pub(super) fn job_for(
     deliveries: usize,
     payload: &Bytes,
 ) -> NoticeDeliveryJob {
-    let target = NoticeDeliveryTarget {
+    let target = Arc::new(NoticeDeliveryTarget {
         subscription_id: 1,
         subscriber: Arc::new(NoticeSubscriber::new(7, address.clone())),
         record: Arc::new(SubscriptionRecord::new(1, 1, 7, ROUTE)),
-    };
+    });
     let targets = vec![target; deliveries];
     NoticeDeliveryJob::new(targets, Route::new(ROUTE), payload.clone())
 }

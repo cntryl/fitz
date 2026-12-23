@@ -2,7 +2,7 @@
 //! publish to the family's delivery worker.
 
 use super::delivery_worker::{record_delivery_drops, NoticeDeliveryJob, NoticeDeliveryWorker};
-use super::{NoticeDeliveryTarget, NoticeFamilyState, NoticeMatchedRoutePatterns};
+use super::{NoticeFamilyState, NoticeMatchedRoutePatterns};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -32,7 +32,7 @@ impl NoticeFamilyState {
         let mut matching_routes =
             NoticeMatchedRoutePatterns::with_capacity_and_hasher(8, rustc_hash::FxBuildHasher);
         state.for_each_matching_route(family_id, route.as_str(), |subscription| {
-            targets.push(NoticeDeliveryTarget::from(subscription));
+            targets.push(subscription.target.clone());
             if !matching_routes.contains(&subscription.pattern_route) {
                 matching_routes.insert(Arc::clone(&subscription.pattern_route));
             }
