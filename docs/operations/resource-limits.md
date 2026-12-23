@@ -53,6 +53,11 @@ notification followed by silence is not signalled immediately. The sequence is
 not replay state, and clients reconcile from their own checkpoints. See the
 [Stream notification contract](../clients/spec/stream-notifications.md).
 
+Publishes that wait for Notice delivery have a bound of their own: 64 MiB for
+each route family, with their messages and target lists. Above it, a publish is
+refused for all its subscribers and counted in
+`fitz_notice_delivery_drops_total`.
+
 These bounds cover transport-owned frame bytes. They are not a process RSS
 limit: socket/parser buffers, encoding workspaces, storage, and domain state
 have separate allocation and capacity boundaries.
