@@ -226,7 +226,7 @@ mod tests {
         // Assert
         assert_eq!(resumed, [identity(1, "b"), identity(1, "c")]);
         assert_eq!(limited, [identity(1, "b")]);
-        assert!(beyond.is_empty());
+        assert_eq!(beyond, Vec::<ResourceIdentity>::new());
         assert!(model.lease(&identity(2, "b")).is_none());
     }
 }

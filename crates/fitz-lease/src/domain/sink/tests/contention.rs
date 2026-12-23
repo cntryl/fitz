@@ -53,7 +53,9 @@ fn contended(wait_seconds: u32) -> Contended {
         encode_waiting_lease_acquire(route, "o", 30, wait_seconds),
     );
     send(6, 407, encode_lease_subscribe(route));
-    inboxes.iter().for_each(|mailbox| drain_mailbox(mailbox));
+    for mailbox in &inboxes {
+        drain_mailbox(mailbox);
+    }
     Contended {
         sink,
         admin,
@@ -90,7 +92,7 @@ fn should_hand_the_key_to_the_first_waiter_when_sweep_expires_holder() {
     assert_eq!(lease.admin.leases(None)[0].owner_session_id, "session:8:o");
     assert_eq!(message_types(&lease.inboxes[0]), [409, 409]);
     assert_eq!(message_types(&lease.inboxes[2]), [400]);
-    assert!(message_types(&lease.inboxes[3]).is_empty());
+    assert_eq!(message_types(&lease.inboxes[3]), Vec::<u16>::new());
     assert_eq!(
         lease
             .metrics
