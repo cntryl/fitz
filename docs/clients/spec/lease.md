@@ -12,6 +12,14 @@
 - **Queueing**: Optional FIFO wait for availability with timeout
 - **Route Partitioned**: Each route has independent lease state
 
+**Route Form:** every `route` and `pattern` in a Lease request starts with
+exactly `lease://`, in lowercase, followed by non-empty segments separated by
+single `/` characters, and is at most 4,096 bytes. The broker does not add a
+missing scheme or drop an extra `/`: a bare `realm/area/resource`, another
+scheme, or different capitalization is refused. `ACQUIRE`, `RENEW`, `RELEASE`,
+and `QUERY` answer 5008, and `SUBSCRIBE`, `UNSUBSCRIBE`, and `LIST` answer 5003.
+The connection stays open.
+
 #### Message Types
 
 | Type | Name    | Semantics |
@@ -180,9 +188,9 @@
   wildcard-capable generic fixed-depth domains (KV, Queue, Schedule): the
   complete literal-or-`*` matrix over the three segments plus every valid
   non-adjacent `**` composition capable of matching three segments
-- Partial wildcard tokens (`lock*`), wrong scheme, empty segments, and the
-  wrong segment count are rejected with 5003 before any subscription state
-  is retained; this applies identically to SUBSCRIBE and UNSUBSCRIBE
+- Partial wildcard tokens (`lock*`), a missing or wrong scheme, empty segments,
+  and the wrong segment count are rejected with 5003 before any subscription
+  state is retained; this applies identically to SUBSCRIBE and UNSUBSCRIBE
 - Duplicate subscribe calls for the same `(session, original selector string)` return the existing `subscription_id`
 - Subscriptions are session-scoped and are removed automatically on disconnect
 - A session may retain at most 1,024 Lease subscriptions total and 128 wildcard
@@ -407,7 +415,8 @@ event log.
 | `Fenced` | Token mismatch | `fencing_token` doesn't match server | Acquire fresh lease; old lease was released |
 | `Expired` | Lease expired | Query on released lease (no holder) | Lease available; acquire fresh |
 | `NotFound` | Lease doesn't exist | Route never acquired before | New lease; acquire automatically creates |
-| `InvalidPattern` (5003) | Malformed SUBSCRIBE, UNSUBSCRIBE, or LIST selector | Partial wildcard, wrong scheme, wrong depth, empty segment | Fix the selector; no state was retained and no inventory was scanned |
+| `BadRequest` (5008) | Malformed request | Payload does not decode, or an ACQUIRE, RENEW, RELEASE, or QUERY route is not an exact `lease://{realm}/{area}/{resource}` | Fix the request; no lease state was changed |
+| `InvalidPattern` (5003) | Malformed SUBSCRIBE, UNSUBSCRIBE, or LIST selector | Partial wildcard, missing or wrong scheme, wrong depth, empty segment, over 4,096 bytes | Fix the selector; no state was retained and no inventory was scanned |
 | `InvalidListCursor` (5057) | LIST cursor rejected | Cursor's selector/family/snapshot doesn't match this call, its scan was dropped, or broker restarted | Start a fresh LIST (omit the cursor) |
 
 #### Queueing Semantics

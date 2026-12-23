@@ -10,7 +10,7 @@
 //! - **`Tick`**: Runtime-driven expiration (scheduler)
 
 use bytes::Bytes;
-use fitz_core::runtime::routing::{route_exact_triplet, Route, RouteAddress, RouteFamily};
+use fitz_core::runtime::routing::{Route, RouteAddress, RouteFamily, RouteTriplet};
 use fitz_core::runtime::ClientFrameMeta;
 
 /// Largest `owner_id` `ACQUIRE` accepts, in bytes.
@@ -115,6 +115,50 @@ pub struct LeaseListItem {
 
 const LEASE_SCHEME: &str = "lease://";
 
+/// The path of a Lease route or selector, which must pass the shared route
+/// bounds and start with exactly `lease://`.
+///
+/// # Errors
+///
+/// Returns an error naming the rule the route breaks.
+pub(crate) fn lease_path(route: &str) -> Result<&str, String> {
+    fitz_core::utils::route_shape::validate_route_shape(route)?;
+    route
+        .strip_prefix(LEASE_SCHEME)
+        .ok_or_else(|| format!("lease route must start with {LEASE_SCHEME}"))
+}
+
+/// Split a concrete `lease://{realm}/{area}/{resource}` route.
+///
+/// Authorization and [`LeaseKey`] both read concrete routes here, so the route
+/// that is authorized always names the lease that is used.
+///
+/// # Errors
+///
+/// Returns an error naming the rule the route breaks.
+pub(crate) fn concrete_segments(route: &str) -> Result<RouteTriplet<'_>, String> {
+    let mut segments = lease_path(route)?.split('/');
+    let (Some(realm), Some(area), Some(resource), None) = (
+        segments.next(),
+        segments.next(),
+        segments.next(),
+        segments.next(),
+    ) else {
+        return Err("lease route must be realm/area/resource".to_string());
+    };
+    if [realm, area, resource].contains(&"") {
+        return Err("lease route must include non-empty realm/area/resource".to_string());
+    }
+    if route.contains('*') {
+        return Err("lease route must not contain wildcards".to_string());
+    }
+    Ok(RouteTriplet {
+        realm,
+        area,
+        resource,
+    })
+}
+
 /// Parsed lease identity
 ///
 /// Leases are uniquely identified by (`RouteFamily`, realm, area, resource):
@@ -133,51 +177,30 @@ pub struct LeaseKey {
 }
 
 impl LeaseKey {
-    /// Parse a route into lease key
+    /// Parse a concrete `lease://{realm}/{area}/{resource}` route.
     ///
-    /// Expected route format: `lease://{realm}/{area}/{resource}`
-    /// or `{realm}/{area}/{resource}`
-    ///
-    /// Returns None if the route doesn't match the expected format.
+    /// Returns `None` for any other form, including a route without the scheme.
     #[must_use]
     pub fn from_route(family: RouteFamily, route: &Route) -> Option<Self> {
         Self::parse(family, route.as_str(), || route.clone())
     }
 
-    /// Parse a route string into a lease key without constructing a `Route`.
-    ///
-    /// Expected route format: `lease://{realm}/{area}/{resource}`
-    /// or `{realm}/{area}/{resource}`.
-    ///
-    /// Returns None if the route doesn't match the expected format.
+    /// Like [`Self::from_route`], for a route that is not a `Route` yet.
     #[must_use]
     pub fn from_route_str(family: RouteFamily, route: &str) -> Option<Self> {
         Self::parse(family, route, || Route::from_ref(route))
     }
 
-    /// Parse `route`, taking its `Route` from `canonical` if it is one already.
-    fn parse(family: RouteFamily, route: &str, canonical: impl FnOnce() -> Route) -> Option<Self> {
-        let parts = route_exact_triplet(route)?;
-        let (realm, area, resource) = (parts.realm, parts.area, parts.resource);
-        if [realm, area, resource]
-            .iter()
-            .any(|part| part.is_empty() || part.contains('*'))
-        {
-            return None;
-        }
-
-        let length = LEASE_SCHEME.len() + realm.len() + area.len() + resource.len() + 2;
-        if route.len() == length && route.starts_with(LEASE_SCHEME) {
-            let realm_end = LEASE_SCHEME.len() + realm.len();
-            Some(Self {
-                family,
-                route: canonical(),
-                realm_end,
-                area_end: realm_end + 1 + area.len(),
-            })
-        } else {
-            Some(Self::from_parts(family, realm, area, resource))
-        }
+    /// An accepted route is already canonical, so `to_route` only has to copy it.
+    fn parse(family: RouteFamily, route: &str, to_route: impl FnOnce() -> Route) -> Option<Self> {
+        let parts = concrete_segments(route).ok()?;
+        let realm_end = LEASE_SCHEME.len() + parts.realm.len();
+        Some(Self {
+            family,
+            route: to_route(),
+            realm_end,
+            area_end: realm_end + 1 + parts.area.len(),
+        })
     }
 
     /// Build a key from its segments. Empty segments sort before every lease,
@@ -400,20 +423,59 @@ mod tests {
     }
 
     #[test]
-    fn should_parse_lease_route_without_scheme() {
+    fn should_reject_lease_route_without_exact_lease_scheme() {
         // Arrange
-        let route = Route::new("acme/locks/db-migration");
-        let family = RouteFamily::new(2);
+        let routes = [
+            "acme/locks/db-migration",
+            "/acme/locks/db-migration",
+            "kv://acme/locks/db-migration",
+            "LEASE://acme/locks/db-migration",
+            "Lease://acme/locks/db-migration",
+            "lease:/acme/locks/db-migration",
+            " lease://acme/locks/db-migration",
+        ];
 
         // Act
-        let key = LeaseKey::from_route(family, &route);
+        let keys = routes.map(|route| LeaseKey::from_route_str(RouteFamily::new(1), route));
 
         // Assert
-        assert!(key.is_some());
-        let key = key.unwrap();
-        assert_eq!(key.realm(), "acme");
-        assert_eq!(key.area(), "locks");
-        assert_eq!(key.resource(), "db-migration");
+        assert_eq!(keys, routes.map(|_| None));
+    }
+
+    #[test]
+    fn should_reject_lease_route_with_empty_segment() {
+        // Arrange
+        let routes = [
+            "lease:///acme/locks/db-migration",
+            "lease:////acme/locks/db-migration",
+            "lease://acme//db-migration",
+            "lease://acme/locks/",
+        ];
+
+        // Act
+        let keys = routes.map(|route| LeaseKey::from_route_str(RouteFamily::new(1), route));
+
+        // Assert
+        assert_eq!(keys, routes.map(|_| None));
+    }
+
+    #[test]
+    fn should_accept_lease_routes_up_to_the_shared_length_limit() {
+        // Arrange
+        let limit = fitz_core::utils::route_shape::MAX_ROUTE_BYTES;
+        let route_of = |length: usize| format!("{:x<length$}", "lease://acme/locks/");
+        let parse = |route: &str| LeaseKey::from_route_str(RouteFamily::new(1), route);
+
+        // Act
+        let longest = parse(&route_of(limit));
+        let too_long = parse(&route_of(limit + 1));
+
+        // Assert
+        assert_eq!(
+            longest.map(|key| key.to_route()),
+            Some(Route::new(route_of(limit)))
+        );
+        assert_eq!(too_long, None);
     }
 
     #[test]

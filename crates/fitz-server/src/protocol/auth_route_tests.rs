@@ -29,11 +29,15 @@ fn should_return_canonical_authorization_routes_from_every_codec() {
     let bytes = payload("acme/app/orders");
 
     // Act
-    let routes = CODECS
-        .map(|(scheme, message, extract)| (scheme, extract(message, &bytes).unwrap().unwrap()));
+    let routes = CODECS.map(|(scheme, message, extract)| (scheme, extract(message, &bytes)));
 
     // Assert
     for (scheme, route) in routes {
+        if scheme == "lease" {
+            assert!(route.is_err(), "lease accepted a route without its scheme");
+            continue;
+        }
+        let route = route.unwrap().unwrap();
         assert_eq!(route, format!("{scheme}://acme/app/orders"));
     }
 }

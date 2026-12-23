@@ -455,7 +455,7 @@ impl DomainFrameDispatcher {
         &self,
         frame: DomainErrorFrame<'_>,
         domain_code: u16,
-        message: &'static str,
+        message: &str,
     ) -> Result<(), IngressDecision> {
         let DomainErrorFrame {
             session_id,
@@ -814,23 +814,25 @@ impl DomainFrameDispatcher {
                         "RPC request parse failed",
                     );
                 }
-                // Domain validation owns malformed Lease request errors:
-                // exact operations return 5008, SUBSCRIBE/UNSUBSCRIBE return
-                // 5010, and LIST returns 5012, including on auth-required
-                // brokers. Dispatching these malformed routes is safe because
-                // the Lease decoder rejects them before ownership, retained
-                // subscription state, or inventory can be touched. Other
-                // auth-required domains keep the fail-closed behavior below.
-                let lease_request_validation = matches!(
-                    (dispatch.domain, dispatch.msg_type.as_u16()),
-                    (DispatchDomain::Lease, 400..=403 | 407 | 408 | 410)
-                );
-                if lease_request_validation
-                    || (!self.auth_required
-                        && is_subscription_registration_message(
-                            dispatch.domain,
-                            dispatch.msg_type.as_u16(),
-                        ))
+                // Without a target there is no permission check, so a Lease
+                // request stops here. The client gets the code the Lease
+                // domain would answer with, and stays connected.
+                if dispatch.domain == DispatchDomain::Lease {
+                    let code = crate::protocol::lease_codec::unroutable_request_error_code(
+                        dispatch.msg_type.as_u16(),
+                        dispatch.payload.as_bytes(),
+                    );
+                    return self.send_domain_error_frame(
+                        DomainErrorFrame::for_dispatch(&dispatch),
+                        code,
+                        &error,
+                    );
+                }
+                if !self.auth_required
+                    && is_subscription_registration_message(
+                        dispatch.domain,
+                        dispatch.msg_type.as_u16(),
+                    )
                 {
                     return self.dispatch_domain_frame(dispatch).await;
                 }
