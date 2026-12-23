@@ -2,6 +2,8 @@
 
 use super::*;
 
+const ERR_WAIT_EXPIRED: u16 = crate::wire::error_codes::lease::ERR_ACQUIRE_WAIT_EXPIRED;
+
 struct Contended {
     sink: LeaseDomain,
     admin: Arc<crate::control::admin::AdminReadModel>,
@@ -75,6 +77,20 @@ fn message_types(mailbox: &Mailbox) -> Vec<u16> {
                 .as_u16()
         })
         .collect()
+}
+
+/// The final answer to a queued acquire: its fencing token, or its error code.
+fn answer_to_waiter(mailbox: &Mailbox) -> Result<u64, u16> {
+    let answer = receive_envelope(mailbox, "answer to the waiter");
+    let payload = &answer.payload::<FrameContext>().expect("frame").payload;
+    if payload[0] == 0 {
+        assert_eq!(payload[1], 0, "response type Acquired");
+        let token = payload[2..10].try_into().expect("fencing token");
+        Ok(u64::from_be_bytes(token))
+    } else {
+        let error = crate::wire::error_codes::decode_error_body(payload);
+        Err(error.expect("error body").0)
+    }
 }
 
 #[test]
@@ -217,4 +233,100 @@ fn should_count_no_expiry_when_a_live_lease_is_given_up() {
     assert_eq!(released, LeaseResponse::Released);
     assert_eq!(sink.lease_count(), 0);
     assert_eq!(metrics.counter_get("fitz_lease_forced_releases_total"), 0);
+}
+
+/// A lease can expire, and waits can end, before the broker looks at the key
+/// again. The answers follow the order in which that happened.
+#[test]
+fn should_grant_the_oldest_waiter_whose_wait_outlasted_the_lease() {
+    // Arrange
+    type End = fn(&Contended);
+    let ago = Duration::from_millis;
+    let paths: [End; 3] = [
+        |lease| lease.sink.sweep_expired_state(),
+        |lease| {
+            let late = lease
+                .sink
+                .extend_for_tests(&lease.key, "session:7:o", 1, 30);
+            assert_eq!(late, LeaseResponse::Expired);
+        },
+        |lease| lease.sink.cleanup_session(7).expect("holder disconnect"),
+    ];
+    let answers = |end: End, waits_ended: [Duration; 2]| {
+        let lease = contended(30);
+        lease
+            .sink
+            .backdate_for_tests(&lease.key, ago(20), &waits_ended);
+        end(&lease);
+        [&lease.inboxes[2], &lease.inboxes[3]].map(|inbox| answer_to_waiter(inbox))
+    };
+
+    for end in paths {
+        // Act
+        let both_outlasted_it = answers(end, [ago(10), ago(5)]);
+        let first_gave_up_before = answers(end, [ago(30), ago(10)]);
+        let both_gave_up_before = answers(end, [ago(30), ago(25)]);
+
+        // Assert
+        assert_eq!(both_outlasted_it, [Ok(2), Err(ERR_WAIT_EXPIRED)]);
+        assert_eq!(first_gave_up_before, [Err(ERR_WAIT_EXPIRED), Ok(3)]);
+        assert_eq!(both_gave_up_before, [Err(ERR_WAIT_EXPIRED); 2]);
+    }
+}
+
+#[test]
+fn should_start_the_ttl_at_the_grant_when_the_lease_expired_earlier() {
+    // Arrange
+    let lease = contended(30);
+    let ago = Duration::from_secs;
+    lease
+        .sink
+        .backdate_for_tests(&lease.key, ago(20), &[ago(10), ago(10)]);
+    let granted_after = chrono::Utc::now();
+
+    // Act
+    lease.sink.sweep_expired_state();
+    assert_eq!(lease.sink.lease_count(), 1);
+    let held = lease.admin.leases(None);
+
+    // Assert
+    let expires_at = chrono::DateTime::parse_from_rfc3339(&held[0].expires_at).expect("expiry");
+    assert_eq!(held[0].owner_session_id, "session:8:o");
+    assert!(expires_at > granted_after + chrono::TimeDelta::seconds(28));
+}
+
+#[test]
+fn should_count_a_success_when_a_free_lease_is_queried() {
+    // Arrange
+    let family = RouteFamily::new(1);
+    let route = "lease://acme/locks/free";
+    let inbox = RouteAddress::new(family, Route::new("inbox://session/7"));
+    let mailbox = Arc::new(Mailbox::new(8));
+    let router = Arc::new(Router::new());
+    router.register(inbox.clone(), mailbox.clone());
+    let metrics = fitz_core::observability::metrics::MetricsCollector::new();
+    let sink = LeaseDomain::new(router, crate::control::admin::AdminReadModel::new())
+        .with_metrics(metrics.clone());
+
+    // Act
+    sink.deliver(Envelope::from_route(
+        inbox,
+        RouteAddress::new(family, Route::new(route)),
+        FrameContext::new(
+            7,
+            ChannelId::Lease,
+            MessageType::new(403),
+            encode_lease_query(route),
+            family,
+        ),
+    ))
+    .expect("deliver query");
+    let answer = receive_envelope(&mailbox, "query answer");
+    sink.await_normal_lane_for_tests(family);
+
+    // Assert
+    let payload = &answer.payload::<FrameContext>().expect("frame").payload;
+    assert_eq!(payload[..2], [0, 0], "status 0, no holder");
+    assert_eq!(metrics.counter_get("fitz_lease_failure_total"), 0);
+    assert_eq!(metrics.counter_get("fitz_lease_success_total"), 1);
 }

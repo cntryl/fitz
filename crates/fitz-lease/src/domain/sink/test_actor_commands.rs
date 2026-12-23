@@ -167,6 +167,30 @@ impl LeaseDomain {
             .unwrap_or(false)
     }
 
+    /// Move the lease's expiry, and the end of each wait from the front of the
+    /// queue, to that long ago.
+    pub(super) fn backdate_for_tests(
+        &self,
+        key: &LeaseKey,
+        lease_ended: Duration,
+        waits_ended: &[Duration],
+    ) {
+        let key = key.clone();
+        let waits_ended = waits_ended.to_vec();
+        let now = std::time::Instant::now();
+        let ago = move |elapsed| now.checked_sub(elapsed).expect("past instant");
+        self.inspect_family_for_tests(key.family, move |state| {
+            assert!(state.leases.renew(&key, ago(lease_ended)));
+            let waiters: Vec<_> =
+                std::iter::from_fn(|| state.pending_acquires.pop(&key)).collect();
+            assert_eq!(waiters.len(), waits_ended.len());
+            for (mut waiter, wait_ended) in waiters.into_iter().zip(waits_ended) {
+                waiter.expires_at = ago(wait_ended);
+                state.pending_acquires.push(key.clone(), waiter);
+            }
+        });
+    }
+
     pub(super) fn pending_waiter_count_for_tests(&self, key: &LeaseKey) -> usize {
         let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         if self

@@ -17,10 +17,15 @@ enum LeaseAuthorization {
     Missing,
     Expired,
     NotOwner,
-    Fenced(u64),
+    /// The token is not the live one, which only the holder may learn.
+    Fenced {
+        current_token: Option<u64>,
+    },
     Authorized,
 }
 
+/// Checks the token before the owner: a former holder has both wrong, and must
+/// be told that it was superseded.
 fn authorize_owned_lease(
     state: Option<&SinkLeaseState>,
     owner_id: &str,
@@ -30,12 +35,15 @@ fn authorize_owned_lease(
     let Some(state) = state else {
         return LeaseAuthorization::Missing;
     };
+    let is_owner = state.record.owner_id == owner_id;
     if state.expiry <= now {
         LeaseAuthorization::Expired
-    } else if state.record.owner_id != owner_id {
-        LeaseAuthorization::NotOwner
     } else if state.record.fencing_token != fencing_token {
-        LeaseAuthorization::Fenced(state.record.fencing_token)
+        LeaseAuthorization::Fenced {
+            current_token: is_owner.then_some(state.record.fencing_token),
+        }
+    } else if !is_owner {
+        LeaseAuthorization::NotOwner
     } else {
         LeaseAuthorization::Authorized
     }
@@ -112,7 +120,7 @@ impl LeaseFamilyRuntime<'_> {
     /// Forgets a removed lease and offers its key to the next waiter.
     pub(super) fn free_key(&mut self, key: &LeaseKey, ended: &SinkLeaseState, now: Instant) {
         self.forget_lease(key, ended, now);
-        self.advance_waiter_queue(key, now);
+        self.advance_waiter_queue(key, ended.freed_at(now), now);
     }
 
     fn end_lease(&mut self, key: &LeaseKey, now: Instant) {
@@ -192,7 +200,7 @@ impl LeaseFamilyRuntime<'_> {
         match self.core.leases.get(key) {
             Some(state) if state.expiry > now => return false,
             Some(_) => {}
-            None => return self.advance_waiter_queue(key, now),
+            None => return self.advance_waiter_queue(key, now, now),
         }
         if let Some(state) = self.core.leases.remove(key) {
             self.free_key(key, &state, now);
@@ -267,7 +275,7 @@ impl LeaseFamilyRuntime<'_> {
                 self.end_lease(key, now);
                 LeaseResponse::Expired
             }
-            LeaseAuthorization::Fenced(current_token) => {
+            LeaseAuthorization::Fenced { current_token } => {
                 self.counter_inc("fitz_lease_invalid_token_rejects_total");
                 LeaseResponse::Fenced { current_token }
             }
@@ -300,7 +308,7 @@ impl LeaseFamilyRuntime<'_> {
                 LeaseResponse::Released
             }
             LeaseAuthorization::NotOwner => LeaseResponse::NotHeld,
-            LeaseAuthorization::Fenced(current_token) => {
+            LeaseAuthorization::Fenced { current_token } => {
                 self.counter_inc("fitz_lease_invalid_token_rejects_total");
                 LeaseResponse::Fenced { current_token }
             }

@@ -764,11 +764,12 @@ pub enum LeaseResponse {
     /// Lease is held by another owner
     HeldByOther { current_owner: String },
 
-    /// Lease not held by this owner
+    /// The lease is free, or the token is current but belongs to another owner.
     NotHeld,
 
-    /// Fencing token is outdated
-    Fenced { current_token: u64 },
+    /// The lease is live and the token is not its current one. The current
+    /// token is given only to the holder.
+    Fenced { current_token: Option<u64> },
 
     /// Lease has expired
     Expired,
@@ -789,6 +790,9 @@ pub enum LeaseResponse {
 
     /// Lease subscription route is not an exact three-segment `lease://` route.
     InvalidSubscriptionRoute(String),
+
+    /// The session already has as many Lease subscriptions as it may have.
+    SubscriptionLimit,
 
     /// `LIST` selector failed the shared depth-three pattern grammar.
     InvalidListPattern(String),
