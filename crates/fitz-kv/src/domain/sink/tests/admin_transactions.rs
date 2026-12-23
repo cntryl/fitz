@@ -7,7 +7,7 @@ const WRITER: &str = "kv://acme/app/users";
 const READER: &str = "kv://acme/app/reports";
 
 #[test]
-fn should_report_operations_idle_time_and_mode_of_open_transactions() {
+fn should_report_live_figures_of_open_transactions() {
     // Arrange
     let mut broker = Broker::new(&[1], |sink| sink);
     let writer = broker.begin(1, 7, WRITER, 1);

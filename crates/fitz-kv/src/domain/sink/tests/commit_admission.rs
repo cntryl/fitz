@@ -124,26 +124,36 @@ fn should_not_wait_for_memory_that_only_the_committing_transaction_holds() {
 }
 
 #[test]
-fn should_serve_other_requests_and_keep_the_write_lock_while_a_commit_waits() {
+fn should_serve_other_requests_while_a_commit_waits() {
     // Arrange
     let mut waiting = Waiting::new();
 
     // Act
     let started = Instant::now();
     let read = waiting.broker.get(1, 7, waiting.reader, READER, b"missing");
-    let competing = waiting.broker.try_begin(1, 9, WRITER, 1);
-    let dropped = waiting.broker.drop_scope(1, 9, "kv://acme/*");
     let repeated = waiting.broker.rollback(1, 8, waiting.writer, WRITER);
     let served_in = started.elapsed();
-    let listed = waiting.broker.read_model.kv_transactions(None).len();
 
     // Assert
     assert_eq!(read, None);
+    assert_eq!(repeated.map_err(|(code, _)| code), Err(1050));
+    assert!(served_in < Duration::from_secs(5), "took {served_in:?}");
+}
+
+#[test]
+fn should_keep_the_write_lock_while_a_commit_waits() {
+    // Arrange
+    let mut waiting = Waiting::new();
+
+    // Act
+    let competing = waiting.broker.try_begin(1, 9, WRITER, 1);
+    let dropped = waiting.broker.drop_scope(1, 9, "kv://acme/*");
+    let listed = waiting.broker.read_model.kv_transactions(None).len();
+
+    // Assert
     assert_eq!(competing.map_err(|(code, _)| code), Err(1053));
     assert_eq!(dropped.map_err(|(code, _)| code), Err(1053));
-    assert_eq!(repeated.map_err(|(code, _)| code), Err(1050));
     assert_eq!(listed, 2);
-    assert!(served_in < Duration::from_secs(5), "took {served_in:?}");
 }
 
 #[test]

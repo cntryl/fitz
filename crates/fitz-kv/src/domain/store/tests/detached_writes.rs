@@ -23,7 +23,7 @@ fn stored_rows(store: &KvStore) -> Vec<(String, Bytes)> {
 }
 
 #[test]
-fn should_commit_the_same_rows_after_detaching_and_reattaching_writes() {
+fn should_commit_the_same_rows_after_reattaching_detached_writes() {
     // Arrange
     let (engine, store, _directory) = local_store();
     let mut seed = store.begin(1, TxMode::ReadWrite).unwrap();

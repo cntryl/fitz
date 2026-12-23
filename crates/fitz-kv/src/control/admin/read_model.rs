@@ -237,16 +237,16 @@ mod tests {
     fn should_page_transactions_within_the_requested_family_or_resource() {
         // Arrange
         let model = model(&[(1, "a", 1), (1, "a", 2), (1, "b", 3), (2, "a", 4)]);
-        let modes = |rows: Vec<KvTransaction>| {
+        let sessions = |rows: Vec<KvTransaction>| {
             rows.into_iter()
                 .filter_map(|row| session_of(&row.mode))
                 .collect::<Vec<_>>()
         };
 
         // Act
-        let family = modes(model.transaction_page(Some(1), 9));
-        let limited = modes(model.transaction_page(None, 2));
-        let resource = modes(model.transactions_on(&identity(1, "a"), 9));
+        let family = sessions(model.transaction_page(Some(1), 9));
+        let limited = sessions(model.transaction_page(None, 2));
+        let resource = sessions(model.transactions_on(&identity(1, "a"), 9));
 
         // Assert
         assert_eq!(family, [1, 2, 3]);

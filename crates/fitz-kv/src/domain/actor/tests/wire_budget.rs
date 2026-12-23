@@ -155,7 +155,7 @@ fn should_return_frame_valid_terminal_key_larger_than_continuation_limit() {
         scope,
         query: ScanQuery {
             start: None,
-            end: Some(Bytes::from_static(b"zzzzzzzz{")),
+            end: Some(Bytes::from_static(b"zzzzzzzz~")),
             limit: None,
             reverse: false,
             start_exclusive: false,
