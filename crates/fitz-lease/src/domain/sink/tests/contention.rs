@@ -268,7 +268,7 @@ fn should_grant_the_oldest_waiter_whose_wait_outlasted_the_lease() {
         let answers = waiters.map(|inbox| answer_to_waiter(inbox));
         lease.sink.sweep_expired_state();
         for inbox in waiters {
-            assert_eq!(message_types(inbox), [], "one answer to each waiter");
+            assert!(message_types(inbox).is_empty(), "one answer to each waiter");
         }
         answers
     };
