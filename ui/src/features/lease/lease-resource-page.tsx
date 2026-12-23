@@ -1,7 +1,7 @@
 import { currentRoute } from "@askrjs/askr/router";
 import { state } from "@askrjs/askr";
 import { Show } from "@askrjs/askr/control";
-import { task } from "@askrjs/askr/resources";
+import { documentVisible, timer } from "@askrjs/askr/resources";
 import { Badge, Block } from "@askrjs/themes/components";
 import DataTable, { type DataTableColumn } from "@/components/shared/data-table";
 import DomainDataSection from "@/components/shared/domain-data-section";
@@ -23,18 +23,6 @@ import type {
   LeaseOwnershipSearchRow,
 } from "@/features/lease/lease-models";
 
-function decodeParam(value: string | undefined) {
-  if (!value) {
-    return undefined;
-  }
-
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
-
 function parseLimit(value: string | null) {
   if (!value) {
     return 50;
@@ -46,12 +34,6 @@ function parseLimit(value: string | null) {
   }
 
   return Math.min(Math.floor(parsed), 250);
-}
-
-function formatRemaining(expiresAt: string | null, now: number) {
-  const lifetime = deriveLeaseRemainingLifetime(expiresAt, now);
-
-  return lifetime.status === "missing" ? "--" : lifetime.label;
 }
 
 function formatOwner(row: LeaseOwnershipSearchRow) {
@@ -79,11 +61,10 @@ function formatStateDetail(row: LeaseOwnershipSearchRow) {
   return row.state === "waiting" ? age : `${formatNumber(row.pendingWaiters)} waiters · ${age}`;
 }
 
-function LeaseOwnershipTable(props: {
-  limit: number;
-  rows: LeaseOwnershipSearchRow[];
-  now: () => number;
-}) {
+function LeaseOwnershipTable(props: { limit: number; rows: LeaseOwnershipSearchRow[] }) {
+  const now = state(Date.now());
+  timer(1000, () => now.set(Date.now()), { when: documentVisible() });
+
   // Detail folds under each value so the table fits every width without scrolling.
   const columns: readonly DataTableColumn<LeaseOwnershipSearchRow>[] = [
     {
@@ -113,7 +94,9 @@ function LeaseOwnershipTable(props: {
           subtitle={row.expiresAt ? `Expires ${formatTimestamp(row.expiresAt)}` : "No expiry"}
         >
           <span class="lease-remaining-ttl" data-field="remaining-ttl">
-            {() => formatRemaining(row.expiresAt, props.now())}
+            {() =>
+              row.expiresAt ? deriveLeaseRemainingLifetime(row.expiresAt, now()).label : "--"
+            }
           </span>
         </TitledCell>
       ),
@@ -144,33 +127,19 @@ function LeaseOwnershipTable(props: {
 }
 
 export default function LeaseResourcePage() {
-  const [leaseClockNow, setLeaseClockNow] = state(Date.now());
-  leaseClockNow();
-
-  task(() => {
-    if (typeof window === "undefined") {
-      return;
-    }
-
-    const handle = window.setInterval(() => setLeaseClockNow(Date.now()), 1000);
-    return () => window.clearInterval(handle);
-  });
-
   const route = currentRoute();
-  const realm = decodeParam(route.params.realm);
-  const area = decodeParam(route.params.area);
-  const resource = decodeParam(route.params.resource);
+  const { realm, area, resource } = route.params;
 
   const limit = parseLimit(route.query.get("limit"));
   const hasScope = Boolean(realm && area && resource);
   const rowsQuery = createLeaseResourceRowsQuery({
-    area: area ?? "",
+    area,
     limit,
-    realm: realm ?? "",
-    resource: resource ?? "",
+    realm,
+    resource,
   });
 
-  const rowsData = rowsQuery?.data;
+  const rowsData = rowsQuery.data;
   const rows = rowsData?.items ?? [];
   const waiters = rows.reduce((sum, row) => sum + row.pendingWaiters, 0);
 
@@ -181,7 +150,7 @@ export default function LeaseResourcePage() {
           <DomainHeader
             compact={true}
             eyebrow="Lease ownership"
-            title={resource ?? ""}
+            title={resource}
             primaryAction={{
               busy: rowsQuery.refreshing,
               disabled: rowsQuery.refreshing,
@@ -205,7 +174,7 @@ export default function LeaseResourcePage() {
           </Show>
 
           <Show when={rowsData && rows.length > 0}>
-            <LeaseOwnershipTable rows={rows} limit={rowsData?.limit ?? limit} now={leaseClockNow} />
+            <LeaseOwnershipTable rows={rows} limit={rowsData?.limit ?? limit} />
           </Show>
 
           <Show when={rowsData && rows.length === 0}>

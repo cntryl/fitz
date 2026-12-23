@@ -35,10 +35,6 @@ function decodeSegment(value: string | undefined) {
   }
 }
 
-function contentPathForRoute(path: string) {
-  return contentPathFromRouteFamilyPath(path);
-}
-
 function routeCrumbs(path: string, params: Record<string, string | undefined>, family: string) {
   const parts = path.split("/").filter(Boolean);
   const first = parts[0] ?? "";
@@ -61,10 +57,10 @@ function routeCrumbs(path: string, params: Record<string, string | undefined>, f
 
   if (isDomainSegment(first)) {
     const crumbs = [{ href: domainHref(first, family), label: domainTitleForSegment(first) }];
-    const realm = decodeSegment(params.realm ?? parts[1]);
-    const area = decodeSegment(params.area ?? parts[2]);
-    const resource = decodeSegment(params.resource ?? parts[3]);
-    const operation = decodeSegment(params.operation ?? parts[4]);
+    const realm = params.realm ?? decodeSegment(parts[1]);
+    const area = params.area ?? decodeSegment(parts[2]);
+    const resource = params.resource ?? decodeSegment(parts[3]);
+    const operation = params.operation ?? decodeSegment(parts[4]);
 
     if (realm) {
       crumbs.push({ href: domainScopeHref(first, { realm }, family), label: `Realm: ${realm}` });
@@ -101,7 +97,7 @@ export default function OperatorBreadcrumbs() {
   const route = currentRoute();
   const operator = useOperatorScope();
   const family = routeFamilyFromPath(route.path) ?? operator.selectedRouteFamilyId;
-  const contentPath = contentPathForRoute(route.path);
+  const contentPath = contentPathFromRouteFamilyPath(route.path);
   const crumbs = [
     { href: adminHref(family), label: operator.selectedRouteFamily.label },
     ...routeCrumbs(contentPath, route.params, family),
@@ -110,7 +106,7 @@ export default function OperatorBreadcrumbs() {
   return (
     <Breadcrumb class="operator-breadcrumbs" aria-label="Resource hierarchy">
       <BreadcrumbList>
-        <For each={crumbs} by={(crumb, index) => `${crumb.label}:${index}`}>
+        <For each={crumbs} by={(crumb) => `${crumb.href}:${crumb.label}`}>
           {(crumb, index) => {
             const isLast = index() === crumbs.length - 1;
 

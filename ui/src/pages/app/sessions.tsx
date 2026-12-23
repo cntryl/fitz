@@ -59,7 +59,7 @@ export default function SessionsPage() {
 
         <Show when={!data && sessionsQuery.loading}>
           <QueryLoadingState
-            title="Loading active sessions"
+            layout="sessions"
             description="Loading active sessions from the broker..."
           />
         </Show>

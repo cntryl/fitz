@@ -100,6 +100,8 @@ test("shows dashboard refresh while the topology request is pending", async ({
       page.getByRole("button", { name: "Refresh overview" }).click(),
     ]);
     await expect(refreshing).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Issues" })).toBeVisible();
+    await expect(page.locator('main [data-slot="skeleton"]')).toHaveCount(0);
 
     await page.screenshot({
       fullPage: true,

@@ -1,4 +1,4 @@
-import { state } from "@askrjs/askr";
+import { selector, state } from "@askrjs/askr";
 import { For } from "@askrjs/askr/control";
 import { watch } from "@askrjs/askr/resources";
 import { createPlot } from "@askrjs/charts";
@@ -23,7 +23,14 @@ function signedChange(change: number) {
   return change === 0 ? "" : `${change > 0 ? "+" : ""}${formatNumber(change)}`;
 }
 
-function TrendPlot({ samples, metric }: { samples: readonly HealthSample[]; metric: Metric }) {
+function TrendPlot({
+  samples,
+  selected,
+}: {
+  samples: readonly HealthSample[];
+  selected: () => Metric;
+}) {
+  const metric = selected();
   const rows = samples.map((sample) => ({
     time: new Date(sample.time),
     count: sample[metric.key],
@@ -70,6 +77,7 @@ export default function HealthTrends({
 }) {
   const history = state<readonly HealthSample[]>([]);
   const selected = state<Metric>(metrics[0]);
+  const isSelected = selector(selected);
   watch([() => family, () => system.fetchedAt], () => {
     history.set((previous) =>
       recordHealth(previous, family, system, appConfig.dashboardPollIntervalMs),
@@ -105,7 +113,7 @@ export default function HealthTrends({
               class="overview-trend-option"
               variant="outline"
               data-attention={metric.key === "deadLetters" && count > 0 ? "true" : undefined}
-              aria-pressed={selected().key === metric.key}
+              aria-pressed={isSelected(metric)}
               onPress={() => selected.set(metric)}
             >
               <span>{metric.label}</span>
@@ -117,7 +125,7 @@ export default function HealthTrends({
         </For>
       </div>
       {samples.length > 1 ? (
-        <TrendPlot samples={samples} metric={selected()} />
+        <TrendPlot samples={samples} selected={selected} />
       ) : (
         <p class="overview-trend-waiting">The next refresh will start the trend line.</p>
       )}

@@ -14,7 +14,7 @@ import {
   QueryErrorState,
   QueryLoadingState,
 } from "@/components/shared/query-state";
-import type { KvKeyEncoding } from "@/features/kv/kv-models";
+import type { KvKeyEncoding, KvResourceScope } from "@/features/kv/kv-models";
 import {
   DEFAULT_ROWS_LIMIT,
   KvRowsSection,
@@ -25,17 +25,7 @@ import {
 import { createKvResourceDetailQuery } from "@/features/kv/kv-query";
 import { formatBytes, formatNumber } from "@/shared/format";
 import { currentRouteFamilySegment, domainResourceHref } from "@/shared/navigation/domains";
-import { parseConcreteRouteFamilyId, useOperatorScope } from "@/shared/operator-scope";
-
-function decodeParam(value: string | undefined) {
-  if (!value) return "";
-
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
+import { parseConcreteRouteFamilyId } from "@/shared/operator-scope";
 
 function parseLimit(value: string | null) {
   if (!value) return DEFAULT_ROWS_LIMIT;
@@ -46,33 +36,19 @@ function parseLimit(value: string | null) {
     : DEFAULT_ROWS_LIMIT;
 }
 
-export default function KvResourcePage() {
-  const route = currentRoute();
-  const operator = useOperatorScope();
-  const scope = {
-    area: decodeParam(route.params.area),
-    realm: decodeParam(route.params.realm),
-    resource: decodeParam(route.params.resource),
-  };
-  const startsWith = route.query.get("startsWith") ?? "";
-  const cursor = route.query.get("cursor");
-  const cursorTrail = route.query.getAll("cursorTrail");
-  const limit = parseLimit(route.query.get("limit"));
+function RowFilters({
+  scope,
+  startsWith,
+  limit,
+  transactionsRequested,
+}: {
+  scope: KvResourceScope;
+  startsWith: string;
+  limit: number;
+  transactionsRequested: boolean;
+}) {
   const [startsWithDraft, setStartsWithDraft] = state(startsWith);
   const [limitDraft, setLimitDraft] = state(limit.toString());
-  const [lookupKeyDraft, setLookupKeyDraft] = state("");
-  const [lookupEncoding, setLookupEncoding] = state<KvKeyEncoding>("utf8");
-  const [activeLookup, setActiveLookup] = state<{
-    key: string;
-    keyEncoding: KvKeyEncoding;
-  } | null>(null);
-  const selectedFamily = currentRouteFamilySegment() ?? operator.selectedRouteFamilyId;
-  const concreteFamily = parseConcreteRouteFamilyId(selectedFamily);
-  const rowsRequested = hasRowsRequest(route.query, ["cursor", "startsWith"]);
-  const transactionsRequested = route.query.get("transactions") === "1";
-  const detailQuery = createKvResourceDetailQuery(scope);
-  const detail = detailQuery.data;
-  const lookup = activeLookup();
 
   function applyFilters(event: Event) {
     event.preventDefault();
@@ -85,6 +61,59 @@ export default function KvResourcePage() {
       }),
     );
   }
+
+  return (
+    <Form onSubmit={applyFilters}>
+      <Block
+        direction={{ base: "column", sm: "row" }}
+        align={{ base: "stretch", sm: "end" }}
+        gap="sm"
+        wrap={true}
+      >
+        <Block direction="column" gap="xs" width={{ base: "full", sm: "auto" }}>
+          <Label for="kv-starts-with">Key starts with</Label>
+          <Input
+            id="kv-starts-with"
+            value={() => startsWithDraft()}
+            onInput={(event: Event) => setStartsWithDraft((event.target as HTMLInputElement).value)}
+          />
+        </Block>
+        <Block direction="column" gap="xs" width={{ base: "full", sm: "auto" }}>
+          <Label for="kv-limit">Limit</Label>
+          <Input
+            id="kv-limit"
+            min={1}
+            type="number"
+            value={() => limitDraft()}
+            onInput={(event: Event) => setLimitDraft((event.target as HTMLInputElement).value)}
+          />
+        </Block>
+        <Button type="submit">Apply filters</Button>
+      </Block>
+    </Form>
+  );
+}
+
+export default function KvResourcePage() {
+  const route = currentRoute();
+  const { area, realm, resource } = route.params;
+  const scope = { area, realm, resource };
+  const startsWith = route.query.get("startsWith") ?? "";
+  const cursor = route.query.get("cursor");
+  const cursorTrail = route.query.getAll("cursorTrail");
+  const limit = parseLimit(route.query.get("limit"));
+  const [lookupKeyDraft, setLookupKeyDraft] = state("");
+  const [lookupEncoding, setLookupEncoding] = state<KvKeyEncoding>("utf8");
+  const [activeLookup, setActiveLookup] = state<{
+    key: string;
+    keyEncoding: KvKeyEncoding;
+  } | null>(null);
+  const concreteFamily = parseConcreteRouteFamilyId(currentRouteFamilySegment());
+  const rowsRequested = hasRowsRequest(route.query, ["cursor", "startsWith"]);
+  const transactionsRequested = route.query.get("transactions") === "1";
+  const detailQuery = createKvResourceDetailQuery(scope);
+  const detail = detailQuery.data;
+  const lookup = activeLookup();
 
   function lookUpKey(event: Event) {
     event.preventDefault();
@@ -116,7 +145,11 @@ export default function KvResourcePage() {
         />
 
         <Show when={detailQuery.loading && !detail}>
-          <QueryLoadingState description="Loading KV resource measurements..." />
+          <QueryLoadingState
+            layout="facts"
+            factCount={5}
+            description="Loading KV resource measurements..."
+          />
         </Show>
         <Show when={detailQuery.error}>
           <QueryErrorState
@@ -194,7 +227,7 @@ export default function KvResourcePage() {
                     <Input
                       id="kv-exact-key"
                       required
-                      value={lookupKeyDraft()}
+                      value={() => lookupKeyDraft()}
                       onInput={(event: Event) =>
                         setLookupKeyDraft((event.target as HTMLInputElement).value)
                       }
@@ -227,9 +260,9 @@ export default function KvResourcePage() {
           </Block>
         </DomainDataSection>
 
-        <Show when={concreteFamily !== null && lookup}>
-          <KvValueLookupResult lookup={lookup!} routeFamily={concreteFamily ?? 0} scope={scope} />
-        </Show>
+        {concreteFamily !== null && lookup ? (
+          <KvValueLookupResult lookup={lookup} routeFamily={concreteFamily} scope={scope} />
+        ) : null}
 
         <DomainDataSection
           id="kv-row-filters"
@@ -237,38 +270,13 @@ export default function KvResourcePage() {
           description="Filter committed rows by key prefix and page size."
         >
           <Block borderTop borderBottom paddingY="sm">
-            <Form onSubmit={applyFilters}>
-              <Block
-                direction={{ base: "column", sm: "row" }}
-                align={{ base: "stretch", sm: "end" }}
-                gap="sm"
-                wrap={true}
-              >
-                <Block direction="column" gap="xs" width={{ base: "full", sm: "auto" }}>
-                  <Label for="kv-starts-with">Key starts with</Label>
-                  <Input
-                    id="kv-starts-with"
-                    value={startsWithDraft()}
-                    onInput={(event: Event) =>
-                      setStartsWithDraft((event.target as HTMLInputElement).value)
-                    }
-                  />
-                </Block>
-                <Block direction="column" gap="xs" width={{ base: "full", sm: "auto" }}>
-                  <Label for="kv-limit">Limit</Label>
-                  <Input
-                    id="kv-limit"
-                    {...({ min: 1 } as Record<string, unknown>)}
-                    type="number"
-                    value={limitDraft()}
-                    onInput={(event: Event) =>
-                      setLimitDraft((event.target as HTMLInputElement).value)
-                    }
-                  />
-                </Block>
-                <Button type="submit">Apply filters</Button>
-              </Block>
-            </Form>
+            <RowFilters
+              key={JSON.stringify([startsWith, limit])}
+              scope={scope}
+              startsWith={startsWith}
+              limit={limit}
+              transactionsRequested={transactionsRequested}
+            />
           </Block>
         </DomainDataSection>
 

@@ -8,21 +8,20 @@ import {
   AlertDialogTitle,
 } from "@askrjs/ui";
 import { Alert, Button, Block } from "@askrjs/themes/components";
-import type { DeadLetterMessage } from "@/features/queue/queue-models";
+import type { DeadLetterAction } from "./queue-actions";
 import { formatUnknownError } from "@/shared/errors/format";
 
 export interface QueueDeadLetterDialogProps {
   actionError?: unknown;
   actionPending: boolean;
-  confirmationKind: "replay" | "purge" | null;
-  confirmationMessage: DeadLetterMessage | null;
+  confirmation: DeadLetterAction | null;
   onOpenChange: (open: boolean) => void;
-  onRunAction: (kind: "replay" | "purge", message: DeadLetterMessage) => void;
+  onRunAction: () => void;
   scopeLabel: string;
 }
 
 export function deadLetterDialogCopy(
-  kind: "replay" | "purge" | null,
+  kind: DeadLetterAction["kind"],
   messageId: number,
   scopeLabel: string,
 ) {
@@ -44,21 +43,20 @@ export function deadLetterDialogCopy(
 export default function QueueDeadLetterDialog({
   actionError,
   actionPending,
-  confirmationKind,
-  confirmationMessage,
+  confirmation,
   onOpenChange,
   onRunAction,
   scopeLabel,
 }: QueueDeadLetterDialogProps) {
-  const copy = confirmationMessage
-    ? deadLetterDialogCopy(confirmationKind, confirmationMessage.messageId, scopeLabel)
+  const copy = confirmation
+    ? deadLetterDialogCopy(confirmation.kind, confirmation.message.messageId, scopeLabel)
     : null;
 
   return (
-    <AlertDialog open={confirmationMessage != null} onOpenChange={onOpenChange}>
+    <AlertDialog open={confirmation != null} onOpenChange={onOpenChange}>
       <AlertDialogPortal>
         <AlertDialogOverlay />
-        {confirmationMessage && copy ? (
+        {confirmation && copy ? (
           <AlertDialogContent role="alertdialog">
             <AlertDialogTitle>{copy.title}</AlertDialogTitle>
 
@@ -67,7 +65,7 @@ export default function QueueDeadLetterDialog({
             {actionError ? (
               <Alert
                 variant="danger"
-                title={`${confirmationKind === "replay" ? "Replay" : "Purge"} failed`}
+                title={`${confirmation.kind === "replay" ? "Replay" : "Purge"} failed`}
                 description={formatUnknownError(actionError)}
               />
             ) : null}
@@ -80,9 +78,9 @@ export default function QueueDeadLetterDialog({
               </AlertDialogCancel>
 
               <Button
-                variant={confirmationKind === "purge" ? "destructive" : undefined}
+                variant={confirmation.kind === "purge" ? "destructive" : undefined}
                 type="button"
-                onPress={() => onRunAction(confirmationKind!, confirmationMessage)}
+                onPress={onRunAction}
                 disabled={actionPending}
                 aria-busy={actionPending}
               >

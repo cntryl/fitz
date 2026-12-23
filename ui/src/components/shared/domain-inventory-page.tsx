@@ -6,7 +6,6 @@ import type { DomainHeaderProps } from "./domain-header";
 import DomainPageFrame from "./domain-page-frame";
 import DomainScopeInventoryTable from "./domain-scope-inventory-table";
 import DomainResourceInventoryTable, {
-  decodeRouteParam,
   domainResourceInventoryRows,
   ROUTE_SEARCH_QUERY_PARAM,
   scopeDomainResourceInventoryRows,
@@ -63,12 +62,12 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
   title,
 }: DomainInventoryPageProps<TInventory>) {
   const route = currentRoute();
-  const realm = decodeRouteParam(route.params.realm);
-  const area = decodeRouteParam(route.params.area);
+  const { realm, area } = route.params;
   const searchValue = route.query.get(ROUTE_SEARCH_QUERY_PARAM) ?? "";
   const domainTitle = domainTitleForSegment(domain);
-  const allRows = domainResourceInventoryRows(inventory.data);
-  const scopedRows = scopeDomainResourceInventoryRows(allRows, { area, realm });
+  const scopedRows = area
+    ? []
+    : scopeDomainResourceInventoryRows(domainResourceInventoryRows(inventory.data), { realm });
   const pageTitle = area ?? realm ?? title;
   const pageEyebrow = area ? `${domainTitle} area` : realm ? `${domainTitle} realm` : eyebrow;
   const onRefresh = () => void inventory.refresh();
@@ -116,7 +115,7 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
         />
 
         <Show when={!inventory.data && inventory.loading}>
-          <QueryLoadingState description={loadingDescription} />
+          <QueryLoadingState layout="inventory" description={loadingDescription} />
         </Show>
 
         <Show when={!inventory.data && inventory.error}>

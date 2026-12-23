@@ -8,12 +8,12 @@ const adminSearchQuery = defineQuery<AdminSearchRequest, AdminSearchResults>({
     searchQueries.key(
       "admin",
       request.query,
-      request.routeFamily ?? "unscoped",
-      request.domain ?? "any",
-      request.realm ?? "any",
-      request.area ?? "any",
-      request.resource ?? "any",
-      request.operation ?? "any",
+      request.routeFamily,
+      request.domain,
+      request.realm,
+      request.area,
+      request.resource,
+      request.operation,
       request.limit ?? 50,
     ),
   fetch: (request, { signal }) => {

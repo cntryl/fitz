@@ -156,7 +156,7 @@ export default function Home() {
   return (
     <DomainPageFrame>
       <Show when={session.loading && !session.data}>
-        <QueryLoadingState description="Loading admin dashboard..." />
+        <QueryLoadingState layout="overview" description="Loading admin dashboard..." />
       </Show>
       <Show when={session.error && !session.data}>
         <QueryErrorState error={session.error} onRetry={() => session.refresh()} />
@@ -191,7 +191,7 @@ export default function Home() {
           />
 
           <Show when={operationalLoading}>
-            <QueryLoadingState description="Loading overview status signals..." />
+            <QueryLoadingState layout="overview" description="Loading overview status signals..." />
           </Show>
 
           <Show when={operationalFailure}>

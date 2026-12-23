@@ -11,27 +11,28 @@ function maybeCount(value: number | undefined) {
   return value === undefined ? "--" : formatNumber(value);
 }
 
+const scheduleMetricColumns: readonly DomainResourceMetricColumn[] = [
+  {
+    id: "pending-claims",
+    header: "Pending claims",
+    width: "16%",
+    cell: (row) => maybeCount(row.pendingClaims),
+    sortValue: (row) => row.pendingClaims,
+  },
+  {
+    id: "enabled",
+    priority: "secondary",
+    header: "Enabled schedules",
+    width: "14%",
+    cell: (row) => maybeCount(row.schedulesActive),
+    sortValue: (row) => row.schedulesActive,
+  },
+];
+
 export default function SchedulePage() {
   const inventory = createResourceInventoryQuery("schedule", currentInventoryScope());
   const rows = domainResourceInventoryRows(inventory.data);
   const hasPendingClaims = rows.some((row) => (row.pendingClaims ?? 0) > 0);
-  const scheduleMetricColumns: readonly DomainResourceMetricColumn[] = [
-    {
-      id: "pending-claims",
-      header: "Pending claims",
-      width: "16%",
-      cell: (row) => maybeCount(row.pendingClaims),
-      sortValue: (row) => row.pendingClaims,
-    },
-    {
-      id: "enabled",
-      priority: "secondary",
-      header: "Enabled schedules",
-      width: "14%",
-      cell: (row) => maybeCount(row.schedulesActive),
-      sortValue: (row) => row.schedulesActive,
-    },
-  ];
 
   return (
     <DomainInventoryPage

@@ -42,6 +42,7 @@ import {
   domainLinks,
   pathWithRouteFamily,
   routeFamilyFromPath,
+  routeFamilyLinks,
   type ShellLink,
   shellLinks,
 } from "@/shared/navigation/domains";
@@ -64,17 +65,9 @@ const sidebarDomainLinks = [...domainLinks].sort((first, second) =>
   first.title.localeCompare(second.title),
 );
 
-function contentPathForRoute(path: string) {
-  return contentPathFromRouteFamilyPath(path);
-}
-
-function contentPathForHref(href: string) {
-  return contentPathForRoute(href);
-}
-
 function isActiveShellLink(currentPath: string, href: string, exact: boolean) {
-  const routePath = contentPathForRoute(currentPath);
-  const linkPath = contentPathForHref(href);
+  const routePath = contentPathFromRouteFamilyPath(currentPath);
+  const linkPath = contentPathFromRouteFamilyPath(href);
 
   return exact
     ? routePath === linkPath
@@ -83,15 +76,13 @@ function isActiveShellLink(currentPath: string, href: string, exact: boolean) {
 
 function RouteFamilyMenuItem({
   family,
+  href,
   onNavigate,
 }: {
   family: RouteFamilyOption;
+  href: string;
   onNavigate: () => void;
 }) {
-  const route = currentRoute();
-  const search = typeof window === "undefined" ? "" : window.location.search;
-  const href = `${pathWithRouteFamily(route.path, family.id)}${search}`;
-
   return (
     <DropdownMenuItem
       class="operator-route-family-option"
@@ -150,11 +141,8 @@ function OperatorNavigation({
 }) {
   const [navigationOpen, setNavigationOpen] = state(false);
   const [routeFamilyMenuOpen, setRouteFamilyMenuOpen] = state(false);
-  const route = currentRoute();
-  const routeFamilyId = routeFamilyFromPath(route.path) ?? operator.selectedRouteFamily.id;
-  const selectedRouteFamily =
-    operator.routeFamilies.find((family) => family.id === routeFamilyId) ??
-    operator.selectedRouteFamily;
+  const familyHref = routeFamilyLinks(currentRoute());
+  const { selectedRouteFamily } = operator;
 
   function closeMobileNavigation() {
     setNavigationOpen(false);
@@ -222,7 +210,11 @@ function OperatorNavigation({
                     <DropdownMenuLabel>Route Family</DropdownMenuLabel>
                     <For each={operator.routeFamilies} by={(family) => family.id}>
                       {(family) => (
-                        <RouteFamilyMenuItem family={family} onNavigate={selectRouteFamily} />
+                        <RouteFamilyMenuItem
+                          family={family}
+                          href={familyHref(family.id)}
+                          onNavigate={selectRouteFamily}
+                        />
                       )}
                     </For>
                     {operator.routeFamilyState === "loading" ? (
@@ -246,7 +238,7 @@ function OperatorNavigation({
             <SidebarGroupLabel>Workspace</SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu>
-                <For each={() => workspaceLinks} by={(link) => link.href}>
+                <For each={workspaceLinks} by={(link) => link.href}>
                   {(link) => (
                     <ScopedSidebarMenuItem
                       exact={link.title === "Overview"}
@@ -263,7 +255,7 @@ function OperatorNavigation({
             <SidebarGroupLabel>Domains</SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu>
-                <For each={() => sidebarDomainLinks} by={(link) => link.href}>
+                <For each={sidebarDomainLinks} by={(link) => link.href}>
                   {(link) => (
                     <ScopedSidebarMenuItem
                       exact={false}

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
+import { kvRowsQueryKey } from "@/features/kv/kv-rows-query";
 import {
   queueOverviewQueryKey,
+  queueInventoryQueryKey,
   queueAreaQueryKey,
   queueDeadLettersQueryKey,
   queueDeadLettersQueryPrefix,
@@ -44,6 +46,19 @@ import {
 import { affectedQueueKeys } from "@/features/queue/queue-actions";
 
 describe("Data query layer", () => {
+  it("keeps the first KV page distinct from a cursor named start", () => {
+    // Arrange
+    const scope = { realm: "default", area: "ops", resource: "keys" };
+    const page = { limit: 25, startsWith: "" };
+
+    // Act
+    const first = kvRowsQueryKey(scope, page, "7");
+
+    // Assert
+    expect(first).toBe(kvRowsQueryKey(scope, { ...page, cursor: null }, "7"));
+    expect(first).not.toBe(kvRowsQueryKey(scope, { ...page, cursor: "start" }, "7"));
+  });
+
   it("builds prefix-friendly queue mutation affected keys", () => {
     const ref = {
       area: "ops",
@@ -57,14 +72,13 @@ describe("Data query layer", () => {
     expect(
       queueDeadLettersQueryKey(ref, { family: 4 }).startsWith(queueDeadLettersQueryPrefix(ref)),
     ).toBe(true);
-    expect(affectedQueueKeys(ref)).toEqual([
-      queueOverviewQueryKey(),
-      queueRealmQueryKey(ref.realm),
-      queueAreaQueryKey(ref.realm, ref.area),
-      queueResourceQueryKey(ref),
-      queueResourceInflightQueryKey(ref),
-      queueResourceTimelineQueryKey(ref),
-      queueDeadLettersQueryPrefix(ref),
+    expect(affectedQueueKeys(ref, "7")).toEqual([
+      queueOverviewQueryKey("7"),
+      queueInventoryQueryKey("7"),
+      queueRealmQueryKey(ref.realm, "7"),
+      queueAreaQueryKey(ref.realm, ref.area, "7"),
+      queueResourceQueryKey(ref, "7"),
+      queueDeadLettersQueryPrefix(ref, "7"),
     ]);
   });
   it("builds hierarchical lease query keys", () => {

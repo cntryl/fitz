@@ -1,3 +1,6 @@
+import type { RouteQuery } from "@askrjs/askr/router";
+import { routeSearchParams } from "./domains";
+
 /**
  * Detail pages load data rows (KV rows, stream records, queue messages) only when
  * the operator asks. The request lives in the URL so paging, reloads, and shared
@@ -21,20 +24,12 @@ export function rowsRequestQuery() {
   return new URLSearchParams({ [ROWS_REQUEST_PARAM]: "1" });
 }
 
-interface QuerySnapshot {
-  toJSON(): Record<string, string | string[]>;
-}
-
 /**
  * Builds a link that reveals one more section while keeping every param already on
  * the URL, so asking for transitions or transactions does not unload loaded rows.
  */
-export function revealSectionHref(path: string, current: QuerySnapshot, param: string) {
-  const query = new URLSearchParams();
-
-  for (const [name, value] of Object.entries(current.toJSON())) {
-    for (const item of Array.isArray(value) ? value : [value]) query.append(name, item);
-  }
+export function revealSectionHref(path: string, current: RouteQuery, param: string) {
+  const query = routeSearchParams(current);
   query.set(param, "1");
 
   return `${path}?${query.toString()}`;

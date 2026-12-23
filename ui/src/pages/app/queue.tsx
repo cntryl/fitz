@@ -11,51 +11,52 @@ function maybeCount(value: number | undefined) {
   return value === undefined ? "--" : formatNumber(value);
 }
 
+const queueMetricColumns: readonly DomainResourceMetricColumn[] = [
+  {
+    id: "ready",
+    header: "Ready",
+    width: "10%",
+    cell: (row) => maybeCount(row.messagesReady),
+    sortValue: (row) => row.messagesReady,
+  },
+  {
+    id: "dead-lettered",
+    header: "Dead-lettered",
+    width: "12%",
+    cell: (row) => maybeCount(row.messagesDeadLettered),
+    sortValue: (row) => row.messagesDeadLettered,
+  },
+  {
+    id: "delayed",
+    priority: "secondary",
+    header: "Delayed",
+    width: "10%",
+    cell: (row) => maybeCount(row.messagesDelayed),
+    sortValue: (row) => row.messagesDelayed,
+  },
+  {
+    id: "inflight",
+    priority: "secondary",
+    header: "In flight",
+    width: "10%",
+    cell: (row) => maybeCount(row.messagesInflight),
+    sortValue: (row) => row.messagesInflight,
+  },
+  {
+    id: "subscriptions",
+    priority: "secondary",
+    header: "Live subscriptions",
+    width: "16%",
+    cell: (row) => maybeCount(row.subscriptionsActive),
+    sortValue: (row) => row.subscriptionsActive,
+    title: () => "Live route registrations; these do not prove consumer capacity.",
+  },
+];
+
 export default function QueuePage() {
   const inventory = createQueueInventoryQuery(currentInventoryScope());
   const rows = domainResourceInventoryRows(inventory.data);
   const hasDeadLetters = rows.some((row) => (row.messagesDeadLettered ?? 0) > 0);
-  const queueMetricColumns: readonly DomainResourceMetricColumn[] = [
-    {
-      id: "ready",
-      header: "Ready",
-      width: "10%",
-      cell: (row) => maybeCount(row.messagesReady),
-      sortValue: (row) => row.messagesReady,
-    },
-    {
-      id: "dead-lettered",
-      header: "Dead-lettered",
-      width: "12%",
-      cell: (row) => maybeCount(row.messagesDeadLettered),
-      sortValue: (row) => row.messagesDeadLettered,
-    },
-    {
-      id: "delayed",
-      priority: "secondary",
-      header: "Delayed",
-      width: "10%",
-      cell: (row) => maybeCount(row.messagesDelayed),
-      sortValue: (row) => row.messagesDelayed,
-    },
-    {
-      id: "inflight",
-      priority: "secondary",
-      header: "In flight",
-      width: "10%",
-      cell: (row) => maybeCount(row.messagesInflight),
-      sortValue: (row) => row.messagesInflight,
-    },
-    {
-      id: "subscriptions",
-      priority: "secondary",
-      header: "Live subscriptions",
-      width: "16%",
-      cell: (row) => maybeCount(row.subscriptionsActive),
-      sortValue: (row) => row.subscriptionsActive,
-      title: () => "Live route registrations; these do not prove consumer capacity.",
-    },
-  ];
 
   return (
     <DomainInventoryPage

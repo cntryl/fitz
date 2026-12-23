@@ -11,40 +11,41 @@ function maybeCount(value: number | undefined) {
   return value === undefined ? "--" : formatNumber(value);
 }
 
+const leaseMetricColumns: readonly DomainResourceMetricColumn[] = [
+  {
+    id: "waiters",
+    header: "Waiters",
+    width: "14%",
+    cell: (row) => maybeCount(row.waiters),
+    sortValue: (row) => row.waiters,
+  },
+  {
+    id: "active",
+    priority: "secondary",
+    header: "Active leases",
+    width: "14%",
+    cell: (row) => maybeCount(row.activeLeases),
+    sortValue: (row) => row.activeLeases,
+  },
+  {
+    id: "oldest",
+    priority: "secondary",
+    rollup: "worst",
+    header: "Oldest ownership",
+    width: "18%",
+    cell: (row) =>
+      row.oldestLeaseAgeSeconds === undefined
+        ? "--"
+        : formatDurationSeconds(row.oldestLeaseAgeSeconds),
+    sortValue: (row) => row.oldestLeaseAgeSeconds,
+    title: () => "Long ownership can be expected when a lease is renewed.",
+  },
+];
+
 export default function LeasePage() {
   const inventory = createResourceInventoryQuery("lease", currentInventoryScope());
   const rows = domainResourceInventoryRows(inventory.data);
   const hasWaiters = rows.some((row) => (row.waiters ?? 0) > 0);
-  const leaseMetricColumns: readonly DomainResourceMetricColumn[] = [
-    {
-      id: "waiters",
-      header: "Waiters",
-      width: "14%",
-      cell: (row) => maybeCount(row.waiters),
-      sortValue: (row) => row.waiters,
-    },
-    {
-      id: "active",
-      priority: "secondary",
-      header: "Active leases",
-      width: "14%",
-      cell: (row) => maybeCount(row.activeLeases),
-      sortValue: (row) => row.activeLeases,
-    },
-    {
-      id: "oldest",
-      priority: "secondary",
-      rollup: "worst",
-      header: "Oldest ownership",
-      width: "18%",
-      cell: (row) =>
-        row.oldestLeaseAgeSeconds === undefined
-          ? "--"
-          : formatDurationSeconds(row.oldestLeaseAgeSeconds),
-      sortValue: (row) => row.oldestLeaseAgeSeconds,
-      title: () => "Long ownership can be expected when a lease is renewed.",
-    },
-  ];
 
   return (
     <DomainInventoryPage

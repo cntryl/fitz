@@ -40,7 +40,7 @@ export default function DataTable<Row>({
   onRowClick,
   rows,
 }: DataTableProps<Row>) {
-  const visibleRows = rows.slice(0, 500);
+  const visibleRows = rows.length > 500 ? rows.slice(0, 500) : rows;
 
   return (
     <div
@@ -49,7 +49,7 @@ export default function DataTable<Row>({
     >
       <Table id={id} aria-label={ariaLabel}>
         <colgroup>
-          <For each={columns} by={(column) => column.id}>
+          <For each={columns} by={(column) => column.id} rowDeps={[]}>
             {(column) => (
               <col
                 data-priority={column.priority}
@@ -62,7 +62,7 @@ export default function DataTable<Row>({
         </colgroup>
         <TableHead>
           <TableRow>
-            <For each={columns} by={(column) => column.id}>
+            <For each={columns} by={(column) => column.id} rowDeps={[]}>
               {(column) => (
                 <TableHeaderCell data-column-id={column.id} data-priority={column.priority}>
                   {column.header}
@@ -72,7 +72,7 @@ export default function DataTable<Row>({
           </TableRow>
         </TableHead>
         <TableBody>
-          <For each={visibleRows as Row[]} by={(row, index) => String(getKey(row, index))}>
+          <For each={visibleRows} by={getKey} rowDeps={[columns, getKey, onRowClick]}>
             {(row, rowIndex) => {
               const index = rowIndex();
               const rowKey = String(getKey(row, index));
@@ -81,9 +81,13 @@ export default function DataTable<Row>({
                 <TableRow
                   data-row-index={String(index)}
                   data-row-key={rowKey}
-                  onClick={(event: MouseEvent) => onRowClick?.(row, index, rowKey, event)}
+                  onClick={
+                    onRowClick
+                      ? (event: MouseEvent) => onRowClick(row, index, rowKey, event)
+                      : undefined
+                  }
                 >
-                  <For each={columns} by={(column) => column.id}>
+                  <For each={columns} by={(column) => column.id} rowDeps={[row, index, rowKey]}>
                     {(column) => (
                       <TableCell data-column-id={column.id} data-priority={column.priority}>
                         {column.cellComponent({

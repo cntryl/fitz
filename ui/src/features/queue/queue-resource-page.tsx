@@ -36,7 +36,7 @@ function QueueResourceTimelineView({ resourceRef }: { resourceRef: QueueResource
         <QueryRefreshingState description="Refreshing queue transitions..." />
       </Show>
       <Show when={timelineQuery.loading && !timelineQuery.data}>
-        <QueryLoadingState description="Loading queue transitions..." />
+        <QueryLoadingState layout="list" description="Loading queue transitions..." />
       </Show>
       <Show when={timelineQuery.error}>
         <QueryErrorState
@@ -103,7 +103,11 @@ export default function QueueResourcePage() {
             <QueryRefreshingState description="Refreshing queue state..." />
           </Show>
           <Show when={resourceQuery.loading && !detail}>
-            <QueryLoadingState description="Loading queue resource detail..." />
+            <QueryLoadingState
+              layout="facts"
+              factCount={8}
+              description="Loading queue resource detail..."
+            />
           </Show>
           <Show when={resourceQuery.error}>
             <QueryErrorState
@@ -124,7 +128,11 @@ export default function QueueResourcePage() {
         </Show>
 
         <Show when={messagesRequested}>
-          <QueueResourceMessages resourceRef={resourceRef} scopeLabel={scopeLabel} />
+          <QueueResourceMessages
+            key={resourcePath}
+            resourceRef={resourceRef}
+            scopeLabel={scopeLabel}
+          />
         </Show>
 
         <Show when={timelineRequested}>
