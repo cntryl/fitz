@@ -2381,6 +2381,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NoticeSubscriptionsList"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /api/v1/{family}/rpc/realms:
     get:

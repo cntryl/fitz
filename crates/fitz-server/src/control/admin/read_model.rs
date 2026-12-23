@@ -161,6 +161,10 @@ impl AdminReadModel {
         self.notice.notice_routes(realm)
     }
 
+    pub(crate) fn notice_family_failed(&self, family: u64) -> bool {
+        self.notice.family_failed(family)
+    }
+
     pub fn replace_queues(&self, queues: Vec<QueueInfo>) {
         self.queue.replace_queues(queues);
     }

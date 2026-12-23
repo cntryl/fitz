@@ -4,6 +4,19 @@ use super::super::{
     ResourcePath, Response, Runtime,
 };
 
+/// The answer for a family that failed. An empty list would look like a family
+/// without subscribers.
+fn failed_family_response(runtime: &Runtime, family: Option<u64>) -> Option<Response> {
+    let family = family?;
+    let failed = runtime.admin_read_model().notice_family_failed(family);
+    failed.then(|| {
+        crate::api::admin::error_response(
+            hyper::StatusCode::SERVICE_UNAVAILABLE,
+            &format!("Notice family {family} has failed and serves no requests until the broker restarts"),
+        )
+    })
+}
+
 /// Returns current notice delivery observations for the requested scope.
 ///
 /// # Errors
@@ -19,6 +32,9 @@ pub fn notice_delivery_observations(
     query: Option<&str>,
     limit: usize,
 ) -> Response {
+    if let Some(response) = failed_family_response(runtime, Some(family)) {
+        return response;
+    }
     let routes = runtime.notice_list_routes(realm);
     let route_stats: HashMap<_, _> = routes
         .into_iter()
@@ -80,6 +96,9 @@ pub fn notice_subscriptions_for_resource(
     path: &ResourcePath<'_>,
     family: Option<u64>,
 ) -> Response {
+    if let Some(response) = failed_family_response(runtime, family) {
+        return response;
+    }
     let subscriptions = runtime
         .notice_list_subscriptions(Some(path.realm), None)
         .into_iter()
@@ -103,6 +122,9 @@ pub fn notice_events_for_resource(
     family: Option<u64>,
     limit: usize,
 ) -> Response {
+    if let Some(response) = failed_family_response(runtime, family) {
+        return response;
+    }
     let subscriptions = runtime
         .notice_list_subscriptions(Some(path.realm), None)
         .into_iter()

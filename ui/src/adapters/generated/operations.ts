@@ -592,6 +592,8 @@ export type ListNoticeSubscriptionsResponse200 = NoticeSubscriptionsList;
 
 export type ListNoticeSubscriptionsError_404 = Error;
 
+export type ListNoticeSubscriptionsError_503 = Error;
+
 export type GetNoticeStatsPath = {
   "family": string;
 };

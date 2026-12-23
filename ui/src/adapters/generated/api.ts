@@ -360,7 +360,7 @@ export const api = defineApi({
   listNoticeSubscriptions: get("/api/v1/{family}/notice/realms/{realm}/areas/{area}/resources/{resource}/subscriptions")
     .params<ListNoticeSubscriptionsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .returns(json(s.raw<NoticeSubscriptionsList>({}, value => validateNoticeSubscriptionsList.safeParse(value)) as import("@askrjs/schema").Schema<NoticeSubscriptionsList>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getNoticeStats: get("/api/v1/{family}/notice/stats")
     .params<GetNoticeStatsPath>({ "family": { style: "simple", explode: false } })

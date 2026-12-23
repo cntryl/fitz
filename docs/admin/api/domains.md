@@ -136,6 +136,8 @@ GET /api/v1/stream/realms/{realm}/areas/{area}/resources/{resource}
 ### Notice Domain
 All Notice admin responses reflect live in-memory broker state only. Notice subscriptions are session-scoped, disappear on disconnect, and are not restored after broker restart.
 
+A Notice family that fails closed serves nobody until the broker restarts, and its subscriptions leave all views. The subscription, delivery and event views of that family answer `503` with a message that names the failed family. Views across all families keep listing the healthy ones.
+
 The Notice resource list includes `subscriptions_active`,
 `notifications_received`, and `publishes_per_minute`. These are current-process
 counters and rates, not durable delivery history. `/all/` sums identical paths
@@ -163,8 +165,8 @@ resource. It resets on disconnect cleanup and broker restart.
 GET /api/v1/notice/realms/{realm}/areas/{area}/resources/{resource}/subscriptions
 ```
 `created_at` is the time the current in-memory subscription was created.
-`notifications_received` is a live delivery counter for the current in-memory
-subscription and resets when the client reconnects or the broker restarts.
+`notifications_received` counts the notifications that the current in-memory
+subscription's session accepted, and resets when the client reconnects or the broker restarts.
 
 **Response**:
 ```json
