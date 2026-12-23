@@ -94,9 +94,11 @@ impl ScheduleStore {
     /// or been rejected, so that the next read is authoritative.
     ///
     /// A commit whose response timed out stays in the engine's queue and can
-    /// apply later, and reads do not wait for it. The engine runs commits in
-    /// submission order, so this one finishes after it. An empty commit skips
-    /// that queue, so this deletes one fixed due-index key, which nothing reads.
+    /// apply later, and reads do not wait for it. Commits held in memory run in
+    /// submission order, so this one finishes after them. It can overtake one
+    /// that spilled to disk, but the engine rejects that one once it has timed
+    /// out. An empty commit skips the queue, so this deletes one fixed due-index
+    /// key, which nothing reads.
     ///
     /// # Errors
     ///
