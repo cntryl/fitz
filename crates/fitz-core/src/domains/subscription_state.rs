@@ -172,6 +172,15 @@ impl<T: RoutedSubscription> RoutedSubscriptionSet<T> {
         self.subscriptions.values()
     }
 
+    /// Every live registration owned by one session.
+    pub fn values_for_session(&self, session_id: u64) -> impl Iterator<Item = &T> {
+        self.session_subscription_ids
+            .get(&session_id)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.subscriptions.get(id))
+    }
+
     #[must_use]
     pub fn get(&self, subscription_id: u64) -> Option<&T> {
         self.subscriptions.get(&subscription_id)

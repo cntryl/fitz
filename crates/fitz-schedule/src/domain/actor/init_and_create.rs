@@ -114,6 +114,7 @@ impl ScheduleActor {
             self.last_scan_time,
         );
         reloaded.overdue_normalizations = self.overdue_normalizations;
+        reloaded.due_backlog = self.due_backlog;
         reloaded.preload_from_store_at(self.clock.now_instant(), OverdueLoad::KeepDue)?;
         *self = reloaded;
         Ok(())
@@ -129,6 +130,7 @@ impl ScheduleActor {
         Self {
             family,
             reconciled_commit_generation: store.unknown_commit_generation(),
+            reload_failing: false,
             store,
             schedules: HashMap::with_capacity_and_hasher(128, FxBuildHasher),
             cron_cache: HashMap::with_capacity_and_hasher(32, FxBuildHasher),
@@ -140,6 +142,7 @@ impl ScheduleActor {
             write_policy,
             last_scan_time,
             scan_dedup_window: super::SCAN_DEDUP_WINDOW,
+            due_backlog: false,
             ready_heap: BinaryHeap::new(),
             pending_claimed_occurrences: BTreeMap::new(),
             pending_fire_times_by_route: HashMap::with_capacity_and_hasher(32, FxBuildHasher),

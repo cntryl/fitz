@@ -12,7 +12,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod correctness;
+mod cursor_lifecycle;
 mod delivery_and_subscriptions;
+mod due_burst;
 mod fault_injection;
 mod lifecycle_and_admin;
 mod recovery_and_claims;

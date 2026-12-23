@@ -22,7 +22,13 @@ impl ScheduleDomainRuntime<'_> {
             ScheduleMessage::CreateBatch { entries } => {
                 Self::apply_create_batch_message(actor, entries)
             }
-            ScheduleMessage::Cancel { route } => Self::apply_cancel_message(actor, &route),
+            ScheduleMessage::Cancel { route } => {
+                let outcome = Self::apply_cancel_message(actor, &route);
+                if matches!(outcome.0, ScheduleResponse::Ok) {
+                    self.core.subscriptions.forget_cursor(&route);
+                }
+                outcome
+            }
             ScheduleMessage::List { cursor, limit } => {
                 let response = match actor.list_entries(cursor.as_deref(), limit) {
                     Ok((entries, has_more, continuation)) => ScheduleResponse::ListPage {

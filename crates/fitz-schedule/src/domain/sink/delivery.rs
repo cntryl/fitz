@@ -3,12 +3,12 @@
 
 use super::delivery_strategy::DeliveryStrategy;
 use super::model::{
-    PendingFireKey, PendingFireState, PendingFireStates, ScheduleDomainRuntime,
-    ScheduleRunNowOutcome, ScheduleRunNowResult, EXECUTIONS_WINDOW_MS,
+    PendingFireKey, PendingFireState, PendingFireStates, ScheduleDomainCommand,
+    ScheduleDomainRuntime, ScheduleRunNowOutcome, ScheduleRunNowResult, EXECUTIONS_WINDOW_MS,
 };
 #[cfg(test)]
 use crate::wire::frame_context::FrameContext;
-use fitz_core::runtime::Envelope;
+use fitz_core::runtime::{DeliveryError, Envelope, FamilyActorLane, RouteError};
 use std::collections::{HashMap, HashSet};
 
 type PendingAckRetryMap = HashMap<fitz_core::runtime::routing::RouteFamily, Vec<PendingFireKey>>;
@@ -21,9 +21,12 @@ type LivePublishCandidate = (
     bytes::Bytes,
 );
 
+#[derive(Default)]
 struct DueScanPlan {
     live_publish_candidates: Vec<LivePublishCandidate>,
     ack_retry_candidates: PendingAckRetryMap,
+    /// The claim filled its batch, so more occurrences may be due.
+    due_backlog: bool,
 }
 
 impl ScheduleDomainRuntime<'_> {
@@ -31,10 +34,35 @@ impl ScheduleDomainRuntime<'_> {
         let DueScanPlan {
             live_publish_candidates,
             mut ack_retry_candidates,
+            due_backlog,
         } = self.claim_due();
         self.deliver_claims(live_publish_candidates, &mut ack_retry_candidates);
-        self.acknowledge_delivered(ack_retry_candidates);
+        let acknowledged = self.acknowledge_delivered(ack_retry_candidates);
         self.schedule_admin_snapshot(false);
+        // After a failed commit, or once a recipient was full, leave the burst to
+        // the timer so a struggling store or subscriber is not hammered.
+        if !due_backlog {
+            self.core.burst_recipient_full = false;
+        } else if acknowledged && !self.core.burst_recipient_full {
+            self.queue_follow_up_scan();
+        }
+    }
+
+    /// Continue a due burst without waiting for the next timer tick. The normal
+    /// lane gives every client request already waiting its turn first.
+    fn queue_follow_up_scan(&mut self) {
+        if !self.core.follow_up_scan_queued {
+            // If the lane is full, the next timer tick continues the burst.
+            self.core.follow_up_scan_queued = self
+                .core
+                .ingress
+                .try_enqueue(
+                    self.core.route_family,
+                    FamilyActorLane::Normal,
+                    ScheduleDomainCommand::ContinueDueScan,
+                )
+                .is_ok();
+        }
     }
 
     pub(super) fn force_due_scan_for_tests(&mut self, ready_count: usize) {
@@ -50,33 +78,27 @@ impl ScheduleDomainRuntime<'_> {
     }
 
     fn claim_due(&mut self) -> DueScanPlan {
-        let mut live_publish_candidates = Vec::new();
-        let mut ack_retry_candidates = PendingAckRetryMap::new();
+        let mut plan = DueScanPlan::default();
         let actor = &mut self.core.actor;
         let pending_ack_retries = &mut self.core.pending_ack_retries;
 
         if let Some(actor) = actor.as_mut() {
             if actor.reconcile_unknown_commit().is_err() {
-                return DueScanPlan {
-                    live_publish_candidates,
-                    ack_retry_candidates,
-                };
+                return plan;
             }
             actor.claim_due_fires();
+            plan.due_backlog = actor.has_due_backlog();
 
             Self::collect_family_pending_fires(
                 self.core.route_family,
                 actor,
                 pending_ack_retries,
-                &mut live_publish_candidates,
-                &mut ack_retry_candidates,
+                &mut plan.live_publish_candidates,
+                &mut plan.ack_retry_candidates,
             );
         }
 
-        DueScanPlan {
-            live_publish_candidates,
-            ack_retry_candidates,
-        }
+        plan
     }
 
     fn collect_family_pending_fires(
@@ -253,7 +275,7 @@ impl ScheduleDomainRuntime<'_> {
         subscriber: &fitz_core::runtime::routing::RouteAddress,
         route: &str,
         payload: &bytes::Bytes,
-    ) -> bool {
+    ) -> Result<(), RouteError> {
         #[cfg(test)]
         let notify_payload =
             crate::wire::schedule_codec::encode_notify(subscription_id, route, payload.as_ref());
@@ -284,7 +306,7 @@ impl ScheduleDomainRuntime<'_> {
 
         // Subscriber notify routing is best-effort and must not redefine the
         // schedule domain's durable acknowledgement boundary.
-        router.route(notify_envelope).is_ok()
+        router.route(notify_envelope)
     }
 
     pub(super) fn handle_schedule_publish(
@@ -344,7 +366,7 @@ impl ScheduleDomainRuntime<'_> {
                 continue;
             };
             attempted_handoffs += 1;
-            let accepted = Self::route_live_notify(
+            let handoff = Self::route_live_notify(
                 &router,
                 subscription.session_id,
                 subscription.subscription_id,
@@ -352,6 +374,15 @@ impl ScheduleDomainRuntime<'_> {
                 route,
                 payload,
             );
+            // A recipient that is gone reports another error and slows nothing.
+            self.core.burst_recipient_full |= matches!(
+                handoff,
+                Err(RouteError::DeliveryFailed(
+                    _,
+                    DeliveryError::MailboxFull { .. }
+                ))
+            );
+            let accepted = handoff.is_ok();
             accepted_handoffs += usize::from(accepted);
             if accepted && strategy.stops_after_success() {
                 let index = subscription_ids

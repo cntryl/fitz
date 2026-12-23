@@ -149,3 +149,62 @@ fn should_start_when_obsolete_due_rows_cannot_be_deleted() {
     // Assert
     assert_eq!(restarted, Ok(1));
 }
+
+/// One schedule, and one obsolete due row more than a cleanup batch holds.
+fn store_with_two_cleanup_batches(clock: &Arc<MockClock>) -> ScheduleStore {
+    let engine = create_test_engine_with_cfs(vec![FAMILY]);
+    let store = ScheduleStore::new(engine.clone());
+    let rows: Vec<_> = (0..=super::super::MAX_STARTUP_ROWS_PER_COMMIT)
+        .map(|index| entry(format!("schedule://acme/jobs/cleanup-{index}/run")))
+        .collect();
+    start(&store, WritePolicy::Sync, clock)
+        .expect("first start")
+        .create_schedules(rows[..1].to_vec())
+        .expect("create");
+    seed_obsolete_due_rows(&engine, WritePolicy::Sync, clock.now_epoch_ms(), &rows);
+    store
+}
+
+#[test]
+fn should_fire_once_when_the_startup_cleanup_outcome_is_unknown() {
+    // Arrange
+    let clock = Arc::new(MockClock::new(epoch_ms(2026, 6, 1, 8, 59, 30)));
+    let store = store_with_two_cleanup_batches(&clock);
+    store.delay_next_commits_for_tests(1);
+    let mut actor = start(&store, WritePolicy::Sync, &clock).expect("start");
+    clock.advance(Duration::from_mins(1));
+
+    // Act
+    let reloads = [(); 2].map(|()| actor.reconcile_unknown_commit());
+    let fires = [(); 2].map(|()| {
+        clock.advance(Duration::from_millis(250));
+        actor.claim_due_fires().len()
+    });
+
+    // Assert
+    assert_eq!(reloads, [Ok(true), Ok(false)]);
+    assert_eq!(actor.schedule_count(), 1);
+    assert_eq!(fires, [1, 0]);
+}
+
+#[test]
+fn should_finish_an_unknown_startup_cleanup_on_the_next_start() {
+    // Arrange
+    let clock = Arc::new(MockClock::new(epoch_ms(2026, 6, 1, 8, 59, 30)));
+    let store = store_with_two_cleanup_batches(&clock);
+    store.delay_next_commits_for_tests(1);
+    let mut actor = start(&store, WritePolicy::Sync, &clock).expect("start");
+    actor.reconcile_unknown_commit().expect("reload");
+    drop(actor);
+    let due_rows = || {
+        let loaded = store.load_all(FAMILY.into()).expect("load");
+        loaded.obsolete_due_keys.len()
+    };
+    let before_restart = due_rows();
+
+    // Act
+    start(&store, WritePolicy::Sync, &clock).expect("next start");
+
+    // Assert
+    assert_eq!((before_restart, due_rows()), (1, 0));
+}

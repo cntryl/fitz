@@ -1,7 +1,8 @@
 use crate::domain::ScheduleMetrics;
-use fitz_core::runtime::{Envelope, Router};
+use fitz_core::runtime::matcher::Pattern;
+use fitz_core::runtime::{Envelope, FamilyActorIngress, Router};
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -33,7 +34,7 @@ pub(super) enum PendingFireState {
 pub(super) type PendingFireStates = HashMap<PendingFireKey, PendingFireState>;
 
 pub(super) struct ScheduleSubscription {
-    pub(super) pattern: fitz_core::runtime::matcher::Pattern,
+    pub(super) pattern: Pattern,
     pub(super) session_id: u64,
     pub(super) subscription_id: u64,
     pub(super) subscriber: fitz_core::runtime::routing::RouteAddress,
@@ -44,7 +45,7 @@ impl fitz_core::domains::subscription_state::RoutedSubscription for ScheduleSubs
         "schedule"
     }
 
-    fn pattern(&self) -> &fitz_core::runtime::matcher::Pattern {
+    fn pattern(&self) -> &Pattern {
         &self.pattern
     }
     fn session_id(&self) -> u64 {
@@ -59,6 +60,9 @@ pub(super) struct ScheduleSubscriptionSet {
     pub(super) subscriptions:
         fitz_core::domains::subscription_state::RoutedSubscriptionSet<ScheduleSubscription>,
     pub(super) round_robin_cursors: HashMap<String, usize>,
+    /// Live registrations per pattern. While one remains, removing another with
+    /// the same pattern cannot leave a cursor unmatched.
+    pattern_counts: HashMap<String, usize>,
 }
 
 impl ScheduleSubscriptionSet {
@@ -66,6 +70,7 @@ impl ScheduleSubscriptionSet {
         Self {
             subscriptions: fitz_core::domains::subscription_state::RoutedSubscriptionSet::new(),
             round_robin_cursors: HashMap::new(),
+            pattern_counts: HashMap::new(),
         }
     }
 
@@ -86,6 +91,10 @@ impl ScheduleSubscriptionSet {
         family: fitz_core::runtime::routing::RouteFamily,
         subscription: ScheduleSubscription,
     ) {
+        *self
+            .pattern_counts
+            .entry(subscription.pattern.route().to_string())
+            .or_insert(0) += 1;
         self.subscriptions.insert(family, subscription);
     }
 
@@ -99,7 +108,7 @@ impl ScheduleSubscriptionSet {
             .subscriptions
             .remove_session_pattern(family, session_id, route);
         if removed > 0 {
-            self.prune_unmatched_cursors(family);
+            self.release_pattern(family, &Pattern::new(route));
         }
         removed
     }
@@ -109,9 +118,14 @@ impl ScheduleSubscriptionSet {
         family: fitz_core::runtime::routing::RouteFamily,
         session_id: u64,
     ) -> usize {
+        let patterns: Vec<Pattern> = self
+            .subscriptions
+            .values_for_session(session_id)
+            .map(|subscription| subscription.pattern.clone())
+            .collect();
         let removed = self.subscriptions.remove_session(family, session_id);
-        if removed > 0 {
-            self.prune_unmatched_cursors(family);
+        for pattern in &patterns {
+            self.release_pattern(family, pattern);
         }
         removed
     }
@@ -124,10 +138,36 @@ impl ScheduleSubscriptionSet {
         self.subscriptions.matching_ids(family, route)
     }
 
-    fn prune_unmatched_cursors(&mut self, family: fitz_core::runtime::routing::RouteFamily) {
+    /// Drop the fairness cursor of a cancelled schedule.
+    pub(super) fn forget_cursor(&mut self, route: &str) {
+        self.round_robin_cursors.remove(route);
+    }
+
+    /// Account for one removed registration of `pattern`, and drop the cursors
+    /// that no live registration matches any more.
+    fn release_pattern(
+        &mut self,
+        family: fitz_core::runtime::routing::RouteFamily,
+        pattern: &Pattern,
+    ) {
+        if let Some(count) = self.pattern_counts.get_mut(pattern.route()) {
+            *count -= 1;
+            if *count > 0 {
+                return;
+            }
+        }
+        self.pattern_counts.remove(pattern.route());
+
         let subscriptions = &self.subscriptions;
-        self.round_robin_cursors
-            .retain(|route, _| !subscriptions.matching_ids(family, route).is_empty());
+        let unmatched = |route: &str| subscriptions.matching_ids(family, route).is_empty();
+        if pattern.is_wildcard() {
+            self.round_robin_cursors
+                .retain(|route, _| !pattern.matches_str(route) || !unmatched(route));
+        } else if self.round_robin_cursors.contains_key(pattern.route())
+            && unmatched(pattern.route())
+        {
+            self.round_robin_cursors.remove(pattern.route());
+        }
     }
 }
 
@@ -155,6 +195,14 @@ pub(super) struct ScheduleFamilyState {
     /// Write options for schedule persistence.
     pub(super) write_policy: fitz_storage::domains::WritePolicy,
     pub(super) metrics: Option<ScheduleMetrics>,
+    /// This family's own mailbox, used to queue follow-up scans.
+    pub(super) ingress: FamilyActorIngress<ScheduleDomainCommand>,
+    /// A follow-up scan is waiting in the normal lane.
+    pub(super) follow_up_scan_queued: bool,
+    /// A recipient was full during the current due burst, so the timer paces the
+    /// rest of it. Speeding up again before the burst ends would fill the same
+    /// recipient again and lose more of its notifications.
+    pub(super) burst_recipient_full: bool,
 }
 
 /// Runtime body methods intentionally share names with their sink wrapper methods:
@@ -261,6 +309,23 @@ impl ScheduleLiveCounts {
     }
 }
 
+/// The right to have one timer scan queued or running for a family. It travels
+/// inside the command and is given back on drop, so a scan that is refused,
+/// discarded with its queue, or panics can never block later ones.
+pub(super) struct DueScanPermit(Arc<AtomicBool>);
+
+impl DueScanPermit {
+    pub(super) fn try_acquire(taken: &Arc<AtomicBool>) -> Option<Self> {
+        (!taken.swap(true, Ordering::AcqRel)).then(|| Self(taken.clone()))
+    }
+}
+
+impl Drop for DueScanPermit {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 pub(super) enum ScheduleDomainCommand {
     Deliver(Envelope),
     CleanupSession(u64, crossbeam_channel::Sender<()>),
@@ -270,7 +335,10 @@ pub(super) enum ScheduleDomainCommand {
         crossbeam_channel::Sender<Vec<crate::control::admin::SchedulePendingClaimInfo>>,
     ),
     RefreshAdminSnapshotIfDirty(crossbeam_channel::Sender<()>),
-    ScanDueSchedules,
+    /// Timer scan. At most one per family is queued or running.
+    ScanDueSchedules(DueScanPermit),
+    /// Follow-up scan that continues a due burst.
+    ContinueDueScan,
     PreloadPersistedFamilies(crossbeam_channel::Sender<Result<(), String>>),
     BenchPublishEvent(
         fitz_core::runtime::DomainPublishEvent,
@@ -298,6 +366,8 @@ pub(super) enum ScheduleDomainCommand {
 pub struct ScheduleDomain {
     pub(super) family_runtime: fitz_core::runtime::FamilyActorPoolRuntime<ScheduleDomainCommand>,
     pub(super) route_families: Vec<fitz_core::runtime::routing::RouteFamily>,
+    /// Whether each of `route_families` has a timer scan queued or running.
+    pub(super) due_scans_taken: Vec<Arc<AtomicBool>>,
     pub(super) active: Arc<AtomicBool>,
     pub(super) config: ScheduleDomainConfig,
 }

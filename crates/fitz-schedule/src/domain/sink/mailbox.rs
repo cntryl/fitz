@@ -7,10 +7,10 @@ use fitz_core::runtime::{DeliveryError, Envelope, FamilyActorLane, MailboxSink};
 impl MailboxSink for ScheduleDomain {
     fn deliver(&self, envelope: Envelope) -> Result<(), DeliveryError> {
         let envelope = self.config.router.retain_session_work(envelope);
-        if let Some(session_id) = fitz_core::runtime::session_cleanup_id(&envelope) {
-            return self.cleanup_session(session_id);
-        }
         let family = *envelope.destination().family();
+        if let Some(session_id) = fitz_core::runtime::session_cleanup_id(&envelope) {
+            return self.cleanup_session(family, session_id);
+        }
         self.try_send(
             family,
             FamilyActorLane::Normal,
@@ -20,10 +20,10 @@ impl MailboxSink for ScheduleDomain {
 
     fn deliver_high_priority(&self, envelope: Envelope) -> Result<(), DeliveryError> {
         let envelope = self.config.router.retain_session_work(envelope);
-        if let Some(session_id) = fitz_core::runtime::session_cleanup_id(&envelope) {
-            return self.cleanup_session(session_id);
-        }
         let family = *envelope.destination().family();
+        if let Some(session_id) = fitz_core::runtime::session_cleanup_id(&envelope) {
+            return self.cleanup_session(family, session_id);
+        }
         self.try_send(
             family,
             FamilyActorLane::Control,
@@ -54,7 +54,14 @@ impl ScheduleDomainRuntime<'_> {
                 self.refresh_admin_snapshot_if_dirty();
                 let _ = reply.send(());
             }
-            ScheduleDomainCommand::ScanDueSchedules => {
+            ScheduleDomainCommand::ScanDueSchedules(permit) => {
+                self.scan_due_schedules();
+                // Held until the scan ends, so ticks that pass during a slow scan
+                // do not queue another one ahead of waiting client requests.
+                drop(permit);
+            }
+            ScheduleDomainCommand::ContinueDueScan => {
+                self.core.follow_up_scan_queued = false;
                 self.scan_due_schedules();
             }
             ScheduleDomainCommand::PreloadPersistedFamilies(reply) => {
