@@ -106,18 +106,16 @@ impl AdminReadModel {
         if scope.allows_domain("lease") {
             append(
                 "lease",
-                self.lease
-                    .leases_rows()
-                    .range(start.clone()..)
-                    .take_while(|(key, _)| {
-                        scope.family.is_none_or(|family| key.0 == family)
-                            && scope.realm.is_none_or(|realm| key.1 == realm)
-                            && scope.area.is_none_or(|area| key.2 == area)
-                            && scope.resource.is_none_or(|resource| key.3 == resource)
-                    })
-                    .take(scan_limit)
-                    .map(|(key, _)| key.clone())
-                    .collect(),
+                self.lease.lease_identities_from(&start, scan_limit, |key| {
+                    scope
+                        .family
+                        .is_none_or(|family| key.family.as_u64() == family)
+                        && scope.realm.is_none_or(|realm| key.realm() == realm)
+                        && scope.area.is_none_or(|area| key.area() == area)
+                        && scope
+                            .resource
+                            .is_none_or(|resource| key.resource() == resource)
+                }),
             );
         }
         if scope.allows_domain("schedule") {

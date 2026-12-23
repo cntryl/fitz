@@ -4,7 +4,8 @@
 //! `LIST` never mutates ownership. An exact selector is a direct keyed
 //! `BTreeMap` lookup — a zero-or-one read, never paginated. A wildcard scan
 //! is materialized eagerly in one atomic pass over exactly the requesting
-//! family's key range (bounded by `LEASE_LIST_MAX_CANDIDATES_PER_SCAN`) and
+//! family's keys, narrowed to the realm and area the selector names before its
+//! first wildcard (bounded by `LEASE_LIST_MAX_CANDIDATES_PER_SCAN`), and
 //! stored as a true point-in-time snapshot; pages are then drained off it
 //! without ever re-reading `core.leases`. A cursor from a different
 //! selector, `RouteFamily`, unknown/evicted snapshot, wrong offset, or a
@@ -13,11 +14,13 @@
 //! `model.rs` for the full consistency contract.
 
 use super::model::{LeaseFamilyRuntime, LeaseListSnapshot};
+use crate::calendar::Calendar;
 use crate::domain::protocol::{
     LeaseKey, LeaseListCursor, LeaseListItem, LeaseResponse, LEASE_LIST_DEFAULT_PAGE_SIZE,
     LEASE_LIST_MAX_CANDIDATES_PER_SCAN, LEASE_LIST_MAX_PAGE_SIZE,
     LEASE_LIST_MAX_RETAINED_BYTES_PER_SESSION, LEASE_LIST_MAX_RETAINED_BYTES_TOTAL,
-    LEASE_LIST_MAX_RETAINED_ITEMS_TOTAL, LEASE_LIST_MAX_SNAPSHOTS, LEASE_LIST_PAGE_BYTE_BUDGET,
+    LEASE_LIST_MAX_RETAINED_ITEMS_TOTAL, LEASE_LIST_MAX_SNAPSHOTS,
+    LEASE_LIST_MAX_SNAPSHOTS_PER_SESSION, LEASE_LIST_PAGE_BYTE_BUDGET,
 };
 use fitz_core::runtime::routing::{Route, RouteFamily};
 use std::sync::atomic::Ordering;
@@ -41,26 +44,14 @@ fn encoded_item_bytes(item: &LeaseListItem) -> usize {
         + 4 // renewals
 }
 
-/// Exclusive upper bound (smallest key strictly outside `family_id`) for a
-/// `BTreeMap<LeaseKey, _>` range scoped to one family. `None` when
-/// `family_id` is already the largest possible family, in which case the
-/// range has no upper bound at all.
-fn family_upper_bound(family_id: RouteFamily) -> Option<LeaseKey> {
-    family_id.id().checked_add(1).map(|next| LeaseKey {
-        family: RouteFamily::new(next),
-        realm: String::new(),
-        area: String::new(),
-        resource: String::new(),
-    })
-}
-
-fn family_lower_bound(family_id: RouteFamily) -> LeaseKey {
-    LeaseKey {
-        family: family_id,
-        realm: String::new(),
-        area: String::new(),
-        resource: String::new(),
-    }
+/// The realm and area a selector names before its first wildcard. Every match
+/// has them, and key order keeps those keys together.
+fn literal_scope(pattern_route: &str) -> (Option<&str>, Option<&str>) {
+    let path = pattern_route
+        .split_once("://")
+        .map_or(pattern_route, |(_, path)| path);
+    let mut literals = path.split('/').take_while(|segment| !segment.contains('*'));
+    (literals.next(), literals.next())
 }
 
 impl LeaseFamilyRuntime<'_> {
@@ -161,14 +152,14 @@ impl LeaseFamilyRuntime<'_> {
         // pattern-matching the whole family (issue #219 review: exact LIST
         // must use the same keyed-lookup path QUERY does).
         if let Some(key) = LeaseKey::from_route(family_id, pattern_route) {
-            let now = Instant::now();
+            let calendar = Calendar::read();
             let hasher = self.core.holder_incarnation_hasher.clone();
             let item = self
                 .core
                 .leases
                 .get(&key)
-                .filter(|state| state.expiry > now)
-                .map(|state| Self::to_list_item(&hasher, &key, state, now));
+                .filter(|state| state.expiry > calendar.now)
+                .map(|state| Self::to_list_item(&hasher, &key, state, &calendar));
             return LeaseResponse::ListPage {
                 items: item.into_iter().collect(),
                 next_cursor: None,
@@ -185,21 +176,28 @@ impl LeaseFamilyRuntime<'_> {
 
         // Materialize the full, exact match set in one atomic pass — this
         // is what makes the scan a true point-in-time snapshot (issue #219
-        // §2). A family whose candidate count exceeds the bound fails
+        // §2). A selector whose candidate count exceeds the bound fails
         // outright rather than silently doing unbounded work or filling
         // across multiple actor messages, which would let concurrent
         // mutation of the not-yet-examined tail affect the outcome.
-        let now = Instant::now();
-        let lower = family_lower_bound(family_id);
-        let upper = family_upper_bound(family_id);
+        let calendar = Calendar::read();
+        let (realm, area) = literal_scope(pattern_route.as_str());
+        let first = LeaseKey::from_parts(
+            family_id,
+            realm.unwrap_or_default(),
+            area.unwrap_or_default(),
+            "",
+        );
         let mut items: Vec<LeaseListItem> = Vec::new();
         let mut captured_bytes = 0_usize;
         let hasher = self.core.holder_incarnation_hasher.clone();
         {
-            use std::ops::Bound::{Excluded, Included, Unbounded};
-            let leases = &mut self.core.leases;
-            let range = leases.range((Included(lower), upper.map_or(Unbounded, Excluded)));
-            for (examined, (key, state)) in range.enumerate() {
+            let candidates = self.core.leases.range(first..).take_while(|(key, _)| {
+                key.family == family_id
+                    && realm.is_none_or(|realm| key.realm() == realm)
+                    && area.is_none_or(|area| key.area() == area)
+            });
+            for (examined, (key, state)) in candidates.enumerate() {
                 if examined >= LEASE_LIST_MAX_CANDIDATES_PER_SCAN {
                     return LeaseResponse::Error(format!(
                         "selector matched too many candidates (over {LEASE_LIST_MAX_CANDIDATES_PER_SCAN}) to scan in one pass; narrow the selector"
@@ -208,8 +206,8 @@ impl LeaseFamilyRuntime<'_> {
                 // Expiry is checked here (not just at Tick) so a
                 // not-yet-swept expired entry is never reported as held,
                 // matching Query.
-                if state.expiry > now && pattern.matches_str(key.to_route().as_str()) {
-                    let item = Self::to_list_item(&hasher, key, state, now);
+                if state.expiry > calendar.now && pattern.matches_str(key.to_route().as_str()) {
+                    let item = Self::to_list_item(&hasher, key, state, &calendar);
                     captured_bytes = captured_bytes.saturating_add(encoded_item_bytes(&item));
                     // One page is returned immediately; only the remainder
                     // is retained. Cap materialization at that page plus the
@@ -367,10 +365,10 @@ impl LeaseFamilyRuntime<'_> {
     }
 
     /// Bounds total memory retained by outstanding `LIST` scans (issue #219
-    /// §8) by both snapshot count and total not-yet-served item count:
-    /// evicts the least-recently-touched snapshot (never one a client is
-    /// actively mid-page through more recently than another) until the new
-    /// snapshot of `incoming_items` fits, or reports it cannot be admitted.
+    /// §8) by snapshot count, not-yet-served item count, and bytes. Until the
+    /// new snapshot fits, this evicts the least recently touched one: the
+    /// session's own while it is over its share, otherwise anyone's. Reports
+    /// whether the new snapshot was admitted.
     fn admit_snapshot(
         snapshots: &mut std::collections::HashMap<u64, LeaseListSnapshot>,
         session_id: u64,
@@ -392,23 +390,27 @@ impl LeaseFamilyRuntime<'_> {
                 .values()
                 .map(|snapshot| snapshot.retained_bytes)
                 .sum::<usize>();
-            let session_bytes = snapshots
+            let (session_scans, session_bytes) = snapshots
                 .values()
                 .filter(|snapshot| snapshot.session_id == session_id)
-                .map(|snapshot| snapshot.retained_bytes)
-                .sum::<usize>();
-            let fits = snapshots.len() < LEASE_LIST_MAX_SNAPSHOTS
+                .fold((0_usize, 0_usize), |(scans, bytes), snapshot| {
+                    (scans + 1, bytes.saturating_add(snapshot.retained_bytes))
+                });
+            let over_own_share = session_scans >= LEASE_LIST_MAX_SNAPSHOTS_PER_SESSION
+                || session_bytes.saturating_add(incoming_bytes)
+                    > LEASE_LIST_MAX_RETAINED_BYTES_PER_SESSION;
+            let fits = !over_own_share
+                && snapshots.len() < LEASE_LIST_MAX_SNAPSHOTS
                 && total_items.saturating_add(incoming_items)
                     <= LEASE_LIST_MAX_RETAINED_ITEMS_TOTAL
                 && total_bytes.saturating_add(incoming_bytes)
-                    <= LEASE_LIST_MAX_RETAINED_BYTES_TOTAL
-                && session_bytes.saturating_add(incoming_bytes)
-                    <= LEASE_LIST_MAX_RETAINED_BYTES_PER_SESSION;
+                    <= LEASE_LIST_MAX_RETAINED_BYTES_TOTAL;
             if fits {
                 return true;
             }
             let Some(&oldest_id) = snapshots
                 .iter()
+                .filter(|(_, snapshot)| !over_own_share || snapshot.session_id == session_id)
                 .min_by_key(|(_, snapshot)| snapshot.last_touched_at)
                 .map(|(id, _)| id)
             else {
@@ -447,18 +449,21 @@ impl LeaseFamilyRuntime<'_> {
         hasher: &std::collections::hash_map::RandomState,
         key: &LeaseKey,
         state: &super::model::SinkLeaseState,
-        now: Instant,
+        calendar: &Calendar,
     ) -> LeaseListItem {
         LeaseListItem {
             route: key.to_route(),
-            owner_id: crate::domain::protocol::logical_owner_id(&state.owner_id).to_string(),
+            owner_id: crate::domain::protocol::logical_owner_id(&state.record.owner_id).to_string(),
             holder_incarnation: crate::domain::protocol::holder_incarnation(
                 hasher,
                 state.owner_session_id,
             ),
-            acquired_at: state.acquired_at.clone(),
-            expires_in_secs: state.expiry.saturating_duration_since(now).as_secs(),
-            renewals: u32::try_from(state.renewals).unwrap_or(u32::MAX),
+            acquired_at: calendar.rfc3339(state.record.acquired_at),
+            expires_in_secs: state
+                .expiry
+                .saturating_duration_since(calendar.now)
+                .as_secs(),
+            renewals: u32::try_from(state.record.renewals()).unwrap_or(u32::MAX),
         }
     }
 

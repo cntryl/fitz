@@ -544,9 +544,9 @@ mod tests {
                 ttl_secs,
                 wait_seconds,
             } => {
-                assert_eq!(key.realm, "acme");
-                assert_eq!(key.area, "locks");
-                assert_eq!(key.resource, "resource");
+                assert_eq!(key.realm(), "acme");
+                assert_eq!(key.area(), "locks");
+                assert_eq!(key.resource(), "resource");
                 assert_eq!(owner_id, "session:7:owner");
                 assert_eq!(*ttl_secs, 30);
                 assert_eq!(*wait_seconds, 0);

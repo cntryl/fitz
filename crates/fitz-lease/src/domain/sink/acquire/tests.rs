@@ -1,15 +1,19 @@
 use super::{authorize_owned_lease, LeaseAuthorization};
+use crate::control::admin::LeaseRecord;
 use crate::domain::sink::model::SinkLeaseState;
+use std::sync::Arc;
 use std::time::Instant;
 
 fn state(owner_id: &str, fencing_token: u64, expiry: Instant) -> SinkLeaseState {
     SinkLeaseState {
-        owner_id: owner_id.to_string(),
         owner_session_id: 7,
-        fencing_token,
         expiry,
-        acquired_at: String::new(),
-        renewals: 0,
+        record: Arc::new(LeaseRecord::new(
+            owner_id.to_string(),
+            fencing_token,
+            expiry,
+            expiry,
+        )),
     }
 }
 

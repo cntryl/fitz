@@ -485,6 +485,8 @@ resource. It resets on disconnect cleanup and broker restart.
 GET /api/v1/{route_family}/lease/search?realm={realm}&area={area}&resource={resource}&owner={owner}&state={state}&limit={limit}
 ```
 `acquired_at` and `expires_at` describe the current in-memory lease window only.
+Leases run on the broker's monotonic clock, so both dates move if its wall clock
+is corrected, while the lease itself is unaffected.
 Fencing tokens are valid only within the running broker process and reset after
 restart. This route requires a concrete route family.
 
