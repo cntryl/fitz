@@ -367,12 +367,16 @@ pub fn extract_auth_route(
     }?;
     route
         .map(|route| {
-            crate::wire::auth_route::canonicalize("kv", route, |route| {
-                if msg_type == msg_type::DROP {
+            crate::wire::auth_route::canonicalize("kv", route, |route| match msg_type {
+                msg_type::DROP => {
                     KvDropScope::canonical_authorization_route(route).map(std::borrow::Cow::Owned)
-                } else {
-                    crate::domain::canonical_auth_route(route)
                 }
+                // A pattern such as `kv://realm/**` need not have three
+                // segments, so ingress compiles it instead.
+                msg_type::SUBSCRIBE | msg_type::UNSUBSCRIBE => Ok(
+                    fitz_core::runtime::auth_route::scheme_prefixed_route("kv", route),
+                ),
+                _ => crate::domain::canonical_auth_route(route),
             })
         })
         .transpose()

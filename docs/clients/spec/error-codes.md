@@ -27,7 +27,7 @@ It is what a generic retry policy keys on.
 | 5 | BUSY | The broker declined to accept the request; nothing applied |
 | 6 | BACKEND | Storage or runtime failure after acceptance |
 | 7 | TIMEOUT | Accepted but not finished before its deadline |
-| 8 | BAD_REQUEST | The payload decodes but violates the verb contract |
+| 8 | BAD_REQUEST | The payload does not decode, or violates the verb contract |
 | 9 | NOT_FOUND | The addressed object does not exist |
 | 10 | UNSUPPORTED | Version, capability, option, or flag not negotiated |
 

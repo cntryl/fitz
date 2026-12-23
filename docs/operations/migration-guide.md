@@ -20,6 +20,24 @@ whose only fault is its route answers 6002 instead of 6008, and a Notice PUBLISH
 within 8 bytes of `max_message_bytes` answers 3008 instead of being accepted and
 never delivered.
 
+## Queue and KV patterns are authorized whole
+
+On a broker that requires authentication, `kv://{realm}/**` and
+`queue://{realm}/**` used to close the connection. They now work for a session
+whose grant covers the whole pattern.
+
+Queue SUBSCRIBE, UNSUBSCRIBE, and RESERVE patterns with more than three segments
+used to be authorized by their first three only, so a grant for
+`queue://acme/*/jobs` also allowed `queue://acme/**/jobs/secret`. Such a pattern
+now needs a grant that covers all queues it matches, and answers 4001 without
+one.
+
+## RPC statistics count calls, not messages
+
+`fitz_rpc_requests_total`, the RPC success total, and the RPC operation rate now
+count one per call. They used to count every response chunk and registration as
+well, so expect lower values, and adjust alerts that use them.
+
 ## Midge 0.11.0 to 0.11.2
 
 Stop the old broker cleanly and start the updated broker with the same storage

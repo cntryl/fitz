@@ -114,7 +114,7 @@ fn variants(id: u16, domain: DispatchDomain) -> Vec<Vec<u8>> {
 }
 
 /// What ingress did with one request.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Outcome {
     Dispatched,
     Answered(u16),
@@ -128,7 +128,13 @@ struct Edge {
 }
 
 impl Edge {
+    /// An edge whose session may do everything.
     async fn open(auth_required: bool) -> Self {
+        let grants = DispatchDomain::ALL.map(|kind| format!("{}://**#*", kind.as_str()));
+        Self::with_grants(auth_required, &grants.each_ref().map(String::as_str)).await
+    }
+
+    async fn with_grants(auth_required: bool, grants: &[&str]) -> Self {
         let family = RouteFamily::new(1);
         let router = Arc::new(crate::runtime::Router::new());
         let domain = Arc::new(Mailbox::new(8));
@@ -146,13 +152,7 @@ impl Edge {
             RuntimeIngress::new(false)
         }
         .with_router(router);
-        let grants = DispatchDomain::ALL.map(|kind| format!("{}://**#*", kind.as_str()));
-        let session = make_authenticated_session_info(
-            SESSION,
-            TransportKind::Tcp,
-            family,
-            &grants.each_ref().map(String::as_str),
-        );
+        let session = make_authenticated_session_info(SESSION, TransportKind::Tcp, family, grants);
         ingress.on_open(session).await.expect("open session");
         Self {
             ingress,
@@ -207,7 +207,7 @@ fn should_have_an_answer_for_every_message_whose_route_ingress_reads() {
         .collect();
 
     // Assert
-    assert!(!messages.is_empty());
+    assert!(messages.contains(&302), "found {messages:?}");
     assert_eq!(unanswered, Vec::<u16>::new());
 }
 
@@ -281,4 +281,86 @@ async fn should_close_only_where_the_contract_documents_it() {
             (true, 500, "payload"),
         ]
     );
+}
+
+/// Refusing a pattern the domain accepts would take a documented selector away
+/// from every client, so both must know the same patterns.
+#[test]
+fn should_read_exactly_the_patterns_their_domain_accepts() {
+    // Arrange
+    let paths = [
+        "acme/app/users",
+        "acme/app/*",
+        "acme/*/users",
+        "*/app/users",
+        "*/*/*",
+        "acme/**",
+        "**/users",
+        "acme/**/users",
+        "**/app/**",
+        "acme/app/users/**",
+        "acme/**/app/users",
+        "**",
+        "acme/app/*/run",
+        "acme",
+        "acme/app/us*ers",
+        "acme/**/**",
+        "a/**/b/c/d/e",
+    ];
+    let mut different = Vec::new();
+
+    // Act
+    for id in messages_with_a_route() {
+        let spec = auth_spec(id);
+        // Stream narrows the shared grammar, which its codec already applies.
+        if spec.domain == DispatchDomain::Stream
+            || !is_pattern_authorization_target(spec.domain, id, "*")
+            || id == 112
+        {
+            continue;
+        }
+        let descriptor = spec.domain.descriptor();
+        for route in paths.map(|path| format!("{}://{path}", spec.domain.as_str())) {
+            if !is_pattern_authorization_target(spec.domain, id, &route) {
+                continue;
+            }
+            let accepted = descriptor.compile_registration_pattern(&route).is_ok();
+            let read = RuntimeIngress::resolve_authorization_targets(
+                spec.domain,
+                MessageType::new(id),
+                &request(id, &route),
+                spec.policy,
+            )
+            .map(|(targets, _)| targets.span_target().0.to_string());
+            if read.clone().ok() != accepted.then(|| route.clone()) {
+                different.push((id, route, accepted, read));
+            }
+        }
+    }
+
+    // Assert
+    assert_eq!(different, vec![], "(message, pattern, accepted, read)");
+}
+
+#[tokio::test]
+async fn should_authorize_a_queue_pattern_by_everything_it_matches() {
+    // Arrange
+    let edge = Edge::with_grants(true, &["queue://acme/*/jobs#*"]).await;
+    let covered = "queue://acme/*/jobs";
+    // Matches the queue `acme/jobs/secret`, which the grant does not name.
+    let uncovered = "queue://acme/**/jobs/secret";
+    let mut outcomes = Vec::new();
+
+    // Act
+    for id in [202, 207, 208] {
+        for route in [covered, uncovered] {
+            outcomes.push(edge.send(id, &request(id, route)).await);
+        }
+    }
+
+    // Assert
+    let refused = Outcome::Answered(crate::protocol::error_codes::queue::ERR_UNAUTHORIZED);
+    for pair in outcomes.chunks(2) {
+        assert_eq!(pair, [Outcome::Dispatched, refused.clone()]);
+    }
 }
