@@ -162,3 +162,71 @@ impl AdminReadModel {
         self.withdraw_lease(&LeaseKey::from_parts(family, realm, area, resource));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(identities: &[(u64, &str)]) -> Arc<AdminReadModel> {
+        let model = AdminReadModel::new();
+        for (family, resource) in identities {
+            let dates = ("2026-12-01T00:00:00Z", "2026-12-30T00:00:00Z".to_string());
+            model.upsert_lease(LeaseInfo::snapshot(
+                *family, "acme", "locks", resource, "owner", dates.0, dates.1, 0, 1,
+            ));
+        }
+        model
+    }
+
+    #[test]
+    fn should_page_leases_within_the_requested_family() {
+        // Arrange
+        let model = model(&[(1, "a"), (1, "b"), (2, "a"), (3, "a")]);
+        let page = |family, limit| {
+            let leases = model.lease_page(family, limit).into_iter();
+            leases
+                .map(|lease| (lease.route_family, lease.resource))
+                .collect::<Vec<_>>()
+        };
+        let row = |family: u64, resource: &str| (family, resource.to_string());
+
+        // Act
+        let pages = [
+            page(Some(1), 9),
+            page(Some(1), 1),
+            page(None, 3),
+            page(Some(4), 9),
+            page(Some(u64::from(u32::MAX) + 2), 9),
+        ];
+
+        // Assert
+        assert_eq!(pages[0], [row(1, "a"), row(1, "b")]);
+        assert_eq!(pages[1], [row(1, "a")]);
+        assert_eq!(pages[2], [row(1, "a"), row(1, "b"), row(2, "a")]);
+        assert!(pages[3].is_empty() && pages[4].is_empty());
+    }
+
+    #[test]
+    fn should_resume_identities_from_the_requested_start() {
+        // Arrange
+        let model = model(&[(1, "a"), (1, "b"), (1, "c"), (2, "a")]);
+        let identity = |family: u64, resource: &str| {
+            let segments = ["acme", "locks", resource].map(str::to_string);
+            let [realm, area, resource] = segments;
+            (family, realm, area, resource)
+        };
+
+        // Act
+        let resumed = model.lease_identities_from(&identity(1, "b"), 9, |key| {
+            key.family == RouteFamily::new(1)
+        });
+        let limited = model.lease_identities_from(&identity(1, "b"), 1, |_| true);
+        let beyond = model.lease_identities_from(&identity(u64::MAX, "a"), 9, |_| true);
+
+        // Assert
+        assert_eq!(resumed, [identity(1, "b"), identity(1, "c")]);
+        assert_eq!(limited, [identity(1, "b")]);
+        assert!(beyond.is_empty());
+        assert!(model.lease(&identity(2, "b")).is_none());
+    }
+}

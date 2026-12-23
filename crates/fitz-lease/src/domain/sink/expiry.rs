@@ -83,8 +83,7 @@ impl LeaseFamilyRuntime<'_> {
         }
 
         for (key, state) in self.core.leases.take_expired(now) {
-            self.counter_inc("fitz_lease_forced_releases_total");
-            self.free_key(&key, state.owner_session_id, now);
+            self.free_key(&key, &state, now);
         }
 
         self.sweep_idle_list_snapshots();

@@ -4,7 +4,8 @@
 //! `LIST` never mutates ownership. An exact selector is a direct keyed
 //! `BTreeMap` lookup — a zero-or-one read, never paginated. A wildcard scan
 //! is materialized eagerly in one atomic pass over exactly the requesting
-//! family's key range (bounded by `LEASE_LIST_MAX_CANDIDATES_PER_SCAN`) and
+//! family's keys, narrowed to the realm and area the selector names (bounded
+//! by `LEASE_LIST_MAX_CANDIDATES_PER_SCAN`), and
 //! stored as a true point-in-time snapshot; pages are then drained off it
 //! without ever re-reading `core.leases`. A cursor from a different
 //! selector, `RouteFamily`, unknown/evicted snapshot, wrong offset, or a
@@ -42,17 +43,14 @@ fn encoded_item_bytes(item: &LeaseListItem) -> usize {
         + 4 // renewals
 }
 
-/// Exclusive upper bound (smallest key strictly outside `family_id`) for a
-/// `BTreeMap<LeaseKey, _>` range scoped to one family. `None` when
-/// `family_id` is already the largest possible family, in which case the
-/// range has no upper bound at all.
-fn family_upper_bound(family_id: RouteFamily) -> Option<LeaseKey> {
-    let next = family_id.id().checked_add(1)?;
-    Some(family_lower_bound(RouteFamily::new(next)))
-}
-
-fn family_lower_bound(family_id: RouteFamily) -> LeaseKey {
-    LeaseKey::from_parts(family_id, "", "", "")
+/// The realm and area a selector names before its first wildcard. Every match
+/// has them, and key order keeps those keys together.
+fn literal_scope(pattern_route: &str) -> (Option<&str>, Option<&str>) {
+    let path = pattern_route
+        .split_once("://")
+        .map_or(pattern_route, |(_, path)| path);
+    let mut literals = path.split('/').take_while(|segment| !segment.contains('*'));
+    (literals.next(), literals.next())
 }
 
 impl LeaseFamilyRuntime<'_> {
@@ -182,18 +180,23 @@ impl LeaseFamilyRuntime<'_> {
         // across multiple actor messages, which would let concurrent
         // mutation of the not-yet-examined tail affect the outcome.
         let calendar = Calendar::read();
-        let lower = family_lower_bound(family_id);
-        let upper = family_upper_bound(family_id);
+        let (realm, area) = literal_scope(pattern_route.as_str());
+        let first = LeaseKey::from_parts(
+            family_id,
+            realm.unwrap_or_default(),
+            area.unwrap_or_default(),
+            "",
+        );
         let mut items: Vec<LeaseListItem> = Vec::new();
         let mut captured_bytes = 0_usize;
         let hasher = self.core.holder_incarnation_hasher.clone();
         {
-            use std::ops::Bound::{Excluded, Included, Unbounded};
-            let range = self
-                .core
-                .leases
-                .range((Included(lower), upper.map_or(Unbounded, Excluded)));
-            for (examined, (key, state)) in range.enumerate() {
+            let candidates = self.core.leases.range(first..).take_while(|(key, _)| {
+                key.family == family_id
+                    && realm.is_none_or(|realm| key.realm() == realm)
+                    && area.is_none_or(|area| key.area() == area)
+            });
+            for (examined, (key, state)) in candidates.enumerate() {
                 if examined >= LEASE_LIST_MAX_CANDIDATES_PER_SCAN {
                     return LeaseResponse::Error(format!(
                         "selector matched too many candidates (over {LEASE_LIST_MAX_CANDIDATES_PER_SCAN}) to scan in one pass; narrow the selector"
@@ -391,18 +394,21 @@ impl LeaseFamilyRuntime<'_> {
                 .filter(|snapshot| snapshot.session_id == session_id)
                 .map(|snapshot| snapshot.retained_bytes)
                 .sum::<usize>();
-            let fits = snapshots.len() < LEASE_LIST_MAX_SNAPSHOTS
+            let over_own_budget = session_bytes.saturating_add(incoming_bytes)
+                > LEASE_LIST_MAX_RETAINED_BYTES_PER_SESSION;
+            let fits = !over_own_budget
+                && snapshots.len() < LEASE_LIST_MAX_SNAPSHOTS
                 && total_items.saturating_add(incoming_items)
                     <= LEASE_LIST_MAX_RETAINED_ITEMS_TOTAL
                 && total_bytes.saturating_add(incoming_bytes)
-                    <= LEASE_LIST_MAX_RETAINED_BYTES_TOTAL
-                && session_bytes.saturating_add(incoming_bytes)
-                    <= LEASE_LIST_MAX_RETAINED_BYTES_PER_SESSION;
+                    <= LEASE_LIST_MAX_RETAINED_BYTES_TOTAL;
             if fits {
                 return true;
             }
+            // A session over its own budget gives up only its own scans.
             let Some(&oldest_id) = snapshots
                 .iter()
+                .filter(|(_, snapshot)| !over_own_budget || snapshot.session_id == session_id)
                 .min_by_key(|(_, snapshot)| snapshot.last_touched_at)
                 .map(|(id, _)| id)
             else {

@@ -299,28 +299,39 @@ mod tests {
     use fitz_core::runtime::routing::Route;
 
     #[test]
-    fn should_order_keys_by_segment_rather_than_by_route_text() {
+    fn should_compare_keys_exactly_like_their_segments() {
         // Arrange
-        let family = RouteFamily::new(1);
-        let ordered = [
-            "lease://a/b/c",
-            "lease://a/b/c-d",
-            "lease://a/b-c/a",
-            "lease://a-b/a/a",
-            "lease://a.b/a/a",
-        ]
-        .map(|route| LeaseKey::from_route_str(family, route).expect("lease key"));
-        let other_family = LeaseKey::from_route_str(RouteFamily::new(2), "lease://a/a/a");
+        let parts = ["", "/", "a", "a/", "a/b", "a-", "a.b", "b", "é", "\0", "*"];
+        let mut segments = Vec::new();
+        for realm in parts {
+            for area in parts {
+                segments.extend(parts.map(|resource| (1, realm, area, resource)));
+            }
+        }
+        segments.push((2, "a", "a", "a"));
+        let hasher = std::hash::RandomState::new();
+        let key = |(family, realm, area, resource): (u32, &str, &str, &str)| {
+            LeaseKey::from_parts(RouteFamily::new(family), realm, area, resource)
+        };
 
         // Act
-        let mut sorted = ordered.to_vec();
-        sorted.push(other_family.clone().expect("lease key"));
-        sorted.reverse();
-        sorted.sort();
+        let mismatch = segments.iter().find_map(|&left| {
+            let left_key = key(left);
+            let same_parts = (left_key.realm(), left_key.area(), left_key.resource())
+                == (left.1, left.2, left.3);
+            let differs = segments.iter().find(|&&right| {
+                let right_key = key(right);
+                let same_hash = std::hash::BuildHasher::hash_one(&hasher, &left_key)
+                    == std::hash::BuildHasher::hash_one(&hasher, &right_key);
+                left_key.cmp(&right_key) != left.cmp(&right)
+                    || (left_key == right_key) != (left == right)
+                    || same_hash != (left == right)
+            });
+            (!same_parts || differs.is_some()).then_some((left, differs))
+        });
 
         // Assert
-        assert_eq!(sorted[..ordered.len()], ordered);
-        assert_eq!(sorted.last(), other_family.as_ref());
+        assert_eq!(mismatch, None);
     }
 
     #[test]

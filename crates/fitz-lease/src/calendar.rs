@@ -4,7 +4,7 @@
 //! is a date, worked out as it is written, so a wall-clock change can never
 //! affect a lease.
 
-use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use parking_lot::Mutex;
 use std::time::Instant;
 
@@ -72,7 +72,7 @@ impl Calendar {
                 .and_then(|after| utc.checked_add_signed(after))
                 .map_or(last, |date| date.min(last))
         };
-        date.to_rfc3339_opts(SecondsFormat::Millis, false)
+        date.to_rfc3339()
     }
 
     /// The instant an RFC 3339 date stands for. Only fixtures start from dates.
@@ -118,9 +118,9 @@ mod tests {
         assert_eq!(
             dates,
             [
-                "2026-01-01T11:59:00.000+00:00",
-                "2026-01-01T12:00:00.000+00:00",
-                "2026-01-01T12:01:00.000+00:00",
+                "2026-01-01T11:59:00+00:00",
+                "2026-01-01T12:00:00+00:00",
+                "2026-01-01T12:01:00+00:00",
             ]
         );
     }
@@ -135,7 +135,7 @@ mod tests {
         let dates = beyond.map(|remaining| calendar.rfc3339(calendar.now + remaining));
 
         // Assert
-        assert_eq!(dates, ["9999-12-31T23:59:59.000+00:00"; 2]);
+        assert_eq!(dates, ["9999-12-31T23:59:59+00:00"; 2]);
     }
 
     #[test]
@@ -167,10 +167,10 @@ mod tests {
         assert_eq!(
             dates,
             [
-                "2026-01-01T12:00:00.000+00:00",
-                "2026-01-01T12:00:00.000+00:00",
-                "2026-01-01T12:05:00.000+00:00",
-                "2026-01-01T11:55:00.000+00:00",
+                "2026-01-01T12:00:00+00:00",
+                "2026-01-01T12:00:00+00:00",
+                "2026-01-01T12:05:00+00:00",
+                "2026-01-01T11:55:00+00:00",
             ]
         );
     }

@@ -152,6 +152,11 @@
 [u32 BE] pending_waiters (count of clients waiting in queue)
 ```
 
+- Here `owner_id` is scoped to the holding session: `session:{session_id}:{owner_id}`,
+  or `session:{session_id}` when ACQUIRE passed an empty `owner_id`. The
+  `HeldByOther` error message names the holder the same way. LIST reports the
+  plain `owner_id` instead
+
 **Response (status=1, error):**
 ```
 [u8]     1 (status)

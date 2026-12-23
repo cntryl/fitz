@@ -309,7 +309,8 @@ impl LeaseDomain {
                 )
                 .is_err()
             {
-                return LeaseLiveCounts::default();
+                // A failed family holds nothing. The others still count.
+                continue;
             }
             let counts = reply_rx
                 .recv_timeout(LEASE_ACTOR_REPLY_TIMEOUT)
@@ -332,7 +333,7 @@ impl LeaseDomain {
                 )
                 .is_err()
             {
-                return Vec::new();
+                continue;
             }
             waiters.extend(
                 reply_rx

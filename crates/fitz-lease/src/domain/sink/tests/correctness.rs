@@ -436,3 +436,39 @@ fn should_promote_waiter_given_extend_observes_expired_lease() {
     assert!(sink.session_leases_contain_for_tests(waiter_session_id, &key));
     assert!(waiter_delivery.payload::<FrameContext>().is_some());
 }
+
+#[test]
+fn should_report_healthy_family_leases_when_a_sibling_family_has_failed() {
+    // Arrange
+    let failed_family = RouteFamily::new(1);
+    let healthy_family = RouteFamily::new(2);
+    let sink = LeaseDomain::new(
+        Arc::new(Router::new()),
+        crate::control::admin::AdminReadModel::new(),
+    );
+    let holder = family_acquire_request(healthy_family, 8, "healthy");
+    let waiter = LeaseAcquireRequest {
+        owner_id: "waiter".to_string(),
+        wait_seconds: 30,
+        reply_destination: Some(holder.reply_source.clone()),
+        ..family_acquire_request(healthy_family, 9, "healthy")
+    };
+    let _ = sink.acquire_for_tests(holder);
+    assert!(matches!(
+        sink.acquire_for_tests(waiter),
+        LeaseResponse::Queued { .. }
+    ));
+
+    // Act
+    sink.panic_family_for_tests(failed_family);
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while sink.is_family_running(failed_family) && Instant::now() < deadline {
+        std::thread::yield_now();
+    }
+
+    // Assert
+    assert!(!sink.is_family_running(failed_family));
+    assert!(sink.is_family_running(healthy_family));
+    assert_eq!(sink.lease_count(), 1);
+    assert_eq!(sink.admin_waiters().len(), 1);
+}

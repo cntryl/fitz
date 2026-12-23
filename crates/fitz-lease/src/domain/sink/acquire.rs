@@ -105,15 +105,19 @@ impl LeaseFamilyRuntime<'_> {
         self.notify_lease_change(key);
     }
 
-    /// Forgets a removed lease and offers its key to the next waiter.
-    pub(super) fn free_key(&mut self, key: &LeaseKey, session_id: u64, now: Instant) {
-        self.forget_lease(key, session_id);
+    /// Forgets a removed lease and offers its key to the next waiter. Whoever
+    /// notices an expired lease first ends it, so its expiry is counted here.
+    pub(super) fn free_key(&mut self, key: &LeaseKey, ended: &SinkLeaseState, now: Instant) {
+        if ended.expiry <= now {
+            self.counter_inc("fitz_lease_forced_releases_total");
+        }
+        self.forget_lease(key, ended.owner_session_id);
         self.advance_waiter_queue(key, now);
     }
 
     fn end_lease(&mut self, key: &LeaseKey, now: Instant) {
         if let Some(state) = self.core.leases.remove(key) {
-            self.free_key(key, state.owner_session_id, now);
+            self.free_key(key, &state, now);
             self.refresh_metrics_gauges();
         }
     }
@@ -186,15 +190,14 @@ impl LeaseFamilyRuntime<'_> {
     /// Ends the key's lease if it has expired. Returns whether any count changed.
     fn prepare_acquire_key(&mut self, key: &LeaseKey, now: Instant) -> bool {
         match self.core.leases.get(key) {
-            Some(state) if state.expiry <= now => {
-                let session_id = state.owner_session_id;
-                self.core.leases.remove(key);
-                self.free_key(key, session_id, now);
-                true
-            }
-            Some(_) => false,
-            None => self.advance_waiter_queue(key, now),
+            Some(state) if state.expiry > now => return false,
+            Some(_) => {}
+            None => return self.advance_waiter_queue(key, now),
         }
+        if let Some(state) = self.core.leases.remove(key) {
+            self.free_key(key, &state, now);
+        }
+        true
     }
 
     fn queue_acquire_waiter(
