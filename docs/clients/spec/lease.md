@@ -277,12 +277,12 @@
   consistency). Only literal leading segments narrow the candidates: a scan of
   `lease://acme/jobs/*` examines that area alone, while `lease://*/jobs/*`
   examines the whole route family
-- Unfinished snapshots are bounded by global and per-session limits. A session
-  over its own limit loses its own least recently used scan; past a global
-  limit, the least recently used scan of any session is dropped. A dropped
-  scan's cursor fails with error 5057, and the scan can be restarted. A scan
-  that cannot be admitted fails rather than retaining an unbounded inventory
-  copy
+- One session can keep 64 unfinished scans and 16 MiB of unserved items. Past
+  either limit it loses its own least recently used scan. Past a broker-wide
+  limit, the least recently used scan of any session is dropped, and a scan left
+  idle for 300 seconds is dropped too. A dropped scan's cursor fails with error
+  5057, and the scan can be restarted. A scan that cannot be admitted fails
+  rather than retaining an unbounded inventory copy
 - A cursor reused with a different `pattern`, a different `RouteFamily`, an
   unknown or already-exhausted `snapshot_id`, or after a broker restart
   (snapshot IDs do not survive restart) fails explicitly with error 5057
@@ -328,8 +328,8 @@ repeated item_count times:
 ```
 
 Error code 5057 (Invalid List Cursor) covers a cursor that does not match the
-selector, family, or broker lifetime it was issued from; 5003 (Invalid List
-Pattern) covers a pattern that fails the shared grammar on `LIST`. The related
+selector, family, or broker lifetime it was issued from, or whose scan was
+dropped as idle or over a limit; 5003 (Invalid List Pattern) covers a pattern that fails the shared grammar on `LIST`. The related
 SUBSCRIBE/UNSUBSCRIBE operations use 5003 for that validation failure.
 
 #### High-level Inventory Observer
@@ -408,7 +408,7 @@ event log.
 | `Expired` | Lease expired | Query on released lease (no holder) | Lease available; acquire fresh |
 | `NotFound` | Lease doesn't exist | Route never acquired before | New lease; acquire automatically creates |
 | `InvalidPattern` (5003) | Malformed SUBSCRIBE, UNSUBSCRIBE, or LIST selector | Partial wildcard, wrong scheme, wrong depth, empty segment | Fix the selector; no state was retained and no inventory was scanned |
-| `InvalidListCursor` (5057) | LIST cursor rejected | Cursor's selector/family/snapshot doesn't match this call, or broker restarted | Start a fresh LIST (omit the cursor) |
+| `InvalidListCursor` (5057) | LIST cursor rejected | Cursor's selector/family/snapshot doesn't match this call, its scan was dropped, or broker restarted | Start a fresh LIST (omit the cursor) |
 
 #### Queueing Semantics
 

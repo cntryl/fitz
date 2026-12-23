@@ -1,7 +1,7 @@
 use super::*;
 use crate::domain::protocol::{
     LEASE_LIST_MAX_CANDIDATES_PER_SCAN, LEASE_LIST_MAX_RETAINED_BYTES_PER_SESSION,
-    LEASE_LIST_MAX_SNAPSHOTS,
+    LEASE_LIST_MAX_SNAPSHOTS, LEASE_LIST_MAX_SNAPSHOTS_PER_SESSION,
 };
 
 #[test]
@@ -278,4 +278,45 @@ fn should_let_a_session_run_two_scans_while_another_hoards_snapshots() {
         matches!(continued, LeaseResponse::ListPage { .. }),
         "{continued:?}"
     );
+}
+
+#[test]
+fn should_drop_a_sessions_least_recent_scan_only_when_past_its_share() {
+    // Arrange
+    let share = LEASE_LIST_MAX_SNAPSHOTS_PER_SESSION;
+    let family = RouteFamily::new(1);
+    let sink = LeaseDomain::new(
+        Arc::new(Router::new()),
+        crate::control::admin::AdminReadModel::new(),
+    );
+    for resource in ["a", "b", "c"] {
+        hold(
+            &sink,
+            family,
+            &format!("lease://acme/renderers/{resource}"),
+            9,
+        );
+    }
+    let next_page = |cursor| {
+        let pattern = Route::new("lease://acme/renderers/*");
+        match sink.list_for_tests(family, pattern, cursor, Some(1), 1) {
+            LeaseResponse::ListPage { next_cursor, .. } => Ok(next_cursor),
+            refused => Err(refused),
+        }
+    };
+
+    // Act
+    let started: Vec<_> = (0..share)
+        .map(|_| next_page(None).expect("scan within the share"))
+        .collect();
+    let still_paging = next_page(started[0]).expect("every scan is kept within the share");
+    let one_more = next_page(None);
+    let retained = sink.config.list_snapshots.lock().len();
+
+    // Assert
+    assert!(matches!(one_more, Ok(Some(_))));
+    assert_eq!(retained, share);
+    assert_eq!(next_page(started[1]), Err(LeaseResponse::InvalidListCursor));
+    assert!(matches!(next_page(started[2]), Ok(Some(_))));
+    assert_eq!(next_page(still_paging), Ok(None));
 }
