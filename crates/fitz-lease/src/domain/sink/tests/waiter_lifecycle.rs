@@ -63,3 +63,47 @@ fn should_skip_disconnected_waiter_when_holder_expires() {
     assert_eq!(sink.lease_count(), 1);
     assert!(mailboxes[1].1.receiver().try_recv().is_err());
 }
+
+#[test]
+fn should_count_waiter_timeout_when_sweep_expires_it() {
+    // Arrange
+    let family = RouteFamily::new(1);
+    let route = "lease://acme/locks/waiter-timeout";
+    let source = RouteAddress::new(family, Route::new(route));
+    let router = Arc::new(Router::new());
+    let waiter_address = RouteAddress::new(family, Route::new("inbox://session/8"));
+    let waiter_mailbox = Arc::new(Mailbox::new(8));
+    router.register(waiter_address.clone(), waiter_mailbox.clone());
+    let metrics = fitz_core::observability::metrics::MetricsCollector::new();
+    let sink = LeaseDomain::new_with_families(
+        router,
+        crate::control::admin::AdminReadModel::new(),
+        &[family],
+    )
+    .with_metrics(metrics.clone());
+    let request = |session, owner: &str, wait| LeaseAcquireRequest {
+        key: lease_key(family, route),
+        owner_session_id: session,
+        owner_id: owner.to_string(),
+        ttl_secs: 30,
+        wait_seconds: wait,
+        reply_source: source.clone(),
+        reply_destination: Some(waiter_address.clone()),
+        channel: ClientChannel::Lease,
+        route_family: family,
+        correlation: None,
+    };
+    let _ = sink.acquire_for_tests(request(7, "holder", 0));
+    let queued = sink.acquire_for_tests(request(8, "waiter", 1));
+    assert!(matches!(queued, LeaseResponse::Queued { .. }));
+
+    // Act
+    std::thread::sleep(Duration::from_millis(1_010));
+    sink.sweep_expired_state();
+    let timed_out = receive_envelope(&waiter_mailbox, "waiter timeout");
+
+    // Assert
+    assert!(timed_out.payload::<FrameContext>().is_some());
+    assert_eq!(sink.lease_count(), 1);
+    assert_eq!(metrics.counter_get("fitz_lease_acquire_timeouts_total"), 1);
+}

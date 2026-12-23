@@ -50,9 +50,9 @@ impl AdminReadModel {
                     copy_rows!(rpc, rpc_pending, rpc_pending_rows);
                 }
                 DomainKind::Lease => {
-                    if let Some(lease) = self.lease.leases_rows().get(&identity) {
+                    if let Some(lease) = self.lease.lease(&identity) {
                         if snapshot.leases.len() < limit {
-                            snapshot.leases.push(lease.clone());
+                            snapshot.leases.push(lease);
                         } else {
                             snapshot.truncated = true;
                         }

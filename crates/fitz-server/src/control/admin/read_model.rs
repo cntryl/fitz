@@ -211,14 +211,17 @@ impl AdminReadModel {
         self.rpc.rpc_pending(realm)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn replace_leases(&self, leases: Vec<LeaseInfo>) {
         self.lease.replace_leases(leases);
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn upsert_lease(&self, lease: LeaseInfo) {
         self.lease.upsert_lease(lease);
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn remove_lease(&self, route_family: u64, realm: &str, area: &str, resource: &str) {
         self.lease.remove_lease(route_family, realm, area, resource);
     }

@@ -70,7 +70,7 @@ impl LeaseFamilyRuntime<'_> {
         request_started: Option<std::time::Instant>,
     ) -> bool {
         #[cfg(test)]
-        let response_ctx = {
+        let response_ctx = || {
             let response_bytes = crate::wire::lease_codec::encode_domain_response(response);
             FrameContext::new(
                 meta.session_id,
@@ -87,16 +87,18 @@ impl LeaseFamilyRuntime<'_> {
         };
 
         #[cfg(not(test))]
-        let response_ctx = crate::domain::LeaseClientResponse::new(
-            meta.with_response_final(!matches!(
-                response,
-                crate::domain::protocol::LeaseResponse::Queued { .. }
-            )),
-            response.clone(),
-        );
+        let response_ctx = || {
+            crate::domain::LeaseClientResponse::new(
+                meta.with_response_final(!matches!(
+                    response,
+                    crate::domain::protocol::LeaseResponse::Queued { .. }
+                )),
+                response.clone(),
+            )
+        };
 
         let mut delivered = false;
-        if let Some(response_envelope) = envelope.try_reply_to(response_ctx.clone()) {
+        if let Some(response_envelope) = envelope.try_reply_to(response_ctx()) {
             let response_sink = self
                 .core
                 .router
@@ -114,7 +116,7 @@ impl LeaseFamilyRuntime<'_> {
                             fitz_core::runtime::DeliveryError::ActorStopped
                         )
                     ) {
-                        if let Some(retry) = envelope.try_reply_to(response_ctx) {
+                        if let Some(retry) = envelope.try_reply_to(response_ctx()) {
                             match self.core.router.route(retry) {
                                 Ok(()) => delivered = true,
                                 Err(retry_error) => self.record_dropped_delivery(

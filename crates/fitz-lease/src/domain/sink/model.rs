@@ -7,11 +7,14 @@
 // lease state immediately. Fencing tokens are process-local and must not be
 // interpreted as durable or cross-node identifiers.
 
+use super::held_leases::HeldLeases;
+use super::waiter_queues::WaiterQueues;
+use crate::control::admin::LeaseRecord;
 use crate::domain::LeaseMetrics;
 use fitz_core::domains::subscription_state::{RoutedSubscription, RoutedSubscriptionSet};
 use fitz_core::runtime::{ClientChannel, Envelope, Router};
 use parking_lot::Mutex;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -20,17 +23,14 @@ pub(super) const LEASE_MAX_WAIT_SECONDS: u32 = 30;
 pub(super) const LEASE_MAX_QUEUE_DEPTH: usize = 100;
 pub(super) const LEASE_ACTOR_REPLY_TIMEOUT: Duration = Duration::from_secs(1);
 
-#[derive(Clone)]
 pub(super) struct SinkLeaseState {
-    pub(super) owner_id: String,
     pub(super) owner_session_id: u64,
-    pub(super) fencing_token: u64,
+    /// When the lease ends. The record's expiry is only for display.
     pub(super) expiry: Instant,
-    pub(super) acquired_at: String,
-    pub(super) renewals: usize,
+    /// Owner, token and history, shared with the admin read model.
+    pub(super) record: Arc<LeaseRecord>,
 }
 
-#[derive(Clone)]
 pub(super) struct PendingAcquire {
     /// Correlation from the ACQUIRE that queued this waiter. A grant can arrive
     /// long after the request, so without it the client cannot tell which of
@@ -58,7 +58,7 @@ pub(super) struct PendingAcquireRef {
 /// owning session to page through it.
 ///
 /// Materialized eagerly, in one atomic pass, before the first page is ever
-/// returned: `core.leases` is a `BTreeMap` ordered primarily by `family`, so
+/// returned: `core.leases` is ordered primarily by `family`, so
 /// the pass is bounded to exactly the requesting family's contiguous key
 /// range (never another family's) and needs no separate sort — key order is
 /// already route order. Once stored, `items` is the complete, fixed match
@@ -131,37 +131,18 @@ pub(super) struct LeaseAcquireRequest {
     pub(super) correlation: Option<std::num::NonZeroU64>,
 }
 
-pub(super) struct QueuedAcquireRequest {
-    pub(super) correlation: Option<std::num::NonZeroU64>,
-    pub(super) current_owner: String,
-    pub(super) owner_session_id: u64,
-    pub(super) owner_id: String,
-    pub(super) ttl_secs: u64,
-    pub(super) wait_seconds: u32,
-    pub(super) reply_source: fitz_core::runtime::routing::RouteAddress,
-    pub(super) reply_destination: Option<fitz_core::runtime::routing::RouteAddress>,
-    pub(super) channel: ClientChannel,
-    pub(super) route_family: fitz_core::runtime::routing::RouteFamily,
-    pub(super) now: Instant,
-}
-
 /// Live lease coordination state for the current broker process only.
 ///
 /// The state is intentionally single-broker and non-durable: disconnect cleanup
 /// releases session-owned state, restart clears ownership and waiters, and
 /// fencing tokens reset with the process.
 pub(super) struct LeaseFamilyState {
-    // All mutation is actor-serialized. Helpers that need multiple state locks
-    // must acquire `pending_acquires` before `leases`; never invert that order.
-    // A `BTreeMap`, not a `HashMap`: ordering primarily by `family` keeps
-    // one family's leases in one contiguous range, which `LIST` relies on to
-    // scan only the requesting family and to resume a bounded scan
-    // deterministically across calls (see `LeaseListSnapshot`).
     pub(super) route_family: fitz_core::runtime::routing::RouteFamily,
-    pub(super) leases: BTreeMap<crate::domain::protocol::LeaseKey, SinkLeaseState>,
+    pub(super) leases: HeldLeases,
     pub(super) session_leases: HashMap<u64, HashSet<crate::domain::protocol::LeaseKey>>,
-    pub(super) pending_acquires:
-        HashMap<crate::domain::protocol::LeaseKey, VecDeque<PendingAcquire>>,
+    /// Waiters for held keys. Whatever frees a key also advances its queue, so
+    /// a free key has none.
+    pub(super) pending_acquires: WaiterQueues,
     pub(super) session_waiters: HashMap<u64, HashSet<PendingAcquireRef>>,
     /// Sessions disconnect cleanup has already run for; guards against a
     /// stale queued request recreating a lease/waiter/subscription. See

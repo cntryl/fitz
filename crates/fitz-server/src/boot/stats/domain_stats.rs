@@ -338,7 +338,7 @@ impl Runtime {
     #[must_use]
     pub fn lease_active(&self) -> usize {
         self.domain_admins.read().as_ref().map_or_else(
-            || self.admin_read_model.leases(None).len(),
+            || self.admin_read_model.lease.lease_count(),
             DomainAdminPorts::lease_count,
         )
     }
@@ -673,13 +673,9 @@ impl Runtime {
     #[must_use]
     pub fn lease_oldest_lease_age_seconds(&self) -> u64 {
         self.admin_read_model
-            .leases(None)
-            .into_iter()
-            .filter_map(|lease| {
-                crate::api::admin::troubleshooting::age_seconds_since(&lease.acquired_at)
-            })
-            .max()
-            .unwrap_or(0)
+            .lease
+            .oldest_lease_age()
+            .map_or(0, |age| age.as_secs())
     }
 
     #[must_use]

@@ -141,6 +141,27 @@ fn should_reject_oversized_ttl_without_stopping_family_runtime() {
 }
 
 #[test]
+fn should_keep_family_running_when_ttl_exceeds_calendar_range() {
+    // Arrange
+    let beyond_calendar_secs = 10_000_000_000_000_000;
+    let admin_read_model = crate::control::admin::AdminReadModel::new();
+    let sink = LeaseDomain::new(Arc::new(Router::new()), admin_read_model.clone());
+    let key = lease_key(RouteFamily::new(1), "lease://acme/locks/resource");
+
+    // Act
+    let acquired = sink.acquire_for_tests(lease_acquire_request(beyond_calendar_secs, 0));
+    let renewed = sink.extend_for_tests(&key, "owner", 1, beyond_calendar_secs);
+
+    // Assert
+    assert_eq!(acquired, LeaseResponse::Acquired { fencing_token: 1 });
+    assert_eq!(renewed, LeaseResponse::Extended { fencing_token: 1 });
+    assert!(sink.is_family_running(RouteFamily::new(1)));
+    let expires_at = &admin_read_model.leases(None)[0].expires_at;
+    let expires_at = chrono::DateTime::parse_from_rfc3339(expires_at).expect("RFC 3339 expiry");
+    assert!(expires_at > chrono::Utc::now() + chrono::TimeDelta::days(36_500));
+}
+
+#[test]
 fn should_reject_zero_ttl_for_acquire_plus_extend() {
     // Arrange
     let sink = new_correctness_lease_sink(Arc::new(Router::new()));

@@ -281,6 +281,9 @@
 - `LIST` results are read-only observations. An item can never be turned
   into an owned Lease handle — only exact ACQUIRE/EXTEND/RELEASE change
   ownership
+- `acquired_at` is for display only. The broker times leases on its monotonic
+  clock, so this date moves if the broker's wall clock is corrected. Use
+  `expires_in_secs` for timing and `holder_incarnation` to tell holders apart
 - Long-running fleet managers should periodically re-`LIST` even while
   subscribed: `NOTIFY` is a best-effort hint, not a durable or replayable log
 
@@ -295,7 +298,7 @@ repeated item_count times:
   [bytes]   owner_id            (logical owner_id the caller passed to ACQUIRE, never a raw session ID)
   [u64 BE]  holder_incarnation  (opaque; stable for one live session, distinct across sessions/reconnects)
   [u32 BE]  acquired_at_len
-  [bytes]   acquired_at         (RFC 3339 timestamp)
+  [bytes]   acquired_at         (RFC 3339 timestamp, for display only)
   [u64 BE]  expires_in_secs
   [u32 BE]  renewals
 [u8]      has_next

@@ -13,6 +13,7 @@
 //! `model.rs` for the full consistency contract.
 
 use super::model::{LeaseFamilyRuntime, LeaseListSnapshot};
+use crate::calendar::Calendar;
 use crate::domain::protocol::{
     LeaseKey, LeaseListCursor, LeaseListItem, LeaseResponse, LEASE_LIST_DEFAULT_PAGE_SIZE,
     LEASE_LIST_MAX_CANDIDATES_PER_SCAN, LEASE_LIST_MAX_PAGE_SIZE,
@@ -46,21 +47,12 @@ fn encoded_item_bytes(item: &LeaseListItem) -> usize {
 /// `family_id` is already the largest possible family, in which case the
 /// range has no upper bound at all.
 fn family_upper_bound(family_id: RouteFamily) -> Option<LeaseKey> {
-    family_id.id().checked_add(1).map(|next| LeaseKey {
-        family: RouteFamily::new(next),
-        realm: String::new(),
-        area: String::new(),
-        resource: String::new(),
-    })
+    let next = family_id.id().checked_add(1)?;
+    Some(family_lower_bound(RouteFamily::new(next)))
 }
 
 fn family_lower_bound(family_id: RouteFamily) -> LeaseKey {
-    LeaseKey {
-        family: family_id,
-        realm: String::new(),
-        area: String::new(),
-        resource: String::new(),
-    }
+    LeaseKey::from_parts(family_id, "", "", "")
 }
 
 impl LeaseFamilyRuntime<'_> {
@@ -161,14 +153,14 @@ impl LeaseFamilyRuntime<'_> {
         // pattern-matching the whole family (issue #219 review: exact LIST
         // must use the same keyed-lookup path QUERY does).
         if let Some(key) = LeaseKey::from_route(family_id, pattern_route) {
-            let now = Instant::now();
+            let calendar = Calendar::read();
             let hasher = self.core.holder_incarnation_hasher.clone();
             let item = self
                 .core
                 .leases
                 .get(&key)
-                .filter(|state| state.expiry > now)
-                .map(|state| Self::to_list_item(&hasher, &key, state, now));
+                .filter(|state| state.expiry > calendar.now)
+                .map(|state| Self::to_list_item(&hasher, &key, state, &calendar));
             return LeaseResponse::ListPage {
                 items: item.into_iter().collect(),
                 next_cursor: None,
@@ -189,7 +181,7 @@ impl LeaseFamilyRuntime<'_> {
         // outright rather than silently doing unbounded work or filling
         // across multiple actor messages, which would let concurrent
         // mutation of the not-yet-examined tail affect the outcome.
-        let now = Instant::now();
+        let calendar = Calendar::read();
         let lower = family_lower_bound(family_id);
         let upper = family_upper_bound(family_id);
         let mut items: Vec<LeaseListItem> = Vec::new();
@@ -197,8 +189,10 @@ impl LeaseFamilyRuntime<'_> {
         let hasher = self.core.holder_incarnation_hasher.clone();
         {
             use std::ops::Bound::{Excluded, Included, Unbounded};
-            let leases = &mut self.core.leases;
-            let range = leases.range((Included(lower), upper.map_or(Unbounded, Excluded)));
+            let range = self
+                .core
+                .leases
+                .range((Included(lower), upper.map_or(Unbounded, Excluded)));
             for (examined, (key, state)) in range.enumerate() {
                 if examined >= LEASE_LIST_MAX_CANDIDATES_PER_SCAN {
                     return LeaseResponse::Error(format!(
@@ -208,8 +202,8 @@ impl LeaseFamilyRuntime<'_> {
                 // Expiry is checked here (not just at Tick) so a
                 // not-yet-swept expired entry is never reported as held,
                 // matching Query.
-                if state.expiry > now && pattern.matches_str(key.to_route().as_str()) {
-                    let item = Self::to_list_item(&hasher, key, state, now);
+                if state.expiry > calendar.now && pattern.matches_str(key.to_route().as_str()) {
+                    let item = Self::to_list_item(&hasher, key, state, &calendar);
                     captured_bytes = captured_bytes.saturating_add(encoded_item_bytes(&item));
                     // One page is returned immediately; only the remainder
                     // is retained. Cap materialization at that page plus the
@@ -447,18 +441,21 @@ impl LeaseFamilyRuntime<'_> {
         hasher: &std::collections::hash_map::RandomState,
         key: &LeaseKey,
         state: &super::model::SinkLeaseState,
-        now: Instant,
+        calendar: &Calendar,
     ) -> LeaseListItem {
         LeaseListItem {
             route: key.to_route(),
-            owner_id: crate::domain::protocol::logical_owner_id(&state.owner_id).to_string(),
+            owner_id: crate::domain::protocol::logical_owner_id(&state.record.owner_id).to_string(),
             holder_incarnation: crate::domain::protocol::holder_incarnation(
                 hasher,
                 state.owner_session_id,
             ),
-            acquired_at: state.acquired_at.clone(),
-            expires_in_secs: state.expiry.saturating_duration_since(now).as_secs(),
-            renewals: u32::try_from(state.renewals).unwrap_or(u32::MAX),
+            acquired_at: calendar.rfc3339(state.record.acquired_at),
+            expires_in_secs: state
+                .expiry
+                .saturating_duration_since(calendar.now)
+                .as_secs(),
+            renewals: u32::try_from(state.record.renewals()).unwrap_or(u32::MAX),
         }
     }
 

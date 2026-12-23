@@ -37,7 +37,7 @@ impl SessionScoped for LeaseFamilyRuntime<'_> {
         let removed_subscriptions = self.unsubscribe_all(session_id);
         self.remove_list_snapshots_for_session(session_id);
         for key in &removed_keys {
-            self.remove_admin_lease(key);
+            self.core.admin_read_model.withdraw_lease(key);
             self.notify_lease_change(key);
         }
         for key in &removed_keys {
@@ -72,25 +72,11 @@ impl LeaseFamilyRuntime<'_> {
         }
 
         let mut removed = 0;
-        let pending_acquires = &mut self.core.pending_acquires;
-        let mut empty_keys = Vec::new();
-        for waiter_ref in waiter_refs {
-            if let Some(queue) = pending_acquires.get_mut(&waiter_ref.key) {
-                if let Some(index) = queue
-                    .iter()
-                    .position(|waiter| waiter.queued_token == waiter_ref.queued_token)
-                {
-                    queue.remove(index);
-                    removed += 1;
-                }
-                if queue.is_empty() {
-                    empty_keys.push(waiter_ref.key.clone());
-                }
+        for waiter in waiter_refs {
+            let queues = &mut self.core.pending_acquires;
+            if queues.remove(&waiter.key, waiter.queued_token).is_some() {
+                removed += 1;
             }
-        }
-
-        for key in empty_keys {
-            pending_acquires.remove(&key);
         }
 
         removed

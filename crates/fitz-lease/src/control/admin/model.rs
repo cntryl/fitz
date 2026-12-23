@@ -1,4 +1,83 @@
+use crate::calendar::Calendar;
+use crate::domain::protocol::LeaseKey;
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+/// One held lease, shared by the family that owns it and the admin read model.
+///
+/// A renewal updates it in place, and it is formatted only when an admin reads
+/// it. Expiry is descriptive here: the owning family decides when a lease ends.
+#[derive(Debug)]
+pub(crate) struct LeaseRecord {
+    /// Session-scoped owner.
+    pub(crate) owner_id: String,
+    pub(crate) fencing_token: u64,
+    pub(crate) acquired_at: Instant,
+    /// Expiry as microseconds after `acquired_at`, since no atomic holds an
+    /// [`Instant`].
+    lifetime_micros: AtomicU64,
+    renewals: AtomicUsize,
+}
+
+fn lifetime_micros(acquired_at: Instant, expiry: Instant) -> u64 {
+    let lifetime = expiry.saturating_duration_since(acquired_at);
+    u64::try_from(lifetime.as_micros()).unwrap_or(u64::MAX)
+}
+
+impl LeaseRecord {
+    pub(crate) fn new(
+        owner_id: String,
+        fencing_token: u64,
+        acquired_at: Instant,
+        expiry: Instant,
+    ) -> Self {
+        Self {
+            owner_id,
+            fencing_token,
+            acquired_at,
+            lifetime_micros: AtomicU64::new(lifetime_micros(acquired_at, expiry)),
+            renewals: AtomicUsize::new(0),
+        }
+    }
+
+    pub(crate) fn renew(&self, expiry: Instant) {
+        self.lifetime_micros
+            .store(lifetime_micros(self.acquired_at, expiry), Ordering::Relaxed);
+        self.renewals.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn renewals(&self) -> usize {
+        self.renewals.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn to_info(&self, key: &LeaseKey, calendar: &Calendar) -> LeaseInfo {
+        let lifetime = Duration::from_micros(self.lifetime_micros.load(Ordering::Relaxed));
+        LeaseInfo::snapshot(
+            key.family.as_u64(),
+            key.realm(),
+            key.area(),
+            key.resource(),
+            &self.owner_id,
+            &calendar.rfc3339(self.acquired_at),
+            calendar.rfc3339(self.acquired_at + lifetime),
+            self.renewals(),
+            self.fencing_token,
+        )
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn from_info(info: &LeaseInfo, calendar: &Calendar) -> Self {
+        let record = Self::new(
+            info.owner_session_id.clone(),
+            info.fencing_token,
+            calendar.instant(&info.acquired_at),
+            calendar.instant(&info.expires_at),
+        );
+        record.renewals.store(info.renewals, Ordering::Relaxed);
+        record
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LeaseInfo {
