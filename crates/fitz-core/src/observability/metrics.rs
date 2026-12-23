@@ -9,10 +9,10 @@ use dashmap::DashMap;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-const HISTOGRAM_BUCKET_BOUNDS: [&str; 9] = [
+pub const HISTOGRAM_BUCKET_BOUNDS: [&str; 9] = [
     "1ms", "5ms", "10ms", "50ms", "100ms", "500ms", "1s", "5s", "+Inf",
 ];
 
@@ -25,6 +25,16 @@ fn append_metric_metadata(output: &mut String, name: &str, metric_type: &str, he
     let _ = writeln!(output, "# TYPE {name} {metric_type}");
 }
 
+/// The instrument a metric name belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MetricKind {
+    Counter,
+    Gauge,
+    Histogram,
+}
+
+type MetricListener = Box<dyn Fn(MetricKind, &str) + Send + Sync>;
+
 /// Metrics collector instance.
 /// Clone-safe; backed by `Arc<DashMap>`.
 #[derive(Clone)]
@@ -32,6 +42,7 @@ pub struct MetricsCollector {
     counters: Arc<DashMap<String, Arc<AtomicU64>>>,
     gauges: Arc<DashMap<String, Arc<AtomicU64>>>,
     histograms: Arc<DashMap<String, Arc<Histogram>>>,
+    listener: Arc<OnceLock<MetricListener>>,
 }
 
 /// Simple histogram with buckets (1ms, 5ms, 10ms, 50ms, 100ms, 500ms, 1s, +inf).
@@ -180,6 +191,31 @@ impl MetricsCollector {
             counters: Arc::new(DashMap::new()),
             gauges: Arc::new(DashMap::new()),
             histograms: Arc::new(DashMap::new()),
+            listener: Arc::new(OnceLock::new()),
+        }
+    }
+
+    /// Call `listener` for every metric name, those recorded already and each
+    /// new one. It may be called more than once for a name. Only the first
+    /// listener is kept.
+    pub fn on_new_metric(&self, listener: MetricListener) {
+        if self.listener.set(listener).is_err() {
+            return;
+        }
+        for name in self.export_counters().keys() {
+            self.announce(MetricKind::Counter, name);
+        }
+        for name in self.export_gauges().keys() {
+            self.announce(MetricKind::Gauge, name);
+        }
+        for name in self.export_histograms().keys() {
+            self.announce(MetricKind::Histogram, name);
+        }
+    }
+
+    fn announce(&self, kind: MetricKind, name: &str) {
+        if let Some(listener) = self.listener.get() {
+            listener(kind, name);
         }
     }
 
@@ -211,6 +247,7 @@ impl MetricsCollector {
             .or_insert_with(|| Arc::new(AtomicU64::new(0)))
             .clone();
         counter.fetch_add(amount, Ordering::Relaxed);
+        self.announce(MetricKind::Counter, name);
     }
 
     /// Get current counter value.
@@ -237,6 +274,7 @@ impl MetricsCollector {
             .or_insert_with(|| Arc::new(AtomicU64::new(0)))
             .clone();
         gauge.store(value, Ordering::Relaxed);
+        self.announce(MetricKind::Gauge, name);
     }
 
     /// Increment a gauge.
@@ -251,6 +289,7 @@ impl MetricsCollector {
             .or_insert_with(|| Arc::new(AtomicU64::new(0)))
             .clone();
         gauge.fetch_add(1, Ordering::Relaxed);
+        self.announce(MetricKind::Gauge, name);
     }
 
     /// Decrement a gauge.
@@ -265,6 +304,7 @@ impl MetricsCollector {
             .or_insert_with(|| Arc::new(AtomicU64::new(0)))
             .clone();
         gauge.fetch_sub(1, Ordering::Relaxed);
+        self.announce(MetricKind::Gauge, name);
     }
 
     /// Get current gauge value.
@@ -291,6 +331,7 @@ impl MetricsCollector {
             .or_insert_with(|| Arc::new(Histogram::new()))
             .clone();
         histogram.observe_ms(value_ms);
+        self.announce(MetricKind::Histogram, name);
     }
 
     /// Record an observation (in microseconds) to a histogram.
@@ -305,6 +346,7 @@ impl MetricsCollector {
             .or_insert_with(|| Arc::new(Histogram::new()))
             .clone();
         histogram.observe_us(value_us);
+        self.announce(MetricKind::Histogram, name);
     }
 
     /// Get histogram bucket counts.

@@ -3,11 +3,13 @@ use super::{
     DispatchDomain, DomainAuthorizationSpec, DomainDispatchPayload, DomainDispatchRequest,
     IngressDecision, RuntimeIngress,
 };
+use crate::api::request_telemetry;
 use crate::observability as obs;
 use crate::protocol::wire3::extensions::{
     ExtensionField, CAPABILITY_IDS_FIELD_ID, REGISTRATION_LIMITS_FIELD_ID,
 };
 use bytes::Bytes;
+use fitz_core::observability::operation::record_routes;
 use std::time::{Duration, Instant};
 use tracing::{debug, error, warn};
 
@@ -465,6 +467,12 @@ impl DomainFrameDispatcher {
             correlation,
             rpc_request_id,
         } = frame;
+        if let Some(operation) = request_telemetry::current()
+            .as_ref()
+            .and_then(|context| context.operation.as_ref())
+        {
+            operation.note_error(domain_code);
+        }
         let (response_type, payload, frame_correlation) =
             if super::types_and_helpers::ingress_descriptor(domain)
                 .answers_with_terminal_reply(msg_type.as_u16())
@@ -545,10 +553,13 @@ impl DomainFrameDispatcher {
         let span = tracing::debug_span!(
             obs::SPAN_PERMISSION_CHECK,
             session_id = session_id,
-            route = auth_target,
+            route = tracing::field::Empty,
             route_count = auth_target_count,
             access = ?access,
         );
+        if record_routes() {
+            span.record("route", tracing::field::display(auth_target));
+        }
         let _span_guard = span.enter();
         let start = Instant::now();
 
@@ -681,7 +692,7 @@ impl DomainFrameDispatcher {
         let policy = DOMAIN_DISPATCH_BACKPRESSURE_POLICY;
 
         loop {
-            let envelope =
+            let mut envelope =
                 descriptor.build_request_envelope(crate::dispatch::DomainEnvelopeBuildRequest {
                     session_id,
                     channel_id,
@@ -696,6 +707,7 @@ impl DomainFrameDispatcher {
                     stream_gap_seq,
                     received_at,
                 });
+            request_telemetry::hand_off(&mut envelope);
             let reply_claim = envelope.reply_claim();
 
             debug!(
@@ -828,6 +840,14 @@ impl DomainFrameDispatcher {
             }
         };
         let (targets, access) = targets;
+        if record_routes() {
+            if let Some(operation) = request_telemetry::current()
+                .as_ref()
+                .and_then(|context| context.operation.as_ref())
+            {
+                operation.record_route(targets.span_target().0);
+            }
+        }
 
         if let Ok(collector) = std::panic::catch_unwind(crate::observability::metrics) {
             collector.histogram_observe_us(

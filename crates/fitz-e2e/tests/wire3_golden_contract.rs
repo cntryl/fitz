@@ -178,6 +178,110 @@ fn should_encode_enqueue_with_a_two_hour_ttl() {
     assert_matches_vector("enqueue_wire3_ttl2h_corr1", &frame);
 }
 
+const TRACEPARENT: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+
+/// `[string traceparent][string tracestate]`, with an empty tracestate.
+fn trace_context_value() -> Vec<u8> {
+    let mut value = fitz::protocol::payload_codec::PayloadEncoder::new();
+    value.put_string(TRACEPARENT);
+    value.put_string("");
+    value.finish()
+}
+
+fn extended_frame(
+    message_type: u16,
+    direction: ExtensionDirection,
+    correlation: Option<NonZeroU64>,
+    core: &[u8],
+    fields: &[ExtensionField<'_>],
+) -> Vec<u8> {
+    let payload = encode_payload(core, message_type, direction, fields).unwrap();
+    encode_message(
+        message_type,
+        HeaderFlags::extensions_present(),
+        correlation,
+        payload.value.as_ref(),
+    )
+}
+
+#[test]
+fn should_encode_a_request_with_a_trace_context() {
+    // Arrange
+    let mut core = fitz::protocol::payload_codec::PayloadEncoder::new();
+    core.put_string("kv://acme/app/users");
+    core.put_u8(1);
+    let core = core.finish();
+    let trace = trace_context_value();
+    // Act
+    let frame = extended_frame(
+        100,
+        ExtensionDirection::ClientToBroker,
+        NonZeroU64::new(1),
+        &core,
+        &[ExtensionField {
+            field_id: 1,
+            value: &trace,
+        }],
+    );
+    // Assert
+    assert_matches_vector("kv_begin_wire3_trace_context_corr1", &frame);
+}
+
+#[test]
+fn should_encode_both_enqueue_extension_fields() {
+    // Arrange
+    let mut core = fitz::protocol::payload_codec::PayloadEncoder::new();
+    core.put_string("queue://acme/jobs/q");
+    core.put_bytes(b"job");
+    core.put_u8(0);
+    let core = core.finish();
+    let ttl = 2_u32.to_be_bytes();
+    let trace = trace_context_value();
+    // Act
+    let frame = extended_frame(
+        200,
+        ExtensionDirection::ClientToBroker,
+        NonZeroU64::new(1),
+        &core,
+        &[
+            ExtensionField {
+                field_id: 1,
+                value: &ttl,
+            },
+            ExtensionField {
+                field_id: 2,
+                value: &trace,
+            },
+        ],
+    );
+    // Assert
+    assert_matches_vector("enqueue_wire3_ttl2h_trace_context_corr1", &frame);
+}
+
+#[test]
+fn should_encode_a_notification_with_a_trace_context() {
+    // Arrange
+    let mut core = fitz::protocol::payload_codec::PayloadEncoder::new();
+    core.put_u64(7);
+    core.put_string("notice://acme/app/events");
+    core.put_bytes(b"event");
+    let core = core.finish();
+    let trace = trace_context_value();
+    // Act
+    let frame = extended_frame(
+        504,
+        ExtensionDirection::BrokerToClient,
+        None,
+        &core,
+        &[ExtensionField {
+            field_id: 1,
+            value: &trace,
+        }],
+    );
+    // Assert
+    assert_matches_vector("notice_notify_wire3_trace_context_sub7", &frame);
+}
+
 fn nack_core(visibility_seconds: u64) -> Vec<u8> {
     let mut core = fitz::protocol::payload_codec::PayloadEncoder::new();
     core.put_string("queue://acme/jobs/q");

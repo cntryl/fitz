@@ -276,6 +276,8 @@ pub struct RpcWorkerRequestDelivery {
     pub request: RpcRequest,
     /// The broker's remaining budget for the call, forwarded on every delivery.
     pub remaining_budget_ms: u32,
+    /// The caller's `trace_context`, passed through to the worker unaltered.
+    pub trace_context: Option<Bytes>,
 }
 
 /// Pre-encoded RPC lifecycle control frame delivered to one session.
@@ -286,6 +288,12 @@ pub struct RpcLifecycleControlDelivery {
 }
 
 impl RpcWorkerRequestDelivery {
+    #[must_use]
+    pub fn with_trace_context(mut self, trace_context: Option<Bytes>) -> Self {
+        self.trace_context = trace_context;
+        self
+    }
+
     pub fn new(
         session_id: u64,
         route_family: RouteFamily,
@@ -297,6 +305,7 @@ impl RpcWorkerRequestDelivery {
             route_family,
             request,
             remaining_budget_ms,
+            trace_context: None,
         }
     }
 }

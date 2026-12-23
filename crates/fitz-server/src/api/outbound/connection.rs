@@ -2,6 +2,7 @@
 
 use crate::protocol::mux::ChannelMessage;
 use crate::protocol::wire3::header::decode_message;
+use fitz_core::observability::operation::{Operation, Outcome};
 use parking_lot::Mutex;
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,9 +17,32 @@ enum Request {
     Cancel([u8; 16]),
 }
 
+/// Read success or the Fitz error code from a terminal response payload.
+fn response_outcome(message_type: u16, payload: &[u8]) -> Outcome {
+    let code = |body: &[u8]| {
+        crate::protocol::error_codes::decode_error_body(body)
+            .ok()
+            .map(|(code, _)| code)
+    };
+    let error = if message_type == 303 {
+        // A worker's response body is opaque; only an RPC-block error envelope
+        // in the broker's terminal shape counts.
+        payload
+            .get(29..)
+            .and_then(code)
+            .filter(|code| (6_000..7_000).contains(code))
+    } else if payload.first() == Some(&1) {
+        code(payload)
+    } else {
+        None
+    };
+    error.map_or(Outcome::Ok, Outcome::Error)
+}
+
 #[derive(Default)]
 pub(crate) struct ConnectionState {
-    requests: Mutex<Vec<Request>>,
+    requests: Mutex<Vec<(Request, Option<Operation>)>>,
+    trace_context: AtomicBool,
     connect_seen: AtomicBool,
     hello_sent: AtomicBool,
     rejection_queued: AtomicBool,
@@ -92,9 +116,10 @@ impl ConnectionState {
         Ok(())
     }
 
-    pub(crate) fn admit(&self, message: &ChannelMessage) -> bool {
-        let request = match message.msg_type.as_u16() {
-            500 if !message.flags.is_ack_requested() => return true,
+    /// The slot a request occupies until its response, if it has one.
+    fn slot(message: &ChannelMessage) -> Option<Request> {
+        match message.msg_type.as_u16() {
+            500 if !message.flags.is_ack_requested() => None,
             302 => uuid(&message.payload).map(Request::Rpc),
             // Malformed controls are discarded by the domain without a reply,
             // so only valid caller cancellations may acquire a response slot.
@@ -103,18 +128,70 @@ impl ConnectionState {
                     correlation_id,
                     ..
                 }) => Some(Request::Cancel(*correlation_id.as_bytes())),
-                _ => return true,
+                _ => None,
             },
-            1 | 303 => return true,
+            1 | 303 => None,
             kind => Some(Request::Header(kind, message.correlation)),
+        }
+    }
+
+    pub(crate) fn admit(&self, message: &ChannelMessage) -> bool {
+        let Some(request) = Self::slot(message) else {
+            return true;
         };
-        let Some(request) = request else { return true };
         let mut requests = self.requests.lock();
         if requests.len() >= MAX_IN_FLIGHT {
             return false;
         }
-        requests.push(request);
+        requests.push((request, None));
         true
+    }
+
+    /// End `operation` when the response to an admitted `message` is queued.
+    pub(crate) fn trace(&self, message: &ChannelMessage, operation: &Operation) {
+        let Some(request) = Self::slot(message) else {
+            return;
+        };
+        let mut requests = self.requests.lock();
+        if let Some((_, slot)) = requests
+            .iter_mut()
+            .rev()
+            .find(|(pending, slot)| *pending == request && slot.is_none())
+        {
+            operation.expect_reply();
+            *slot = Some(operation.clone());
+        }
+    }
+
+    /// Whether this session may receive `trace_context` on live deliveries.
+    pub(super) fn trace_context(&self) -> bool {
+        self.trace_context.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn set_trace_context(&self, negotiated: bool) {
+        self.trace_context.store(negotiated, Ordering::Release);
+    }
+
+    /// Release the slot `request` holds and end its operation.
+    fn release(&self, request: Request, outcome: Outcome, response_bytes: usize) {
+        let operation = {
+            let mut requests = self.requests.lock();
+            let index = requests.iter().position(|(pending, _)| *pending == request);
+            index.and_then(|index| requests.swap_remove(index).1)
+        };
+        if let Some(operation) = operation {
+            operation.add_response_bytes(response_bytes);
+            operation.finish(outcome);
+        }
+    }
+
+    /// Count a frame that answers `request` without ending it.
+    fn partial(&self, request: Request, response_bytes: usize) {
+        let requests = self.requests.lock();
+        if let Some((_, Some(operation))) = requests.iter().find(|(pending, _)| *pending == request)
+        {
+            operation.add_response_bytes(response_bytes);
+        }
     }
 
     /// Called only after a response was accepted by the transport queue.
@@ -132,9 +209,18 @@ impl ConnectionState {
                 return;
             }
             // A queued acquire retains its slot until the later grant/error.
-            400 if payload.starts_with(&[0, 2]) => return,
+            400 if payload.starts_with(&[0, 2]) => {
+                self.partial(Request::Header(400, header.correlation), payload.len());
+                return;
+            }
             303 if payload.get(24).is_some_and(|flags| flags & 1 != 0) => {
                 uuid(payload).map(Request::Rpc)
+            }
+            303 => {
+                if let Some(id) = uuid(payload) {
+                    self.partial(Request::Rpc(id), payload.len());
+                }
+                return;
             }
             305 if payload.first() == Some(&4) => {
                 if payload.get(17)
@@ -143,27 +229,22 @@ impl ConnectionState {
                     )
                 {
                     if let Some(id) = uuid(&payload[1..]) {
-                        let mut requests = self.requests.lock();
-                        for request in [Request::Cancel(id), Request::Rpc(id)] {
-                            if let Some(index) =
-                                requests.iter().position(|pending| *pending == request)
-                            {
-                                requests.swap_remove(index);
-                            }
-                        }
+                        self.release(Request::Cancel(id), Outcome::Ok, payload.len());
+                        self.release(Request::Rpc(id), Outcome::Cancelled, 0);
                         return;
                     }
                 }
                 uuid(&payload[1..]).map(Request::Cancel)
             }
-            302 | 303 | 305 => return,
+            302 | 305 => return,
             kind => Some(Request::Header(kind, header.correlation)),
         };
         let Some(request) = request else { return };
-        let mut requests = self.requests.lock();
-        if let Some(index) = requests.iter().position(|pending| *pending == request) {
-            requests.swap_remove(index);
-        }
+        self.release(
+            request,
+            response_outcome(header.message_type, payload),
+            payload.len(),
+        );
     }
 
     pub(crate) fn mark_rejection_flushed(&self) {

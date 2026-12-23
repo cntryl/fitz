@@ -7,9 +7,44 @@
 //! single `send_encoded_frame` choke point.
 
 use super::{DeliveryError, SessionOutboundSink, OUTBOUND_BEST_EFFORT_RETRIES};
+use crate::protocol::wire3::extensions::{
+    encode_payload, ExtensionDirection, ExtensionField, TRACE_CONTEXT_FIELD_ID,
+};
+use crate::protocol::wire3::header::{HeaderFlags, HEADER_LEN};
 use tracing::debug;
 
 impl SessionOutboundSink {
+    /// Send a live delivery, adding the caller's `trace_context` when this
+    /// session negotiated it and the frame still fits the message limit.
+    fn send_delivery(
+        &self,
+        session_id: u64,
+        msg_type: u16,
+        core: &[u8],
+        trace_context: Option<&[u8]>,
+    ) -> Result<(), DeliveryError> {
+        if let Some(value) = trace_context.filter(|_| self.connection.trace_context()) {
+            let field = ExtensionField {
+                field_id: TRACE_CONTEXT_FIELD_ID,
+                value,
+            };
+            let encoded =
+                encode_payload(core, msg_type, ExtensionDirection::BrokerToClient, &[field]);
+            if let Ok(encoded) = encoded {
+                if encoded.value.len().saturating_add(HEADER_LEN) <= self.max_message_bytes {
+                    let bytes = self.encode_frame_with_flags(
+                        msg_type,
+                        None,
+                        HeaderFlags::extensions_present(),
+                        &encoded.value,
+                    )?;
+                    return self.send_encoded_frame(session_id, &bytes);
+                }
+            }
+        }
+        self.send_message(session_id, msg_type, None, core)
+    }
+
     pub(super) fn deliver_rpc_client_response(
         &self,
         response: &crate::domains::rpc::RpcClientResponse,
@@ -47,7 +82,12 @@ impl SessionOutboundSink {
             delivery.remaining_budget_ms,
         );
         Self::observe_encode_latency(encode_start);
-        self.send_message(delivery.session_id, 302, None, &payload)
+        self.send_delivery(
+            delivery.session_id,
+            302,
+            &payload,
+            delivery.trace_context.as_deref(),
+        )
     }
 
     pub(super) fn deliver_rpc_forwarded_response(
@@ -210,7 +250,12 @@ impl SessionOutboundSink {
             &notification.payload,
         );
         Self::observe_encode_latency(encode_start);
-        self.send_message(notification.session_id, 504, None, &payload)
+        self.send_delivery(
+            notification.session_id,
+            504,
+            &payload,
+            notification.trace_context.as_deref(),
+        )
     }
 
     pub(super) fn deliver_schedule_client_response(

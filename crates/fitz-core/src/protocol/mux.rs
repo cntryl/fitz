@@ -32,6 +32,8 @@ pub struct ChannelMessage {
     /// Header flags, including `ACK_REQUESTED` on requests and
     /// `RESPONSE_FINAL` on terminal correlated responses.
     pub flags: crate::protocol::wire2::header::HeaderFlags,
+    /// `trace_context` value from a session that negotiated the capability.
+    pub trace_context: Option<Bytes>,
 }
 
 impl ChannelMessage {
@@ -44,6 +46,7 @@ impl ChannelMessage {
             extensions: crate::protocol::wire3::extensions::KnownFields::none(),
             correlation: None,
             flags: crate::protocol::wire2::header::HeaderFlags::none(),
+            trace_context: None,
         }
     }
 

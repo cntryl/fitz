@@ -114,3 +114,34 @@ async fn should_validate_extensions_before_rejecting_an_unsupported_message() {
         "malformed extensions close even on an unsupported message type"
     );
 }
+
+#[test]
+fn should_ignore_a_repeated_trace_context_without_rejecting_the_frame() {
+    // Arrange
+    let core = kv_begin_core();
+    let mut payload = encode_payload(
+        &core,
+        100,
+        ExtensionDirection::ClientToBroker,
+        &[ExtensionField {
+            field_id: 1,
+            value: b"first",
+        }],
+    )
+    .expect("one trace field")
+    .value
+    .into_owned();
+    payload.extend_from_slice(&[0, 1, 0, 0, 0, 6]);
+    payload.extend_from_slice(b"second");
+
+    // Act
+    let decoded = fitz::protocol::wire3::extensions::decode_payload(
+        &payload,
+        100,
+        ExtensionDirection::ClientToBroker,
+        true,
+    );
+
+    // Assert
+    assert_eq!(decoded.expect("accepted").trace_context, None);
+}

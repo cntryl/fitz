@@ -29,6 +29,7 @@ pub(super) struct StagedCommit {
     /// Sent after the commit, so a family actor that stops or panics first
     /// drops it and ingress reports the delivery as it does for queued work.
     delivery_reply: Option<DeliveryReply>,
+    staged_at: std::time::Instant,
 }
 
 type DeliveryReply = crossbeam_channel::Sender<Result<(), fitz_core::runtime::DeliveryError>>;
@@ -67,6 +68,54 @@ impl CommitGroup {
                 || owner.is_some_and(|owner| owner.key == staged.owner.key)
         })
     }
+}
+
+/// The span a group commit runs in. A span made for the group ends with it.
+struct CommitSpan {
+    entered: tracing::span::EnteredSpan,
+    grouped: bool,
+}
+
+impl Drop for CommitSpan {
+    fn drop(&mut self) {
+        if self.grouped {
+            fitz_core::observability::operation::end_span(&self.entered);
+        }
+    }
+}
+
+/// Enter the span the shared storage commit belongs under. One staged request
+/// keeps its own span. Several get a `fitz.commit_group` span beneath the
+/// first traced request, linked to and from every other one.
+fn enter_commit_span(staged: &[StagedCommit]) -> Option<CommitSpan> {
+    let mut spans = Vec::new();
+    for staged in staged {
+        if let Some(operation) = staged.envelope.operation() {
+            operation.record_commit_queue_wait(staged.staged_at.elapsed());
+            spans.extend(operation.span());
+        }
+    }
+    let first = spans.first()?;
+    if staged.len() == 1 {
+        return Some(CommitSpan {
+            entered: first.clone().entered(),
+            grouped: false,
+        });
+    }
+    let group = tracing::info_span!(
+        target: fitz_core::observability::OPERATION_SPAN_TARGET,
+        parent: first,
+        "fitz.commit_group",
+        fitz.commit_group.requests = staged.len(),
+    );
+    for other in &spans[1..] {
+        group.follows_from(other);
+        other.follows_from(&group);
+    }
+    Some(CommitSpan {
+        entered: group.entered(),
+        grouped: true,
+    })
 }
 
 impl StreamFamilyRuntime {
@@ -130,6 +179,7 @@ impl StreamFamilyRuntime {
             owner,
             pending,
             delivery_reply: self.commit_group.delivery_reply.take(),
+            staged_at: std::time::Instant::now(),
         });
         true
     }
@@ -224,6 +274,7 @@ impl StreamFamilyRuntime {
                     GroupCommitItem { params, drop_fence }
                 })
                 .collect();
+            let _commit_span = enter_commit_span(&staged);
             self.core.stream_store.commit_records_group(&items)
         };
         for (staged, result) in staged.into_iter().zip(results) {

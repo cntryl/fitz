@@ -438,6 +438,13 @@ impl Session {
         let decoded = self.validate_payload(wire_payload, &header)?;
         let core_start = HEADER_LEN + decoded.core.offset;
         let core_end = core_start + decoded.core.length;
+        // Copied so a retained value does not keep the whole frame alive.
+        let trace_context = decoded
+            .trace_context
+            .filter(|_| {
+                self.supports_capability(crate::protocol::wire3::TRACE_CONTEXT_CAPABILITY_ID)
+            })
+            .map(Bytes::copy_from_slice);
         let payload = frame.slice(core_start..core_end);
         let record = crate::protocol::message::WireMessage::new(
             crate::protocol::message::MessageType::new(header.message_type),
@@ -450,7 +457,8 @@ impl Session {
             u128_to_u64_saturating(mux_start.elapsed().as_micros()),
         );
         message
-            .map(|message| {
+            .map(|mut message| {
+                message.trace_context = trace_context;
                 message
                     .with_correlation(header.correlation)
                     .with_flags(header.flags)

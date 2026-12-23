@@ -329,3 +329,36 @@ async fn should_keep_admission_capacity_when_a_refusal_reuses_a_pending_correlat
     assert_eq!(decode_message(&response, u32::MAX).unwrap().1, body);
     assert!(!admitted);
 }
+
+/// A response payload that reports `code` after `prefix` bytes.
+fn failure(prefix: usize, code: u16) -> Vec<u8> {
+    let mut payload = vec![0; prefix];
+    payload.extend_from_slice(&crate::protocol::error_codes::encode_error_body(
+        code, "failed",
+    ));
+    payload
+}
+
+#[test]
+fn should_classify_a_response_by_its_fitz_error_code() {
+    // Arrange
+    let responses = [(400, failure(0, 5)), (303, failure(29, 6_001))];
+
+    // Act
+    let outcomes = responses.map(|(kind, payload)| response_outcome(kind, &payload));
+
+    // Assert
+    assert_eq!(outcomes, [Outcome::Error(5), Outcome::Error(6_001)]);
+}
+
+#[test]
+fn should_not_read_an_error_from_an_opaque_rpc_response_body() {
+    // Arrange
+    let responses = [(303, failure(29, 5)), (303, vec![1; 8])];
+
+    // Act
+    let outcomes = responses.map(|(kind, payload)| response_outcome(kind, &payload));
+
+    // Assert
+    assert_eq!(outcomes, [Outcome::Ok; 2]);
+}

@@ -25,6 +25,8 @@ hex.workspace = true
 hyper.workspace = true
 jsonwebtoken.workspace = true
 libc.workspace = true
+opentelemetry.workspace = true
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
 parking_lot.workspace = true
 reqwest.workspace = true
 serde.workspace = true
@@ -32,6 +34,7 @@ serde_json.workspace = true
 tempfile.workspace = true
 tokio-tungstenite.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
 tungstenite.workspace = true
 url.workspace = true
 uuid.workspace = true
@@ -249,4 +252,8 @@ required-features = ["benchkit", "stress-soak"]
 
 [[bench]]
 name = "tier2_subsystem_schedule_fire"
+harness = false
+
+[[bench]]
+name = "tier4_kv_tracing"
 harness = false

@@ -7,8 +7,9 @@ Wire2 message codec activity.
 ## OpenTelemetry
 
 Fitz exports broker and Midge storage **traces** to an OTLP gRPC receiver.
-Set `OTEL_METRICS_EXPORTER=otlp` to also export Midge storage **metrics**.
-Scrape broker metrics from Prometheus and collect logs from stderr.
+Set `OTEL_METRICS_EXPORTER=otlp` to also export broker and Midge storage
+**metrics**. Prometheus scraping of `/metrics` works with or without it.
+Collect logs from stderr.
 
 For a Collector sidecar in the same task, app or Pod, use:
 
@@ -23,10 +24,58 @@ FITZ_LOG_FORMAT=json
 
 Traces are enabled by default and the endpoint defaults to `http://localhost:4317`.
 Set `OTEL_ENABLED=false` for a deployment with no OTLP receiver. The trace sampling
-ratio defaults to `1.0`. Both signals use `service.name=fitz` and include
+ratio defaults to `1.0` and applies to traces the broker starts. A request
+that carries a caller's trace context keeps the caller's sampling decision.
+Both signals use `service.name=fitz` and include
 the build version, instance ID and deployment environment. Set
 `FITZ_SERVICE_INSTANCE_ID` if the orchestrator supplies a unique instance
 identifier. Otherwise Fitz generates one.
+
+### Operation spans
+
+Each client request has one `info` server span, named
+`fitz.<domain>.<operation>` (for example `fitz.kv.commit`), for KV, Stream,
+Queue, Notice, RPC, Lease, and Schedule. It ends when the response is queued for
+the client. An RPC request span lasts until the terminal response to the caller.
+The default log filter exports these spans. They are not written to the log.
+
+| Attribute | Meaning |
+|---|---|
+| `fitz.domain`, `fitz.operation` | Domain and operation name. |
+| `fitz.outcome` | `ok`, `error`, `cancelled`, `accepted` (no reply was due), or `abandoned` (the session ended first). |
+| `fitz.error.code`, `error.type` | Fitz error code of a failed request. The span status is also set to error. |
+| `fitz.request.bytes`, `fitz.response.bytes` | Payload sizes. |
+| `fitz.route.scheme` | Route scheme, such as `kv`. |
+| `fitz.route` | Concrete route. Recorded only with `FITZ_OTEL_RECORD_ROUTES=true`. |
+| `fitz.mailbox.wait_us` | Microseconds from handoff to the domain until its thread started the request. |
+| `fitz.commit_queue.wait_us` | Microseconds a Stream COMMIT was held for a shared commit. |
+
+`midge.commit` is a child of the operation that performed it. KV writes commit at
+KV COMMIT. Stream APPEND only stages events; the storage commit is under Stream
+COMMIT. When several Stream COMMIT requests share one storage commit, it sits
+under a `fitz.commit_group` span that is a child of the first request's span and
+is linked to and from the others. Time queued inside Midge is part of
+`midge.commit`. Cloud uploads (`midge.cloud.upload`) are separate traces:
+linking them to the request needs a change in Midge.
+
+A client that negotiates the
+[`trace_context`](../clients/spec/extension-registry.md#trace_context)
+capability has its operation spans joined to its own trace.
+
+At the default log filter, spans and metrics carry no keys, values, message
+bodies, credentials, or (unless opted in) concrete routes. Broker log events are
+not exported as span events; Midge's are. Spans carry `thread.id` and
+`thread.name`, and no `code.*` or `target` attributes. A more verbose `RUST_LOG`
+filter exports additional diagnostic spans that do not make this promise.
+
+### Broker metrics
+
+With `OTEL_METRICS_EXPORTER=otlp`, every broker metric is also sent over OTLP
+under its Prometheus name. Histograms are sent as cumulative
+`<name>_bucket` series with an `le` attribute, and `<name>_count`. No sum is
+collected.
+
+### Storage spans
 
 Storage spans include `midge.commit`, `midge.recovery`, and `midge.compaction`.
 If you supply a custom `RUST_LOG` filter, include `cntryl_midge=info` to see
@@ -68,7 +117,7 @@ export path for remote backends. Generate a broker request and look for
 `service.name=fitz` in the trace receiver. During that check, set sampling to
 `1.0` so a single request is observable.
 
-For broker metrics, use a Prometheus receiver or the platform's existing scraper.
+For broker metrics without OTLP, use a Prometheus receiver or the platform's existing scraper.
 A colocated Collector can use `127.0.0.1:9090/metrics`. For a separate scraper,
 configure the metrics bind address and restrict network access to that
 scraper. Collect stderr through the platform log pipeline or a Collector

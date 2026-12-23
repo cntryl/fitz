@@ -12,6 +12,7 @@ use std::time::Instant;
 
 impl RpcFamilyRuntime<'_> {
     pub(super) fn deliver_envelope(&mut self, envelope: &Envelope) -> Result<(), DeliveryError> {
+        let _operation = envelope.enter_operation();
         if self.handle_cleanup_envelope(envelope) {
             return Ok(());
         }

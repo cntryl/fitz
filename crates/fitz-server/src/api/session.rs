@@ -1,8 +1,11 @@
 //! Async transport-edge handoff for synchronously decoded session messages.
 
+use crate::api::request_telemetry;
 use crate::api::runtime_ingress::{Ingress, IngressDecision};
+use crate::protocol::mux::ChannelMessage;
 use crate::session::{Session, SessionError};
 use bytes::Bytes;
+use fitz_core::observability::operation::{Operation, Outcome};
 use std::time::Instant;
 use tracing::{trace, warn};
 
@@ -130,6 +133,44 @@ fn decode_frame_or_reject(
     }
 }
 
+/// Answer a request that found no free in-flight slot.
+fn refuse_busy(
+    session: &Session,
+    message: &ChannelMessage,
+    outbound: &crate::api::outbound::SessionOutboundSink,
+    operation: Option<&Operation>,
+) -> Result<(), SessionError> {
+    let code = crate::protocol::error_codes::protocol::ERR_BUSY;
+    if let Some(operation) = operation {
+        operation.finish(Outcome::Error(code));
+    }
+    let reason = "connection max_in_flight reached; request was not accepted";
+    let (kind, correlation, body) = if message.msg_type.as_u16() == 302 {
+        let id = crate::protocol::rpc_codec::extract_request_correlation_id(&message.payload)
+            .map_err(SessionError::IngressClose)?;
+        (
+            303,
+            None,
+            crate::protocol::rpc_codec::encode_terminal_error_response_message_payload(
+                &id, code, reason,
+            ),
+        )
+    } else {
+        (
+            message.msg_type.as_u16(),
+            message.correlation,
+            Bytes::from(crate::protocol::error_codes::encode_error_body(
+                code, reason,
+            )),
+        )
+    };
+    outbound
+        .send_unadmitted_response(session.info().session_id, kind, correlation, &body)
+        .map_err(|error| {
+            SessionError::IngressClose(format!("cannot deliver connection BUSY: {error:?}"))
+        })
+}
+
 async fn process_frame(
     session: &mut Session,
     frame: Bytes,
@@ -149,61 +190,47 @@ async fn process_frame(
         return Ok(());
     };
     let channel = message.channel;
+    let mut telemetry = None;
     if let Some(outbound) = outbound {
+        if message.msg_type.as_u16() == 1 {
+            outbound.connection.set_trace_context(
+                session.supports_capability(crate::protocol::wire3::TRACE_CONTEXT_CAPABILITY_ID),
+            );
+        }
         if let Err(reason) = outbound.connection.validate_request(&message) {
             session.release_channel(channel);
             return Err(SessionError::IngressClose(reason.to_owned()));
         }
-        if !outbound.connection.admit(&message) {
+        let admitted = outbound.connection.admit(&message);
+        telemetry = request_telemetry::begin(&message);
+        let operation = telemetry
+            .as_ref()
+            .and_then(|context| context.operation.as_ref());
+        if !admitted {
             session.release_channel(channel);
-            let code = crate::protocol::error_codes::protocol::ERR_BUSY;
-            let reason = "connection max_in_flight reached; request was not accepted";
-            let (kind, correlation, body) = if message.msg_type.as_u16() == 302 {
-                let id =
-                    crate::protocol::rpc_codec::extract_request_correlation_id(&message.payload)
-                        .map_err(SessionError::IngressClose)?;
-                (
-                    303,
-                    None,
-                    crate::protocol::rpc_codec::encode_terminal_error_response_message_payload(
-                        &id, code, reason,
-                    ),
-                )
-            } else {
-                (
-                    message.msg_type.as_u16(),
-                    message.correlation,
-                    Bytes::from(crate::protocol::error_codes::encode_error_body(
-                        code, reason,
-                    )),
-                )
-            };
-            return outbound
-                .send_unadmitted_response(session.info().session_id, kind, correlation, &body)
-                .map_err(|error| {
-                    SessionError::IngressClose(format!("cannot deliver connection BUSY: {error:?}"))
-                });
+            return refuse_busy(session, &message, outbound, operation);
+        }
+        if let Some(operation) = operation {
+            outbound.connection.trace(&message, operation);
         }
     }
     let ingress_start = Instant::now();
-    let decision = ingress
-        .on_frame_received_at(
-            session.info().session_id,
-            channel,
-            message.msg_type,
-            message.payload,
-            crate::protocol::wire2::header::HeaderLabels {
-                correlation: message.correlation,
-                flags: message.flags,
-                extensions: message.extensions,
-                stream_gap_seq: message.msg_type.as_u16() == 607
-                    && session.supports_capability(
-                        crate::protocol::wire3::STREAM_GAP_SEQUENCE_CAPABILITY_ID,
-                    ),
-            },
-            received_at,
-        )
-        .await;
+    let handoff = ingress.on_frame_received_at(
+        session.info().session_id,
+        channel,
+        message.msg_type,
+        message.payload,
+        crate::protocol::wire2::header::HeaderLabels {
+            correlation: message.correlation,
+            flags: message.flags,
+            extensions: message.extensions,
+            stream_gap_seq: message.msg_type.as_u16() == 607
+                && session
+                    .supports_capability(crate::protocol::wire3::STREAM_GAP_SEQUENCE_CAPABILITY_ID),
+        },
+        received_at,
+    );
+    let decision = request_telemetry::scope(telemetry, handoff).await;
     crate::observability::hot_path_histogram_observe_us(
         crate::observability::METRIC_SESSION_INGRESS_HANDOFF_LATENCY,
         u64::try_from(

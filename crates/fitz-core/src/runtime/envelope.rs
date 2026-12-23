@@ -29,6 +29,7 @@
 //! Actors themselves never see envelopes directly—they receive typed messages.
 //!
 
+use crate::observability::operation::{Operation, RequestContext};
 use crate::runtime::routing::RouteAddress;
 use std::any::Any;
 use std::fmt;
@@ -123,6 +124,9 @@ pub struct Envelope {
     /// Disconnect flag shared by admitted work from one session.
     session_work: Option<Arc<super::session_work::SessionWork>>,
 
+    /// Server span and caller trace context of a client request.
+    request: Option<Arc<RequestContext>>,
+
     /// Type-erased message payload (must be Send + Sync)
     payload: Box<dyn Any + Send + Sync>,
 }
@@ -139,6 +143,7 @@ impl Envelope {
             queued_at: None,
             reply_claim: ReplyClaim::default(),
             session_work: None,
+            request: None,
             payload: Box::new(payload),
         }
     }
@@ -158,6 +163,7 @@ impl Envelope {
             queued_at: None,
             reply_claim: ReplyClaim::default(),
             session_work: None,
+            request: None,
             payload: Box::new(payload),
         }
     }
@@ -206,6 +212,7 @@ impl Envelope {
             queued_at: None,
             reply_claim: ReplyClaim::default(),
             session_work: None,
+            request: None,
             payload: Box::new(payload),
         }
     }
@@ -226,6 +233,7 @@ impl Envelope {
             queued_at: None,
             reply_claim: ReplyClaim::default(),
             session_work: None,
+            request: None,
             payload: Box::new(payload),
         })
     }
@@ -256,8 +264,32 @@ impl Envelope {
             queued_at: None,
             reply_claim: self.reply_claim.clone(),
             session_work: self.session_work.clone(),
+            request: self.request.clone(),
             payload: Box::new(()),
         }
+    }
+
+    /// Attach the telemetry of the client request this envelope carries.
+    pub fn set_request_context(&mut self, request: Arc<RequestContext>) {
+        self.request = Some(request);
+    }
+
+    /// The request's server span, if it is being traced.
+    #[must_use]
+    pub fn operation(&self) -> Option<&Operation> {
+        self.request.as_ref()?.operation.as_ref()
+    }
+
+    /// The caller's `trace_context` value, to pass through to live deliveries.
+    #[must_use]
+    pub fn trace_context(&self) -> Option<&bytes::Bytes> {
+        self.request.as_ref()?.trace_context.as_ref()
+    }
+
+    /// Enter the request's server span on the thread that does its work.
+    #[must_use]
+    pub fn enter_operation(&self) -> Option<tracing::span::EnteredSpan> {
+        self.operation()?.enter()
     }
 
     pub(super) fn retain_session_work(&mut self, work: Arc<super::session_work::SessionWork>) {
@@ -403,6 +435,7 @@ impl fmt::Debug for Envelope {
             .field("queued_at", &self.queued_at)
             .field("reply_claim", &self.reply_claim)
             .field("session_work", &self.session_work.is_some())
+            .field("request", &self.request.is_some())
             .field("payload", &"<type-erased>")
             .finish()
     }
