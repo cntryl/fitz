@@ -516,9 +516,10 @@ reserved bit answers 1008 `BAD_REQUEST`.
   by the previous page, `start_exclusive=1`, and the same `reverse` value and
   opposite bound. Repeat until `has_more=0`.
 - A SCAN answers 1058 `ERR_READ_RESPONSE_TOO_LARGE` when its first pair alone
-  does not fit in one response message. PUT and INSERT accept a pair only when
-  its request fits in one message, so this needs a message limit that was
-  lowered after the pair was stored.
+  does not fit in one response message, or when more pairs follow and the key
+  is too long to be sent back in the next request. PUT and INSERT are bounded
+  by the same message size, so this needs a key about as long as a whole
+  message, or a message limit that was lowered after the pair was stored.
 - Resuming with an inclusive `start_key` does not terminate: a page bounded
   by the byte budget can hold a single pair, and the next request then returns
   that same pair forever, so later keys are never reached. Always resume with
