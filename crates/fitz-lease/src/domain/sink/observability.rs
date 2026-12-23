@@ -1,9 +1,7 @@
 //! Admin read-model projection and metrics glue.
 
-use super::model::{LeaseFamilyRuntime, LeaseLiveCounts, SinkLeaseState};
-use chrono::Utc;
-use std::collections::VecDeque;
-use std::time::Instant;
+use super::model::{LeaseFamilyRuntime, LeaseLiveCounts};
+use crate::calendar::Calendar;
 
 #[derive(Clone, Copy)]
 pub(super) enum DeliveryDropKind {
@@ -23,18 +21,9 @@ impl DeliveryDropKind {
 impl LeaseFamilyRuntime<'_> {
     pub(super) fn clear_failed_family_projection(&mut self) {
         let family_id = self.core.route_family.as_u64();
-        for lease in self
-            .core
+        self.core
             .admin_read_model
-            .leases_for_route_family(family_id)
-        {
-            self.core.admin_read_model.remove_lease(
-                family_id,
-                &lease.realm,
-                &lease.area,
-                &lease.resource,
-            );
-        }
+            .withdraw_family(self.core.route_family);
 
         let waiter_count = self
             .core
@@ -100,56 +89,6 @@ impl LeaseFamilyRuntime<'_> {
         )
     }
 
-    pub(in crate::domain::sink) fn lease_info_from_state(
-        key: &crate::domain::protocol::LeaseKey,
-        state: &SinkLeaseState,
-    ) -> crate::control::admin::LeaseInfo {
-        let now = std::time::Instant::now();
-        let expires_at = Utc::now()
-            .checked_add_signed(chrono::TimeDelta::seconds(
-                state
-                    .expiry
-                    .saturating_duration_since(now)
-                    .as_secs()
-                    .cast_signed(),
-            ))
-            .unwrap_or_else(Utc::now)
-            .to_rfc3339();
-        crate::control::admin::LeaseInfo::snapshot(
-            key.family.as_u64(),
-            &key.realm,
-            &key.area,
-            &key.resource,
-            &state.owner_id,
-            &state.acquired_at,
-            expires_at,
-            state.renewals,
-            state.fencing_token,
-        )
-    }
-
-    pub(in crate::domain::sink) fn upsert_admin_lease(
-        &mut self,
-        key: &crate::domain::protocol::LeaseKey,
-        state: &SinkLeaseState,
-    ) {
-        self.core
-            .admin_read_model
-            .upsert_lease(Self::lease_info_from_state(key, state));
-    }
-
-    pub(in crate::domain::sink) fn remove_admin_lease(
-        &mut self,
-        key: &crate::domain::protocol::LeaseKey,
-    ) {
-        self.core.admin_read_model.remove_lease(
-            key.family.as_u64(),
-            &key.realm,
-            &key.area,
-            &key.resource,
-        );
-    }
-
     pub(in crate::domain::sink) fn refresh_metrics_gauges(&mut self) {
         let own_counts = self.live_counts();
         let lease_count = self.core.admin_read_model.lease_count();
@@ -182,7 +121,7 @@ impl LeaseFamilyRuntime<'_> {
     }
 
     pub(in crate::domain::sink) fn waiter_count(&mut self) -> usize {
-        self.core.pending_acquires.values().map(VecDeque::len).sum()
+        self.core.pending_acquires.total()
     }
 
     pub(in crate::domain::sink) fn live_counts(&mut self) -> LeaseLiveCounts {
@@ -194,33 +133,20 @@ impl LeaseFamilyRuntime<'_> {
     }
 
     pub fn admin_waiters(&mut self) -> Vec<crate::control::admin::LeaseWaiterInfo> {
-        let now = Instant::now();
+        let calendar = Calendar::read();
         let mut waiters = Vec::new();
 
-        for (key, queue) in &self.core.pending_acquires {
-            for waiter in queue {
-                let expires_at = Utc::now()
-                    .checked_add_signed(chrono::TimeDelta::seconds(
-                        waiter
-                            .expires_at
-                            .saturating_duration_since(now)
-                            .as_secs()
-                            .cast_signed(),
-                    ))
-                    .unwrap_or_else(Utc::now)
-                    .to_rfc3339();
-
-                waiters.push(crate::control::admin::LeaseWaiterInfo {
-                    route_family: key.family.as_u64(),
-                    realm: key.realm.clone(),
-                    area: key.area.clone(),
-                    resource: key.resource.clone(),
-                    owner_id: waiter.owner_id.clone(),
-                    session_id: waiter.owner_session_id.to_string(),
-                    queued_token: waiter.queued_token,
-                    expires_at,
-                });
-            }
+        for (key, waiter) in self.core.pending_acquires.iter() {
+            waiters.push(crate::control::admin::LeaseWaiterInfo {
+                route_family: key.family.as_u64(),
+                realm: key.realm().to_string(),
+                area: key.area().to_string(),
+                resource: key.resource().to_string(),
+                owner_id: waiter.owner_id.clone(),
+                session_id: waiter.owner_session_id.to_string(),
+                queued_token: waiter.queued_token,
+                expires_at: calendar.rfc3339(waiter.expires_at),
+            });
         }
 
         waiters

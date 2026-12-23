@@ -198,7 +198,7 @@ before a request reaches a domain.
 | 5054 | INVALID_TOKEN | 8 | NOT_APPLIED | 5005 | |
 | 5055 | ACQUIRE_WAIT_EXPIRED | 0 | NOT_APPLIED | 5006 | The caller's `wait_seconds` elapsed without a grant |
 | 5056 | WAITERS_LIMIT | 5 | NOT_APPLIED | 5007 (waiters case) | Too many pending waiters on the key; back off |
-| 5057 | INVALID_LIST_CURSOR | 8 | NOT_APPLIED | 5011 | Cursor unknown, from another selector, or from a previous broker lifetime |
+| 5057 | INVALID_LIST_CURSOR | 8 | NOT_APPLIED | 5011 | Cursor unknown, from another selector or a previous broker lifetime, or its scan was dropped |
 
 ## RPC (6xxx)
 

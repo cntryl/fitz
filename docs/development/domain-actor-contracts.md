@@ -48,6 +48,7 @@
 - Actor owner: `LeaseDomain` dispatches through a `FamilyActorPoolRuntime`; each family worker serializes delivery, cleanup, expiry sweeps, ownership, waiters, subscriptions, and fencing-token progression inside one running broker.
 - Current runtime boundary: Lease commands execute against the `LeaseFamilyState` created for the owning family. The shared list-snapshot coordinator bounds broker-wide observation memory without owning lease mechanics.
 - Persistence: leases, waiters, and fencing tokens are ephemeral broker-local coordination state only; there is no durable lease history or restart recovery.
+- Clock: TTLs, waits, and sweeps use the monotonic clock only, so wall-clock changes never affect a lease. Calendar dates in LIST and admin responses are worked out when the response is written.
 - Cleanup: disconnect releases session-owned leases, clears waiters, and never implies cross-restart ownership continuity.
 - `RouteFamily`/`realm`: lease coordination is isolated by exact `RouteFamily`; `realm` stays an opaque application namespace carried by the route, not a family synonym.
 - Admin path: lease snapshots flow through `AdminReadModel`; exact live counts and waiter inspection use family-targeted command/reply reads behind the lease admin facade.

@@ -73,16 +73,10 @@ impl AdminReadModel {
         let queue_dead_letters = page!(self.queue.queue_dead_letters_rows().scoped(family));
         let rpc_workers = page!(self.rpc.rpc_workers_rows().scoped(family));
         let rpc_pending = page!(self.rpc.rpc_pending_rows().scoped(family));
+        let mut leases = self.lease.lease_page(family, limit.saturating_add(1));
+        truncated |= leases.len() > limit;
+        leases.truncate(limit);
         let (start, end) = family.map_or((0, u64::MAX), |value| (value, value));
-        let leases = copy_page(
-            self.lease
-                .leases_rows()
-                .range((start, String::new(), String::new(), String::new())..)
-                .take_while(|(key, _)| key.0 <= end)
-                .map(|(_, item)| item),
-            limit,
-            &mut truncated,
-        );
         let schedules = copy_page(
             self.schedule
                 .schedules_rows()

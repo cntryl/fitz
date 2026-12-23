@@ -51,9 +51,18 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod admin;
+mod contention;
 mod correctness;
 mod fault_injection;
 mod list;
+mod list_limits;
+
+fn hold(sink: &LeaseDomain, family: RouteFamily, route: &str, session_id: u64) {
+    let owner = crate::domain::protocol::session_scoped_owner_id(session_id, "owner");
+    let acquired =
+        sink.acquire_for_bench(&lease_key(family, route), session_id, &owner, 300, family);
+    assert!(matches!(acquired, LeaseResponse::Acquired { .. }));
+}
 
 fn encode_lease_acquire(route: &str, owner_id: &str, ttl_secs: u64) -> Bytes {
     let mut encoder = PayloadEncoder::new();

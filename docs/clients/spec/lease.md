@@ -152,6 +152,11 @@
 [u32 BE] pending_waiters (count of clients waiting in queue)
 ```
 
+- Here `owner_id` is scoped to the holding session: `session:{session_id}:{owner_id}`,
+  or `session:{session_id}` when ACQUIRE passed an empty `owner_id`. The
+  `HeldByOther` error message names the holder the same way. LIST reports the
+  plain `owner_id` instead
+
 **Response (status=1, error):**
 ```
 [u8]     1 (status)
@@ -269,8 +274,14 @@
   fails outright with a generic error (status=1) asking the caller to narrow
   the selector, rather than silently doing unbounded work or filling the
   snapshot across multiple requests (which could no longer promise the same
-  consistency). Unfinished snapshots are also bounded by global and
-  per-session retained-byte budgets; a scan that cannot be admitted fails
+  consistency). Only literal leading segments narrow the candidates: a scan of
+  `lease://acme/jobs/*` examines that area alone, while `lease://*/jobs/*`
+  examines the whole route family
+- One session can keep 64 unfinished scans and 16 MiB of unserved items. Past
+  either limit it loses its own least recently used scan. Past a broker-wide
+  limit, the least recently used scan of any session is dropped, and a scan left
+  idle for 300 seconds is dropped too. A dropped scan's cursor fails with error
+  5057, and the scan can be restarted. A scan that cannot be admitted fails
   rather than retaining an unbounded inventory copy
 - A cursor reused with a different `pattern`, a different `RouteFamily`, an
   unknown or already-exhausted `snapshot_id`, or after a broker restart
@@ -281,6 +292,9 @@
 - `LIST` results are read-only observations. An item can never be turned
   into an owned Lease handle — only exact ACQUIRE/EXTEND/RELEASE change
   ownership
+- `acquired_at` is for display only. The broker times leases on its monotonic
+  clock, so this date moves if the broker's wall clock is corrected. Use
+  `expires_in_secs` for timing and `holder_incarnation` to tell holders apart
 - Long-running fleet managers should periodically re-`LIST` even while
   subscribed: `NOTIFY` is a best-effort hint, not a durable or replayable log
 
@@ -295,7 +309,7 @@ repeated item_count times:
   [bytes]   owner_id            (logical owner_id the caller passed to ACQUIRE, never a raw session ID)
   [u64 BE]  holder_incarnation  (opaque; stable for one live session, distinct across sessions/reconnects)
   [u32 BE]  acquired_at_len
-  [bytes]   acquired_at         (RFC 3339 timestamp)
+  [bytes]   acquired_at         (RFC 3339 timestamp, for display only)
   [u64 BE]  expires_in_secs
   [u32 BE]  renewals
 [u8]      has_next
@@ -314,8 +328,8 @@ repeated item_count times:
 ```
 
 Error code 5057 (Invalid List Cursor) covers a cursor that does not match the
-selector, family, or broker lifetime it was issued from; 5003 (Invalid List
-Pattern) covers a pattern that fails the shared grammar on `LIST`. The related
+selector, family, or broker lifetime it was issued from, or whose scan was
+dropped as idle or over a limit; 5003 (Invalid List Pattern) covers a pattern that fails the shared grammar on `LIST`. The related
 SUBSCRIBE/UNSUBSCRIBE operations use 5003 for that validation failure.
 
 #### High-level Inventory Observer
@@ -379,7 +393,7 @@ event log.
 | `AlreadyQueued { token }` | This request duplicates an existing queued acquisition | Terminal result for this request; it does not join the existing waiter |
 | `Renewed { token }` | Lease TTL extended; token unchanged | Continue using the same token for future renew/release |
 | `Released` | Lease released successfully | Lease available; next waiter (if any) receives async `Acquired` |
-| `Status { owner, token, ttl_secs, pending }` | Lease holder & queue info | Read-only; useful for debugging |
+| `Status { owner, ttl_secs, pending }` | Lease holder & queue info | Read-only; useful for debugging |
 | `ListPage { items, next_cursor }` | One page of matching held leases | Read-only; call again with `next_cursor` if present, else the scan is complete |
 
 **Error Responses:**
@@ -394,7 +408,7 @@ event log.
 | `Expired` | Lease expired | Query on released lease (no holder) | Lease available; acquire fresh |
 | `NotFound` | Lease doesn't exist | Route never acquired before | New lease; acquire automatically creates |
 | `InvalidPattern` (5003) | Malformed SUBSCRIBE, UNSUBSCRIBE, or LIST selector | Partial wildcard, wrong scheme, wrong depth, empty segment | Fix the selector; no state was retained and no inventory was scanned |
-| `InvalidListCursor` (5057) | LIST cursor rejected | Cursor's selector/family/snapshot doesn't match this call, or broker restarted | Start a fresh LIST (omit the cursor) |
+| `InvalidListCursor` (5057) | LIST cursor rejected | Cursor's selector/family/snapshot doesn't match this call, its scan was dropped, or broker restarted | Start a fresh LIST (omit the cursor) |
 
 #### Queueing Semantics
 

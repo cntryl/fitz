@@ -249,3 +249,47 @@ fn should_track_admin_lease_renewals_given_extend() {
         "RENEW must keep the fencing token stable"
     );
 }
+
+#[test]
+fn should_show_the_new_expiry_to_admins_when_a_lease_is_renewed() {
+    // Arrange
+    let family = RouteFamily::new(1);
+    let admin = crate::control::admin::AdminReadModel::new();
+    let sink = LeaseDomain::new(Arc::new(Router::new()), admin.clone());
+    hold(&sink, family, "lease://acme/locks/r", 7);
+    let key = lease_key(family, "lease://acme/locks/r");
+    let before = admin.leases(None)[0].expires_at.clone();
+
+    // Act
+    let extended = sink.extend_for_tests(&key, "session:7:owner", 1, 3_600);
+    let after = admin.leases(None)[0].expires_at.clone();
+
+    // Assert
+    assert_eq!(extended, LeaseResponse::Extended { fencing_token: 1 });
+    let parse = |date: &str| chrono::DateTime::parse_from_rfc3339(date).unwrap();
+    assert!(
+        parse(&after) - parse(&before) > chrono::TimeDelta::seconds(3_200),
+        "{before} {after}"
+    );
+}
+
+#[test]
+fn should_age_the_oldest_lease_rather_than_the_newest() {
+    // Arrange
+    let family = RouteFamily::new(1);
+    let admin = crate::control::admin::AdminReadModel::new();
+    let sink = LeaseDomain::new(Arc::new(Router::new()), admin.clone());
+    let none_held = admin.oldest_lease_age();
+    hold(&sink, family, "lease://acme/locks/older", 7);
+    std::thread::sleep(Duration::from_millis(50));
+    hold(&sink, family, "lease://acme/locks/newer", 7);
+
+    // Act
+    let both_held = admin.oldest_lease_age().expect("two leases");
+    sink.cleanup_session(7).expect("release both");
+
+    // Assert
+    assert_eq!(none_held, None);
+    assert!(both_held >= Duration::from_millis(50));
+    assert_eq!(admin.oldest_lease_age(), None);
+}

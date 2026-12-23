@@ -1,8 +1,10 @@
 mod acquire;
 mod cleanup;
+mod deadlines;
 mod delivery;
 mod expiry;
 mod facade;
+mod held_leases;
 mod ingress;
 mod list;
 mod mailbox;
@@ -13,6 +15,7 @@ mod subscriptions;
 #[cfg(test)]
 mod test_actor_commands;
 mod validation;
+mod waiter_queues;
 mod waiter_tracking;
 
 pub use model::LeaseDomain;

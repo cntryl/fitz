@@ -1,5 +1,6 @@
 //! Fitz Lease domain and payload codec.
 
+mod calendar;
 #[doc(hidden)]
 pub mod control;
 pub mod domain;

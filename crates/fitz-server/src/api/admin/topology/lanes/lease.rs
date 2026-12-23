@@ -1,9 +1,9 @@
 use crate::api::admin::list::LeaseInfo;
 use crate::api::admin::stats;
 use crate::api::admin::topology::helpers::{
-    add_broker_domain_flow, count_u64, count_usize, domain_node_id, saturating_usize,
-    scope_for_resource, scope_with_session, scoped_resource, session_node_id, top_resources,
-    topology_connection, topology_lane, topology_state,
+    add_broker_domain_flow, count_u64, count_usize, domain_node_id, scope_for_resource,
+    scope_with_session, scoped_resource, session_node_id, top_resources, topology_connection,
+    topology_lane, topology_state,
 };
 use crate::api::admin::topology::types::{
     TopologyConnectionBuilder, TopologyConnectionKind, TopologyLane, TopologyScopedResource,
@@ -15,11 +15,8 @@ pub(in crate::api::admin::topology) fn lease_lane(
     leases: &[LeaseInfo],
     connections: &mut TopologyConnectionBuilder,
 ) -> TopologyLane {
-    let pressure = stats.waiter_depth
-        + saturating_usize(stats.acquire_timeouts_total)
-        + saturating_usize(stats.failure_total);
     let activity = stats.operations_per_second > 0.0 || stats.leases_active > 0;
-    let lane_state = topology_state(&stats.diagnostics, pressure > 0, activity);
+    let lane_state = topology_state(&stats.diagnostics, stats.waiter_depth > 0, activity);
     let counters = vec![
         count_usize("leases", "Leases", stats.leases_active),
         count_usize("waiters", "Waiters", stats.waiter_depth),

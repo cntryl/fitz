@@ -65,7 +65,9 @@ pub(super) fn append_metrics(output: &mut String, runtime: &Runtime) {
     );
     output.push('\n');
 
-    output.push_str("# HELP fitz_lease_forced_releases_total Total lease releases forced by administrative or conflict handling paths\n");
+    output.push_str(
+        "# HELP fitz_lease_forced_releases_total Total leases ended because their TTL ran out\n",
+    );
     output.push_str("# TYPE fitz_lease_forced_releases_total counter\n");
     let _ = writeln!(
         output,

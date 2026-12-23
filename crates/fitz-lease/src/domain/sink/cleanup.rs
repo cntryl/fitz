@@ -24,30 +24,26 @@ impl SessionScoped for LeaseFamilyRuntime<'_> {
             });
         let removed_waiters = self.remove_session_waiters(session_id);
 
-        let mut removed_keys = Vec::with_capacity(tracked_keys.len());
-        if !tracked_keys.is_empty() {
-            let leases = &mut self.core.leases;
-            for key in tracked_keys {
-                if leases.remove(&key).is_some() {
-                    removed_keys.push(key);
-                }
+        let mut removed = Vec::with_capacity(tracked_keys.len());
+        for key in tracked_keys {
+            if let Some(state) = self.core.leases.remove(&key) {
+                removed.push((key, state));
             }
         }
 
         let removed_subscriptions = self.unsubscribe_all(session_id);
         self.remove_list_snapshots_for_session(session_id);
-        for key in &removed_keys {
-            self.remove_admin_lease(key);
-            self.notify_lease_change(key);
+        for (key, state) in &removed {
+            self.forget_lease(key, state, now);
         }
-        for key in &removed_keys {
+        for (key, _) in &removed {
             let _ = self.advance_waiter_queue(key, now);
         }
 
         tracing::debug!(
             domain = "lease",
             session = session_id,
-            count_removed = removed_keys.len(),
+            count_removed = removed.len(),
             waiters_removed = removed_waiters,
             subscriptions_removed = removed_subscriptions,
             "Lease: released all leases for disconnected session"
@@ -72,25 +68,11 @@ impl LeaseFamilyRuntime<'_> {
         }
 
         let mut removed = 0;
-        let pending_acquires = &mut self.core.pending_acquires;
-        let mut empty_keys = Vec::new();
-        for waiter_ref in waiter_refs {
-            if let Some(queue) = pending_acquires.get_mut(&waiter_ref.key) {
-                if let Some(index) = queue
-                    .iter()
-                    .position(|waiter| waiter.queued_token == waiter_ref.queued_token)
-                {
-                    queue.remove(index);
-                    removed += 1;
-                }
-                if queue.is_empty() {
-                    empty_keys.push(waiter_ref.key.clone());
-                }
+        for waiter in waiter_refs {
+            let queues = &mut self.core.pending_acquires;
+            if queues.remove(&waiter.key, waiter.queued_token).is_some() {
+                removed += 1;
             }
-        }
-
-        for key in empty_keys {
-            pending_acquires.remove(&key);
         }
 
         removed

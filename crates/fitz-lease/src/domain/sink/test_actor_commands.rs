@@ -28,6 +28,10 @@ impl LeaseDomain {
         self.inspect_primary_family_for_tests(|state| state.families.is_empty())
     }
 
+    pub(super) fn tracked_waiter_sessions_for_tests(&self) -> usize {
+        self.inspect_primary_family_for_tests(|state| state.session_waiters.len())
+    }
+
     pub(super) fn session_leases_contain_for_tests(&self, session_id: u64, key: &LeaseKey) -> bool {
         let key = key.clone();
         self.inspect_family_for_tests(key.family, move |state| {

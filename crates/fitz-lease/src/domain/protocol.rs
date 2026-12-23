@@ -27,14 +27,19 @@ pub const LEASE_LIST_MAX_PAGE_SIZE: u32 = 500;
 /// sessions and families at once; the least-recently-touched one is evicted
 /// past this bound (issue #219 §8 bounded work).
 pub(crate) const LEASE_LIST_MAX_SNAPSHOTS: usize = 256;
+/// One session's share of [`LEASE_LIST_MAX_SNAPSHOTS`]. Past it, a session
+/// evicts its own scans, so it cannot push out everyone else's.
+pub(crate) const LEASE_LIST_MAX_SNAPSHOTS_PER_SESSION: usize = LEASE_LIST_MAX_SNAPSHOTS / 4;
 /// Largest number of raw candidate leases a wildcard `LIST` scan examines
 /// (matching or not) while materializing its snapshot. A scan is a true
 /// point-in-time snapshot only if it is built from one atomic pass over the
 /// requesting family's current state, so this cannot be spread across
 /// multiple family-actor messages without letting concurrent
 /// acquire/release/expiry/renew activity add, remove, or change items the
-/// snapshot has already promised are fixed (issue #219 §2). A family whose
-/// candidate count exceeds this bound therefore fails the scan outright with
+/// snapshot has already promised are fixed (issue #219 §2). Candidates are
+/// the family's leases in the realm and area the selector names before its
+/// first wildcard. A selector
+/// whose candidate count exceeds this bound therefore fails the scan outright with
 /// a typed error asking the caller to narrow the selector, rather than
 /// silently doing unbounded work or silently weakening the snapshot
 /// guarantee.
@@ -108,23 +113,23 @@ pub struct LeaseListItem {
     pub renewals: u32,
 }
 
+const LEASE_SCHEME: &str = "lease://";
+
 /// Parsed lease identity
 ///
 /// Leases are uniquely identified by (`RouteFamily`, realm, area, resource):
 /// - `RouteFamily`: Routing isolation boundary (opaque u64)
 /// - realm/area/resource: Logical identity within the family
 ///
-/// `Ord` orders primarily by `family`, then realm/area/resource, so a
-/// `BTreeMap<LeaseKey, _>` keeps every family's leases in one contiguous,
-/// route-ordered range. `LIST` uses that range to scan only the requesting
-/// family's inventory (never another family's) and to resume a bounded scan
-/// deterministically across calls, without a separate sort step.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// Clones share one canonical route string, so indexing a lease by key in
+/// several places does not copy it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct LeaseKey {
     pub family: RouteFamily,
-    pub realm: String,
-    pub area: String,
-    pub resource: String,
+    /// Canonical `lease://{realm}/{area}/{resource}`.
+    route: Route,
+    realm_end: usize,
+    area_end: usize,
 }
 
 impl LeaseKey {
@@ -136,7 +141,7 @@ impl LeaseKey {
     /// Returns None if the route doesn't match the expected format.
     #[must_use]
     pub fn from_route(family: RouteFamily, route: &Route) -> Option<Self> {
-        Self::from_route_str(family, route.as_str())
+        Self::parse(family, route.as_str(), || route.clone())
     }
 
     /// Parse a route string into a lease key without constructing a `Route`.
@@ -147,38 +152,94 @@ impl LeaseKey {
     /// Returns None if the route doesn't match the expected format.
     #[must_use]
     pub fn from_route_str(family: RouteFamily, route: &str) -> Option<Self> {
-        let parts = route_exact_triplet(route)?;
+        Self::parse(family, route, || Route::from_ref(route))
+    }
 
-        if !parts.realm.is_empty()
-            && !parts.area.is_empty()
-            && !parts.resource.is_empty()
-            && !parts.realm.contains('*')
-            && !parts.area.contains('*')
-            && !parts.resource.contains('*')
+    /// Parse `route`, taking its `Route` from `canonical` if it is one already.
+    fn parse(family: RouteFamily, route: &str, canonical: impl FnOnce() -> Route) -> Option<Self> {
+        let parts = route_exact_triplet(route)?;
+        let (realm, area, resource) = (parts.realm, parts.area, parts.resource);
+        if [realm, area, resource]
+            .iter()
+            .any(|part| part.is_empty() || part.contains('*'))
         {
-            Some(LeaseKey {
+            return None;
+        }
+
+        let length = LEASE_SCHEME.len() + realm.len() + area.len() + resource.len() + 2;
+        if route.len() == length && route.starts_with(LEASE_SCHEME) {
+            let realm_end = LEASE_SCHEME.len() + realm.len();
+            Some(Self {
                 family,
-                realm: parts.realm.to_string(),
-                area: parts.area.to_string(),
-                resource: parts.resource.to_string(),
+                route: canonical(),
+                realm_end,
+                area_end: realm_end + 1 + area.len(),
             })
         } else {
-            None
+            Some(Self::from_parts(family, realm, area, resource))
         }
     }
 
-    /// Convert key back into a canonical lease route string (no operation suffix).
+    /// Build a key from its segments. Empty segments sort before every lease,
+    /// so they can bound a range.
+    #[must_use]
+    pub(crate) fn from_parts(family: RouteFamily, realm: &str, area: &str, resource: &str) -> Self {
+        let realm_end = LEASE_SCHEME.len() + realm.len();
+        Self {
+            family,
+            route: Route::new([LEASE_SCHEME, realm, "/", area, "/", resource].concat()),
+            realm_end,
+            area_end: realm_end + 1 + area.len(),
+        }
+    }
+
+    #[must_use]
+    pub fn realm(&self) -> &str {
+        &self.route.as_str()[LEASE_SCHEME.len()..self.realm_end]
+    }
+
+    #[must_use]
+    pub fn area(&self) -> &str {
+        &self.route.as_str()[self.realm_end + 1..self.area_end]
+    }
+
+    #[must_use]
+    pub fn resource(&self) -> &str {
+        &self.route.as_str()[self.area_end + 1..]
+    }
+
+    /// The canonical lease route (no operation suffix).
     #[must_use]
     pub fn to_route(&self) -> Route {
-        let mut s =
-            String::with_capacity(8 + self.realm.len() + self.area.len() + self.resource.len());
-        s.push_str("lease://");
-        s.push_str(&self.realm);
-        s.push('/');
-        s.push_str(&self.area);
-        s.push('/');
-        s.push_str(&self.resource);
-        Route::new(&s)
+        self.route.clone()
+    }
+}
+
+/// Orders by `family`, then realm, area and resource, so a
+/// `BTreeMap<LeaseKey, _>` keeps every family's leases in one contiguous,
+/// route-ordered range. `LIST` uses that range to scan only the requesting
+/// family's inventory (never another family's) and to resume a bounded scan
+/// deterministically across calls, without a separate sort step. Comparing
+/// whole routes would differ: `-` and `.` sort before the `/` separator.
+impl Ord for LeaseKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.family.cmp(&other.family).then_with(|| {
+            if (self.realm_end, self.area_end) == (other.realm_end, other.area_end) {
+                // The separators line up, so whole routes order like their
+                // segments and one comparison decides.
+                return self.route.as_str().cmp(other.route.as_str());
+            }
+            self.realm()
+                .cmp(other.realm())
+                .then_with(|| self.area().cmp(other.area()))
+                .then_with(|| self.resource().cmp(other.resource()))
+        })
+    }
+}
+
+impl PartialOrd for LeaseKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
     }
 }
 
@@ -243,6 +304,42 @@ mod tests {
     use fitz_core::runtime::routing::Route;
 
     #[test]
+    fn should_compare_keys_exactly_like_their_segments() {
+        // Arrange
+        let parts = ["", "/", "a", "a/", "a/b", "a-", "a.b", "b", "é", "\0", "*"];
+        let mut segments = Vec::new();
+        for realm in parts {
+            for area in parts {
+                segments.extend(parts.map(|resource| (1, realm, area, resource)));
+            }
+        }
+        segments.push((2, "a", "a", "a"));
+        let hasher = std::hash::RandomState::new();
+        let key = |(family, realm, area, resource): (u32, &str, &str, &str)| {
+            LeaseKey::from_parts(RouteFamily::new(family), realm, area, resource)
+        };
+
+        // Act
+        let mismatch = segments.iter().find_map(|&left| {
+            let left_key = key(left);
+            let same_parts = (left_key.realm(), left_key.area(), left_key.resource())
+                == (left.1, left.2, left.3);
+            let differs = segments.iter().find(|&&right| {
+                let right_key = key(right);
+                let same_hash = std::hash::BuildHasher::hash_one(&hasher, &left_key)
+                    == std::hash::BuildHasher::hash_one(&hasher, &right_key);
+                left_key.cmp(&right_key) != left.cmp(&right)
+                    || (left_key == right_key) != (left == right)
+                    || same_hash != (left == right)
+            });
+            (!same_parts || differs.is_some()).then_some((left, differs))
+        });
+
+        // Assert
+        assert_eq!(mismatch, None);
+    }
+
+    #[test]
     fn should_round_trip_logical_owner_id_through_session_scoping() {
         // Arrange
         let owners = ["owner1", ""];
@@ -297,9 +394,9 @@ mod tests {
         // Assert
         assert!(key.is_some());
         let key = key.unwrap();
-        assert_eq!(key.realm, "acme");
-        assert_eq!(key.area, "locks");
-        assert_eq!(key.resource, "db-migration");
+        assert_eq!(key.realm(), "acme");
+        assert_eq!(key.area(), "locks");
+        assert_eq!(key.resource(), "db-migration");
     }
 
     #[test]
@@ -314,9 +411,9 @@ mod tests {
         // Assert
         assert!(key.is_some());
         let key = key.unwrap();
-        assert_eq!(key.realm, "acme");
-        assert_eq!(key.area, "locks");
-        assert_eq!(key.resource, "db-migration");
+        assert_eq!(key.realm(), "acme");
+        assert_eq!(key.area(), "locks");
+        assert_eq!(key.resource(), "db-migration");
     }
 
     #[test]

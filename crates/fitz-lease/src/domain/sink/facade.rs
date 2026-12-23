@@ -11,7 +11,7 @@ use fitz_core::runtime::routing::RouteFamily;
 #[cfg(any(test, feature = "benchkit"))]
 use fitz_core::runtime::routing::{Route, RouteAddress};
 use fitz_core::runtime::{DeliveryError, FamilyActorLane, Router};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -43,9 +43,9 @@ impl LeaseFamilyState {
     fn new(config: &LeaseDomainConfig, route_family: RouteFamily) -> Self {
         Self {
             route_family,
-            leases: BTreeMap::new(),
+            leases: super::held_leases::HeldLeases::default(),
             session_leases: HashMap::new(),
-            pending_acquires: HashMap::new(),
+            pending_acquires: super::waiter_queues::WaiterQueues::default(),
             session_waiters: HashMap::new(),
             cleaned_up_sessions: fitz_core::runtime::CleanedUpSessions::new(
                 fitz_core::domains::DOMAIN_ACTOR_MAILBOX_CAPACITY,
@@ -309,7 +309,8 @@ impl LeaseDomain {
                 )
                 .is_err()
             {
-                return LeaseLiveCounts::default();
+                // A failed family holds nothing. The others still count.
+                continue;
             }
             let counts = reply_rx
                 .recv_timeout(LEASE_ACTOR_REPLY_TIMEOUT)
@@ -332,7 +333,7 @@ impl LeaseDomain {
                 )
                 .is_err()
             {
-                return Vec::new();
+                continue;
             }
             waiters.extend(
                 reply_rx
