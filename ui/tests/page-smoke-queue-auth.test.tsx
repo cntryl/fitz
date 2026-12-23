@@ -499,13 +499,14 @@ describe("admin page smoke tests", () => {
     expect(root.textContent).toContain("Replay message 42 in default / ops / primary.");
     expect(root.querySelector('[role="alertdialog"]')).toBeTruthy();
 
-    mocks.mutation.error = new Error("Replay service unavailable");
-    mocks.mutation.execute.mockRejectedValueOnce(new Error("Replay service unavailable"));
     const confirm = Array.from(root.querySelectorAll("button")).find(
       (button) => button.textContent === "Replay message",
     );
-    confirm?.click();
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    click(confirm!);
+    expect(mocks.mutation.inputs).toMatchObject([{ kind: "replay", message: { messageId: 42 } }]);
+    expect(root.querySelector('[role="alertdialog"]')?.textContent).toContain("Replaying...");
+    mocks.mutation.fail(new Error("Replay service unavailable"));
+    await vi.waitFor(() => expect(root.textContent).toContain("Replay failed"));
 
     expect(root.querySelector('[role="alertdialog"]')).toBeTruthy();
     expect(root.textContent).toContain("Replay failed");
@@ -514,50 +515,41 @@ describe("admin page smoke tests", () => {
   it("uses mutation-owned login pending and error states", async () => {
     const { default: Login } = await import("@/pages/auth/login");
 
-    mocks.mutation.pending = true;
-    let root = await mountRoute("/login", "/login", Login);
+    // Arrange
+    const root = await mountRoute("/login", "/login", Login);
+    const form = root.querySelector("form")!;
+    const username = form.querySelector<HTMLInputElement>("#username-field")!;
+    const password = form.querySelector<HTMLInputElement>("#password-field")!;
 
+    // Act
+    username.value = "root";
+    password.value = "test only";
+    submit(form);
+
+    // Assert
+    expect(mocks.mutation.inputs).toEqual([{ username: "root", password: "test only" }]);
     expect(root.textContent).toContain("Signing in...");
-
-    cleanupApp(root);
-    document.body.innerHTML = "";
-
-    mocks.mutation.pending = false;
-    mocks.mutation.error = new Error("Bad credentials");
-    root = await mountRoute("/login", "/login", Login);
-
-    expect(root.textContent).toContain("Bad credentials");
+    mocks.mutation.fail(new Error("Bad credentials"));
+    await vi.waitFor(() => expect(root.textContent).toContain("Bad credentials"));
+    expect(password.value).toBe("test only");
   });
-  it("starts logout on entry and exposes retry on error", async () => {
+
+  it("starts logout on entry and retries a failed sign-out", async () => {
+    // Arrange
     const { default: Logout } = await import("@/pages/auth/logout");
-
-    mocks.mutation.execute.mockImplementationOnce(() => new Promise<void>(() => {}));
-
-    let root = await mountRoute("/logout", "/logout", Logout);
-
-    expect(root.textContent).toContain("Fitz Admin");
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    expect(root.textContent).toContain("Signing out");
+    const root = await mountRoute("/logout", "/logout", Logout);
+    expect(mocks.mutation.inputs).toEqual([undefined]);
     expect(root.textContent).toContain("Clearing your Fitz Admin session.");
 
-    cleanupApp(root);
-    document.body.innerHTML = "";
-
-    mocks.mutation.execute.mockResolvedValueOnce(undefined);
-    root = await mountRoute("/logout", "/logout", Logout);
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-
-    expect(mocks.mutation.execute).toHaveBeenCalledWith(undefined);
-
-    cleanupApp(root);
-    document.body.innerHTML = "";
-
-    mocks.mutation.execute.mockRejectedValueOnce(new Error("Logout failed"));
-    root = await mountRoute("/logout", "/logout", Logout);
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-
-    expect(root.textContent).toContain("Sign out failed");
+    // Act
+    mocks.mutation.fail(new Error("Logout failed"));
+    await vi.waitFor(() => expect(root.textContent).toContain("Sign out failed"));
     expect(root.textContent).toContain("Logout failed");
-    expect(root.textContent).toContain("Retry");
+    click(root.querySelector("button")!);
+
+    // Assert
+    expect(mocks.mutation.inputs).toEqual([undefined, undefined]);
+    expect(root.textContent).toContain("Signing out");
+    expect(root.textContent).not.toContain("Logout failed");
   });
 });

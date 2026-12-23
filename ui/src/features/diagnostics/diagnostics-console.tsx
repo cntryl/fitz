@@ -8,6 +8,8 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  Skeleton,
+  VisuallyHidden,
 } from "@askrjs/themes/components";
 import DataTable, { type DataTableColumn } from "@/components/shared/data-table";
 import TitledCell from "@/components/shared/titled-cell";
@@ -45,7 +47,7 @@ interface InfrastructureRow {
   detail: string;
   href: string;
   signal: string;
-  value: string | number;
+  value: string | number | null;
 }
 
 interface DomainInternalRow {
@@ -92,9 +94,11 @@ function fixedRate(value: number) {
 
 function buildInfrastructureRows(
   system: SystemOverview,
+  topologyLoading: boolean,
   topology?: MessagingTopologyOverview | null,
   metrics?: MetricsOverview | null,
 ): InfrastructureRow[] {
+  const missingTopology = topologyLoading ? null : "Unavailable";
   return [
     {
       action: "Review sessions",
@@ -122,7 +126,7 @@ function buildInfrastructureRows(
       detail: "Route-family groups from the topology snapshot.",
       href: "/",
       signal: "Route families",
-      value: topology?.sessionGroups.length ?? "Loading",
+      value: topology?.sessionGroups.length ?? missingTopology,
     },
     {
       action: "Review topology",
@@ -131,7 +135,7 @@ function buildInfrastructureRows(
       signal: "Topology connections",
       value: topology
         ? `${formatNumber(topology.connections.total)}${topology.connections.truncated ? " truncated" : ""}`
-        : "Loading",
+        : missingTopology,
     },
     {
       action: "Open metrics",
@@ -145,7 +149,7 @@ function buildInfrastructureRows(
       detail: "Cumulative backpressure total exposed by topology diagnostics.",
       href: `${adminChildHref("diagnostics")}#diagnostic-hotspots`,
       signal: "Router backpressure total",
-      value: topology?.broker.routerBackpressureTotal ?? "Loading",
+      value: topology?.broker.routerBackpressureTotal ?? missingTopology,
     },
   ];
 }
@@ -320,14 +324,180 @@ function suggestedQueryKey(query: SuggestedQuery) {
 }
 
 function hotspotKey(hotspot: DiagnosticHotspot) {
-  return [
+  return JSON.stringify([
     hotspot.domain,
-    hotspot.realm ?? "any",
-    hotspot.area ?? "any",
-    hotspot.resource ?? "any",
+    hotspot.realm,
+    hotspot.area,
+    hotspot.resource,
     hotspot.current_stage,
-  ].join(":");
+  ]);
 }
+
+const infrastructureColumns: readonly DataTableColumn<InfrastructureRow>[] = [
+  {
+    id: "signal",
+    header: "Signal",
+    width: "52%",
+    cellComponent: ({ row }) => <TitledCell subtitle={row.detail}>{row.signal}</TitledCell>,
+  },
+  {
+    id: "value",
+    header: "Value",
+    width: "20%",
+    cellComponent: ({ row }) =>
+      row.value === null ? (
+        <>
+          <VisuallyHidden>Loading</VisuallyHidden>
+          <Skeleton width="4rem" />
+        </>
+      ) : (
+        <span class="diagnostics-value-cell">{row.value}</span>
+      ),
+  },
+  {
+    id: "action",
+    header: "Action",
+    width: "28%",
+    cellComponent: ({ row }) => (
+      <Link class="text-link" href={row.href}>
+        {row.action}
+      </Link>
+    ),
+  },
+];
+const domainColumns: readonly DataTableColumn<DomainInternalRow>[] = [
+  {
+    id: "domain",
+    header: "Domain",
+    width: "48%",
+    cellComponent: ({ row }) => (
+      <TitledCell subtitle={row.internals}>
+        <Link class="text-link" href={row.href}>
+          {row.domain}
+        </Link>
+      </TitledCell>
+    ),
+  },
+  {
+    id: "activity",
+    header: "Current activity",
+    width: "24%",
+    cellComponent: ({ row }) => <span>{formatNumber(row.activity)}</span>,
+  },
+  {
+    id: "cumulative-failures",
+    header: "Cumulative signals",
+    width: "28%",
+    cellComponent: ({ row }) => (
+      <Badge variant="outline">
+        {row.cumulativeFailures === null ? "--" : formatNumber(row.cumulativeFailures)}
+      </Badge>
+    ),
+  },
+];
+const hotspotColumns: readonly DataTableColumn<DiagnosticHotspot>[] = [
+  {
+    id: "scope",
+    header: "Route",
+    width: "56%",
+    cellComponent: ({ row }) => {
+      const href = hotspotHref(row);
+      const label = scopeText(row) || "Broker";
+
+      return (
+        <TitledCell
+          subtitle={row.explanation_hints[0] ?? row.likely_bottleneck ?? "Review diagnostics"}
+        >
+          {href ? (
+            <Link class="text-link" href={href}>
+              {label}
+            </Link>
+          ) : (
+            label
+          )}
+        </TitledCell>
+      );
+    },
+  },
+  {
+    id: "severity",
+    header: "Severity",
+    width: "18%",
+    cellComponent: ({ row }) => (
+      <Badge variant={badgeVariantForTone(severityTone(row.severity))}>{row.severity}</Badge>
+    ),
+  },
+  {
+    id: "stage",
+    header: "Stage",
+    width: "26%",
+    cellComponent: ({ row }) => (
+      <span class="domain-table-cell-truncate" title={row.current_stage}>
+        {row.current_stage}
+      </span>
+    ),
+  },
+];
+const suggestedColumns: readonly DataTableColumn<SuggestedQuery>[] = [
+  {
+    id: "priority",
+    header: "Priority",
+    width: "14%",
+    cellComponent: ({ row }) => <span>{row.priority}</span>,
+  },
+  {
+    id: "title",
+    header: "Query",
+    width: "50%",
+    cellComponent: ({ row }) => (
+      <TitledCell subtitle={row.remediation || row.rationale}>{row.title}</TitledCell>
+    ),
+  },
+  {
+    id: "endpoint",
+    header: "Endpoint",
+    width: "36%",
+    cellComponent: ({ row }) => (
+      <a
+        class="text-link diagnostics-code-cell"
+        href={row.endpoint}
+        target="_blank"
+        rel="noreferrer"
+      >
+        <code title={row.endpoint}>{row.endpoint}</code>
+      </a>
+    ),
+  },
+];
+const metricColumns: readonly DataTableColumn<MetricFamilyRow>[] = [
+  {
+    id: "name",
+    header: "Family",
+    width: "64%",
+    cellComponent: ({ row }) => (
+      <TitledCell subtitle={row.help}>
+        <Link
+          class="text-link"
+          href={`${adminChildHref("metrics")}?q=${encodeURIComponent(row.name)}`}
+        >
+          {row.name}
+        </Link>
+      </TitledCell>
+    ),
+  },
+  {
+    id: "type",
+    header: "Type",
+    width: "18%",
+    cellComponent: ({ row }) => <span>{row.type}</span>,
+  },
+  {
+    id: "samples",
+    header: "Samples",
+    width: "18%",
+    cellComponent: ({ row }) => <span>{formatNumber(row.samples)}</span>,
+  },
+];
 
 export default function DiagnosticsConsole({
   metrics,
@@ -347,168 +517,11 @@ export default function DiagnosticsConsole({
     incident.status === "healthy" || incident.severity === "informational"
       ? null
       : incident.recommended_next_query;
-  const infrastructureRows = buildInfrastructureRows(system, topology, metrics);
+  const infrastructureRows = buildInfrastructureRows(system, topologyLoading, topology, metrics);
   const domainRows = buildDomainRows(system);
   const hotspots = hotspotsFrom(system, topology);
   const suggestedQueries = suggestedQueriesFrom(system, topology);
   const familyRows = metricFamilyRows(metrics);
-  const infrastructureColumns: readonly DataTableColumn<InfrastructureRow>[] = [
-    {
-      id: "signal",
-      header: "Signal",
-      width: "52%",
-      cellComponent: ({ row }) => <TitledCell subtitle={row.detail}>{row.signal}</TitledCell>,
-    },
-    {
-      id: "value",
-      header: "Value",
-      width: "20%",
-      cellComponent: ({ row }) => <span class="diagnostics-value-cell">{row.value}</span>,
-    },
-    {
-      id: "action",
-      header: "Action",
-      width: "28%",
-      cellComponent: ({ row }) => (
-        <Link class="text-link" href={row.href}>
-          {row.action}
-        </Link>
-      ),
-    },
-  ];
-  const domainColumns: readonly DataTableColumn<DomainInternalRow>[] = [
-    {
-      id: "domain",
-      header: "Domain",
-      width: "48%",
-      cellComponent: ({ row }) => (
-        <TitledCell subtitle={row.internals}>
-          <Link class="text-link" href={row.href}>
-            {row.domain}
-          </Link>
-        </TitledCell>
-      ),
-    },
-    {
-      id: "activity",
-      header: "Current activity",
-      width: "24%",
-      cellComponent: ({ row }) => <span>{formatNumber(row.activity)}</span>,
-    },
-    {
-      id: "cumulative-failures",
-      header: "Cumulative signals",
-      width: "28%",
-      cellComponent: ({ row }) => (
-        <Badge variant="outline">
-          {row.cumulativeFailures === null ? "--" : formatNumber(row.cumulativeFailures)}
-        </Badge>
-      ),
-    },
-  ];
-  const hotspotColumns: readonly DataTableColumn<DiagnosticHotspot>[] = [
-    {
-      id: "scope",
-      header: "Route",
-      width: "56%",
-      cellComponent: ({ row }) => {
-        const href = hotspotHref(row);
-        const label = scopeText(row) || "Broker";
-
-        return (
-          <TitledCell
-            subtitle={row.explanation_hints[0] ?? row.likely_bottleneck ?? "Review diagnostics"}
-          >
-            {href ? (
-              <Link class="text-link" href={href}>
-                {label}
-              </Link>
-            ) : (
-              label
-            )}
-          </TitledCell>
-        );
-      },
-    },
-    {
-      id: "severity",
-      header: "Severity",
-      width: "18%",
-      cellComponent: ({ row }) => (
-        <Badge variant={badgeVariantForTone(severityTone(row.severity))}>{row.severity}</Badge>
-      ),
-    },
-    {
-      id: "stage",
-      header: "Stage",
-      width: "26%",
-      cellComponent: ({ row }) => (
-        <span class="domain-table-cell-truncate" title={row.current_stage}>
-          {row.current_stage}
-        </span>
-      ),
-    },
-  ];
-  const suggestedColumns: readonly DataTableColumn<SuggestedQuery>[] = [
-    {
-      id: "priority",
-      header: "Priority",
-      width: "14%",
-      cellComponent: ({ row }) => <span>{row.priority}</span>,
-    },
-    {
-      id: "title",
-      header: "Query",
-      width: "50%",
-      cellComponent: ({ row }) => (
-        <TitledCell subtitle={row.remediation || row.rationale}>{row.title}</TitledCell>
-      ),
-    },
-    {
-      id: "endpoint",
-      header: "Endpoint",
-      width: "36%",
-      cellComponent: ({ row }) => (
-        <a
-          class="text-link diagnostics-code-cell"
-          href={row.endpoint}
-          target="_blank"
-          rel="noreferrer"
-        >
-          <code title={row.endpoint}>{row.endpoint}</code>
-        </a>
-      ),
-    },
-  ];
-  const metricColumns: readonly DataTableColumn<MetricFamilyRow>[] = [
-    {
-      id: "name",
-      header: "Family",
-      width: "64%",
-      cellComponent: ({ row }) => (
-        <TitledCell subtitle={row.help}>
-          <Link
-            class="text-link"
-            href={`${adminChildHref("metrics")}?q=${encodeURIComponent(row.name)}`}
-          >
-            {row.name}
-          </Link>
-        </TitledCell>
-      ),
-    },
-    {
-      id: "type",
-      header: "Type",
-      width: "18%",
-      cellComponent: ({ row }) => <span>{row.type}</span>,
-    },
-    {
-      id: "samples",
-      header: "Samples",
-      width: "18%",
-      cellComponent: ({ row }) => <span>{formatNumber(row.samples)}</span>,
-    },
-  ];
 
   return (
     <Block direction="column" gap="sm">

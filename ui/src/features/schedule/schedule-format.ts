@@ -1,15 +1,5 @@
 import { formatRelativeTime, formatTimestamp } from "@/shared/format";
 
-export function decodeScheduleParam(value: string | undefined) {
-  if (!value) return "";
-
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
-
 export function formatScheduleTimestamp(value?: string | null) {
   return value ? formatTimestamp(value) : "--";
 }

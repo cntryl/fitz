@@ -5,40 +5,35 @@ import {
   queueAreaQueryKey,
   queueDeadLettersQueryPrefix,
   queueOverviewQueryKey,
+  queueInventoryQueryKey,
   queueRealmQueryKey,
 } from "./queue-query";
-import {
-  queueResourceInflightQueryKey,
-  queueResourceQueryKey,
-  queueResourceTimelineQueryKey,
-} from "./queue-resource-query";
+import { queueResourceQueryKey } from "./queue-resource-query";
 
-export function affectedQueueKeys(resourceRef: QueueResourceRef) {
+export interface DeadLetterAction {
+  kind: "replay" | "purge";
+  message: DeadLetterMessage;
+}
+
+export function affectedQueueKeys(resourceRef: QueueResourceRef, family: string) {
   return [
-    queueOverviewQueryKey(),
-    queueRealmQueryKey(resourceRef.realm),
-    queueAreaQueryKey(resourceRef.realm, resourceRef.area),
-    queueResourceQueryKey(resourceRef),
-    queueResourceInflightQueryKey(resourceRef),
-    queueResourceTimelineQueryKey(resourceRef),
-    queueDeadLettersQueryPrefix(resourceRef),
+    queueOverviewQueryKey(family),
+    queueInventoryQueryKey(family),
+    queueRealmQueryKey(resourceRef.realm, family),
+    queueAreaQueryKey(resourceRef.realm, resourceRef.area, family),
+    // The resource prefix includes inflight and timeline reads.
+    queueResourceQueryKey(resourceRef, family),
+    queueDeadLettersQueryPrefix(resourceRef, family),
   ];
 }
 
-export function createReplayQueueDeadLetterMutation(resourceRef: QueueResourceRef) {
-  return createMutation<DeadLetterMessage, boolean>({
-    action: async (message, { signal }) =>
-      queueService.replayDeadLetter(resourceRef, message.messageId, message.family, { signal }),
-    affects: () => affectedQueueKeys(resourceRef),
-    afterSuccess: "invalidate",
-  });
-}
-
-export function createPurgeQueueDeadLetterMutation(resourceRef: QueueResourceRef) {
-  return createMutation<DeadLetterMessage, boolean>({
-    action: async (message, { signal }) =>
-      queueService.purgeDeadLetter(resourceRef, message.messageId, message.family, { signal }),
-    affects: () => affectedQueueKeys(resourceRef),
+export function createDeadLetterMutation(resourceRef: QueueResourceRef) {
+  return createMutation<DeadLetterAction, boolean>({
+    action: ({ kind, message }, { signal }) => {
+      const run = kind === "replay" ? queueService.replayDeadLetter : queueService.purgeDeadLetter;
+      return run(resourceRef, message.messageId, message.family, { signal });
+    },
+    affects: ({ message }) => affectedQueueKeys(resourceRef, String(message.family)),
     afterSuccess: "invalidate",
   });
 }

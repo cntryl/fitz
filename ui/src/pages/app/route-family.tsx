@@ -1,9 +1,9 @@
 import { For } from "@askrjs/askr/control";
 import { task } from "@askrjs/askr/resources";
-import { Link } from "@askrjs/askr/router";
+import { currentRoute, Link } from "@askrjs/askr/router";
 import { NetworkIcon } from "@askrjs/lucide";
 import { Button, Main, PageHeader, Block } from "@askrjs/themes/components";
-import { pathWithRouteFamily } from "@/shared/navigation/domains";
+import { routeFamilyLinks } from "@/shared/navigation/domains";
 import { manageRoutePageContext } from "@/components/shared/domain-page-frame";
 import {
   QueryEmptyState,
@@ -13,15 +13,8 @@ import {
 import { useOperatorScope, type RouteFamilyOption } from "@/shared/operator-scope";
 import { routeFamilyIconSlot } from "@/shared/route-family-appearance";
 
-function selectorTarget(routeFamilyId: string) {
-  if (typeof window === "undefined") {
-    return pathWithRouteFamily("/", routeFamilyId);
-  }
-
-  return `${pathWithRouteFamily(window.location.pathname, routeFamilyId)}${window.location.search}${window.location.hash}`;
-}
-
 function RouteFamilyList({ routeFamilies }: { routeFamilies: RouteFamilyOption[] }) {
+  const selectorTarget = routeFamilyLinks(currentRoute());
   return (
     <ul class="route-family-list">
       <For each={routeFamilies} by={(family) => family.id}>
@@ -91,7 +84,7 @@ export default function RouteFamilySelectorPage() {
         />
 
         {operator.routeFamilyState === "loading" ? (
-          <QueryLoadingState description="Loading available Route Families..." />
+          <QueryLoadingState layout="list" description="Loading available Route Families..." />
         ) : null}
         {operator.routeFamilyState === "error" ? (
           <QueryErrorState

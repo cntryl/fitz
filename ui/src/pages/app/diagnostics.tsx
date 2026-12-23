@@ -16,12 +16,10 @@ import { formatRelativeTime } from "@/shared/format";
 import { useOperatorScope } from "@/shared/operator-scope";
 
 function DiagnosticsSearchResults({
-  active,
   query,
   routeFamilyId,
   routeFamilyLabel,
 }: {
-  active: boolean;
   query: string;
   routeFamilyId: string;
   routeFamilyLabel: string;
@@ -33,7 +31,7 @@ function DiagnosticsSearchResults({
   });
 
   return (
-    <div data-diagnostics-search-results hidden={!active}>
+    <div data-diagnostics-search-results>
       <SearchResultsPanel
         error={search.error}
         loading={search.loading && !search.data}
@@ -52,13 +50,12 @@ export default function DiagnosticsPage() {
   const metrics = createMetricsOverviewQuery();
   const topology = createMessagingTopologyQuery();
   const operator = useOperatorScope();
-  const searchQuery = route.query.get("q");
+  const searchQuery = route.query.get("q")?.trim() ?? "";
   const searchRouteFamily =
     route.query.get("route_family") ??
     route.query.get("routeFamily") ??
     operator.selectedRouteFamilyId;
-  const [searchDraft, setSearchDraft] = state(searchQuery ?? "");
-  const [submittedSearch, setSubmittedSearch] = state(searchQuery ?? "");
+  const [searchDraft, setSearchDraft] = state(searchQuery);
   const data = system.data;
   const refreshing = system.refreshing || metrics.refreshing || topology.refreshing;
   const stale = system.stale || metrics.stale || topology.stale;
@@ -67,9 +64,7 @@ export default function DiagnosticsPage() {
   );
 
   onRouteChange((current) => {
-    const query = current.query.get("q") ?? "";
-    setSearchDraft(query);
-    setSubmittedSearch(query);
+    setSearchDraft(current.query.get("q")?.trim() ?? "");
   });
 
   function refreshDiagnostics() {
@@ -82,13 +77,11 @@ export default function DiagnosticsPage() {
     event.preventDefault();
     const query = searchDraft().trim();
 
-    setSubmittedSearch(query);
     updateRouteQuery({ q: query || null }, { history: "push" });
   }
 
   function clearSearch() {
     setSearchDraft("");
-    setSubmittedSearch("");
     updateRouteQuery({ q: null }, { history: "push" });
   }
 
@@ -148,7 +141,7 @@ export default function DiagnosticsPage() {
                   aria-label="Search diagnostics"
                   name="diagnostics-query"
                   type="search"
-                  value={searchDraft()}
+                  value={() => searchDraft()}
                   onInput={(event: Event) =>
                     setSearchDraft((event.target as HTMLInputElement).value)
                   }
@@ -164,18 +157,19 @@ export default function DiagnosticsPage() {
           </form>
         </section>
 
-        <DiagnosticsSearchResults
-          active={Boolean(submittedSearch())}
-          query={submittedSearch()}
-          routeFamilyId={searchRouteFamily}
-          routeFamilyLabel={
-            operator.routeFamilies.find((family) => family.id === searchRouteFamily)?.label ??
-            operator.selectedRouteFamily.label
-          }
-        />
+        <Show when={searchQuery}>
+          <DiagnosticsSearchResults
+            query={searchQuery}
+            routeFamilyId={searchRouteFamily}
+            routeFamilyLabel={
+              operator.routeFamilies.find((family) => family.id === searchRouteFamily)?.label ??
+              operator.selectedRouteFamily.label
+            }
+          />
+        </Show>
 
         <Show when={!data && system.loading}>
-          <QueryLoadingState description="Loading broker diagnostics..." />
+          <QueryLoadingState layout="summary" description="Loading broker diagnostics..." />
         </Show>
 
         <Show when={!data && system.error}>

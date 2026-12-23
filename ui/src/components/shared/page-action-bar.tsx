@@ -20,15 +20,13 @@ export default function PageActionBar({
   description,
   label = "Page actions",
 }: PageActionBarProps) {
-  const actionItems = [...actions];
-
   return (
     <Show when={actions.length > 0 || Boolean(description)}>
       <section class="page-action-bar" aria-label={label}>
         {description ? <p>{description}</p> : null}
         <Show when={actions.length > 0}>
           <div class="page-action-bar-actions">
-            <For each={actionItems} by={(action) => `${action.label}:${action.href ?? "button"}`}>
+            <For each={actions} by={(action) => `${action.label}:${action.href ?? "button"}`}>
               {(action) =>
                 action.href ? (
                   <Link class="page-action-link" href={action.href}>

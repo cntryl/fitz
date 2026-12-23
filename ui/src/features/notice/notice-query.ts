@@ -11,7 +11,7 @@ import { currentRouteFamilySegment } from "@/shared/navigation/domains";
 
 const noticeQueries = queryScope("notice");
 
-export const NOTICE_OVERVIEW_KEY = noticeQueries.key("overview", currentRouteFamilySegment());
+export const NOTICE_OVERVIEW_KEY = noticeQueries.prefix("overview");
 
 export function noticeOverviewQueryKey(family = currentRouteFamilySegment()) {
   return noticeQueries.key("overview", family);

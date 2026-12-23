@@ -8,7 +8,6 @@ import DomainDrilldownTable, {
 import DomainHeader from "@/components/shared/domain-header";
 import DomainPageFrame from "@/components/shared/domain-page-frame";
 import {
-  decodeRouteParam,
   ROUTE_SEARCH_QUERY_PARAM,
   setRouteSearchQuery,
 } from "@/components/shared/domain-resource-inventory-table";
@@ -53,8 +52,7 @@ const metrics: readonly DomainDrilldownMetricColumn<StreamInventoryEntry>[] = [
 
 export default function StreamPage() {
   const route = currentRoute();
-  const realm = decodeRouteParam(route.params.realm);
-  const area = decodeRouteParam(route.params.area);
+  const { realm, area } = route.params;
   const after = route.query.get("after") || undefined;
   const inventory = createStreamInventoryQuery({ after, area, realm });
   const page = inventory.data;
@@ -100,7 +98,7 @@ export default function StreamPage() {
           }}
         />
         {!page && inventory.loading ? (
-          <QueryLoadingState description="Loading stream inventory..." />
+          <QueryLoadingState layout="inventory" description="Loading stream inventory..." />
         ) : null}
         {inventory.error ? (
           <QueryErrorState

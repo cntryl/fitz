@@ -1,4 +1,4 @@
-import { currentRoute } from "@askrjs/askr/router";
+import { currentRoute, type RouteQuery, type RouteSnapshot } from "@askrjs/askr/router";
 import {
   DatabaseIcon,
   FileLockIcon,
@@ -85,7 +85,7 @@ export function routeFamilyFromPath(path: string) {
     return null;
   }
 
-  return decodeURIComponent(parts[1]);
+  return parts[1];
 }
 
 export function currentRouteFamilySegment() {
@@ -125,6 +125,20 @@ export function adminChildHref(path: string, family = currentRouteFamilySegment(
   const child = path.replace(/^\/+/, "");
 
   return child ? `${adminHref(family)}/${child}` : adminHref(family);
+}
+
+export function routeSearchParams(query: RouteQuery) {
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(query.toJSON())) {
+    for (const item of Array.isArray(value) ? value : [value]) params.append(name, item);
+  }
+  return params;
+}
+
+export function routeFamilyLinks(route: RouteSnapshot) {
+  const search = routeSearchParams(route.query).toString();
+  const suffix = (search ? `?${search}` : "") + (route.hash ?? "");
+  return (family: string) => pathWithRouteFamily(route.path, family) + suffix;
 }
 
 export function pathWithRouteFamily(path: string, family: string) {

@@ -7,12 +7,8 @@ import {
   QueryLoadingState,
   QueryRefreshingState,
 } from "@/components/shared/query-state";
-import {
-  createPurgeQueueDeadLetterMutation,
-  createReplayQueueDeadLetterMutation,
-} from "@/features/queue/queue-actions";
+import { createDeadLetterMutation, type DeadLetterAction } from "./queue-actions";
 import QueueDeadLetterDialog from "@/features/queue/queue-dead-letter-dialog";
-import type { DeadLetterMessage } from "@/features/queue/queue-models";
 import { createQueueDeadLettersQuery } from "@/features/queue/queue-query";
 import type { QueueResourceRef } from "@/features/queue/queue-resource-models";
 import {
@@ -36,40 +32,19 @@ export default function QueueResourceMessages({
 }: QueueResourceMessagesProps) {
   const inflightQuery = createQueueResourceInflightQuery(resourceRef);
   const deadLettersQuery = createQueueDeadLettersQuery(resourceRef);
-  const replayMutation = createReplayQueueDeadLetterMutation(resourceRef);
-  const purgeMutation = createPurgeQueueDeadLetterMutation(resourceRef);
-  const [actionMessageId, setActionMessageId] = state<number | null>(null);
-  const [actionKind, setActionKind] = state<"replay" | "purge" | null>(null);
-  const [confirmMessage, setConfirmMessage] = state<DeadLetterMessage | null>(null);
-  const [confirmKind, setConfirmKind] = state<"replay" | "purge" | null>(null);
-  const actionError = replayMutation.error ?? purgeMutation.error;
-  const actionPending = actionKind() !== null;
+  const action = createDeadLetterMutation(resourceRef);
+  const confirmation = state<DeadLetterAction | null>(null);
+  const pending = action.pending ? confirmation() : null;
   const refreshing = inflightQuery.refreshing || deadLettersQuery.refreshing;
 
-  function openDeadLetterConfirmation(kind: "replay" | "purge", message: DeadLetterMessage) {
-    setConfirmKind(kind);
-    setConfirmMessage(message);
-  }
-
-  async function runDeadLetterAction(kind: "replay" | "purge", message: DeadLetterMessage) {
-    replayMutation.reset();
-    purgeMutation.reset();
-    setActionMessageId(message.messageId);
-    setActionKind(kind);
-
+  async function runDeadLetterAction() {
+    const request = confirmation();
+    if (!request || action.pending) return;
     try {
-      if (kind === "replay") {
-        await replayMutation.execute(message);
-      } else {
-        await purgeMutation.execute(message);
-      }
-      setConfirmKind(null);
-      setConfirmMessage(null);
+      await action.execute(request);
+      confirmation.set(null);
     } catch {
-      return;
-    } finally {
-      setActionKind(null);
-      setActionMessageId(null);
+      // Keep the failed action available for retry in the dialog.
     }
   }
 
@@ -103,17 +78,14 @@ export default function QueueResourceMessages({
             onRetry={() => deadLettersQuery.refresh()}
           />
         </Show>
-        <Show when={actionError}>
-          <QueryErrorState error={actionError} />
-        </Show>
         <Show when={deadLettersQuery.data}>
           {(messages) => (
             <QueueResourceDeadLettersPanel
               messages={messages}
-              onReplay={(message) => openDeadLetterConfirmation("replay", message)}
-              onPurge={(message) => openDeadLetterConfirmation("purge", message)}
-              pendingAction={actionKind()}
-              pendingMessageId={actionMessageId()}
+              onReplay={(message) => confirmation.set({ kind: "replay", message })}
+              onPurge={(message) => confirmation.set({ kind: "purge", message })}
+              pendingAction={pending?.kind ?? null}
+              pendingMessageId={pending?.message.messageId ?? null}
             />
           )}
         </Show>
@@ -139,17 +111,16 @@ export default function QueueResourceMessages({
       </Block>
 
       <QueueDeadLetterDialog
-        actionError={actionError}
-        actionPending={actionPending}
-        confirmationKind={confirmKind()}
-        confirmationMessage={confirmMessage()}
+        actionError={action.error}
+        actionPending={action.pending}
+        confirmation={confirmation()}
         onOpenChange={(open) => {
-          if (!open && !actionPending) {
-            setConfirmKind(null);
-            setConfirmMessage(null);
+          if (!open && !action.pending) {
+            action.reset();
+            confirmation.set(null);
           }
         }}
-        onRunAction={(kind, message) => void runDeadLetterAction(kind, message)}
+        onRunAction={runDeadLetterAction}
         scopeLabel={scopeLabel}
       />
     </Block>

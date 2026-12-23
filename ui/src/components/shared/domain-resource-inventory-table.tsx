@@ -59,7 +59,7 @@ export interface PureDomainResourceInventoryTableProps {
   onRowOpen: (row: DomainResourceInventoryRow) => void;
   onSearchChange: (value: string) => void;
   rowHref: (row: DomainResourceInventoryRow) => string;
-  rows: DomainResourceInventoryRow[];
+  rows: readonly DomainResourceInventoryRow[];
   searchValue: string;
   title: string;
 }
@@ -90,21 +90,12 @@ export function scopeDomainResourceInventoryRows(
   rows: readonly DomainResourceInventoryRow[],
   scope: DomainResourceInventoryScope,
 ) {
+  if (scope.realm === undefined && scope.area === undefined) return rows;
   return rows.filter(
     (row) =>
       (scope.realm === undefined || row.realm === scope.realm) &&
       (scope.area === undefined || row.area === scope.area),
   );
-}
-
-export function decodeRouteParam(value: string | undefined) {
-  if (!value) return undefined;
-
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
 }
 
 export function setRouteSearchQuery(routeSearchParam: string, value: string) {
@@ -149,7 +140,7 @@ export function PureDomainResourceInventoryTable({
         formatFitzRoute(domain, domain === "schedule" ? { ...row, operation: undefined } : row)
       }
       rowHref={rowHref}
-      rowKey={(row) => `${row.realm}:${row.area}:${row.resource}:${row.operation ?? ""}`}
+      rowKey={(row) => JSON.stringify([row.realm, row.area, row.resource, row.operation])}
       rows={rows}
       searchLabel={`Search ${title}`}
       searchText={(row) => routeSearchText(domain, row)}
@@ -170,10 +161,7 @@ export default function DomainResourceInventoryTable({
 }: DomainResourceInventoryTableProps) {
   const route = currentRoute();
   const searchQuery = route.query.get(routeSearchParam) ?? "";
-  const routeScope = scope ?? {
-    area: decodeRouteParam(route.params.area),
-    realm: decodeRouteParam(route.params.realm),
-  };
+  const routeScope = scope ?? route.params;
   const rows = scopeDomainResourceInventoryRows(domainResourceInventoryRows(inventory), routeScope);
   const resourceHref = (row: DomainResourceInventoryRow) => domainResourceHref(domain, row);
 

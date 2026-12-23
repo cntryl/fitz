@@ -47,7 +47,7 @@ export default function DomainScopeInventoryTable({
       primaryHeader="Route"
       primaryText={(row) => formatFitzRoute(domain, { area: row.area, realm: row.realm })}
       rowHref={scopeHref}
-      rowKey={(row) => `${row.realm}:${row.area ?? ""}`}
+      rowKey={scopeHref}
       rows={scopeRows}
       searchLabel={showingAreas ? "Search areas" : "Search realms"}
       searchValue={searchValue}
