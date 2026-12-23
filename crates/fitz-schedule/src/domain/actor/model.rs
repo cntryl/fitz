@@ -62,6 +62,16 @@ pub(super) struct PendingScheduleFire {
     pub(super) previous_fire_ms: u64,
 }
 
+/// What a load does with definitions whose fire time has already passed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OverdueLoad {
+    /// Process start: skip occurrences missed while the broker was down.
+    SkipForward,
+    /// Reload while running: the occurrence is still owed, so keep its fire
+    /// time and let the next scan claim it.
+    KeepDue,
+}
+
 pub(super) struct PendingClaim {
     pub(super) payload: Bytes,
     pub(super) delivery_mode: ScheduleDeliveryMode,
@@ -74,7 +84,7 @@ pub(super) struct PendingClaim {
 /// restart and downtime through Midge. Live subscriptions and live notify
 /// routing stay session-scoped and ephemeral. The in-memory heap is only a
 /// derived accelerator: authoritative state lives in the persisted definition
-/// row, and the due index can always be rebuilt from those durable definitions.
+/// row, and the heap is rebuilt from those rows on every load.
 pub struct ScheduleActor {
     /// `RouteFamily` for storage column family mapping.
     pub(super) family: RouteFamily,
@@ -111,6 +121,6 @@ pub struct ScheduleActor {
     pub(super) pending_fire_times_by_route: FastMap<String, BTreeSet<u64>>,
     /// Injected wall-clock and monotonic time source.
     pub(super) clock: Arc<dyn Clock>,
-    /// Number of schedules normalized forward during the last preload.
+    /// Number of schedules normalized forward when this process started.
     pub(super) overdue_normalizations: u64,
 }

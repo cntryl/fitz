@@ -1,7 +1,7 @@
 use super::model::{
     ScheduleBatchInsert, ScheduleDefinitionData, ScheduleFireClaim, ScheduleInsert,
-    SchedulePendingFireClaimAck, SchedulePersistenceError, ScheduleStore, BODY_PREFIX,
-    DEFINITION_PREFIX, DUE_PREFIX, PENDING_FIRE_PREFIX,
+    ScheduleNormalization, SchedulePendingFireClaimAck, SchedulePersistenceError, ScheduleStore,
+    BODY_PREFIX, DEFINITION_PREFIX, DUE_PREFIX, PENDING_FIRE_PREFIX,
 };
 use crate::domain::route_grammar::parse_concrete_schedule_route;
 use fitz_storage::domains::WritePolicy;
@@ -56,8 +56,8 @@ impl ScheduleStore {
             }
         }
 
-        // The durable definition row is authoritative. Live actors use their in-memory
-        // ready heap and `load_all()` rebuilds the due index on restart.
+        // The durable definition row is authoritative. Actors build their in-memory
+        // ready heap from it, so no due row is written.
 
         self.commit_or_inject(txn, write_policy)?;
         Ok(due_key)
@@ -111,6 +111,35 @@ impl ScheduleStore {
             }
         }
 
+        self.commit_or_inject(txn, write_policy)
+    }
+
+    /// Persist new timing for existing definitions in one transaction. Bodies
+    /// are left alone, so the transaction does not grow with payload size.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when any write or the transaction commit fails.
+    pub fn normalize_batch(
+        &self,
+        cf_id: u64,
+        items: &[ScheduleNormalization],
+        write_policy: WritePolicy,
+    ) -> Result<(), SchedulePersistenceError> {
+        let cf_id_u32 = Self::u64_to_u32_saturating(cf_id)?;
+        let mut txn = self
+            .db
+            .begin_tx(cf_id_u32, cntryl_midge::TransactionMode::ReadWrite)
+            .map_err(|error| SchedulePersistenceError::midge("begin_tx failed", error))?;
+        for item in items {
+            Self::put_definition_metadata(
+                &mut txn,
+                &item.route,
+                item.next_fire_ms,
+                item.last_fire_ms,
+                item.executions_total,
+            )?;
+        }
         self.commit_or_inject(txn, write_policy)
     }
 

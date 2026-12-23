@@ -40,13 +40,7 @@ impl ScheduleActor {
         if self.reconciled_commit_generation == self.store.unknown_commit_generation() {
             return Ok(false);
         }
-        let recovered = Self::try_new_with_clock(
-            self.family,
-            self.store.clone(),
-            self.write_policy,
-            self.clock.clone(),
-        )?;
-        *self = recovered;
+        self.reload_from_store()?;
         Ok(true)
     }
 

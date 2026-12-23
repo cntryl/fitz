@@ -172,6 +172,11 @@ fn should_fail_closed_given_impossible_persisted_cron() {
     assert!(error.contains(route));
     assert!(error.contains(cron));
     assert!(error.contains("no possible fire time"));
+    assert_eq!(
+        crate::domain::ScheduleFailure::operation_error(error).category,
+        crate::domain::ScheduleFailureCategory::Backend,
+        "an unusable stored row is not a bad request"
+    );
 }
 
 #[test]
@@ -642,4 +647,12 @@ mod cache_retention;
 
 mod invariants;
 
+mod late_commit;
+
+mod route_alias;
+
+mod startup_load;
+
 mod state_model;
+
+mod unknown_commit;

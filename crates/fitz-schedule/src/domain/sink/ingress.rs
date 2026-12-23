@@ -230,7 +230,12 @@ impl ScheduleDomainRuntime<'_> {
 
         debug_assert_eq!(route_family, self.core.route_family);
         let mut family_actor = self.core.actor.take();
-        let actor = match self.get_or_create_actor(&mut family_actor) {
+        // An unknown commit outcome leaves the actor's state stale until it is
+        // reloaded. Reload before answering, so no reply describes stale state.
+        let current_actor = self
+            .get_or_create_actor(&mut family_actor)
+            .and_then(|actor| actor.reconcile_unknown_commit().map(|_| actor));
+        let actor = match current_actor {
             Ok(actor) => actor,
             Err(error) => {
                 self.core.actor = family_actor;

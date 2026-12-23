@@ -10,6 +10,7 @@ enum Operation {
     Scan,
     Ack(u8),
     Recreate,
+    Reload,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -26,6 +27,7 @@ fn operation() -> impl Strategy<Value = Operation> {
         Just(Operation::Scan),
         (0_u8..3).prop_map(Operation::Ack),
         Just(Operation::Recreate),
+        Just(Operation::Reload),
     ]
 }
 
@@ -98,10 +100,14 @@ proptest! {
                 }
                 Operation::Recreate => {
                     actor = new_actor(engine.clone(), clock.clone());
-                    actor.preload_from_store_at(clock.now_instant()).expect("reconstruct from retained engine");
+                    actor.preload_from_store_at(clock.now_instant(), model::OverdueLoad::SkipForward).expect("reconstruct from retained engine");
                     for definition in definitions.values_mut() {
                         if definition.due <= now { definition.due = now / 60_000 * 60_000 + 60_000; }
                     }
+                }
+                Operation::Reload => {
+                    actor.store.mark_unknown_commit_outcome();
+                    prop_assert!(actor.reconcile_unknown_commit().expect("reload running actor"));
                 }
             }
 

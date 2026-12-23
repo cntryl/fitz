@@ -48,6 +48,32 @@ fn should_reject_concrete_schedule_route_given_missing_operation() {
 }
 
 #[test]
+fn should_reject_concrete_schedule_route_given_empty_segment() {
+    // Arrange
+    let routes = [
+        "schedule:///acme/billing/invoice/send",
+        "schedule:////acme/billing/invoice/send",
+        "schedule://acme//invoice/send",
+        "schedule://acme/billing/invoice/send/",
+    ];
+
+    // Act
+    let results = routes.map(parse_concrete_schedule_route);
+
+    // Assert
+    for (route, result) in routes.iter().zip(results) {
+        assert_eq!(
+            result,
+            Err(
+                "schedule route must be schedule://{realm}/{area}/{resource}/{operation}"
+                    .to_string()
+            ),
+            "{route}"
+        );
+    }
+}
+
+#[test]
 fn should_reject_concrete_schedule_route_given_wildcard() {
     let err = parse_concrete_schedule_route("schedule://acme/billing/*/send").unwrap_err();
 

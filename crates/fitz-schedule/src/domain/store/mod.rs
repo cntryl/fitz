@@ -7,9 +7,9 @@ mod writes_and_claims;
 mod tests;
 
 pub use model::{
-    PersistedPendingFireClaim, PersistedSchedule, ScheduleAckDefinition, ScheduleBatchInsert,
-    ScheduleFireClaim, ScheduleInsert, SchedulePendingFireClaimAck, SchedulePersistence,
-    SchedulePersistenceError, ScheduleStore,
+    LoadedSchedules, PersistedPendingFireClaim, PersistedSchedule, ScheduleAckDefinition,
+    ScheduleBatchInsert, ScheduleFireClaim, ScheduleInsert, ScheduleNormalization,
+    SchedulePendingFireClaimAck, SchedulePersistence, SchedulePersistenceError, ScheduleStore,
 };
 
 #[cfg(test)]

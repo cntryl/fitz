@@ -1,7 +1,9 @@
-use super::model::{PendingClaim, ScheduleActor, ScheduleDef};
-use crate::domain::cron::CronSchedule;
+use super::model::{OverdueLoad, PendingClaim, ScheduleActor, ScheduleDef};
 use crate::domain::route_grammar::parse_concrete_schedule_route;
-use crate::domain::store::{PersistedSchedule, ScheduleStore};
+use crate::domain::store::{
+    LoadedSchedules, PersistedSchedule, ScheduleNormalization, SchedulePersistenceError,
+    ScheduleStore,
+};
 use fitz_core::runtime::clock::{Clock, SystemClock};
 use fitz_core::runtime::routing::RouteFamily;
 use rustc_hash::FxBuildHasher;
@@ -82,7 +84,49 @@ impl ScheduleActor {
         clock: Arc<dyn Clock>,
         now: Instant,
     ) -> Result<Self, String> {
-        let mut actor = Self {
+        let mut actor = Self::unloaded(family, store, write_policy, clock, now);
+        actor.preload_from_store_at(now, OverdueLoad::SkipForward)?;
+        Ok(actor)
+    }
+
+    /// Replace this running actor's state with what storage holds.
+    ///
+    /// The commit that made this necessary may still be waiting in the engine,
+    /// so a barrier commit goes first: once it succeeds, the lost commit has
+    /// either applied or never will, and the read below shows which. Changes no
+    /// schedule row. On failure `self` stays unchanged and unreconciled, so the
+    /// next request or scan tries again.
+    ///
+    /// # Errors
+    ///
+    /// Returns a classified error when the barrier cannot be committed or
+    /// persisted state cannot be loaded.
+    pub(super) fn reload_from_store(&mut self) -> Result<(), String> {
+        super::retry_persistence(|| {
+            self.store
+                .commit_barrier(self.family.as_u64(), self.write_policy)
+        })?;
+        let mut reloaded = Self::unloaded(
+            self.family,
+            self.store.clone(),
+            self.write_policy,
+            self.clock.clone(),
+            self.last_scan_time,
+        );
+        reloaded.overdue_normalizations = self.overdue_normalizations;
+        reloaded.preload_from_store_at(self.clock.now_instant(), OverdueLoad::KeepDue)?;
+        *self = reloaded;
+        Ok(())
+    }
+
+    fn unloaded(
+        family: RouteFamily,
+        store: ScheduleStore,
+        write_policy: fitz_storage::domains::WritePolicy,
+        clock: Arc<dyn Clock>,
+        last_scan_time: Instant,
+    ) -> Self {
+        Self {
             family,
             reconciled_commit_generation: store.unknown_commit_generation(),
             store,
@@ -94,30 +138,37 @@ impl ScheduleActor {
             admin_changed_routes: super::model::FastSet::default(),
             admin_projection_reset: true,
             write_policy,
-            last_scan_time: now,
+            last_scan_time,
             scan_dedup_window: super::SCAN_DEDUP_WINDOW,
             ready_heap: BinaryHeap::new(),
             pending_claimed_occurrences: BTreeMap::new(),
             pending_fire_times_by_route: HashMap::with_capacity_and_hasher(32, FxBuildHasher),
             clock,
             overdue_normalizations: 0,
-        };
-
-        actor.preload_from_store_at(now)?;
-        Ok(actor)
+        }
     }
 
     /// # Errors
     ///
     /// Returns an error when persisted schedules cannot be loaded, parsed, or
     /// normalized, or when pending claimed occurrences cannot be loaded.
-    pub(super) fn preload_from_store_at(&mut self, now: Instant) -> Result<(), String> {
+    pub(super) fn preload_from_store_at(
+        &mut self,
+        now: Instant,
+        overdue: OverdueLoad,
+    ) -> Result<(), String> {
         let now_ms = Self::instant_to_ms_at_with_clock(now, now, self.clock.as_ref());
-        let entries = self
-            .store
-            .load_all(self.family.as_u64(), self.write_policy)?;
-        let normalization_batch = self.preload_persisted_schedules(entries, now, now_ms)?;
-        self.persist_normalization_batch(&normalization_batch)?;
+        let LoadedSchedules {
+            schedules,
+            obsolete_due_keys,
+        } = self.store.load_all(self.family.as_u64())?;
+        // A stored row this broker cannot use is a backend failure, not a bad request.
+        let normalized = self
+            .preload_persisted_schedules(schedules, now, now_ms, overdue)
+            .map_err(SchedulePersistenceError::from)?;
+        if overdue == OverdueLoad::SkipForward {
+            self.persist_startup_rows(&normalized, &obsolete_due_keys)?;
+        }
         self.preload_pending_fire_claims()?;
 
         Ok(())
@@ -198,14 +249,15 @@ impl ScheduleActor {
         entries: Vec<PersistedSchedule>,
         now: Instant,
         now_ms: u64,
-    ) -> Result<Vec<crate::domain::store::ScheduleBatchInsert>, String> {
-        let mut normalization_batch = Vec::new();
+        overdue: OverdueLoad,
+    ) -> Result<Vec<ScheduleNormalization>, String> {
+        let mut normalized = Vec::new();
 
         for entry in entries {
-            self.preload_schedule_entry(entry, now, now_ms, &mut normalization_batch)?;
+            self.preload_schedule_entry(entry, now, now_ms, overdue, &mut normalized)?;
         }
 
-        Ok(normalization_batch)
+        Ok(normalized)
     }
 
     fn preload_schedule_entry(
@@ -213,14 +265,15 @@ impl ScheduleActor {
         entry: PersistedSchedule,
         now: Instant,
         now_ms: u64,
-        normalization_batch: &mut Vec<crate::domain::store::ScheduleBatchInsert>,
+        overdue: OverdueLoad,
+        normalized: &mut Vec<ScheduleNormalization>,
     ) -> Result<(), String> {
         let PersistedSchedule {
             route,
             cron,
             delivery_mode,
             payload,
-            next_fire_ms,
+            next_fire_ms: stored_next_fire_ms,
             last_fire_ms,
             executions_total,
         } = entry;
@@ -229,19 +282,30 @@ impl ScheduleActor {
             format!("parse persisted schedule cron failed for {route} with cron {cron:?}: {error}")
         })?;
 
-        let (effective_next_fire_time, effective_next_fire_ms) = self.resolve_preloaded_fire_time(
-            &route,
-            &cron,
-            delivery_mode,
-            &payload,
-            next_fire_ms,
-            last_fire_ms,
-            executions_total,
-            &parsed_cron,
-            now,
-            now_ms,
-            normalization_batch,
-        )?;
+        let skip_forward = overdue == OverdueLoad::SkipForward && stored_next_fire_ms <= now_ms;
+        let (next_fire_time, next_fire_ms) = if skip_forward {
+            let next_fire_time = parsed_cron
+                .try_next_fire_time_with_clock(now, self.clock.as_ref())
+                .map_err(|error| {
+                    format!(
+                        "normalize persisted schedule failed for route {route} with cron {cron:?}: {error}"
+                    )
+                })?;
+            let next_fire_ms =
+                Self::instant_to_ms_at_with_clock(next_fire_time, now, self.clock.as_ref());
+            normalized.push(ScheduleNormalization {
+                route: route.clone(),
+                next_fire_ms,
+                last_fire_ms,
+                executions_total,
+            });
+            (next_fire_time, next_fire_ms)
+        } else {
+            (
+                Self::ms_to_instant_at_with_clock(stored_next_fire_ms, now, self.clock.as_ref()),
+                stored_next_fire_ms,
+            )
+        };
         let list_index =
             self.push_list_entry(route.as_str(), cron.as_str(), delivery_mode, &payload);
         let def = ScheduleDef {
@@ -251,79 +315,45 @@ impl ScheduleActor {
             delivery_mode,
             parsed_cron,
             payload,
-            next_fire_time: effective_next_fire_time,
-            next_fire_ms: effective_next_fire_ms,
+            next_fire_time,
+            next_fire_ms,
             last_fire_ms,
             executions_total,
             list_index,
         };
 
         self.schedules.insert(route.clone(), def);
-        self.ready_heap
-            .push((Reverse(effective_next_fire_ms), route));
+        self.ready_heap.push((Reverse(next_fire_ms), route));
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn resolve_preloaded_fire_time(
-        &self,
-        route: &str,
-        cron: &str,
-        delivery_mode: crate::domain::ScheduleDeliveryMode,
-        payload: &bytes::Bytes,
-        next_fire_ms: u64,
-        last_fire_ms: Option<u64>,
-        executions_total: u64,
-        parsed_cron: &CronSchedule,
-        now: Instant,
-        now_ms: u64,
-        normalization_batch: &mut Vec<crate::domain::store::ScheduleBatchInsert>,
-    ) -> Result<(Instant, u64), String> {
-        if next_fire_ms <= now_ms {
-            let normalized_next_fire_time = parsed_cron
-                .try_next_fire_time_with_clock(now, self.clock.as_ref())
-                .map_err(|error| {
-                    format!(
-                        "normalize persisted schedule failed for route {route} with cron {cron:?}: {error}"
-                    )
-                })?;
-            let normalized_next_fire_ms = Self::instant_to_ms_at_with_clock(
-                normalized_next_fire_time,
-                now,
-                self.clock.as_ref(),
-            );
-            normalization_batch.push(crate::domain::store::ScheduleBatchInsert {
-                route: route.to_string(),
-                cron: cron.to_string(),
-                delivery_mode,
-                payload: payload.clone(),
-                next_fire_ms: normalized_next_fire_ms,
-                previous_fire_ms: Some(next_fire_ms),
-                last_fire_ms,
-                executions_total,
-            });
-            Ok((normalized_next_fire_time, normalized_next_fire_ms))
-        } else {
-            Ok((
-                Self::ms_to_instant_at_with_clock(next_fire_ms, now, self.clock.as_ref()),
-                next_fire_ms,
-            ))
-        }
-    }
-
-    fn persist_normalization_batch(
+    /// Write what startup changed, in bounded transactions. Every batch is
+    /// valid on its own, so a start that stops halfway resumes on the next one.
+    ///
+    /// Nothing reads due rows, so failing to delete them is not a reason to
+    /// stop the broker. The next start tries again.
+    fn persist_startup_rows(
         &mut self,
-        normalization_batch: &[crate::domain::store::ScheduleBatchInsert],
+        normalized: &[ScheduleNormalization],
+        obsolete_due_keys: &[Vec<u8>],
     ) -> Result<(), String> {
-        if normalization_batch.is_empty() {
-            return Ok(());
+        let family_id = self.family.as_u64();
+        self.overdue_normalizations = normalized.len() as u64;
+        for batch in normalized.chunks(super::MAX_STARTUP_ROWS_PER_COMMIT) {
+            super::retry_startup_write(|| {
+                self.store
+                    .normalize_batch(family_id, batch, self.write_policy)
+            })?;
         }
-
-        self.overdue_normalizations = normalization_batch.len() as u64;
-        super::retry_persistence(|| {
-            self.store
-                .insert_batch(self.family.as_u64(), normalization_batch, self.write_policy)
-        })?;
+        for batch in obsolete_due_keys.chunks(super::MAX_STARTUP_ROWS_PER_COMMIT) {
+            if let Err(error) = super::retry_startup_write(|| {
+                self.store
+                    .delete_obsolete_due_keys(family_id, batch, self.write_policy)
+            }) {
+                tracing::warn!(family_id, %error, "Obsolete schedule due rows were not deleted; the next start tries again");
+                break;
+            }
+        }
         Ok(())
     }
 

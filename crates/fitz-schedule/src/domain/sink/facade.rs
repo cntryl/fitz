@@ -19,7 +19,7 @@ impl ScheduleFamilyState {
     fn new_family(config: &ScheduleDomainConfig, route_family: RouteFamily) -> Self {
         Self {
             route_family,
-            store: config.store.clone(),
+            store: config.store.for_family(),
             actor: None,
             subscriptions: super::model::ScheduleSubscriptionSet::new(),
             cleaned_up_sessions: fitz_core::runtime::CleanedUpSessions::new(

@@ -161,13 +161,12 @@ fn should_persist_definition_without_due_index_for_inserted_schedule() {
 }
 
 #[test]
-fn should_rebuild_due_index_from_inserted_schedule_definitions_on_load() {
+fn should_load_definitions_without_writing_due_rows() {
     // Arrange
     let (store, db) = make_store();
     let route = "schedule://acme/jobs/rebuild/run";
     let payload = Bytes::from_static(b"payload");
     let next_fire_ms = 1_700_000_001_500_u64;
-    let expected_due_key = ScheduleStore::encode_due_key(next_fire_ms, route);
 
     store
         .insert(
@@ -185,15 +184,9 @@ fn should_rebuild_due_index_from_inserted_schedule_definitions_on_load() {
             WritePolicy::Buffered,
         )
         .expect("insert schedule");
-    assert!(
-        read_raw_value(&db, 1, &expected_due_key).is_none(),
-        "live insert should not persist the derived due index"
-    );
 
     // Act
-    let loaded = store
-        .load_all(1, WritePolicy::Buffered)
-        .expect("load schedules");
+    let loaded = store.load_all(1).expect("load schedules").schedules;
 
     // Assert
     assert_eq!(loaded.len(), 1);
@@ -201,14 +194,11 @@ fn should_rebuild_due_index_from_inserted_schedule_definitions_on_load() {
     assert_eq!(loaded[0].cron, "*/5 * * * *");
     assert_eq!(loaded[0].payload, payload);
     assert_eq!(loaded[0].next_fire_ms, next_fire_ms);
-    assert_eq!(
-        read_raw_value(&db, 1, &expected_due_key),
-        Some(DUE_INDEX_VALUE.to_vec())
-    );
+    assert_eq!(count_acme_rows(&db, 1, DUE_PREFIX[0]), 0);
 }
 
 #[test]
-fn should_rebuild_due_keys_across_realms_without_loading_pending_claims() {
+fn should_delete_obsolete_due_rows_across_realms_without_loading_pending_claims() {
     // Arrange
     let (store, db) = make_store();
     let routes = ["schedule://a/jobs/one/run", "schedule://z/jobs/two/run"];
@@ -230,44 +220,49 @@ fn should_rebuild_due_keys_across_realms_without_loading_pending_claims() {
             )
             .unwrap();
     }
-    let stale = ScheduleStore::encode_due_key(41, routes[0]);
-    put_raw(&db, 1, stale.clone(), DUE_INDEX_VALUE.to_vec()).unwrap();
+    let due_keys = routes.map(|route| ScheduleStore::encode_due_key(42, route));
+    for key in &due_keys {
+        put_raw(&db, 1, key.clone(), DUE_INDEX_VALUE.to_vec()).unwrap();
+    }
     let pending = ScheduleStore::encode_pending_fire_key(41, routes[0]);
     put_raw(&db, 1, pending.clone(), b"invalid claim".to_vec()).unwrap();
 
     // Act
-    let loaded = store.load_all(1, WritePolicy::Buffered).unwrap();
+    let loaded = store.load_all(1).unwrap();
+    store
+        .delete_obsolete_due_keys(1, &loaded.obsolete_due_keys, WritePolicy::Buffered)
+        .unwrap();
 
     // Assert
     assert_eq!(
         loaded
+            .schedules
             .iter()
             .map(|row| row.route.as_str())
             .collect::<Vec<_>>(),
         routes
     );
-    assert_eq!(read_raw_value(&db, 1, &stale), None);
     assert_eq!(
         read_raw_value(&db, 1, &pending),
         Some(b"invalid claim".to_vec())
     );
-    for route in routes {
-        assert_eq!(
-            read_raw_value(&db, 1, &ScheduleStore::encode_due_key(42, route)),
-            Some(DUE_INDEX_VALUE.to_vec())
-        );
+    for key in &due_keys {
+        assert_eq!(read_raw_value(&db, 1, key), None);
     }
 }
 
 #[test]
-fn should_preserve_unowned_binary_keys_when_rebuilding_the_due_index() {
+fn should_preserve_unowned_binary_keys_when_deleting_obsolete_due_rows() {
     // Arrange
     let (store, db) = make_store();
     let key = b"\x03\0st\0legacy";
     put_raw(&db, 1, key.to_vec(), b"other".to_vec()).unwrap();
 
     // Act
-    store.load_all(1, WritePolicy::Buffered).unwrap();
+    let loaded = store.load_all(1).unwrap();
+    store
+        .delete_obsolete_due_keys(1, &loaded.obsolete_due_keys, WritePolicy::Buffered)
+        .unwrap();
 
     // Assert
     assert_eq!(read_raw_value(&db, 1, key), Some(b"other".to_vec()));
@@ -481,9 +476,7 @@ fn should_record_acknowledgement_state_given_acknowledged_claimed_due_schedule()
     let pending = store
         .load_pending_fire_claims(1)
         .expect("load pending fire claims");
-    let schedules = store
-        .load_all(1, WritePolicy::Buffered)
-        .expect("load schedules");
+    let schedules = store.load_all(1).expect("load schedules").schedules;
 
     // Assert
     assert!(
@@ -572,9 +565,7 @@ fn should_remove_pending_fire_without_recreating_definition_given_missing_schedu
     let pending = store
         .load_pending_fire_claims(1)
         .expect("load pending fire claims");
-    let schedules = store
-        .load_all(1, WritePolicy::Buffered)
-        .expect("load schedules");
+    let schedules = store.load_all(1).expect("load schedules").schedules;
 
     // Assert
     assert_eq!(recovered.len(), 1);
@@ -615,11 +606,12 @@ fn should_reject_malformed_persisted_schedule_definition_on_load() {
     .expect("write malformed definition");
 
     // Act
-    let result = store.load_all(1, WritePolicy::Buffered);
+    let result = store.load_all(1);
 
     // Assert
     assert!(result
         .expect_err("malformed definition should fail recovery")
+        .to_string()
         .contains("decode persisted schedule definition failed"));
 }
 
@@ -636,11 +628,12 @@ fn should_reject_missing_schedule_body_on_load() {
     .expect("write metadata without body");
 
     // Act
-    let result = store.load_all(1, WritePolicy::Buffered);
+    let result = store.load_all(1);
 
     // Assert
     assert!(result
         .expect_err("missing body should fail recovery")
+        .to_string()
         .contains("missing schedule body row"));
 }
 
@@ -662,6 +655,7 @@ fn should_reject_malformed_pending_fire_claim_on_load() {
     // Assert
     assert!(result
         .expect_err("malformed pending claim should fail recovery")
+        .to_string()
         .contains("decode pending schedule fire failed"));
 }
 
@@ -697,7 +691,9 @@ fn should_reject_pending_fire_claim_with_wildcard_resource_on_load() {
     let result = store.load_pending_fire_claims(1);
 
     // Assert
-    let error = result.expect_err("invalid concrete claim route must fail recovery");
+    let error = result
+        .expect_err("invalid concrete claim route must fail recovery")
+        .to_string();
     assert!(error.contains("decode pending schedule fire failed"));
     assert!(error.contains("must not contain wildcards"));
 }
@@ -739,4 +735,28 @@ fn should_fail_recovery_before_invalid_claim_can_block_valid_acknowledgements() 
 
     // Assert
     assert!(rejected, "malformed claim must fail startup; accepted state has acknowledgement_error={acknowledgement_error:?}, claims_remaining={claims_remaining}");
+}
+
+#[test]
+fn should_submit_a_write_when_committing_a_barrier() {
+    // Arrange: a commit without writes reports the current sequence.
+    let (store, db) = make_store();
+    let current_sequence = || {
+        db.begin_tx(1, cntryl_midge::TransactionMode::ReadWrite)
+            .expect("begin empty commit")
+            .commit_with_sequence(WritePolicy::Buffered.into())
+            .expect("empty commit")
+    };
+    let before = current_sequence();
+
+    // Act
+    store
+        .commit_barrier(1, WritePolicy::Buffered)
+        .expect("barrier");
+
+    // Assert
+    assert!(
+        current_sequence() > before,
+        "a commit without writes would skip the engine's commit queue"
+    );
 }
