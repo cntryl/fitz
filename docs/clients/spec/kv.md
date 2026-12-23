@@ -97,7 +97,7 @@ DROP accepts exactly these scope shapes (the `kv://` scheme may be omitted):
 
 The realm and any named area or resource must be concrete. Other wildcard
 forms, including `**`, wildcard realms, partial-segment wildcards, and
-`{realm}/*/*`, are rejected. DROP always acts within the caller's assigned
+`{realm}/*/*`, are rejected with 1002 `INVALID_ROUTE`. DROP always acts within the caller's assigned
 RouteFamily; the realm remains a separate application-defined namespace.
 
 DROP requires write permission covering the complete selected scope. A grant
@@ -110,7 +110,7 @@ The broker atomically deletes committed user rows and matching inventory
 metadata in one storage transaction, using prefix range tombstones without
 enumerating stored keys. Buffered and Sync select the same local/cloud commit
 boundaries as COMMIT. Missing persistence, values other than 0/1, and trailing
-payload bytes are rejected. A success ACK follows the selected commit boundary.
+payload bytes are rejected with 1008 `BAD_REQUEST`. A success ACK follows the selected commit boundary.
 Physical disk-space reclamation occurs later through storage compaction.
 
 DROP coordinates with inventory refreshes only within its RouteFamily, so a
@@ -525,6 +525,7 @@ still maintains live session-scoped transaction state keyed by `tx_id`.
 - 1054 = ERR_WRITE_IN_READONLY
 - 1055 = ERR_KEY_EXISTS (INSERT on existing key)
 - 1002 = ERR_INVALID_ROUTE
+- 1008 = ERR_BAD_REQUEST
 - 1056 = ERR_REALM_MISMATCH
 - 1006 = ERR_BACKEND_ERROR
 - 1057 = ERR_TRANSACTION_ABORTED

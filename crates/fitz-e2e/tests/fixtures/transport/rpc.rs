@@ -67,6 +67,14 @@ pub fn build_rpc_subscribe_with_max_concurrent(worker_addr: &str, max_concurrent
     builder.build()
 }
 
+/// Build RPC SUBSCRIBE frame (`msg_type` 300) for a worker that accepts
+/// cancellation signals.
+pub fn build_rpc_cancellable_subscribe(worker_addr: &str, max_concurrent: u32) -> Vec<u8> {
+    let mut frame = build_rpc_subscribe_with_max_concurrent(worker_addr, max_concurrent);
+    *frame.last_mut().expect("flags byte") = 1;
+    frame
+}
+
 /// Build RPC UNSUBSCRIBE frame (`msg_type` 301) to unregister a worker
 pub fn build_rpc_unsubscribe(worker_addr: &str) -> Vec<u8> {
     use bytes::BufMut;
@@ -82,14 +90,21 @@ pub fn build_rpc_unsubscribe(worker_addr: &str) -> Vec<u8> {
 
 /// Build RPC REQUEST frame (`msg_type` 302)
 pub fn build_rpc_request(route: &str, _method: &str, payload: &[u8]) -> Vec<u8> {
+    build_rpc_call(uuid::Uuid::new_v4(), route, payload, None)
+}
+
+/// Build RPC REQUEST frame (`msg_type` 302) for a call the test refers to later.
+pub fn build_rpc_call(
+    call_id: uuid::Uuid,
+    route: &str,
+    payload: &[u8],
+    budget_ms: Option<u32>,
+) -> Vec<u8> {
     use bytes::BufMut;
-    use uuid::Uuid;
 
-    // Wire format: [uuid16 correlation_id][string route][bytes body]
+    // Wire format: [uuid16 correlation_id][string route][bytes body][budget]
     let mut buf = Vec::new();
-
-    let uuid = Uuid::new_v4();
-    buf.put_slice(uuid.as_bytes());
+    buf.put_slice(call_id.as_bytes());
 
     // Route (length-prefixed string)
     buf.put_u32(u32_len(route.len()));
@@ -98,10 +113,23 @@ pub fn build_rpc_request(route: &str, _method: &str, payload: &[u8]) -> Vec<u8> 
     // Body (length-prefixed bytes)
     buf.put_u32(u32_len(payload.len()));
     buf.put_slice(payload);
-    buf.put_u8(0); // no caller budget
+    buf.put_u8(u8::from(budget_ms.is_some()));
+    if let Some(budget_ms) = budget_ms {
+        buf.put_u32(budget_ms);
+    }
 
     let mut builder = FrameBuilder::new();
     builder.encode_field(302, &buf);
+    builder.build()
+}
+
+/// Build RPC CANCEL frame (`msg_type` 304) from the caller of `call_id`.
+pub fn build_rpc_caller_cancel(call_id: uuid::Uuid) -> Vec<u8> {
+    let mut payload = vec![1];
+    payload.extend_from_slice(call_id.as_bytes());
+    payload.push(1);
+    let mut builder = FrameBuilder::new();
+    builder.encode_field(304, &payload);
     builder.build()
 }
 

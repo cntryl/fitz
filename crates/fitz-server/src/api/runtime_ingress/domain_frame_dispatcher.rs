@@ -1,27 +1,14 @@
+use super::blocking_domain_dispatch::{BlockingHandoffs, FrameRole, COMPLETION_WAIT};
+use super::control_announcements::DrainAnnouncements;
+use super::domain_error_answers::DomainErrorFrame;
 use super::{
-    is_subscription_registration_message, AuthorizationFailure, AuthorizationTargets, ChannelId,
-    DispatchDomain, DomainAuthorizationSpec, DomainDispatchPayload, DomainDispatchRequest,
-    IngressDecision, RuntimeIngress,
+    ChannelId, DispatchDomain, DomainAuthorizationSpec, DomainDispatchPayload,
+    DomainDispatchRequest, IngressDecision, RuntimeIngress,
 };
 use crate::api::request_telemetry;
 use crate::observability as obs;
-use crate::protocol::wire3::extensions::{
-    ExtensionField, CAPABILITY_IDS_FIELD_ID, REGISTRATION_LIMITS_FIELD_ID,
-};
-use bytes::Bytes;
-use fitz_core::observability::operation::record_routes;
 use std::time::{Duration, Instant};
-use tracing::{debug, error, warn};
-
-const DOMAIN_DISPATCH_BACKPRESSURE_POLICY: DomainDispatchBackpressurePolicy =
-    DomainDispatchBackpressurePolicy {
-        wait_budget: Duration::from_millis(2),
-        retry_delay: Duration::from_micros(50),
-    };
-
-/// Bound Stream blocking tasks and Queue waiters separately. Queue uses one
-/// blocking handoff per route family instead of one thread per queued caller.
-pub(super) const BLOCKING_DOMAIN_DISPATCH_CONCURRENCY: usize = 64;
+use tracing::{debug, warn};
 
 #[derive(Clone, Copy)]
 struct DomainDispatchBackpressurePolicy {
@@ -30,6 +17,19 @@ struct DomainDispatchBackpressurePolicy {
 }
 
 impl DomainDispatchBackpressurePolicy {
+    fn for_role(role: FrameRole) -> Self {
+        match role {
+            FrameRole::Request => Self {
+                wait_budget: Duration::from_millis(2),
+                retry_delay: Duration::from_micros(50),
+            },
+            FrameRole::Completion => Self {
+                wait_budget: COMPLETION_WAIT,
+                retry_delay: Duration::from_millis(1),
+            },
+        }
+    }
+
     fn within_budget(self, started_at: tokio::time::Instant) -> bool {
         started_at.elapsed() < self.wait_budget
     }
@@ -39,70 +39,16 @@ impl DomainDispatchBackpressurePolicy {
     }
 }
 
-/// Addressing for one ingress-synthesized error frame.
-///
-/// Bundled rather than passed positionally so every synthesized failure keeps
-/// its reply identity. RPC REQUEST uses its payload UUID, while other domains
-/// may use optional frame-level correlation.
-#[derive(Clone, Copy)]
-pub(super) struct DomainErrorFrame<'a> {
-    pub(super) session_id: u64,
-    pub(super) channel_id: crate::protocol::frame::ChannelId,
-    pub(super) msg_type: crate::protocol::message::MessageType,
-    pub(super) route_family: crate::runtime::routing::RouteFamily,
-    pub(super) domain: DispatchDomain,
-    pub(super) router: &'a crate::runtime::Router,
-    pub(super) correlation: Option<std::num::NonZeroU64>,
-    /// Present only when an RPC REQUEST carries a complete 16-byte UUID.
-    pub(super) rpc_request_id: Option<uuid::Uuid>,
-}
-
-impl<'a> DomainErrorFrame<'a> {
-    pub(super) fn for_dispatch(dispatch: &DomainDispatchRequest<'a>) -> Self {
-        Self {
-            session_id: dispatch.session_id,
-            channel_id: dispatch.channel_id,
-            msg_type: dispatch.msg_type,
-            route_family: dispatch.route_family,
-            domain: dispatch.domain,
-            router: dispatch.router,
-            correlation: dispatch.correlation,
-            rpc_request_id: if super::types_and_helpers::ingress_descriptor(dispatch.domain)
-                .answers_with_terminal_reply(dispatch.msg_type.as_u16())
-            {
-                crate::protocol::rpc_codec::extract_request_correlation_id(
-                    dispatch.payload.as_bytes(),
-                )
-                .ok()
-            } else {
-                None
-            },
-        }
-    }
-}
-
 pub(super) struct DomainFrameDispatcher {
     pub(super) router: Option<std::sync::Arc<crate::runtime::Router>>,
     pub(super) registry: super::session_registry::SessionRegistry,
     pub(super) auth_required: bool,
-    pub(super) stream_dispatch_permits: std::sync::Arc<tokio::sync::Semaphore>,
-    pub(super) queue_dispatch_permits: std::sync::Arc<tokio::sync::Semaphore>,
-    pub(super) rpc_dispatch_permits: std::sync::Arc<tokio::sync::Semaphore>,
-    pub(super) notice_dispatch_permits: std::sync::Arc<tokio::sync::Semaphore>,
-    pub(super) queue_family_dispatch:
-        std::sync::Arc<dashmap::DashMap<u32, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+    pub(super) blocking_handoffs: BlockingHandoffs,
     /// The limit HELLO advertises: the largest message, header included, the
     /// transport accepts and the outbound sink frames.
     pub(super) max_message_bytes: u32,
     pub(super) registration_limits: crate::protocol::wire3::extensions::RegistrationLimits,
     pub(super) drain_announcements: std::sync::Arc<parking_lot::Mutex<DrainAnnouncements>>,
-}
-
-#[derive(Default)]
-pub(super) struct DrainAnnouncements {
-    drain: Option<(u16, u32, String)>,
-    hello_sessions: std::collections::HashSet<u64>,
-    goaway_sessions: std::collections::HashSet<u64>,
 }
 
 impl RuntimeIngress {
@@ -196,402 +142,16 @@ impl DomainFrameDispatcher {
         )
     }
 
-    fn cached_session_inbox_route(&self, session_id: u64) -> crate::runtime::routing::Route {
+    pub(super) fn cached_session_inbox_route(
+        &self,
+        session_id: u64,
+    ) -> crate::runtime::routing::Route {
         self.registry.cached_inbox_route(session_id)
     }
 
-    fn unauthorized_error_code(domain: DispatchDomain) -> u16 {
-        super::types_and_helpers::ingress_descriptor(domain).unauthorized_error_code
-    }
-
-    pub(super) fn backpressure_error_code(domain: DispatchDomain) -> u16 {
-        super::types_and_helpers::ingress_descriptor(domain).backpressure_error_code
-    }
-
-    pub(super) fn timeout_error_code(domain: DispatchDomain) -> u16 {
-        super::types_and_helpers::ingress_descriptor(domain).timeout_error_code
-    }
-
-    pub(super) fn unavailable_error_code(domain: DispatchDomain) -> u16 {
-        super::types_and_helpers::ingress_descriptor(domain).unavailable_error_code
-    }
-
-    fn encode_domain_error_body(code: u16, message: &str) -> Bytes {
-        let body = crate::protocol::error_codes::encode_error_body(code, message);
-        Bytes::from(body)
-    }
-
-    fn route_error_response_delivery_failure(
-        session_id: u64,
-        domain: DispatchDomain,
-        error: crate::runtime::router::RouteError,
-    ) -> IngressDecision {
-        match error {
-            crate::runtime::router::RouteError::DeliveryFailed(
-                _,
-                crate::runtime::router::DeliveryError::MailboxFull { .. }
-                | crate::runtime::router::DeliveryError::HighLaneFull { .. },
-            ) => {
-                warn!(
-                    session_id = session_id,
-                    domain = domain.as_str(),
-                    "Ingress: domain error response backpressure"
-                );
-                IngressDecision::Backpressure
-            }
-            error => {
-                error!(
-                    session_id = session_id,
-                    domain = domain.as_str(),
-                    error = %error,
-                    "Ingress: domain error response delivery failed"
-                );
-                IngressDecision::Close(format!("domain error response delivery failed: {error}"))
-            }
-        }
-    }
-
-    fn encode_rpc_terminal_error_payload(
-        correlation_id: &uuid::Uuid,
-        code: u16,
-        message: &str,
-    ) -> Bytes {
-        let mut response_encoder = crate::protocol::payload_codec::PayloadEncoder::with_capacity(
-            crate::protocol::rpc_codec::terminal_error_response_message_capacity(message),
-        );
-        let mut error_encoder = crate::protocol::payload_codec::PayloadEncoder::with_capacity(
-            crate::protocol::rpc_codec::error_body_capacity(message),
-        );
-        Bytes::from(
-            crate::protocol::rpc_codec::encode_terminal_error_response_message_into(
-                correlation_id,
-                code,
-                message,
-                &mut response_encoder,
-                &mut error_encoder,
-            ),
-        )
-    }
-
-    fn send_unauthorized_domain_response(
-        &self,
-        dispatch: &DomainDispatchRequest<'_>,
-    ) -> Result<(), IngressDecision> {
-        self.send_domain_error_response(
-            dispatch,
-            Self::unauthorized_error_code(dispatch.domain),
-            crate::protocol::error_codes::rpc::ERR_UNAUTHORIZED,
-            "unauthorized: permission denied",
-        )
-    }
-
-    /// Answer one frame with a domain error, leaving the session intact.
-    fn send_domain_error_response(
-        &self,
-        dispatch: &DomainDispatchRequest<'_>,
-        domain_code: u16,
-        rpc_submit_code: u16,
-        message: &'static str,
-    ) -> Result<(), IngressDecision> {
-        self.send_domain_error_frame(
-            DomainErrorFrame::for_dispatch(dispatch),
-            if super::types_and_helpers::ingress_descriptor(dispatch.domain)
-                .answers_with_terminal_reply(dispatch.msg_type.as_u16())
-            {
-                rpc_submit_code
-            } else {
-                domain_code
-            },
-            message,
-        )
-    }
-
-    /// Answer an accepted CONNECT with HELLO: the version in force, the
-    /// broker's capabilities, and the limits the client must respect.
-    ///
-    /// Sent before any domain response can be queued behind it on the single
-    /// outbound channel, so the client always reads HELLO first.
-    pub(super) fn announce_hello(
-        &self,
-        session_id: u64,
-        route_family: crate::runtime::routing::RouteFamily,
-    ) -> Result<(), &'static str> {
-        let Some(router) = &self.router else {
-            return Ok(());
-        };
-        let hello = crate::protocol::wire3::handshake::Hello {
-            version: crate::protocol::wire3::WIRE_VERSION,
-            broker_caps: crate::protocol::wire3::BROKER_CAPABILITIES,
-            max_message_bytes: self.max_message_bytes,
-            max_in_flight: u32::try_from(crate::api::outbound::MAX_IN_FLIGHT).unwrap_or(u32::MAX),
-            session_id,
-        };
-        let capabilities = crate::protocol::wire3::extensions::encode_capability_ids(
-            crate::protocol::wire3::BROKER_CAPABILITY_IDS,
-        )
-        .expect("broker capability IDs are a valid registered set");
-        let registration_limits = self.registration_limits.encode();
-        let fields = [
-            ExtensionField {
-                field_id: CAPABILITY_IDS_FIELD_ID,
-                value: &capabilities,
-            },
-            ExtensionField {
-                field_id: REGISTRATION_LIMITS_FIELD_ID,
-                value: &registration_limits,
-            },
-        ];
-        let payload = crate::protocol::wire3::extensions::encode_payload(
-            &hello.encode(),
-            crate::protocol::wire3::extensions::HELLO_MESSAGE_TYPE,
-            crate::protocol::wire3::extensions::ExtensionDirection::BrokerToClient,
-            &fields,
-        )
-        .expect("HELLO extensions are valid")
-        .value
-        .into_owned();
-        let mut announcements = self.drain_announcements.lock();
-        if self
-            .registry
-            .session(session_id)
-            .is_none_or(|session| session.metadata.connect_deadline_expired())
-        {
-            return Err("CONNECT deadline exceeded or session closed");
-        }
-        if !announce_control_frame(
-            router,
-            session_id,
-            route_family,
-            crate::protocol::wire3::control::HELLO,
-            Bytes::from(payload),
-            true,
-            "HELLO",
-        ) {
-            return Err("HELLO could not be queued");
-        }
-        announcements.hello_sessions.insert(session_id);
-        if let Some((code, grace_ms, reason)) = announcements.drain.clone() {
-            Self::announce_goaway_once(
-                router,
-                &mut announcements,
-                session_id,
-                route_family,
-                code,
-                grace_ms,
-                &reason,
-            );
-        }
-        Ok(())
-    }
-
-    /// Tell every live session the broker is going away and how long it will
-    /// keep serving. A transport that cannot carry this required control frame
-    /// signals its own close rather than silently losing the announcement.
-    pub(super) fn announce_goaway(&self, code: u16, grace_ms: u32, reason: &str) {
-        let Some(router) = &self.router else {
-            return;
-        };
-        let mut announcements = self.drain_announcements.lock();
-        announcements
-            .drain
-            .get_or_insert_with(|| (code, grace_ms, reason.to_owned()));
-        let (code, grace_ms, reason) = announcements
-            .drain
-            .clone()
-            .expect("drain announcement was just set");
-        for session in self.registry.active_sessions() {
-            if announcements.hello_sessions.contains(&session.session_id) {
-                Self::announce_goaway_once(
-                    router,
-                    &mut announcements,
-                    session.session_id,
-                    session.route_family,
-                    code,
-                    grace_ms,
-                    &reason,
-                );
-            }
-        }
-    }
-
-    pub(super) fn forget_session_announcement(&self, session_id: u64) {
-        let mut announcements = self.drain_announcements.lock();
-        announcements.hello_sessions.remove(&session_id);
-        announcements.goaway_sessions.remove(&session_id);
-    }
-
-    fn announce_goaway_once(
-        router: &crate::runtime::Router,
-        announcements: &mut DrainAnnouncements,
-        session_id: u64,
-        route_family: crate::runtime::routing::RouteFamily,
-        code: u16,
-        grace_ms: u32,
-        reason: &str,
-    ) {
-        if !announcements.goaway_sessions.insert(session_id) {
-            return;
-        }
-        let payload = Bytes::from(
-            crate::protocol::wire3::handshake::GoAway {
-                code,
-                grace_ms,
-                reason: reason.to_owned(),
-            }
-            .encode(),
-        );
-        announce_control_frame(
-            router,
-            session_id,
-            route_family,
-            crate::protocol::wire3::control::GOAWAY,
-            payload,
-            false,
-            "GOAWAY",
-        );
-    }
-
-    pub(super) fn send_domain_error_frame(
-        &self,
-        frame: DomainErrorFrame<'_>,
-        domain_code: u16,
-        message: &str,
-    ) -> Result<(), IngressDecision> {
-        let DomainErrorFrame {
-            session_id,
-            channel_id,
-            msg_type,
-            route_family,
-            domain,
-            router,
-            correlation,
-            rpc_request_id,
-        } = frame;
-        if let Some(operation) = request_telemetry::current()
-            .as_ref()
-            .and_then(|context| context.operation.as_ref())
-        {
-            operation.note_error(domain_code);
-        }
-        let (response_type, payload, frame_correlation) =
-            if super::types_and_helpers::ingress_descriptor(domain)
-                .answers_with_terminal_reply(msg_type.as_u16())
-            {
-                let Some(request_id) = rpc_request_id else {
-                    return Err(IngressDecision::Close(
-                    "rpc submit error correlation extraction failed: RPC request payload too short for correlation_id".to_string(),
-                ));
-                };
-                // REQUEST has no success ACK. All broker-synthesized failures use
-                // the RPC UUID in a terminal RESPONSE, never frame correlation.
-                (
-                    crate::protocol::message::MessageType::new(303),
-                    Self::encode_rpc_terminal_error_payload(&request_id, domain_code, message),
-                    None,
-                )
-            } else if (600..=608).contains(&msg_type.0) {
-                (
-                    msg_type,
-                    crate::protocol::stream_codec::encode_error_response_into(
-                        &mut crate::protocol::payload_codec::PayloadEncoder::new(),
-                        msg_type.0,
-                        domain_code,
-                        message,
-                    )
-                    .into(),
-                    correlation,
-                )
-            } else {
-                (
-                    msg_type,
-                    Self::encode_domain_error_body(domain_code, message),
-                    correlation,
-                )
-            };
-        let response_ctx = crate::protocol::frame_context::FrameContext::new(
-            session_id,
-            channel_id,
-            response_type,
-            payload,
-            route_family,
-        )
-        .with_correlation(frame_correlation);
-        let source = crate::runtime::routing::RouteAddress::new(
-            route_family,
-            domain.inbound_route().clone(),
-        );
-        let destination = crate::runtime::routing::RouteAddress::new(
-            route_family,
-            self.cached_session_inbox_route(session_id),
-        );
-        let envelope =
-            crate::runtime::envelope::Envelope::from_route(source, destination, response_ctx);
-
-        router
-            .route(envelope)
-            .map_err(|error| Self::route_error_response_delivery_failure(session_id, domain, error))
-    }
-
-    fn authorize_domain_targets(
-        &self,
-        session_id: u64,
-        msg_type: crate::protocol::message::MessageType,
-        domain: DispatchDomain,
-        access: crate::auth::Access,
-        targets: &AuthorizationTargets<'_>,
-    ) -> Result<(), AuthorizationFailure> {
-        let Some(actor_ref) = self.registry.session_actor(session_id) else {
-            warn!(
-                session_id = session_id,
-                "Ingress: missing session actor for authorization"
-            );
-            return Err(AuthorizationFailure::MissingSessionActor);
-        };
-
-        let (auth_target, auth_target_count) = targets.span_target();
-
-        let span = tracing::debug_span!(
-            obs::SPAN_PERMISSION_CHECK,
-            session_id = session_id,
-            route = tracing::field::Empty,
-            route_count = auth_target_count,
-            access = ?access,
-        );
-        if record_routes() {
-            span.record("route", tracing::field::display(auth_target));
-        }
-        let _span_guard = span.enter();
-        let start = Instant::now();
-
-        let (authorized, denied_route, denied_route_count) =
-            targets.authorize(&actor_ref, access, domain);
-
-        if let Ok(collector) = std::panic::catch_unwind(crate::observability::metrics) {
-            let elapsed_us = Self::elapsed_micros_u64(start);
-            collector.histogram_observe_us(obs::METRIC_PERMISSION_CHECK_LATENCY, elapsed_us);
-        }
-
-        if !authorized {
-            warn!(
-                session_id = session_id,
-                msg_type = msg_type.as_u16(),
-                route = denied_route,
-                route_count = denied_route_count,
-                access = ?access,
-                "Ingress: authorization DENIED"
-            );
-
-            if let Ok(collector) = std::panic::catch_unwind(crate::observability::metrics) {
-                collector.counter_inc(obs::METRIC_AUTH_FAILURES);
-            }
-
-            return Err(AuthorizationFailure::PermissionDenied);
-        }
-
-        Ok(())
-    }
-
-    fn domain_dispatch_backpressured(error: &crate::runtime::router::RouteError) -> bool {
+    pub(super) fn domain_dispatch_backpressured(
+        error: &crate::runtime::router::RouteError,
+    ) -> bool {
         matches!(
             error,
             crate::runtime::router::RouteError::DeliveryFailed(
@@ -604,7 +164,7 @@ impl DomainFrameDispatcher {
 
     /// Whether the destination was alive but did not answer before its
     /// deadline - meaning the command was accepted and may still run.
-    fn domain_dispatch_timed_out(error: &crate::runtime::router::RouteError) -> bool {
+    pub(super) fn domain_dispatch_timed_out(error: &crate::runtime::router::RouteError) -> bool {
         matches!(
             error,
             crate::runtime::router::RouteError::DeliveryFailed(
@@ -661,7 +221,7 @@ impl DomainFrameDispatcher {
         (addr, source, descriptor)
     }
 
-    async fn dispatch_domain_frame(
+    pub(super) async fn dispatch_domain_frame(
         &self,
         dispatch: DomainDispatchRequest<'_>,
     ) -> Result<(), IngressDecision> {
@@ -683,13 +243,14 @@ impl DomainFrameDispatcher {
         } = dispatch;
         let (addr, source, descriptor) = self.dispatch_addressing(session_id, route_family, domain);
         let dispatch_payload = payload.into_dispatch_bytes();
+        let role = FrameRole::of(domain, msg_type.as_u16(), &dispatch_payload);
         // Transport/session queueing consumes an RPC deadline, but admission
         // retries get their own budget starting when dispatch begins.
         let backpressure_started_at = Instant::now();
-        // Use the same clock for the retry budget and its async waits.
+        // Use the same clock for the retry budget and every async wait.
         let retry_started_at = tokio::time::Instant::now();
         let mut retries = 0_u64;
-        let policy = DOMAIN_DISPATCH_BACKPRESSURE_POLICY;
+        let policy = DomainDispatchBackpressurePolicy::for_role(role);
 
         loop {
             let mut envelope =
@@ -721,7 +282,7 @@ impl DomainFrameDispatcher {
 
             let dispatch_start = Instant::now();
             let dispatch_result = self
-                .route_client_domain(router, domain, envelope, backpressure_started_at)
+                .route_client_domain(router, domain, role, envelope, retry_started_at)
                 .await;
             if let Ok(collector) = std::panic::catch_unwind(crate::observability::metrics) {
                 collector.histogram_observe_us(
@@ -747,6 +308,13 @@ impl DomainFrameDispatcher {
                     Self::record_backpressure_retry();
                     policy.wait_before_retry().await;
                 }
+                Err(error) if role == FrameRole::Completion => {
+                    return Err(Self::settle_undelivered_completion(
+                        error_frame,
+                        &error,
+                        backpressure_started_at,
+                    ));
+                }
                 Err(error) if Self::domain_dispatch_backpressured(&error) => {
                     return Err(self.answer_exhausted_backpressure(
                         error_frame,
@@ -771,173 +339,4 @@ impl DomainFrameDispatcher {
             }
         }
     }
-
-    async fn authorize_and_dispatch_domain_frame(
-        &self,
-        dispatch: DomainDispatchRequest<'_>,
-    ) -> Result<(), IngressDecision> {
-        debug!(
-            session_id = dispatch.session_id,
-            msg_type = dispatch.msg_type.as_u16(),
-            domain = dispatch.domain.as_str(),
-            "Ingress: resolved domain for msg_type"
-        );
-
-        let auth_route_start = Instant::now();
-        let targets = match Self::resolve_authorization_targets(
-            dispatch.domain,
-            dispatch.msg_type,
-            dispatch.payload.as_bytes(),
-            dispatch.policy,
-        ) {
-            Ok((targets, access)) => (targets, access),
-            Err(error) => {
-                warn!(
-                    session_id = dispatch.session_id,
-                    error = %error,
-                    domain = dispatch.domain.as_str(),
-                    "Ingress: failed to derive route for authorization"
-                );
-                if dispatch.domain == DispatchDomain::Kv && dispatch.msg_type.as_u16() == 113 {
-                    return self.send_domain_error_frame(
-                        DomainErrorFrame::for_dispatch(&dispatch),
-                        crate::protocol::error_codes::kv::ERR_BAD_REQUEST,
-                        "invalid KV GET_BATCH payload",
-                    );
-                }
-                if super::types_and_helpers::ingress_descriptor(dispatch.domain)
-                    .answers_with_terminal_reply(dispatch.msg_type.as_u16())
-                {
-                    return self.send_domain_error_frame(
-                        DomainErrorFrame::for_dispatch(&dispatch),
-                        crate::protocol::error_codes::rpc::ERR_BAD_REQUEST,
-                        "RPC request parse failed",
-                    );
-                }
-                // Without a target there is no permission check, so a Lease
-                // request stops here. The client gets the code the Lease
-                // domain would answer with, and stays connected.
-                if dispatch.domain == DispatchDomain::Lease {
-                    let code = crate::protocol::lease_codec::unroutable_request_error_code(
-                        dispatch.msg_type.as_u16(),
-                        dispatch.payload.as_bytes(),
-                    );
-                    return self.send_domain_error_frame(
-                        DomainErrorFrame::for_dispatch(&dispatch),
-                        code,
-                        &error,
-                    );
-                }
-                if !self.auth_required
-                    && is_subscription_registration_message(
-                        dispatch.domain,
-                        dispatch.msg_type.as_u16(),
-                    )
-                {
-                    return self.dispatch_domain_frame(dispatch).await;
-                }
-                return Err(IngressDecision::Close(format!(
-                    "authorization parse failed: {error}"
-                )));
-            }
-        };
-        let (targets, access) = targets;
-        if record_routes() {
-            if let Some(operation) = request_telemetry::current()
-                .as_ref()
-                .and_then(|context| context.operation.as_ref())
-            {
-                operation.record_route(targets.span_target().0);
-            }
-        }
-
-        if let Ok(collector) = std::panic::catch_unwind(crate::observability::metrics) {
-            collector.histogram_observe_us(
-                obs::METRIC_INGRESS_AUTH_ROUTE_LATENCY,
-                Self::elapsed_micros_u64(auth_route_start),
-            );
-        }
-
-        if let Err(failure) = self.authorize_domain_targets(
-            dispatch.session_id,
-            dispatch.msg_type,
-            dispatch.domain,
-            access,
-            &targets,
-        ) {
-            return Err(match failure {
-                AuthorizationFailure::MissingSessionActor => {
-                    IngressDecision::Close("unauthorized: session actor missing".to_string())
-                }
-                AuthorizationFailure::PermissionDenied => self
-                    .send_unauthorized_domain_response(&dispatch)
-                    .map_or_else(|decision| decision, |()| IngressDecision::Accept),
-            });
-        }
-
-        self.dispatch_domain_frame(dispatch).await
-    }
-}
-
-/// Answer a refused CONNECT with `CONNECT_REJECTED`. The session closes right
-/// after, so this is the client's only explanation.
-pub(super) fn announce_connect_rejected(
-    router: &crate::runtime::Router,
-    session_id: u64,
-    route_family: crate::runtime::routing::RouteFamily,
-    code: u16,
-    message: &str,
-) {
-    let body = crate::protocol::wire3::handshake::ConnectRejected {
-        code,
-        message: message.to_owned(),
-    };
-    announce_control_frame(
-        router,
-        session_id,
-        route_family,
-        crate::protocol::wire3::control::CONNECT_REJECTED,
-        Bytes::from(body.encode()),
-        false,
-        "CONNECT_REJECTED",
-    );
-}
-
-/// Route one broker control frame and report whether the inbox accepted it.
-fn announce_control_frame(
-    router: &crate::runtime::Router,
-    session_id: u64,
-    route_family: crate::runtime::routing::RouteFamily,
-    message_type: u16,
-    payload: Bytes,
-    extensions_present: bool,
-    name: &'static str,
-) -> bool {
-    let frame = crate::runtime::EncodedClientFrame::new(
-        crate::runtime::ClientFrameMeta::new(
-            session_id,
-            crate::runtime::ClientChannel::Control,
-            message_type,
-            route_family,
-        )
-        .with_extensions_present(extensions_present),
-        payload,
-    );
-    let inbox = crate::runtime::routing::RouteAddress::new(
-        route_family,
-        crate::runtime::routing::session_inbox_address(route_family, session_id)
-            .route()
-            .clone(),
-    );
-    let envelope = crate::runtime::envelope::Envelope::new(inbox, frame);
-    if let Err(error) = router.route(envelope) {
-        debug!(
-            session_id = session_id,
-            control = name,
-            error = %error,
-            "Ingress: could not deliver control frame"
-        );
-        return false;
-    }
-    true
 }

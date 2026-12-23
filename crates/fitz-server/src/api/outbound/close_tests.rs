@@ -156,3 +156,46 @@ fn should_keep_session_open_when_a_best_effort_notification_is_dropped() {
     assert!(matches!(result, Err(DeliveryError::MailboxFull { .. })));
     assert!(signal.borrow().is_none());
 }
+
+/// A call that cannot reach its worker is refused to the caller, so neither a
+/// full queue nor an oversized frame may cost the worker its session.
+#[test]
+fn should_keep_the_worker_connected_when_a_call_cannot_be_delivered_to_it() {
+    // Arrange
+    let (tx, _data) = mpsc::channel(1);
+    tx.try_send(Bytes::from_static(b"pending")).unwrap();
+    let (full, full_signal) = SessionOutboundSink::with_close_signal(tx);
+    let (tx, _data) = mpsc::channel(8);
+    let (small, small_signal) = SessionOutboundSink::with_close_signal(tx);
+    let small = small.with_max_message_bytes(16);
+
+    // Act
+    let refused = full.send_message(1, 302, None, &[0]);
+    let oversized = small.send_message(1, 302, None, &[0; 2]);
+
+    // Assert
+    assert!(matches!(refused, Err(DeliveryError::MailboxFull { .. })));
+    assert!(matches!(
+        oversized,
+        Err(DeliveryError::InvalidPayload { .. })
+    ));
+    assert_eq!(*full_signal.borrow(), None);
+    assert_eq!(*small_signal.borrow(), None);
+}
+
+/// Without its cancellation a worker would keep running the call, so the
+/// session ends instead of waiting for an acknowledgement that cannot come.
+#[test]
+fn should_close_the_worker_session_when_a_cancellation_cannot_be_delivered() {
+    // Arrange
+    let (tx, _data) = mpsc::channel(1);
+    tx.try_send(Bytes::from_static(b"pending")).unwrap();
+    let (sink, close) = SessionOutboundSink::with_close_signal(tx);
+
+    // Act
+    let refused = sink.send_message(1, 305, None, &[2; 18]);
+
+    // Assert
+    assert!(matches!(refused, Err(DeliveryError::MailboxFull { .. })));
+    assert!(close.borrow().is_some());
+}

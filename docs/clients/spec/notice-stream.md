@@ -30,14 +30,16 @@ A PUBLISH the broker rejects before fan-out is answered with a PUBLISH (500) err
 ```
 Response (status=1):
   [u8]     1                    // status: error
-  [u16 BE] code           // 3002 invalid route, 3005 busy, 3001 unauthorized
+  [u16 BE] code           // 3002 invalid route, 3008 bad request, 3005 busy, 3001 unauthorized
   [u8]     class
   [u8]     effect
   [u32 BE] error_len
   [bytes]  error_msg
 ```
 
-On a broker that requires authentication, a PUBLISH payload that cannot be decoded closes the connection instead. Because an accepted PUBLISH has no reply, a 500 error frame cannot be matched to its PUBLISH by position. Clients MUST treat it as an asynchronous rejection, not as the answer to a later request.
+**Size limit.** A NOTIFY carries the whole PUBLISH value plus an 8-byte `subscription_id`. A PUBLISH whose header, route, and payload come within 8 bytes of `max_message_bytes` could never be delivered, so the broker rejects it with 3008 `BAD_REQUEST`, whether or not it asked for an ACK.
+
+A PUBLISH payload that cannot be decoded also answers 3008. On a broker that requires authentication it closes the connection instead. Because an accepted PUBLISH has no reply, a 500 error frame cannot be matched to its PUBLISH by position. Clients MUST treat it as an asynchronous rejection, not as the answer to a later request.
 
 **Design Notes:**
 
@@ -158,10 +160,9 @@ Response (status=1):
   pattern. Every grammar violation (empty pattern, wrong scheme, empty
   segment, partial-segment wildcard such as `ord*ers`, adjacent `**`
   segments, or a pattern over 4096 bytes or 64 segments) answers 3003
-  `INVALID_PATTERN` with a message naming the violation. On a broker that
-  requires authentication, ingress validates the route first and may reject
-  malformed authorization routes before the Notice domain sees the request;
-  a permission denial answers 3001 `UNAUTHORIZED`
+  `INVALID_PATTERN` with a message naming the violation, and a payload that
+  cannot be decoded answers 3008 `BAD_REQUEST`. The session stays open, with
+  and without authentication. A permission denial answers 3001 `UNAUTHORIZED`
 - A session may retain at most 1,024 registrations total and 128 wildcard
   registrations. Duplicate `(session, original registration string)` requests
   are idempotent and checked before either limit; overflow returns 3004
@@ -390,6 +391,7 @@ CLIENT → SERVER (second unsubscribe, last handler removed):
 
 - 3002 = ERR_INVALID_ROUTE
 - 3003 = ERR_INVALID_PATTERN
+- 3008 = ERR_BAD_REQUEST (undecodable payload, or a PUBLISH too large to deliver)
 - 3004 = ERR_SUBSCRIPTION_LIMIT
 - 3050 = ERR_TRANSPORT_CLOSED
 - 3006 = ERR_BACKEND_ERROR
@@ -843,7 +845,9 @@ code from message wording.
 - 2055 = ERR_STREAM_FILTER_UNSUPPORTED_VERSION (read filter marker/version is not supported by this broker)
 - 2056 = ERR_STREAM_FILTER_INVALID_PAYLOAD (read filter payload malformed)
 - 2001 = ERR_UNAUTHORIZED
-- 2003 = ERR_INVALID_PATTERN
+- 2002 = ERR_INVALID_ROUTE (BEGIN or DROP names a route the operation does not accept, or GET_METADATA a selector it does not support)
+- 2003 = ERR_INVALID_PATTERN (malformed selector in READ, LAST, GET_METADATA, SUBSCRIBE or UNSUBSCRIBE)
+- 2008 = ERR_BAD_REQUEST (undecodable payload)
 - 2004 = ERR_SUBSCRIPTION_LIMIT
 - 2006 = ERR_BACKEND_ERROR
 - 2007 = ERR_TIMEOUT (accepted, outcome indeterminate)
@@ -876,9 +880,9 @@ unchanged. Full ACK and notification details are in
 
 Subscriptions are session-scoped. Reconnect creates a fresh registration;
 SUBSCRIBE is not a replay cursor. A well-formed selector unsupported by
-GET_METADATA returns `2002 INVALID_ROUTE`; malformed selectors may be rejected
-at ingress before a domain response is available. SUBSCRIBE/UNSUBSCRIBE domain
-validation returns `2003 INVALID_PATTERN` when the request reaches the domain.
+GET_METADATA returns `2002 INVALID_ROUTE`; a malformed selector returns
+`2003 INVALID_PATTERN` from every Stream operation that takes one. Neither
+closes the session.
 See [Stream notifications](stream-notifications.md) for selector examples and
 sequence recovery limits.
 

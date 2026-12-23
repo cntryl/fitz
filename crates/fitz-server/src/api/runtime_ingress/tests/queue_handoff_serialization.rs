@@ -1,8 +1,7 @@
 use super::*;
-use crate::runtime::routing::{Route, RouteAddress, RouteFamily};
-use crate::runtime::{DeliveryError, Envelope, MailboxSink, Router};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use crate::runtime::routing::{Route, RouteAddress};
+use crate::runtime::{Envelope, MailboxSink, Router};
+use std::time::Instant;
 
 struct ClosedWorkSink(crossbeam_channel::Sender<bool>);
 
@@ -24,12 +23,12 @@ async fn should_invalidate_queued_handoff_before_cleanup_can_run() {
     let (seen_tx, seen_rx) = crossbeam_channel::bounded(1);
     router.register_domain_pattern("queue", Arc::new(ClosedWorkSink(seen_tx)));
     let ingress = Arc::new(super::super::RuntimeIngress::new(false).with_router(router.clone()));
-    let lock = Arc::new(tokio::sync::Mutex::new(()));
-    ingress
+    let family = ingress
         .dispatcher
-        .queue_family_dispatch
-        .insert(1, lock.clone());
-    let held = lock.lock_owned().await;
+        .blocking_handoffs
+        .queue
+        .family(RouteFamily::new(1));
+    let held = family.running.clone().acquire_owned().await.unwrap();
     let source = crate::runtime::routing::session_inbox_address(RouteFamily::new(1), 42);
     let destination = RouteAddress::new(RouteFamily::new(1), Route::new("queue://in"));
     let envelope = Envelope::from_route(source, destination, ());
@@ -41,18 +40,14 @@ async fn should_invalidate_queued_handoff_before_cleanup_can_run() {
             .route_client_domain(
                 &waiting_router,
                 DispatchDomain::Queue,
+                FrameRole::Request,
                 envelope,
-                Instant::now(),
+                Instant::now().into(),
             )
             .await
     });
     tokio::time::timeout(Duration::from_secs(1), async {
-        while ingress
-            .dispatcher
-            .queue_dispatch_permits
-            .available_permits()
-            == BLOCKING_DOMAIN_DISPATCH_CONCURRENCY
-        {
+        while family.waiting.available_permits() == WAITING_REQUESTS_PER_FAMILY {
             tokio::task::yield_now().await;
         }
     })
@@ -108,8 +103,9 @@ fn overlapping_handoffs(second_family: u32, cancel_first: bool) -> bool {
                 .route_client_domain(
                     &router,
                     DispatchDomain::Queue,
+                    FrameRole::Request,
                     Envelope::new(destination, ()),
-                    Instant::now(),
+                    Instant::now().into(),
                 )
                 .await
         })
@@ -197,12 +193,12 @@ fn should_reject_expired_queue_handoff_before_enqueue() {
         }),
     );
     let ingress = super::super::RuntimeIngress::new(false).with_router(router.clone());
-    let family_lock = Arc::new(tokio::sync::Mutex::new(()));
-    ingress
+    let family = ingress
         .dispatcher
-        .queue_family_dispatch
-        .insert(1, family_lock.clone());
-    let _active_handoff = rt.block_on(family_lock.lock_owned());
+        .blocking_handoffs
+        .queue
+        .family(RouteFamily::new(1));
+    let _active_handoff = family.running.clone().try_acquire_owned().unwrap();
     let destination = RouteAddress::new(RouteFamily::new(1), Route::new("queue://in"));
     let started_at = Instant::now()
         .checked_sub(QUEUE_CLIENT_REPLY_TIMEOUT)
@@ -212,14 +208,15 @@ fn should_reject_expired_queue_handoff_before_enqueue() {
     let result = rt.block_on(ingress.dispatcher.route_client_domain(
         &router,
         DispatchDomain::Queue,
+        FrameRole::Request,
         Envelope::new(destination, ()),
-        started_at,
+        started_at.into(),
     ));
 
     // Assert
     assert!(matches!(
         result,
-        Err(crate::runtime::router::RouteError::DeliveryFailed(
+        Err(RouteError::DeliveryFailed(
             _,
             DeliveryError::MailboxFull { .. }
         ))
@@ -254,11 +251,12 @@ fn should_keep_queue_handoff_within_the_existing_client_reply_budget() {
                 .route_client_domain(
                     &router,
                     DispatchDomain::Queue,
+                    FrameRole::Request,
                     Envelope::new(
                         RouteAddress::new(RouteFamily::new(1), Route::new("queue://in")),
                         (),
                     ),
-                    Instant::now(),
+                    Instant::now().into(),
                 )
                 .await
         })
@@ -317,8 +315,9 @@ fn should_pass_original_queue_reply_deadline_through_handoff() {
     let result = rt.block_on(ingress.dispatcher.route_client_domain(
         &router,
         DispatchDomain::Queue,
+        FrameRole::Request,
         Envelope::new(destination, ()),
-        started_at,
+        started_at.into(),
     ));
 
     // Assert
@@ -326,5 +325,142 @@ fn should_pass_original_queue_reply_deadline_through_handoff() {
     assert_eq!(
         deadline_rx.recv().unwrap(),
         Some(started_at + QUEUE_CLIENT_REPLY_TIMEOUT)
+    );
+}
+
+/// Blocks every delivery to family 1 until released and accepts the others.
+struct StalledFamilySink(crossbeam_channel::Receiver<()>);
+
+impl MailboxSink for StalledFamilySink {
+    fn deliver(&self, envelope: Envelope) -> Result<(), DeliveryError> {
+        if envelope.destination().family().id() == 1 {
+            let _ = self.0.recv();
+        }
+        Ok(())
+    }
+
+    fn deliver_high_priority(&self, envelope: Envelope) -> Result<(), DeliveryError> {
+        self.deliver(envelope)
+    }
+}
+
+/// A domain in which family 1 is stalled until `release` is dropped.
+struct StalledFamily {
+    ingress: Arc<super::super::RuntimeIngress>,
+    router: Arc<Router>,
+    domain: DispatchDomain,
+    release: crossbeam_channel::Sender<()>,
+}
+
+impl StalledFamily {
+    fn new(domain: DispatchDomain) -> Self {
+        let router = Arc::new(Router::new());
+        let (release, released) = crossbeam_channel::bounded(0);
+        router.register_domain_pattern(domain.as_str(), Arc::new(StalledFamilySink(released)));
+        Self {
+            ingress: Arc::new(super::super::RuntimeIngress::new(false).with_router(router.clone())),
+            router,
+            domain,
+            release,
+        }
+    }
+
+    fn dispatch(
+        &self,
+        family: u32,
+    ) -> impl std::future::Future<Output = Result<(), RouteError>> + Send + 'static {
+        let (ingress, router, domain) = (self.ingress.clone(), self.router.clone(), self.domain);
+        async move {
+            let destination =
+                RouteAddress::new(RouteFamily::new(family), domain.inbound_route().clone());
+            ingress
+                .dispatcher
+                .route_client_domain(
+                    &router,
+                    domain,
+                    FrameRole::Request,
+                    Envelope::new(destination, ()),
+                    Instant::now().into(),
+                )
+                .await
+        }
+    }
+
+    /// Send family 1 more requests than it may have outstanding and return them
+    /// once the first was refused.
+    async fn saturate(&self) -> tokio::task::JoinSet<Result<(), RouteError>> {
+        let mut requests = tokio::task::JoinSet::new();
+        for _ in 0..2 * WAITING_REQUESTS_PER_FAMILY + 1 {
+            requests.spawn(self.dispatch(1));
+        }
+        let first = requests.join_next().await.unwrap().unwrap();
+        assert!(first.is_err(), "a stalled family completed a request");
+        requests
+    }
+}
+
+async fn healthy_family_result(domain: DispatchDomain) -> Result<(), RouteError> {
+    let stalled = StalledFamily::new(domain);
+    let requests = stalled.saturate().await;
+    let healthy = tokio::time::timeout(Duration::from_secs(10), stalled.dispatch(2))
+        .await
+        .expect("family 2 waited for family 1");
+    drop(stalled.release);
+    requests.join_all().await;
+    healthy
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn should_accept_queue_work_for_a_healthy_family_while_another_is_stalled() {
+    // Arrange
+    let domain = DispatchDomain::Queue;
+
+    // Act
+    let healthy = healthy_family_result(domain).await;
+
+    // Assert
+    assert_eq!(healthy, Ok(()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn should_accept_stream_work_for_a_healthy_family_while_another_is_stalled() {
+    // Arrange
+    let domain = DispatchDomain::Stream;
+
+    // Act
+    let healthy = healthy_family_result(domain).await;
+
+    // Assert
+    assert_eq!(healthy, Ok(()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn should_refuse_requests_beyond_the_waiting_limit_of_their_family() {
+    // Arrange
+    let stalled = StalledFamily::new(DispatchDomain::Queue);
+    let running = 1;
+
+    // Act
+    let mut requests = stalled.saturate().await;
+    let mut refused = 1;
+    while requests.len() > WAITING_REQUESTS_PER_FAMILY + running {
+        let request = requests.join_next().await.unwrap().unwrap();
+        assert!(matches!(
+            request,
+            Err(RouteError::DeliveryFailed(
+                _,
+                DeliveryError::MailboxFull { .. }
+            ))
+        ));
+        refused += 1;
+    }
+    drop(stalled.release);
+    let admitted = requests.join_all().await;
+
+    // Assert
+    assert_eq!(refused, WAITING_REQUESTS_PER_FAMILY);
+    assert_eq!(
+        admitted,
+        vec![Ok(()); WAITING_REQUESTS_PER_FAMILY + running]
     );
 }

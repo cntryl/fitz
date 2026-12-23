@@ -355,9 +355,10 @@ returns the next offset in that scope. A well-formed selector outside
 GET_METADATA's accepted set returns `INVALID_ROUTE`; for example,
 `stream://*/orders/created` is valid for READ and SUBSCRIBE but unsupported by
 GET_METADATA, so it returns `2002 INVALID_ROUTE`. Malformed wildcard syntax
-(including partial segments and disallowed `**` placement) may be rejected at
-ingress before a domain response is available. SUBSCRIBE and UNSUBSCRIBE return
-`2003 INVALID_PATTERN` when malformed selectors reach Stream domain validation.
+(including partial segments and disallowed `**` placement) returns
+`2003 INVALID_PATTERN` from every operation that takes a selector. Ingress
+answers it, because it reads the selector for the permission check before the
+domain sees the request.
 See the [Stream metadata wire layout](../clients/spec/stream-metadata.md) and
 [notification selector details](../clients/spec/stream-notifications.md#selector-validation).
 

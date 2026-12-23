@@ -466,7 +466,8 @@ impl SessionOutboundSink {
     }
 }
 
-/// Live domain notifications may be lost. Replies, RPC lifecycle traffic and
+/// Live domain notifications may be lost, and the RPC domain refuses a call that
+/// does not reach its worker. Replies, RPC lifecycle traffic and
 /// handshake/control messages must either reach the queue or end the session.
 fn required_delivery(frame: &[u8]) -> bool {
     let Ok(header) = crate::protocol::wire3::header::MessageHeader::decode_wire3(frame) else {
@@ -477,6 +478,12 @@ fn required_delivery(frame: &[u8]) -> bool {
 
 fn required_message(message_type: u16) -> bool {
     use crate::protocol::manifest::{ManifestDecoder, ManifestDirection};
+    // Callers send this type too, but their answer is a 303, so an outbound
+    // one is always a call on its way to a worker.
+    const RPC_CALL_DELIVERY: u16 = 302;
+    if message_type == RPC_CALL_DELIVERY {
+        return false;
+    }
     !crate::protocol::manifest::entry(crate::protocol::message::MessageType::new(message_type))
         .is_some_and(|entry| {
             entry.direction == ManifestDirection::ServerToClient

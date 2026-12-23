@@ -97,6 +97,20 @@ for its own handler; any downstream RPC must receive the remaining budget and
 an explicit parent cancellation link. Network delay makes propagated
 cancellation best effort. A deadline cannot undo application side effects.
 
+## Connection slots
+
+Each call and each cancellation uses one of its connection's `max_in_flight`
+slots. The answer to a cancellation, a 305 result or a 304 error, frees the
+cancellation's own slot. The call's slot is freed when nothing can follow for the
+caller:
+
+- Statuses 1, 2, and 6 detach the caller, so sending the result frees the call's
+  slot too.
+- Status 3 leaves the call running. Its slot stays taken until the final
+  `RESPONSE` 303.
+- Statuses 4 and 5, and an error answer, say nothing about the call and leave its
+  slot as it is.
+
 ## Explicit downstream links
 
 Each SDK passes the inbound handler context into the downstream call directly;

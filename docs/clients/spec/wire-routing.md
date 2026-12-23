@@ -693,7 +693,8 @@ Every such error carries class BUSY and effect NOT_APPLIED. The connection
 stays open. The broker also enforces HELLO's connection-wide `max_in_flight`
 (64): excess requests receive protocol code 0005. A queued Lease ACQUIRE
 holds its slot until its later grant or error; an RPC call holds its slot
-until its terminal RESPONSE. Intermediate frames do not release capacity.
+until its terminal RESPONSE, or until a cancellation result says that none
+follows (status 1, 2, or 6). Intermediate frames do not release capacity.
 Other domains may enforce smaller local limits. Fire-and-forget Notice
 publishes and worker response/cleanup frames do not occupy request slots.
 
@@ -910,7 +911,13 @@ open. If a required reply cannot be encoded or admitted to the bounded outbound
 queue, the transport closes explicitly: outstanding operation outcomes are
 unknown. Clients must verify effects or use application idempotency before
 retrying. Live domain notifications remain best effort and may be dropped
-without closing the session.
+without closing the session. An RPC call that does not fit a worker's outbound
+queue is refused to its caller with 6005, and the worker stays connected.
+
+A request whose route or payload is malformed receives its domain's documented
+error and leaves the session open. The exceptions are stated where they apply:
+a KV BEGIN, a Notice PUBLISH on a broker that requires authentication, and an
+RPC REQUEST without a complete UUID close the connection.
 
 WebSocket PING/PONG reads run independently of ordered domain dispatch. A slow
 backend does not prevent a responsive client from satisfying the heartbeat.

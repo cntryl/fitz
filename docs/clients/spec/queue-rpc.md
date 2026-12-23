@@ -535,14 +535,17 @@ frames carry header correlation 0 whatever correlation the caller put on its
 | Ingress permission denied | terminal 303, code 6001, `unauthorized: permission denied` | Not enqueued; authorization is fatal until permissions change. |
 | Ingress mailbox backpressure exhausted | terminal 303, code 6005, `domain at capacity: request was not accepted, retry with backoff` | Never enqueued; safe to retry deliberately with backoff. |
 | Enqueued dispatch reply timed out | terminal 303, code 6007, `domain timeout: request outcome unknown, do not blindly retry` | Domain may still execute; indeterminate. No blind retry. |
+| Worker's outbound queue full | terminal 303, code 6005 | The call was not given to the worker, which keeps its session and its other calls. Safe to retry with backoff. |
 | Domain unavailable at dispatch | terminal 303, code 6006, `domain unavailable: request could not be completed` | Actor may have partially applied the request; treat as indeterminate. |
 | Domain decoded the REQUEST but rejected it | terminal 303, domain-specific RPC code and message (for example 6051, `No workers registered for route`) | One terminal rejection; retry only if that code and the application operation permit it. |
 | REQUEST fits the message size limit, but its delivery to a worker would not | terminal 303, code 6008, `RPC request with its remaining budget exceeds the message size limit` | Never delivered to a worker (effect not applied). Send a smaller body, or state a budget. |
 | Broker failed while handling calls of this route family | terminal 303, code 6006, `RPC handling failed for this route family; the call may have run` | Every waiting call of the family ends this way; a worker may have run it. Indeterminate. |
 
-Malformed REQUEST payloads with a readable UUID can also receive terminal
-303/code 6006 (`RPC request parse failed`). Without all 16 UUID bytes, the
-broker cannot identify a terminal RPC reply and may close the session.
+A REQUEST with a readable UUID whose payload cannot be decoded receives
+terminal 303/code 6008. When the payload decodes and only its route is wrong
+(another scheme, a wildcard, an empty segment), the code is 6002. Neither is
+enqueued. Without all 16 UUID bytes, the broker cannot identify a terminal RPC
+reply and closes the session.
 If the caller session or inbox has already disappeared, the broker cannot
 deliver a terminal reply; the caller treats that connection loss as an
 indeterminate outcome, not as a retryable rejection.
@@ -743,8 +746,9 @@ routing, without confirming that a remote handler stopped.
 | 6054 | ERR_RPC_DUPLICATE_CORRELATION | Caller reused a correlation ID that is still live | Fatal for the current correlation; retry only with a fresh correlation ID if the operation is safe to retry |
 | 6055 | ERR_RPC_WRONG_WORKER | Response or ACK came from a worker that does not own the request | Fatal for the current correlation; do not retry the same correlation |
 | 6001 | ERR_UNAUTHORIZED | Permissions do not allow this RPC operation | Fatal until credentials or permissions change |
-| 6006 | ERR_BACKEND_ERROR | Broker-side parse or backend failure while handling the RPC | Inspect the error text; correct malformed requests and retry transient failures only if the operation is safe to retry |
-| 6002 | ERR_INVALID_ROUTE | An RPC call route is malformed or contains a wildcard | Correct the call to use a concrete `rpc://` route |
+| 6006 | ERR_BACKEND_ERROR | Backend failure while handling the RPC | Inspect the error text; retry only if the operation is safe to retry |
+| 6008 | ERR_BAD_REQUEST | The payload cannot be decoded: a truncated field, trailing bytes, a budget out of range, or an unknown flag | Fatal for this request; correct the encoding |
+| 6002 | ERR_INVALID_ROUTE | An RPC call route is malformed, names another scheme, or contains a wildcard | Correct the call to use a concrete `rpc://` route |
 | 6003 | ERR_INVALID_SUBSCRIPTION_PATTERN | A worker registration has the wrong scheme, an empty segment, or a partial wildcard token | Correct the registration to use whole-segment `*` or `**` wildcards |
 | 6004 | ERR_SUBSCRIPTION_LIMIT | A session attempted to exceed 1,024 total or 128 wildcard worker registrations | Unregister an existing registration before registering another |
 

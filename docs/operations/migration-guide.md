@@ -10,6 +10,16 @@ scheme, an extra leading `/`, and routes over 4,096 bytes. Update clients that
 send one of those forms before upgrading. See the
 [Lease route form](../clients/spec/lease.md) for the error codes.
 
+## Malformed requests are answered instead of closing the connection
+
+A request with a malformed route or payload now receives its domain's documented
+error code, and the session stays open. KV BEGIN, and Notice PUBLISH on a broker
+that requires authentication, still close the connection. Update clients that
+detect such a request by the closed connection. Two codes changed: an RPC call
+whose only fault is its route answers 6002 instead of 6008, and a Notice PUBLISH
+within 8 bytes of `max_message_bytes` answers 3008 instead of being accepted and
+never delivered.
+
 ## Midge 0.11.0 to 0.11.2
 
 Stop the old broker cleanly and start the updated broker with the same storage
