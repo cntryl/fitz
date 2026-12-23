@@ -24,9 +24,12 @@ pub const LEASE_LIST_DEFAULT_PAGE_SIZE: u32 = 100;
 /// Largest page size a `LIST` caller may request.
 pub const LEASE_LIST_MAX_PAGE_SIZE: u32 = 500;
 /// Largest number of outstanding `LIST` snapshots retained across all
-/// sessions and families at once. Past this bound a session's own scans are
-/// evicted before anyone else's (issue #219 §8 bounded work).
+/// sessions and families at once; the least-recently-touched one is evicted
+/// past this bound (issue #219 §8 bounded work).
 pub(crate) const LEASE_LIST_MAX_SNAPSHOTS: usize = 256;
+/// One session's share of [`LEASE_LIST_MAX_SNAPSHOTS`]. Past it, a session
+/// evicts its own scans, so it cannot push out everyone else's.
+pub(crate) const LEASE_LIST_MAX_SNAPSHOTS_PER_SESSION: usize = LEASE_LIST_MAX_SNAPSHOTS / 4;
 /// Largest number of raw candidate leases a wildcard `LIST` scan examines
 /// (matching or not) while materializing its snapshot. A scan is a true
 /// point-in-time snapshot only if it is built from one atomic pass over the
@@ -34,7 +37,8 @@ pub(crate) const LEASE_LIST_MAX_SNAPSHOTS: usize = 256;
 /// multiple family-actor messages without letting concurrent
 /// acquire/release/expiry/renew activity add, remove, or change items the
 /// snapshot has already promised are fixed (issue #219 §2). Candidates are
-/// the family's leases in the realm and area the selector names. A selector
+/// the family's leases in the realm and area the selector names before its
+/// first wildcard. A selector
 /// whose candidate count exceeds this bound therefore fails the scan outright with
 /// a typed error asking the caller to narrow the selector, rather than
 /// silently doing unbounded work or silently weakening the snapshot

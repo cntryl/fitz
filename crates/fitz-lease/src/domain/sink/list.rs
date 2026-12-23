@@ -4,8 +4,8 @@
 //! `LIST` never mutates ownership. An exact selector is a direct keyed
 //! `BTreeMap` lookup — a zero-or-one read, never paginated. A wildcard scan
 //! is materialized eagerly in one atomic pass over exactly the requesting
-//! family's keys, narrowed to the realm and area the selector names (bounded
-//! by `LEASE_LIST_MAX_CANDIDATES_PER_SCAN`), and
+//! family's keys, narrowed to the realm and area the selector names before its
+//! first wildcard (bounded by `LEASE_LIST_MAX_CANDIDATES_PER_SCAN`), and
 //! stored as a true point-in-time snapshot; pages are then drained off it
 //! without ever re-reading `core.leases`. A cursor from a different
 //! selector, `RouteFamily`, unknown/evicted snapshot, wrong offset, or a
@@ -19,7 +19,8 @@ use crate::domain::protocol::{
     LeaseKey, LeaseListCursor, LeaseListItem, LeaseResponse, LEASE_LIST_DEFAULT_PAGE_SIZE,
     LEASE_LIST_MAX_CANDIDATES_PER_SCAN, LEASE_LIST_MAX_PAGE_SIZE,
     LEASE_LIST_MAX_RETAINED_BYTES_PER_SESSION, LEASE_LIST_MAX_RETAINED_BYTES_TOTAL,
-    LEASE_LIST_MAX_RETAINED_ITEMS_TOTAL, LEASE_LIST_MAX_SNAPSHOTS, LEASE_LIST_PAGE_BYTE_BUDGET,
+    LEASE_LIST_MAX_RETAINED_ITEMS_TOTAL, LEASE_LIST_MAX_SNAPSHOTS,
+    LEASE_LIST_MAX_SNAPSHOTS_PER_SESSION, LEASE_LIST_PAGE_BYTE_BUDGET,
 };
 use fitz_core::runtime::routing::{Route, RouteFamily};
 use std::sync::atomic::Ordering;
@@ -364,9 +365,10 @@ impl LeaseFamilyRuntime<'_> {
     }
 
     /// Bounds total memory retained by outstanding `LIST` scans (issue #219
-    /// §8) by both snapshot count and total not-yet-served item count. Until
-    /// the new snapshot fits, a session gives up its own scans before anyone
-    /// else's, least recently touched first. Reports whether it was admitted.
+    /// §8) by snapshot count, not-yet-served item count, and bytes. Until the
+    /// new snapshot fits, this evicts the least recently touched one: the
+    /// session's own while it is over its share, otherwise anyone's. Reports
+    /// whether the new snapshot was admitted.
     fn admit_snapshot(
         snapshots: &mut std::collections::HashMap<u64, LeaseListSnapshot>,
         session_id: u64,
@@ -388,26 +390,28 @@ impl LeaseFamilyRuntime<'_> {
                 .values()
                 .map(|snapshot| snapshot.retained_bytes)
                 .sum::<usize>();
-            let session_bytes = snapshots
+            let (session_scans, session_bytes) = snapshots
                 .values()
                 .filter(|snapshot| snapshot.session_id == session_id)
-                .map(|snapshot| snapshot.retained_bytes)
-                .sum::<usize>();
-            let fits = snapshots.len() < LEASE_LIST_MAX_SNAPSHOTS
+                .fold((0_usize, 0_usize), |(scans, bytes), snapshot| {
+                    (scans + 1, bytes.saturating_add(snapshot.retained_bytes))
+                });
+            let over_own_share = session_scans >= LEASE_LIST_MAX_SNAPSHOTS_PER_SESSION
+                || session_bytes.saturating_add(incoming_bytes)
+                    > LEASE_LIST_MAX_RETAINED_BYTES_PER_SESSION;
+            let fits = !over_own_share
+                && snapshots.len() < LEASE_LIST_MAX_SNAPSHOTS
                 && total_items.saturating_add(incoming_items)
                     <= LEASE_LIST_MAX_RETAINED_ITEMS_TOTAL
                 && total_bytes.saturating_add(incoming_bytes)
-                    <= LEASE_LIST_MAX_RETAINED_BYTES_TOTAL
-                && session_bytes.saturating_add(incoming_bytes)
-                    <= LEASE_LIST_MAX_RETAINED_BYTES_PER_SESSION;
+                    <= LEASE_LIST_MAX_RETAINED_BYTES_TOTAL;
             if fits {
                 return true;
             }
             let Some(&oldest_id) = snapshots
                 .iter()
-                .min_by_key(|(_, snapshot)| {
-                    (snapshot.session_id != session_id, snapshot.last_touched_at)
-                })
+                .filter(|(_, snapshot)| !over_own_share || snapshot.session_id == session_id)
+                .min_by_key(|(_, snapshot)| snapshot.last_touched_at)
                 .map(|(id, _)| id)
             else {
                 // Nothing left to evict and still over budget: the

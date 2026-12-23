@@ -277,9 +277,10 @@
   consistency). Only literal leading segments narrow the candidates: a scan of
   `lease://acme/jobs/*` examines that area alone, while `lease://*/jobs/*`
   examines the whole route family
-- Unfinished snapshots are bounded by global and per-session limits. To stay
-  within them, the server drops the session's own unfinished scans before any
-  other session's, and a dropped scan's cursor fails with error 5057. A scan
+- Unfinished snapshots are bounded by global and per-session limits. A session
+  over its own limit loses its own least recently used scan; past a global
+  limit, the least recently used scan of any session is dropped. A dropped
+  scan's cursor fails with error 5057, and the scan can be restarted. A scan
   that cannot be admitted fails rather than retaining an unbounded inventory
   copy
 - A cursor reused with a different `pattern`, a different `RouteFamily`, an

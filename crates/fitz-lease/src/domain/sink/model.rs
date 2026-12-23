@@ -91,8 +91,8 @@ pub(super) struct LeaseListSnapshot {
     pub(super) served_count: u32,
     /// Set on creation and refreshed on every page served from this
     /// snapshot; the idle-TTL sweep and eviction-under-pressure both key off
-    /// this, so a scan a client is actively paging through is never
-    /// reclaimed out from under it.
+    /// this, so a scan a client is actively paging through is the last to be
+    /// reclaimed.
     pub(super) last_touched_at: Instant,
 }
 

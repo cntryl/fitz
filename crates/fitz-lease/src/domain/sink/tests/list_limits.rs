@@ -244,3 +244,38 @@ fn should_not_list_an_expired_lease_before_the_sweep_removes_it() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].route.as_str(), "lease://acme/locks/live");
 }
+
+#[test]
+fn should_let_a_session_run_two_scans_while_another_hoards_snapshots() {
+    // Arrange
+    let family = RouteFamily::new(1);
+    let sink = LeaseDomain::new(
+        Arc::new(Router::new()),
+        crate::control::admin::AdminReadModel::new(),
+    );
+    hold(&sink, family, "lease://acme/renderers/a", 9);
+    hold(&sink, family, "lease://acme/renderers/b", 9);
+    let scan = |session_id, cursor| {
+        let pattern = Route::new("lease://acme/renderers/*");
+        sink.list_for_tests(family, pattern, cursor, Some(1), session_id)
+    };
+    for _ in 0..LEASE_LIST_MAX_SNAPSHOTS {
+        let _ = scan(1, None);
+    }
+
+    // Act
+    let LeaseResponse::ListPage {
+        next_cursor: first, ..
+    } = scan(2, None)
+    else {
+        panic!("first scan")
+    };
+    let _second = scan(2, None);
+    let continued = scan(2, first);
+
+    // Assert
+    assert!(
+        matches!(continued, LeaseResponse::ListPage { .. }),
+        "{continued:?}"
+    );
+}
