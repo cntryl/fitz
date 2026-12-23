@@ -56,3 +56,11 @@ harness = false
 [[bench]]
 name = "tier2_subsystem_schedule_control_latency"
 harness = false
+
+[[bench]]
+name = "tier2_subsystem_schedule_burst"
+harness = false
+
+[[bench]]
+name = "tier2_subsystem_schedule_scale"
+harness = false
