@@ -40,7 +40,21 @@ impl ScheduleActor {
         if self.reconciled_commit_generation == self.store.unknown_commit_generation() {
             return Ok(false);
         }
-        self.reload_from_store()?;
+        // Every scan and request retries a failed reload. Log only the changes.
+        let was_failing = self.reload_failing;
+        if let Err(error) = self.reload_from_store() {
+            self.reload_failing = true;
+            if !was_failing {
+                warn!(route_family = self.family.id(), %error, "Schedule state cannot be reloaded after an unknown commit outcome; nothing in this family fires until it can");
+            }
+            return Err(error);
+        }
+        if was_failing {
+            warn!(
+                route_family = self.family.id(),
+                "Schedule state reloaded; this family fires again"
+            );
+        }
         Ok(true)
     }
 
@@ -359,13 +373,15 @@ impl ScheduleActor {
         if self.reconcile_unknown_commit().is_err() {
             return Vec::new();
         }
-        if now.duration_since(self.last_scan_time) < self.scan_dedup_window {
+        let continues_burst = std::mem::take(&mut self.due_backlog);
+        if !continues_burst && now.duration_since(self.last_scan_time) < self.scan_dedup_window {
             return Vec::new();
         }
         self.last_scan_time = now;
 
         let now_ms = Self::instant_to_ms_at_with_clock(now, now, self.clock.as_ref());
         let heap_popped = self.pop_due_from_heap(now_ms);
+        let batch_filled = heap_popped.len() == super::MAX_DUE_CLAIMS_PER_SCAN;
         let to_reschedule = self.recompute_next_fires(heap_popped, now);
 
         if to_reschedule.is_empty() {
@@ -375,6 +391,9 @@ impl ScheduleActor {
         if !self.persist_claims(&to_reschedule, now_ms) {
             return Vec::new();
         }
+        // Set only once a batch has made progress: schedules whose next fire
+        // cannot be computed stay due, and must not keep a burst going.
+        self.due_backlog = batch_filled;
         self.apply_claims_to_state(to_reschedule, now_ms)
     }
 
@@ -391,6 +410,11 @@ impl ScheduleActor {
 
     pub(crate) fn claim_due_fires(&mut self) -> Vec<PersistedPendingFireClaim> {
         self.claim_due_fires_at(self.clock.now_instant())
+    }
+
+    /// Whether the last scan stopped at its batch limit with work possibly left.
+    pub(crate) fn has_due_backlog(&self) -> bool {
+        self.due_backlog
     }
 
     #[cfg(any(test, feature = "test-support", feature = "benchkit"))]

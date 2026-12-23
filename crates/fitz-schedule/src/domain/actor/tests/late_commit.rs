@@ -42,6 +42,31 @@ fn should_stop_firing_when_a_timed_out_cancel_applies_late() {
 }
 
 #[test]
+fn should_report_a_reload_outage_until_a_scan_can_reload() {
+    // Arrange: a due schedule, and storage that answers no commit.
+    let clock = Arc::new(MockClock::new(epoch_ms(2026, 6, 1, 8, 59, 30)));
+    let mut actor = make_actor_with_clock(clock.clone());
+    create(&mut actor).expect("create");
+    clock.advance(Duration::from_mins(1));
+    let store = actor.store.clone();
+    store.mark_unknown_commit_outcome();
+    store.delay_next_commits_for_tests(usize::MAX);
+    let mut scan = || {
+        let fired = actor.claim_due_fires().len();
+        (actor.reload_failing, fired)
+    };
+
+    // Act
+    let during_outage = [scan(), scan()];
+    store.delay_next_commits_for_tests(0);
+    let after_outage = scan();
+
+    // Assert
+    assert_eq!(during_outage, [(true, 0), (true, 0)]);
+    assert_eq!(after_outage, (false, 1));
+}
+
+#[test]
 fn should_delete_a_timed_out_create_when_cancelled_before_it_applies() {
     // Arrange
     let clock = Arc::new(MockClock::new(epoch_ms(2026, 6, 1, 8, 59, 30)));

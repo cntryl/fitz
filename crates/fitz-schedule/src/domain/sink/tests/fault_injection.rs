@@ -307,7 +307,7 @@ fn should_notify_only_the_surviving_subscriber_when_cleanup_races_broadcast_deli
     // Act
     // Disconnect session 50 on the high-priority lane before the
     // queued scan's delivery step runs.
-    sink.cleanup_session(50)
+    sink.cleanup_session(family, 50)
         .expect("cleanup disconnected session 50");
     wait_for_subscription_count(&sink, 1);
     sink.scan_due_schedules();

@@ -92,6 +92,8 @@ pub struct ScheduleActor {
     pub(super) store: ScheduleStore,
     /// Latest ambiguous-commit generation loaded into this actor's cache.
     pub(super) reconciled_commit_generation: u64,
+    /// The last reload failed, so nothing fires. A successful one clears this.
+    pub(super) reload_failing: bool,
     /// In-memory schedule cache: route -> `ScheduleDef`.
     pub(super) schedules: FastMap<String, ScheduleDef>,
     /// Parsed cron expressions reused across repeated creates/upserts.
@@ -109,6 +111,9 @@ pub struct ScheduleActor {
     pub(super) last_scan_time: Instant,
     /// Minimum interval between scans (deduplication window).
     pub(super) scan_dedup_window: std::time::Duration,
+    /// The last scan filled its batch, so more occurrences may be due. The next
+    /// scan continues that burst and is exempt from the deduplication window.
+    pub(super) due_backlog: bool,
     /// Derived min-heap of due timestamps keyed by route. Stale entries are
     /// tolerated and ignored by comparing each popped timestamp against the
     /// current definition's `next_fire_ms`.

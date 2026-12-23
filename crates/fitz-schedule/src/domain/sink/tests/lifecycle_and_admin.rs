@@ -107,6 +107,42 @@ fn should_keep_sibling_schedule_family_running_after_family_panic() {
 }
 
 #[test]
+fn should_clean_up_a_session_while_another_family_has_failed() {
+    // Arrange
+    let failed_family = RouteFamily::new(1);
+    let family = RouteFamily::new(2);
+    let sink = ScheduleDomain::new(
+        crate::domain::ScheduleStore::new(crate::testkit::create_test_engine_with_cfs(vec![1, 2])),
+        Arc::new(Router::new()),
+        crate::control::admin::AdminReadModel::new(),
+    );
+    let mut subscriptions = ScheduleSubscriptionSet::new();
+    subscriptions.insert(
+        family,
+        ScheduleSubscription {
+            pattern: fitz_core::runtime::matcher::Pattern::new("schedule://**"),
+            session_id: 7,
+            subscription_id: 1,
+            subscriber: RouteAddress::new(family, Route::new("inbox://session/7")),
+        },
+    );
+    sink.insert_subscriptions_for_tests(family, subscriptions);
+    sink.panic_family_for_tests(failed_family);
+    while sink.is_family_running(failed_family) {
+        std::thread::yield_now();
+    }
+
+    // Act
+    let result = sink.deliver_high_priority(Envelope::new(
+        RouteAddress::new(family, Route::new("schedule://cleanup")),
+        fitz_core::runtime::SessionCleanup { session_id: 7 },
+    ));
+
+    // Assert
+    assert_eq!((result, sink.subscription_count()), (Ok(()), 0));
+}
+
+#[test]
 fn should_prune_unmatched_schedule_cursor_when_registration_is_removed() {
     // Arrange
     let family = RouteFamily::new(1);
