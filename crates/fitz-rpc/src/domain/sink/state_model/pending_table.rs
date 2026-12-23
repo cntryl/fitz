@@ -1,9 +1,8 @@
 use super::{
     BinaryHeap, ExpiringPendingRequest, FxBuildHasher, HashMap, HashSet, Route, RouteFamily,
-    RpcCancellationAckDisposition, RpcCancellationDisposition, RpcCorrelationKey, RpcFastMap,
+    RpcCallPhase, RpcCancellationDisposition, RpcCorrelationKey, RpcFastMap,
     RpcPendingCleanupResult, RpcPendingDispatchInfo, RpcPendingErrorDelivery, RpcPendingRequest,
-    RpcQueuedRequest, RpcRegistrationId, RpcWorkerCancellation,
-    RPC_MAX_CANCELLATION_GRACE_DEFERRAL,
+    RpcQueuedRequest, RpcRegistrationId, RPC_MAX_CANCELLATION_GRACE_DEFERRAL,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
@@ -120,64 +119,66 @@ impl RpcPendingTable {
             family,
             correlation_id: *correlation_id,
         };
-        let Some(pending) = self.pending.get_mut(&key) else {
+        let Some(pending) = self
+            .pending
+            .get(&key)
+            .filter(|pending| pending.dispatch_info.caller_session_id == caller_session_id)
+        else {
             return RpcCancellationDisposition::UnauthorizedOrUnknown;
         };
-        if pending.dispatch_info.caller_session_id != caller_session_id {
-            return RpcCancellationDisposition::UnauthorizedOrUnknown;
-        }
-        if pending.cancelled {
-            return RpcCancellationDisposition::AlreadyCancelled;
+        match pending.phase {
+            RpcCallPhase::Live => {}
+            RpcCallPhase::CleanupConfirmed => return RpcCancellationDisposition::WorkerFinished,
+            RpcCallPhase::AwaitingCleanup | RpcCallPhase::CloseRequested => {
+                return RpcCancellationDisposition::AlreadyCancelled;
+            }
         }
         let worker_session_id = pending.worker_session_id;
         let supports_cancellation = pending.supports_cancellation;
-        if !supports_cancellation {
-            return RpcCancellationDisposition::Dispatched {
-                worker_session_id,
-                supports_cancellation,
-            };
+        if supports_cancellation {
+            self.begin_cancellation(key, expires_at);
         }
-        pending.cancelled = true;
-        pending.close_requested = false;
-        pending.dispatch_info.caller_inbox_addr = None;
-        pending.expires_at = expires_at;
-        self.expirations
-            .push(ExpiringPendingRequest { expires_at, key });
-        self.compact_pending_expirations_if_needed();
         RpcCancellationDisposition::Dispatched {
             worker_session_id,
             supports_cancellation,
         }
     }
 
-    pub(in crate::domain::sink) fn acknowledge_cancellation(
+    /// Detaches the caller of a live call and starts the cancellation grace.
+    ///
+    /// The call stays in the table, holding its worker's slot, until the worker
+    /// confirms cleanup or its session is cleaned up.
+    pub(in crate::domain::sink) fn begin_cancellation(
+        &mut self,
+        key: RpcCorrelationKey,
+        expires_at: Instant,
+    ) {
+        let Some(pending) = self.pending.get_mut(&key) else {
+            return;
+        };
+        pending.phase = RpcCallPhase::AwaitingCleanup;
+        pending.dispatch_info.caller_inbox_addr = None;
+        pending.expires_at = expires_at;
+        self.expirations
+            .push(ExpiringPendingRequest { expires_at, key });
+        self.compact_pending_expirations_if_needed();
+    }
+
+    /// Finds the call that a worker with cancellation support received under
+    /// `invocation_id`.
+    pub(in crate::domain::sink) fn cancellable_invocation_mut(
         &mut self,
         family: RouteFamily,
-        correlation_id: &uuid::Uuid,
+        invocation_id: &uuid::Uuid,
         worker_session_id: u64,
-    ) -> RpcCancellationAckDisposition {
-        let Some(key) = self
-            .worker_invocations
-            .get(&RpcCorrelationKey {
-                family,
-                correlation_id: *correlation_id,
-            })
-            .copied()
-        else {
-            return RpcCancellationAckDisposition::Rejected;
-        };
-        let Some(pending) = self.pending.get(&key) else {
-            return RpcCancellationAckDisposition::Rejected;
-        };
-        if pending.worker_session_id != worker_session_id
-            || !pending.supports_cancellation
-            || !pending.cancelled
-        {
-            return RpcCancellationAckDisposition::Rejected;
-        }
-        RpcCancellationAckDisposition::Acknowledged(Box::new(
-            self.remove(&key).expect("acknowledged pending request"),
-        ))
+    ) -> Option<(RpcCorrelationKey, &mut RpcPendingRequest)> {
+        let key = *self.worker_invocations.get(&RpcCorrelationKey {
+            family,
+            correlation_id: *invocation_id,
+        })?;
+        let pending = self.pending.get_mut(&key)?;
+        (pending.worker_session_id == worker_session_id && pending.supports_cancellation)
+            .then_some((key, pending))
     }
 
     pub(in crate::domain::sink) fn mark_close_requested(
@@ -185,10 +186,10 @@ impl RpcPendingTable {
         key: RpcCorrelationKey,
     ) -> Option<u64> {
         let pending = self.pending.get_mut(&key)?;
-        if !pending.cancelled || pending.close_requested {
+        if pending.phase != RpcCallPhase::AwaitingCleanup {
             return None;
         }
-        pending.close_requested = true;
+        pending.phase = RpcCallPhase::CloseRequested;
         let worker_session_id = pending.worker_session_id;
         Some(worker_session_id)
     }
@@ -201,10 +202,9 @@ impl RpcPendingTable {
         for (key, pending) in &mut self.pending {
             if key.family == family
                 && pending.worker_session_id == worker_session_id
-                && pending.cancelled
-                && !pending.close_requested
+                && pending.phase == RpcCallPhase::AwaitingCleanup
             {
-                pending.close_requested = true;
+                pending.phase = RpcCallPhase::CloseRequested;
             }
         }
     }
@@ -216,7 +216,7 @@ impl RpcPendingTable {
         busy_time: Option<std::time::Duration>,
     ) {
         if let Some(pending) = self.pending.get_mut(&key) {
-            if pending.cancelled && !pending.close_requested {
+            if pending.phase == RpcCallPhase::AwaitingCleanup {
                 pending.grace_busy_baseline = busy_time;
             }
         }
@@ -267,9 +267,9 @@ impl RpcPendingTable {
             .filter_map(|(key, pending)| {
                 if key.family == family
                     && pending.worker_session_id == worker_session_id
-                    && pending.cancelled
+                    && pending.phase.awaits_cleanup()
                 {
-                    pending.close_requested = false;
+                    pending.phase = RpcCallPhase::AwaitingCleanup;
                     pending.grace_busy_baseline = None;
                     pending.expires_at = expires_at;
                     Some(*key)
@@ -382,7 +382,8 @@ impl RpcPendingTable {
         {
             let expiring = self.expirations.pop().expect("pending expiration entry");
             if self.pending.get(&expiring.key).is_some_and(|pending| {
-                !pending.close_requested && pending.expires_at == expiring.expires_at
+                pending.phase != RpcCallPhase::CloseRequested
+                    && pending.expires_at == expiring.expires_at
             }) {
                 return Some(expiring.key);
             }
@@ -482,7 +483,7 @@ impl RpcPendingTable {
     }
 
     pub(in crate::domain::sink) fn pending_for_response_in_family(
-        &mut self,
+        &self,
         family: RouteFamily,
         correlation_id: &uuid::Uuid,
         worker_session_id: u64,
@@ -493,7 +494,7 @@ impl RpcPendingTable {
             family,
             correlation_id: *correlation_id,
         };
-        let Some(pending) = self.pending.get_mut(&key) else {
+        let Some(pending) = self.pending.get(&key) else {
             return RpcPendingResponseDisposition::Missing;
         };
         if pending.worker_session_id != worker_session_id {
@@ -502,7 +503,7 @@ impl RpcPendingTable {
             };
         }
 
-        if pending.cancelled {
+        if pending.phase.awaits_cleanup() {
             // A terminal frame does not prove that the handler's cleanup has
             // finished. Retain execution credit until its cleanup acknowledgment
             // or worker session cleanup, including cancel/completion races.
@@ -510,13 +511,10 @@ impl RpcPendingTable {
         }
 
         let expected_seq = pending.next_expected_seq;
-        if seq != expected_seq {
-            let pending = self
-                .remove(&key)
-                .expect("RPC pending request checked above")
-                .into_dispatch_info();
+        let sequence_exhausted = !stream_end && expected_seq == u64::MAX;
+        if seq != expected_seq || sequence_exhausted {
             return RpcPendingResponseDisposition::InvalidSequence {
-                pending,
+                pending: pending.dispatch_info(),
                 expected_seq,
             };
         }
@@ -526,27 +524,9 @@ impl RpcPendingTable {
         // chunk the caller never received presents later chunks as
         // contiguous. `commit_response_delivery` runs once the chunk is
         // actually handed over.
-        if stream_end {
-            return RpcPendingResponseDisposition::Forward {
-                pending: pending.dispatch_info(),
-                stream_end: true,
-            };
-        }
-
-        let tracked = pending.dispatch_info();
-        if pending.next_expected_seq.checked_add(1).is_none() {
-            let pending = self
-                .remove(&key)
-                .expect("RPC pending request checked above")
-                .into_dispatch_info();
-            return RpcPendingResponseDisposition::InvalidSequence {
-                pending,
-                expected_seq,
-            };
-        }
         RpcPendingResponseDisposition::Forward {
-            pending: tracked,
-            stream_end: false,
+            pending: pending.dispatch_info(),
+            stream_end,
         }
     }
 
@@ -688,103 +668,63 @@ impl RpcPendingTable {
         }
     }
 
-    #[cfg(test)]
-    pub(in crate::domain::sink) fn cleanup_session(
+    /// Detaches every live call made by a disconnected caller session and
+    /// returns those calls. They keep their workers' slots.
+    pub(in crate::domain::sink) fn detach_caller(
         &mut self,
         session_id: u64,
-    ) -> RpcPendingCleanupResult {
-        self.cleanup_session_with_expiration(
-            session_id,
-            Instant::now() + std::time::Duration::from_secs(5),
-        )
+    ) -> Vec<RpcCorrelationKey> {
+        self.pending
+            .iter_mut()
+            .filter(|(_, pending)| {
+                pending.dispatch_info.caller_session_id == session_id
+                    && pending.dispatch_info.caller_inbox_addr.is_some()
+            })
+            .map(|(key, pending)| {
+                pending.dispatch_info.caller_inbox_addr = None;
+                *key
+            })
+            .collect()
     }
 
-    pub(in crate::domain::sink) fn cleanup_session_with_expiration(
+    /// Removes every call assigned to a disconnected worker session.
+    pub(in crate::domain::sink) fn cleanup_worker_session(
         &mut self,
         session_id: u64,
-        expires_at: Instant,
     ) -> RpcPendingCleanupResult {
-        let mut detached_callers = 0;
-        let mut disconnect_deliveries = Vec::new();
-        let mut cancellations = Vec::new();
-        let worker_owned: Vec<_> = self
-            .pending
-            .iter()
-            .filter_map(|(key, pending)| (pending.worker_session_id == session_id).then_some(*key))
-            .collect();
-        for key in &worker_owned {
-            let pending = self
-                .remove(key)
-                .expect("collected worker-owned pending request");
-            if pending.dispatch_info.caller_session_id != session_id
-                && pending.dispatch_info.caller_inbox_addr.is_some()
-            {
-                if let Some(caller_inbox_addr) = pending.dispatch_info.caller_inbox_addr {
-                    disconnect_deliveries.push(RpcPendingErrorDelivery {
-                        correlation_id: key.correlation_id,
-                        caller_session_id: pending.dispatch_info.caller_session_id,
-                        caller_inbox_addr,
-                    });
-                }
-            }
-        }
-        let mut rescheduled = Vec::new();
-        for (key, pending) in &mut self.pending {
-            if pending.dispatch_info.caller_session_id == session_id
-                && pending.dispatch_info.caller_inbox_addr.is_some()
-            {
-                pending.dispatch_info.caller_inbox_addr = None;
-                detached_callers += 1;
-                if pending.supports_cancellation && !pending.cancelled {
-                    pending.cancelled = true;
-                    pending.expires_at = expires_at;
-                    pending.close_requested = false;
-                    cancellations.push(RpcWorkerCancellation {
-                        family: key.family,
-                        correlation_id: key.correlation_id,
-                        worker_session_id: pending.worker_session_id,
-                        reason: crate::wire::rpc_codec::RpcCancellationReason::CallerDisconnected,
-                    });
-                    rescheduled.push(*key);
-                }
-            }
-        }
-        self.expirations.extend(
-            rescheduled
-                .into_iter()
-                .map(|key| ExpiringPendingRequest { expires_at, key }),
-        );
-        self.compact_pending_expirations_if_needed();
-
-        let removed_pending = worker_owned.len();
-        RpcPendingCleanupResult {
-            detached_callers,
-            removed_pending,
-            disconnect_deliveries,
-            cancellations,
-        }
+        let mut cleanup = self.remove_matching(|pending| pending.worker_session_id == session_id);
+        // A session that called itself is gone as a caller too.
+        cleanup
+            .disconnect_deliveries
+            .retain(|delivery| delivery.caller_session_id != session_id);
+        cleanup
     }
 
     pub(in crate::domain::sink) fn cleanup_registrations(
         &mut self,
         registration_ids: &HashSet<RpcRegistrationId>,
     ) -> RpcPendingCleanupResult {
-        let mut disconnect_deliveries = Vec::new();
-        let registration_owned: Vec<_> = self
+        // Unregistering stops future dispatch; it is not a cleanup
+        // acknowledgment for execution already canceled by the broker.
+        self.remove_matching(|pending| {
+            !pending.phase.awaits_cleanup()
+                && registration_ids.contains(&pending.dispatch_info.registration_id)
+        })
+    }
+
+    /// Removes the selected calls and lists the callers that still need an answer.
+    fn remove_matching(
+        &mut self,
+        selected: impl Fn(&RpcPendingRequest) -> bool,
+    ) -> RpcPendingCleanupResult {
+        let keys: Vec<_> = self
             .pending
             .iter()
-            .filter_map(|(key, pending)| {
-                // Unregistering stops future dispatch; it is not a cleanup
-                // acknowledgment for execution already canceled by the broker.
-                (!pending.cancelled
-                    && registration_ids.contains(&pending.dispatch_info.registration_id))
-                .then_some(*key)
-            })
+            .filter_map(|(key, pending)| selected(pending).then_some(*key))
             .collect();
-        for key in &registration_owned {
-            let pending = self
-                .remove(key)
-                .expect("collected registration-owned pending request");
+        let mut disconnect_deliveries = Vec::new();
+        for key in &keys {
+            let pending = self.remove(key).expect("selected pending request");
             if let Some(caller_inbox_addr) = pending.dispatch_info.caller_inbox_addr {
                 disconnect_deliveries.push(RpcPendingErrorDelivery {
                     correlation_id: key.correlation_id,
@@ -793,12 +733,9 @@ impl RpcPendingTable {
                 });
             }
         }
-
         RpcPendingCleanupResult {
-            detached_callers: 0,
-            removed_pending: registration_owned.len(),
+            removed_pending: keys.len(),
             disconnect_deliveries,
-            cancellations: Vec::new(),
         }
     }
 

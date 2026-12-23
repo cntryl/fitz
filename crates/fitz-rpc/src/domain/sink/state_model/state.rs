@@ -1,10 +1,11 @@
 use super::{
     FxBuildHasher, HashMap, HashSet, Instant, RegistrationTable, Route, RouteAddress, RouteFamily,
-    RouteReadyQueue, RpcCancellationAckDisposition, RpcCancellationDisposition, RpcCorrelationKey,
-    RpcFastMap, RpcPendingDispatchInfo, RpcPendingErrorDelivery, RpcPendingRequest,
-    RpcPendingTable, RpcPendingTimeoutResult, RpcQueuedRequest, RpcRegistrationId,
-    RpcRequestDispatch, RpcRequestRejection, RpcRouteState, RpcSessionCleanupResult, RpcWorker,
-    RpcWorkerCancellation, RpcWorkerCleanupResult, RpcWorkerDispatch, RpcWorkerKey,
+    RouteReadyQueue, RpcCallPhase, RpcCancellationAckDisposition, RpcCancellationDisposition,
+    RpcCorrelationKey, RpcEndedCall, RpcFastMap, RpcPendingDispatchInfo, RpcPendingErrorDelivery,
+    RpcPendingRequest, RpcPendingTable, RpcPendingTimeoutResult, RpcQueuedRequest,
+    RpcRegistrationId, RpcRequestDispatch, RpcRequestRejection, RpcRouteState,
+    RpcSessionCleanupResult, RpcWorker, RpcWorkerCancellation, RpcWorkerCleanupResult,
+    RpcWorkerDispatch, RpcWorkerKey,
 };
 use crate::wire::rpc_codec::RpcCancellationReason;
 
@@ -46,9 +47,9 @@ pub(in crate::domain::sink) trait RpcRequestState {
 
 /// Pending-response ownership, sequencing and delivery accounting.
 ///
-/// Inspecting a response cannot advance its sequence. Only successful caller
-/// delivery commits that advance; failed delivery records or abandons the
-/// pending request through this same role.
+/// Inspecting a response changes nothing. Only successful caller delivery
+/// advances its sequence; a response that cannot be delivered or accepted ends
+/// the call through [`RpcState::end_call`].
 pub(in crate::domain::sink) trait RpcResponseState {
     fn pending_for_response(
         &mut self,
@@ -74,17 +75,6 @@ pub(in crate::domain::sink) trait RpcResponseState {
 
     /// Record a failed delivery attempt, returning the consecutive count.
     fn record_delivery_failure(&mut self, family: RouteFamily, correlation_id: &uuid::Uuid) -> u32;
-
-    /// Drop a live pending request without delivering anything further on it.
-    ///
-    /// Used when a response chunk could not be handed to the caller: the
-    /// stream has a hole, so it must end rather than continue with later
-    /// chunks that would silently present as contiguous.
-    fn abandon_pending(
-        &mut self,
-        family: RouteFamily,
-        correlation_id: &uuid::Uuid,
-    ) -> Option<RpcPendingDispatchInfo>;
 }
 
 impl RpcDispatchState for RpcState {
@@ -142,19 +132,6 @@ impl RpcResponseState for RpcState {
     fn record_delivery_failure(&mut self, family: RouteFamily, correlation_id: &uuid::Uuid) -> u32 {
         self.pending.record_delivery_failure(family, correlation_id)
     }
-
-    fn abandon_pending(
-        &mut self,
-        family: RouteFamily,
-        correlation_id: &uuid::Uuid,
-    ) -> Option<RpcPendingDispatchInfo> {
-        self.pending
-            .remove(&super::RpcCorrelationKey {
-                family,
-                correlation_id: *correlation_id,
-            })
-            .map(super::RpcPendingRequest::into_dispatch_info)
-    }
 }
 
 impl RpcState {
@@ -174,14 +151,18 @@ impl RpcState {
         registration: RpcWorker,
     ) -> RpcWorkerRegistration {
         let key = RpcWorkerKey::from_parts(&registration.addr, registration.session_id);
+        let family = *registration.addr.family();
+        if self.registrations.update_existing(&key, &registration) {
+            self.enqueue_eligible_routes_for_family(family);
+            return RpcWorkerRegistration::Existing;
+        }
         if let Some(violation) = self
             .registrations
-            .registration_policy_violation(&key, &registration)
+            .registration_policy_violation(&registration)
         {
             return violation;
         }
 
-        let family = *registration.addr.family();
         let matching_routes = self
             .routes
             .keys()
@@ -421,9 +402,11 @@ impl RpcState {
     ) -> RpcSessionCleanupResult {
         let affected_families = self.registrations.families_for_session(session_id);
         let removed_registration_ids = self.remove_registrations_for_session(session_id);
-        let pending_cleanup = self
-            .pending
-            .cleanup_session_with_expiration(session_id, now + cancellation_grace);
+        let worker_cleanup = self.pending.cleanup_worker_session(session_id);
+        let detached = self.pending.detach_caller(session_id);
+        let detached_callers = detached.len();
+        let (ended_calls, cancellations) =
+            self.end_detached_calls(detached, now + cancellation_grace);
         let queued_removed = self.cleanup_queued_session(session_id);
 
         for family in affected_families {
@@ -433,11 +416,11 @@ impl RpcState {
 
         RpcSessionCleanupResult {
             removed_registrations: removed_registration_ids.len(),
-            detached_callers: pending_cleanup.detached_callers,
-            removed_pending: pending_cleanup.removed_pending + queued_removed,
+            detached_callers,
+            removed_pending: worker_cleanup.removed_pending + ended_calls + queued_removed,
             pending_len: self.live_request_count(),
-            disconnect_deliveries: pending_cleanup.disconnect_deliveries,
-            cancellations: pending_cleanup.cancellations,
+            disconnect_deliveries: worker_cleanup.disconnect_deliveries,
+            cancellations,
         }
     }
 
@@ -480,6 +463,26 @@ impl RpcState {
 
     pub(in crate::domain::sink) fn live_request_count(&self) -> usize {
         self.pending.live_len()
+    }
+
+    /// Lists every caller that still waits for an answer.
+    pub(in crate::domain::sink) fn waiting_callers(&self) -> Vec<RpcPendingErrorDelivery> {
+        let dispatched = self.pending.iter_pending().filter_map(|(key, pending)| {
+            Some(RpcPendingErrorDelivery {
+                correlation_id: key.correlation_id,
+                caller_session_id: pending.dispatch_info.caller_session_id,
+                caller_inbox_addr: pending.dispatch_info.caller_inbox_addr.clone()?,
+            })
+        });
+        let queued = self
+            .pending
+            .iter_queued()
+            .map(|(key, queued)| RpcPendingErrorDelivery {
+                correlation_id: key.correlation_id,
+                caller_session_id: queued.caller_session_id,
+                caller_inbox_addr: queued.caller_inbox_addr.clone(),
+            });
+        dispatched.chain(queued).collect()
     }
 
     fn check_duplicate(&self, family: RouteFamily, correlation_id: &uuid::Uuid) -> bool {
@@ -703,28 +706,8 @@ impl RpcState {
             family,
             correlation_id: *correlation_id,
         })?;
-        if let Some(family) = self
-            .registrations
-            .release_slot(pending.dispatch_info.registration_id, None)
-        {
-            self.enqueue_eligible_routes_for_family(family);
-        }
-        self.prune_route_if_unused(pending.dispatch_info.family, &pending.dispatch_info.route);
+        self.release_registration_for_dispatch_info(&pending.dispatch_info, None);
         Some((pending, self.live_request_count()))
-    }
-
-    pub(in crate::domain::sink) fn release_registration_for_pending(
-        &mut self,
-        pending: &RpcPendingRequest,
-        latency_us: Option<u64>,
-    ) {
-        if let Some(family) = self
-            .registrations
-            .release_slot(pending.dispatch_info.registration_id, latency_us)
-        {
-            self.enqueue_eligible_routes_for_family(family);
-        }
-        self.prune_route_if_unused(pending.dispatch_info.family, &pending.dispatch_info.route);
     }
 
     pub(in crate::domain::sink) fn release_registration_for_dispatch_info(

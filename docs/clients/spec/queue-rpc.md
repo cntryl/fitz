@@ -479,6 +479,12 @@ Response (status=1):
   [bytes]  error_msg
 ```
 
+A session that subscribes to the same `worker_route` again keeps its one
+registration; `max_concurrent` and `flags` take the new values for calls
+delivered from then on. Raising `max_concurrent` releases waiting calls at once.
+Lowering it below the number of running calls leaves those calls alone and holds
+back new ones until enough have ended.
+
 #### UNSUBSCRIBE_WORKER Request
 
 ```
@@ -509,6 +515,10 @@ Response (status=1):
 
 `correlation_id` is always exactly 16 bytes (UUID), with no length prefix.
 A caller that states no budget gets the broker's default request timeout.
+The delivery to the worker always carries a budget, so a REQUEST with
+`has_budget=0` grows by the 4 bytes of `remaining_budget_ms`. It must be at
+least 4 bytes smaller than the broker's message size limit; a REQUEST with
+`has_budget=1` may use the whole limit.
 Successful REQUEST submission produces **no immediate broker success frame**.
 Every deliverable broker admission or domain failure for a REQUEST with a
 readable UUID is one terminal
@@ -527,6 +537,8 @@ frames carry header correlation 0 whatever correlation the caller put on its
 | Enqueued dispatch reply timed out | terminal 303, code 6007, `domain timeout: request outcome unknown, do not blindly retry` | Domain may still execute; indeterminate. No blind retry. |
 | Domain unavailable at dispatch | terminal 303, code 6006, `domain unavailable: request could not be completed` | Actor may have partially applied the request; treat as indeterminate. |
 | Domain decoded the REQUEST but rejected it | terminal 303, domain-specific RPC code and message (for example 6051, `No workers registered for route`) | One terminal rejection; retry only if that code and the application operation permit it. |
+| REQUEST fits the message size limit, but its delivery to a worker would not | terminal 303, code 6008, `RPC request with its remaining budget exceeds the message size limit` | Never delivered to a worker (effect not applied). Send a smaller body, or state a budget. |
+| Broker failed while handling calls of this route family | terminal 303, code 6006, `RPC handling failed for this route family; the call may have run` | Every waiting call of the family ends this way; a worker may have run it. Indeterminate. |
 
 Malformed REQUEST payloads with a readable UUID can also receive terminal
 303/code 6006 (`RPC request parse failed`). Without all 16 UUID bytes, the
@@ -548,7 +560,7 @@ When the broker selects a worker for an incoming REQUEST, it delivers the same R
 [u32 BE]   body_len
 [bytes]    body
 [u8]       1 (has_budget; always present on delivery)
-[u32 BE]   remaining_budget_ms (the broker's remaining budget for this call)
+[u32 BE]   remaining_budget_ms (the broker's remaining budget for this call; 4 bytes that a REQUEST without a budget did not have)
 ```
 
 The worker MUST use `correlation_id` when sending RESPONSE frames back. The broker forwards RESPONSE frames to the caller currently associated with that in-memory pending request.
@@ -563,7 +575,7 @@ The worker MUST use `correlation_id` when sending RESPONSE frames back. The brok
 [bytes]    body
 ```
 
-**Design Note:** `stream_end` is bit `0x01` in the RESPONSE (303) flags byte, not a separate user frame type. It indicates whether this RESPONSE frame is the last one for that correlation_id. The broker releases pending state and worker credit only after a valid terminal response.
+**Design Note:** `stream_end` is bit `0x01` in the RESPONSE (303) flags byte, not a separate user frame type. It indicates whether this RESPONSE frame is the last one for that correlation_id. A valid terminal response releases pending state and worker credit; [Cancellation and capacity](../../development/rpc-cancellation-lifecycle.md#cancellation-and-capacity) lists the other ways a call ends.
 
 #### Usage Example
 
@@ -657,11 +669,13 @@ Every operation includes full context:
 - **Correlation**: UUID links a live in-flight request to its responses (client-generated)
 - **Streaming**: Multi-frame responses have incrementing `sequence` and `stream_end` flag
 - **Acceptance**: Successful REQUEST submission is silent; immediate failures return errors
-- **Credit**: Worker capacity is bounded by `max_concurrent`. A normal terminal
-  response releases legacy execution credit. When negotiated cancellation wins
-  actor ordering, credit stays reserved until a worker cleanup acknowledgment
-  after handler cleanup or worker-session cleanup; a late terminal response or
-  unregister operation does not release it.
+- **Credit**: Worker capacity is bounded by `max_concurrent`. A delivered
+  terminal response releases one unit. If the call ends for its caller first
+  (cancel, disconnect, deadline, or a response stream that cannot continue), a
+  worker that accepts cancellation is told to stop, and the unit stays reserved
+  until its cleanup acknowledgment or worker-session cleanup; a late terminal
+  response or unregister operation does not release it. An acknowledgment that
+  arrived before the call ended counts, so the unit is then released at once.
 - **Backpressure**: ERR_BUSY if outbound queue full
 - **Ordering**: Responses delivered in sequence order
 - **Single-Worker Assignment**: Each accepted request is assigned to at most one live worker while tracked in memory

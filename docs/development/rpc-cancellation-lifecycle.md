@@ -17,13 +17,15 @@ format 2; nothing is negotiated. The fields and lifecycle controls are:
 | `REQUEST` 302 (delivery) | `[1:u8][remaining_budget_ms:u32]` | The broker's remaining budget for the call, on every delivery |
 | `RPC_CANCEL` 304, kind 1 | `[kind:u8=1, correlation_id:uuid16, reason:u8]` | Caller asks the broker to cancel; reason 1 is explicit, 2 is caller deadline |
 | `RPC_CANCEL` 304, kind 3 | `[kind:u8=3, correlation_id:uuid16]` | Worker confirms its handler and request cleanup have finished |
-| `RPC_LIFECYCLE` 305, kind 2 | `[kind:u8=2, correlation_id:uuid16, reason:u8]` | Broker signals a worker; reasons 1 explicit, 2 caller deadline, 3 caller disconnected, 4 broker deadline |
+| `RPC_LIFECYCLE` 305, kind 2 | `[kind:u8=2, correlation_id:uuid16, reason:u8]` | Broker signals a worker; reasons 1 explicit, 2 caller deadline, 3 caller disconnected or its response stream broke, 4 broker deadline |
 | `RPC_LIFECYCLE` 305, kind 4 | `[kind:u8=4, correlation_id:uuid16, status:u8]` | Broker reports caller cancellation handling |
 
 Caller cancellation statuses are 1 queued request removed, 2 cancellation
 signal routed, 3 worker does not support cancellation, 4 already canceled and
 awaiting worker cleanup, 5 unknown or unauthorized request, and 6 signal forwarding failed. Status 2
-means the broker routed the signal. It does not mean the worker stopped.
+means the broker routed the signal. It does not mean the worker stopped. A
+worker that had already confirmed cleanup needs no signal; the call ends at
+once and the caller also receives status 2.
 Removed or normally completed calls also return status 5: the broker retains
 no completion tombstones, so a late control cannot reveal another caller's
 completed state. Malformed control frames are discarded and counted without
@@ -37,7 +39,16 @@ receives the remaining budget on every delivery; it is not sent cancellation
 controls. `RPC_CANCEL`
 is session-owned and tied to the caller's route family and session. A cleanup
 acknowledgment is accepted only from the worker session that owns that live
-call and only when that worker negotiated support.
+call, only when that worker negotiated support, and only for the invocation
+UUID that the broker delivered. It may arrive before or after the call is
+canceled; see [Cancellation and capacity](#cancellation-and-capacity).
+
+Every delivery carries a budget, so a request sent without one grows by the
+4 bytes of `remaining_budget_ms` on its way to the worker. The broker refuses a
+request whose delivery would exceed the message size limit
+(`FITZ_MAX_MESSAGE_BYTES`) when it arrives, with terminal error 6008 and effect
+not applied. A request without a budget must therefore stay 4 bytes below the
+limit; a request that states a budget may use all of it.
 
 Caller and worker correlation IDs have distinct roles. For each dispatch to a
 supporting worker, the broker replaces the request's correlation UUID with a
@@ -107,28 +118,55 @@ handler asks the downstream broker to cancel as well.
 ## Cancellation and capacity
 
 The route-family actor orders request, cancel, response, acknowledgment, and
-session-cleanup events. For a queued call, cancellation removes that call and
-releases its pending reservation. For a dispatched call on a supporting worker,
-the broker detaches the caller, routes the cancellation signal, and retains
-worker credit and global pending capacity until one of these events occurs:
+session-cleanup events. A queued call holds a global pending reservation but no
+worker credit; canceling it removes the call and releases the reservation.
+
+A dispatched call also holds one unit of its registration's `max_concurrent`
+credit. It takes that unit when it is assigned to the worker, and it releases
+the credit and the reservation together, exactly once, when it leaves the
+pending table. The way the call ends decides when that happens:
+
+| The call ends because | Worker supports cancellation | Worker does not |
+| --- | --- | --- |
+| The terminal response reached the caller | Released at once | Released at once |
+| The caller cancels | Canceled, reason 1 or 2 | Status 3; the call goes on |
+| The caller disconnects | Canceled, reason 3 | The call goes on without a caller until a terminal response or the deadline |
+| The deadline passes | Canceled, reason 4 | Released at once |
+| A response cannot reach the caller, or arrives out of sequence | Canceled, reason 3 | Released at once |
+| The request cannot be delivered to the worker | Released at once | Released at once |
+| The worker unregisters the route | Released at once, unless already canceled | Released at once |
+| The worker session ends | Released by session cleanup | Released by session cleanup |
+
+*Canceled* means that the broker detaches the caller, routes the cancellation
+signal, and retains worker credit and global pending capacity until one of
+these events occurs:
 
 1. The owning worker acknowledges that handler and request cleanup are done.
 2. Session cleanup runs after the broker closes the worker or the worker
    disconnects.
 
-These paths are actor-serialized and remove the pending entry once. Progress
-and terminal responses after cancellation are ignored and cannot release
-execution credit before handler cleanup. Supporting SDK workers send cleanup
-acknowledgments after every invocation finishes cleanup, even when a delayed
-cancellation notification has not yet arrived. The broker accepts the owning
-worker acknowledgment only for an already canceled live call; normal completed
-calls and duplicate acknowledgments are ignored. If the
-worker unregisters its route, canceled execution still retains its pending
-reservation until acknowledgment or session cleanup. Unregistration stops new
-dispatch and does not prove that an existing handler has stopped. If the
-worker has no cancellation support, an explicit cancel returns status 3 and
-leaves the legacy request lifecycle intact. When a caller disconnects, the
-broker sends best-effort cancellation only to workers that negotiated support.
+A caller that is still connected gets its answer when the call ends, not when
+the credit is released. Progress and terminal responses after cancellation are
+ignored and cannot release execution credit before handler cleanup.
+
+Supporting SDK workers send a cleanup acknowledgment after every invocation
+finishes cleanup, even when no cancellation has arrived. For a call that is
+still live, the broker records the acknowledgment and changes nothing else: a
+terminal response may still follow, and it is delivered normally. If the call
+instead ends in a way the table lists as canceled, cleanup already counts as
+done. The broker answers the caller, releases the credit at once, sends no
+cancellation signal, and starts no grace period. Duplicate acknowledgments and
+acknowledgments for completed calls are ignored.
+
+If the worker unregisters its route, canceled execution still retains its
+pending reservation until acknowledgment or session cleanup. Unregistration
+stops new dispatch and does not prove that an existing handler has stopped.
+
+A repeated subscription for the same route replaces the registration's
+`max_concurrent` and its cancellation support for calls dispatched from then
+on. Running calls keep their credit and the lifecycle they were dispatched
+with. If the new limit is below the number of running calls, new calls wait
+until enough of them have ended.
 
 The cancellation grace defaults to 5,000 ms. Set
 `FITZ_RPC_CANCELLATION_GRACE_MS` to a value from 0 through 86,400,000 to change

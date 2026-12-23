@@ -221,8 +221,8 @@ mutation operations change ownership.
 - Ready concrete routes rotate fairly within one `RouteFamily`; matching never
   crosses a family boundary.
 - A session may retain at most 1,024 RPC registrations total and 128 wildcard
-  registrations. Duplicate `(session, pattern)` registration is idempotent and
-  retains its original credit.
+  registrations. Duplicate `(session, pattern)` registration keeps the one
+  registration and replaces its credit limit.
 - The common operation-style form is `rpc://{realm}/{area}/{resource}/{operation}`.
   **Method Acceptance:**
   | Method | Accepted Route Shapes |

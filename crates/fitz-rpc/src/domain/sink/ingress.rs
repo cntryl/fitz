@@ -23,7 +23,8 @@ impl RpcFamilyRuntime<'_> {
         let request = ingress_request.request;
         let received_at = ingress_request.received_at;
         let meta = request.meta;
-        let request_started = (meta.message_type != RPC_MSG_TYPE_CANCELLATION)
+        // Registrations and response chunks belong to no request of their own.
+        let request_started = (meta.message_type == RPC_MSG_TYPE_REQUEST)
             .then(|| self.record_request_start())
             .flatten();
 
@@ -102,8 +103,8 @@ impl RpcFamilyRuntime<'_> {
             request_failed,
             request_started,
         );
-        if let Some((worker_addr, _)) = registration.filter(|(_, existed)| !*existed) {
-            if response_delivered && !request_failed {
+        if let Some((worker_addr, existed)) = registration {
+            if existed || (response_delivered && !request_failed) {
                 self.dispatch_queued_requests_for_family(*worker_addr.family());
             } else {
                 let cleanup = self.apply_worker_unsubscribe(&worker_addr, meta.session_id);

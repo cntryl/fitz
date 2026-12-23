@@ -357,3 +357,50 @@ fn should_roll_back_registration_when_register_ack_delivery_fails() {
         "registration must roll back when its ack cannot be delivered"
     );
 }
+
+/// Sequence: calls are running and queued -> the family's handler panics and
+/// its state is discarded.
+///
+/// Invariant: every caller still gets one terminal answer, because nothing
+/// is left in the broker that could time the call out later. The effect is
+/// reported as unknown: the worker may have run the call.
+#[test]
+fn should_answer_pending_callers_when_their_family_fails_closed() {
+    // Arrange
+    let router = Arc::new(Router::new());
+    let family = RouteFamily::new(1);
+    let route = Route::new("rpc://acme/work/failing-family");
+    let sink = RpcDomain::new_with_families(
+        router.clone(),
+        crate::control::admin::AdminReadModel::new(),
+        &[family],
+    );
+    let running_caller = Arc::new(Mailbox::new(4));
+    let queued_caller = Arc::new(Mailbox::new(4));
+    router.register(session_inbox_address(family, 7), running_caller.clone());
+    router.register(session_inbox_address(family, 8), queued_caller.clone());
+    router.register(session_inbox_address(family, 42), Arc::new(Mailbox::new(4)));
+    sink.register_registration_for_tests(test_rpc_worker(family, &route, 42));
+    let running = submit_request(&sink, family, &route, 7);
+    let queued = submit_request(&sink, family, &route, 8);
+
+    // Act
+    sink.panic_family_actor_for_failpoint(family);
+
+    // Assert
+    for (caller, correlation_id) in [(&running_caller, running), (&queued_caller, queued)] {
+        let answer = caller
+            .receiver()
+            .recv_timeout(Duration::from_secs(2))
+            .expect("terminal answer")
+            .into_payload::<FrameContext>()
+            .expect("RPC response frame");
+        assert_rpc_terminal_code_error(
+            &answer,
+            correlation_id,
+            crate::wire::error_codes::rpc::ERR_BACKEND_ERROR,
+            RPC_FAMILY_FAILED_ERROR,
+        );
+        assert!(caller.receiver().try_recv().is_err());
+    }
+}

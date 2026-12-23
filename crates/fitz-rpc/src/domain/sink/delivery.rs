@@ -10,7 +10,7 @@ use super::state_model::{
     RpcDeliveryOutcome as DeliveryOutcome, RpcFamilyRuntime, RpcPendingErrorDelivery,
     RpcPendingRequest, RpcQueuedDispatch, RpcRequestRejection, RpcWorkerDispatch,
     RPC_BACKPRESSURE_ERROR, RPC_DUPLICATE_CORRELATION_ERROR, RPC_NO_WORKERS_ERROR,
-    RPC_WORKER_NOT_FOUND_ERROR,
+    RPC_REQUEST_TOO_LARGE_ERROR, RPC_WORKER_NOT_FOUND_ERROR,
 };
 use crate::domain::protocol::RpcRequest;
 #[cfg(not(test))]
@@ -28,7 +28,7 @@ struct RejectionSpec {
     reason: &'static str,
 }
 
-const REJECTION_SPECS: [RejectionSpec; 5] = [
+const REJECTION_SPECS: [RejectionSpec; 6] = [
     RejectionSpec {
         metric: "rpc_requests_rejected_duplicate_correlation_total",
         error_code: crate::wire::error_codes::rpc::ERR_RPC_DUPLICATE_CORRELATION,
@@ -59,6 +59,12 @@ const REJECTION_SPECS: [RejectionSpec; 5] = [
         message: super::state_model::RPC_BUDGET_EXPIRED_ERROR,
         reason: "request budget expired before dispatch",
     },
+    RejectionSpec {
+        metric: "rpc_requests_rejected_too_large_total",
+        error_code: crate::wire::error_codes::rpc::ERR_BAD_REQUEST,
+        message: RPC_REQUEST_TOO_LARGE_ERROR,
+        reason: "worker delivery exceeds the message size limit",
+    },
 ];
 
 /// Aggregate name the admin `backpressure_rejects_total` field reads.
@@ -76,6 +82,12 @@ impl RpcFamilyRuntime<'_> {
     ) -> DeliveryOutcome {
         self.expire_timed_out_requests_inline_if_due();
         self.counter_inc("rpc_requests_total");
+        if crate::wire::rpc_codec::worker_request_payload_len(&req)
+            + crate::wire::wire2::header::HEADER_LEN
+            > self.core.max_message_bytes
+        {
+            return self.reject_with_spec(envelope, meta, &req, RpcRequestRejection::TooLarge);
+        }
         let trace_context = envelope.trace_context().map(|value| {
             let key = super::state_model::RpcCorrelationKey {
                 family: meta.route_family,
@@ -264,10 +276,18 @@ impl RpcFamilyRuntime<'_> {
                     _,
                     DeliveryError::ActorStopped
                     | DeliveryError::Timeout
-                    | DeliveryError::SinkPanicked
-                    | DeliveryError::InvalidPayload { .. },
+                    | DeliveryError::SinkPanicked,
                 ),
             ) => self.handle_disconnected_worker_dispatch(envelope, meta, req, worker.session_id),
+            Err(fitz_core::runtime::RouteError::DeliveryFailed(
+                _,
+                DeliveryError::InvalidPayload { .. },
+            )) => {
+                // The worker is healthy; only this call does not fit its session.
+                self.counter_inc("rpc_request_forward_errors_total");
+                self.remove_pending_request_for_family(meta.route_family, &req.correlation_id);
+                self.reject_with_spec(envelope, meta, &req, RpcRequestRejection::TooLarge)
+            }
             Err(fitz_core::runtime::RouteError::DeliveryFailed(
                 _,
                 DeliveryError::UnsupportedPayload,
@@ -298,6 +318,7 @@ impl RpcFamilyRuntime<'_> {
             })
             .collect();
         self.forward_worker_disconnect_errors(disconnect_deliveries);
+        self.dispatch_queued_requests_for_family(meta.route_family);
         tracing::warn!(
             domain = "rpc",
             correlation_id = %req.correlation_id,
@@ -496,8 +517,7 @@ impl RpcFamilyRuntime<'_> {
                     _,
                     DeliveryError::ActorStopped
                     | DeliveryError::Timeout
-                    | DeliveryError::SinkPanicked
-                    | DeliveryError::InvalidPayload { .. },
+                    | DeliveryError::SinkPanicked,
                 ),
             ) => {
                 self.counter_inc("rpc_request_forward_errors_total");
@@ -507,65 +527,83 @@ impl RpcFamilyRuntime<'_> {
             Err(fitz_core::runtime::RouteError::DeliveryFailed(
                 _,
                 DeliveryError::UnsupportedPayload,
+            )) => self.fail_queued_dispatch(
+                dispatch,
+                crate::wire::error_codes::rpc::ERR_BACKEND_ERROR,
+                "worker dispatch contract failure",
+                "rpc_backend_errors_forwarded_total",
+                "rpc_backend_errors_dropped_total",
+            ),
+            Err(fitz_core::runtime::RouteError::DeliveryFailed(
+                _,
+                DeliveryError::InvalidPayload { .. },
             )) => {
-                self.counter_inc("rpc_request_forward_errors_total");
-                if let Some((pending, _)) = self.remove_pending_request_for_family(
-                    *dispatch.registration.addr.family(),
-                    &dispatch.request.correlation_id,
-                ) {
-                    if let Some(caller_inbox_addr) = pending.dispatch_info.caller_inbox_addr {
-                        self.forward_pending_error_deliveries(
-                            vec![RpcPendingErrorDelivery {
-                                correlation_id: dispatch.request.correlation_id,
-                                caller_session_id: pending.dispatch_info.caller_session_id,
-                                caller_inbox_addr,
-                            }],
-                            crate::wire::error_codes::rpc::ERR_BACKEND_ERROR,
-                            "worker dispatch contract failure",
-                            "rpc_backend_errors_forwarded_total",
-                            "rpc_backend_errors_dropped_total",
-                        );
-                    } else {
-                        self.counter_inc("rpc_backend_errors_dropped_total");
-                        self.counter_inc("rpc_responses_dropped_closed_caller_total");
-                    }
-                }
+                let spec = &REJECTION_SPECS[RpcRequestRejection::TooLarge as usize];
+                self.counter_inc(spec.metric);
+                self.fail_queued_dispatch(
+                    dispatch,
+                    spec.error_code,
+                    spec.message,
+                    "rpc_too_large_errors_forwarded_total",
+                    "rpc_too_large_errors_dropped_total",
+                );
             }
             Err(fitz_core::runtime::RouteError::DeliveryFailed(
                 _,
                 DeliveryError::MailboxFull { .. } | DeliveryError::HighLaneFull { .. },
             )) => {
-                self.counter_inc("rpc_request_forward_errors_total");
                 self.counter_inc(RPC_BACKPRESSURE_REJECTS_METRIC);
-                if let Some((pending, pending_len)) = self.remove_pending_request_for_family(
-                    *dispatch.registration.addr.family(),
-                    &dispatch.request.correlation_id,
-                ) {
-                    if let Some(caller_inbox_addr) = pending.dispatch_info.caller_inbox_addr {
-                        self.forward_pending_error_deliveries(
-                            vec![RpcPendingErrorDelivery {
-                                correlation_id: dispatch.request.correlation_id,
-                                caller_session_id: pending.dispatch_info.caller_session_id,
-                                caller_inbox_addr,
-                            }],
-                            crate::wire::error_codes::rpc::ERR_BUSY,
-                            RPC_BACKPRESSURE_ERROR,
-                            "rpc_backpressure_errors_forwarded_total",
-                            "rpc_backpressure_errors_dropped_total",
-                        );
-                    } else {
-                        self.counter_inc("rpc_backpressure_errors_dropped_total");
-                        self.counter_inc("rpc_responses_dropped_closed_caller_total");
-                        tracing::warn!(
-                            domain = "rpc",
-                            correlation_id = %dispatch.request.correlation_id,
-                            "Dropped RPC backpressure error because caller session was already closed"
-                        );
-                    }
-                    self.gauge_set("rpc_pending_requests", pending_len as u64);
-                }
+                self.fail_queued_dispatch(
+                    dispatch,
+                    crate::wire::error_codes::rpc::ERR_BUSY,
+                    RPC_BACKPRESSURE_ERROR,
+                    "rpc_backpressure_errors_forwarded_total",
+                    "rpc_backpressure_errors_dropped_total",
+                );
             }
         }
+    }
+
+    /// Fail one queued call whose worker did not take it. The worker keeps its
+    /// registration and gets the slot back.
+    fn fail_queued_dispatch(
+        &mut self,
+        dispatch: &RpcQueuedDispatch,
+        error_code: u16,
+        error_message: &'static str,
+        forwarded_counter: &str,
+        dropped_counter: &str,
+    ) {
+        self.counter_inc("rpc_request_forward_errors_total");
+        let correlation_id = dispatch.request.correlation_id;
+        let Some((pending, _)) = self.remove_pending_request_for_family(
+            *dispatch.registration.addr.family(),
+            &correlation_id,
+        ) else {
+            return;
+        };
+        let Some(caller_inbox_addr) = pending.dispatch_info.caller_inbox_addr else {
+            self.counter_inc(dropped_counter);
+            self.counter_inc("rpc_responses_dropped_closed_caller_total");
+            tracing::warn!(
+                domain = "rpc",
+                correlation_id = %correlation_id,
+                error_code,
+                "Dropped RPC dispatch error because caller session was already closed"
+            );
+            return;
+        };
+        self.forward_pending_error_deliveries(
+            vec![RpcPendingErrorDelivery {
+                correlation_id,
+                caller_session_id: pending.dispatch_info.caller_session_id,
+                caller_inbox_addr,
+            }],
+            error_code,
+            error_message,
+            forwarded_counter,
+            dropped_counter,
+        );
     }
 
     pub(super) fn dispatch_all_queued_requests(&mut self) {

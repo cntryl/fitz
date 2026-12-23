@@ -1,7 +1,8 @@
 use super::state_model::{
-    rpc_admin_snapshot_due, rpc_timeout_sweep_interval, RpcFamilyRuntime, RpcLiveCounts, RpcState,
-    RPC_TIMEOUT_ERROR,
+    rpc_admin_snapshot_due, rpc_timeout_sweep_interval, RpcFamilyRuntime, RpcLiveCounts,
+    RpcPendingErrorDelivery, RpcState, RPC_FAMILY_FAILED_ERROR, RPC_TIMEOUT_ERROR,
 };
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -27,12 +28,34 @@ impl RpcFamilyRuntime<'_> {
         );
     }
 
+    /// Discard the state of a family whose handler panicked and answer its callers.
+    ///
+    /// Nothing remains that could time these calls out later, so this is their
+    /// last chance of an answer. The state may be damaged: only plain fields are
+    /// read from it, and a second panic must not prevent the reset.
     pub(super) fn reclaim_failed_family_state(&mut self) {
+        let abandoned = catch_unwind(AssertUnwindSafe(|| self.core.state.waiting_callers()))
+            .unwrap_or_default();
         let reserved = self.core.state.global_capacity_reservations;
         self.release_global_pending(reserved);
         self.core.state = RpcState::new();
         self.refresh_metrics_gauges();
         self.sync_admin_snapshot();
+        for caller in abandoned {
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                self.answer_failed_family_caller(caller);
+            }));
+        }
+    }
+
+    fn answer_failed_family_caller(&mut self, caller: RpcPendingErrorDelivery) {
+        self.forward_pending_error_deliveries(
+            vec![caller],
+            crate::wire::error_codes::rpc::ERR_BACKEND_ERROR,
+            RPC_FAMILY_FAILED_ERROR,
+            "rpc_backend_errors_forwarded_total",
+            "rpc_backend_errors_dropped_total",
+        );
     }
 
     pub fn timeout_sweep_interval(&mut self) -> Duration {
@@ -195,6 +218,11 @@ impl RpcFamilyRuntime<'_> {
     }
 
     pub(super) fn refresh_admin_snapshot_if_dirty(&mut self) {
+        // Rows carry the age of each waiting call, which goes stale without any
+        // RPC event.
+        if self.core.state.live_request_count() > 0 {
+            self.core.snapshot_dirty.store(true, Ordering::Relaxed);
+        }
         self.maybe_sync_admin_snapshot(true);
     }
 

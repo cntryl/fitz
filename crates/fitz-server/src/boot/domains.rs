@@ -798,6 +798,7 @@ pub(crate) fn setup(
             &route_families,
         )
         .with_request_timeout(rpc_request_timeout)
+        .with_max_message_bytes(options.max_message_bytes)
         .with_metrics(metrics.clone()),
     );
     register_domain_sink(DomainKind::Rpc, router, rpc_sink.clone());

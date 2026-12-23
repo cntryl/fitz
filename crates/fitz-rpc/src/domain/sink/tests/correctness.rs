@@ -222,3 +222,75 @@ fn should_reject_stale_worker_registration_after_disconnect_cleanup_marks_sessio
     assert_eq!(message, "session already closed");
     assert_eq!(sink.worker_count(), 0);
 }
+
+fn silent_inbox(router: &Router, family: RouteFamily, session_id: u64) -> RouteAddress {
+    let address = session_inbox_address(family, session_id);
+    router.register(
+        address.clone(),
+        Arc::new(CaptureRpcFrameSink {
+            frames: Arc::new(parking_lot::Mutex::new(Vec::new())),
+        }) as Arc<dyn MailboxSink>,
+    );
+    address
+}
+
+fn deliver_message(
+    sink: &RpcDomain,
+    family: RouteFamily,
+    source: RouteAddress,
+    session_id: u64,
+    message_type: u16,
+    payload: Vec<u8>,
+) {
+    sink.deliver(Envelope::from_route(
+        source,
+        RouteAddress::new(family, Route::new("rpc://inbound")),
+        FrameContext::new(
+            session_id,
+            crate::wire::frame::ChannelId::Rpc,
+            crate::wire::message::MessageType::new(message_type),
+            Bytes::from(payload),
+            family,
+        ),
+    ))
+    .expect("deliver RPC message");
+}
+
+#[test]
+fn should_count_one_call_as_one_rpc_request() {
+    // Arrange
+    let router = Arc::new(Router::new());
+    let family = RouteFamily::new(1);
+    let metrics = fitz_core::observability::metrics::MetricsCollector::new();
+    let sink = RpcDomain::new(router.clone(), crate::control::admin::AdminReadModel::new())
+        .with_metrics(metrics.clone());
+    let route = "rpc://bench/system/resource/counted";
+    let caller = silent_inbox(&router, family, 1);
+    let worker = silent_inbox(&router, family, 42);
+    let mut subscribe = u32::try_from(route.len()).unwrap().to_be_bytes().to_vec();
+    subscribe.extend_from_slice(route.as_bytes());
+    subscribe.extend_from_slice(&[0, 0, 0, 1, 0]);
+    let request = crate::testkit::build_rpc_request(route, b"ping");
+    let (_, request) = crate::testkit::extract_single_tlv_field(&request);
+    let id = uuid::Uuid::from_slice(&request[..16]).unwrap();
+
+    // Act
+    deliver_message(&sink, family, worker.clone(), 42, 300, subscribe);
+    deliver_message(&sink, family, caller, 1, 302, request.to_vec());
+    for (seq, stream_end) in [(0, false), (1, false), (2, true)] {
+        let chunk = crate::domain::protocol::RpcResponse::chunk(
+            id,
+            seq,
+            Bytes::from_static(b"chunk"),
+            stream_end,
+        );
+        let chunk = crate::wire::rpc_codec::encode_response_message(&chunk);
+        deliver_message(&sink, family, worker.clone(), 42, 303, chunk);
+    }
+
+    // Assert
+    assert_eq!(sink.pending_request_count(), 0);
+    assert_eq!(metrics.counter_get("fitz_rpc_requests_total"), 1);
+    assert_eq!(metrics.counter_get("fitz_rpc_success_total"), 1);
+    assert_eq!(metrics.counter_get("fitz_rpc_failure_total"), 0);
+}

@@ -74,6 +74,7 @@ impl RpcDomain {
             router,
             admin_read_model,
             request_timeout: RPC_DEFAULT_REQUEST_TIMEOUT,
+            max_message_bytes: fitz_core::protocol::wire2::DEFAULT_MAX_MESSAGE_BYTES as usize,
             cancellation_grace_period: configured_cancellation_grace_period(),
             route_pending_capacity: RPC_DEFAULT_ROUTE_PENDING_CAPACITY,
             global_pending_capacity: super::state_model::RPC_MAX_PENDING_REQUESTS,
@@ -198,6 +199,7 @@ impl RpcDomain {
             router: config.router.clone(),
             admin_read_model: config.admin_read_model.clone(),
             request_timeout: config.request_timeout,
+            max_message_bytes: config.max_message_bytes,
             cancellation_grace_period: config.cancellation_grace_period,
             route_pending_capacity: config.route_pending_capacity,
             global_pending_capacity: config.global_pending_capacity,
@@ -226,6 +228,16 @@ impl RpcDomain {
         } else {
             request_timeout
         };
+        self.rebuild_actor();
+        self
+    }
+
+    /// Refuse calls whose worker delivery would exceed `max_message_bytes`,
+    /// counting the message header.
+    #[must_use]
+    pub fn with_max_message_bytes(mut self, max_message_bytes: usize) -> Self {
+        self.family_runtime.stop();
+        self.config.max_message_bytes = max_message_bytes;
         self.rebuild_actor();
         self
     }

@@ -1,6 +1,25 @@
 use super::{DateTime, Instant, Route, RouteAddress, RpcRegistrationId, RpcWorkerDispatch, Utc};
 use crate::wire::rpc_codec::RpcCancellationReason;
 
+/// What a dispatched call is waiting for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::domain::sink) enum RpcCallPhase {
+    /// A terminal response completes the call.
+    Live,
+    /// As `Live`, but the worker already confirmed cleanup.
+    CleanupConfirmed,
+    /// The broker ended the call; the worker has yet to confirm cleanup.
+    AwaitingCleanup,
+    /// As `AwaitingCleanup`, and the worker's session was asked to close.
+    CloseRequested,
+}
+
+impl RpcCallPhase {
+    pub(in crate::domain::sink) fn awaits_cleanup(self) -> bool {
+        matches!(self, Self::AwaitingCleanup | Self::CloseRequested)
+    }
+}
+
 #[cfg_attr(feature = "bench-no-snapshot", allow(dead_code))]
 #[derive(Debug, Clone)]
 pub(in crate::domain::sink) struct RpcPendingRequest {
@@ -13,8 +32,7 @@ pub(in crate::domain::sink) struct RpcPendingRequest {
     pub(in crate::domain::sink) submitted_at: DateTime<Utc>,
     pub(in crate::domain::sink) expires_at: Instant,
     pub(in crate::domain::sink) supports_cancellation: bool,
-    pub(in crate::domain::sink) cancelled: bool,
-    pub(in crate::domain::sink) close_requested: bool,
+    pub(in crate::domain::sink) phase: RpcCallPhase,
     /// Worker frame-loop busy time already credited to the cancellation grace.
     pub(in crate::domain::sink) grace_busy_baseline: Option<std::time::Duration>,
     /// Total busy time credited to the cancellation grace, capped by
@@ -81,8 +99,7 @@ impl RpcPendingRequest {
             submitted_at,
             expires_at,
             supports_cancellation: false,
-            cancelled: false,
-            close_requested: false,
+            phase: RpcCallPhase::Live,
             grace_busy_baseline: None,
             grace_deferred: std::time::Duration::ZERO,
         }
@@ -113,10 +130,6 @@ impl RpcPendingRequest {
 
     pub(in crate::domain::sink) fn dispatch_info(&self) -> RpcPendingDispatchInfo {
         self.dispatch_info.clone()
-    }
-
-    pub(in crate::domain::sink) fn into_dispatch_info(self) -> RpcPendingDispatchInfo {
-        self.dispatch_info
     }
 
     #[cfg_attr(feature = "bench-no-snapshot", allow(dead_code))]
@@ -182,10 +195,8 @@ pub(in crate::domain::sink) struct RpcPendingErrorDelivery {
 }
 
 pub(in crate::domain::sink) struct RpcPendingCleanupResult {
-    pub(in crate::domain::sink) detached_callers: usize,
     pub(in crate::domain::sink) removed_pending: usize,
     pub(in crate::domain::sink) disconnect_deliveries: Vec<RpcPendingErrorDelivery>,
-    pub(in crate::domain::sink) cancellations: Vec<RpcWorkerCancellation>,
 }
 
 #[derive(Default)]
@@ -231,14 +242,28 @@ pub(in crate::domain::sink) enum RpcCancellationDisposition {
         worker_session_id: u64,
         supports_cancellation: bool,
     },
+    /// The worker already confirmed cleanup, so there is nothing left to stop.
+    WorkerFinished,
     AlreadyCancelled,
     UnauthorizedOrUnknown,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::domain::sink) enum RpcCancellationAckDisposition {
-    /// Boxed so the grace accounting fields do not inflate every disposition.
-    Acknowledged(Box<RpcPendingRequest>),
+    /// The call had ended for its caller; it left the table and freed its slot.
+    Released,
+    /// The call is still live; its slot is freed as soon as it ends.
+    Recorded,
     Rejected,
+}
+
+/// What ending a dispatched call for its caller did to the worker's slot.
+pub(in crate::domain::sink) enum RpcEndedCall {
+    /// The call left the table and its slot is free.
+    Released,
+    /// The worker may still run the call, so it keeps the slot until it confirms
+    /// cleanup. It must be sent this cancellation.
+    Stopping(RpcWorkerCancellation),
 }
 
 pub(in crate::domain::sink) struct RpcQueuedDispatch {
@@ -256,6 +281,7 @@ pub(in crate::domain::sink) enum RpcRequestRejection {
     GlobalCapacityFull,
     RouteCapacityFull,
     Expired,
+    TooLarge,
 }
 
 pub(in crate::domain::sink) enum RpcRequestDispatch {
