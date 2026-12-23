@@ -171,3 +171,50 @@ fn should_count_an_expired_lease_once_whichever_path_ends_it() {
     // Assert
     assert_eq!((swept, taken_over, renewed_late), (1, 1, 1));
 }
+
+#[test]
+fn should_count_an_expired_lease_when_its_holder_disconnects_before_the_sweep() {
+    // Arrange
+    let family = RouteFamily::new(1);
+    let route = "lease://acme/locks/resource";
+    let metrics = fitz_core::observability::metrics::MetricsCollector::new();
+    let sink = LeaseDomain::new(
+        Arc::new(Router::new()),
+        crate::control::admin::AdminReadModel::new(),
+    )
+    .with_metrics(metrics.clone());
+    hold(&sink, family, route, 7);
+    assert!(sink.expire_lease_for_tests(&lease_key(family, route)));
+
+    // Act
+    sink.cleanup_session(7).expect("holder disconnect");
+    let held = sink.lease_count();
+
+    // Assert
+    assert_eq!(held, 0);
+    assert_eq!(metrics.counter_get("fitz_lease_forced_releases_total"), 1);
+}
+
+#[test]
+fn should_count_no_expiry_when_a_live_lease_is_given_up() {
+    // Arrange
+    let family = RouteFamily::new(1);
+    let route = "lease://acme/locks/resource";
+    let metrics = fitz_core::observability::metrics::MetricsCollector::new();
+    let sink = LeaseDomain::new(
+        Arc::new(Router::new()),
+        crate::control::admin::AdminReadModel::new(),
+    )
+    .with_metrics(metrics.clone());
+
+    // Act
+    hold(&sink, family, route, 7);
+    let released = sink.release_for_bench(&lease_key(family, route), "session:7:owner", 1);
+    hold(&sink, family, route, 7);
+    sink.cleanup_session(7).expect("disconnect");
+
+    // Assert
+    assert_eq!(released, LeaseResponse::Released);
+    assert_eq!(sink.lease_count(), 0);
+    assert_eq!(metrics.counter_get("fitz_lease_forced_releases_total"), 0);
+}

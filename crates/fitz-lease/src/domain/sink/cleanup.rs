@@ -24,30 +24,26 @@ impl SessionScoped for LeaseFamilyRuntime<'_> {
             });
         let removed_waiters = self.remove_session_waiters(session_id);
 
-        let mut removed_keys = Vec::with_capacity(tracked_keys.len());
-        if !tracked_keys.is_empty() {
-            let leases = &mut self.core.leases;
-            for key in tracked_keys {
-                if leases.remove(&key).is_some() {
-                    removed_keys.push(key);
-                }
+        let mut removed = Vec::with_capacity(tracked_keys.len());
+        for key in tracked_keys {
+            if let Some(state) = self.core.leases.remove(&key) {
+                removed.push((key, state));
             }
         }
 
         let removed_subscriptions = self.unsubscribe_all(session_id);
         self.remove_list_snapshots_for_session(session_id);
-        for key in &removed_keys {
-            self.core.admin_read_model.withdraw_lease(key);
-            self.notify_lease_change(key);
+        for (key, state) in &removed {
+            self.forget_lease(key, state, now);
         }
-        for key in &removed_keys {
+        for (key, _) in &removed {
             let _ = self.advance_waiter_queue(key, now);
         }
 
         tracing::debug!(
             domain = "lease",
             session = session_id,
-            count_removed = removed_keys.len(),
+            count_removed = removed.len(),
             waiters_removed = removed_waiters,
             subscriptions_removed = removed_subscriptions,
             "Lease: released all leases for disconnected session"

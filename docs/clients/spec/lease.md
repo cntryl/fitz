@@ -274,9 +274,14 @@
   fails outright with a generic error (status=1) asking the caller to narrow
   the selector, rather than silently doing unbounded work or filling the
   snapshot across multiple requests (which could no longer promise the same
-  consistency). Unfinished snapshots are also bounded by global and
-  per-session retained-byte budgets; a scan that cannot be admitted fails
-  rather than retaining an unbounded inventory copy
+  consistency). Only literal leading segments narrow the candidates: a scan of
+  `lease://acme/jobs/*` examines that area alone, while `lease://*/jobs/*`
+  examines the whole route family
+- Unfinished snapshots are bounded by global and per-session limits. To stay
+  within them, the server drops the session's own unfinished scans before any
+  other session's, and a dropped scan's cursor fails with error 5057. A scan
+  that cannot be admitted fails rather than retaining an unbounded inventory
+  copy
 - A cursor reused with a different `pattern`, a different `RouteFamily`, an
   unknown or already-exhausted `snapshot_id`, or after a broker restart
   (snapshot IDs do not survive restart) fails explicitly with error 5057
@@ -387,7 +392,7 @@ event log.
 | `AlreadyQueued { token }` | This request duplicates an existing queued acquisition | Terminal result for this request; it does not join the existing waiter |
 | `Renewed { token }` | Lease TTL extended; token unchanged | Continue using the same token for future renew/release |
 | `Released` | Lease released successfully | Lease available; next waiter (if any) receives async `Acquired` |
-| `Status { owner, token, ttl_secs, pending }` | Lease holder & queue info | Read-only; useful for debugging |
+| `Status { owner, ttl_secs, pending }` | Lease holder & queue info | Read-only; useful for debugging |
 | `ListPage { items, next_cursor }` | One page of matching held leases | Read-only; call again with `next_cursor` if present, else the scan is complete |
 
 **Error Responses:**

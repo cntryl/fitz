@@ -68,9 +68,8 @@ impl LeaseFamilyRuntime<'_> {
             // delivered grant completes an ownership handoff to a genuinely
             // different owner.
             self.counter_inc("fitz_lease_ownership_churn_total");
-        } else {
-            self.core.leases.remove(key);
-            self.forget_lease(key, waiter.owner_session_id);
+        } else if let Some(state) = self.core.leases.remove(key) {
+            self.forget_lease(key, &state, now);
         }
     }
 

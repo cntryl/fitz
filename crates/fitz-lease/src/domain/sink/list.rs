@@ -175,7 +175,7 @@ impl LeaseFamilyRuntime<'_> {
 
         // Materialize the full, exact match set in one atomic pass — this
         // is what makes the scan a true point-in-time snapshot (issue #219
-        // §2). A family whose candidate count exceeds the bound fails
+        // §2). A selector whose candidate count exceeds the bound fails
         // outright rather than silently doing unbounded work or filling
         // across multiple actor messages, which would let concurrent
         // mutation of the not-yet-examined tail affect the outcome.
@@ -364,10 +364,9 @@ impl LeaseFamilyRuntime<'_> {
     }
 
     /// Bounds total memory retained by outstanding `LIST` scans (issue #219
-    /// §8) by both snapshot count and total not-yet-served item count:
-    /// evicts the least-recently-touched snapshot (never one a client is
-    /// actively mid-page through more recently than another) until the new
-    /// snapshot of `incoming_items` fits, or reports it cannot be admitted.
+    /// §8) by both snapshot count and total not-yet-served item count. Until
+    /// the new snapshot fits, a session gives up its own scans before anyone
+    /// else's, least recently touched first. Reports whether it was admitted.
     fn admit_snapshot(
         snapshots: &mut std::collections::HashMap<u64, LeaseListSnapshot>,
         session_id: u64,
@@ -394,22 +393,21 @@ impl LeaseFamilyRuntime<'_> {
                 .filter(|snapshot| snapshot.session_id == session_id)
                 .map(|snapshot| snapshot.retained_bytes)
                 .sum::<usize>();
-            let over_own_budget = session_bytes.saturating_add(incoming_bytes)
-                > LEASE_LIST_MAX_RETAINED_BYTES_PER_SESSION;
-            let fits = !over_own_budget
-                && snapshots.len() < LEASE_LIST_MAX_SNAPSHOTS
+            let fits = snapshots.len() < LEASE_LIST_MAX_SNAPSHOTS
                 && total_items.saturating_add(incoming_items)
                     <= LEASE_LIST_MAX_RETAINED_ITEMS_TOTAL
                 && total_bytes.saturating_add(incoming_bytes)
-                    <= LEASE_LIST_MAX_RETAINED_BYTES_TOTAL;
+                    <= LEASE_LIST_MAX_RETAINED_BYTES_TOTAL
+                && session_bytes.saturating_add(incoming_bytes)
+                    <= LEASE_LIST_MAX_RETAINED_BYTES_PER_SESSION;
             if fits {
                 return true;
             }
-            // A session over its own budget gives up only its own scans.
             let Some(&oldest_id) = snapshots
                 .iter()
-                .filter(|(_, snapshot)| !over_own_budget || snapshot.session_id == session_id)
-                .min_by_key(|(_, snapshot)| snapshot.last_touched_at)
+                .min_by_key(|(_, snapshot)| {
+                    (snapshot.session_id != session_id, snapshot.last_touched_at)
+                })
                 .map(|(id, _)| id)
             else {
                 // Nothing left to evict and still over budget: the

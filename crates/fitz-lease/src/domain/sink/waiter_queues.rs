@@ -214,4 +214,51 @@ mod tests {
         assert_eq!(queues.total(), 0);
         assert!(queues.deadlines.len() < 100);
     }
+
+    #[test]
+    fn should_still_time_out_every_waiter_when_leftover_deadlines_were_dropped() {
+        // Arrange
+        let start = Instant::now();
+        let mut queues = WaiterQueues::default();
+        for (token, wait) in [(1, 20), (2, 10)] {
+            queues.push(key("a"), waiter(token, start + Duration::from_secs(wait)));
+        }
+
+        // Act
+        for token in 3..103 {
+            queues.push(key("b"), waiter(token, start + Duration::from_secs(30)));
+            queues.pop(&key("b"));
+        }
+        let deadlines_kept = queues.deadlines.len();
+        let expired = [10, 20].map(|elapsed| {
+            let expired = queues.take_expired(start + Duration::from_secs(elapsed));
+            tokens(expired.into_iter().map(|(_, waiter)| waiter))
+        });
+
+        // Assert
+        assert!(deadlines_kept < 100, "leftovers were never dropped");
+        assert_eq!(expired, [vec![2], vec![1]]);
+        assert!(
+            queues.queues.is_empty(),
+            "a key with no waiters has no queue"
+        );
+    }
+
+    #[test]
+    fn should_leave_live_waiters_queued_when_others_on_the_key_time_out() {
+        // Arrange
+        let start = Instant::now();
+        let mut queues = WaiterQueues::default();
+        for (token, wait) in [(1, 20), (2, 5), (3, 20)] {
+            queues.push(key("a"), waiter(token, start + Duration::from_secs(wait)));
+        }
+
+        // Act
+        let expired = tokens(queues.take_expired_for(&key("a"), start + Duration::from_secs(5)));
+        let left = [queues.pop(&key("a")), queues.pop(&key("a"))];
+
+        // Assert
+        assert_eq!(expired, [2]);
+        assert_eq!(tokens(left.into_iter().flatten()), [1, 3]);
+    }
 }

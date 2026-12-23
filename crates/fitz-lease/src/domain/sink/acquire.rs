@@ -99,19 +99,19 @@ impl LeaseFamilyRuntime<'_> {
     }
 
     /// Drops everything that refers to a lease already removed from the family.
-    pub(super) fn forget_lease(&mut self, key: &LeaseKey, session_id: u64) {
-        self.untrack_session_lease(session_id, key);
+    /// Whoever notices an expired lease first ends it, so expiry is counted here.
+    pub(super) fn forget_lease(&mut self, key: &LeaseKey, ended: &SinkLeaseState, now: Instant) {
+        if ended.expiry <= now {
+            self.counter_inc("fitz_lease_forced_releases_total");
+        }
+        self.untrack_session_lease(ended.owner_session_id, key);
         self.core.admin_read_model.withdraw_lease(key);
         self.notify_lease_change(key);
     }
 
-    /// Forgets a removed lease and offers its key to the next waiter. Whoever
-    /// notices an expired lease first ends it, so its expiry is counted here.
+    /// Forgets a removed lease and offers its key to the next waiter.
     pub(super) fn free_key(&mut self, key: &LeaseKey, ended: &SinkLeaseState, now: Instant) {
-        if ended.expiry <= now {
-            self.counter_inc("fitz_lease_forced_releases_total");
-        }
-        self.forget_lease(key, ended.owner_session_id);
+        self.forget_lease(key, ended, now);
         self.advance_waiter_queue(key, now);
     }
 

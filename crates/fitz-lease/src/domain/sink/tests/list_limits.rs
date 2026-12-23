@@ -1,6 +1,7 @@
 use super::*;
 use crate::domain::protocol::{
     LEASE_LIST_MAX_CANDIDATES_PER_SCAN, LEASE_LIST_MAX_RETAINED_BYTES_PER_SESSION,
+    LEASE_LIST_MAX_SNAPSHOTS,
 };
 
 #[test]
@@ -114,4 +115,132 @@ fn should_keep_other_sessions_scans_when_one_session_exceeds_its_own_budget() {
         matches!(continued, LeaseResponse::ListPage { .. }),
         "another session's scan was evicted: {continued:?}"
     );
+}
+
+#[test]
+fn should_keep_other_sessions_scans_when_one_session_starts_many_small_scans() {
+    // Arrange
+    let family = RouteFamily::new(1);
+    let sink = LeaseDomain::new(
+        Arc::new(Router::new()),
+        crate::control::admin::AdminReadModel::new(),
+    );
+    hold(&sink, family, "lease://acme/renderers/a", 9);
+    hold(&sink, family, "lease://acme/renderers/b", 9);
+    let scan = |session_id, cursor| {
+        let pattern = Route::new("lease://acme/renderers/*");
+        sink.list_for_tests(family, pattern, cursor, Some(1), session_id)
+    };
+    let LeaseResponse::ListPage {
+        next_cursor: bystander_cursor @ Some(_),
+        ..
+    } = scan(2, None)
+    else {
+        panic!("bystander scan")
+    };
+
+    // Act
+    for _ in 0..LEASE_LIST_MAX_SNAPSHOTS {
+        assert!(matches!(scan(1, None), LeaseResponse::ListPage { .. }));
+    }
+    let continued = scan(2, bystander_cursor);
+
+    // Assert
+    assert!(
+        matches!(continued, LeaseResponse::ListPage { .. }),
+        "another session's scan was evicted: {continued:?}"
+    );
+}
+
+#[test]
+fn should_replace_the_oldest_scan_when_every_snapshot_belongs_to_other_sessions() {
+    // Arrange
+    let limit = LEASE_LIST_MAX_SNAPSHOTS;
+    let family = RouteFamily::new(1);
+    let sink = LeaseDomain::new(
+        Arc::new(Router::new()),
+        crate::control::admin::AdminReadModel::new(),
+    );
+    hold(&sink, family, "lease://acme/renderers/a", 9);
+    hold(&sink, family, "lease://acme/renderers/b", 9);
+    let scan = |session_id, cursor| {
+        let pattern = Route::new("lease://acme/renderers/*");
+        sink.list_for_tests(family, pattern, cursor, Some(1), session_id)
+    };
+    let cursors: Vec<_> = (0..limit as u64)
+        .map(|index| match scan(100 + index, None) {
+            LeaseResponse::ListPage { next_cursor, .. } => next_cursor,
+            refused => panic!("{refused:?}"),
+        })
+        .collect();
+
+    // Act
+    let newcomer = scan(1, None);
+    let retained = sink.config.list_snapshots.lock().len();
+    let oldest = scan(100, cursors[0]);
+    let second_oldest = scan(101, cursors[1]);
+
+    // Assert
+    assert!(matches!(
+        newcomer,
+        LeaseResponse::ListPage {
+            next_cursor: Some(_),
+            ..
+        }
+    ));
+    assert_eq!(retained, limit);
+    assert_eq!(oldest, LeaseResponse::InvalidListCursor);
+    assert!(matches!(second_oldest, LeaseResponse::ListPage { .. }));
+}
+
+#[test]
+fn should_scan_only_the_named_scope_when_neighbours_exceed_the_scan_limit() {
+    // Arrange
+    let family = RouteFamily::new(1);
+    let sink = LeaseDomain::new(
+        Arc::new(Router::new()),
+        crate::control::admin::AdminReadModel::new(),
+    );
+    for index in 0..=LEASE_LIST_MAX_CANDIDATES_PER_SCAN {
+        for scope in ["m/a", "m/z", "z/m"] {
+            hold(&sink, family, &format!("lease://{scope}/job-{index}"), 1);
+        }
+    }
+    hold(&sink, family, "lease://m/m/doc", 2);
+    hold(&sink, family, "lease://n/m/doc", 2);
+
+    // Act
+    let counts = ["lease://m/m/*", "lease://n/**"].map(|pattern| {
+        match sink.list_for_tests(family, Route::new(pattern), None, None, 2) {
+            LeaseResponse::ListPage { items, .. } => Ok(items.len()),
+            refused => Err(refused),
+        }
+    });
+
+    // Assert
+    assert_eq!(counts, [Ok(1), Ok(1)]);
+}
+
+#[test]
+fn should_not_list_an_expired_lease_before_the_sweep_removes_it() {
+    // Arrange
+    let family = RouteFamily::new(1);
+    let route = "lease://acme/locks/expired";
+    let sink = LeaseDomain::new(
+        Arc::new(Router::new()),
+        crate::control::admin::AdminReadModel::new(),
+    );
+    hold(&sink, family, route, 1);
+    hold(&sink, family, "lease://acme/locks/live", 1);
+    assert!(sink.expire_lease_for_tests(&lease_key(family, route)));
+
+    // Act
+    let response = sink.list_for_tests(family, Route::new("lease://acme/**"), None, None, 2);
+
+    // Assert
+    let LeaseResponse::ListPage { items, .. } = response else {
+        panic!("{response:?}")
+    };
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].route.as_str(), "lease://acme/locks/live");
 }

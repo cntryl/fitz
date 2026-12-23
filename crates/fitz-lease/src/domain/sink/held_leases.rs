@@ -211,7 +211,37 @@ mod tests {
     }
 
     #[test]
-    fn should_not_pile_up_deadlines_when_renewals_keep_shortening_a_lease() {
+    fn should_still_expire_every_lease_when_leftover_deadlines_were_dropped() {
+        // Arrange
+        let start = Instant::now();
+        let mut leases = HeldLeases::default();
+        hold(&mut leases, "renewed", start + Duration::from_secs(10));
+        hold(&mut leases, "untouched", start + Duration::from_secs(20));
+        leases.renew(&key("renewed"), start + Duration::from_secs(40));
+
+        // Act
+        for index in 0..100 {
+            hold(
+                &mut leases,
+                &format!("brief-{index}"),
+                start + Duration::from_secs(90),
+            );
+            leases.remove(&key(&format!("brief-{index}")));
+        }
+        let deadlines_kept = leases.deadlines.len();
+        let expired = [10, 20, 40]
+            .map(|elapsed| take_expired(&mut leases, start + Duration::from_secs(elapsed)));
+
+        // Assert
+        assert!(deadlines_kept < 100, "leftovers were never dropped");
+        assert_eq!(
+            expired,
+            [vec![], vec![key("untouched")], vec![key("renewed")]]
+        );
+    }
+
+    #[test]
+    fn should_not_pile_up_deadlines_while_renewals_keep_shortening_a_lease() {
         // Arrange
         let start = Instant::now();
         let mut leases = HeldLeases::default();
@@ -221,10 +251,8 @@ mod tests {
         for elapsed in 0..10_000 {
             leases.renew(&key("a"), start + Duration::from_secs(19_999 - elapsed));
         }
-        let expired = take_expired(&mut leases, start + Duration::from_secs(10_000));
 
         // Assert
-        assert_eq!(expired, [key("a")]);
         assert!(leases.deadlines.len() < 100);
     }
 }
