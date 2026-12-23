@@ -13,10 +13,22 @@ impl SessionScoped for KvFamilyRuntime<'_> {
 
     /// Remove all live KV state owned by a disconnected session.
     fn release_session_resources(&mut self, session_id: u64) {
-        self.core.actors.remove(&session_id);
-        self.core
-            .resource_locks
-            .retain(|_, owner| owner.session_id != session_id);
+        let mut ended: Vec<u64> = self
+            .core
+            .actors
+            .remove(&session_id)
+            .map(|actor| actor.transaction_ids().collect())
+            .unwrap_or_default();
+        self.core.parked_commits.retain(|parked| {
+            let keep = parked.session_id() != session_id;
+            if !keep {
+                ended.push(parked.tx_id);
+            }
+            keep
+        });
+        for tx_id in ended {
+            self.forget_transaction(session_id, tx_id);
+        }
 
         {
             let watch_registries = &mut self.core.watch_registries;
@@ -31,10 +43,6 @@ impl SessionScoped for KvFamilyRuntime<'_> {
             session = session_id,
             "All KV transactions, resource locks, watches, and admin state released for session"
         );
-        self.core
-            .active_transactions
-            .remove_session(session_id, self.core.metrics.as_ref());
-        self.core.projection.remove_session_transactions(session_id);
         self.refresh_metrics_gauges();
     }
 }

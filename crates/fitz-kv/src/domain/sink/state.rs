@@ -9,8 +9,10 @@
 
 use super::commands::KvDomainCommand;
 use super::locks::{KvResourceLockKey, KvResourceLockOwner};
+use super::parked_commits::KvParkedCommit;
+use super::unsettled_writes::KvUnsettledWrites;
 use fitz_core::runtime::{CleanedUpSessions, Router};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 /// Domain-owned cross-family transaction index for gauges and admin inventory.
@@ -29,50 +31,33 @@ impl KvActiveTransactions {
         self.by_transaction.lock()
     }
 
-    pub(super) fn upsert(
+    pub(super) fn open(
         &self,
         session_id: u64,
-        transaction: &crate::control::admin::KvTransaction,
+        tx_id: u64,
+        resource: KvResourceLockKey,
         metrics: Option<&crate::domain::metrics::KvMetrics>,
     ) {
         let mut active = self.by_transaction.lock();
-        active.insert(
-            (session_id, transaction.tx_id),
-            KvResourceLockKey::new(
-                transaction.route_family,
-                &transaction.realm,
-                &transaction.area,
-                &transaction.resource,
-            ),
-        );
+        active.insert((session_id, tx_id), resource);
         if let Some(metrics) = metrics {
             metrics.set_active_transactions(active.len());
         }
     }
 
-    pub(super) fn remove(
+    /// Returns the resource of the transaction unless it was already closed.
+    pub(super) fn close(
         &self,
         session_id: u64,
         tx_id: u64,
         metrics: Option<&crate::domain::metrics::KvMetrics>,
-    ) {
+    ) -> Option<KvResourceLockKey> {
         let mut active = self.by_transaction.lock();
-        active.remove(&(session_id, tx_id));
+        let resource = active.remove(&(session_id, tx_id));
         if let Some(metrics) = metrics {
             metrics.set_active_transactions(active.len());
         }
-    }
-
-    pub(super) fn remove_session(
-        &self,
-        session_id: u64,
-        metrics: Option<&crate::domain::metrics::KvMetrics>,
-    ) {
-        let mut active = self.by_transaction.lock();
-        active.retain(|(active_session, _), _| *active_session != session_id);
-        if let Some(metrics) = metrics {
-            metrics.set_active_transactions(active.len());
-        }
+        resource
     }
 
     pub(super) fn count(&self) -> usize {
@@ -97,6 +82,11 @@ pub(super) struct KvFamilyState {
     pub(super) store: crate::domain::store::KvStore,
     pub(super) actors: HashMap<u64, crate::domain::KvActor>,
     pub(super) resource_locks: HashMap<KvResourceLockKey, KvResourceLockOwner>,
+    /// Commits that wait for storage memory, oldest first.
+    pub(super) parked_commits: VecDeque<KvParkedCommit>,
+    /// A transaction has ended, which may have freed the memory they wait for.
+    pub(super) retry_parked_commits: bool,
+    pub(super) unsettled_writes: Arc<KvUnsettledWrites>,
     pub(super) watch_registries: HashMap<u64, crate::domain::watch_registry::KvWatchRegistry>,
     pub(super) cleaned_up_sessions: CleanedUpSessions,
     pub(super) router: Arc<Router>,
@@ -124,6 +114,7 @@ pub(super) struct KvDomainConfig {
     pub(super) router: Arc<Router>,
     pub(super) projection: Arc<crate::domain::admin_projection::KvAdminProjection>,
     pub(super) active_transactions: Arc<KvActiveTransactions>,
+    pub(super) unsettled_writes: Arc<KvUnsettledWrites>,
     pub(super) metrics: Option<crate::domain::metrics::KvMetrics>,
     pub(super) sync_write_policy: fitz_storage::domains::WritePolicy,
     pub(super) buffered_write_policy: fitz_storage::domains::WritePolicy,
@@ -131,47 +122,11 @@ pub(super) struct KvDomainConfig {
     pub(super) max_message_bytes: usize,
 }
 
-pub(super) enum KvAdminTransactionUpdate {
-    None,
-    Upsert {
-        session_id: u64,
-        transaction: crate::control::admin::KvTransaction,
-    },
-    Remove {
-        session_id: u64,
-        tx_id: u64,
-    },
-}
-
-pub(super) struct KvOperationOutcome {
-    pub(super) response: crate::domain::KvResponse,
-    pub(super) admin_update: KvAdminTransactionUpdate,
-    pub(super) commit_notification: Option<KvCommitNotification>,
-}
-
-pub(super) struct KvCommitNotification {
-    pub(super) resource_key: KvResourceLockKey,
-    pub(super) mutation_count: u64,
-}
-
-impl KvOperationOutcome {
-    #[must_use]
-    pub(super) fn new(
-        response: crate::domain::KvResponse,
-        admin_update: KvAdminTransactionUpdate,
-        commit_notification: Option<KvCommitNotification>,
-    ) -> Self {
-        Self {
-            response,
-            admin_update,
-            commit_notification,
-        }
-    }
-}
-
 pub struct KvDomain {
     pub(super) family_runtime: fitz_core::runtime::FamilyActorPoolRuntime<KvDomainCommand>,
     pub(super) route_families: Vec<fitz_core::runtime::routing::RouteFamily>,
     pub(super) active: Arc<std::sync::atomic::AtomicBool>,
+    /// One flag per route family, set while its maintenance is queued or running.
+    pub(super) maintenance_taken: Vec<Arc<std::sync::atomic::AtomicBool>>,
     pub(super) config: KvDomainConfig,
 }

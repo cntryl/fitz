@@ -4,6 +4,11 @@ use super::KvStore;
 use crate::domain::key_layout;
 use crate::domain::{KvDropScope, KvError, TxMode};
 use fitz_storage::domains::WritePolicy;
+use std::time::{Duration, Instant};
+
+/// Longest a DROP waits for an admin estimate refresh and for storage memory
+/// together. The other requests of its family wait behind it.
+const DROP_ADMISSION_LIMIT: Duration = Duration::from_millis(500);
 
 impl KvStore {
     pub(crate) fn drop_scope(
@@ -11,14 +16,14 @@ impl KvStore {
         scope: &KvDropScope,
         write_policy: WritePolicy,
     ) -> Result<(), KvError> {
-        self.drop_scope_until(scope, write_policy, Self::write_admission_deadline())
+        self.drop_scope_until(scope, write_policy, Instant::now() + DROP_ADMISSION_LIMIT)
     }
 
     pub(super) fn drop_scope_until(
         &self,
         scope: &KvDropScope,
         write_policy: WritePolicy,
-        deadline: std::time::Instant,
+        deadline: Instant,
     ) -> Result<(), KvError> {
         scope.validate().map_err(KvError::InvalidRoute)?;
         let column_family = key_layout::resolve_column_family(scope.route_family)
@@ -30,6 +35,7 @@ impl KvStore {
             let end = fitz_storage::utils::storage_key::prefix_range_end(&prefix);
             tx.delete_range(prefix, end)?;
         }
-        tx.commit_until(write_policy, deadline)
+        let budget = deadline.saturating_duration_since(Instant::now());
+        tx.commit_within(write_policy, budget)
     }
 }

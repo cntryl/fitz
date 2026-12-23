@@ -5,13 +5,19 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use super::{KvError, TxMode};
-use fitz_storage::domains::WritePolicy;
 use fitz_storage::storage::domain_scan;
 use fitz_storage::utils::storage_key::DomainKeyspace;
 
+mod detached_writes;
 mod drop_scope;
 mod inventory_coordination;
 mod write_admission;
+
+pub(crate) use detached_writes::DetachedWrites;
+pub(crate) use write_admission::ADMISSION_PROBE;
+
+#[cfg(test)]
+pub(crate) use write_admission::inject_admission;
 
 #[cfg(test)]
 mod tests;
@@ -31,13 +37,9 @@ pub(crate) struct KvStore {
 
 pub(crate) struct KvTransaction {
     inner: cntryl_midge::Transaction,
-    engine: fitz_storage::storage::FitzStorageEngine,
+    store: KvStore,
     family: u32,
-    has_mutations: bool,
-    #[cfg(test)]
-    commit_observer: Option<CommitObserver>,
-    #[cfg(test)]
-    get_observer: Option<Arc<dyn Fn() + Send + Sync>>,
+    written: detached_writes::WrittenKeys,
 }
 
 impl KvStore {
@@ -73,13 +75,9 @@ impl KvStore {
             .begin_tx(column_family, mode)
             .map(|inner| KvTransaction {
                 inner,
-                engine: self.engine.clone(),
+                store: self.clone(),
                 family: column_family,
-                has_mutations: false,
-                #[cfg(test)]
-                commit_observer: self.commit_observer.clone(),
-                #[cfg(test)]
-                get_observer: self.get_observer.clone(),
+                written: detached_writes::WrittenKeys::default(),
             })
             .map_err(|error| Self::map_error(&error))
     }
@@ -88,6 +86,22 @@ impl KvStore {
         self.engine
             .list_column_families()
             .map(|families| families.into_iter().map(|family| family.id()).collect())
+            .map_err(|error| Self::map_error(&error))
+    }
+
+    /// Return once every write already submitted for `column_family` has
+    /// applied or can no longer apply. Blocks as long as storage is stuck.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error. Earlier writes may then still be waiting.
+    pub(crate) fn settle_writes(
+        &self,
+        column_family: u32,
+        policy: fitz_storage::domains::WritePolicy,
+    ) -> Result<(), KvError> {
+        self.engine
+            .commit_barrier(column_family, super::key_layout::barrier_key(), policy)
             .map_err(|error| Self::map_error(&error))
     }
 
@@ -145,7 +159,7 @@ impl KvTransaction {
 
     pub(crate) fn get(&self, key: &[u8]) -> Result<Option<Bytes>, KvError> {
         #[cfg(test)]
-        if let Some(observer) = &self.get_observer {
+        if let Some(observer) = &self.store.get_observer {
             observer();
         }
         self.inner
@@ -154,27 +168,24 @@ impl KvTransaction {
     }
 
     pub(crate) fn put(&mut self, key: Vec<u8>, value: Vec<u8>) -> Result<(), KvError> {
+        self.written.add_key(&key, value.len());
         self.inner
             .put(key, value, None)
-            .map_err(|error| KvStore::map_error(&error))?;
-        self.has_mutations = true;
-        Ok(())
+            .map_err(|error| KvStore::map_error(&error))
     }
 
     pub(crate) fn delete(&mut self, key: Vec<u8>) -> Result<(), KvError> {
+        self.written.add_key(&key, 0);
         self.inner
             .delete(key)
-            .map_err(|error| KvStore::map_error(&error))?;
-        self.has_mutations = true;
-        Ok(())
+            .map_err(|error| KvStore::map_error(&error))
     }
 
     pub(crate) fn delete_range(&mut self, start: Vec<u8>, end: Vec<u8>) -> Result<(), KvError> {
+        self.written.add_range(&start, &end);
         self.inner
             .delete_range(start, end)
-            .map_err(|error| KvStore::map_error(&error))?;
-        self.has_mutations = true;
-        Ok(())
+            .map_err(|error| KvStore::map_error(&error))
     }
 
     pub(crate) fn scan(
@@ -262,39 +273,5 @@ impl KvTransaction {
             "scan KV rows",
             visit,
         )
-    }
-
-    pub(crate) fn commit(self, policy: WritePolicy) -> Result<(), KvError> {
-        self.commit_with_admission_deadline(policy, None)
-    }
-
-    pub(crate) fn commit_until(
-        self,
-        policy: WritePolicy,
-        deadline: std::time::Instant,
-    ) -> Result<(), KvError> {
-        self.commit_with_admission_deadline(policy, Some(deadline))
-    }
-
-    fn commit_with_admission_deadline(
-        self,
-        policy: WritePolicy,
-        deadline: Option<std::time::Instant>,
-    ) -> Result<(), KvError> {
-        if self.has_mutations {
-            if let Some(deadline) = deadline {
-                self.wait_for_write_admission_until(deadline)?;
-            } else {
-                self.wait_for_write_admission()?;
-            }
-        }
-        let options = policy.into();
-        #[cfg(test)]
-        if let Some(observer) = &self.commit_observer {
-            observer.lock().push(options);
-        }
-        self.inner
-            .commit(options)
-            .map_err(|error| KvStore::map_error(&error))
     }
 }

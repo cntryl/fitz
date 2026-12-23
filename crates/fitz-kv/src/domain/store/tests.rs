@@ -1,6 +1,8 @@
 use super::*;
+use fitz_storage::domains::WritePolicy;
 use std::sync::Arc;
 
+mod detached_writes;
 mod drop_adversarial;
 mod drop_coordination;
 mod drop_delayed_outcome;
@@ -61,7 +63,7 @@ fn should_refuse_submission_when_write_admission_exhausts_its_budget() {
     let result = transaction.commit(WritePolicy::Sync);
 
     // Assert
-    assert!(matches!(result, Err(KvError::BackendUnavailable(_))));
+    assert!(matches!(result, Err(KvError::Busy(_))));
     assert_eq!(
         engine
             .metrics()
@@ -92,7 +94,7 @@ fn should_preserve_sync_policy_after_waiting_for_family_write_admission() {
     let observed = admitted.clone();
     let _hook = write_admission::inject_admission(Box::new(move |family, budget| {
         assert_eq!(family, 1);
-        assert_eq!(budget, std::time::Duration::from_secs(30));
+        assert_eq!(budget, ADMISSION_PROBE);
         observed.set(true);
         Ok(true)
     }));

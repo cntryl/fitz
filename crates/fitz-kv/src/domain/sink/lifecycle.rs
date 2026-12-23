@@ -4,7 +4,7 @@ use super::commands::KvDomainCommand;
 use super::state::{KvDomain, KvDomainConfig, KvFamilyRuntime, KvFamilyState};
 use fitz_core::runtime::routing::RouteFamily;
 use fitz_core::runtime::Router;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -14,6 +14,9 @@ impl KvFamilyState {
             store: config.store.clone(),
             actors: HashMap::new(),
             resource_locks: HashMap::new(),
+            parked_commits: VecDeque::new(),
+            retry_parked_commits: false,
+            unsettled_writes: config.unsettled_writes.clone(),
             watch_registries: HashMap::new(),
             cleaned_up_sessions: fitz_core::runtime::CleanedUpSessions::new(
                 fitz_core::domains::DOMAIN_ACTOR_MAILBOX_CAPACITY,
@@ -78,6 +81,7 @@ impl KvDomain {
                 admin_read_model,
             )),
             active_transactions: Arc::default(),
+            unsettled_writes: Arc::default(),
             metrics: None,
             sync_write_policy: fitz_storage::domains::WritePolicy::Sync,
             buffered_write_policy: fitz_storage::domains::WritePolicy::Buffered,
@@ -91,6 +95,7 @@ impl KvDomain {
             family_runtime,
             route_families: route_families.to_vec(),
             active,
+            maintenance_taken: route_families.iter().map(|_| Arc::default()).collect(),
             config,
         }
     }
@@ -171,6 +176,10 @@ impl KvDomain {
     pub fn stop(&self) {
         self.active.store(false, Ordering::Relaxed);
         self.family_runtime.stop();
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active.load(Ordering::Relaxed)
     }
 
     /// Pool availability uses the existing aggregate flags without copying family health rows.

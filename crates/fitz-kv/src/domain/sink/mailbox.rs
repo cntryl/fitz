@@ -8,10 +8,10 @@ use fitz_core::runtime::{DeliveryError, Envelope, MailboxSink};
 impl MailboxSink for KvDomain {
     fn deliver(&self, envelope: Envelope) -> Result<(), DeliveryError> {
         let envelope = self.config.router.retain_session_work(envelope);
-        if let Some(session_id) = fitz_core::runtime::session_cleanup_id(&envelope) {
-            return self.cleanup_session(session_id);
-        }
         let family = *envelope.destination().family();
+        if let Some(session_id) = fitz_core::runtime::session_cleanup_id(&envelope) {
+            return self.cleanup_session(family, session_id);
+        }
         self.try_send(
             family,
             fitz_core::runtime::FamilyActorLane::Normal,
@@ -21,10 +21,10 @@ impl MailboxSink for KvDomain {
 
     fn deliver_high_priority(&self, envelope: Envelope) -> Result<(), DeliveryError> {
         let envelope = self.config.router.retain_session_work(envelope);
-        if let Some(session_id) = fitz_core::runtime::session_cleanup_id(&envelope) {
-            return self.cleanup_session(session_id);
-        }
         let family = *envelope.destination().family();
+        if let Some(session_id) = fitz_core::runtime::session_cleanup_id(&envelope) {
+            return self.cleanup_session(family, session_id);
+        }
         self.try_send(
             family,
             fitz_core::runtime::FamilyActorLane::Control,
@@ -45,6 +45,7 @@ impl KvFamilyRuntime<'_> {
                 self.cleanup_session(session_id);
                 let _ = reply.send(());
             }
+            KvDomainCommand::Maintain(requested_at, _permit) => self.maintain(requested_at),
             KvDomainCommand::CaptureSnapshot(selector, reply) => {
                 let _ = reply.send(self.capture_kv_snapshot(&selector));
             }
@@ -77,6 +78,9 @@ impl KvFamilyRuntime<'_> {
                 inspect(self.core);
                 let _ = reply.send(());
             }
+        }
+        if self.core.retry_parked_commits {
+            self.retry_parked_commits();
         }
     }
 }

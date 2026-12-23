@@ -5,12 +5,20 @@
 
 use super::super::locks::KvResourceLockKey;
 use super::super::state::KvFamilyRuntime;
-use crate::domain::inventory::{decode_estimate, encode_estimate, KvInventoryEstimate};
+use crate::domain::inventory::{
+    decode_estimate, encode_estimate, KvEstimateCoverage, KvInventoryEstimate,
+};
 use crate::domain::key_layout;
 use crate::domain::store::KvTransaction;
+use crate::domain::KvError;
 use cntryl_midge::Query;
+use std::time::{Duration, Instant};
 
 const ADMIN_INVENTORY_REFRESH_LIMIT: usize = 10_000;
+/// Longest one refresh waits for another refresh or a DROP in its family.
+const REFRESH_GATE_LIMIT: Duration = Duration::from_secs(30);
+/// Longest a finished refresh waits for storage memory. DROP waits behind it.
+const REFRESH_ADMISSION_LIMIT: Duration = Duration::from_millis(250);
 
 fn estimate_inventory(
     tx: &KvTransaction,
@@ -22,11 +30,11 @@ fn estimate_inventory(
         resource_prefix,
         None,
         Some(limit.saturating_add(1)),
-        KvInventoryEstimate::default(),
+        KvInventoryEstimate::EMPTY,
         |mut estimate, key, value| {
-            // The extra row indicates an incomplete estimate but contributes no bytes.
+            // The extra row only shows that there are more; it contributes no bytes.
             if estimate.estimated_record_count == limit as u64 {
-                estimate.estimate_complete = false;
+                estimate.coverage = KvEstimateCoverage::FirstRows;
             } else {
                 estimate.estimated_record_count += 1;
                 estimate.estimated_storage_bytes = estimate
@@ -62,7 +70,7 @@ impl KvFamilyRuntime<'_> {
         else {
             return Ok(None);
         };
-        let estimate = decode_estimate(&value)?;
+        let estimate = decode_estimate(&value);
         Ok(Some(Self::inventory_metadata_entry_from_estimate(
             family.as_u64(),
             realm,
@@ -192,7 +200,7 @@ impl KvFamilyRuntime<'_> {
                         &realm,
                         &area,
                         &resource,
-                        decode_estimate(value)?,
+                        decode_estimate(value),
                     ));
                 }
                 Ok(seen + 1)
@@ -273,20 +281,18 @@ impl KvFamilyRuntime<'_> {
             .begin(column_family, crate::domain::TxMode::ReadOnly)
             .map_err(|error| error.to_string())?;
 
-        let estimate = if let Some(value) = tx.get(&key).map_err(|error| error.to_string())? {
-            decode_estimate(&value)?
-        } else {
-            let refreshed =
-                self.refresh_inventory_estimate(family_id, realm, area, resource, false)?;
-            if refreshed.estimated_record_count == 0 && refreshed.estimate_complete {
-                return Ok(None);
+        let stored = tx.get(&key).map_err(|error| error.to_string())?;
+        let estimate = match stored.map(|value| decode_estimate(&value)) {
+            Some(stored) if !stored.is_outdated() => stored,
+            Some(_) => self.refresh_inventory_estimate(family_id, realm, area, resource, true)?,
+            None => {
+                let refreshed =
+                    self.refresh_inventory_estimate(family_id, realm, area, resource, false)?;
+                if refreshed.estimated_record_count == 0 && refreshed.is_complete() {
+                    return Ok(None);
+                }
+                refreshed
             }
-            refreshed
-        };
-        let estimate = if estimate.estimate_complete {
-            estimate
-        } else {
-            self.refresh_inventory_estimate(family_id, realm, area, resource, true)?
         };
 
         Ok(Some(self.inventory_entry_from_estimate(
@@ -315,7 +321,7 @@ impl KvFamilyRuntime<'_> {
             |key, value| {
                 if let Some((realm, area, resource)) = key_layout::parse_inventory_metadata_key(key)
                 {
-                    discovered.push((realm, area, resource, decode_estimate(value)?));
+                    discovered.push((realm, area, resource, decode_estimate(value)));
                 }
                 Ok(())
             },
@@ -325,10 +331,10 @@ impl KvFamilyRuntime<'_> {
         discovered
             .into_iter()
             .map(|(realm, area, resource, estimate)| {
-                let estimate = if estimate.estimate_complete {
-                    estimate
-                } else {
+                let estimate = if estimate.is_outdated() {
                     self.refresh_inventory_estimate(family_id, &realm, &area, &resource, true)?
+                } else {
+                    estimate
                 };
                 Ok(self
                     .inventory_entry_from_estimate(family_id, &realm, &area, &resource, estimate))
@@ -336,6 +342,11 @@ impl KvFamilyRuntime<'_> {
             .collect()
     }
 
+    /// Count the rows of one resource and save the result.
+    ///
+    /// The result is still returned, marked as outdated, when it cannot be
+    /// saved because the resource changed meanwhile or storage is short of
+    /// memory. A busy resource must not make a whole list fail.
     pub(super) fn refresh_inventory_estimate(
         &self,
         family_id: u64,
@@ -347,7 +358,7 @@ impl KvFamilyRuntime<'_> {
         // The admin façade runs outside the family actor. Keep its read/write
         // refresh indivisible with respect to DROP so stale estimates cannot
         // restore inventory entries after a successful deletion.
-        let deadline = crate::domain::store::KvStore::write_admission_deadline();
+        let deadline = Instant::now() + REFRESH_GATE_LIMIT;
         let route_family = fitz_core::runtime::routing::RouteFamily::try_from(family_id)
             .map_err(|_| format!("invalid route family ID: {family_id}"))?;
         let column_family = key_layout::resolve_column_family(route_family)?;
@@ -369,10 +380,10 @@ impl KvFamilyRuntime<'_> {
         let original_metadata = tx.get(&metadata_key).map_err(|error| error.to_string())?;
         let estimate = estimate_inventory(&tx, resource_prefix, ADMIN_INVENTORY_REFRESH_LIMIT)?;
 
-        if (persist_empty && original_metadata.is_some())
-            || estimate.estimated_record_count > 0
-            || !estimate.estimate_complete
-        {
+        let encoded = encode_estimate(estimate);
+        let worth_saving =
+            estimate.estimated_record_count > 0 || (persist_empty && original_metadata.is_some());
+        if worth_saving && original_metadata.as_deref() != Some(encoded.as_slice()) {
             // DROP can return an indeterminate outcome before its tombstones
             // apply. The family mutex cannot fence that delayed application.
             // Keep the scan snapshot through commit and let storage reject a
@@ -380,10 +391,13 @@ impl KvFamilyRuntime<'_> {
             // including a deletion of an initially absent metadata key.
             tx.assert_value(metadata_key.clone(), original_metadata.as_deref())
                 .map_err(|error| error.to_string())?;
-            tx.put(metadata_key, encode_estimate(estimate))
+            tx.put(metadata_key, encoded)
                 .map_err(|error| error.to_string())?;
-            tx.commit_until(self.core.sync_write_policy, deadline)
-                .map_err(|error| error.to_string())?;
+            return match tx.commit_within(self.core.sync_write_policy, REFRESH_ADMISSION_LIMIT) {
+                Ok(()) => Ok(estimate),
+                Err(KvError::Conflict(_) | KvError::Busy(_)) => Ok(estimate.outdated()),
+                Err(error) => Err(error.to_string()),
+            };
         }
 
         Ok(estimate)
@@ -426,7 +440,7 @@ impl KvFamilyRuntime<'_> {
             resource: resource.to_string(),
             estimated_record_count: estimate.estimated_record_count,
             estimated_storage_bytes: estimate.estimated_storage_bytes,
-            estimate_complete: estimate.estimate_complete,
+            estimate_complete: estimate.is_complete(),
             read_latency_avg_ms: 0.0,
             read_latency_p95_ms: 0.0,
             write_latency_avg_ms: 0.0,
@@ -464,7 +478,7 @@ mod tests {
         // Assert
         assert_eq!(estimate.estimated_record_count, 1);
         assert_eq!(estimate.estimated_storage_bytes, 3);
-        assert!(!estimate.estimate_complete);
+        assert_eq!(estimate.coverage, KvEstimateCoverage::FirstRows);
     }
 
     #[test]

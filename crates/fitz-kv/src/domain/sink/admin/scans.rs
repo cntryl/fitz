@@ -7,8 +7,14 @@ use super::{
     AdminKvRowsResult,
 };
 use crate::domain::key_layout;
-use crate::domain::KvActor;
+use crate::domain::{KvActor, KvDropScope, KvResourceScope};
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+/// Longest a restore waits for storage memory before each resource. It writes
+/// whole resources, so unlike a client request it must give storage time to
+/// flush between them.
+const RESTORE_ADMISSION_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 struct RestoreResource {
@@ -131,16 +137,19 @@ impl KvFamilyRuntime<'_> {
             let estimate = crate::domain::inventory::KvInventoryEstimate {
                 estimated_record_count: record_count,
                 estimated_storage_bytes: storage_bytes,
-                estimate_complete: true,
+                coverage: crate::domain::inventory::KvEstimateCoverage::Complete,
             };
             tx.put(
                 key_layout::inventory_metadata_key(realm, area, name),
                 crate::domain::inventory::encode_estimate(estimate),
             )
             .map_err(|error| format!("restore failed after resources {completed:?}: {error}"))?;
-            tx.commit(self.core.sync_write_policy).map_err(|error| {
-                format!("restore failed after resources {completed:?}: {error}")
-            })?;
+            tx.commit_within(self.core.sync_write_policy, RESTORE_ADMISSION_LIMIT)
+                .map_err(|error| {
+                    let scope = KvResourceScope::new(family, realm, area, name);
+                    self.close_scope_if_unsettled(&error, KvDropScope::of_resource(&scope));
+                    format!("restore failed after resources {completed:?}: {error}")
+                })?;
             if mutation_count > 0 {
                 self.route_kv_notification(
                     &KvResourceLockKey::new(family.as_u64(), realm, area, name),
@@ -165,18 +174,18 @@ impl KvFamilyRuntime<'_> {
         family: fitz_core::runtime::routing::RouteFamily,
         routes: impl Iterator<Item = &'a String>,
     ) -> Result<(), String> {
+        let now = Instant::now();
         let mut lock_keys = Vec::new();
         for route in routes {
             let Some((realm, area, name)) = parse_kv_resource_route(route) else {
                 return Err(format!("invalid KV resource route in snapshot: {route}"));
             };
-            let lock_key = KvResourceLockKey::new(family.as_u64(), realm, area, name);
-            let active = self
-                .core
-                .resource_locks
-                .get(&lock_key)
-                .is_some_and(|owner| !owner.is_idle(self.core.idle_transaction_ttl));
-            if active {
+            let scope = KvResourceScope::new(family, realm, area, name);
+            self.ensure_scope_settled(&KvDropScope::of_resource(&scope))
+                .map_err(|error| format!("restore rejected for KV resource {route}: {error}"))?;
+            let lock_key = KvResourceLockKey::from_scope(&scope);
+            let locked = self.core.resource_locks.contains_key(&lock_key);
+            if locked && self.idle_lock_owner(&lock_key, now).is_none() {
                 return Err(format!(
                     "restore rejected: KV resource {route} is locked by an open transaction"
                 ));
@@ -184,7 +193,7 @@ impl KvFamilyRuntime<'_> {
             lock_keys.push(lock_key);
         }
         for lock_key in &lock_keys {
-            self.expire_resource_lock_if_idle(lock_key);
+            self.expire_resource_lock_if_idle(lock_key, now);
         }
         Ok(())
     }

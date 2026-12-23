@@ -309,23 +309,6 @@ impl ScheduleLiveCounts {
     }
 }
 
-/// The right to have one timer scan queued or running for a family. It travels
-/// inside the command and is given back on drop, so a scan that is refused,
-/// discarded with its queue, or panics can never block later ones.
-pub(super) struct DueScanPermit(Arc<AtomicBool>);
-
-impl DueScanPermit {
-    pub(super) fn try_acquire(taken: &Arc<AtomicBool>) -> Option<Self> {
-        (!taken.swap(true, Ordering::AcqRel)).then(|| Self(taken.clone()))
-    }
-}
-
-impl Drop for DueScanPermit {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
-    }
-}
-
 pub(super) enum ScheduleDomainCommand {
     Deliver(Envelope),
     CleanupSession(u64, crossbeam_channel::Sender<()>),
@@ -336,7 +319,7 @@ pub(super) enum ScheduleDomainCommand {
     ),
     RefreshAdminSnapshotIfDirty(crossbeam_channel::Sender<()>),
     /// Timer scan. At most one per family is queued or running.
-    ScanDueSchedules(DueScanPermit),
+    ScanDueSchedules(fitz_core::runtime::PeriodicPermit),
     /// Follow-up scan that continues a due burst.
     ContinueDueScan,
     PreloadPersistedFamilies(crossbeam_channel::Sender<Result<(), String>>),

@@ -1,60 +1,64 @@
-//! Wire-size budget for KV scan responses.
+//! Wire-size budgets for KV read responses.
 //!
-//! KV scan responses have a domain-specific 65,535-byte payload ceiling,
-//! separate from the larger Fitz message limit. Pages must respect both this
-//! byte ceiling and their item limit.
+//! One response must fit the negotiated message size. A SCAN page has a second
+//! bound: the client continues by sending the last key back, so a page may only
+//! promise more rows when that key fits a follow-up request.
 
-/// Maximum encoded KV response payload size, independent of the frame limit.
-pub(crate) const MAX_KV_RESPONSE_PAYLOAD_BYTES: usize = u16::MAX as usize;
+use super::{KvResourceScope, ScanQuery};
 
 /// A scan response's non-item bytes, exactly as `encode_response` writes them:
 /// the status flag (1), the item count (4), and the `has_more` marker (1).
 ///
-/// Exact rather than generous on purpose. Over-charging rejects responses that
-/// are wire-valid: a single 300-byte key with a 65,200-byte value encodes to
-/// 65,514 bytes and fits, but a padded budget refuses it. `scan_wire_budget`
-/// tests assert these constants against the real encoded length, so codec drift
-/// fails a test instead of silently re-introducing false rejections.
+/// Exact rather than generous on purpose: over-charging refuses pairs that the
+/// client could have received. Tests check these constants against the encoder.
 const KV_SCAN_ENVELOPE_OVERHEAD_BYTES: usize = 6;
 
 /// One encoded pair's fixed parts: the `u32` length prefixes on key and value.
 const KV_SCAN_ITEM_FIXED_OVERHEAD_BYTES: usize = 8;
 
-/// Largest total item payload a scan response can carry.
+/// A continuing SCAN request's bytes besides its route, keys, and limit: the
+/// transaction id (8), the route and start key lengths (4 each), the three
+/// presence flags (1 each), and the options (1).
+const KV_SCAN_REQUEST_FIXED_BYTES: usize = 20;
+
+/// Largest payload that fits one message of the negotiated size.
 #[must_use]
-pub(crate) fn kv_scan_response_byte_ceiling() -> usize {
-    MAX_KV_RESPONSE_PAYLOAD_BYTES.saturating_sub(KV_SCAN_ENVELOPE_OVERHEAD_BYTES)
+pub(crate) const fn payload_limit(max_message_bytes: usize) -> usize {
+    max_message_bytes.saturating_sub(fitz_core::protocol::wire2::header::HEADER_LEN)
 }
 
-/// A SCAN request also has a domain payload ceiling. Resuming a page requires
-/// re-issuing SCAN with `start_key` set to the last returned key (plus
-/// `start_exclusive`), so a page boundary is only useful if that key can
-/// itself be echoed back inside a fresh request.
-///
-/// Generous, fixed reserve for everything else a SCAN request carries besides
-/// the key: `tx_id` (8), the route string (realm/area/resource - normally a
-/// few dozen bytes, budgeted here at up to 512), and the fixed flag/length
-/// bytes for `has_start`, `start_key_len`, `has_end`, `has_limit`, `reverse`,
-/// and `start_exclusive` (roughly 20). Deliberately generous so this reserve
-/// stays safe even if the request envelope grows.
-const KV_SCAN_CONTINUATION_REQUEST_RESERVE_BYTES: usize = 1024;
-
-/// Largest key that can safely become a page's resume boundary.
-///
-/// A key longer than this may still fit comfortably in the PUT that wrote it
-/// and in a SCAN response that returns it once, but re-issuing it as
-/// `start_key` in a continuation request could overflow the request's own
-/// wire ceiling - producing a page whose `has_more=1` promises a continuation
-/// that cannot actually be sent. Bounding it here means such a key is instead
-/// refused up front with an explicit error (the same one already used when a
-/// pair cannot fit any response), rather than manufacturing an unusable
-/// resume point.
-#[must_use]
-pub(crate) fn kv_scan_continuation_max_key_bytes() -> usize {
-    MAX_KV_RESPONSE_PAYLOAD_BYTES.saturating_sub(KV_SCAN_CONTINUATION_REQUEST_RESERVE_BYTES)
+/// Wire sizes that bound one SCAN page.
+pub(crate) struct KvScanBudget {
+    /// Total encoded size of the page's pairs.
+    pub(crate) pairs: usize,
+    /// Longest key that a request for the next page can carry.
+    pub(crate) resume_key: usize,
 }
 
-/// Conservative wire cost of one encoded scan pair.
+impl KvScanBudget {
+    #[must_use]
+    pub(crate) fn new(
+        max_message_bytes: usize,
+        scope: &KvResourceScope,
+        query: &ScanQuery,
+    ) -> Self {
+        let payload = payload_limit(max_message_bytes);
+        let route = "kv://".len()
+            + scope.realm.len()
+            + "/".len()
+            + scope.area.len()
+            + "/".len()
+            + scope.resource.len();
+        let end = query.end.as_ref().map_or(0, |end| 4 + end.len());
+        let limit = query.limit.map_or(0, |_| 4);
+        Self {
+            pairs: payload.saturating_sub(KV_SCAN_ENVELOPE_OVERHEAD_BYTES),
+            resume_key: payload.saturating_sub(KV_SCAN_REQUEST_FIXED_BYTES + route + end + limit),
+        }
+    }
+}
+
+/// Encoded size of one scan pair.
 #[must_use]
 pub(crate) fn kv_scan_item_wire_bytes(key_len: usize, value_len: usize) -> usize {
     KV_SCAN_ITEM_FIXED_OVERHEAD_BYTES

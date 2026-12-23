@@ -2,6 +2,7 @@
 
 use super::KvActor;
 use crate::domain::key_layout;
+use crate::domain::scan_wire_budget::{kv_scan_item_wire_bytes, KvScanBudget};
 use crate::domain::{KvError, KvPair, KvResourceScope, KvResponse, ScanQuery};
 use bytes::{Buf, Bytes};
 
@@ -14,6 +15,7 @@ impl KvActor {
         scope: &KvResourceScope,
         query: &ScanQuery,
     ) -> KvResponse {
+        let budget = KvScanBudget::new(self.max_message_bytes, scope, query);
         let active = match self.scoped_transaction_or_err(tx_id, scope) {
             Ok(tx) => tx,
             Err(error) => return error,
@@ -33,7 +35,7 @@ impl KvActor {
             effective_limit.saturating_add(1),
             query.reverse,
         ) {
-            Ok(iterator) => Self::collect_scan_items(iterator, &prefix, effective_limit),
+            Ok(iterator) => Self::collect_scan_items(iterator, &prefix, effective_limit, &budget),
             Err(error) => KvResponse::Error { error },
         }
     }
@@ -48,28 +50,14 @@ impl KvActor {
         Some((start_key, end_key, effective_limit))
     }
 
-    fn truncated_key_for_error(key: &[u8]) -> String {
-        const MAX_ECHOED_KEY_BYTES: usize = 64;
-
-        let head = &key[..key.len().min(MAX_ECHOED_KEY_BYTES)];
-        let rendered = String::from_utf8_lossy(head);
-        if key.len() > MAX_ECHOED_KEY_BYTES {
-            format!("{rendered}...")
-        } else {
-            rendered.into_owned()
-        }
-    }
-
     fn collect_scan_items(
         iterator: impl IntoIterator<Item = Result<(Bytes, Bytes), KvError>>,
         prefix: &[u8],
         effective_limit: usize,
+        budget: &KvScanBudget,
     ) -> KvResponse {
-        let ceiling = crate::domain::scan_wire_budget::kv_scan_response_byte_ceiling();
         let mut items: Vec<KvPair> = Vec::new();
         let mut used = 0usize;
-        let mut has_more = false;
-        let mut unresumable_boundary: Option<Bytes> = None;
         for row in iterator {
             let (mut key, value) = match row {
                 Ok(pair) => pair,
@@ -78,41 +66,10 @@ impl KvActor {
             let Some(user_key) = key.strip_prefix(prefix) else {
                 continue;
             };
-            if let Some(boundary) = unresumable_boundary.as_ref() {
-                return KvResponse::Error {
-                    error: KvError::InvalidRequest(format!(
-                        "scan key {} ({} bytes) cannot become a continuation start_key without \
-                         itself exceeding the request wire limit",
-                        Self::truncated_key_for_error(boundary),
-                        boundary.len()
-                    )),
-                };
+            used = used.saturating_add(kv_scan_item_wire_bytes(user_key.len(), value.len()));
+            if items.len() >= effective_limit || used > budget.pairs {
+                return Self::page_to_resume(items, budget);
             }
-            if items.len() >= effective_limit {
-                has_more = true;
-                break;
-            }
-            let cost = crate::domain::scan_wire_budget::kv_scan_item_wire_bytes(
-                user_key.len(),
-                value.len(),
-            );
-            let unresumable = user_key.len()
-                > crate::domain::scan_wire_budget::kv_scan_continuation_max_key_bytes();
-            if used.saturating_add(cost) > ceiling {
-                if items.is_empty() {
-                    return KvResponse::Error {
-                        error: KvError::InvalidRequest(format!(
-                            "scan pair {} ({} byte key) is {cost} wire bytes, exceeding the \
-                             {ceiling}-byte limit a scan response can return",
-                            Self::truncated_key_for_error(user_key),
-                            user_key.len()
-                        )),
-                    };
-                }
-                has_more = true;
-                break;
-            }
-            used = used.saturating_add(cost);
             // Reuse owned scan keys without retaining a disproportionately
             // large hidden scope prefix behind a small response key.
             let key = if prefix.len() > user_key.len() {
@@ -122,13 +79,33 @@ impl KvActor {
                 key
             };
             items.push(KvPair { key, value });
-            unresumable_boundary = if unresumable {
-                items.last().map(|item| item.key.clone())
-            } else {
-                None
+        }
+        KvResponse::ScanResult {
+            items,
+            has_more: false,
+        }
+    }
+
+    /// End a page that has more rows after it on a key the client can send back.
+    ///
+    /// Skipping a pair instead would report success while hiding a stored value,
+    /// so a page that cannot make progress is an error.
+    fn page_to_resume(mut items: Vec<KvPair>, budget: &KvScanBudget) -> KvResponse {
+        while items
+            .last()
+            .is_some_and(|item| item.key.len() > budget.resume_key)
+        {
+            items.pop();
+        }
+        if items.is_empty() {
+            return KvResponse::Error {
+                error: KvError::ReadResponseTooLarge,
             };
         }
-        KvResponse::ScanResult { items, has_more }
+        KvResponse::ScanResult {
+            items,
+            has_more: true,
+        }
     }
 
     fn scan_bounds(prefix: &[u8], query: &ScanQuery) -> Option<(Vec<u8>, Vec<u8>)> {
@@ -209,6 +186,11 @@ mod tests {
         }
     }
 
+    const WIDE: KvScanBudget = KvScanBudget {
+        pairs: 1024,
+        resume_key: 1024,
+    };
+
     #[test]
     fn should_release_large_scope_backing_before_returning_a_tiny_scan_key() {
         // Arrange
@@ -222,8 +204,8 @@ mod tests {
         });
 
         // Act
-        let response =
-            KvActor::collect_scan_items([Ok((key, Bytes::from_static(b"value")))], &prefix, 1);
+        let row = Ok((key, Bytes::from_static(b"value")));
+        let response = KvActor::collect_scan_items([row], &prefix, 1, &WIDE);
 
         // Assert
         let KvResponse::ScanResult { items, has_more } = response else {
@@ -243,7 +225,7 @@ mod tests {
         ];
 
         // Act
-        let response = KvActor::collect_scan_items(rows, b"prefix/", 2);
+        let response = KvActor::collect_scan_items(rows, b"prefix/", 2, &WIDE);
 
         // Assert
         assert!(

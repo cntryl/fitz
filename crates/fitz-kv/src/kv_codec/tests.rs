@@ -531,6 +531,7 @@ fn should_reject_commit_with_invalid_persistence() {
     assert!(results.iter().all(|result| result
         .as_ref()
         .unwrap_err()
+        .to_string()
         .contains("Invalid commit persistence")));
 }
 
@@ -547,7 +548,10 @@ fn should_reject_begin_with_too_few_route_segments() {
     let result = parse_request(msg_type::BEGIN, RouteFamily::new(1), &payload);
 
     // Assert
-    assert!(result.unwrap_err().contains("realm/area/resource"));
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("realm/area/resource"));
 }
 
 #[test]

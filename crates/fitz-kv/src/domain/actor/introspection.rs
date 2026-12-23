@@ -1,7 +1,10 @@
 //! Read-only crate-internal views over live transaction state.
 
 use super::KvActor;
+use crate::control::admin::KvTransactionActivity;
 use crate::domain::KvResourceScope;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Named transaction data used only by actor-state regression tests.
 #[cfg(test)]
@@ -12,9 +15,25 @@ pub(crate) struct KvTransactionSnapshot {
 }
 
 impl KvActor {
+    pub(crate) fn transaction_ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.transactions.keys().copied()
+    }
+
+    /// Transactions whose client had been quiet for at least `ttl` at `now`.
+    pub(crate) fn idle_transactions(
+        &self,
+        now: Instant,
+        ttl: Duration,
+    ) -> impl Iterator<Item = u64> + '_ {
+        self.transactions
+            .iter()
+            .filter(move |(_, tx)| tx.activity.idle_for(now) >= ttl)
+            .map(|(tx_id, _)| *tx_id)
+    }
+
     #[must_use]
-    pub(crate) fn mutation_count_for_tx(&self, tx_id: u64) -> Option<u64> {
-        self.transactions.get(&tx_id).map(|tx| tx.mutation_count)
+    pub(crate) fn activity_for_tx(&self, tx_id: u64) -> Option<&Arc<KvTransactionActivity>> {
+        self.transactions.get(&tx_id).map(|tx| &tx.activity)
     }
 
     #[must_use]
