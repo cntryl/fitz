@@ -56,6 +56,7 @@ mod correctness;
 mod fault_injection;
 mod list;
 mod list_limits;
+mod routes;
 
 fn hold(sink: &LeaseDomain, family: RouteFamily, route: &str, session_id: u64) {
     let owner = crate::domain::protocol::session_scoped_owner_id(session_id, "owner");

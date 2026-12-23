@@ -195,15 +195,42 @@ pub fn extract_auth_route(
         msg_type::NOTIFY => Err("LEASE_NOTIFY is server-to-client only".to_string()),
         _ => Err(format!("Unknown operation: {msg_type}")),
     }?;
-    route
-        .map(|route| {
-            crate::wire::auth_route::canonicalize(
-                "lease",
-                route,
-                crate::domain::canonical_auth_route,
-            )
-        })
-        .transpose()
+    let Some(route) = route else {
+        return Ok(None);
+    };
+    if matches!(
+        msg_type,
+        msg_type::ACQUIRE | msg_type::RENEW | msg_type::RELEASE | msg_type::QUERY
+    ) {
+        // These name one lease, so a wildcard is a malformed route here, not a
+        // selector to check against the session's grants.
+        crate::domain::protocol::concrete_segments(route)?;
+    }
+    crate::domain::canonical_auth_route(route).map(Some)
+}
+
+/// The error code for a request that has no route to authorize.
+///
+/// A selector that breaks the pattern grammar is an invalid pattern, and
+/// anything else is a bad request. The domain answers with the same codes,
+/// except that it checks the cursor of a LIST before its selector.
+#[must_use]
+pub fn unroutable_request_error_code(msg_type: u16, payload: &[u8]) -> u16 {
+    use crate::wire::error_codes::lease as err;
+
+    let mut dec = PayloadDecoder::new(payload);
+    let selector_decodes = match msg_type {
+        msg_type::SUBSCRIBE | msg_type::UNSUBSCRIBE => {
+            dec.get_string_ref().is_ok() && dec.is_complete()
+        }
+        msg_type::LIST => parse_list(&mut dec, RouteFamily::new(0)).is_ok(),
+        _ => false,
+    };
+    if selector_decodes {
+        err::ERR_INVALID_PATTERN
+    } else {
+        err::ERR_BAD_REQUEST
+    }
 }
 
 /// Encode domain `LeaseResponse` to wire bytes (`CLIENT_SPEC`).
