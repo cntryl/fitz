@@ -1,4 +1,5 @@
 use bytes::Bytes;
+use std::sync::Arc;
 
 use fitz_storage::domains::WritePolicy;
 
@@ -62,6 +63,16 @@ pub struct PersistedSchedule {
     pub executions_total: u64,
 }
 
+/// A definition whose body row is missing. Its cron expression and payload were
+/// in that row, so the schedule cannot be restored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DamagedDefinition {
+    pub route: String,
+    pub next_fire_ms: u64,
+    pub last_fire_ms: Option<u64>,
+    pub executions_total: u64,
+}
+
 /// One consistent read of a family's schedule rows.
 #[derive(Debug)]
 pub struct LoadedSchedules {
@@ -80,7 +91,7 @@ pub struct ScheduleNormalization {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersistedPendingFireClaim {
-    pub route: String,
+    pub route: Arc<str>,
     pub payload: Bytes,
     pub delivery_mode: ScheduleDeliveryMode,
     pub claimed_at_ms: u64,
@@ -90,20 +101,20 @@ pub struct PersistedPendingFireClaim {
 #[derive(Clone)]
 pub struct ScheduleStore {
     pub(super) db: fitz_storage::storage::FitzStorageEngine,
-    pub(super) unknown_commit_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    pub(super) unknown_commit_generation: Arc<std::sync::atomic::AtomicU64>,
     #[cfg(test)]
-    pub(super) fail_next_commit: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(super) fail_next_commit: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(test)]
-    pub(super) stall_next_commit: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(super) stall_next_commit: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(test)]
-    pub(super) unknown_after_apply: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(super) unknown_after_apply: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(test)]
-    pub(super) fail_next_load: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(super) fail_next_load: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(test)]
-    pub(super) commits_to_delay: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    pub(super) commits_to_delay: Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(test)]
     pub(super) delayed_commits:
-        std::sync::Arc<std::sync::Mutex<Vec<(cntryl_midge::Transaction, WritePolicy)>>>,
+        Arc<std::sync::Mutex<Vec<(cntryl_midge::Transaction, WritePolicy)>>>,
 }
 
 #[derive(Debug)]

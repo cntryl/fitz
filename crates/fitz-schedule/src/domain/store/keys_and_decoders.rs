@@ -1,7 +1,7 @@
 use super::model::{
     DecodedDefinitionRow, SchedulePersistenceError, ScheduleStore, BODY_PREFIX,
-    BODY_VALUE_VERSION_V2, DEFINITION_PREFIX, DEFINITION_VALUE_VERSION_V3,
-    PENDING_FIRE_PREFIX, PENDING_FIRE_VALUE_VERSION_V3,
+    BODY_VALUE_VERSION_V2, DEFINITION_PREFIX, DEFINITION_VALUE_VERSION_V3, PENDING_FIRE_PREFIX,
+    PENDING_FIRE_VALUE_VERSION_V3,
 };
 use crate::domain::protocol::ScheduleDeliveryMode;
 use crate::domain::route_grammar::{parse_concrete_schedule_route, ConcreteScheduleRoute};

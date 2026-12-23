@@ -10,14 +10,38 @@ pub(super) const SCAN_DEDUP_WINDOW: std::time::Duration = std::time::Duration::f
 /// Keeps each synchronous Schedule persistence transaction short enough to
 /// yield the actor lock between due-storm batches.
 pub(super) const MAX_DUE_CLAIMS_PER_SCAN: usize = 32;
-/// Bounds each startup transaction by row count. Rows carry a route of up to
-/// 4 KiB and no payload, so a batch stays near 2 MiB, below the cloud-mode
-/// transaction limit of 1/16 of the storage memory budget.
+/// Bounds each startup transaction by row count.
 pub(super) const MAX_STARTUP_ROWS_PER_COMMIT: usize = 512;
-/// Definitions own their parsed cron; this cache only accelerates repeated inputs.
-pub(super) const MAX_CACHED_CRON_EXPRESSIONS: usize = 128;
+/// Bounds each startup transaction by size, because a route can take 4 KiB.
+/// Cloud mode accepts at most 1/16 of the storage memory budget per
+/// transaction, so this fits budgets down to 8 MiB.
+pub(super) const MAX_STARTUP_BYTES_PER_COMMIT: usize = 512 * 1024;
 /// Keeps pending-fire acknowledgement transactions within the due-scan batch bound.
 pub(super) const MAX_PENDING_FIRE_ACKS_PER_SCAN: usize = MAX_DUE_CLAIMS_PER_SCAN;
+
+/// Splits startup writes into transactions within both limits. `key_len` is the
+/// length of a row's route or key, which is all of a row that varies in size.
+fn startup_batches<T>(rows: &[T], key_len: impl Fn(&T) -> usize) -> impl Iterator<Item = &[T]> {
+    /// Allows for the key prefix, the metadata value and the record that
+    /// storage decodes. Storage counts the encoded and the decoded key.
+    const FIXED_BYTES_PER_ROW: usize = 512;
+    let mut rest = rows;
+    std::iter::from_fn(move || {
+        let mut bytes = 0;
+        let fitting = rest
+            .iter()
+            .take(MAX_STARTUP_ROWS_PER_COMMIT)
+            .take_while(|row| {
+                bytes += 2 * key_len(row) + FIXED_BYTES_PER_ROW;
+                bytes <= MAX_STARTUP_BYTES_PER_COMMIT
+            })
+            .count()
+            .max(1);
+        let (batch, remaining) = rest.split_at_checked(fitting)?;
+        rest = remaining;
+        Some(batch)
+    })
+}
 
 /// Retry write stalls briefly, so one stalled commit cannot hold up a family.
 fn retry_persistence<T>(

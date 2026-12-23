@@ -39,6 +39,7 @@ pub use sink::{
     ScheduleRunNowResult, DEFAULT_SCHEDULE_PRELOAD_TIMEOUT,
 };
 pub(crate) use store::ScheduleStore;
+pub use store::{DamagedDefinition, DefinitionReport, ScheduleRepair};
 
 /// Canonicalize a Schedule route for authorization: scheme-qualified as given.
 ///

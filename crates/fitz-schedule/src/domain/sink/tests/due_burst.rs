@@ -113,10 +113,16 @@ impl Harness {
     /// Run one timer scan, and one follow-up scan if it queues one. Returns how
     /// many notifications the sessions got, and empties their inboxes.
     fn tick(&self) -> usize {
-        self.clock.advance(Duration::from_millis(250));
+        self.tick_after(Duration::from_millis(250), &self.clients)
+    }
+
+    /// Like `tick`, but let `elapsed` pass, and empty only the inboxes of
+    /// `reading`.
+    fn tick_after(&self, elapsed: Duration, reading: &[Arc<Client>]) -> usize {
+        self.clock.advance(elapsed);
         self.sink.scan_due_schedules();
         self.settle();
-        self.clients
+        reading
             .iter()
             .map(|client| client.inbox.receiver().try_iter().count())
             .sum()
@@ -420,4 +426,39 @@ fn should_not_slow_a_burst_for_a_recipient_that_is_gone() {
 
     // Assert
     assert_eq!(fired, BURST);
+}
+
+/// Every schedule is due again at each tick, so the burst never ends.
+const CONSTANT_LOAD: Duration = Duration::from_mins(1);
+
+#[test]
+fn should_return_to_full_speed_under_constant_load_ten_seconds_after_a_full_recipient() {
+    // Arrange: the second batch overflows the inbox, one batch alone fits.
+    const ROOM: usize = MAX_DUE_CLAIMS_PER_SCAN + 8;
+    let harness = Harness::with_clients(ScheduleDeliveryMode::Broadcast, &[ROOM]);
+    let tick = || harness.tick_after(CONSTANT_LOAD, &harness.clients);
+    let overflowed = tick();
+
+    // Act
+    let slowed: Vec<_> = (0..39).map(|_| tick()).collect();
+    let resumed = tick();
+
+    // Assert: a follow-up scan fills the inbox again.
+    assert_eq!(overflowed, ROOM);
+    assert_eq!(slowed, [MAX_DUE_CLAIMS_PER_SCAN; 39]);
+    assert_eq!(resumed, ROOM);
+}
+
+#[test]
+fn should_keep_a_constant_burst_at_the_timer_pace_while_a_recipient_stays_full() {
+    // Arrange: the second session never reads its inbox.
+    let harness = Harness::with_clients(ScheduleDeliveryMode::Broadcast, &[BURST, 1]);
+
+    // Act
+    let per_tick: Vec<_> = (0..100)
+        .map(|_| harness.tick_after(CONSTANT_LOAD, &harness.clients[..1]))
+        .collect();
+
+    // Assert
+    assert_eq!(per_tick, [MAX_DUE_CLAIMS_PER_SCAN; 100]);
 }

@@ -1,22 +1,24 @@
 //! Due-schedule fan-out: claiming due fires, delivering them to live
 //! subscribers or the durable pending-fire path, and acknowledging delivery.
 
-use super::delivery_strategy::DeliveryStrategy;
+use super::delivery_strategy::{initial_recipient, DeliveryStrategy};
 use super::model::{
     PendingFireKey, PendingFireState, PendingFireStates, ScheduleDomainCommand,
     ScheduleDomainRuntime, ScheduleRunNowOutcome, ScheduleRunNowResult, EXECUTIONS_WINDOW_MS,
+    FULL_RECIPIENT_PACED_SCANS,
 };
 #[cfg(test)]
 use crate::wire::frame_context::FrameContext;
 use fitz_core::runtime::{DeliveryError, Envelope, FamilyActorLane, RouteError};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 type PendingAckRetryMap = HashMap<fitz_core::runtime::routing::RouteFamily, Vec<PendingFireKey>>;
 
 type LivePublishCandidate = (
     fitz_core::runtime::routing::RouteFamily,
     u64,
-    String,
+    Arc<str>,
     crate::domain::ScheduleDeliveryMode,
     bytes::Bytes,
 );
@@ -39,11 +41,18 @@ impl ScheduleDomainRuntime<'_> {
         self.deliver_claims(live_publish_candidates, &mut ack_retry_candidates);
         let acknowledged = self.acknowledge_delivered(ack_retry_candidates);
         self.schedule_admin_snapshot(false);
-        // After a failed commit, or once a recipient was full, leave the burst to
-        // the timer so a struggling store or subscriber is not hammered.
-        if !due_backlog {
-            self.core.burst_recipient_full = false;
-        } else if acknowledged && !self.core.burst_recipient_full {
+        // After a failed commit, or for a while after a recipient was full, leave
+        // the burst to the timer so a struggling store or subscriber is not
+        // hammered.
+        let recipient_was_full = std::mem::take(&mut self.core.recipient_full);
+        self.core.timer_paced_scans = if !due_backlog {
+            0
+        } else if recipient_was_full {
+            FULL_RECIPIENT_PACED_SCANS
+        } else {
+            self.core.timer_paced_scans.saturating_sub(1)
+        };
+        if due_backlog && acknowledged && self.core.timer_paced_scans == 0 {
             self.queue_follow_up_scan();
         }
     }
@@ -352,13 +361,17 @@ impl ScheduleDomainRuntime<'_> {
             };
         }
 
-        let cursor = state
-            .round_robin_cursors
-            .get(route)
-            .copied()
-            .unwrap_or_else(|| super::delivery_strategy::initial_round_robin_cursor(route));
-        let strategy =
-            DeliveryStrategy::select_recipients(delivery_mode, &subscription_ids, cursor);
+        let stored_cursor = state.round_robin_cursors.get(route).copied();
+        let turn = stored_cursor.map_or_else(
+            || initial_recipient(route, subscription_ids.len()),
+            |cursor| cursor.next(&subscription_ids),
+        );
+        let strategy = DeliveryStrategy::select_recipients(delivery_mode, &subscription_ids, turn);
+        let mut advance_to = |served| {
+            let mut cursor = stored_cursor.unwrap_or_default();
+            cursor.advance(&subscription_ids, turn, served);
+            state.round_robin_cursors.insert(route.to_string(), cursor);
+        };
         let mut accepted_handoffs = 0;
         let mut attempted_handoffs = 0;
         for subscription_id in strategy.recipients() {
@@ -375,7 +388,7 @@ impl ScheduleDomainRuntime<'_> {
                 payload,
             );
             // A recipient that is gone reports another error and slows nothing.
-            self.core.burst_recipient_full |= matches!(
+            self.core.recipient_full |= matches!(
                 handoff,
                 Err(RouteError::DeliveryFailed(
                     _,
@@ -385,13 +398,11 @@ impl ScheduleDomainRuntime<'_> {
             let accepted = handoff.is_ok();
             accepted_handoffs += usize::from(accepted);
             if accepted && strategy.stops_after_success() {
-                let index = subscription_ids
-                    .iter()
-                    .position(|candidate| candidate == subscription_id)
-                    .unwrap_or(cursor);
-                state
-                    .round_robin_cursors
-                    .insert(route.to_string(), (index + 1) % subscription_ids.len());
+                advance_to(
+                    subscription_ids
+                        .binary_search(subscription_id)
+                        .unwrap_or(turn),
+                );
                 return ScheduleRunNowResult {
                     delivery_mode,
                     matched_subscriptions: subscription_ids.len(),
@@ -402,9 +413,7 @@ impl ScheduleDomainRuntime<'_> {
             }
         }
         if strategy.stops_after_success() {
-            state
-                .round_robin_cursors
-                .insert(route.to_string(), (cursor + 1) % subscription_ids.len());
+            advance_to(turn);
         }
         if attempted_handoffs > 0 && accepted_handoffs == 0 {
             self.core.live_publish_failures = self.core.live_publish_failures.saturating_add(1);

@@ -18,6 +18,7 @@ mod due_burst;
 mod fault_injection;
 mod lifecycle_and_admin;
 mod recovery_and_claims;
+mod rotation;
 mod run_now_errors;
 mod stale_state;
 

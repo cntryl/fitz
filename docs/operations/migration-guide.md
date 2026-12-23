@@ -10,6 +10,21 @@ scheme, an extra leading `/`, and routes over 4,096 bytes. Update clients that
 send one of those forms before upgrading. See the
 [Lease route form](../clients/spec/lease.md) for the error codes.
 
+## Schedule changes
+
+- LIST with a `limit` above 1000 now answers 7008 `BAD_REQUEST`, as documented.
+  It used to answer 7052 `DEFINITION_LIMIT`, which is now reserved.
+- CREATE counts the exact size of the LIST page a definition needs. Definitions
+  with a route over about 110 bytes can now be refused slightly below the old
+  size limit, and those with shorter routes accepted slightly above it. Stored
+  definitions stay valid, and sending one again unchanged is accepted.
+- The first start moves stored fire times that are a few milliseconds off onto
+  their minute. No client or operator action is needed.
+- If the start fails with `missing schedule body row`, see [Repair damaged
+  Schedule definitions](operations-runbook.md#repair-damaged-schedule-definitions).
+- The `fitz` program now rejects arguments it does not know instead of ignoring
+  them and starting the broker.
+
 ## Midge 0.11.0 to 0.11.2
 
 Stop the old broker cleanly and start the updated broker with the same storage
@@ -156,6 +171,13 @@ is now internal to the actor. Use `ScheduleCreateEntry` for creation input and
 `ScheduleListEntry` for list data; embedded applications needing their own
 runtime cache should own that model. These are intentional Rust source changes
 and do not change the wire or persisted Schedule formats.
+
+`CronSchedule::next_fire_time`, `try_next_fire_time`, `next_fire_time_with_clock`
+and `try_next_fire_time_with_clock` were replaced by
+`next_fire_ms(after_epoch_ms)`, which takes and returns milliseconds since the
+UNIX epoch. Converting through `Instant` could put a fire time a millisecond off
+its minute. `ScheduleListEntry::route` and `cron` are now `Arc<str>`, and
+`ScheduleFailureCategory::Limit` was removed because no request answers 7052.
 
 ## Midge 0.5.0
 

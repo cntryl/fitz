@@ -669,7 +669,7 @@ fn should_not_count_rejected_single_candidate_when_a_later_candidate_accepts() {
         );
     }
     sink.insert_subscriptions_for_tests(family, subscriptions);
-    sink.set_round_robin_cursor_for_tests(family, schedule_route, 0);
+    sink.reset_round_robin_cursor_for_tests(family, schedule_route);
 
     // Act
     sink.scan_due_schedules();

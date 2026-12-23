@@ -1,6 +1,7 @@
 use super::model::{
-    LoadedSchedules, PersistedPendingFireClaim, PersistedSchedule, SchedulePersistenceError,
-    ScheduleStore, BODY_PREFIX, DEFINITION_PREFIX, DUE_PREFIX, PENDING_FIRE_PREFIX,
+    DamagedDefinition, LoadedSchedules, PersistedPendingFireClaim, PersistedSchedule,
+    SchedulePersistenceError, ScheduleStore, BODY_PREFIX, DEFINITION_PREFIX, DUE_PREFIX,
+    PENDING_FIRE_PREFIX,
 };
 use fitz_storage::domains::WritePolicy;
 use fitz_storage::storage::domain_scan::visit_domain_marker_rows;
@@ -8,14 +9,15 @@ use fitz_storage::utils::storage_key::{self, DomainKeyspace};
 use std::collections::BTreeMap;
 
 impl ScheduleStore {
-    /// Load authoritative durable schedule definitions without writing.
+    /// Load a family's definitions, and set those without a body aside.
     ///
     /// # Errors
     ///
-    /// Returns an error when stored schedule rows cannot be read or decoded
-    /// for the current family. Only the current row generation is read; no
-    /// other layout is migrated.
-    pub fn load_all(&self, cf_id: u64) -> Result<LoadedSchedules, SchedulePersistenceError> {
+    /// Returns an error when stored schedule rows cannot be read or decoded.
+    pub(super) fn load_and_find_damage(
+        &self,
+        cf_id: u64,
+    ) -> Result<(LoadedSchedules, Vec<DamagedDefinition>), SchedulePersistenceError> {
         #[cfg(test)]
         if self
             .fail_next_load
@@ -69,10 +71,17 @@ impl ScheduleStore {
         drop(read_tx);
 
         let mut schedules = Vec::with_capacity(metadata.len());
+        let mut damaged = Vec::new();
         for (route, row) in metadata {
-            let (cron, delivery_mode, payload) = bodies.remove(&route).ok_or_else(|| {
-                format!("missing schedule body row for persisted definition: {route}")
-            })?;
+            let Some((cron, delivery_mode, payload)) = bodies.remove(&route) else {
+                damaged.push(DamagedDefinition {
+                    route,
+                    next_fire_ms: row.next_fire_ms,
+                    last_fire_ms: row.last_fire_ms,
+                    executions_total: row.executions_total,
+                });
+                continue;
+            };
             schedules.push(PersistedSchedule {
                 route,
                 cron,
@@ -84,10 +93,11 @@ impl ScheduleStore {
             });
         }
 
-        Ok(LoadedSchedules {
+        let loaded = LoadedSchedules {
             schedules,
             obsolete_due_keys,
-        })
+        };
+        Ok((loaded, damaged))
     }
 
     /// Return once every commit already submitted for this family has applied
@@ -168,7 +178,7 @@ impl ScheduleStore {
                 let (claimed_at_ms, delivery_mode, payload) =
                     Self::decode_pending_fire_value(value).map_err(invalid)?;
                 pending.push(PersistedPendingFireClaim {
-                    route,
+                    route: route.into(),
                     payload,
                     delivery_mode,
                     claimed_at_ms,
@@ -178,9 +188,8 @@ impl ScheduleStore {
             },
         )?;
 
-        pending.sort_by(|left, right| {
-            (left.fire_ms, left.route.as_str()).cmp(&(right.fire_ms, right.route.as_str()))
-        });
+        pending
+            .sort_by(|left, right| (left.fire_ms, &left.route).cmp(&(right.fire_ms, &right.route)));
         Ok(pending)
     }
 

@@ -8,10 +8,12 @@ pub(super) struct DeliveryStrategy {
 }
 
 impl DeliveryStrategy {
+    /// `start` is the index of the candidate that is offered a single delivery
+    /// first.
     pub(super) fn select_recipients(
         mode: ScheduleDeliveryMode,
         candidates: &[u64],
-        cursor: usize,
+        start: usize,
     ) -> Self {
         match mode {
             ScheduleDeliveryMode::Broadcast => Self {
@@ -19,7 +21,6 @@ impl DeliveryStrategy {
                 stop_after_first_success: false,
             },
             ScheduleDeliveryMode::Single => {
-                let start = cursor % candidates.len();
                 let recipients = (0..candidates.len())
                     .map(|offset| candidates[(start + offset) % candidates.len()])
                     .collect();
@@ -40,87 +41,95 @@ impl DeliveryStrategy {
     }
 }
 
-/// Starting cursor for a route that has not delivered before.
+/// Whose turn it is for the single deliveries of one route.
 ///
-/// Defaulting an unseen route to 0 sends every first-time Single schedule to
+/// Subscribers take turns in rounds, in the order of their subscription IDs.
+/// Naming subscribers by ID instead of by position keeps everyone's turn when
+/// others leave.
+///
+/// A client that reconnects gets a new, higher ID, so its ID alone cannot tell
+/// how long it has been waiting. All subscribers that arrived during the round
+/// therefore wait together: normally until the round is over, but no longer than
+/// one round's worth of occurrences. Without that limit, a client that is often
+/// away when the round ends would never be served. And serving newcomers at once
+/// would let a client that reconnects before every occurrence take them all.
+///
+/// The default starts with the lowest ID.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct RoundRobinCursor {
+    /// The ID served last in this round, or 0 when the round has just begun.
+    last_served: u64,
+    /// The highest ID when the round began. Higher ones are newcomers.
+    newest_member: u64,
+    /// Occurrences since a newcomer was last served that went to a member
+    /// although a newcomer was there.
+    passed_over: usize,
+}
+
+impl RoundRobinCursor {
+    /// The index of the candidate whose turn it is. `candidates` are in
+    /// ascending order.
+    pub(super) fn next(&self, candidates: &[u64]) -> usize {
+        let members = self.count_members(candidates);
+        if members < candidates.len() && self.passed_over >= members {
+            return members;
+        }
+        let next = candidates.partition_point(|id| *id <= self.last_served);
+        if next < candidates.len() {
+            next
+        } else {
+            0
+        }
+    }
+
+    /// Record that it was the turn of the candidate at `turn`, and that the one
+    /// at `served` took the delivery.
+    pub(super) fn advance(&mut self, candidates: &[u64], turn: usize, served: usize) {
+        let (Some(newest), Some(&served_id)) = (candidates.last(), candidates.get(served)) else {
+            return;
+        };
+        let members = self.count_members(candidates);
+        let newcomers_turn = turn >= members;
+        if newcomers_turn || served >= members {
+            self.passed_over = 0;
+        } else if members < candidates.len() {
+            self.passed_over += 1;
+        }
+        let members_waiting = candidates[..members]
+            .last()
+            .is_some_and(|member| *member > self.last_served);
+        if newcomers_turn && members_waiting {
+            // The round goes on where it was.
+            return;
+        }
+
+        let new_round = self.last_served == 0 || served_id <= self.last_served;
+        if new_round || served >= members {
+            self.newest_member = *newest;
+        }
+        let round_is_over = newcomers_turn && served_id == *newest;
+        self.last_served = if round_is_over { 0 } else { served_id };
+    }
+
+    fn count_members(&self, candidates: &[u64]) -> usize {
+        candidates.partition_point(|id| *id <= self.newest_member)
+    }
+}
+
+/// Index of the first recipient of a route that has not delivered before.
+///
+/// Starting every unseen route at 0 sends every first-time Single schedule to
 /// the same subscriber: the cursor is per route, so a fleet of one-shot
 /// schedules never rotates at all. Seeding from the route spreads them
 /// deterministically while later fires still advance the stored cursor.
-pub(super) fn initial_round_robin_cursor(route: &str) -> usize {
+pub(super) fn initial_recipient(route: &str, candidates: usize) -> usize {
     use std::hash::{Hash, Hasher};
 
     let mut hasher = rustc_hash::FxHasher::default();
     route.hash(&mut hasher);
-    usize::try_from(hasher.finish()).unwrap_or(usize::MAX)
+    usize::try_from(hasher.finish()).unwrap_or(usize::MAX) % candidates.max(1)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn should_spread_first_delivery_of_distinct_routes_across_subscribers() {
-        // Arrange
-        // Every one of these routes is firing for the first time, so each has
-        // no stored cursor. If unseen routes start at zero they all choose the
-        // same subscriber and one client absorbs the entire fleet's load.
-        let candidates = [10_u64, 20, 30, 40];
-        let routes = (0..200)
-            .map(|index| format!("schedule://acme/jobs/one-shot-{index:04}/run"))
-            .collect::<Vec<_>>();
-
-        // Act
-        let chosen = routes
-            .iter()
-            .map(|route| {
-                let cursor = initial_round_robin_cursor(route);
-                DeliveryStrategy::select_recipients(
-                    ScheduleDeliveryMode::Single,
-                    &candidates,
-                    cursor,
-                )
-                .recipients()[0]
-            })
-            .collect::<Vec<_>>();
-
-        // The old behaviour, kept explicit so this test cannot silently stop
-        // discriminating: an unseen route defaulting to cursor 0 puts every
-        // first delivery on the same subscriber.
-        let all_at_zero = routes
-            .iter()
-            .map(|_| {
-                DeliveryStrategy::select_recipients(ScheduleDeliveryMode::Single, &candidates, 0)
-                    .recipients()[0]
-            })
-            .collect::<std::collections::HashSet<_>>();
-
-        // Assert
-        assert_eq!(
-            all_at_zero.len(),
-            1,
-            "a zero cursor should concentrate; if not, this test proves nothing"
-        );
-        for candidate in candidates {
-            let share = chosen.iter().filter(|picked| **picked == candidate).count();
-            assert!(
-                share > 0,
-                "subscriber {candidate} received none of {} first deliveries",
-                chosen.len()
-            );
-        }
-    }
-
-    #[test]
-    fn should_rotate_single_delivery_candidates_without_router() {
-        // Arrange
-        let candidates = [10, 20, 30];
-
-        // Act
-        let selected =
-            DeliveryStrategy::select_recipients(ScheduleDeliveryMode::Single, &candidates, 1);
-
-        // Assert
-        assert_eq!(selected.recipients(), &[20, 30, 10]);
-        assert!(selected.stops_after_success());
-    }
-}
+#[path = "delivery_strategy_tests.rs"]
+mod tests;

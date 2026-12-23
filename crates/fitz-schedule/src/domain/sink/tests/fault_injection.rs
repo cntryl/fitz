@@ -1,4 +1,5 @@
 use super::*;
+use crate::domain::sink::delivery_strategy::RoundRobinCursor;
 use crate::domain::sink::model::{ScheduleSubscription, ScheduleSubscriptionSet};
 use crate::domain::ScheduleDeliveryMode;
 
@@ -34,7 +35,7 @@ fn add_single_mode_candidates(
     }
     subscriptions
         .round_robin_cursors
-        .insert(route.to_string(), 0);
+        .insert(route.to_string(), RoundRobinCursor::default());
 }
 
 /// Sequence: scan claims a due `single`-mode fire whose only two candidates
@@ -48,7 +49,7 @@ fn add_single_mode_candidates(
 fn should_advance_single_delivery_cursor_identically_across_rejecting_delivery_paths() {
     // Arrange
     let family = RouteFamily::new(1);
-    let scan_route = "schedule://acme/jobs/scan-reject/run";
+    let scan_route = "schedule://acme/jobs/due-scan-reject/run";
     let run_now_route = "schedule://acme/jobs/run-now-reject/run";
     let store = crate::testkit::create_test_engine_with_cfs(vec![1]);
     let router = Arc::new(Router::new());
@@ -83,7 +84,7 @@ fn should_advance_single_delivery_cursor_identically_across_rejecting_delivery_p
             Bytes::from_static(b"run-now"),
         )
         .expect("create run-now schedule");
-    // Only the first list entry (scan_route) becomes due; run_now_route's
+    // Only the first route in order (scan_route) becomes due; run_now_route's
     // fire timing is irrelevant to run_now, which ignores due state.
     actor.bench_prepare_scan(1);
     sink.insert_actor_for_tests(family, actor);
@@ -104,16 +105,15 @@ fn should_advance_single_delivery_cursor_identically_across_rejecting_delivery_p
 
     // Assert
     assert_eq!(
-        scan_cursor,
+        scan_cursor.map(|cursor| cursor.next(&[10, 11])),
         Some(1),
         "scan path must advance past an all-rejecting candidate"
     );
     assert_eq!(
-        run_now_cursor,
+        run_now_cursor.map(|cursor| cursor.next(&[20, 21])),
         Some(1),
         "run-now path must advance identically to the scan path for the same shape"
     );
-    assert_eq!(scan_cursor, run_now_cursor);
     assert_eq!(run_now_result.accepted_handoffs, 0);
     assert_eq!(run_now_result.attempted_handoffs, 2);
     assert_eq!(

@@ -239,9 +239,9 @@ impl CronSchedule {
     fn is_satisfiable(&self) -> bool {
         self.day_of_month.is_any()
             || !self.day_of_week.is_any()
-            || (1..=12).zip(LONGEST_MONTHS).any(|(month, longest)| {
-                self.months.contains(month) && self.days.first() <= longest
-            })
+            || (1..=12)
+                .zip(LONGEST_MONTHS)
+                .any(|(month, longest)| self.months.contains(month) && self.days.first() <= longest)
     }
 }
 

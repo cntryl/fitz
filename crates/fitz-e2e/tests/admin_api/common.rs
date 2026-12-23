@@ -12,7 +12,6 @@ pub(crate) use fitz::api::runtime_ingress::{Ingress, RuntimeIngress};
 pub(crate) use fitz::boot::{BootConfig, Runtime};
 pub(crate) use fitz::domains::kv::{KvMessage, KvResourceScope, KvResponse, TxMode};
 pub(crate) use fitz::domains::queue::{QueueKey, QueueResponse};
-pub(crate) use fitz::domains::schedule::protocol::parse_concrete_schedule_route;
 pub(crate) use fitz::domains::stream::protocol::StreamWriteMode;
 pub(crate) use fitz::runtime::routing::RouteFamily;
 pub(crate) use fitz::runtime::Router;
@@ -430,7 +429,6 @@ pub(crate) fn seed_pending_schedule_claim(store: Arc<cntryl_midge::Engine>) {
     let claimed_fire_ms = now_ms.saturating_sub(30_000);
     let next_fire_ms = now_ms.saturating_add(30_000);
     let last_fire_ms = Some(now_ms.saturating_sub(1_000));
-    let route_parts = parse_concrete_schedule_route(route).expect("valid schedule route");
 
     schedule_store
         .insert(
@@ -441,7 +439,6 @@ pub(crate) fn seed_pending_schedule_claim(store: Arc<cntryl_midge::Engine>) {
                 delivery_mode: fitz::domains::schedule::ScheduleDeliveryMode::Broadcast,
                 payload: &payload,
                 next_fire_ms: claimed_fire_ms,
-                previous_fire_ms: None,
                 last_fire_ms,
                 executions_total: 4,
             },
@@ -453,7 +450,6 @@ pub(crate) fn seed_pending_schedule_claim(store: Arc<cntryl_midge::Engine>) {
             1,
             &[ScheduleFireClaim {
                 route,
-                route_parts: &route_parts,
                 cron: "* * * * *",
                 delivery_mode: fitz::domains::schedule::ScheduleDeliveryMode::Broadcast,
                 payload: &payload,
@@ -485,7 +481,6 @@ pub(crate) fn seed_active_schedule_definition(store: Arc<cntryl_midge::Engine>) 
                 delivery_mode: fitz::domains::schedule::ScheduleDeliveryMode::Broadcast,
                 payload: &payload,
                 next_fire_ms,
-                previous_fire_ms: None,
                 last_fire_ms,
                 executions_total: 7,
             },

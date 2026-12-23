@@ -91,7 +91,10 @@ cadence.
 Each definition persists one delivery mode. `broadcast` attempts all live
 matching registrations. `single` selects at most one accepted live handoff by
 a per-concrete-route round-robin cursor. Strict whole-segment `*` and `**`
-patterns are session-scoped and `RouteFamily`-isolated. The cursor and
+patterns are session-scoped and `RouteFamily`-isolated. The order of the
+other registrations does not change when one leaves, and a new registration
+waits for the current round, but for no more occurrences than the round has
+members. The cursor and
 registrations are ephemeral; an occurrence advances even when there are no
 matches or every live handoff is rejected. A cursor is discarded once no live
 registration matches its concrete route, or once its schedule is cancelled.
@@ -535,8 +538,11 @@ Schedule guarantees:
 
 - persistent-mode schedule definitions survive restart after their configured
   acknowledgement boundary
-- execution does not occur before due time
+- execution does not occur before due time, which is an exact UTC minute
 - overdue schedules normalize forward rather than replaying every missed interval
+- a wall clock that steps back by at most five minutes across a restart does not
+  repeat an occurrence, and a fire time stored while the clock ran further ahead
+  moves back to the next cron time at the next start
 - persistent-mode pending fire claims survive broker restart until acknowledged,
   explicitly cancelled, or explicitly deleted
 - cancel and upsert produce one durable definition outcome per route
