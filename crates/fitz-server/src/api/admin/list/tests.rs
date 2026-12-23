@@ -15,6 +15,7 @@ use bytes::Bytes;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod kv_inventory_errors;
 mod rpc_metrics;
 mod schedule_detail;
 

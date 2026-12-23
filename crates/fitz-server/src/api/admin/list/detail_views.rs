@@ -9,11 +9,14 @@ use super::{
 use crate::api::admin::troubleshooting::DiagnosticSnapshot;
 use crate::runtime::routing::RouteFamily;
 
+/// # Errors
+///
+/// Returns an error when the stored resource cannot be read.
 pub fn kv_detail(
     runtime: &Runtime,
     path: &ResourcePath<'_>,
     family: Option<u64>,
-) -> KvResourceDetail {
+) -> Result<KvResourceDetail, String> {
     let transactions = runtime
         .kv_list_transactions(Some(path.realm))
         .into_iter()
@@ -23,14 +26,10 @@ pub fn kv_detail(
         })
         .count();
     let inventory = if let Some(family) = family {
-        runtime
-            .kv_inventory_resource(family, path.realm, path.area, path.resource)
-            .ok()
-            .flatten()
+        runtime.kv_inventory_resource(family, path.realm, path.area, path.resource)?
     } else {
         let matching = runtime
-            .kv_inventory_entries(None)
-            .unwrap_or_default()
+            .kv_inventory_entries(None)?
             .into_iter()
             .filter(|entry| path.matches(&entry.realm, &entry.area, &entry.resource))
             .collect::<Vec<_>>();
@@ -71,7 +70,11 @@ pub fn kv_detail(
             })
         }
     };
-    KvResourceDetail::from_inventory(path, inventory, transactions)
+    Ok(KvResourceDetail::from_inventory(
+        path,
+        inventory,
+        transactions,
+    ))
 }
 
 #[must_use]
@@ -620,19 +623,21 @@ pub(crate) fn rpc_resource_comparison_metrics(
     )
 }
 
-#[must_use]
+/// # Errors
+///
+/// Returns an error when one of the stored resources cannot be read.
 pub fn kv_compare_detail(
     runtime: &Runtime,
     path: &ResourcePath<'_>,
     family: Option<u64>,
     against: &ResourcePath<'_>,
     against_family: Option<u64>,
-) -> ResourceComparison {
-    let left = kv_detail(runtime, path, family);
-    let right = kv_detail(runtime, against, against_family);
+) -> Result<ResourceComparison, String> {
+    let left = kv_detail(runtime, path, family)?;
+    let right = kv_detail(runtime, against, against_family)?;
     let left_metrics = kv_comparison_metrics(&left);
     let right_metrics = kv_comparison_metrics(&right);
-    build_resource_comparison(
+    Ok(build_resource_comparison(
         "kv",
         path,
         family,
@@ -642,7 +647,7 @@ pub fn kv_compare_detail(
         against_family,
         right.diagnostics,
         right_metrics,
-    )
+    ))
 }
 
 #[must_use]
