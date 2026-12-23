@@ -114,13 +114,14 @@ payload bytes are rejected. A success ACK follows the selected commit boundary.
 Physical disk-space reclamation occurs later through storage compaction.
 
 DROP coordinates with inventory refreshes only within its RouteFamily, so a
-stalled refresh in another family does not block it. Coordination and storage
-write admission share one 30-second pre-submission budget; an exhausted budget
-fails without submitting the deletion. Storage acknowledgement after submission
-has its own timeout and can still have an indeterminate outcome.
+stalled refresh in another family does not block it. Waiting for a refresh and
+for storage memory together takes at most half a second. After that the DROP
+answers 1005 `ERR_BUSY`, and nothing was deleted. Storage acknowledgement after
+submission has its own timeout and can still have an indeterminate outcome.
 An indeterminate response does not cancel an admitted DROP: it may apply later.
-Reconcile the selected scope before recreating data after such an error. The
-broker fences stale inventory writes against delayed DROP application.
+The broker refuses writers in the selected scope until it knows the outcome, as
+described under [write transactions](#isolation-levels), and fences stale
+inventory writes against delayed DROP application.
 
 An overlapping active read-write transaction causes `ERR_ISOLATION_CONFLICT`
 (1053), including one owned by the DROP caller. DROP leaves that transaction
@@ -372,10 +373,13 @@ Response (error):
 ```
 
 `NOTIFY` is server-to-client only. The broker emits it after a successful
-`COMMIT` when the committed transaction changed at least one key in a watched
-resource, and after an operator KV snapshot restore replaces a watched
-resource. `route` is always the exact concrete resource route, even when the
-registration was a wildcard pattern.
+`COMMIT` of a transaction with at least one accepted PUT, INSERT, DELETE or
+DELETE_RANGE, and after an operator KV snapshot restore replaces a watched
+resource. `mutation_count` counts those operations, not the changed keys. A
+DELETE of a missing key or a DELETE_RANGE that matches nothing counts too, so a
+NOTIFY can follow a commit that left every value as it was. `route` is always
+the exact concrete resource route, even when the registration was a wildcard
+pattern.
 
 #### ROLLBACK Request
 
@@ -413,13 +417,48 @@ Response (error):
 
 - Exclusive lock on resource (realm+area+resource tuple)
 - Only one ReadWrite transaction active per resource at a time
-- Other transactions (ReadOnly or ReadWrite) block until COMMIT/ROLLBACK
 - Serializable isolation (all-or-nothing commit)
 
-**Conflict Resolution:**
+**Conflict Resolution:** BEGIN never waits for another transaction.
 
-- If ReadWrite transaction begins while another active: ERR_ISOLATION_CONFLICT
-- If ReadOnly transaction begins during ReadWrite: blocks until commit/rollback
+- A ReadWrite BEGIN while another ReadWrite transaction is active on the
+  resource, also one of the same session, answers 1053
+  `ERR_ISOLATION_CONFLICT`.
+- A ReadWrite BEGIN answers 1005 `ERR_BUSY` while the outcome of an earlier
+  COMMIT or DROP on the resource is still unknown. That write may yet be
+  applied, and a transaction that began before it would overwrite it unseen.
+  The resource accepts writers again as soon as storage has either applied or
+  rejected the write. Reads are not refused, but may not show it yet.
+- A ReadOnly BEGIN always succeeds next to a ReadWrite transaction, and reads
+  the data committed before it began.
+
+##### Idle Transactions
+
+The broker rolls back a transaction, ReadOnly or ReadWrite, whose client has
+sent no request for it during the idle limit. The limit is 20 seconds unless
+the operator sets `FITZ_KV_IDLE_TRANSACTION_TTL_SECS`. Other requests of the
+same session do not keep a transaction open. Every later request with that
+`tx_id` answers 1050 `ERR_TRANSACTION_NOT_FOUND`, and the client must repeat
+the whole transaction.
+
+Time that a request spends waiting inside the broker is not idle time. The
+limit is measured from the broker's last answer for the transaction to the
+arrival of the client's next request.
+
+##### Waiting COMMIT
+
+COMMIT ends the transaction whatever it answers, and no later request can use
+its `tx_id`. While storage has no memory for the writes, the broker keeps the
+COMMIT waiting for up to 30 seconds. It serves other requests meanwhile, so
+their answers can arrive first. The transaction keeps its lock during that
+time, and a disconnect discards it.
+
+A COMMIT answers 1057 `ERR_TRANSACTION_ABORTED` when nothing of it was applied
+and nothing will be: storage had no memory in time, the transaction is too
+large to wait, or the broker stopped serving. Repeat the whole transaction
+after a backoff. A transaction may be too large to wait when it holds more than
+64 MiB, or fewer bytes while other COMMITs of the same route family wait, or
+tens of thousands of keys.
 
 ##### Commit Persistence
 
@@ -476,6 +515,10 @@ reserved bit answers 1008 `BAD_REQUEST`.
 - To continue, re-issue the scan with `start_key` set to the last key returned
   by the previous page, `start_exclusive=1`, and the same `reverse` value and
   opposite bound. Repeat until `has_more=0`.
+- A SCAN answers 1058 `ERR_READ_RESPONSE_TOO_LARGE` when its first pair alone
+  does not fit in one response message. PUT and INSERT accept a pair only when
+  its request fits in one message, so this needs a message limit that was
+  lowered after the pair was stored.
 - Resuming with an inclusive `start_key` does not terminate: a page bounded
   by the byte budget can hold a single pair, and the next request then returns
   that same pair forever, so later keys are never reached. Always resume with
@@ -527,14 +570,16 @@ still maintains live session-scoped transaction state keyed by `tx_id`.
 - 1002 = ERR_INVALID_ROUTE
 - 1056 = ERR_REALM_MISMATCH
 - 1006 = ERR_BACKEND_ERROR
-- 1057 = ERR_TRANSACTION_ABORTED
+- 1057 = ERR_TRANSACTION_ABORTED (COMMIT applied nothing; repeat the transaction)
 - 1001 = ERR_UNAUTHORIZED
 - 1003 = ERR_INVALID_SUBSCRIPTION_PATTERN
 - 1004 = ERR_SUBSCRIPTION_LIMIT
 - 1005 = ERR_BUSY (retryable)
 - 1007 = ERR_TIMEOUT (accepted, outcome indeterminate)
+- 1008 = ERR_BAD_REQUEST (malformed body, such as an unknown mode or trailing bytes)
+- 1058 = ERR_READ_RESPONSE_TOO_LARGE
 
-`ERR_BUSY` means the domain mailbox was full and the request was never accepted. Nothing applied, so re-sending after a backoff is safe. `ERR_BACKEND_ERROR` (1006) and `ERR_TIMEOUT` (1007) both have an indeterminate effect: retry only when the operation is idempotent or after verifying its outcome. A timeout preserves the deadline failure class; it does not prove that a write was not applied.
+`ERR_BUSY` means that the broker cannot take the request yet: the domain mailbox is full, storage has no memory for a DROP, or an earlier write to the resource is not settled. Nothing applied, so re-sending after a backoff is safe. `ERR_BACKEND_ERROR` (1006) and `ERR_TIMEOUT` (1007) both have an indeterminate effect: retry only when the operation is idempotent or after verifying its outcome. A timeout preserves the deadline failure class; it does not prove that a write was not applied.
 
 #### Acceptance Tests
 
