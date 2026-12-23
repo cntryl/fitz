@@ -106,7 +106,7 @@ fn should_report_frame_in_progress_as_frame_loop_busy_time() {
     let idle = MailboxSink::frame_loop_busy_time(&sink, probe);
 
     // Act
-    let _busy = sink.begin_frame();
+    let _busy = sink.begin_frame(Instant::now());
     let busy = MailboxSink::frame_loop_busy_time(&sink, probe);
 
     // Assert

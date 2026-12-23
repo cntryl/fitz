@@ -2,107 +2,83 @@
 
 use super::broker::Broker;
 use super::*;
-use crate::domain::store::{inject_admission, KvStore};
+use crate::domain::store::{KvStore, LateWrites};
 use crate::domain::{KvDropScope, KvError};
-use cntryl_midge::{Engine, OpenOptions, TransactionMode, WriteOptions};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 const ROUTE: &str = "kv://acme/app/counter";
 
-/// An engine that gives up waiting for a commit long before it applies it.
-fn impatient_engine(directory: &std::path::Path) -> Arc<Engine> {
-    // Prepared with normal limits, which only the test itself must exceed.
-    let mut prepared = Engine::open(OpenOptions::local(directory).build().unwrap()).unwrap();
-    prepared.create_column_family("cf_1").unwrap();
-    prepared.create_column_family("cf_2").unwrap();
-    prepared.shutdown(Duration::from_secs(30)).unwrap();
-    let options = OpenOptions::local(directory)
-        .storage_io_timeout(Duration::from_millis(30))
-        .runtime_response_timeout(Duration::from_millis(60))
-        .build()
-        .unwrap();
-    Arc::new(Engine::open(options).unwrap())
-}
-
-/// Queues other storage work between admission and submission of one COMMIT.
-struct Blocker {
-    armed: Arc<AtomicBool>,
-    running: Arc<parking_lot::Mutex<Option<std::thread::JoinHandle<()>>>>,
-}
-
-impl Blocker {
-    fn attach(engine: &Arc<Engine>, store: KvStore) -> (Self, KvStore) {
-        let armed = Arc::new(AtomicBool::new(false));
-        let running = Arc::new(parking_lot::Mutex::new(None));
-        let (observed, slot, engine) = (armed.clone(), running.clone(), engine.clone());
-        let store = store.with_get_observer(Arc::new(move || {
-            if !observed.swap(false, Ordering::SeqCst) {
-                return;
-            }
-            let mut large = engine.begin_tx(2, TransactionMode::ReadWrite).unwrap();
-            for index in 0..60_u32 {
-                large
-                    .put(index.to_be_bytes().to_vec(), vec![7; 1024 * 1024], None)
-                    .unwrap();
-            }
-            let slot = slot.clone();
-            std::mem::forget(inject_admission(Box::new(move |_, _| {
-                *slot.lock() = Some(std::thread::spawn(move || {
-                    let _ = large.commit(WriteOptions::sync());
-                }));
-                std::thread::sleep(Duration::from_millis(3));
-                Ok(true)
-            })));
-        }));
-        (Self { armed, running }, store)
-    }
-
-    /// The next GET prepares the hook that delays the COMMIT after it.
-    fn arm(&self) {
-        self.armed.store(true, Ordering::SeqCst);
-    }
-
-    fn finish(&self) {
-        self.running.lock().take().unwrap().join().unwrap();
-    }
+/// A broker whose storage answers a COMMIT of `count = 1` too late.
+fn broker_with_late_commit() -> (Broker, LateWrites) {
+    let store = KvStore::new(crate::testkit::create_test_engine_with_cfs(vec![1]));
+    let storage = store.late_writes();
+    let mut broker = Broker::with_store(store, &[1], |sink| sink);
+    storage.get_stuck();
+    let late = broker.write(1, 7, ROUTE, b"count", b"1");
+    assert_eq!(late.map_err(|(code, _)| code), Err(1006));
+    (broker, storage)
 }
 
 #[test]
 fn should_not_commit_over_a_write_whose_storage_answer_timed_out() {
     // Arrange
-    let directory = tempfile::tempdir().unwrap();
-    let engine = impatient_engine(directory.path());
-    let (blocker, store) = Blocker::attach(&engine, KvStore::new(engine.clone()));
-    let mut broker = Broker::with_store(store, &[1], |sink| sink);
-    let first = broker.begin(1, 7, ROUTE, 1);
-    broker.put(1, 7, first, ROUTE, (b"count", b"1")).unwrap();
-    broker
-        .put(1, 7, first, ROUTE, (b"first-writer", b"yes"))
-        .unwrap();
-    blocker.arm();
-    broker.get(1, 7, first, ROUTE, b"count");
-    let first_commit = broker.commit(1, 7, first, ROUTE);
-    assert!(
-        first_commit.is_err(),
-        "the first COMMIT must time out for this test"
-    );
+    let (mut broker, storage) = broker_with_late_commit();
 
     // Act
-    let while_unsettled = broker.try_begin(1, 8, ROUTE, 1);
-    blocker.finish();
-    let settled_by = Instant::now() + Duration::from_secs(30);
-    let second = loop {
-        broker.sink.settle_unknown_writes();
-        match broker.try_begin(1, 8, ROUTE, 1) {
-            Ok(tx) => break tx,
-            Err(refused) => assert!(Instant::now() < settled_by, "{refused:?}"),
-        }
-    };
-    let second_read = broker.get(1, 8, second, ROUTE, b"count");
+    let after_timeout = broker.try_begin(1, 8, ROUTE, 1);
+    broker.sink.settle_unknown_writes();
+    let while_storage_is_stuck = broker.try_begin(1, 8, ROUTE, 1);
+    storage.recover();
+    broker.sink.settle_unknown_writes();
+    let next = broker.begin(1, 8, ROUTE, 1);
+    let count = broker.get(1, 8, next, ROUTE, b"count");
 
     // Assert
-    assert_eq!(while_unsettled.map_err(|(code, _)| code), Err(1005));
-    assert_eq!(second_read.as_deref(), Some(&b"1"[..]));
+    assert_eq!(after_timeout.map_err(|(code, _)| code), Err(1005));
+    assert_eq!(while_storage_is_stuck.map_err(|(code, _)| code), Err(1005));
+    assert_eq!(count.as_deref(), Some(&b"1"[..]));
+}
+
+#[test]
+fn should_accept_writers_again_after_storage_has_rejected_the_late_write() {
+    // Arrange
+    let (mut broker, storage) = broker_with_late_commit();
+    storage.reject_queued();
+    storage.recover();
+
+    // Act
+    broker.sink.settle_unknown_writes();
+    let next = broker.begin(1, 8, ROUTE, 1);
+    let count = broker.get(1, 8, next, ROUTE, b"count");
+    let commit = broker.write(1, 9, "kv://acme/app/other", b"key", b"value");
+
+    // Assert
+    assert_eq!(count, None);
+    assert!(commit.is_ok(), "{commit:?}");
+}
+
+#[test]
+fn should_keep_a_late_drop_from_removing_newer_rows() {
+    // Arrange
+    let store = KvStore::new(crate::testkit::create_test_engine_with_cfs(vec![1]));
+    let storage = store.late_writes();
+    let mut broker = Broker::with_store(store, &[1], |sink| sink);
+    broker.write(1, 7, ROUTE, b"old", b"1").expect("old row");
+    storage.get_stuck();
+
+    // Act
+    let dropped = broker.drop_scope(1, 7, "kv://acme/app/*");
+    let after_timeout = broker.try_begin(1, 8, ROUTE, 1);
+    storage.recover();
+    broker.sink.settle_unknown_writes();
+    let written = broker.write(1, 8, ROUTE, b"new", b"2");
+    let check = broker.begin(1, 9, ROUTE, 0);
+    let rows = [&b"old"[..], b"new"].map(|key| broker.get(1, 9, check, ROUTE, key));
+
+    // Assert
+    assert_eq!(dropped.map_err(|(code, _)| code), Err(1006));
+    assert_eq!(after_timeout.map_err(|(code, _)| code), Err(1005));
+    assert!(written.is_ok(), "{written:?}");
+    assert_eq!(rows, [None, Some(Bytes::from_static(b"2"))]);
 }
 
 /// Leave one write to [`ROUTE`] with an unknown outcome.

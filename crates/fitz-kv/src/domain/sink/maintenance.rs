@@ -2,6 +2,7 @@
 
 use super::commands::KvDomainCommand;
 use super::state::{KvDomain, KvFamilyRuntime};
+use fitz_core::runtime::routing::session_inbox_address;
 use fitz_core::runtime::{FamilyActorLane, PeriodicPermit};
 use std::time::Instant;
 
@@ -31,7 +32,36 @@ impl KvDomain {
 }
 
 impl KvFamilyRuntime<'_> {
+    /// Whether the client of an open transaction had been quiet for too long at
+    /// `now`. One that waits to commit is not idle: its session has already
+    /// handed it over.
+    pub(super) fn is_idle(&self, session_id: u64, tx_id: u64, now: Instant) -> bool {
+        let Some(actor) = self.core.actors.get(&session_id) else {
+            return false;
+        };
+        let (Some(activity), Some(family)) = (
+            actor.activity_for_tx(tx_id),
+            actor.route_family_for_tx(tx_id),
+        ) else {
+            return false;
+        };
+        let ttl = self.core.idle_transaction_ttl;
+        if activity.idle_for(now) < ttl {
+            return false;
+        }
+        // The session may still be busy with a frame for another domain. A
+        // request for this transaction could then be waiting behind it.
+        let inbox = self
+            .core
+            .router
+            .resolve_sink(&session_inbox_address(family, session_id));
+        inbox
+            .and_then(|inbox| inbox.frame_in_progress_received_at())
+            .is_none_or(|heard_until| activity.idle_for(heard_until.min(now)) >= ttl)
+    }
+
     pub(super) fn maintain(&mut self, requested_at: Instant) {
+        self.core.served_until = Some(requested_at);
         let ttl = self.core.idle_transaction_ttl;
         let idle: Vec<_> = self
             .core
@@ -41,11 +71,11 @@ impl KvFamilyRuntime<'_> {
                 let idle = actor.idle_transactions(requested_at, ttl);
                 idle.map(|tx_id| (*session_id, tx_id))
             })
+            .filter(|(session_id, tx_id)| self.is_idle(*session_id, *tx_id, requested_at))
             .take(MAX_EXPIRED_PER_RUN)
             .collect();
         for (session_id, tx_id) in idle {
             self.roll_back_transaction(session_id, tx_id);
         }
-        self.core.retry_parked_commits = true;
     }
 }

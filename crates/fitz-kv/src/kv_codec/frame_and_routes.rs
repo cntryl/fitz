@@ -293,7 +293,7 @@ pub(super) fn parse_batch_scope(
     route_family: RouteFamily,
     route: &str,
 ) -> Result<KvResourceScope, KvError> {
-    validate_batch_route(route).map_err(KvError::InvalidRoute)?;
+    validate_batch_route(route).map_err(KvError::InvalidRequest)?;
     parse_scope(route_family, route)
 }
 

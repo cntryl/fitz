@@ -27,6 +27,12 @@ fn should_answer_bad_request_when_a_body_is_malformed() {
     let tx = broker.begin(1, 7, ROUTE, 1);
     let with_byte = |body: Bytes, byte: u8| Bytes::from([&body[..], &[byte]].concat());
     let get = encode_kv_fields(tx, &[ROUTE.as_bytes(), b"key"]);
+    let mut wildcard_batch = bytes::BytesMut::new();
+    wildcard_batch.put_u32(1);
+    for field in [&b"kv://acme/app/*"[..], b"key"] {
+        wildcard_batch.put_u32(usize_to_u32_saturating(field.len()));
+        wildcard_batch.put_slice(field);
+    }
     let malformed = [
         ("BEGIN mode", 100, encode_kv_begin(ROUTE, 9)),
         ("COMMIT persistence", 101, encode_kv_commit(tx, ROUTE, 9)),
@@ -42,6 +48,7 @@ fn should_answer_bad_request_when_a_body_is_malformed() {
             107,
             encode_kv_fields(tx, &[ROUTE.as_bytes(), b"b", b"a"]),
         ),
+        ("GET_BATCH wildcard", 113, wildcard_batch.freeze()),
     ];
 
     // Act

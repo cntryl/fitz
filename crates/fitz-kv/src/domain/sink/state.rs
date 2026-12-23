@@ -9,10 +9,10 @@
 
 use super::commands::KvDomainCommand;
 use super::locks::{KvResourceLockKey, KvResourceLockOwner};
-use super::parked_commits::KvParkedCommit;
+use super::parked_commits::KvParkedCommits;
 use super::unsettled_writes::KvUnsettledWrites;
 use fitz_core::runtime::{CleanedUpSessions, Router};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Domain-owned cross-family transaction index for gauges and admin inventory.
@@ -82,10 +82,7 @@ pub(super) struct KvFamilyState {
     pub(super) store: crate::domain::store::KvStore,
     pub(super) actors: HashMap<u64, crate::domain::KvActor>,
     pub(super) resource_locks: HashMap<KvResourceLockKey, KvResourceLockOwner>,
-    /// Commits that wait for storage memory, oldest first.
-    pub(super) parked_commits: VecDeque<KvParkedCommit>,
-    /// A transaction has ended, which may have freed the memory they wait for.
-    pub(super) retry_parked_commits: bool,
+    pub(super) parked_commits: KvParkedCommits,
     pub(super) unsettled_writes: Arc<KvUnsettledWrites>,
     pub(super) watch_registries: HashMap<u64, crate::domain::watch_registry::KvWatchRegistry>,
     pub(super) cleaned_up_sessions: CleanedUpSessions,
@@ -96,6 +93,8 @@ pub(super) struct KvFamilyState {
     pub(super) sync_write_policy: fitz_storage::domains::WritePolicy,
     pub(super) buffered_write_policy: fitz_storage::domains::WritePolicy,
     pub(super) idle_transaction_ttl: std::time::Duration,
+    /// The family has served every client request that it received before this.
+    pub(super) served_until: Option<std::time::Instant>,
     pub(super) max_message_bytes: usize,
     /// Resources whose inventory estimate must be re-flagged for rescan.
     pub(super) pending_inventory_repairs:

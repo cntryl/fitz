@@ -174,7 +174,9 @@ impl KvFamilyRuntime<'_> {
         family: fitz_core::runtime::routing::RouteFamily,
         routes: impl Iterator<Item = &'a String>,
     ) -> Result<(), String> {
-        let now = Instant::now();
+        // Restores overtake client requests, and a transaction whose next
+        // request still waits in line is not idle.
+        let now = self.core.served_until.unwrap_or_else(Instant::now);
         let mut lock_keys = Vec::new();
         for route in routes {
             let Some((realm, area, name)) = parse_kv_resource_route(route) else {

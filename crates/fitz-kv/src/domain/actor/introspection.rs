@@ -3,6 +3,7 @@
 use super::KvActor;
 use crate::control::admin::KvTransactionActivity;
 use crate::domain::KvResourceScope;
+use fitz_core::runtime::routing::RouteFamily;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -34,6 +35,12 @@ impl KvActor {
     #[must_use]
     pub(crate) fn activity_for_tx(&self, tx_id: u64) -> Option<&Arc<KvTransactionActivity>> {
         self.transactions.get(&tx_id).map(|tx| &tx.activity)
+    }
+
+    #[must_use]
+    pub(crate) fn route_family_for_tx(&self, tx_id: u64) -> Option<RouteFamily> {
+        let tx = self.transactions.get(&tx_id)?;
+        Some(tx.scope.route_family)
     }
 
     #[must_use]

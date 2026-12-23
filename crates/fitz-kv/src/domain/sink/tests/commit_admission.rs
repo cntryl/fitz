@@ -44,10 +44,18 @@ impl Waiting {
         self.broker
             .sink
             .run_on_family_for_tests(RouteFamily::new(1), |runtime| {
-                runtime.core.parked_commits[0].give_up_now_for_tests();
+                runtime.core.parked_commits.give_up_now_for_tests();
             });
         self.broker.maintained = true;
         self.broker.receive(1, 8)
+    }
+
+    fn parked(&self) -> usize {
+        self.broker
+            .sink
+            .run_on_family_for_tests(RouteFamily::new(1), |runtime| {
+                runtime.core.parked_commits.len()
+            })
     }
 
     /// What the writer's key holds after the reader has freed the memory.
@@ -191,4 +199,180 @@ fn should_not_expire_a_transaction_whose_commit_waits() {
     // Assert
     assert_eq!(competing.map_err(|(code, _)| code), Err(1053));
     assert!(commit.is_ok(), "{commit:?}");
+}
+
+#[test]
+fn should_answer_a_commit_without_writes_while_another_commit_waits() {
+    // Arrange
+    let mut waiting = Waiting::new();
+    let other = waiting.broker.begin(1, 9, READER, 0);
+
+    // Act
+    let commit = waiting.broker.commit(1, 9, other, READER);
+
+    // Assert
+    assert!(commit.is_ok(), "{commit:?}");
+    assert_eq!(waiting.parked(), 1);
+}
+
+#[test]
+fn should_submit_waiting_commits_in_the_order_they_arrived() {
+    // Arrange
+    let mut waiting = Waiting::new();
+    waiting
+        .broker
+        .call(1, 6, 109, encode_kv_subscribe("kv://acme/app/*"))
+        .expect("SUBSCRIBE");
+    let later = "kv://acme/app/a-later-writer";
+    let tx = waiting.broker.begin(1, 9, later, 1);
+    waiting
+        .broker
+        .put(1, 9, tx, later, (b"key", b"value"))
+        .expect("PUT");
+    waiting
+        .broker
+        .send(1, 9, 101, encode_kv_commit(tx, later, 0));
+
+    // Act
+    waiting
+        .broker
+        .rollback(1, 7, waiting.reader, READER)
+        .expect("ROLLBACK");
+    waiting.broker.maintained = true;
+    let commits = [
+        waiting.broker.receive(1, 8).is_ok(),
+        waiting.broker.receive(1, 9).is_ok(),
+    ];
+    let committed = [(); 2].map(|()| {
+        let notify = waiting.broker.receive_within(1, 6, Duration::from_secs(5));
+        decode_kv_watch_delivery(&notify.expect("NOTIFY")).1
+    });
+
+    // Assert
+    assert_eq!(commits, [true, true]);
+    assert_eq!(committed, [WRITER, later]);
+}
+
+#[test]
+fn should_answer_every_waiting_commit_when_their_time_limit_has_passed() {
+    // Arrange
+    let mut waiting = Waiting::new();
+    let sessions = 20..40_u64;
+    for session in sessions.clone() {
+        let route = format!("kv://acme/app/writer-{session}");
+        let tx = waiting.broker.begin(1, session, &route, 1);
+        waiting
+            .broker
+            .put(1, session, tx, &route, (b"key", b"value"))
+            .expect("PUT");
+        waiting
+            .broker
+            .send(1, session, 101, encode_kv_commit(tx, &route, 0));
+    }
+
+    // Act
+    let first = waiting.reach_time_limit();
+    let others: Vec<_> = sessions
+        .map(|session| waiting.broker.receive(1, session))
+        .collect();
+
+    // Assert
+    assert_eq!(first.map_err(|(code, _)| code), Err(1057));
+    for answer in others {
+        assert_eq!(answer.map_err(|(code, _)| code), Err(1057));
+    }
+}
+
+#[test]
+fn should_spend_most_time_on_requests_while_a_commit_waits() {
+    // Arrange
+    let mut waiting = Waiting::new();
+
+    // Act
+    let started = Instant::now();
+    for _ in 0..200 {
+        waiting.broker.get(1, 7, waiting.reader, READER, b"missing");
+    }
+    let served_in = started.elapsed();
+
+    // Assert: asking storage for room takes 25 ms, so 200 times take 5 s.
+    assert!(served_in < Duration::from_secs(5), "took {served_in:?}");
+    assert_eq!(waiting.parked(), 1);
+}
+
+#[test]
+fn should_refuse_to_wait_when_waiting_commits_use_all_memory_set_aside_for_them() {
+    // Arrange
+    let mut waiting = Waiting::new();
+    let value = vec![7; 8 * 1024 * 1024];
+    let mut send_large_commit = |session: u64| {
+        let route = format!("kv://acme/app/large-{session}");
+        let tx = waiting.broker.begin(1, session, &route, 1);
+        for key in 0..5_u8 {
+            waiting
+                .broker
+                .put(1, session, tx, &route, (&[key], &value))
+                .expect("PUT");
+        }
+        waiting
+            .broker
+            .send(1, session, 101, encode_kv_commit(tx, &route, 0));
+    };
+
+    // Act
+    send_large_commit(9);
+    send_large_commit(10);
+    let refused = waiting.broker.receive(1, 10);
+
+    // Assert
+    assert_eq!(refused.map_err(|(code, _)| code), Err(1057));
+    assert_eq!(waiting.parked(), 2);
+}
+
+#[test]
+fn should_abort_a_waiting_commit_when_its_family_fails() {
+    // Arrange
+    let waiting = Waiting::new();
+
+    // Act
+    waiting
+        .broker
+        .sink
+        .fail_family_for_tests(RouteFamily::new(1));
+    let commit = waiting.broker.receive(1, 8);
+
+    // Assert
+    assert_eq!(commit.map_err(|(code, _)| code), Err(1057));
+    assert_eq!(waiting.broker.sink.active_transaction_count(), 0);
+    assert!(waiting.broker.read_model.kv_transactions(None).is_empty());
+}
+
+#[test]
+fn should_abort_a_waiting_commit_when_the_broker_stops() {
+    // Arrange
+    let waiting = Waiting::new();
+
+    // Act
+    waiting.broker.sink.stop();
+    let commit = waiting.broker.receive(1, 8);
+
+    // Assert
+    assert_eq!(commit.map_err(|(code, _)| code), Err(1057));
+}
+
+#[test]
+fn should_let_other_families_write_after_a_family_with_open_transactions_fails() {
+    // Arrange
+    let mut waiting = Waiting::new();
+    waiting
+        .broker
+        .sink
+        .fail_family_for_tests(RouteFamily::new(1));
+    waiting.broker.maintained = true;
+
+    // Act
+    let written = waiting.broker.write(2, 9, WRITER, b"key", b"value");
+
+    // Assert
+    assert!(written.is_ok(), "{written:?}");
 }

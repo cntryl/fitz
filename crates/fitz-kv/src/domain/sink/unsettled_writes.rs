@@ -89,7 +89,6 @@ impl KvDomain {
                         "KV writes with an unknown outcome are settled; their resources accept writers again"
                     );
                 }
-                Err(error) if { eprintln!("DBG settle {error:?} {:?}", std::time::Instant::now()); false } => {}
                 Err(error) => tracing::debug!(
                     domain = "kv",
                     route_family = family.id(),

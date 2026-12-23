@@ -79,8 +79,6 @@ impl KvFamilyRuntime<'_> {
                 let _ = reply.send(());
             }
         }
-        if self.core.retry_parked_commits {
-            self.retry_parked_commits();
-        }
+        self.retry_parked_commits();
     }
 }

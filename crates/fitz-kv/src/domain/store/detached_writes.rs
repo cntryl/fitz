@@ -6,47 +6,63 @@
 use super::{KvError, KvStore, KvTransaction, TxMode};
 use std::collections::BTreeSet;
 
-/// Most key and value bytes to take out of one transaction. The engine moves
-/// larger ones to disk, and those must not come back into memory.
-const MAX_DETACHED_BYTES: usize = 64 * 1024 * 1024;
+/// Most bytes that detached writes may keep in the broker's own memory. The
+/// engine moves larger transactions to disk, and those must not come back.
+pub(crate) const MAX_DETACHED_BYTES: usize = 64 * 1024 * 1024;
+
+/// Most bytes of keys to remember for one open transaction. The engine does
+/// not count them, and every open write transaction has its own.
+const MAX_REMEMBERED_BYTES: usize = 4 * 1024 * 1024;
+
+/// Roughly what the broker needs for one remembered key besides its bytes.
+const KEY_OVERHEAD: usize = 64;
 
 /// Which keys and ranges a transaction has written. Values stay in the engine.
 #[derive(Default)]
 pub(super) struct WrittenKeys {
     keys: BTreeSet<Vec<u8>>,
     ranges: Vec<(Vec<u8>, Vec<u8>)>,
-    written_bytes: usize,
+    remembered_bytes: usize,
+    value_bytes: usize,
 }
 
 impl WrittenKeys {
     pub(super) fn add_key(&mut self, key: &[u8], value_len: usize) {
-        if self.add_bytes(key.len().saturating_add(value_len)) {
+        self.value_bytes = self.value_bytes.saturating_add(value_len);
+        if self.are_remembered() && !self.keys.contains(key) {
             self.keys.insert(key.to_vec());
+            self.add_remembered(key.len());
         }
     }
 
     pub(super) fn add_range(&mut self, start: &[u8], end: &[u8]) {
-        if self.add_bytes(start.len().saturating_add(end.len())) {
+        if self.are_remembered() {
             self.ranges.push((start.to_vec(), end.to_vec()));
+            self.add_remembered(start.len().saturating_add(end.len()));
         }
     }
 
     pub(super) const fn is_empty(&self) -> bool {
-        self.written_bytes == 0
+        self.remembered_bytes == 0
     }
 
-    const fn can_detach(&self) -> bool {
-        self.written_bytes <= MAX_DETACHED_BYTES
-    }
-
-    /// Returns whether the transaction can still be detached.
-    fn add_bytes(&mut self, bytes: usize) -> bool {
-        self.written_bytes = self.written_bytes.saturating_add(bytes);
-        if !self.can_detach() {
+    fn add_remembered(&mut self, bytes: usize) {
+        self.remembered_bytes = self.remembered_bytes.saturating_add(bytes + KEY_OVERHEAD);
+        if !self.are_remembered() {
             self.keys = BTreeSet::new();
             self.ranges = Vec::new();
         }
-        self.can_detach()
+    }
+
+    const fn are_remembered(&self) -> bool {
+        self.remembered_bytes <= MAX_REMEMBERED_BYTES
+    }
+
+    /// Most bytes that the detached writes can need, or `None` when they are
+    /// no longer known.
+    fn detached_bytes(&self) -> Option<usize> {
+        self.are_remembered()
+            .then(|| self.remembered_bytes.saturating_add(self.value_bytes))
     }
 }
 
@@ -56,11 +72,23 @@ pub(crate) struct DetachedWrites {
     ranges: Vec<(Vec<u8>, Vec<u8>)>,
     /// `None` deletes the key.
     rows: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    bytes: usize,
+}
+
+impl DetachedWrites {
+    /// Upper bound of the memory these writes need.
+    pub(crate) const fn bytes(&self) -> usize {
+        self.bytes
+    }
 }
 
 impl KvTransaction {
+    pub(crate) const fn has_writes(&self) -> bool {
+        !self.written.is_empty()
+    }
+
     /// Close this transaction and keep only its writes, or return `None` when
-    /// there are too many of them.
+    /// they could need more than `limit` bytes or are too many to remember.
     ///
     /// Storage no longer protects what the transaction read, so the caller must
     /// keep other writers away until the writes are committed.
@@ -68,10 +96,14 @@ impl KvTransaction {
     /// # Errors
     ///
     /// Returns an error when a written value cannot be read back.
-    pub(crate) fn detach(self) -> Result<Option<DetachedWrites>, KvError> {
-        if !self.written.can_detach() {
+    pub(crate) fn detach(self, limit: usize) -> Result<Option<DetachedWrites>, KvError> {
+        let Some(bytes) = self
+            .written
+            .detached_bytes()
+            .filter(|bytes| *bytes <= limit)
+        else {
             return Ok(None);
-        }
+        };
         // What the transaction reads for a key is the result of all its writes,
         // so replaying ranges first and keys last does not depend on their order.
         let rows = self
@@ -84,6 +116,7 @@ impl KvTransaction {
             family: self.family,
             ranges: self.written.ranges,
             rows,
+            bytes,
         }))
     }
 }

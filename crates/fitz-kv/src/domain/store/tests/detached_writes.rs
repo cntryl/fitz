@@ -40,7 +40,10 @@ fn should_commit_the_same_rows_after_detaching_and_reattaching_writes() {
     tx.put(row("f"), b"last".to_vec()).unwrap();
 
     // Act
-    let writes = tx.detach().unwrap().expect("small enough to detach");
+    let writes = tx
+        .detach(MAX_DETACHED_BYTES)
+        .unwrap()
+        .expect("small enough to detach");
     let result = store.reattach(&writes).unwrap().commit(WritePolicy::Sync);
 
     // Assert
@@ -57,20 +60,51 @@ fn should_commit_the_same_rows_after_detaching_and_reattaching_writes() {
 }
 
 #[test]
-fn should_not_detach_a_transaction_that_is_too_large_to_keep_in_memory() {
+fn should_not_detach_writes_that_need_more_memory_than_allowed() {
     // Arrange
     let (engine, store, _directory) = local_store();
-    let mut tx = store.begin(1, TxMode::ReadWrite).unwrap();
-    let row_bytes = 16 * 1024 * 1024;
-    for name in ["a", "b", "c", "d"] {
-        tx.put(row(name), vec![7; row_bytes]).unwrap();
-    }
+    let mebibyte = 1024 * 1024;
+    let staged = || {
+        let mut tx = store.begin(1, TxMode::ReadWrite).unwrap();
+        for name in ["a", "b", "c", "d"] {
+            tx.put(row(name), vec![7; mebibyte]).unwrap();
+        }
+        tx
+    };
 
     // Act
-    let detached = tx.detach().unwrap();
+    let refused = staged().detach(4 * mebibyte).unwrap();
+    let detached = staged().detach(5 * mebibyte).unwrap();
 
     // Assert
-    assert!(detached.is_none());
+    assert!(refused.is_none());
+    assert!(detached.is_some_and(|writes| writes.bytes() > 4 * mebibyte));
+    drop(store);
+    crate::testkit::midge::shutdown_test_engine(engine);
+}
+
+#[test]
+fn should_stop_remembering_the_keys_of_a_transaction_that_writes_very_many() {
+    // Arrange
+    let (engine, store, _directory) = local_store();
+    let staged = |keys: u32| {
+        let mut tx = store.begin(1, TxMode::ReadWrite).unwrap();
+        for _ in 0..2 {
+            for key in 0..keys {
+                let name = format!("{key:0>1000}");
+                tx.put(row(&name), Vec::new()).unwrap();
+            }
+        }
+        tx
+    };
+
+    // Act
+    let few = staged(3_000).detach(MAX_DETACHED_BYTES).unwrap();
+    let very_many = staged(5_000).detach(MAX_DETACHED_BYTES).unwrap();
+
+    // Assert
+    assert!(few.is_some(), "repeated keys count once");
+    assert!(very_many.is_none());
     drop(store);
     crate::testkit::midge::shutdown_test_engine(engine);
 }

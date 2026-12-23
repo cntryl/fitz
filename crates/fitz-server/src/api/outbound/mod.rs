@@ -53,9 +53,10 @@ impl SessionOutboundSink {
         self
     }
 
-    /// Marks this session's frame loop busy until the returned guard drops.
-    pub(crate) fn begin_frame(&self) -> frame_loop::FrameLoopBusy<'_> {
-        self.frame_loop.begin_frame(Instant::now())
+    /// Marks this session's frame loop busy with a frame that arrived at
+    /// `received_at`, until the returned guard drops.
+    pub(crate) fn begin_frame(&self, received_at: Instant) -> frame_loop::FrameLoopBusy<'_> {
+        self.frame_loop.begin_frame(received_at, Instant::now())
     }
 }
 
@@ -205,6 +206,10 @@ impl MailboxSink for SessionOutboundSink {
 
     fn frame_loop_busy_time(&self, now: Instant) -> Option<Duration> {
         Some(self.frame_loop.busy_time(now))
+    }
+
+    fn frame_in_progress_received_at(&self) -> Option<Instant> {
+        self.frame_loop.frame_received_at()
     }
 }
 

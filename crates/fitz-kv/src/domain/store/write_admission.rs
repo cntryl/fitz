@@ -88,7 +88,7 @@ impl KvTransaction {
     }
 
     pub(crate) fn is_admitted(&self, budget: Duration) -> Result<bool, KvError> {
-        if self.written.is_empty() {
+        if !self.has_writes() {
             return Ok(true);
         }
         self.store.has_write_room(self.family, budget)
@@ -101,7 +101,15 @@ impl KvTransaction {
         if let Some(observer) = &self.store.commit_observer {
             observer.lock().push(options);
         }
-        self.inner.commit(options).map_err(|error| {
+        #[cfg(not(test))]
+        let committed = self.inner.commit(options);
+        #[cfg(test)]
+        let committed = self
+            .store
+            .late_writes
+            .submit(self.inner, options)
+            .and_then(|inner| inner.commit(options));
+        committed.map_err(|error| {
             if is_l0_admission_rejection(&error, self.family)
                 || is_memory_admission_rejection(&error, self.family)
             {

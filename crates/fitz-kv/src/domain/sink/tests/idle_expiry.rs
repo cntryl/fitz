@@ -140,3 +140,78 @@ fn should_leave_room_for_client_requests_when_maintenance_ticks_pile_up() {
     // Assert
     assert!(begin.is_ok(), "{begin:?}");
 }
+
+#[test]
+fn should_not_expire_a_transaction_whose_next_request_waits_in_its_connection() {
+    // Arrange
+    let mut broker = broker_with_ttl(TTL);
+    let tx = broker.begin(1, 7, ROUTE, 1);
+    broker.work_on_other_frame(1, 7, Instant::now());
+    let commit = (101, encode_kv_commit(tx, ROUTE, 0));
+    let commit_received = Instant::now();
+    std::thread::sleep(TTL + Duration::from_millis(100));
+
+    // Act: a competing BEGIN and maintenance both look for idle transactions.
+    let competing = broker.try_begin(1, 8, ROUTE, 1);
+    broker.sink.run_maintenance();
+    broker.send_received(1, 7, commit, commit_received);
+    let commit = broker.receive(1, 7);
+
+    // Assert
+    assert_eq!(competing.map_err(|(code, _)| code), Err(1053));
+    assert!(commit.is_ok(), "{commit:?}");
+}
+
+#[test]
+fn should_expire_a_forgotten_transaction_of_a_session_that_is_busy_elsewhere() {
+    // Arrange
+    let mut broker = broker_with_ttl(TTL);
+    broker.begin(1, 7, ROUTE, 1);
+    std::thread::sleep(TTL + Duration::from_millis(100));
+    broker.work_on_other_frame(1, 7, Instant::now());
+
+    // Act
+    broker.sink.run_maintenance();
+    let next_writer = broker.try_begin(1, 8, ROUTE, 1);
+
+    // Assert
+    assert!(next_writer.is_ok(), "{next_writer:?}");
+}
+
+#[test]
+fn should_reject_a_restore_over_a_transaction_whose_next_request_waits_in_line() {
+    // Arrange
+    let mut broker = broker_with_ttl(TTL);
+    broker.sink.run_maintenance();
+    let tx = broker.begin(1, 7, ROUTE, 1);
+    let family = RouteFamily::new(1);
+    let selector =
+        crate::snapshot::SnapshotSelector::new(crate::snapshot::SnapshotDomain::Kv, family, ROUTE)
+            .unwrap();
+    let empty = crate::snapshot::SnapshotKvResource {
+        route: ROUTE.to_string(),
+        entries: Vec::new(),
+    };
+    let artifact =
+        crate::snapshot::SnapshotArtifact::from_kv_resources(&selector, vec![empty]).unwrap();
+    let (restored_tx, restored_rx) = crossbeam_channel::bounded(1);
+
+    // Act: the restore overtakes the PUT that arrived long before it.
+    delay_requests(&mut broker, |broker| {
+        broker.send(1, 7, 104, encode_kv_put(tx, ROUTE, b"key", b"value"));
+        broker
+            .sink
+            .try_send(
+                family,
+                fitz_core::runtime::FamilyActorLane::Control,
+                super::super::commands::KvDomainCommand::RestoreSnapshot(artifact, restored_tx),
+            )
+            .expect("enqueue restore");
+    });
+    let restored = restored_rx.recv().expect("restore result");
+    let put = broker.receive(1, 7);
+
+    // Assert
+    assert!(restored.is_err(), "{restored:?}");
+    assert!(put.is_ok(), "{put:?}");
+}

@@ -7,11 +7,34 @@ use std::collections::HashMap;
 /// What one client request was answered with.
 pub(super) type Answer = Result<Bytes, (u16, String)>;
 
+/// Where a client's connection receives answers.
+struct Inbox {
+    mailbox: Mailbox,
+    frame_in_progress: parking_lot::Mutex<Option<Instant>>,
+}
+
+impl MailboxSink for Inbox {
+    fn deliver(&self, envelope: Envelope) -> Result<(), fitz_core::runtime::DeliveryError> {
+        self.mailbox.deliver(envelope)
+    }
+
+    fn deliver_high_priority(
+        &self,
+        envelope: Envelope,
+    ) -> Result<(), fitz_core::runtime::DeliveryError> {
+        self.mailbox.deliver_high_priority(envelope)
+    }
+
+    fn frame_in_progress_received_at(&self) -> Option<Instant> {
+        *self.frame_in_progress.lock()
+    }
+}
+
 pub(super) struct Broker {
     pub(super) sink: KvDomain,
     pub(super) read_model: Arc<crate::control::admin::AdminReadModel>,
     router: Arc<Router>,
-    mailboxes: HashMap<(u32, u64), Arc<Mailbox>>,
+    inboxes: HashMap<(u32, u64), Arc<Inbox>>,
     /// Run maintenance while a client waits, as the server's job does.
     pub(super) maintained: bool,
 }
@@ -43,7 +66,7 @@ impl Broker {
             sink,
             read_model,
             router,
-            mailboxes: HashMap::new(),
+            inboxes: HashMap::new(),
             maintained: false,
         }
     }
@@ -56,12 +79,26 @@ impl Broker {
     }
 
     pub(super) fn send(&mut self, family: u32, session: u64, message_type: u16, payload: Bytes) {
+        self.send_received(family, session, (message_type, payload), Instant::now());
+    }
+
+    /// Send a request that reached the client's connection at `received_at`.
+    pub(super) fn send_received(
+        &mut self,
+        family: u32,
+        session: u64,
+        (message_type, payload): (u16, Bytes),
+        received_at: Instant,
+    ) {
         let family_id = RouteFamily::new(family);
         let address = Self::address(family, session);
-        self.mailboxes.entry((family, session)).or_insert_with(|| {
-            let mailbox = Arc::new(Mailbox::new(64));
-            self.router.register(address.clone(), mailbox.clone());
-            mailbox
+        self.inboxes.entry((family, session)).or_insert_with(|| {
+            let inbox = Arc::new(Inbox {
+                mailbox: Mailbox::new(64),
+                frame_in_progress: parking_lot::Mutex::new(None),
+            });
+            self.router.register(address.clone(), inbox.clone());
+            inbox
         });
         let mut request = Envelope::from_route(
             address,
@@ -74,8 +111,14 @@ impl Broker {
                 family_id,
             ),
         );
-        request.mark_queued(Instant::now());
+        request.mark_queued(received_at);
         self.sink.deliver(request).expect("deliver KV request");
+    }
+
+    /// Let a session's connection work on a frame for another domain that
+    /// arrived at this time. Later frames wait behind it.
+    pub(super) fn work_on_other_frame(&self, family: u32, session: u64, received_at: Instant) {
+        *self.inboxes[&(family, session)].frame_in_progress.lock() = Some(received_at);
     }
 
     /// Next frame for this session, or `None` when none arrives in time.
@@ -85,7 +128,8 @@ impl Broker {
         session: u64,
         limit: Duration,
     ) -> Option<FrameContext> {
-        self.mailboxes[&(family, session)]
+        self.inboxes[&(family, session)]
+            .mailbox
             .receiver()
             .recv_timeout(limit)
             .ok()

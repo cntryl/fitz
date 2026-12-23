@@ -80,18 +80,16 @@ impl KvFamilyRuntime<'_> {
         }
     }
 
-    /// The transaction that keeps writers away from a resource, if its client
-    /// had been quiet for too long at `now`. One that waits to commit is not
-    /// idle: its session has already handed it over.
+    /// The transaction that keeps writers away from a resource, if it was idle
+    /// at `now`.
     pub(super) fn idle_lock_owner(
         &self,
         resource_key: &KvResourceLockKey,
         now: Instant,
     ) -> Option<KvResourceLockOwner> {
         let owner = *self.core.resource_locks.get(resource_key)?;
-        let actor = self.core.actors.get(&owner.session_id)?;
-        let activity = actor.activity_for_tx(owner.tx_id)?;
-        (activity.idle_for(now) >= self.core.idle_transaction_ttl).then_some(owner)
+        self.is_idle(owner.session_id, owner.tx_id, now)
+            .then_some(owner)
     }
 
     pub(super) fn expire_resource_lock_if_idle(

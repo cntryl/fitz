@@ -30,12 +30,7 @@ impl KvDomain {
 
     /// Fail one family closed and wait until its worker has stopped.
     pub(super) fn fail_family_for_tests(&self, family: fitz_core::runtime::routing::RouteFamily) {
-        self.try_send(
-            family,
-            fitz_core::runtime::FamilyActorLane::Control,
-            KvDomainCommand::PanicForFailpoint,
-        )
-        .expect("enqueue KV family panic");
+        self.panic_family_actor_for_failpoint(family);
         while self.family_runtime.is_family_running(family) {
             std::thread::yield_now();
         }

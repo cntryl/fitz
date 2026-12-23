@@ -538,7 +538,7 @@ async fn process_websocket_frames(
         context.runtime.increment_messages_received();
         context.ingress.record_frame_received(context.session_id);
         let process = async {
-            let _busy = context.sink.begin_frame();
+            let _busy = context.sink.begin_frame(received_at);
             crate::api::session::process_bounded_session_frame_at(
                 context.session,
                 frame,

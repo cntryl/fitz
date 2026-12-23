@@ -1,10 +1,12 @@
 //! Sink construction, pre-registration configuration, and family lifecycle.
 
 use super::commands::KvDomainCommand;
+use super::parked_commits::KvParkedCommits;
 use super::state::{KvDomain, KvDomainConfig, KvFamilyRuntime, KvFamilyState};
 use fitz_core::runtime::routing::RouteFamily;
 use fitz_core::runtime::Router;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -14,8 +16,7 @@ impl KvFamilyState {
             store: config.store.clone(),
             actors: HashMap::new(),
             resource_locks: HashMap::new(),
-            parked_commits: VecDeque::new(),
-            retry_parked_commits: false,
+            parked_commits: KvParkedCommits::default(),
             unsettled_writes: config.unsettled_writes.clone(),
             watch_registries: HashMap::new(),
             cleaned_up_sessions: fitz_core::runtime::CleanedUpSessions::new(
@@ -28,6 +29,7 @@ impl KvFamilyState {
             sync_write_policy: config.sync_write_policy,
             buffered_write_policy: config.buffered_write_policy,
             idle_transaction_ttl: config.idle_transaction_ttl,
+            served_until: None,
             max_message_bytes: config.max_message_bytes,
             pending_inventory_repairs: HashMap::new(),
             next_inventory_repair_at: None,
@@ -111,7 +113,15 @@ impl KvDomain {
             pool,
             active,
             move |_family| KvFamilyState::new(&config),
-            |state, _, _, command| KvFamilyRuntime { core: state }.receive(command),
+            |state, _, _, command| {
+                let mut runtime = KvFamilyRuntime { core: state };
+                let received = catch_unwind(AssertUnwindSafe(|| runtime.receive(command)));
+                if let Err(panic) = received {
+                    // The pool keeps a failed family's state but never uses it.
+                    runtime.abandon();
+                    resume_unwind(panic);
+                }
+            },
             crate::domain::metrics::METRIC_FAMILY_FAILED_CLOSED_TOTAL,
         )
     }
@@ -206,11 +216,15 @@ impl KvDomain {
 
     pub fn panic_actor_for_failpoint(&self) {
         for family in &self.route_families {
-            let _ = self.try_send(
-                *family,
-                fitz_core::runtime::FamilyActorLane::Control,
-                KvDomainCommand::PanicForFailpoint,
-            );
+            self.panic_family_actor_for_failpoint(*family);
         }
+    }
+
+    pub fn panic_family_actor_for_failpoint(&self, family: RouteFamily) {
+        let _ = self.try_send(
+            family,
+            fitz_core::runtime::FamilyActorLane::Control,
+            KvDomainCommand::PanicForFailpoint,
+        );
     }
 }

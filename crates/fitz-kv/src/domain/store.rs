@@ -11,13 +11,15 @@ use fitz_storage::utils::storage_key::DomainKeyspace;
 mod detached_writes;
 mod drop_scope;
 mod inventory_coordination;
+#[cfg(test)]
+mod late_writes;
 mod write_admission;
 
-pub(crate) use detached_writes::DetachedWrites;
+pub(crate) use detached_writes::{DetachedWrites, MAX_DETACHED_BYTES};
 pub(crate) use write_admission::ADMISSION_PROBE;
 
 #[cfg(test)]
-pub(crate) use write_admission::inject_admission;
+pub(crate) use late_writes::LateWrites;
 
 #[cfg(test)]
 mod tests;
@@ -33,6 +35,8 @@ pub(crate) struct KvStore {
     commit_observer: Option<CommitObserver>,
     #[cfg(test)]
     get_observer: Option<Arc<dyn Fn() + Send + Sync>>,
+    #[cfg(test)]
+    late_writes: LateWrites,
 }
 
 pub(crate) struct KvTransaction {
@@ -51,6 +55,8 @@ impl KvStore {
             commit_observer: None,
             #[cfg(test)]
             get_observer: None,
+            #[cfg(test)]
+            late_writes: LateWrites::default(),
         }
     }
 
@@ -64,6 +70,11 @@ impl KvStore {
     pub(crate) fn with_get_observer(mut self, observer: Arc<dyn Fn() + Send + Sync>) -> Self {
         self.get_observer = Some(observer);
         self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn late_writes(&self) -> LateWrites {
+        self.late_writes.clone()
     }
 
     pub(crate) fn begin(&self, column_family: u32, mode: TxMode) -> Result<KvTransaction, KvError> {
@@ -100,6 +111,10 @@ impl KvStore {
         column_family: u32,
         policy: fitz_storage::domains::WritePolicy,
     ) -> Result<(), KvError> {
+        #[cfg(test)]
+        self.late_writes
+            .settle()
+            .map_err(|error| Self::map_error(&error))?;
         self.engine
             .commit_barrier(column_family, super::key_layout::barrier_key(), policy)
             .map_err(|error| Self::map_error(&error))

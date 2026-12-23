@@ -161,7 +161,6 @@ impl KvFamilyRuntime<'_> {
         self.core
             .projection
             .withdraw_transaction(&resource.transaction_key(session_id, tx_id));
-        self.core.retry_parked_commits = true;
         Some(resource)
     }
 
