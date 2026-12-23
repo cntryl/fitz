@@ -181,6 +181,8 @@ pub struct NoticeClientNotification {
     pub subscription_id: u64,
     pub route: Route,
     pub payload: Bytes,
+    /// The publisher's `trace_context`, passed through unaltered.
+    pub trace_context: Option<Bytes>,
 }
 
 impl NoticeClientNotification {
@@ -197,7 +199,14 @@ impl NoticeClientNotification {
             subscription_id,
             route,
             payload,
+            trace_context: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_trace_context(mut self, trace_context: Option<Bytes>) -> Self {
+        self.trace_context = trace_context;
+        self
     }
 }
 

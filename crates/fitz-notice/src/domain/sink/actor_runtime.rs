@@ -71,6 +71,7 @@ impl NoticeFamilyRuntime<'_> {
     }
 
     fn deliver_envelope(&mut self, envelope: &Envelope) -> Result<(), DeliveryError> {
+        let _operation = envelope.enter_operation();
         self.core.deliver_envelope(envelope)
     }
 

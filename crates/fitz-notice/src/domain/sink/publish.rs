@@ -43,6 +43,7 @@ impl NoticeFamilyState {
         family_id: fitz_core::runtime::routing::RouteFamily,
         route: &fitz_core::runtime::routing::Route,
         payload: &bytes::Bytes,
+        trace_context: Option<&bytes::Bytes>,
     ) {
         let Some(state) = self.families.get(&family_id) else {
             return;
@@ -69,7 +70,8 @@ impl NoticeFamilyState {
                 push_notice_delivery_target(&mut targets, NoticeDeliveryTarget::from(subscription))
             {
                 if let Some(worker) = delivery_worker.as_ref() {
-                    let job = NoticeDeliveryJob::new(batch, route.clone(), payload.clone());
+                    let job = NoticeDeliveryJob::new(batch, route.clone(), payload.clone())
+                        .with_trace_context(trace_context);
                     dropped_deliveries =
                         dropped_deliveries.saturating_add(enqueue_notice_delivery_job(worker, job));
                 } else {
@@ -80,7 +82,8 @@ impl NoticeFamilyState {
         });
         if let Some(batch) = flush_notice_delivery_targets(&mut targets) {
             if let Some(worker) = delivery_worker.as_ref() {
-                let job = NoticeDeliveryJob::new(batch, route.clone(), payload.clone());
+                let job = NoticeDeliveryJob::new(batch, route.clone(), payload.clone())
+                    .with_trace_context(trace_context);
                 dropped_deliveries =
                     dropped_deliveries.saturating_add(enqueue_notice_delivery_job(worker, job));
             } else {
@@ -97,7 +100,7 @@ impl NoticeFamilyState {
     }
 
     fn publish_event(&mut self, event: &fitz_core::runtime::DomainPublishEvent) {
-        self.publish_route_payload(event.family_id, &event.route, &event.payload);
+        self.publish_route_payload(event.family_id, &event.route, &event.payload, None);
     }
 
     pub(super) fn handle_domain_publish(&mut self, event: &fitz_core::runtime::DomainPublishEvent) {
@@ -170,7 +173,7 @@ mod tests {
         state.delivery_workers.insert(family, worker);
 
         // Act
-        state.publish_route_payload(family, &route, &bytes::Bytes::from_static(b"event"));
+        state.publish_route_payload(family, &route, &bytes::Bytes::from_static(b"event"), None);
 
         // Assert
         let _occupying_job = receiver.try_recv().expect("preloaded worker job");

@@ -227,7 +227,8 @@ are local emulator settings, not external provider choices.
 | FITZ_HOT_PATH_METRICS | 1/true/yes/on to enable | false | Enables expensive hot-path attribution metrics. |
 | FITZ_SERVICE_INSTANCE_ID | String | Generated UUID | Service instance metadata for tracing resources. |
 | FITZ_DEPLOYMENT_ENVIRONMENT | String | unknown | Deployment environment metadata for tracing resources. |
-| FITZ_OTEL_SAMPLE_RATIO | Float between 0.0 and 1.0 | 1.0 | OTEL trace sampling ratio. |
+| FITZ_OTEL_SAMPLE_RATIO | Float between 0.0 and 1.0 | 1.0 | Sampling ratio for new traces. A caller's sampling decision is kept. |
+| FITZ_OTEL_RECORD_ROUTES | `true` or unset | unset | Record the concrete route of each request on its span. |
 
 ### Non-FITZ Telemetry Keys Read by Runtime
 
@@ -236,7 +237,7 @@ are local emulator settings, not external provider choices.
 | RUST_LOG | tracing env filter syntax | Unset | If set, takes precedence over FITZ_LOG_LEVEL filter construction. |
 | OTEL_ENABLED | true or false | true | Enables OTLP tracing and any configured OTLP metrics. See [OpenTelemetry](../operations/observability.md#opentelemetry). |
 | OTEL_EXPORTER_OTLP_ENDPOINT | URL | http://localhost:4317 | OTLP gRPC collector endpoint. |
-| OTEL_METRICS_EXPORTER | `otlp` or `none` | none | Set to `otlp` to export Midge storage metrics. |
+| OTEL_METRICS_EXPORTER | `otlp` or `none` | none | Set to `otlp` to export broker and Midge storage metrics. |
 | OTEL_METRIC_EXPORT_INTERVAL | Milliseconds | 60000 | Interval between Midge metric exports when enabled. |
 
 ## Cloud Provider Credential and Platform Keys

@@ -33,6 +33,8 @@ pub(in crate::domain::sink) struct RpcPendingDispatchInfo {
     pub(in crate::domain::sink) caller_inbox_addr: Option<RouteAddress>,
     pub(in crate::domain::sink) registration_id: RpcRegistrationId,
     pub(in crate::domain::sink) submitted_at_instant: Instant,
+    /// The caller's `trace_context`, held until the request reaches a worker.
+    pub(in crate::domain::sink) trace_context: Option<bytes::Bytes>,
 }
 
 pub(in crate::domain::sink) struct RpcPendingRequestInit {
@@ -70,6 +72,7 @@ impl RpcPendingRequest {
                 caller_inbox_addr: Some(caller_inbox_addr),
                 registration_id,
                 submitted_at_instant,
+                trace_context: None,
             },
             worker_addr: registration_addr,
             worker_session_id: registration_session_id,
@@ -138,6 +141,7 @@ pub(in crate::domain::sink) struct RpcQueuedRequest {
     pub(in crate::domain::sink) submitted_at: DateTime<Utc>,
     pub(in crate::domain::sink) submitted_at_instant: Instant,
     pub(in crate::domain::sink) expires_at: Instant,
+    pub(in crate::domain::sink) trace_context: Option<bytes::Bytes>,
 }
 
 impl RpcQueuedRequest {
@@ -154,6 +158,7 @@ impl RpcQueuedRequest {
             submitted_at: Utc::now(),
             submitted_at_instant: Instant::now(),
             expires_at,
+            trace_context: None,
         }
     }
 

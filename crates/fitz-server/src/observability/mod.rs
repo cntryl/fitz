@@ -1,4 +1,6 @@
+pub mod broker_metrics;
 pub mod global;
+pub mod trace_layer;
 pub mod tracing;
 
 pub use fitz_core::observability::*;

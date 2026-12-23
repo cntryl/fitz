@@ -38,13 +38,19 @@ impl NoticeFamilyState {
     pub(super) fn dispatch_notice_message(
         &mut self,
         notice_msg: crate::domain::protocol::NotificationMessage,
+        trace_context: Option<&bytes::Bytes>,
     ) -> (Option<crate::domain::NoticeResponse>, bool) {
         use crate::domain::protocol::NotificationMessage;
         use crate::domain::NoticeResponse;
 
         match notice_msg {
             NotificationMessage::Publish(pub_msg) => {
-                self.publish_route_payload(pub_msg.family_id, &pub_msg.route, &pub_msg.payload);
+                self.publish_route_payload(
+                    pub_msg.family_id,
+                    &pub_msg.route,
+                    &pub_msg.payload,
+                    trace_context,
+                );
                 (None, false)
             }
             NotificationMessage::Subscribe(sub_msg) => self.handle_subscribe_message(&sub_msg),

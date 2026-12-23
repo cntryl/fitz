@@ -4,6 +4,7 @@
 /// helpers.
 pub mod global;
 pub mod metrics;
+pub mod operation;
 
 pub use global::{
     counter_add, counter_inc, gauge_dec, gauge_inc, gauge_set, histogram_observe_us,
@@ -15,40 +16,20 @@ pub use global::{
 // SPAN NAMES (for consistent naming and quick reference)
 // ============================================================================
 
-/// Top-level span for an incoming request (always sampled)
-pub const SPAN_REQUEST: &str = "request";
-
 /// Service identity spans and attributes
 pub const SERVICE_NAME: &str = "fitz";
 pub const SERVICE_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const SERVICE_INSTANCE_ID_ENV: &str = "FITZ_SERVICE_INSTANCE_ID";
 pub const DEPLOYMENT_ENVIRONMENT_ENV: &str = "FITZ_DEPLOYMENT_ENVIRONMENT";
 
-/// Legacy span names retained for observability compatibility.
-pub const SPAN_TLV_ENCODE: &str = "tlv::encode";
-pub const SPAN_TLV_DECODE: &str = "tlv::decode";
-
 /// Route matching span name.
 pub const SPAN_ROUTE_MATCH: &str = "routing::match";
-
-/// Frame I/O span names.
-pub const SPAN_FRAME_READ: &str = "frame::read";
-pub const SPAN_FRAME_WRITE: &str = "frame::write";
-
-/// Session lifecycle
-pub const SPAN_SESSION_CREATE: &str = "session::create";
-pub const SPAN_SESSION_AUTH: &str = "session::authenticate";
+/// Permission check span name.
 pub const SPAN_PERMISSION_CHECK: &str = "permission::check";
 
-/// Runtime/router delivery
-pub const SPAN_MESSAGE_DELIVER: &str = "router::deliver";
-pub const SPAN_MAILBOX_ENQUEUE: &str = "mailbox::enqueue";
-
-/// Domain operation (always sampled)
-pub const SPAN_DOMAIN_OPERATION: &str = "domain::operation";
-
-/// Actor scheduling (debug level)
-pub const SPAN_ACTOR_SCHEDULE: &str = "actor::schedule";
+/// Target of the per-operation server spans and of the commit group span. The
+/// log formatter skips this target; only the trace exporter sees these spans.
+pub const OPERATION_SPAN_TARGET: &str = "fitz::operation";
 
 // ============================================================================
 // METRIC NAMES

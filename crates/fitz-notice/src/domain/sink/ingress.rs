@@ -75,7 +75,8 @@ impl NoticeFamilyState {
                 notice_msg,
                 crate::domain::protocol::NotificationMessage::Publish(_)
             );
-        let (response_opt, should_sync_admin_snapshot) = self.dispatch_notice_message(notice_msg);
+        let (response_opt, should_sync_admin_snapshot) =
+            self.dispatch_notice_message(notice_msg, envelope.trace_context());
         // Success here means accepted for fan-out, never delivered: a PUBLISH
         // with no matching subscriber is still acknowledged.
         let response_opt = response_opt

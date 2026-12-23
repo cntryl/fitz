@@ -70,6 +70,19 @@ impl RpcPendingTable {
         self.compact_queued_expirations_if_needed();
     }
 
+    /// Keep the caller's `trace_context` with an admitted request.
+    pub(in crate::domain::sink) fn set_trace_context(
+        &mut self,
+        key: &RpcCorrelationKey,
+        trace_context: &bytes::Bytes,
+    ) {
+        if let Some(queued) = self.queued.get_mut(key) {
+            queued.trace_context = Some(trace_context.clone());
+        } else if let Some(pending) = self.pending.get_mut(key) {
+            pending.dispatch_info.trace_context = Some(trace_context.clone());
+        }
+    }
+
     pub(in crate::domain::sink) fn remove_queued_for_family(
         &mut self,
         family: RouteFamily,
