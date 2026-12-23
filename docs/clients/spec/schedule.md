@@ -67,6 +67,10 @@ Response (error=1):
 
 **Semantics:**
 - Route serves as the unique schedule identifier (upsert behavior)
+- The route must have exactly four non-empty segments and no wildcards. An extra
+  slash makes an empty segment, so `schedule:///realm/area/resource/operation`
+  is rejected with 7053 `INVALID_TARGET`. CANCEL and CREATE_BATCH apply the same
+  rule.
 - Creating a schedule with an existing route updates that schedule
 - Payload is arbitrary binary data delivered to matching live registrations on notification
 - Delivery mode is required. Unknown values are rejected with 7054 `INVALID_DELIVERY_MODE`.

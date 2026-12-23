@@ -29,6 +29,21 @@ impl ScheduleStore {
             stall_next_commit: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             #[cfg(test)]
             unknown_after_apply: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            #[cfg(test)]
+            fail_next_load: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            #[cfg(test)]
+            commits_to_delay: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            #[cfg(test)]
+            delayed_commits: Arc::new(std::sync::Mutex::new(Vec::new())),
+        }
+    }
+
+    /// Clone this store for one route family. Each family counts its own
+    /// unknown commit outcomes, so one family's timeout reloads no other.
+    pub(crate) fn for_family(&self) -> Self {
+        Self {
+            unknown_commit_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            ..self.clone()
         }
     }
 
@@ -207,9 +222,8 @@ impl ScheduleStore {
         Self::encode_prefixed_route_key(route, BODY_PREFIX)
     }
 
-    /// Build a due-index key. Production writes due rows through
-    /// `encode_prefixed_timed_route_key` directly; this exists so store tests
-    /// can seed and assert on due rows.
+    /// Build a due-index key. Production only deletes due rows; this exists so
+    /// tests can seed the rows an older broker leaves and assert on them.
     #[cfg(test)]
     pub(crate) fn encode_due_key(next_fire_ms: u64, route: &str) -> Vec<u8> {
         Self::encode_prefixed_timed_route_key(next_fire_ms, route, super::model::DUE_PREFIX)

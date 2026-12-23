@@ -28,8 +28,9 @@ fn should_preserve_schedule_definition_after_invalid_batch_domain_invariant() {
     ]);
     let persisted = actor
         .store
-        .load_all(1, fitz_storage::domains::WritePolicy::Buffered)
-        .expect("read durable definitions");
+        .load_all(1)
+        .expect("read durable definitions")
+        .schedules;
 
     // Assert
     assert!(rejected.is_err());

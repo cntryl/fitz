@@ -258,6 +258,10 @@ readable. Upgrading in place requires starting from a fresh storage path.
   (definition `V3`, body `V2`, pending-fire `V3`). Inline definition rows and
   the `sched:m` / `sched:idx:` key families are neither read nor rejected —
   they are ignored, so schedules stored that way are lost.
+- **Schedule due index**: due rows (row marker `0x03`) are no longer read or
+  written. Startup deletes the ones an older broker left. The other Schedule
+  rows are unchanged, and older brokers rebuild due rows from the definitions
+  when they start.
 - **Stream layout**: `promotion-frontier` is the only layout. The
   `legacy-covering` layout and the `0xD1` generation marker are no longer
   recognized.
