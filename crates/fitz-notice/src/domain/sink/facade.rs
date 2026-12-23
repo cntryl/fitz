@@ -52,7 +52,15 @@ impl NoticeDomain {
             pool,
             config.active.clone(),
             move |family| NoticeFamilyState::new(family, &factory_config),
-            |state, _family, _lane, command| NoticeFamilyRuntime { core: state }.receive(command),
+            |state, _family, _lane, command| {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    NoticeFamilyRuntime { core: state }.receive(command);
+                }));
+                if let Err(panic) = result {
+                    state.withdraw_failed_family();
+                    std::panic::resume_unwind(panic);
+                }
+            },
             crate::domain::metrics::METRIC_FAMILY_FAILED_CLOSED_TOTAL,
         )
     }
@@ -187,11 +195,6 @@ impl NoticeDomain {
                 .expect("receive Notice state-count query");
             (totals.0 + counts.0, totals.1 + counts.1)
         })
-    }
-
-    pub fn refresh_admin_snapshot_if_dirty(&self) {
-        let _configured_families = self.family_families.len();
-        NoticeDomainConfig::refresh_admin_snapshot_if_dirty();
     }
 
     /// Return the family-actor-owned live Notice subscription count.

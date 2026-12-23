@@ -23,7 +23,7 @@
 
 **No success frame by default.** PUBLISH is fire-and-forget. An accepted PUBLISH fans out to matching subscribers and produces no response. The client MUST NOT wait for a response after sending PUBLISH unless it set `ACK_REQUESTED`.
 
-**`ACK_REQUESTED` (header flag bit 0).** A PUBLISH sent with the flag is answered on message type 500 with the common envelope and the request's correlation. Success (`[u8 0]`) means the broker accepted the publish for fan-out; it never means a subscriber received it, and a publish with no matching subscriber is still acknowledged. A rejected publish answers the same error envelope as below. The flag costs one actor round trip per publish, so clients SHOULD leave it clear on hot paths and set it where a publisher needs to observe drops.
+**`ACK_REQUESTED` (header flag bit 0).** A PUBLISH sent with the flag is answered on message type 500 with the common envelope and the request's correlation. Success (`[u8 0]`) means the broker accepted the publish for fan-out; it never means a subscriber received it, and a publish with no matching subscriber is still acknowledged. When too many notifications already wait for delivery, the broker refuses the publish for all subscribers and answers 3005 `BUSY`. No subscriber gets a refused publish, so sending it again after a backoff does not duplicate it. A publish that some subscribers miss, for example because they read too slowly, is still a success, and so is one that all of them miss for such a reason. A rejected publish answers the same error envelope as below. The flag costs one actor round trip per publish, so clients SHOULD leave it clear on hot paths and set it where a publisher needs to observe drops.
 
 A PUBLISH the broker rejects before fan-out is answered with a PUBLISH (500) error frame that uses the coded error envelope:
 
@@ -42,6 +42,7 @@ On a broker that requires authentication, a PUBLISH payload that cannot be decod
 **Design Notes:**
 
 - No delivery confirmation (best-effort)
+- A subscriber that reads too slowly loses messages. The messages it does receive keep their publish order, and other subscribers are not affected
 - No error for missing subscribers; a PUBLISH with no match is still accepted
 - Transport errors (connection closed, frame too large) remain transport-level
 - This matches the Notice domain's non-durable, best-effort semantics
@@ -390,12 +391,13 @@ CLIENT → SERVER (second unsubscribe, last handler removed):
 
 - 3002 = ERR_INVALID_ROUTE
 - 3003 = ERR_INVALID_PATTERN
+- 3008 = ERR_BAD_REQUEST (undecodable payload)
 - 3004 = ERR_SUBSCRIPTION_LIMIT
 - 3050 = ERR_TRANSPORT_CLOSED
 - 3006 = ERR_BACKEND_ERROR
 - 3005 = ERR_BUSY (retryable)
 
-`ERR_BUSY` means the domain mailbox was full and the request was never accepted. Nothing applied, so re-sending after a backoff is safe. `ERR_BACKEND_ERROR` has an indeterminate effect; retry only when the operation is idempotent or after verifying its outcome.
+`ERR_BUSY` means the domain mailbox was full, or for an `ACK_REQUESTED` PUBLISH that too many notifications wait for delivery, and the request was never accepted. Nothing applied, so re-sending after a backoff is safe. `ERR_BACKEND_ERROR` has an indeterminate effect; retry only when the operation is idempotent or after verifying its outcome.
 - 3001 = ERR_UNAUTHORIZED
 
 #### Acceptance Tests
@@ -405,6 +407,9 @@ CLIENT → SERVER (second unsubscribe, last handler removed):
 - **reference counting**: unsubscribe first handler doesn't send UNSUBSCRIBE to server; unsubscribe second handler (last) sends UNSUBSCRIBE
 - **idempotent subscribe**: second SUBSCRIBE to same pattern returns same `subscription_id`
 - publish with no subscribers returns ok
+- an `ACK_REQUESTED` publish that the broker refuses for every subscriber answers `BUSY`; one that only some subscribers miss returns ok
+- a subscriber that stops reading does not cost another subscriber messages
+- a request that cannot be decoded answers `BAD_REQUEST`
 - unsubscribe stops delivery
 - wildcard patterns match correctly (`*` single segment, `**` multi-segment)
 - exact routes work without wildcards

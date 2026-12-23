@@ -1,32 +1,20 @@
-use super::model::{NoticeRouteInfo, NoticeSubscription};
-use fitz_core::projection::{FamilyRow, FamilyRows};
-use parking_lot::{RwLock, RwLockReadGuard};
+use super::model::{NoticeRouteInfo, NoticeSubscription, RouteRecord, SubscriptionRecord};
+use super::rows::{Row, Rows};
+use fitz_core::projection::ResourceIdentity;
+use fitz_core::runtime::routing::route_triplet;
+use parking_lot::RwLock;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-fn matches_realm(realm: Option<&str>, value: &str) -> bool {
-    realm.is_none_or(|needle| value == needle)
-}
-
-fn matches_substring(filter: Option<&str>, value: &str) -> bool {
-    filter.is_none_or(|needle| value.contains(needle))
-}
-
-fn matches_notice_route_realm(realm: Option<&str>, route: &str) -> bool {
-    realm.is_none_or(|needle| route_triplet(route).is_some_and(|parts| parts.realm == needle))
-}
-
-fn collect_slice_matches<T: Clone + FamilyRow>(
-    items: &FamilyRows<T>,
-    include: impl Fn(&T) -> bool,
-) -> Vec<T> {
-    items.iter().filter(|item| include(item)).cloned().collect()
-}
-use fitz_core::runtime::routing::route_triplet;
-
+/// Notice subscriptions and patterns as admins see them.
+///
+/// A family adds and removes its own rows. Counters are read from the shared
+/// records, so a publish changes nothing here.
 #[derive(Default)]
 pub struct AdminReadModel {
-    notice_subscriptions: RwLock<FamilyRows<NoticeSubscription>>,
-    notice_routes: RwLock<FamilyRows<NoticeRouteInfo>>,
+    subscriptions: RwLock<Rows<SubscriptionRecord>>,
+    routes: RwLock<Rows<RouteRecord>>,
+    failed_families: RwLock<BTreeSet<u64>>,
 }
 
 impl AdminReadModel {
@@ -35,18 +23,37 @@ impl AdminReadModel {
         Arc::new(Self::default())
     }
 
-    pub fn replace_notice_subscriptions(&self, subscriptions: Vec<NoticeSubscription>) {
-        *self.notice_subscriptions.write() = subscriptions.into();
+    pub(crate) fn publish_subscription(&self, subscription: Arc<SubscriptionRecord>) {
+        self.subscriptions.write().insert(subscription);
     }
 
-    pub fn replace_notice_family_subscriptions(
-        &self,
-        route_family: u64,
-        subscriptions: Vec<NoticeSubscription>,
-    ) {
-        let mut current = self.notice_subscriptions.write();
-        current.retain(|subscription| subscription.route_family != route_family);
-        current.extend(subscriptions);
+    pub(crate) fn withdraw_subscription(&self, subscription: &SubscriptionRecord) {
+        self.subscriptions.write().remove(subscription);
+    }
+
+    pub(crate) fn publish_route(&self, route: Arc<RouteRecord>) {
+        self.routes.write().insert(route);
+    }
+
+    pub(crate) fn withdraw_route(&self, route: &RouteRecord) {
+        self.routes.write().remove(route);
+    }
+
+    /// Drops everything a family showed, because it failed and serves nobody
+    /// until the broker restarts.
+    pub(crate) fn fail_family(&self, family: u64) {
+        self.failed_families.write().insert(family);
+        self.subscriptions.write().remove_family(family);
+        self.routes.write().remove_family(family);
+    }
+
+    /// Whether `family` failed. Its empty lists say nothing about its clients.
+    pub fn family_failed(&self, family: u64) -> bool {
+        self.failed_families.read().contains(&family)
+    }
+
+    pub fn subscription_count(&self) -> usize {
+        self.subscriptions.read().len()
     }
 
     pub fn notice_subscriptions(
@@ -54,36 +61,93 @@ impl AdminReadModel {
         realm: Option<&str>,
         route_pattern: Option<&str>,
     ) -> Vec<NoticeSubscription> {
-        let subscriptions = self.notice_subscriptions.read();
-        collect_slice_matches(&subscriptions, |item| {
-            matches_realm(realm, &item.realm) && matches_substring(route_pattern, &item.pattern)
-        })
-    }
-
-    pub fn replace_notice_routes(&self, routes: Vec<NoticeRouteInfo>) {
-        *self.notice_routes.write() = routes.into();
-    }
-
-    pub fn replace_notice_family_routes(&self, route_family: u64, routes: Vec<NoticeRouteInfo>) {
-        let mut current = self.notice_routes.write();
-        current.retain(|route| route.route_family != route_family);
-        current.extend(routes);
+        let subscriptions = self.subscriptions.read().page(None, usize::MAX, |row| {
+            realm.is_none_or(|realm| row.realm() == realm)
+                && route_pattern.is_none_or(|part| row.pattern().contains(part))
+        });
+        to_subscriptions(&subscriptions)
     }
 
     pub fn notice_routes(&self, realm: Option<&str>) -> Vec<NoticeRouteInfo> {
-        let routes = self.notice_routes.read();
-        collect_slice_matches(&routes, |item| {
-            matches_notice_route_realm(realm, &item.route)
-        })
+        let routes = self.routes.read().page(None, usize::MAX, |row| {
+            realm.is_none_or(|realm| {
+                route_triplet(row.pattern()).is_some_and(|parts| parts.realm == realm)
+            })
+        });
+        to_routes(&routes)
     }
 
-    #[doc(hidden)]
-    pub fn notice_subscriptions_rows(&self) -> RwLockReadGuard<'_, FamilyRows<NoticeSubscription>> {
-        self.notice_subscriptions.read()
+    /// Up to `limit` subscriptions, from one family or from all of them.
+    pub fn subscription_page(&self, family: Option<u64>, limit: usize) -> Vec<NoticeSubscription> {
+        let subscriptions = self.subscriptions.read().page(family, limit, |_| true);
+        to_subscriptions(&subscriptions)
     }
 
-    #[doc(hidden)]
-    pub fn notice_routes_rows(&self) -> RwLockReadGuard<'_, FamilyRows<NoticeRouteInfo>> {
-        self.notice_routes.read()
+    /// Up to `limit` patterns, from one family or from all of them.
+    pub fn route_page(&self, family: Option<u64>, limit: usize) -> Vec<NoticeRouteInfo> {
+        let routes = self.routes.read().page(family, limit, |_| true);
+        to_routes(&routes)
+    }
+
+    /// Up to `limit` subscriptions that match `resource`. Sets `truncated` when
+    /// some may be missing.
+    pub fn subscriptions_for_resource(
+        &self,
+        resource: &ResourceIdentity,
+        limit: usize,
+        truncated: &mut bool,
+    ) -> Vec<NoticeSubscription> {
+        let subscriptions = self.subscriptions.read();
+        let found = subscriptions.matching_resource(resource, limit, truncated);
+        drop(subscriptions);
+        to_subscriptions(&found)
+    }
+
+    /// Up to `limit` patterns that match `resource`. Sets `truncated` when some
+    /// may be missing.
+    pub fn routes_for_resource(
+        &self,
+        resource: &ResourceIdentity,
+        limit: usize,
+        truncated: &mut bool,
+    ) -> Vec<NoticeRouteInfo> {
+        let routes = self.routes.read();
+        let found = routes.matching_resource(resource, limit, truncated);
+        drop(routes);
+        to_routes(&found)
+    }
+
+    /// Up to `limit` resources that a subscription names, from `start` on, while
+    /// `within` accepts them.
+    pub fn resources_from(
+        &self,
+        start: &ResourceIdentity,
+        limit: usize,
+        within: impl Fn(&ResourceIdentity) -> bool,
+    ) -> Vec<ResourceIdentity> {
+        self.subscriptions
+            .read()
+            .resources_from(start, limit, within)
+    }
+}
+
+fn to_subscriptions(records: &[Arc<SubscriptionRecord>]) -> Vec<NoticeSubscription> {
+    records.iter().map(|record| record.to_info()).collect()
+}
+
+fn to_routes(records: &[Arc<RouteRecord>]) -> Vec<NoticeRouteInfo> {
+    records.iter().map(|record| record.to_info()).collect()
+}
+
+/// Fixtures show rows in their admin form, without a family to own them.
+#[cfg(any(test, feature = "test-support"))]
+impl AdminReadModel {
+    pub fn replace_notice_subscriptions(&self, subscriptions: Vec<NoticeSubscription>) {
+        let rows = subscriptions.into_iter().map(SubscriptionRecord::from);
+        *self.subscriptions.write() = rows.collect();
+    }
+
+    pub fn replace_notice_routes(&self, routes: Vec<NoticeRouteInfo>) {
+        *self.routes.write() = routes.into_iter().map(RouteRecord::from).collect();
     }
 }

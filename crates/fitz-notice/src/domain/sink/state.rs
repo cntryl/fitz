@@ -1,9 +1,8 @@
-//! Family-owned Notice state and immutable observation snapshots.
+//! Family-owned Notice state.
 
-use super::{
-    NoticeDeliveryJob, NoticeDomainCommand, NoticeMetrics, NoticeRouteStats, NoticeRouteStatsKey,
-    NoticeSubscription, RoutedSubscriptionSet,
-};
+use super::delivery_worker::NoticeDeliveryWorker;
+use super::{NoticeDomainCommand, NoticeMetrics, NoticeSubscription, RoutedSubscriptionSet};
+use crate::control::admin::RouteRecord;
 use fitz_core::runtime::routing::RouteFamily;
 use fitz_core::runtime::{CleanedUpSessions, Router};
 use std::collections::HashMap;
@@ -23,14 +22,16 @@ pub(super) struct NoticeDomainConfig {
 pub(super) struct NoticeFamilyState {
     pub(super) family: RouteFamily,
     pub(super) families: HashMap<RouteFamily, RoutedSubscriptionSet<NoticeSubscription>>,
-    pub(super) route_stats: HashMap<NoticeRouteStatsKey, NoticeRouteStats>,
+    /// Every pattern with a live subscriber.
+    pub(super) routes: HashMap<Arc<str>, Arc<RouteRecord>>,
     pub(super) next_sub_id: Arc<AtomicU64>,
     pub(super) router: Arc<Router>,
     pub(super) admin_read_model: Arc<crate::control::admin::AdminReadModel>,
     pub(super) metrics: Option<NoticeMetrics>,
     pub(super) active: Arc<AtomicBool>,
     pub(super) cleaned_up_sessions: CleanedUpSessions,
-    pub(super) delivery_workers: HashMap<RouteFamily, crossbeam_channel::Sender<NoticeDeliveryJob>>,
+    /// Started by the first publish that matches a subscriber.
+    pub(super) delivery_worker: Option<NoticeDeliveryWorker>,
 }
 
 impl NoticeFamilyState {
@@ -38,7 +39,7 @@ impl NoticeFamilyState {
         Self {
             family,
             families: HashMap::new(),
-            route_stats: HashMap::with_capacity(64),
+            routes: HashMap::with_capacity(64),
             next_sub_id: config.next_sub_id.clone(),
             router: config.router.clone(),
             admin_read_model: config.admin_read_model.clone(),
@@ -47,7 +48,7 @@ impl NoticeFamilyState {
             cleaned_up_sessions: CleanedUpSessions::new(
                 fitz_core::domains::DOMAIN_ACTOR_MAILBOX_CAPACITY,
             ),
-            delivery_workers: HashMap::new(),
+            delivery_worker: None,
         }
     }
 }

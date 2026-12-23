@@ -139,6 +139,7 @@ impl AdminReadModel {
         self.stream.stream_events_total()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn replace_notice_subscriptions(&self, subscriptions: Vec<NoticeSubscription>) {
         self.notice.replace_notice_subscriptions(subscriptions);
     }
@@ -151,6 +152,7 @@ impl AdminReadModel {
         self.notice.notice_subscriptions(realm, route_pattern)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn replace_notice_routes(&self, routes: Vec<NoticeRouteInfo>) {
         self.notice.replace_notice_routes(routes);
     }

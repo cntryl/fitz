@@ -150,10 +150,10 @@ before a request reaches a domain.
 | 3002 | INVALID_ROUTE | 2 | NOT_APPLIED | 3001 | |
 | 3003 | INVALID_PATTERN | 3 | NOT_APPLIED | 3002 | Every pattern grammar error, including the malformed wildcard shapes that were 3005 |
 | 3004 | REGISTRATION_LIMIT | 4 | NOT_APPLIED | 3003 | |
-| 3005 | BUSY | 5 | NOT_APPLIED | 3006 | Also the answer to an `ACK_REQUESTED` PUBLISH the broker dropped |
+| 3005 | BUSY | 5 | NOT_APPLIED | 3006 | Also the answer to an `ACK_REQUESTED` PUBLISH that the broker refused for every subscriber. One that only some subscribers miss is a success |
 | 3006 | BACKEND | 6 | INDETERMINATE | 3005 | |
 | 3007 | TIMEOUT | 7 | INDETERMINATE | new | |
-| 3008 | BAD_REQUEST | 8 | NOT_APPLIED | new | |
+| 3008 | BAD_REQUEST | 8 | NOT_APPLIED | new | The payload cannot be decoded |
 | 3009 | NOT_FOUND | 9 | NOT_APPLIED | new | |
 | 3010 | UNSUPPORTED | 10 | NOT_APPLIED | new | |
 | 3050 | TRANSPORT_CLOSED | 0 | NOT_APPLIED | 3004 | The subscriber's transport closed before delivery |

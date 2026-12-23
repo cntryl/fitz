@@ -273,12 +273,25 @@ queue is declared empty. Watches are readiness hints, not delivery or replay.
 
 Notice is ephemeral fanout. Exact subscriptions use a direct map and wildcard
 subscriptions use the shared trie. Publishing is proportional to matching
-registrations plus delivery cost. A delivery job carries at most 64 targets,
-and each family delivery queue holds at most 64 jobs plus the one currently
-being delivered. Larger fanouts are split into bounded jobs; if the queue fills,
-some batches may be dropped and the delivery-drop metric increments once for
-that publish. Delivery remains best-effort. No catalog, cursor, watermark, or
-replay state is created.
+registrations plus delivery cost, and does not depend on other subscriptions.
+
+The family actor hands each publish, with all its targets, to the family's
+delivery thread and never waits for a subscriber. The backlog in front of that
+thread is bounded: a publish is refused while 65,536 deliveries or 64 MiB of
+messages wait. It is accepted or refused for all its targets, whatever their
+number, so the backlog exceeds a bound by one publish at most and an idle broker
+offers a publish to its whole audience. A refused publish adds one to
+`fitz_notice_delivery_drops_total` for each target, and answers `BUSY` when the
+publisher asked for an acknowledgement.
+
+The delivery thread finishes one publish before it starts the next, which keeps
+the publish order for each subscriber. It offers the publish to every target
+first. Then it retries the sessions whose mailbox was full, for at most 5 ms per
+publish, or once if 64 publishes are queued behind it. A session that stays full
+loses the message, counts one drop, and is offered later messages without any
+wait until it accepts one again. A session that stops reading therefore loses
+only its own messages. Delivery remains best-effort. No catalog, cursor,
+watermark, or replay state is created.
 
 ### 7.4 RPC
 

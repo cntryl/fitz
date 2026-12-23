@@ -2,106 +2,81 @@
 //! index in response to a client request.
 
 use super::{
-    subscription_limit_error, Arc, NoticeFamilyState, NoticeSubscription, Ordering,
-    RoutedSubscriptionSet,
+    subscription_limit_error, Arc, NoticeFamilyState, NoticeSubscriber, NoticeSubscription,
+    Ordering, PublishOutcome,
 };
+use crate::control::admin::SubscriptionRecord;
+use crate::domain::NoticeClientError;
 
 impl NoticeFamilyState {
+    /// Ends a subscription whose id never reached the client.
     pub(super) fn rollback_undeliverable_subscribe(
         &mut self,
-        family_id: fitz_core::runtime::routing::RouteFamily,
         session_id: u64,
         response: &crate::domain::NoticeResponse,
-    ) -> bool {
-        let crate::domain::NoticeResponse::SubscribeOk { subscription_id } = response else {
-            return false;
-        };
-        let removed = {
-            let families = &mut self.families;
-            let removed = families.get_mut(&family_id).is_some_and(|state| {
-                state.remove_subscription_for_session(family_id, session_id, *subscription_id)
-            });
-            if families
-                .get(&family_id)
-                .is_some_and(RoutedSubscriptionSet::is_empty)
-            {
-                families.remove(&family_id);
-            }
-            removed
-        };
-        if removed {
-            self.mark_admin_snapshot_dirty();
+    ) {
+        if let crate::domain::NoticeResponse::SubscribeOk { subscription_id } = response {
+            self.remove_subscription(session_id, *subscription_id);
         }
-        removed
     }
 
+    /// Returns the answer, and whether it announces a new subscription.
     pub(super) fn dispatch_notice_message(
         &mut self,
         notice_msg: crate::domain::protocol::NotificationMessage,
         trace_context: Option<&bytes::Bytes>,
-    ) -> (Option<crate::domain::NoticeResponse>, bool) {
+    ) -> (crate::domain::NoticeResponse, bool) {
         use crate::domain::protocol::NotificationMessage;
         use crate::domain::NoticeResponse;
 
         match notice_msg {
             NotificationMessage::Publish(pub_msg) => {
-                self.publish_route_payload(
+                let outcome = self.publish_route_payload(
                     pub_msg.family_id,
                     &pub_msg.route,
                     &pub_msg.payload,
                     trace_context,
                 );
-                (None, false)
+                let response = match outcome {
+                    PublishOutcome::NoSubscribers | PublishOutcome::Accepted => NoticeResponse::Ok,
+                    PublishOutcome::Refused => NoticeResponse::Error(NoticeClientError::busy(
+                        "too many notifications are waiting for delivery",
+                    )),
+                };
+                (response, false)
             }
             NotificationMessage::Subscribe(sub_msg) => self.handle_subscribe_message(&sub_msg),
             NotificationMessage::Unsubscribe(unsub_msg) => {
-                let family_id = unsub_msg.family_id;
-                let families = &mut self.families;
-                let removed = if let Some(state) = families.get_mut(&family_id) {
-                    let removed = state.remove_subscription_for_session(
-                        unsub_msg.family_id,
-                        unsub_msg.session_id.0,
-                        unsub_msg.subscription_id,
-                    );
-                    if state.is_empty() {
-                        families.remove(&family_id);
-                    }
-                    removed
-                } else {
-                    false
-                };
-                if removed {
+                if self.remove_subscription(unsub_msg.session_id.0, unsub_msg.subscription_id) {
                     self.counter_add("fitz_notice_unsubscribes_total", 1);
                 }
-                (Some(NoticeResponse::Ok), removed)
+                (NoticeResponse::Ok, false)
             }
             NotificationMessage::UnsubscribeAll(unsub_all) => {
                 let session_id = unsub_all.session_id.0;
-                let removed = self.unsubscribe_all_for_session(session_id);
+                self.unsubscribe_all_for_session(session_id);
                 tracing::debug!(
                     domain = "notice",
                     session = session_id,
                     "All subscriptions removed for session"
                 );
-                (Some(NoticeResponse::Ok), removed > 0)
+                (NoticeResponse::Ok, false)
             }
-            NotificationMessage::Deliver(_) => (Some(NoticeResponse::Ok), false),
+            NotificationMessage::Deliver(_) => (NoticeResponse::Ok, false),
         }
     }
 
     fn handle_subscribe_message(
         &mut self,
         sub_msg: &crate::domain::protocol::SubscribeMessage,
-    ) -> (Option<crate::domain::NoticeResponse>, bool) {
+    ) -> (crate::domain::NoticeResponse, bool) {
         if let Some(response) = self.try_reuse_existing(sub_msg) {
-            return (Some(response), false);
+            return (response, false);
         }
-        let compiled = match Self::compile_pattern(sub_msg) {
-            Ok(compiled) => compiled,
-            Err(response) => return (Some(response), false),
-        };
-        let (response, state_changed) = self.allocate_and_insert(sub_msg, compiled);
-        (Some(response), state_changed)
+        match Self::compile_pattern(sub_msg) {
+            Ok(compiled) => self.allocate_and_insert(sub_msg, compiled),
+            Err(response) => (response, false),
+        }
     }
 
     fn compile_pattern(
@@ -149,61 +124,74 @@ impl NoticeFamilyState {
     ) -> (crate::domain::NoticeResponse, bool) {
         use crate::domain::NoticeResponse;
 
-        let families = &mut self.families;
-        let session_subscription_count = families
+        let session_id = sub_msg.session_id.0;
+        let session_subscription_count = self
+            .families
             .values()
-            .map(|state| state.subscription_count_for_session(sub_msg.session_id.0))
+            .map(|state| state.subscription_count_for_session(session_id))
             .sum::<usize>();
-        let state = families.entry(sub_msg.family_id).or_default();
-
-        let (response, state_changed) = if let Some(error) =
+        if let Some(error) = self.families.get(&sub_msg.family_id).and_then(|state| {
             subscription_limit_error(state, session_subscription_count, sub_msg, &compiled)
-        {
-            (error, false)
-        } else {
-            let Ok(new_id) =
-                self.next_sub_id
-                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-                        current.checked_add(1)
-                    })
-            else {
-                let state_empty = state.is_empty();
-                if state_empty {
-                    families.remove(&sub_msg.family_id);
-                }
-                return (
-                    NoticeResponse::Error(crate::domain::NoticeClientError::backend(
-                        "subscription ID space exhausted",
-                    )),
-                    false,
-                );
-            };
-            state.insert(
-                sub_msg.family_id,
-                NoticeSubscription {
-                    pattern: compiled,
-                    pattern_route: Arc::from(sub_msg.pattern.as_str()),
-                    session_id: sub_msg.session_id.0,
-                    subscription_id: new_id,
-                    subscriber: sub_msg.subscriber.clone(),
-                },
+        }) {
+            return (error, false);
+        }
+        let Ok(new_id) =
+            self.next_sub_id
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                    current.checked_add(1)
+                })
+        else {
+            return (
+                NoticeResponse::Error(NoticeClientError::backend(
+                    "subscription ID space exhausted",
+                )),
+                false,
             );
-
-            tracing::debug!(
-                domain = "notice",
-                session = sub_msg.session_id.0,
-                subscription_id = new_id,
-                pattern = sub_msg.pattern.as_str(),
-                "Notice subscription added"
-            );
-            (
-                NoticeResponse::SubscribeOk {
-                    subscription_id: new_id,
-                },
-                true,
-            )
         };
+        let pattern = sub_msg.pattern.as_str();
+        let record =
+            SubscriptionRecord::new(sub_msg.family_id.as_u64(), new_id, session_id, pattern);
+        let subscription = NoticeSubscription {
+            pattern: compiled,
+            pattern_route: Arc::from(pattern),
+            subscription_id: new_id,
+            subscriber: self.subscriber(sub_msg),
+            record: Arc::new(record),
+        };
+        self.insert_subscription(sub_msg.family_id, subscription);
 
-        (response, state_changed)
+        tracing::debug!(
+            domain = "notice",
+            session = session_id,
+            subscription_id = new_id,
+            pattern,
+            "Notice subscription added"
+        );
+        (
+            NoticeResponse::SubscribeOk {
+                subscription_id: new_id,
+            },
+            true,
+        )
+    }
+
+    /// The session's shared delivery state, taken from its other subscriptions.
+    fn subscriber(
+        &self,
+        sub_msg: &crate::domain::protocol::SubscribeMessage,
+    ) -> Arc<NoticeSubscriber> {
+        let session_id = sub_msg.session_id.0;
+        self.families
+            .values()
+            .flat_map(|state| state.values_for_session(session_id))
+            .map(|subscription| &subscription.subscriber)
+            .find(|subscriber| subscriber.address == sub_msg.subscriber)
+            .cloned()
+            .unwrap_or_else(|| {
+                Arc::new(NoticeSubscriber::new(
+                    session_id,
+                    sub_msg.subscriber.clone(),
+                ))
+            })
     }
 }

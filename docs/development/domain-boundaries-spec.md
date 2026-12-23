@@ -309,10 +309,17 @@ Notice guarantees:
 - live delivery attempts to subscriptions that are active when fanout is computed
 - subscription isolation by RouteFamily and live subscription identity
 - current-process fanout
+- publish order for each subscriber, among the messages it receives
+- a subscriber that stops reading does not cost other subscribers messages
 - duplicate subscribe registration does not create duplicate logical deliveries
+
+A family whose delivery backlog is full refuses a publish for all its
+subscribers, so a refused publish can be sent again without duplicates. See
+[routing-design.md](routing-design.md#73-notice) for the bounds.
 
 Notice does NOT guarantee:
 
+- delivery to a subscriber whose mailbox stays full
 - delivery after disconnect
 - durable delivery
 - replay or backfill

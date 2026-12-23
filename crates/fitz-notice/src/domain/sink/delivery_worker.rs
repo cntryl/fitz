@@ -1,39 +1,37 @@
-use super::model::{NoticeDeliveryTarget, NoticeDeliveryTargets};
+//! The family's delivery thread, and the bounded backlog in front of it.
+//!
+//! The family thread hands over one job for each publish and never waits. The
+//! delivery thread takes the jobs in order and finishes one before it starts the
+//! next, so every subscriber gets notifications in publish order.
+
+use super::model::{usize_to_u64, NoticeDeliveryTarget};
+use super::NoticeMetrics;
 use bytes::Bytes;
 use fitz_core::runtime::routing::{Route, RouteFamily};
 use fitz_core::runtime::{DeliveryError, Envelope, RouteError, Router};
-use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Maximum retry window after a subscriber reports mailbox backpressure.
+/// Longest wait, for one publish, for subscribers whose mailbox is full.
 const NOTICE_MAILBOX_RETRY_TIMEOUT: Duration = Duration::from_millis(5);
-const NOTICE_DELIVERY_WORKER_CAPACITY: usize = 64;
-const NOTICE_DELIVERY_TARGETS_PER_JOB: usize = 64;
+/// Publishes that may queue up behind such a wait before it ends early.
+const NOTICE_PATIENT_PUBLISHES: usize = 64;
+/// Deliveries that may wait before another publish is refused.
+pub(super) const NOTICE_BACKLOG_DELIVERIES: usize = 65_536;
+/// Bytes of messages that may wait before another publish is refused.
+const NOTICE_BACKLOG_BYTES: usize = 64 * 1024 * 1024;
 
-pub(super) fn push_notice_delivery_target(
-    targets: &mut NoticeDeliveryTargets,
-    target: NoticeDeliveryTarget,
-) -> Option<NoticeDeliveryTargets> {
-    targets.push(target);
-    (targets.len() == NOTICE_DELIVERY_TARGETS_PER_JOB).then(|| std::mem::take(targets))
-}
-
-pub(super) fn flush_notice_delivery_targets(
-    targets: &mut NoticeDeliveryTargets,
-) -> Option<NoticeDeliveryTargets> {
-    (!targets.is_empty()).then(|| std::mem::take(targets))
-}
-
+/// One publish and everybody who should get it.
 pub(super) struct NoticeDeliveryJob {
-    targets: NoticeDeliveryTargets,
+    targets: Vec<NoticeDeliveryTarget>,
     route: Route,
     payload: Bytes,
     trace_context: Option<Bytes>,
 }
 
 impl NoticeDeliveryJob {
-    pub(super) fn new(targets: NoticeDeliveryTargets, route: Route, payload: Bytes) -> Self {
+    pub(super) fn new(targets: Vec<NoticeDeliveryTarget>, route: Route, payload: Bytes) -> Self {
         Self {
             targets,
             route,
@@ -48,69 +46,94 @@ impl NoticeDeliveryJob {
         self
     }
 
-    pub(super) fn target_count(&self) -> usize {
-        self.targets.len()
+    /// What the message itself occupies while it waits.
+    fn bytes(&self) -> usize {
+        let trace_context = self.trace_context.as_ref().map_or(0, Bytes::len);
+        self.payload.len() + self.route.as_str().len() + trace_context
     }
 }
 
-pub(super) fn spawn_notice_delivery_worker(
-    router: Arc<Router>,
-    family: RouteFamily,
-    metrics: Option<crate::domain::metrics::NoticeMetrics>,
-) -> std::io::Result<crossbeam_channel::Sender<NoticeDeliveryJob>> {
-    let (sender, receiver) =
-        crossbeam_channel::bounded::<NoticeDeliveryJob>(NOTICE_DELIVERY_WORKER_CAPACITY);
-    std::thread::Builder::new()
-        .name(format!("fitz-notice-delivery-{}", family.as_u64()))
-        .spawn(move || {
-            while let Ok(job) = receiver.recv() {
-                for target in &job.targets {
-                    deliver_notice(&router, target, &job, metrics.as_ref());
+/// What waits for the delivery thread.
+///
+/// Only the family thread adds, so nothing can fill the room that it just saw.
+#[derive(Default)]
+struct NoticeBacklog {
+    deliveries: AtomicUsize,
+    bytes: AtomicUsize,
+}
+
+impl NoticeBacklog {
+    /// Whether another publish may wait, whatever its size. An audience larger
+    /// than the whole backlog is therefore still served, and the backlog exceeds
+    /// its bounds by one publish at most.
+    fn has_room(&self) -> bool {
+        self.deliveries.load(Ordering::Relaxed) < NOTICE_BACKLOG_DELIVERIES
+            && self.bytes.load(Ordering::Relaxed) < NOTICE_BACKLOG_BYTES
+    }
+
+    fn add(&self, job: &NoticeDeliveryJob) {
+        self.deliveries
+            .fetch_add(job.targets.len(), Ordering::Relaxed);
+        self.bytes.fetch_add(job.bytes(), Ordering::Relaxed);
+    }
+
+    fn remove(&self, job: &NoticeDeliveryJob) {
+        self.deliveries
+            .fetch_sub(job.targets.len(), Ordering::Relaxed);
+        self.bytes.fetch_sub(job.bytes(), Ordering::Relaxed);
+    }
+}
+
+/// The family thread's side of its delivery thread, which ends after the
+/// backlog when this is dropped.
+pub(super) struct NoticeDeliveryWorker {
+    jobs: crossbeam_channel::Sender<NoticeDeliveryJob>,
+    backlog: Arc<NoticeBacklog>,
+}
+
+impl NoticeDeliveryWorker {
+    pub(super) fn spawn(
+        router: Arc<Router>,
+        family: RouteFamily,
+        metrics: Option<NoticeMetrics>,
+    ) -> std::io::Result<Self> {
+        // The backlog bounds this channel. Every job has at least one delivery.
+        let (jobs, receiver) = crossbeam_channel::unbounded::<NoticeDeliveryJob>();
+        let backlog = Arc::new(NoticeBacklog::default());
+        let worker_backlog = backlog.clone();
+        std::thread::Builder::new()
+            .name(format!("fitz-notice-delivery-{}", family.as_u64()))
+            .spawn(move || {
+                while let Ok(job) = receiver.recv() {
+                    worker_backlog.remove(&job);
+                    let can_wait = || receiver.len() < NOTICE_PATIENT_PUBLISHES;
+                    let timeout = NOTICE_MAILBOX_RETRY_TIMEOUT;
+                    deliver_job(&router, &job, timeout, can_wait, metrics.as_ref());
                 }
-            }
-        })?;
-    Ok(sender)
-}
-
-pub(super) fn notice_delivery_worker(
-    workers: &mut HashMap<RouteFamily, crossbeam_channel::Sender<NoticeDeliveryJob>>,
-    router: &Arc<Router>,
-    family: RouteFamily,
-    metrics: Option<&crate::domain::metrics::NoticeMetrics>,
-) -> Option<crossbeam_channel::Sender<NoticeDeliveryJob>> {
-    if let Some(worker) = workers.get(&family) {
-        return Some(worker.clone());
+            })?;
+        Ok(Self { jobs, backlog })
     }
 
-    match spawn_notice_delivery_worker(router.clone(), family, metrics.cloned()) {
-        Ok(worker) => {
-            workers.insert(family, worker.clone());
-            Some(worker)
+    /// Hands over a publish for all its subscribers, or refuses it for all of
+    /// them. Returns whether it was accepted.
+    pub(super) fn accept(&self, job: NoticeDeliveryJob) -> bool {
+        if !self.backlog.has_room() {
+            return false;
         }
-        Err(error) => {
-            tracing::error!(
-                domain = "notice",
-                route_family = family.as_u64(),
-                error = %error,
-                "Notice delivery worker spawn failed"
-            );
-            None
-        }
+        self.backlog.add(&job);
+        self.jobs.send(job).is_ok()
     }
 }
 
-/// Record a dropped delivery on the sink's own collector when one was injected,
+/// Record dropped deliveries on the sink's own collector when one was injected,
 /// and on the process-global collector otherwise.
 ///
 /// A sink given its own collector must see every one of its drops there. Writing
 /// only to the global collector made an injected collector silently incomplete,
 /// and made any assertion on the global count depend on what every other live
 /// Notice sink in the process happened to be doing.
-pub(super) fn record_delivery_drops(
-    metrics: Option<&crate::domain::metrics::NoticeMetrics>,
-    count: usize,
-) {
-    let count = u64::try_from(count).unwrap_or(u64::MAX);
+pub(super) fn record_delivery_drops(metrics: Option<&NoticeMetrics>, count: usize) {
+    let count = usize_to_u64(count);
     match metrics {
         Some(metrics) => metrics.record_delivery_drops(count),
         None => fitz_core::observability::counter_add(
@@ -120,83 +143,81 @@ pub(super) fn record_delivery_drops(
     }
 }
 
-fn deliver_notice(
+enum Attempt {
+    Accepted,
+    Full,
+    Failed,
+}
+
+/// Offers one publish to every subscriber, then waits for the full ones.
+///
+/// All of them share one wait of up to `timeout`. A subscriber that stays full is
+/// not waited for again until it accepts something, so a session that stopped
+/// reading costs the others one wait, not one for each message. Sessions that
+/// read slowly can cause many waits, so a wait also ends when `can_wait` says
+/// that too much is queued behind it. Each full subscriber that is not known to
+/// be stalled still gets a second attempt.
+pub(super) fn deliver_job(
     router: &Router,
-    target: &NoticeDeliveryTarget,
     job: &NoticeDeliveryJob,
-    metrics: Option<&crate::domain::metrics::NoticeMetrics>,
-) {
-    deliver_with_retry(router, &target.subscriber, metrics, || {
-        build_notify_envelope(target, job)
-    });
-}
-
-pub(super) fn deliver_with_retry(
-    router: &Router,
-    subscriber: &fitz_core::runtime::routing::RouteAddress,
-    metrics: Option<&crate::domain::metrics::NoticeMetrics>,
-    build_envelope: impl Fn() -> Envelope,
-) {
-    deliver_with_retry_for(
-        router,
-        subscriber,
-        NOTICE_MAILBOX_RETRY_TIMEOUT,
-        metrics,
-        build_envelope,
-    );
-}
-
-#[cfg(test)]
-pub(super) fn deliver_with_retry_for_test(
-    router: &Router,
-    subscriber: &fitz_core::runtime::routing::RouteAddress,
     timeout: Duration,
-    build_envelope: impl Fn() -> Envelope,
+    can_wait: impl Fn() -> bool,
+    metrics: Option<&NoticeMetrics>,
 ) {
-    deliver_with_retry_for(router, subscriber, timeout, None, build_envelope);
-}
-
-fn deliver_with_retry_for(
-    router: &Router,
-    subscriber: &fitz_core::runtime::routing::RouteAddress,
-    timeout: Duration,
-    metrics: Option<&crate::domain::metrics::NoticeMetrics>,
-    build_envelope: impl Fn() -> Envelope,
-) {
-    let deadline = Instant::now() + timeout;
-    let mut attempts = 0_u32;
-
-    loop {
-        attempts += 1;
-        let envelope = build_envelope();
-        let subscriber_sink = router.resolve_sink(subscriber);
-        let result = if let Some(sink) = subscriber_sink.as_ref() {
-            router.route_to_resolved_sink(envelope, sink)
-        } else {
-            router.route(envelope)
-        };
-
-        match result {
-            Ok(()) => return,
-            // Always give a transient full mailbox one more attempt. The
-            // deadline bounds how long we keep trying, but a subscriber that
-            // was full for a microsecond should not lose its delivery just
-            // because this thread happened to be descheduled past the deadline
-            // between the two attempts.
-            Err(RouteError::DeliveryFailed(_, DeliveryError::MailboxFull { .. }))
-                if attempts == 1 || Instant::now() < deadline =>
-            {
-                std::thread::yield_now();
-            }
-            Err(_) => {
-                record_delivery_drops(metrics, 1);
-                return;
-            }
+    let mut dropped = 0;
+    let mut full = Vec::new();
+    for target in &job.targets {
+        match attempt(router, job, target) {
+            Attempt::Accepted => {}
+            Attempt::Full if !target.subscriber.is_stalled() => full.push(target),
+            Attempt::Full | Attempt::Failed => dropped += 1,
         }
+    }
+
+    let deadline = Instant::now() + timeout;
+    let mut is_second_attempt = true;
+    while !full.is_empty() && (is_second_attempt || (can_wait() && Instant::now() < deadline)) {
+        is_second_attempt = false;
+        std::thread::yield_now();
+        full.retain(|target| match attempt(router, job, target) {
+            Attempt::Accepted => false,
+            Attempt::Full => true,
+            Attempt::Failed => {
+                dropped += 1;
+                false
+            }
+        });
+    }
+    for target in &full {
+        target.subscriber.set_stalled(true);
+    }
+
+    dropped += full.len();
+    if dropped > 0 {
+        record_delivery_drops(metrics, dropped);
+    }
+}
+
+fn attempt(router: &Router, job: &NoticeDeliveryJob, target: &NoticeDeliveryTarget) -> Attempt {
+    let envelope = build_notify_envelope(target, job);
+    // Resolved every time, because the session's route can change between attempts.
+    let result = match router.resolve_sink(&target.subscriber.address) {
+        Some(sink) => router.route_to_resolved_sink(envelope, &sink),
+        None => router.route(envelope),
+    };
+    match result {
+        Ok(()) => {
+            target.subscriber.set_stalled(false);
+            target.record.count_received();
+            Attempt::Accepted
+        }
+        Err(RouteError::DeliveryFailed(_, DeliveryError::MailboxFull { .. })) => Attempt::Full,
+        Err(_) => Attempt::Failed,
     }
 }
 
 fn build_notify_envelope(target: &NoticeDeliveryTarget, job: &NoticeDeliveryJob) -> Envelope {
+    let subscriber = &target.subscriber;
     let (route, payload) = (&job.route, &job.payload);
     #[cfg(test)]
     let notification = {
@@ -210,61 +231,23 @@ fn build_notify_envelope(target: &NoticeDeliveryTarget, job: &NoticeDeliveryJob)
             payload.as_ref(),
         );
         FrameContext::new(
-            target.session_id,
+            subscriber.session_id,
             ChannelId::Sub,
             MessageType::new(504),
             payload.into(),
-            *target.subscriber.family(),
+            *subscriber.address.family(),
         )
     };
 
     #[cfg(not(test))]
     let notification = crate::domain::NoticeClientNotification::new(
-        target.session_id,
-        *target.subscriber.family(),
+        subscriber.session_id,
+        *subscriber.address.family(),
         target.subscription_id,
         route.clone(),
         payload.clone(),
     )
     .with_trace_context(job.trace_context.clone());
 
-    Envelope::new(target.subscriber.clone(), notification)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{flush_notice_delivery_targets, push_notice_delivery_target};
-    use crate::domain::sink::model::{NoticeDeliveryTarget, NoticeDeliveryTargets};
-    use fitz_core::runtime::routing::{Route, RouteAddress, RouteFamily};
-
-    #[test]
-    fn should_keep_notice_delivery_batches_within_job_target_limit() {
-        // Arrange
-        let family = RouteFamily::new(1);
-        let mut targets = NoticeDeliveryTargets::new();
-        let mut batch_sizes = Vec::new();
-
-        // Act
-        for session_id in 1..=130 {
-            if let Some(batch) = push_notice_delivery_target(
-                &mut targets,
-                NoticeDeliveryTarget {
-                    session_id,
-                    subscription_id: session_id,
-                    subscriber: RouteAddress::new(
-                        family,
-                        Route::new(format!("inbox://session/{session_id}")),
-                    ),
-                },
-            ) {
-                batch_sizes.push(batch.len());
-            }
-        }
-        if let Some(batch) = flush_notice_delivery_targets(&mut targets) {
-            batch_sizes.push(batch.len());
-        }
-
-        // Assert
-        assert_eq!(batch_sizes, [64, 64, 2]);
-    }
+    Envelope::new(subscriber.address.clone(), notification)
 }
