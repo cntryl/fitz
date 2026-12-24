@@ -9,7 +9,7 @@ use crate::api::admin::troubleshooting::PressureTotals;
 /// why a lane is under pressure now.
 pub(super) fn add_recent_causes(lanes: &mut [TopologyLane], recent: &PressureTotals) {
     let own = &recent.lanes;
-    let causes: [(&str, &str, &str, u64); 18] = [
+    let causes: [(&str, &str, &str, u64); 19] = [
         ("queue", "failures", "Failures", own.queue_failures),
         (
             "queue",
@@ -30,7 +30,18 @@ pub(super) fn add_recent_causes(lanes: &mut [TopologyLane], recent: &PressureTot
             "Backpressure",
             recent.rpc_backpressure_rejects,
         ),
-        ("rpc", "failures", "Failures", own.rpc_failures),
+        (
+            "rpc",
+            "lost_worker_calls",
+            "Calls that lost their worker",
+            own.rpc_lost_worker_calls,
+        ),
+        (
+            "rpc",
+            "failed_families",
+            "Failed route families",
+            own.rpc_failed_families,
+        ),
         (
             "rpc",
             "missing_pending",

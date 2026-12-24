@@ -22,7 +22,8 @@ pub(crate) struct LaneTotals {
     pub(crate) queue_failures: u64,
     pub(crate) queue_notify_drops: u64,
     pub(crate) queue_complete_rejected: u64,
-    pub(crate) rpc_failures: u64,
+    pub(crate) rpc_lost_worker_calls: u64,
+    pub(crate) rpc_failed_families: u64,
     pub(crate) notice_failures: u64,
     pub(crate) notice_wildcard_rejects: u64,
     pub(crate) stream_failures: u64,
@@ -39,7 +40,8 @@ impl LaneTotals {
             queue_failures: runtime.queue_failure_total(),
             queue_notify_drops: runtime.queue_notify_drops_total(),
             queue_complete_rejected: runtime.queue_complete_rejected_total(),
-            rpc_failures: runtime.rpc_failure_total(),
+            rpc_lost_worker_calls: runtime.rpc_lost_worker_calls_total(),
+            rpc_failed_families: runtime.rpc_failed_families_total(),
             notice_failures: runtime.notice_failure_total(),
             notice_wildcard_rejects: runtime.notice_wildcard_limit_rejects_total(),
             stream_failures: runtime.stream_failure_total(),
@@ -63,7 +65,12 @@ impl LaneTotals {
             queue_complete_rejected: self
                 .queue_complete_rejected
                 .saturating_sub(earlier.queue_complete_rejected),
-            rpc_failures: self.rpc_failures.saturating_sub(earlier.rpc_failures),
+            rpc_lost_worker_calls: self
+                .rpc_lost_worker_calls
+                .saturating_sub(earlier.rpc_lost_worker_calls),
+            rpc_failed_families: self
+                .rpc_failed_families
+                .saturating_sub(earlier.rpc_failed_families),
             notice_failures: self.notice_failures.saturating_sub(earlier.notice_failures),
             notice_wildcard_rejects: self
                 .notice_wildcard_rejects

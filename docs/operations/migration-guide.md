@@ -124,13 +124,18 @@ use these values:
 | --- | --- |
 | `fitz_rpc_success_total`, `success_total` in the RPC stats | Lower. A call that times out, loses its worker, is cancelled, or is still running no longer counts. A call counts when it ends, not when it starts. |
 | `fitz_rpc_failure_total`, `failure_total` in the RPC stats | Higher. Timeouts, lost workers, and calls that waited and were then refused now count, as do calls that a failed route family leaves behind or refuses. A stream that breaks off no longer counts as a success as well. |
-| `fitz_rpc_requests_total`, `requests_total` in the RPC stats | Slightly higher. Calls that are refused before they reach the RPC domain now count, and count as failures: no permission, a full family queue, or a failed route family. |
+| `fitz_rpc_requests_total`, `requests_total` in the RPC stats | Slightly higher. Calls that are refused before they reach the RPC domain now count, and count as failures: no permission, a full family queue, a failed or late route family, or too many open requests on the connection. |
 | `fitz_rpc_latency_ms` | Higher. It covered only the time until a call was accepted. It now runs from the request to its final answer. |
-| `fitz_rpc_cancelled_total` | New. Calls whose caller cancelled them or disconnected. They are neither successes nor failures. |
+| Average latency of a worker, and the latency buckets in the RPC stats | Slightly higher under load. It now includes the time that a call waits before its route family handles it. |
+| `fitz_rpc_cancelled_total`, `cancelled_total` in the RPC stats | New. Calls whose caller cancelled them or disconnected. They are neither successes nor failures. |
 
 An error rate that looked healthy during timeouts or worker losses will now show
-them. See [RPC call outcomes](observability.md#rpc-call-outcomes) for what each
-counter covers.
+them. Do not add `fitz_rpc_request_timeouts_total` to the failures, because they
+contain it. See [RPC call outcomes](observability.md#rpc-call-outcomes) for what
+each counter covers.
+
+In the topology, refused calls no longer mark the RPC lane as under pressure.
+Timeouts, lost workers, missing capacity and failed route families still do.
 
 ## Stream clients that follow an empty or caught-up stream
 

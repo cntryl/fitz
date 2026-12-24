@@ -796,6 +796,7 @@ export type RpcStats = {
   "requests_total": number;
   "success_total": number;
   "failure_total": number;
+  "cancelled_total": number;
   "request_timeouts_total": number;
   "backpressure_rejects_total": number;
   "duplicate_correlation_rejects_total": number;
