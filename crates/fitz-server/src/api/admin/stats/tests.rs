@@ -178,10 +178,13 @@ fn should_list_the_messages_of_a_failed_queue_family_as_unknown() {
 }
 
 #[test]
-fn should_list_the_oldest_claim_age_of_a_failed_schedule_family_as_unknown() {
+fn should_list_the_pending_claims_of_a_failed_schedule_family_as_unknown() {
     // Arrange
     let fixture = crate::testkit::create_domain_runtime_fixture();
     let runtime = fixture.runtime();
+    let pointer = "/domains/schedule/pending_fire_claims".to_string();
+    let healthy = super::build_family_stats(&runtime, 1);
+    assert!(!healthy.unavailable_fields.contains(&pointer));
     runtime.panic_schedule_actor_for_failpoint();
 
     // Act
@@ -190,7 +193,6 @@ fn should_list_the_oldest_claim_age_of_a_failed_schedule_family_as_unknown() {
     });
 
     // Assert
-    let pointer = "/domains/schedule/oldest_pending_claim_age_seconds".to_string();
     assert!(stats.unavailable_fields.contains(&pointer));
 }
 

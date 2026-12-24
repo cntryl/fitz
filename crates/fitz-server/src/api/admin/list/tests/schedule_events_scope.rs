@@ -319,14 +319,22 @@ fn should_show_the_claims_of_a_busy_family_in_an_mcp_family_topology() {
 
     // Assert
     let answer = answer.expect("answer within the topology budget");
-    let claims_shown = answer["diagnostics"]["hotspots"]
+    let hints = answer["diagnostics"]["hotspots"]
         .as_array()
         .expect("entries")
         .iter()
-        .any(|entry| {
+        .find(|entry| {
             entry["domain"] == "schedule" && entry["family"] == 2 && entry["resource"].is_null()
-        });
-    assert!(claims_shown, "{}", answer["diagnostics"]);
+        })
+        .map(|entry| entry["explanation_hints"].clone());
+    assert_eq!(
+        hints,
+        Some(serde_json::json!([
+            "1 pending fire claim(s); the claims were not read"
+        ])),
+        "{}",
+        answer["diagnostics"]
+    );
 }
 
 #[test]

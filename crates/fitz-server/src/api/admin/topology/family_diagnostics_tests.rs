@@ -69,10 +69,36 @@ fn should_leave_another_failed_family_out_of_an_mcp_family_topology() {
     assert_eq!(topology["diagnostics"]["hotspots"], serde_json::json!([]));
 }
 
+/// The domains that the diagnostics of a topology have entries for.
+fn hotspot_domains(topology: &serde_json::Value) -> Vec<&str> {
+    topology["diagnostics"]["hotspots"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .filter_map(|entry| entry["domain"].as_str())
+        .collect()
+}
+
+/// [`family_two_busy`] with a dropped notification as well, which the broker
+/// counts for all families together. The whole broker shows both.
+fn broker_showing_what_family_one_must_not() -> (Runtime, NoticeDomain) {
+    let (runtime, notice) = family_two_busy();
+    *runtime.pressure_history.lock() = PressureHistory::starting_at(Instant::now());
+    crate::observability::metrics().counter_add(
+        crate::domains::notice::metrics::METRIC_DELIVERY_DROPS_TOTAL,
+        1,
+    );
+    let broker = mcp_topology_value(&runtime, None);
+    let domains = hotspot_domains(&broker);
+    assert!(domains.contains(&"rpc"), "{domains:?}");
+    assert!(domains.contains(&"notice"), "{domains:?}");
+    (runtime, notice)
+}
+
 #[test]
 fn should_leave_another_family_hotspot_out_of_a_family_topology() {
     // Arrange
-    let (runtime, _notice) = family_two_busy();
+    let (runtime, _notice) = broker_showing_what_family_one_must_not();
 
     // Act
     let topology = build_family_topology(&runtime, 1);
@@ -84,13 +110,13 @@ fn should_leave_another_family_hotspot_out_of_a_family_topology() {
 #[test]
 fn should_leave_another_family_hotspot_out_of_an_mcp_family_topology() {
     // Arrange
-    let (runtime, _notice) = family_two_busy();
+    let (runtime, _notice) = broker_showing_what_family_one_must_not();
 
     // Act
     let topology = mcp_topology_value(&runtime, Some(1));
 
     // Assert
-    assert_eq!(topology["diagnostics"]["hotspots"], serde_json::json!([]));
+    assert_eq!(hotspot_domains(&topology), Vec::<&str>::new());
 }
 
 #[test]
