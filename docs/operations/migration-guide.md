@@ -202,6 +202,32 @@ need an update. Storage failures still answer `2006`.
   `Admin path contains invalid percent encoding`, and `Admin path contains
   invalid UTF-8`.
 
+## Lease holders in admin views
+
+Admin views of a held lease used to give the broker's combined owner string,
+such as `session:1:worker-1`. They now give its two parts:
+
+| Value | Before | Now |
+| ----- | ------ | --- |
+| `owner_id` | `session:1:worker-1` | `worker-1` |
+| `owner_session_id` | `session:1:worker-1` | `1` |
+
+A holder that sent an empty owner id has `owner_id` `""` and `owner_session_id`
+`1`. This applies to `/lease/search`, where a waiter's `owner_id` changes in the
+same way, and to the lease results of `/search`, whose metadata gains
+`owner_id`. The Lease wire protocol is unchanged: QUERY still answers the
+combined string.
+
+In dashboards and scripts:
+
+- Read `owner_id` and `owner_session_id` as they are, and stop splitting either
+  one on `:`. To rebuild the old string, join `session:`, `owner_session_id`,
+  and, when `owner_id` is not empty, `:` and `owner_id`.
+- Change `owner` filters. `owner` matches a substring of the owner id or of the
+  session id, so `session:1` and `session:1:worker-1` now match nothing. Pass
+  `worker-1`, or `1` for a session. Because `1` also matches session `12` and
+  owner `worker-1`, compare `owner_session_id` for an exact session.
+
 ## Midge 0.11.0 to 0.11.2
 
 Stop the old broker cleanly and start the updated broker with the same storage
