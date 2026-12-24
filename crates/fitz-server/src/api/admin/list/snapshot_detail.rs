@@ -95,8 +95,7 @@ fn kv_snapshot_detail(
     let transactions = snapshot
         .kv_transactions
         .iter()
-        .filter(|item| path.matches(&item.realm, &item.area, &item.resource))
-        .count();
+        .filter(|item| path.matches(&item.realm, &item.area, &item.resource));
     let (families, truncated) = family.map_or_else(
         || {
             runtime

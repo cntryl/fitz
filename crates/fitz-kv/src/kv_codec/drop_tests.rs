@@ -13,7 +13,10 @@ fn payload(route: &str, tail: &[u8]) -> Vec<u8> {
     bytes
 }
 
-fn parse_drop_frame(family: RouteFamily, payload: &[u8]) -> Result<ParsedKvFrame, String> {
+fn parse_drop_frame(
+    family: RouteFamily,
+    payload: &[u8],
+) -> Result<ParsedKvFrame, crate::domain::KvError> {
     let ctx = FrameContext::new(
         7,
         ChannelId::Pub,

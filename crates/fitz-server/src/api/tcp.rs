@@ -175,6 +175,10 @@ impl TcpHandler {
                 continue;
             };
 
+            if let Some(outbound) = &self.outbound {
+                outbound.frame_arrived(received_at);
+            }
+
             debug!(
                 session_id = self.session_id,
                 frame_len = len,
@@ -256,6 +260,9 @@ impl TcpHandler {
                     session_id = self.session_id,
                     "TCP backpressure exceeded, closing session"
                 );
+                if let Some(outbound) = &self.outbound {
+                    outbound.last_frame_refused();
+                }
                 self.reject_unqueued_frame(&frame.frame)
             }
         }
@@ -489,6 +496,33 @@ mod tests {
         assert_eq!(result, Ok(()));
         assert_eq!(first, stamped_frame(b"first", received_at));
         assert_eq!(second, stamped_frame(b"second", received_at));
+    }
+
+    #[tokio::test]
+    async fn should_count_tcp_frame_as_unfinished_until_the_frame_loop_ends_it() {
+        // Arrange
+        use crate::api::outbound::SessionOutboundSink;
+        use crate::runtime::router::MailboxSink as _;
+        let (handler, mut rx) = test_handler().await;
+        let (tx, _outbound) = mpsc::channel(1);
+        let sink = Arc::new(SessionOutboundSink::new(tx));
+        let handler = handler.with_outbound(sink.clone());
+        let received_at = Instant::now();
+        let mut buffer = BytesMut::new();
+        append_record(&mut buffer, b"frame");
+
+        // Act
+        handler
+            .forward_complete_frames(&mut buffer, received_at)
+            .await
+            .unwrap();
+        let _ = rx.recv().await.unwrap();
+        let taken = sink.unfinished_frames_since();
+        drop(sink.begin_frame());
+        let ended = sink.unfinished_frames_since();
+
+        // Assert
+        assert_eq!([taken, ended], [Some(received_at), None]);
     }
 
     #[tokio::test]

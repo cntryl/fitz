@@ -23,8 +23,10 @@ pub(super) fn handle_realms_collection(
     if let Some(response) = stream_inventory_groups(scheme, runtime, family, None) {
         return response;
     }
-    let resources = resources_for_scheme(scheme, runtime.as_ref(), family);
-    super::json_response(list::collect_realms(&resources))
+    match resources_for_scheme(scheme, runtime.as_ref(), family) {
+        Ok(resources) => super::json_response(list::collect_realms(&resources)),
+        Err(error) => super::error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
+    }
 }
 
 pub(super) fn handle_areas_collection(
@@ -45,8 +47,10 @@ pub(super) fn handle_areas_collection(
     if let Some(response) = stream_inventory_groups(scheme, runtime, family, Some(realm)) {
         return response;
     }
-    let resources = resources_for_scheme(scheme, runtime.as_ref(), family);
-    super::json_response(list::collect_areas(&resources, realm))
+    match resources_for_scheme(scheme, runtime.as_ref(), family) {
+        Ok(resources) => super::json_response(list::collect_areas(&resources, realm)),
+        Err(error) => super::error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
+    }
 }
 
 fn stream_inventory_groups(
@@ -111,12 +115,10 @@ pub(super) fn handle_resources_collection(
     }
 
     if scheme == "kv" {
-        return super::json_response(list::collect_kv_resources(
-            runtime.as_ref(),
-            realm,
-            area,
-            family,
-        ));
+        return match list::collect_kv_resources(runtime.as_ref(), realm, area, family) {
+            Ok(collection) => super::json_response(collection),
+            Err(error) => super::error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
+        };
     }
 
     match scheme {
@@ -147,8 +149,10 @@ pub(super) fn handle_resources_collection(
         _ => {}
     }
 
-    let resources = resources_for_scheme(scheme, runtime.as_ref(), family);
-    super::json_response(list::collect_resources(&resources, realm, area))
+    match resources_for_scheme(scheme, runtime.as_ref(), family) {
+        Ok(resources) => super::json_response(list::collect_resources(&resources, realm, area)),
+        Err(error) => super::error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
+    }
 }
 
 pub(super) fn handle_resource_detail(
@@ -167,7 +171,10 @@ pub(super) fn handle_resource_detail(
 
     match crate::runtime::DomainKind::from_scheme(scheme) {
         Some(crate::runtime::DomainKind::Kv) => {
-            super::json_response(list::kv_detail(runtime.as_ref(), &path, queue_family))
+            match list::kv_detail(runtime.as_ref(), &path, queue_family) {
+                Ok(detail) => super::json_response(detail),
+                Err(error) => super::error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
+            }
         }
         Some(crate::runtime::DomainKind::Queue) => {
             super::json_response(list::queue_detail(runtime.as_ref(), &path, queue_family))
@@ -196,13 +203,16 @@ pub(super) fn handle_resource_detail(
     }
 }
 
+/// # Errors
+///
+/// Returns an error when the stored resources cannot be read.
 pub(super) fn resources_for_scheme(
     scheme: &str,
     runtime: &Runtime,
     family: Option<u64>,
-) -> Vec<list::ResourceRef> {
-    match crate::runtime::DomainKind::from_scheme(scheme) {
-        Some(crate::runtime::DomainKind::Kv) => list::kv_resources(runtime, family),
+) -> Result<Vec<list::ResourceRef>, String> {
+    Ok(match crate::runtime::DomainKind::from_scheme(scheme) {
+        Some(crate::runtime::DomainKind::Kv) => list::kv_resources(runtime, family)?,
         Some(crate::runtime::DomainKind::Queue) => list::queue_resources(runtime, family),
         Some(crate::runtime::DomainKind::Stream) => list::stream_resources(runtime, family),
         Some(crate::runtime::DomainKind::Lease) => list::lease_resources(runtime, family),
@@ -210,7 +220,7 @@ pub(super) fn resources_for_scheme(
         Some(crate::runtime::DomainKind::Notice) => list::notice_resources(runtime, family),
         Some(crate::runtime::DomainKind::Rpc) => list::rpc_resources(runtime, family),
         None => vec![],
-    }
+    })
 }
 
 pub(super) async fn handle_login<B>(

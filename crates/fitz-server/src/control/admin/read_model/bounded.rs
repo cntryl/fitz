@@ -64,7 +64,9 @@ impl AdminReadModel {
             };
         }
         let sessions = page!(self.sessions.read().scoped(family));
-        let kv_transactions = page!(self.kv.kv_transactions_rows().scoped(family));
+        let mut kv_transactions = self.kv.transaction_page(family, limit.saturating_add(1));
+        truncated |= kv_transactions.len() > limit;
+        kv_transactions.truncate(limit);
         let streams = page!(self.stream.streams_rows().scoped(family));
         let queues = page!(self.queue.queues_rows().scoped(family));
         let queue_inflight = page!(self.queue.queue_inflight_rows().scoped(family));

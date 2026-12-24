@@ -1,9 +1,10 @@
-//! Release of KV session state on disconnect.
+//! Release of KV session state.
 //!
 //! The cleanup protocol (mark-before-release, stale-request rejection) is
-//! owned by [`fitz_core::runtime::SessionScoped`]; this file only releases state.
+//! owned by [`fitz_core::runtime::SessionScoped`]; this file only releases state,
+//! also when the family itself stops or fails.
 
-use super::state::KvFamilyRuntime;
+use super::state::{KvFamilyRuntime, KvFamilyState};
 use fitz_core::runtime::{CleanedUpSessions, SessionScoped};
 
 impl SessionScoped for KvFamilyRuntime<'_> {
@@ -13,10 +14,16 @@ impl SessionScoped for KvFamilyRuntime<'_> {
 
     /// Remove all live KV state owned by a disconnected session.
     fn release_session_resources(&mut self, session_id: u64) {
-        self.core.actors.remove(&session_id);
-        self.core
-            .resource_locks
-            .retain(|_, owner| owner.session_id != session_id);
+        let mut ended: Vec<u64> = self
+            .core
+            .actors
+            .remove(&session_id)
+            .map(|actor| actor.transaction_ids().collect())
+            .unwrap_or_default();
+        ended.extend(self.core.parked_commits.discard_session(session_id));
+        for tx_id in ended {
+            self.forget_transaction(session_id, tx_id);
+        }
 
         {
             let watch_registries = &mut self.core.watch_registries;
@@ -31,10 +38,30 @@ impl SessionScoped for KvFamilyRuntime<'_> {
             session = session_id,
             "All KV transactions, resource locks, watches, and admin state released for session"
         );
-        self.core
-            .active_transactions
-            .remove_session(session_id, self.core.metrics.as_ref());
-        self.core.projection.remove_session_transactions(session_id);
         self.refresh_metrics_gauges();
+    }
+}
+
+impl KvFamilyRuntime<'_> {
+    /// End everything that is still open, because the family will never serve
+    /// another request. Its transactions would otherwise keep storage memory
+    /// that all families share, and its parked commits would stay unanswered.
+    pub(super) fn abandon(&mut self) {
+        self.abort_parked_commits();
+        let sessions: Vec<u64> = self.core.actors.keys().copied().collect();
+        for session_id in sessions {
+            self.release_session_resources(session_id);
+        }
+        // What is still locked belongs to a COMMIT that never returned.
+        let interrupted: Vec<_> = self.core.resource_locks.values().copied().collect();
+        for owner in interrupted {
+            self.forget_transaction(owner.session_id, owner.tx_id);
+        }
+    }
+}
+
+impl Drop for KvFamilyState {
+    fn drop(&mut self) {
+        KvFamilyRuntime { core: self }.abort_parked_commits();
     }
 }

@@ -121,6 +121,22 @@ pub enum KvMessage {
 }
 
 impl KvMessage {
+    /// The transaction this request continues. `BEGIN` and `GET_BATCH` have none.
+    #[must_use]
+    pub(crate) const fn tx_id(&self) -> Option<u64> {
+        match self {
+            Self::Begin { .. } | Self::GetBatch { .. } => None,
+            Self::Commit { tx_id, .. }
+            | Self::Rollback { tx_id, .. }
+            | Self::Get { tx_id, .. }
+            | Self::Put { tx_id, .. }
+            | Self::Insert { tx_id, .. }
+            | Self::Delete { tx_id, .. }
+            | Self::DeleteRange { tx_id, .. }
+            | Self::Scan { tx_id, .. } => Some(*tx_id),
+        }
+    }
+
     #[must_use]
     pub fn scope(&self) -> &KvResourceScope {
         match self {
@@ -193,13 +209,24 @@ pub enum KvSubscriptionMessage {
 #[derive(Debug, Clone)]
 pub struct KvClientRequest {
     pub meta: ClientFrameMeta,
-    pub frame: Result<KvClientFrame, String>,
+    pub frame: Result<KvClientFrame, KvError>,
+    /// When the broker received the request. Time that it then waits in the
+    /// broker does not make its transaction idle.
+    pub received_at: std::time::Instant,
 }
 
 impl KvClientRequest {
     #[must_use]
-    pub fn new(meta: ClientFrameMeta, frame: Result<KvClientFrame, String>) -> Self {
-        Self { meta, frame }
+    pub fn new(
+        meta: ClientFrameMeta,
+        frame: Result<KvClientFrame, KvError>,
+        received_at: std::time::Instant,
+    ) -> Self {
+        Self {
+            meta,
+            frame,
+            received_at,
+        }
     }
 }
 
@@ -404,6 +431,13 @@ pub enum KvError {
     /// Transaction conflict or abort (retryable)
     Conflict(String),
 
+    /// COMMIT ended the transaction before any of it was submitted. The client
+    /// can repeat the whole transaction.
+    Aborted(String),
+
+    /// The broker cannot take this request yet. Nothing was applied.
+    Busy(String),
+
     /// Backend storage unavailable
     BackendUnavailable(String),
 
@@ -413,7 +447,11 @@ pub enum KvError {
     /// Backend storage error
     BackendError(String),
 
-    /// The next batch result cannot fit the configured response payload budget.
+    /// A write reached storage and then failed like this. It may have been
+    /// applied, or may still be applied later.
+    OutcomeUnknown(Box<KvError>),
+
+    /// One stored row alone cannot fit the negotiated message size.
     ReadResponseTooLarge,
 }
 
@@ -444,12 +482,36 @@ impl std::fmt::Display for KvError {
             KvError::AlreadyExists => write!(f, "Key already exists"),
             KvError::ReadOnlyWrite => write!(f, "Cannot write in read-only transaction"),
             KvError::Conflict(msg) => write!(f, "Transaction conflict: {msg}"),
+            KvError::Aborted(msg) => write!(f, "Transaction not applied: {msg}"),
+            KvError::Busy(msg) => write!(f, "Not applied, try again later: {msg}"),
             KvError::BackendUnavailable(msg) => write!(f, "Backend unavailable: {msg}"),
             KvError::Timeout(msg) => write!(f, "Backend operation timed out: {msg}"),
             KvError::BackendError(msg) => write!(f, "Backend error: {msg}"),
-            KvError::ReadResponseTooLarge => write!(f, "KV batch item exceeds response budget"),
+            KvError::OutcomeUnknown(error) => error.fmt(f),
+            KvError::ReadResponseTooLarge => {
+                write!(f, "KV row does not fit the negotiated message size")
+            }
         }
     }
 }
 
 impl std::error::Error for KvError {}
+
+impl KvError {
+    /// This failure as the end of a transaction. [`Self::Busy`] would tell the
+    /// client to repeat only the request.
+    #[must_use]
+    pub(crate) fn aborted(self) -> Self {
+        match self {
+            Self::Busy(reason) => Self::Aborted(reason),
+            other => other,
+        }
+    }
+}
+
+/// A payload that does not decode is a malformed request, whatever its route.
+impl From<String> for KvError {
+    fn from(reason: String) -> Self {
+        Self::InvalidRequest(reason)
+    }
+}
