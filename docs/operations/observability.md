@@ -239,6 +239,13 @@ family or the broker is full. It does not if the call was refused for a limit of
 its own connection, even if the family is full as well: too many open requests, or
 too many bytes or messages that wait.
 
+`fitz_rpc_worker_queue_full_total` counts how often a worker had free credit but no
+room for a call in its outbound queue. The call goes to another worker or waits, so
+one call can count several times. It also counts when the
+[transport buffers](resource-limits.md#transport-byte-admission) of the route family
+or the broker are full because of other clients. If it grows steadily and they are
+not, workers read too slowly for their `max_concurrent`.
+
 The first final answer decides. A caller that waits for a second without its
 route family getting to the call is told that the call timed out, and the call is
 a failure from then on, even if the family still runs it later and the worker
