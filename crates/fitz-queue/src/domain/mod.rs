@@ -157,7 +157,7 @@ pub mod projection;
 pub mod protocol;
 pub mod retention;
 pub(crate) mod sink;
-pub use sink::{QueueDeadLetterError, QueueDomain};
+pub use sink::{QueueCounts, QueueDeadLetterError, QueueDomain};
 
 /// The rows of every stored Queue are under these keys.
 pub const STORED_NAME_KEYS: fitz_storage::storage::name_scan::NameKeys =
