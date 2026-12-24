@@ -5,6 +5,7 @@ use crate::api::runtime_ingress::unreadable_requests::{
 use crate::protocol::payload_codec::PayloadEncoder;
 
 const SESSION: u64 = 640;
+const METRIC: &str = crate::observability::METRIC_INGRESS_MALFORMED_REQUESTS;
 
 /// Every client message whose permission check needs a route from its payload.
 fn messages_with_a_route() -> Vec<u16> {
@@ -333,7 +334,7 @@ async fn should_refuse_a_request_in_the_words_of_its_domain() {
         ),
         (
             cut(207, "queue://acme/app/users"),
-            (207, 4008, "Route string overflow"),
+            (207, 4003, "Route string overflow"),
         ),
         (
             request(300, "rpc://acme/serv*ces/api"),
@@ -458,4 +459,59 @@ async fn should_authorize_a_queue_pattern_by_everything_it_matches() {
     for pair in outcomes.chunks(2) {
         assert_eq!(pair, [Outcome::Dispatched, refused.clone()]);
     }
+}
+
+/// A client without a grant learns nothing from this: the answer depends on its
+/// own request only.
+#[tokio::test]
+async fn should_refuse_an_empty_route_as_such_when_authentication_is_required() {
+    // Arrange
+    let edge = Edge::with_grants(true, &["kv://acme/**#*"]).await;
+    let mut codes = Vec::new();
+
+    // Act
+    for id in [302, 500, 700, 701, SCHEDULE_CREATE_BATCH] {
+        let (empty, _) = edge.refusal(id, &request(id, "")).await;
+        let route = accepted_route(auth_spec(id).domain);
+        let (denied, _) = edge.refusal(id, &request(id, &route)).await;
+        codes.push((id, empty, denied));
+    }
+
+    // Assert
+    assert_eq!(
+        codes,
+        [
+            (302, 6002, 6001),
+            (500, 3002, 3001),
+            (700, 7053, 7001),
+            (701, 7053, 7001),
+            (SCHEDULE_CREATE_BATCH, 7053, 7001),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn should_count_malformed_requests_without_logging_a_warning_for_each() {
+    // Arrange
+    let log = tempfile::NamedTempFile::new().expect("log file");
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(Arc::new(log.reopen().expect("log writer")))
+        .finish();
+    let edge = Edge::open(false).await;
+    let malformed = || crate::observability::metrics().counter_get(METRIC);
+    let before = malformed();
+
+    // Act
+    let logging = tracing::subscriber::set_default(subscriber);
+    for _ in 0..3 {
+        edge.refusal(501, &request(501, "kv://acme/app/users"))
+            .await;
+    }
+    drop(logging);
+
+    // Assert
+    assert!(malformed() >= before + 3);
+    let logged = std::fs::read_to_string(log.path()).expect("read log");
+    assert_eq!(logged, "");
 }

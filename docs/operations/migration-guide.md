@@ -12,13 +12,25 @@ send one of those forms before upgrading. See the
 
 ## Malformed requests are answered instead of closing the connection
 
-A request with a malformed route or payload now receives its domain's documented
-error code, and the session stays open. KV BEGIN, and Notice PUBLISH on a broker
-that requires authentication, still close the connection. Update clients that
-detect such a request by the closed connection. Two codes changed: an RPC call
-whose only fault is its route answers 6002 instead of 6008, and a Notice PUBLISH
-within 8 bytes of `max_message_bytes` answers 3008 instead of being accepted and
-never delivered.
+A request with a malformed route or payload now receives an error from its
+domain, and the session stays open. Three requests still close the connection: a
+malformed KV BEGIN, an RPC REQUEST without a complete UUID, and, on a broker that
+requires authentication, a Notice PUBLISH that cannot be decoded. Update clients
+that detect a malformed request by the closed connection.
+
+Some codes changed for requests that the broker already answered:
+
+| Request | Before | Now |
+| --- | ---: | ---: |
+| RPC call whose only fault is its route | 6008 | 6002 |
+| Notice PUBLISH within 8 bytes of `max_message_bytes` | accepted, never delivered | 3008 |
+| KV SUBSCRIBE or UNSUBSCRIBE that cannot be decoded | 1002 | 1003 |
+| Queue SUBSCRIBE or UNSUBSCRIBE that cannot be decoded | 4008 | 4003 |
+| Notice SUBSCRIBE that cannot be decoded | 3006 | 3008 |
+| Stream SUBSCRIBE or UNSUBSCRIBE that cannot be decoded | 2006 | 2008 |
+
+The broker no longer logs a warning for each of these requests. It counts them in
+`fitz_ingress_malformed_requests_total`.
 
 ## Queue and KV patterns are authorized whole
 

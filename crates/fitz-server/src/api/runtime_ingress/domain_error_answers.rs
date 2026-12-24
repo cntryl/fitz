@@ -14,7 +14,7 @@ use crate::api::request_telemetry;
 use crate::observability as obs;
 use bytes::Bytes;
 use std::time::Instant;
-use tracing::{error, warn};
+use tracing::{debug, error, warn};
 
 /// Addressing for one ingress-synthesized error frame.
 ///
@@ -256,6 +256,16 @@ impl DomainFrameDispatcher {
         dispatch: &DomainDispatchRequest<'_>,
         error: &str,
     ) -> Result<(), IngressDecision> {
+        // The session may stay open, so a client can repeat this at will. The
+        // counter shows it without filling the log.
+        obs::counter_inc(obs::METRIC_INGRESS_MALFORMED_REQUESTS);
+        debug!(
+            session_id = dispatch.session_id,
+            domain = dispatch.domain.as_str(),
+            msg_type = dispatch.msg_type.as_u16(),
+            error = %error,
+            "Ingress: request route cannot be read"
+        );
         let answer = unreadable_request_answer(
             dispatch.domain,
             dispatch.msg_type.as_u16(),

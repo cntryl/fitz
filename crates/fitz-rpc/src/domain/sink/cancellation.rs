@@ -21,7 +21,7 @@ impl RpcFamilyRuntime<'_> {
             Ok(message) => message,
             Err(error) => {
                 self.counter_inc("rpc_cancellation_malformed_total");
-                tracing::warn!(
+                tracing::debug!(
                     domain = "rpc",
                     session_id = meta.session_id,
                     error = %error,

@@ -210,7 +210,7 @@ impl RpcFamilyRuntime<'_> {
                 {
                     metrics.record_failure(started_at);
                 }
-                tracing::warn!(domain = "rpc", error = %e, "Failed to parse RPC message");
+                tracing::debug!(domain = "rpc", error = %e, "Failed to parse RPC message");
                 let (error_code, error_message) = match &e {
                     crate::domain::protocol::RpcDecodeError::InvalidCallRoute(_) => (
                         crate::wire::error_codes::rpc::ERR_INVALID_ROUTE,

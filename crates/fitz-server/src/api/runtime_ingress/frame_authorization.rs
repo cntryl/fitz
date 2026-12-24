@@ -91,17 +91,13 @@ impl DomainFrameDispatcher {
             dispatch.policy,
         ) {
             Ok((targets, access)) => (targets, access),
-            Err(error) => {
-                warn!(
-                    session_id = dispatch.session_id,
-                    error = %error,
-                    domain = dispatch.domain.as_str(),
-                    "Ingress: failed to derive route for authorization"
-                );
-                return self.answer_unreadable_request(&dispatch, &error);
-            }
+            Err(error) => return self.answer_unreadable_request(&dispatch, &error),
         };
         let (targets, access) = targets;
+        if self.auth_required && targets.include_an_empty_route() {
+            let error = format!("{} route must not be empty", dispatch.domain.as_str());
+            return self.answer_unreadable_request(&dispatch, &error);
+        }
         if record_routes() {
             if let Some(operation) = request_telemetry::current()
                 .as_ref()
