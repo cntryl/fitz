@@ -700,6 +700,7 @@ describe("Data query layer", () => {
           uptime_seconds: 5,
         },
         diagnostics: healthyGlobalDiagnostics,
+        unavailable_fields: ["/broker/uptime_seconds"],
         domains: {
           kv: {
             commits_failed_total: 41,
@@ -871,6 +872,7 @@ describe("Data query layer", () => {
         uptimeSeconds: 5,
       },
       diagnostics: healthyGlobalDiagnostics,
+      unavailableFields: ["/broker/uptime_seconds"],
       domains: {
         kv: {
           commitsFailedTotal: 41,

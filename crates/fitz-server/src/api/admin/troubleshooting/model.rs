@@ -2,7 +2,6 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::{is_recent, rfc3339, score_usize};
-use crate::api::admin::search::encode_path_segment;
 
 pub(crate) const RECENT_WINDOW_SECS: i64 = 300;
 
@@ -166,9 +165,35 @@ pub struct ConfidenceJustification {
 pub struct SuggestedQuery {
     pub priority: u8,
     pub title: String,
+    /// The path of an admin API route.
     pub endpoint: String,
+    /// The MCP tool call that reads the same data. An MCP server leaves it
+    /// out when it does not offer that tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_tool: Option<SuggestedToolCall>,
     pub rationale: String,
     pub remediation: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct SuggestedToolCall {
+    pub name: String,
+    pub arguments: SuggestedToolArguments,
+}
+
+/// Empty for the broker-wide tools, which take no arguments.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct SuggestedToolArguments {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub realm: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_family: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -667,183 +692,11 @@ pub struct DiagnosticHotspot {
 
 impl DiagnosticHotspot {
     pub(super) fn path(&self) -> Option<String> {
-        let realm = self.realm.as_ref()?;
-        let area = self.area.as_ref()?;
-        let resource = self.resource.as_ref()?;
-        if let Some(operation) = &self.operation {
-            Some(format!("{realm}/{area}/{resource}/{operation}"))
-        } else {
-            Some(format!("{realm}/{area}/{resource}"))
-        }
-    }
-
-    pub(super) fn events_query(&self) -> Option<String> {
-        let realm = encode_path_segment(self.realm.as_ref()?);
-        let area = encode_path_segment(self.area.as_ref()?);
-        let resource = encode_path_segment(self.resource.as_ref()?);
-        if let Some(operation) = self.operation.as_deref().map(encode_path_segment) {
-            Some(format!(
-                "inspect /api/v1/{}/realms/{}/areas/{}/resources/{}/operations/{}/events",
-                self.domain, realm, area, resource, operation
-            ))
-        } else if let Some(family) = self.family {
-            Some(format!(
-                "inspect /api/v1/{}/realms/{}/areas/{}/resources/{}/events?family={}",
-                self.domain, realm, area, resource, family
-            ))
-        } else {
-            Some(format!(
-                "inspect /api/v1/{}/realms/{}/areas/{}/resources/{}/events",
-                self.domain, realm, area, resource
-            ))
-        }
-    }
-
-    pub(super) fn resource_query(&self) -> Option<String> {
-        let realm = encode_path_segment(self.realm.as_ref()?);
-        let area = encode_path_segment(self.area.as_ref()?);
-        let resource = encode_path_segment(self.resource.as_ref()?);
-        if self.domain == "queue" {
-            self.family
-                .map(|family| {
-                    format!(
-                        "inspect /api/v1/{}/realms/{}/areas/{}/resources/{}?family={}",
-                        self.domain, realm, area, resource, family
-                    )
-                })
-                .or_else(|| {
-                    Some(format!(
-                        "inspect /api/v1/{}/realms/{}/areas/{}/resources/{}",
-                        self.domain, realm, area, resource
-                    ))
-                })
-        } else {
-            Some(format!(
-                "inspect /api/v1/{}/realms/{}/areas/{}/resources/{}",
-                self.domain, realm, area, resource
-            ))
-        }
-    }
-
-    pub(super) fn suggested_query(
-        priority: u8,
-        title: &str,
-        endpoint: String,
-        rationale: &str,
-        remediation: &str,
-    ) -> SuggestedQuery {
-        SuggestedQuery {
-            priority,
-            title: title.to_string(),
-            endpoint,
-            rationale: rationale.to_string(),
-            remediation: remediation.to_string(),
-        }
-    }
-
-    pub(super) fn suggested_queries(&self) -> Vec<SuggestedQuery> {
-        if self.domain == "broker" {
-            return vec![
-                Self::suggested_query(
-                    1,
-                    "Inspect broker stats",
-                    "inspect /api/v1/stats".to_string(),
-                    "Broker-level stats are the bounded next step for confirming whether overload is confined to router saturation or reflected in domain diagnostics.",
-                    "Compare broker router counters against domain diagnostics before treating the overload as domain-local pressure.",
-                ),
-                Self::suggested_query(
-                    2,
-                    "Inspect broker metrics",
-                    "inspect /api/v1/all/metrics".to_string(),
-                    "Prometheus counters are the bounded next step for checking whether saturation is accumulating in the normal lane or the control-plane high lane.",
-                    "Use the metrics view to separate data-plane mailbox pressure from control-plane saturation before changing overload policy.",
-                ),
-            ];
-        }
-
-        let Some(events_endpoint) = self.events_query() else {
-            return Vec::new();
-        };
-
-        let resource_endpoint = self.resource_query();
-        let label = self.snapshot.diagnosis_label();
-
-        let timeline_first = matches!(
-            label,
-            DiagnosisLabel::DeadLetterPressure
-                | DiagnosisLabel::DataLossRisk
-                | DiagnosisLabel::StaleHandoff
-        );
-
-        let mut queries = Vec::new();
-
-        let push_timeline_query = |queries: &mut Vec<SuggestedQuery>, priority: u8| {
-            queries.push(Self::suggested_query(
-                priority,
-                "Inspect recent transitions",
-                events_endpoint.clone(),
-                if matches!(
-                    label,
-                    DiagnosisLabel::DeadLetterPressure | DiagnosisLabel::DataLossRisk
-                ) {
-                    "Recent event timelines are the bounded next step for confirming the failure path or dead-letter trigger."
-                } else if matches!(label, DiagnosisLabel::StaleHandoff) {
-                    "Recent event timelines are the bounded next step for confirming the handoff or ownership change."
-                } else {
-                    "Recent event timelines are the bounded next step for confirming why this hotspot changed state."
-                },
-                if matches!(
-                    label,
-                    DiagnosisLabel::DeadLetterPressure | DiagnosisLabel::DataLossRisk
-                ) {
-                    "Use the transition history to isolate the failure reason or retry pattern before taking any follow-up action."
-                } else if matches!(label, DiagnosisLabel::StaleHandoff) {
-                    "Use the transition history to confirm the latest ownership flip or overdue handoff."
-                } else {
-                    "Use the timeline to confirm the latest state flip before widening the investigation."
-                },
-            ));
-        };
-
-        let push_resource_query = |queries: &mut Vec<SuggestedQuery>, priority: u8| {
-            if let Some(endpoint) = resource_endpoint.clone() {
-                queries.push(Self::suggested_query(
-                    priority,
-                    "Inspect current resource snapshot",
-                    endpoint,
-                    if matches!(
-                        label,
-                        DiagnosisLabel::WorkerStarvation
-                            | DiagnosisLabel::BacklogGrowth
-                            | DiagnosisLabel::Contention
-                    ) {
-                        "Current counters are the bounded next step for confirming active pressure, backlog, or wait depth."
-                    } else {
-                        "Current counters are the bounded next step for checking whether the hotspot is still active."
-                    },
-                    if matches!(
-                        label,
-                        DiagnosisLabel::WorkerStarvation
-                            | DiagnosisLabel::BacklogGrowth
-                            | DiagnosisLabel::Contention
-                    ) {
-                        "Check backlog, inflight work, waiters, and ownership before following the timeline."
-                    } else {
-                        "Check the current snapshot to verify the hotspot is still present before following the timeline."
-                    },
-                ));
-            }
-        };
-
-        if timeline_first {
-            push_timeline_query(&mut queries, 1);
-            push_resource_query(&mut queries, 2);
-        } else {
-            push_resource_query(&mut queries, 1);
-            push_timeline_query(&mut queries, 2);
-        }
-
-        queries
+        let segments: Vec<&str> = [&self.realm, &self.area, &self.resource, &self.operation]
+            .into_iter()
+            .map_while(Option::as_deref)
+            .collect();
+        (!segments.is_empty()).then(|| segments.join("/"))
     }
 }
 

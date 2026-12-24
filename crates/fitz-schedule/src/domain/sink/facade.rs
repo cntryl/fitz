@@ -9,7 +9,7 @@ use fitz_core::runtime::routing::RouteFamily;
 use fitz_core::runtime::{FamilyActorIngress, Router};
 use std::collections::{HashMap, VecDeque};
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -22,6 +22,14 @@ impl ScheduleFamilyState {
         route_family: RouteFamily,
         ingress: FamilyActorIngress<ScheduleDomainCommand>,
     ) -> Self {
+        let nothing_stored = matches!(config.store.has_family(route_family), Ok(false));
+        let published_counts = config.published_counts.register(route_family);
+        if nothing_stored {
+            published_counts.publish(ScheduleLiveCounts {
+                loaded: true,
+                ..ScheduleLiveCounts::default()
+            });
+        }
         Self {
             route_family,
             store: config.store.for_family(),
@@ -40,6 +48,9 @@ impl ScheduleFamilyState {
             write_policy: config.write_policy,
             metrics: config.metrics.clone(),
             ingress,
+            published_counts,
+            nothing_stored,
+            oldest_claim: None,
             follow_up_scan_queued: false,
             recipient_full: false,
             timer_paced_scans: 0,
@@ -93,6 +104,7 @@ impl ScheduleDomain {
             next_sub_id: Arc::new(AtomicU64::new(1)),
             write_policy: fitz_storage::domains::WritePolicy::Buffered,
             metrics: None,
+            published_counts: Arc::default(),
         };
         let active = Arc::new(AtomicBool::new(true));
         let family_runtime =
@@ -103,6 +115,7 @@ impl ScheduleDomain {
             due_scans_taken: route_families.iter().map(|_| Arc::default()).collect(),
             active,
             config,
+            reported_missing: AtomicUsize::new(0),
         }
     }
 
@@ -126,6 +139,7 @@ impl ScheduleDomain {
                     runtime.withdraw_failed_family();
                     resume_unwind(panic);
                 }
+                runtime.publish_live_counts();
             },
             crate::domain::metrics::METRIC_FAMILY_FAILED_CLOSED_TOTAL,
         )
@@ -201,6 +215,12 @@ impl ScheduleDomain {
         self.family_runtime.is_running()
     }
 
+    /// Families that serve nothing until the broker restarts.
+    #[must_use]
+    pub fn failed_families(&self) -> Vec<fitz_core::runtime::routing::RouteFamily> {
+        self.family_runtime.health_snapshot().failed_families
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn family_health_snapshot(
         &self,
@@ -222,6 +242,25 @@ impl ScheduleDomain {
         );
     }
 
+    /// Wait until each running family has handled what its control lane holds.
+    #[cfg(test)]
+    pub(super) fn settle_for_tests(&self) {
+        for family in &self.route_families {
+            let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+            while self.family_runtime.is_family_running(*family) {
+                let command = ScheduleDomainCommand::ReadLiveCounts(reply_tx.clone());
+                let lane = fitz_core::runtime::FamilyActorLane::Control;
+                if self.try_send(*family, lane, command).is_ok() {
+                    reply_rx
+                        .recv_timeout(std::time::Duration::from_secs(5))
+                        .expect("Schedule family handles its control lane");
+                    break;
+                }
+                std::thread::yield_now();
+            }
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn stop_actor_for_tests(&self) {
         self.family_runtime.stop();
@@ -233,8 +272,23 @@ impl ScheduleDomain {
         entered: crossbeam_channel::Sender<()>,
         release: crossbeam_channel::Receiver<()>,
     ) {
+        self.block_family_for_tests(self.route_families[0], entered, release);
+    }
+
+    /// Keep one family busy until `release` is sent or dropped.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the family cannot take the command.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn block_family_for_tests(
+        &self,
+        family: RouteFamily,
+        entered: crossbeam_channel::Sender<()>,
+        release: crossbeam_channel::Receiver<()>,
+    ) {
         self.try_send(
-            self.route_families[0],
+            family,
             fitz_core::runtime::FamilyActorLane::Control,
             ScheduleDomainCommand::BlockForTests(entered, release),
         )
@@ -343,22 +397,55 @@ impl ScheduleDomain {
         }
     }
 
+    pub fn is_family_failed(&self, family: RouteFamily) -> bool {
+        self.family_runtime.is_family_failed(family)
+    }
+
+    /// The claims of `families` that still await their handoff. All are asked
+    /// at once and share one deadline.
+    ///
+    /// # Errors
+    /// Returns an error if a family cannot take the read or does not answer in
+    /// time, so that callers do not mistake it for having no claims.
+    pub fn read_pending_claims(
+        &self,
+        families: &[RouteFamily],
+    ) -> Result<Vec<crate::control::admin::SchedulePendingClaimInfo>, String> {
+        let deadline = Instant::now() + std::time::Duration::from_secs(1);
+        let unanswered = |family: RouteFamily, error: String| {
+            tracing::warn!(domain = "schedule", route_family = family.id(), error = %error, "Schedule pending claim read failed");
+            format!(
+                "Schedule route family {} did not answer the pending claim read",
+                family.id()
+            )
+        };
+        let mut asked = Vec::with_capacity(families.len());
+        for &family in families {
+            let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+            self.try_send(
+                family,
+                fitz_core::runtime::FamilyActorLane::Control,
+                ScheduleDomainCommand::ReadPendingClaims(family, reply_tx),
+            )
+            .map_err(|error| unanswered(family, error.to_string()))?;
+            asked.push((family, reply_rx));
+        }
+        let mut claims = Vec::new();
+        for (family, reply) in asked {
+            let pending = reply
+                .recv_deadline(deadline)
+                .map_err(|error| unanswered(family, error.to_string()))?;
+            claims.extend(pending);
+        }
+        Ok(claims)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn admin_pending_claims(
         &self,
         route_family: fitz_core::runtime::routing::RouteFamily,
     ) -> Vec<crate::control::admin::SchedulePendingClaimInfo> {
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-        if let Err(error) = self.try_send(
-            route_family,
-            fitz_core::runtime::FamilyActorLane::Control,
-            ScheduleDomainCommand::ReadPendingClaims(route_family, reply_tx),
-        ) {
-            tracing::warn!(domain = "schedule", error = %error, "Schedule pending claim read enqueue failed");
-            return Vec::new();
-        }
-
-        reply_rx
-            .recv_timeout(std::time::Duration::from_secs(1))
+        self.read_pending_claims(&[route_family])
             .unwrap_or_default()
     }
 
@@ -387,48 +474,72 @@ impl ScheduleDomain {
             .map_err(|error| super::model::ScheduleRunNowError::from_reply_wait(error, timeout))?
     }
 
+    /// What the families last published. Asks none of them.
     fn live_counts(&self) -> ScheduleLiveCounts {
-        let mut replies = Vec::with_capacity(self.route_families.len());
-        for family in &self.route_families {
-            if self.family_runtime.is_family_failed(*family) {
-                continue;
-            }
-            let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-            if let Err(error) = self.try_send(
-                *family,
-                fitz_core::runtime::FamilyActorLane::Control,
-                ScheduleDomainCommand::ReadLiveCounts(reply_tx),
-            ) {
-                tracing::warn!(domain = "schedule", route_family = family.id(), error = %error, "Schedule live-count query enqueue failed");
-                continue;
-            }
-            replies.push(reply_rx);
+        if self.family_runtime.is_stopped() {
+            return ScheduleLiveCounts::default();
         }
-        replies
-            .into_iter()
-            .filter_map(|reply| reply.recv_timeout(std::time::Duration::from_secs(1)).ok())
-            .fold(ScheduleLiveCounts::default(), |counts, family_counts| {
-                counts.merge(&family_counts)
-            })
+        self.warn_when_totals_change_completeness();
+        self.config
+            .published_counts
+            .fold(ScheduleLiveCounts::default(), ScheduleLiveCounts::merge)
+            .0
     }
 
-    pub fn refresh_admin_snapshot_if_dirty(&self) {
-        if self.family_runtime.is_family_failed(self.route_families[0]) {
-            return;
+    /// Running families that the totals leave out, because they have not yet
+    /// published what they store. A failed family is not among them.
+    pub fn families_without_counts(&self) -> Vec<RouteFamily> {
+        if self.family_runtime.is_stopped() {
+            return Vec::new();
         }
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-        if let Err(error) = self.try_send(
-            self.route_families[0],
-            fitz_core::runtime::FamilyActorLane::Control,
-            ScheduleDomainCommand::RefreshAdminSnapshotIfDirty(reply_tx),
-        ) {
-            tracing::warn!(domain = "schedule", error = %error, "Schedule admin snapshot refresh enqueue failed");
-            return;
-        }
+        self.route_families
+            .iter()
+            .copied()
+            .filter(|family| !self.family_runtime.is_family_failed(*family))
+            .filter(|family| {
+                !self
+                    .config
+                    .published_counts
+                    .get(*family)
+                    .is_some_and(|counts| counts.loaded)
+            })
+            .collect()
+    }
 
-        if let Err(error) = reply_rx.recv_timeout(std::time::Duration::from_secs(1)) {
-            tracing::warn!(domain = "schedule", error = %error, "Schedule admin snapshot refresh reply failed");
+    /// `/metrics` cannot say that a total is incomplete, so the log does.
+    fn warn_when_totals_change_completeness(&self) {
+        let missing = self.families_without_counts().len();
+        if self.reported_missing.swap(missing, Ordering::Relaxed) != missing {
+            tracing::warn!(
+                domain = "schedule",
+                families_without_counts = missing,
+                "Schedule totals cover only the families that have published their counts"
+            );
         }
+    }
+
+    /// Ask each of `families` that serves, or every one that serves without a
+    /// list, to publish its admin rows if they changed, and wait for none. A family that could not be asked has no
+    /// reply.
+    pub fn request_admin_snapshot_refresh(
+        &self,
+        families: Option<&[RouteFamily]>,
+    ) -> Vec<(RouteFamily, Option<crossbeam_channel::Receiver<()>>)> {
+        self.route_families
+            .iter()
+            .copied()
+            .filter(|family| families.is_none_or(|wanted| wanted.contains(family)))
+            .filter(|family| !self.family_runtime.is_family_failed(*family))
+            .map(|family| {
+                let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+                let sent = self.try_send(
+                    family,
+                    fitz_core::runtime::FamilyActorLane::Control,
+                    ScheduleDomainCommand::RefreshAdminSnapshotIfDirty(reply_tx),
+                );
+                (family, sent.ok().map(|()| reply_rx))
+            })
+            .collect()
     }
 
     #[doc(hidden)]
@@ -451,6 +562,43 @@ impl ScheduleDomain {
 
 /// Narrow read-only surface used by metrics and administration code.
 impl ScheduleDomain {
+    /// The live counts of one family, if it has published any. Asks it nothing.
+    pub fn family_counts(
+        &self,
+        family: RouteFamily,
+    ) -> Option<crate::control::admin::ScheduleFamilyCounts> {
+        let counts = self.config.published_counts.get(family)?;
+        let now_ms = super::model::now_epoch_ms();
+        let age = counts
+            .oldest_pending_claimed_at_ms
+            .map_or(0, |at_ms| now_ms.saturating_sub(at_ms) / 1_000);
+        Some(crate::control::admin::ScheduleFamilyCounts {
+            subscriptions: counts.subscriptions,
+            executions_per_minute: counts.executions_per_minute,
+            pending_ack_retries: counts.pending_ack_retries,
+            oldest_pending_claim_age_seconds: counts.loaded.then_some(age),
+            notify_failures: counts.notify_failures,
+            ack_failures: counts.ack_failures,
+            overdue_normalizations: counts.overdue_normalizations,
+        })
+    }
+
+    /// The notify and ack failures that each family has published, for the
+    /// families that have any. Asks them nothing.
+    pub fn failure_counts_by_family(&self) -> Vec<(RouteFamily, u64, u64)> {
+        self.route_families
+            .iter()
+            .filter_map(|family| {
+                let counts = self.config.published_counts.get(*family)?;
+                (counts.notify_failures > 0 || counts.ack_failures > 0).then_some((
+                    *family,
+                    counts.notify_failures,
+                    counts.ack_failures,
+                ))
+            })
+            .collect()
+    }
+
     pub fn subscription_count(&self) -> usize {
         self.live_counts().subscriptions
     }
@@ -480,7 +628,10 @@ impl ScheduleDomain {
     }
 
     pub fn oldest_pending_claim_age_seconds(&self) -> u64 {
-        self.live_counts().oldest_pending_claim_age_seconds
+        let now_ms = super::model::now_epoch_ms();
+        self.live_counts()
+            .oldest_pending_claimed_at_ms
+            .map_or(0, |at_ms| now_ms.saturating_sub(at_ms) / 1_000)
     }
 
     pub fn overdue_normalization_count(&self) -> u64 {

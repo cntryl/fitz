@@ -9,19 +9,19 @@ use crate::api::admin::topology::types::{
     TopologyConnectionBuilder, TopologyConnectionKind, TopologyLane, TopologyScope,
     TopologyScopedResource, TopologyState,
 };
+use crate::api::admin::troubleshooting::PressureTotals;
 
 pub(in crate::api::admin::topology) fn schedule_lane(
     stats: &stats::ScheduleStats,
+    recent: &PressureTotals,
     schedules: &[ScheduleInfo],
     connections: &mut TopologyConnectionBuilder,
 ) -> TopologyLane {
     let pressure = stats.pending_fire_claims
         + stats.pending_ack_retries
-        + saturating_usize(stats.notify_failures_total)
-        + saturating_usize(stats.ack_failures_total)
-        + saturating_usize(stats.create_persistence_failures_total)
-        + saturating_usize(stats.upsert_persistence_failures_total)
-        + saturating_usize(stats.cancel_persistence_failures_total);
+        + saturating_usize(recent.schedule_notify_failures)
+        + saturating_usize(recent.schedule_ack_failures)
+        + saturating_usize(recent.lanes.schedule_persistence_failures);
     let activity = stats.executions_per_minute > 0.0
         || stats.schedules_active > 0
         || stats.subscriptions_active > 0;

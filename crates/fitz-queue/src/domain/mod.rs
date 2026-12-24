@@ -159,6 +159,13 @@ pub mod retention;
 pub(crate) mod sink;
 pub use sink::{QueueDeadLetterError, QueueDomain};
 
+/// The rows of every stored Queue are under these keys.
+pub const STORED_NAME_KEYS: fitz_storage::storage::name_scan::NameKeys =
+    fitz_storage::storage::name_scan::NameKeys {
+        domain: fitz_storage::utils::storage_key::DomainKeyspace::Queue,
+        marker: None,
+    };
+
 pub(crate) use actor::QueueActor;
 pub(crate) use actor::QueueActorLiveCounts;
 pub use core::{MessageId, QueueKey, ReservedMessage, RoutedReservedMessage};

@@ -39,12 +39,10 @@ function errorCodeForStatus(status: number): AppApiErrorCode {
 
 function errorMessage<T>(response: FetchResult<T>, fallbackMessage: string) {
   if (response.ok) return fallbackMessage;
-  if (
-    typeof response.error === "object" &&
-    response.error !== null &&
-    "message" in response.error
-  ) {
-    return String(response.error.message);
+  if (typeof response.error === "object" && response.error !== null) {
+    // The broker answers `{ "error": "..." }`; transport failures are `Error` objects.
+    if ("error" in response.error) return String(response.error.error);
+    if ("message" in response.error) return String(response.error.message);
   }
   return fallbackMessage;
 }

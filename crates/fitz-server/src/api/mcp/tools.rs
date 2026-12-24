@@ -198,17 +198,12 @@ fn bounded_global(runtime: &Runtime, name: &str, stats: bool) -> McpToolResult<V
         value["_meta"]["unavailable_fields"] = serde_json::json!([
             "/domains/kv/operations_per_second",
             "/domains/stream/watermark_lag_buckets",
-            "/domains/schedule/executions_per_minute",
-            "/domains/schedule/subscriptions_active",
-            "/domains/schedule/pending_ack_retries",
             "/domains/schedule/oldest_pending_claim_age_seconds",
-            "/domains/schedule/notify_failures_total",
-            "/domains/schedule/ack_failures_total",
             "/domains/schedule/overdue_normalizations_total"
         ]);
         value["_meta"]["unavailable"].as_array_mut().expect("array").push(serde_json::json!("fields in unavailable_fields use DTO defaults; their values are unknown, not measured zero"));
     } else {
-        value["_meta"]["unavailable"].as_array_mut().expect("array").push(serde_json::json!("resource-attributed Schedule claim, retry, age, failure and normalization pressure; aggregate domain latency cannot establish a resource cause"));
+        value["_meta"]["unavailable"].as_array_mut().expect("array").push(serde_json::json!("resource-attributed Schedule claim, retry, age and normalization pressure; aggregate domain latency cannot establish a resource cause"));
     }
     Ok(value)
 }

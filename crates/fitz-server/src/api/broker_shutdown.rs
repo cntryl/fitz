@@ -153,6 +153,27 @@ impl ShutdownCoordinator {
         }));
     }
 
+    /// Sample the troubleshooting counters while the broker runs, so that the
+    /// first admin request can tell what is recent.
+    pub(super) fn monitor_pressure(&mut self, runtime: Runtime) {
+        self.tasks.push(tokio::spawn(async move {
+            let mut interval =
+                tokio::time::interval(crate::api::admin::troubleshooting::PRESSURE_SAMPLE_INTERVAL);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            while !runtime.is_shutting_down() {
+                interval.tick().await;
+                let sampled = runtime.clone();
+                // Sampling asks actors, so it must not block the executor.
+                let sample = tokio::task::spawn_blocking(move || {
+                    sampled.observe_pressure(std::time::Instant::now());
+                });
+                if let Err(error) = sample.await {
+                    tracing::warn!(%error, "Troubleshooting counter sample failed");
+                }
+            }
+        }));
+    }
+
     pub(super) fn monitor_storage(
         &mut self,
         runtime: Runtime,

@@ -457,6 +457,7 @@ beforeEach(() => {
     status: 200,
     data: {
       domain: "queue",
+      domains: [{ domain: "queue", next_cursor: null, unavailable: null }],
       limit: 10,
       query: "settlement",
       results: [

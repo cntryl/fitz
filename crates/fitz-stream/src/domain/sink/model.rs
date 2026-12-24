@@ -306,6 +306,7 @@ pub(super) enum StreamDomainCommand {
         Envelope,
         crossbeam_channel::Sender<Result<(), DeliveryError>>,
     ),
+    #[cfg(test)]
     ReadLiveCounts(crossbeam_channel::Sender<StreamLiveCounts>),
     ReadResourceActivity(
         Vec<StreamResourceScope>,
@@ -351,7 +352,7 @@ pub(super) enum StreamDomainCommand {
     ),
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct StreamLiveCounts {
     pub(super) streams: usize,
     pub(super) append_sessions: usize,

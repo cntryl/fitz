@@ -23,11 +23,74 @@ import {
 import type { MetricsOverview } from "@/features/metrics/metrics-models";
 import type { SystemOverview } from "@/features/system/system-models";
 import type { MessagingTopologyOverview } from "@/features/topology/topology-models";
-import { hotspotHref, scopeText } from "@/features/topology/topology-view";
+import { scopeText } from "@/features/topology/topology-view";
 import { formatDurationSeconds, formatNumber, formatTimestamp } from "@/shared/format";
-import { adminChildHref, domainHref } from "@/shared/navigation/domains";
+import {
+  adminChildHref,
+  domainHref,
+  domainScopeHref,
+  isDomainSegment,
+} from "@/shared/navigation/domains";
 
 type DiagnosticsTone = "danger" | "warning" | "success" | "info";
+
+const RESOURCE_ENDPOINT =
+  /^\/api\/v1\/(\d+)\/([a-z]+)\/realms\/([^/]+)\/areas\/([^/]+)\/resources\/([^/]+?)(?:\/operations\/([^/]+?))?(?:\/events)?$/;
+
+type PageScope = {
+  area?: string | null;
+  operation?: string | null;
+  realm?: string | null;
+  resource?: string | null;
+};
+
+/** The admin page of a domain or one of its resources, in the family that owns it. */
+function adminPageHref(domain: string, scope: PageScope, family?: string) {
+  if (!isDomainSegment(domain)) {
+    return null;
+  }
+
+  if (!scope.realm || !scope.area || !scope.resource) {
+    return domainHref(domain, family);
+  }
+
+  return domainScopeHref(
+    domain,
+    {
+      area: scope.area,
+      // An RPC route deeper than an operation has no page of its own.
+      operation: scope.operation?.includes("/") ? undefined : (scope.operation ?? undefined),
+      realm: scope.realm,
+      resource: scope.resource,
+    },
+    family,
+  );
+}
+
+/** The broker suggests API addresses; open the admin page that shows the same data. */
+function endpointPageHref(endpoint: string) {
+  if (endpoint === "/api/v1/all/metrics") {
+    return adminChildHref("metrics");
+  }
+
+  const match = RESOURCE_ENDPOINT.exec(endpoint);
+  if (!match) {
+    return null;
+  }
+
+  const [, family, domain = "", realm = "", area = "", resource = "", operation] = match;
+
+  return adminPageHref(
+    domain,
+    {
+      area: decodeURIComponent(area),
+      operation: operation === undefined ? undefined : decodeURIComponent(operation),
+      realm: decodeURIComponent(realm),
+      resource: decodeURIComponent(resource),
+    },
+    family,
+  );
+}
 
 interface DiagnosticsConsoleProps {
   metrics?: MetricsOverview | null;
@@ -53,6 +116,8 @@ interface InfrastructureRow {
 interface DomainInternalRow {
   activity: number;
   cumulativeFailures: number | null;
+  /** Some of the counters were not measured, so the sum leaves them out. */
+  cumulativeIncomplete?: boolean;
   domain: string;
   href: string;
   internals: string;
@@ -119,7 +184,9 @@ function buildInfrastructureRows(
       detail: "Broker-local message throughput from global stats.",
       href: `${adminChildHref("diagnostics")}#diagnostic-hotspots`,
       signal: "Messages / sec",
-      value: fixedRate(system.broker.messagesPerSecond),
+      value: system.unavailableFields?.includes("/broker/messages_per_second")
+        ? "Not measured"
+        : fixedRate(system.broker.messagesPerSecond),
     },
     {
       action: "Review Route Families",
@@ -149,9 +216,32 @@ function buildInfrastructureRows(
       detail: "Cumulative backpressure total exposed by topology diagnostics.",
       href: `${adminChildHref("diagnostics")}#diagnostic-hotspots`,
       signal: "Router backpressure total",
-      value: topology?.broker.routerBackpressureTotal ?? missingTopology,
+      value: topology?.unavailableFields?.includes("/broker/router_backpressure_total")
+        ? "Not measured"
+        : (topology?.broker.routerBackpressureTotal ?? missingTopology),
     },
   ];
+}
+
+/**
+ * Add up the counters that were measured. A counter that was not measured is
+ * left out, and the sum says so; there is no sum if none was measured.
+ */
+export function sumMeasured(
+  system: SystemOverview,
+  domain: string,
+  counters: Record<string, number>,
+) {
+  const measured = Object.entries(counters).filter(
+    ([field]) => !system.unavailableFields?.includes(`/domains/${domain}/${field}`),
+  );
+
+  return {
+    cumulativeFailures: measured.length
+      ? measured.reduce((sum, [, value]) => sum + value, 0)
+      : null,
+    cumulativeIncomplete: measured.length > 0 && measured.length < Object.keys(counters).length,
+  };
 }
 
 function buildDomainRows(system: SystemOverview): DomainInternalRow[] {
@@ -173,14 +263,15 @@ function buildDomainRows(system: SystemOverview): DomainInternalRow[] {
     },
     {
       activity: domains.rpc.requestsPending + domains.rpc.pendingRoutesActive,
-      cumulativeFailures:
-        domains.rpc.failureTotal +
-        domains.rpc.requestTimeoutsTotal +
-        domains.rpc.responsesDroppedClosedCallerTotal +
-        domains.rpc.responsesMissingPendingTotal +
-        domains.rpc.invalidSequenceErrorsDroppedTotal +
-        domains.rpc.invalidSequenceErrorsForwardedTotal +
-        domains.rpc.invalidSequenceResponsesTotal,
+      ...sumMeasured(system, "rpc", {
+        failure_total: domains.rpc.failureTotal,
+        request_timeouts_total: domains.rpc.requestTimeoutsTotal,
+        responses_dropped_closed_caller_total: domains.rpc.responsesDroppedClosedCallerTotal,
+        responses_missing_pending_total: domains.rpc.responsesMissingPendingTotal,
+        invalid_sequence_errors_dropped_total: domains.rpc.invalidSequenceErrorsDroppedTotal,
+        invalid_sequence_errors_forwarded_total: domains.rpc.invalidSequenceErrorsForwardedTotal,
+        invalid_sequence_responses_total: domains.rpc.invalidSequenceResponsesTotal,
+      }),
       domain: "RPC",
       href: domainHref("rpc"),
       internals: `${formatNumber(domains.rpc.workersRegistered)} workers / ${formatNumber(
@@ -189,23 +280,25 @@ function buildDomainRows(system: SystemOverview): DomainInternalRow[] {
     },
     {
       activity: domains.notice.subscriptionsActive,
-      cumulativeFailures:
-        domains.notice.deliveryDropsTotal +
-        domains.notice.failureTotal +
-        domains.notice.wildcardLimitRejectsTotal,
+      ...sumMeasured(system, "notice", {
+        delivery_drops_total: domains.notice.deliveryDropsTotal,
+        failure_total: domains.notice.failureTotal,
+        wildcard_limit_rejects_total: domains.notice.wildcardLimitRejectsTotal,
+      }),
       domain: "Notice",
       href: domainHref("notice"),
       internals: `${formatNumber(domains.notice.subscriptionsActive)} subscriptions`,
     },
     {
       activity: domains.schedule.pendingFireClaims + domains.schedule.subscriptionsActive,
-      cumulativeFailures:
-        domains.schedule.ackFailuresTotal +
-        domains.schedule.cancelPersistenceFailuresTotal +
-        domains.schedule.createPersistenceFailuresTotal +
-        domains.schedule.notifyFailuresTotal +
-        domains.schedule.overdueNormalizationsTotal +
-        domains.schedule.upsertPersistenceFailuresTotal,
+      ...sumMeasured(system, "schedule", {
+        ack_failures_total: domains.schedule.ackFailuresTotal,
+        cancel_persistence_failures_total: domains.schedule.cancelPersistenceFailuresTotal,
+        create_persistence_failures_total: domains.schedule.createPersistenceFailuresTotal,
+        notify_failures_total: domains.schedule.notifyFailuresTotal,
+        overdue_normalizations_total: domains.schedule.overdueNormalizationsTotal,
+        upsert_persistence_failures_total: domains.schedule.upsertPersistenceFailuresTotal,
+      }),
       domain: "Schedule",
       href: domainHref("schedule"),
       internals: `${formatNumber(domains.schedule.schedulesActive)} schedules / ${domains.schedule.executionsPerMinute.toFixed(
@@ -214,10 +307,11 @@ function buildDomainRows(system: SystemOverview): DomainInternalRow[] {
     },
     {
       activity: domains.stream.subscriptionsActive,
-      cumulativeFailures:
-        domains.stream.appendConflictsTotal +
-        domains.stream.failureTotal +
-        domains.stream.notifyDropsTotal,
+      ...sumMeasured(system, "stream", {
+        append_conflicts_total: domains.stream.appendConflictsTotal,
+        failure_total: domains.stream.failureTotal,
+        notify_drops_total: domains.stream.notifyDropsTotal,
+      }),
       domain: "Stream",
       href: domainHref("stream"),
       internals: `${formatNumber(domains.stream.streamsActive)} streams / ${formatNumber(
@@ -226,11 +320,12 @@ function buildDomainRows(system: SystemOverview): DomainInternalRow[] {
     },
     {
       activity: domains.lease.waiterDepth,
-      cumulativeFailures:
-        domains.lease.acquireTimeoutsTotal +
-        domains.lease.failureTotal +
-        domains.lease.forcedReleasesTotal +
-        domains.lease.invalidTokenRejectsTotal,
+      ...sumMeasured(system, "lease", {
+        acquire_timeouts_total: domains.lease.acquireTimeoutsTotal,
+        failure_total: domains.lease.failureTotal,
+        forced_releases_total: domains.lease.forcedReleasesTotal,
+        invalid_token_rejects_total: domains.lease.invalidTokenRejectsTotal,
+      }),
       domain: "Lease",
       href: domainHref("lease"),
       internals: `${formatNumber(domains.lease.leasesActive)} active / oldest ${formatDurationSeconds(
@@ -239,7 +334,10 @@ function buildDomainRows(system: SystemOverview): DomainInternalRow[] {
     },
     {
       activity: domains.kv.transactionsActive,
-      cumulativeFailures: domains.kv.commitsFailedTotal + domains.kv.invalidTransactionRejectsTotal,
+      ...sumMeasured(system, "kv", {
+        commits_failed_total: domains.kv.commitsFailedTotal,
+        invalid_transaction_rejects_total: domains.kv.invalidTransactionRejectsTotal,
+      }),
       domain: "KV",
       href: domainHref("kv"),
       internals: `${formatNumber(domains.kv.transactionsActive)} tx`,
@@ -324,9 +422,11 @@ function suggestedQueryKey(query: SuggestedQuery) {
 function hotspotKey(hotspot: DiagnosticHotspot) {
   return JSON.stringify([
     hotspot.domain,
+    hotspot.family,
     hotspot.realm,
     hotspot.area,
     hotspot.resource,
+    hotspot.operation,
     hotspot.current_stage,
   ]);
 }
@@ -389,6 +489,7 @@ const domainColumns: readonly DataTableColumn<DomainInternalRow>[] = [
     cellComponent: ({ row }) => (
       <Badge variant="outline">
         {row.cumulativeFailures === null ? "--" : formatNumber(row.cumulativeFailures)}
+        {row.cumulativeIncomplete ? " (incomplete)" : null}
       </Badge>
     ),
   },
@@ -399,7 +500,7 @@ const hotspotColumns: readonly DataTableColumn<DiagnosticHotspot>[] = [
     header: "Route",
     width: "56%",
     cellComponent: ({ row }) => {
-      const href = hotspotHref(row);
+      const href = adminPageHref(row.domain, row, row.family?.toString());
       const label = scopeText(row) || "Broker";
 
       return (
@@ -455,16 +556,25 @@ const suggestedColumns: readonly DataTableColumn<SuggestedQuery>[] = [
     id: "endpoint",
     header: "Endpoint",
     width: "36%",
-    cellComponent: ({ row }) => (
-      <a
-        class="text-link diagnostics-code-cell"
-        href={row.endpoint}
-        target="_blank"
-        rel="noreferrer"
-      >
-        <code title={row.endpoint}>{row.endpoint}</code>
-      </a>
-    ),
+    cellComponent: ({ row }) => {
+      const href = endpointPageHref(row.endpoint);
+      const label = <code title={row.endpoint}>{row.endpoint}</code>;
+
+      return href ? (
+        <Link class="text-link diagnostics-code-cell" href={href}>
+          {label}
+        </Link>
+      ) : (
+        <a
+          class="text-link diagnostics-code-cell"
+          href={row.endpoint}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {label}
+        </a>
+      );
+    },
   },
 ];
 const metricColumns: readonly DataTableColumn<MetricFamilyRow>[] = [

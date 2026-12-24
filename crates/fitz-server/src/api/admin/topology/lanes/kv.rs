@@ -9,14 +9,16 @@ use crate::api::admin::topology::types::{
     TopologyConnectionBuilder, TopologyConnectionKind, TopologyLane, TopologyScopedResource,
     TopologyState,
 };
+use crate::api::admin::troubleshooting::PressureTotals;
 use std::collections::BTreeMap;
 
 pub(in crate::api::admin::topology) fn kv_lane(
     stats: &stats::KvStats,
+    recent: &PressureTotals,
     transactions: &[KvTransaction],
     connections: &mut TopologyConnectionBuilder,
 ) -> TopologyLane {
-    let pressure = stats.commits_failed_total + stats.invalid_transaction_rejects_total;
+    let pressure = recent.lanes.kv_commit_failures + recent.lanes.kv_invalid_rejects;
     let activity = stats.operations_per_second > 0.0 || stats.transactions_active > 0;
     let lane_state = topology_state(&stats.diagnostics, pressure > 0, activity);
     let counters = vec![

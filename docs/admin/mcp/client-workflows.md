@@ -264,6 +264,8 @@ The collection timestamp does not establish how recently the source changed.
 workers are making progress or that zero dead letters is a current absence.
 
 Read the timeline's `derived`, `_meta.partial`, and `_meta.unavailable` fields.
+A Queue timeline is also `partial: true` while the broker has not read the details
+of every counted dead letter from storage. Those are not listed yet; read again.
 Its unavailable list includes durable event history: these events are derived
 from current projections, not a complete delivery history. An empty timeline
 does not establish successful completion. Compare a later authorized detail

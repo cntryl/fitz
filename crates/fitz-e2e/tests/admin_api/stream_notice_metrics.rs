@@ -319,11 +319,16 @@ async fn should_return_stream_and_notice_domain_stats_given_recorded_metrics() {
         notice_payload["wildcard_limit_rejects_total"],
         notice_wildcard_before + 4
     );
-    assert_eq!(notice_payload["diagnostics"]["current_stage"], "throughput");
+    // The recorded delivery drops outrank route concentration.
+    assert_eq!(
+        notice_payload["diagnostics"]["current_stage"],
+        "transport_backpressure"
+    );
     assert_eq!(
         notice_payload["diagnostics"]["likely_bottleneck"],
-        "route concentration"
+        "notification delivery"
     );
+    assert_eq!(notice_payload["diagnostics"]["severity"], "high");
     // Requests alone are not publishes, so they give no publish rate.
     assert_eq!(notice_payload["publishes_per_second"], 0.0);
 }

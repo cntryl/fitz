@@ -79,9 +79,12 @@ export default function QueueResourceMessages({
           />
         </Show>
         <Show when={deadLettersQuery.data}>
-          {(messages) => (
+          {(list) => (
             <QueueResourceDeadLettersPanel
-              messages={messages}
+              messages={list.messages}
+              truncated={list.truncated}
+              onReload={() => deadLettersQuery.refresh()}
+              reloading={deadLettersQuery.refreshing}
               onReplay={(message) => confirmation.set({ kind: "replay", message })}
               onPurge={(message) => confirmation.set({ kind: "purge", message })}
               pendingAction={pending?.kind ?? null}

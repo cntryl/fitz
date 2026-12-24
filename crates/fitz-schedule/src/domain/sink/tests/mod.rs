@@ -11,6 +11,7 @@ use fitz_core::runtime::{Envelope, MailboxSink, Router};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod busy_counts;
 mod correctness;
 mod cursor_lifecycle;
 mod delivery_and_subscriptions;

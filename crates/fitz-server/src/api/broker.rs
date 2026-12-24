@@ -367,6 +367,7 @@ async fn boot_initialized(
         }
     };
     runtime.attach_domains(domains);
+    shutdown.monitor_pressure(runtime.clone());
     tracing::info!("Domain actors registered");
 
     complete_startup(

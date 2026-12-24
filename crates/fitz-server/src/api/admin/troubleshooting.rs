@@ -4,11 +4,13 @@ mod analysis_queue_rpc;
 mod comparison;
 mod family_snapshot;
 mod model;
+mod recent_pressure;
 mod resource_diagnostics;
 mod resource_timeline_model;
 mod resource_timelines_core;
 mod resource_timelines_domains;
 mod runtime_snapshot;
+mod suggested_queries;
 
 use crate::api::admin::list::{
     KvTransaction, LeaseInfo, NoticeRouteInfo, NoticeSubscription, QueueAgeBuckets,
@@ -16,7 +18,7 @@ use crate::api::admin::list::{
     ScheduleInfo, ScheduleLatencyBuckets, StreamInfo, StreamLatencyBuckets,
 };
 use crate::api::admin::ResourcePath;
-use crate::runtime::routing::{route_quad, route_triplet};
+use crate::runtime::routing::route_quad;
 use num_traits::ToPrimitive;
 
 pub(crate) use analysis_kv_stream_notice::{analyze_kv, analyze_notice, analyze_stream};
@@ -32,17 +34,23 @@ pub use comparison::{
     ResourceComparison, ResourceComparisonMetrics, ResourceComparisonScope, ResourceComparisonSide,
     TroubleshootingSnapshot,
 };
-pub(crate) use family_snapshot::{build_family_troubleshooting, build_projection_troubleshooting};
+pub(crate) use family_snapshot::{
+    build_family_troubleshooting, build_projection_troubleshooting, family_view_diagnostics,
+};
 pub(crate) use model::RECENT_WINDOW_SECS;
 pub use model::{
     DiagnosisLabel, DiagnosticHotspot, DiagnosticSeverity, DiagnosticSnapshot, DiagnosticTrend,
     DomainDiagnostics, GlobalTroubleshootingDiagnostics, IncidentStatus, IncidentSummary,
     RuntimeDiagnostics,
 };
+#[cfg(test)]
+pub(crate) use recent_pressure::LaneTotals;
+pub(crate) use recent_pressure::{PressureHistory, PressureTotals, PRESSURE_SAMPLE_INTERVAL};
 pub(crate) use resource_diagnostics::{
-    kv_resource_diagnostics, lease_resource_diagnostics, notice_family_failure,
-    notice_resource_diagnostics, queue_resource_diagnostics, rpc_operation_diagnostics,
-    schedule_resource_diagnostics, stream_resource_diagnostics,
+    failed_family_diagnostics, kv_resource_diagnostics, lease_resource_diagnostics,
+    notice_family_failure, notice_resource_diagnostics, queue_resource_diagnostics,
+    rpc_operation_diagnostics, schedule_resource_diagnostics, stream_resource_diagnostics,
+    LISTED_FAMILIES,
 };
 pub use resource_timeline_model::{ResourceTimeline, ResourceTimelineEvent, ResourceTimelineKind};
 pub(crate) use resource_timelines_core::{
@@ -59,6 +67,32 @@ pub use runtime_snapshot::build_troubleshooting_snapshot;
 #[cfg(test)]
 pub(crate) use runtime_snapshot::summarize_incident;
 
+#[cfg(test)]
+mod failed_family_tests;
+#[cfg(test)]
+mod family_keys_tests;
+#[cfg(test)]
+mod lease_judgement_tests;
+#[cfg(test)]
+mod notice_judgement_tests;
+#[cfg(test)]
+mod notice_route_depth_tests;
+#[cfg(test)]
+mod recent_pressure_tests;
+#[cfg(test)]
+mod rpc_data_loss_tests;
+#[cfg(test)]
+mod rpc_judgement_tests;
+#[cfg(test)]
+mod rpc_list_judgement_tests;
+#[cfg(test)]
+mod rpc_route_depth_tests;
+#[cfg(test)]
+mod schedule_claim_tests;
+#[cfg(test)]
+mod schedule_timeline_tests;
+#[cfg(test)]
+mod suggested_query_tests;
 #[cfg(test)]
 mod tests;
 

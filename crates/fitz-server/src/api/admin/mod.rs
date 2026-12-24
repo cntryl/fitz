@@ -5,7 +5,7 @@
 
 mod assets;
 pub(crate) mod observation_metrics;
-pub(crate) use list::{snapshot_detail, MAX_ADMIN_RECORD_LIMIT};
+pub(crate) use list::{queue_dead_letters_truncated, snapshot_detail, MAX_ADMIN_RECORD_LIMIT};
 pub mod auth;
 pub(crate) mod commands;
 pub mod handlers;
@@ -115,11 +115,34 @@ pub(crate) fn error_response(status: StatusCode, message: &str) -> Response {
     hyper::http::Response::builder()
         .status(status)
         .header("Content-Type", "application/json")
-        .body(Body::from(format!(r#"{{"error":"{message}"}}"#)))
+        .body(Body::from(
+            serde_json::json!({ "error": message }).to_string(),
+        ))
         .unwrap()
 }
 
 /// Helper to create not found response
 pub(crate) fn not_found() -> Response {
     error_response(StatusCode::NOT_FOUND, "Not Found")
+}
+
+#[cfg(test)]
+mod error_response_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn should_deliver_a_message_with_special_characters_unchanged() {
+        // Arrange
+        let message = "storage \"jobs\" at C:\\data failed\nretry later";
+
+        // Act
+        let response = error_response(StatusCode::SERVICE_UNAVAILABLE, message);
+
+        // Assert
+        let body = crate::testkit::to_bytes(response.into_body())
+            .await
+            .unwrap();
+        let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(parsed["error"], message);
+    }
 }

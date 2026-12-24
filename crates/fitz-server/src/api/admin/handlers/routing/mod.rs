@@ -266,7 +266,7 @@ where
             .await
         }
 
-        (Method::GET, path) if path.starts_with("/api/v1/") && path.ends_with("/metrics") => {
+        (Method::GET, path) if is_family_metrics_path(path) => {
             let principal = match require_admin(&req, &runtime) {
                 Ok(principal) => principal,
                 Err(response) => return Ok(*response),
@@ -275,9 +275,6 @@ where
                 return Ok(*response);
             }
             let segments = path.trim_matches('/').split('/').collect::<Vec<_>>();
-            if segments.len() != 4 || segments[0] != "api" || segments[1] != "v1" {
-                return Ok(not_found());
-            }
             let scope = match parse_provisioned_family_scope(segments[2], &principal, &runtime) {
                 Ok(scope) => scope,
                 Err(response) => return Ok(*response),
@@ -413,6 +410,14 @@ where
         (Method::GET, _) => Ok(super::assets::serve_request(&req)),
         _ => Ok(super::not_found()),
     }
+}
+
+/// `/api/v1/{family}/metrics` only: deeper paths ending in `metrics` name a
+/// realm, area or resource.
+fn is_family_metrics_path(path: &str) -> bool {
+    path.strip_prefix("/api/v1/")
+        .and_then(|rest| rest.strip_suffix("/metrics"))
+        .is_some_and(|family| !family.contains('/'))
 }
 
 fn require_wildcard_admin_only<B>(

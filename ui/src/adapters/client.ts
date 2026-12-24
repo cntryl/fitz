@@ -52,7 +52,8 @@ export const clientOptions: ClientOptions = {
   timeout: appConfig.requestTimeoutMs,
   middleware: [
     requestHeaders,
-    retry({ attempts: 3, delay: () => 750 }),
+    // Only reads are sent again: a repeated mutation loses the answer to the first one.
+    retry({ attempts: 3, delay: () => 750, methods: ["GET", "HEAD"] }),
     redirectUnauthenticated,
     ...(appConfig.logLevel === "debug" ? [requestLogger] : []),
   ],

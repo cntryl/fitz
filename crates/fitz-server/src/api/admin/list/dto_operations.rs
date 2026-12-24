@@ -265,6 +265,9 @@ pub struct StreamsList {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NoticeSubscriptionsList {
     pub subscriptions: Vec<NoticeSubscription>,
+    /// Present when a family that the list covers has failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<crate::api::admin::troubleshooting::DiagnosticSnapshot>,
 }
 
 /// Collection of live in-memory Notice route counters for the current broker

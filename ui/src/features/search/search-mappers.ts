@@ -27,6 +27,11 @@ export function mapAdminSearchResult(dto: AdminSearchResultDto): AdminSearchResu
 export function mapAdminSearchResponse(dto: AdminSearchResponse): AdminSearchResults {
   return {
     domain: optionalString(dto.domain),
+    domains: dto.domains.map((page) => ({
+      domain: page.domain,
+      nextCursor: optionalString(page.next_cursor),
+      unavailable: optionalString(page.unavailable),
+    })),
     limit: dto.limit,
     query: dto.query,
     results: dto.results.map(mapAdminSearchResult),

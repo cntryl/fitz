@@ -28,8 +28,9 @@ impl StreamLiveGaugeCoordinator {
 
     pub(super) fn publish_family(&self, family: RouteFamily, counts: StreamLiveCounts) {
         let mut families = self.families.lock();
-        families.insert(family.as_u64(), counts);
-        self.publish_aggregate(&families);
+        if families.insert(family.as_u64(), counts) != Some(counts) {
+            self.publish_aggregate(&families);
+        }
     }
 
     pub(super) fn clear_family(&self, family: RouteFamily) {
@@ -38,8 +39,18 @@ impl StreamLiveGaugeCoordinator {
         self.publish_aggregate(&families);
     }
 
-    fn publish_aggregate(&self, families: &BTreeMap<u64, StreamLiveCounts>) {
-        let aggregate = families
+    /// What the families last published, summed. Asks none of them.
+    pub(super) fn total(&self) -> StreamLiveCounts {
+        Self::sum(&self.families.lock())
+    }
+
+    /// `None` for a family that has failed.
+    pub(super) fn family(&self, family: RouteFamily) -> Option<StreamLiveCounts> {
+        self.families.lock().get(&family.as_u64()).copied()
+    }
+
+    fn sum(families: &BTreeMap<u64, StreamLiveCounts>) -> StreamLiveCounts {
+        families
             .values()
             .fold(StreamLiveCounts::default(), |mut total, counts| {
                 total.streams = total.streams.saturating_add(counts.streams);
@@ -47,7 +58,11 @@ impl StreamLiveGaugeCoordinator {
                     total.append_sessions.saturating_add(counts.append_sessions);
                 total.subscriptions = total.subscriptions.saturating_add(counts.subscriptions);
                 total
-            });
+            })
+    }
+
+    fn publish_aggregate(&self, families: &BTreeMap<u64, StreamLiveCounts>) {
+        let aggregate = Self::sum(families);
 
         if let Some(metrics) = &self.metrics {
             metrics.set_stream_count(aggregate.streams);

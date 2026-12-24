@@ -1,12 +1,12 @@
 use super::model::DiagnosticSnapshotInput;
+use crate::runtime::matcher::Pattern;
 use chrono::{DateTime, Duration, Utc};
 use std::collections::HashMap;
 
 use super::{
-    is_recent, parse_rfc3339, route_quad, score_u64, score_usize, DiagnosisLabel,
-    DiagnosticHotspot, DiagnosticSeverity, DiagnosticSnapshot, DiagnosticTrend, DomainAnalysis,
-    QueueDeadLetter, QueueInflight, QueueInfo, RpcLatencyBuckets, RpcPendingRequest, RpcWorker,
-    ScoredHotspot,
+    is_recent, parse_rfc3339, score_u64, score_usize, DiagnosisLabel, DiagnosticHotspot,
+    DiagnosticSeverity, DiagnosticSnapshot, DiagnosticTrend, DomainAnalysis, QueueDeadLetter,
+    QueueInflight, QueueInfo, RpcLatencyBuckets, RpcPendingRequest, RpcWorker, ScoredHotspot,
 };
 
 /// Explanation for RPC entries labelled `DataLossRisk`.
@@ -360,6 +360,62 @@ where
     summary
 }
 
+/// Registered workers, matched to calls as dispatch matches them.
+struct RpcRegistrations<'a> {
+    exact: HashMap<(u64, String), Vec<&'a RpcWorker>>,
+    wildcard: Vec<(Pattern, &'a RpcWorker)>,
+}
+
+impl<'a> RpcRegistrations<'a> {
+    fn new(workers: &'a [RpcWorker]) -> Self {
+        let mut exact: HashMap<(u64, String), Vec<&RpcWorker>> = HashMap::new();
+        let mut wildcard = Vec::new();
+        for worker in workers {
+            let pattern = Pattern::new(&worker.route);
+            if pattern.is_wildcard() {
+                wildcard.push((pattern, worker));
+            } else {
+                exact
+                    .entry((worker.route_family, worker.route.clone()))
+                    .or_default()
+                    .push(worker);
+            }
+        }
+        Self { exact, wildcard }
+    }
+
+    /// The workers of `family` that can take any of `calls`.
+    fn matching(&self, family: u64, calls: &[&RpcPendingRequest]) -> Vec<&'a RpcWorker> {
+        let mut routes: Vec<&str> = calls.iter().map(|call| call.route.as_str()).collect();
+        routes.sort_unstable();
+        routes.dedup();
+        let exact = routes
+            .iter()
+            .filter_map(|route| self.exact.get(&(family, (*route).to_string())))
+            .flatten()
+            .copied();
+        let wildcard = self
+            .wildcard
+            .iter()
+            .filter(|(pattern, worker)| {
+                worker.route_family == family
+                    && routes.iter().any(|route| pattern.matches_str(route))
+            })
+            .map(|(_, worker)| *worker);
+        exact.chain(wildcard).collect()
+    }
+}
+
+/// Route family and route path. RPC routes have any depth.
+type RpcRouteKey = (u64, String);
+
+/// Realm, area, resource and operation of a route path. A shallow path leaves
+/// the last ones out, and the operation of a deep one keeps the rest.
+pub(super) fn route_path_segments(path: &str) -> [Option<String>; 4] {
+    let mut segments = path.splitn(4, '/').map(str::to_string);
+    std::array::from_fn(|_| segments.next())
+}
+
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(crate) fn analyze_rpc(
     workers: &[RpcWorker],
@@ -372,36 +428,17 @@ pub(crate) fn analyze_rpc(
     responses_missing_pending_total: u64,
     now: DateTime<Utc>,
 ) -> DomainAnalysis {
-    let mut worker_by_route: HashMap<(String, String, String, String), Vec<&RpcWorker>> =
-        HashMap::new();
-    for worker in workers {
-        if let Some(route) = route_quad(&worker.route) {
-            worker_by_route
-                .entry((
-                    route.realm.to_string(),
-                    route.area.to_string(),
-                    route.resource.to_string(),
-                    route.operation.to_string(),
-                ))
-                .or_default()
-                .push(worker);
-        }
-    }
-
-    let mut pending_by_route: HashMap<(String, String, String, String), Vec<&RpcPendingRequest>> =
-        HashMap::new();
+    let registrations = RpcRegistrations::new(workers);
+    let mut pending_by_route: HashMap<RpcRouteKey, Vec<&RpcPendingRequest>> = HashMap::new();
     for item in pending {
-        if let Some(route) = route_quad(&item.route) {
-            pending_by_route
-                .entry((
-                    route.realm.to_string(),
-                    route.area.to_string(),
-                    route.resource.to_string(),
-                    route.operation.to_string(),
-                ))
-                .or_default()
-                .push(item);
-        }
+        let path = item
+            .route
+            .split_once("://")
+            .map_or(item.route.as_str(), |(_, path)| path);
+        pending_by_route
+            .entry((item.route_family, path.to_string()))
+            .or_default()
+            .push(item);
     }
 
     let mut hotspots = Vec::new();
@@ -412,11 +449,24 @@ pub(crate) fn analyze_rpc(
     let overall_latency_summary = summarize_rpc_worker_latency(workers.iter());
 
     for (key, pending_items) in pending_by_route {
-        let workers = worker_by_route.get(&key).cloned().unwrap_or_default();
+        let workers = registrations.matching(key.0, &pending_items);
         let pending_count = pending_items.len();
         let worker_count = workers.len();
-        let age_seconds = pending_items.iter().map(|item| item.age_seconds).max();
-        let last_failure_at = pending_items
+        // A call that a worker holds is not waiting for one.
+        let waiting: Vec<_> = pending_items
+            .iter()
+            .copied()
+            .filter(|item| item.worker_session_id.is_none())
+            .collect();
+        let waiting_count = waiting.len();
+        let running_count = pending_count - waiting_count;
+        let starved = waiting
+            .iter()
+            .any(|item| registrations.matching(key.0, &[*item]).is_empty());
+        let waiting_age = waiting.iter().map(|item| item.age_seconds).max();
+        let age_seconds =
+            waiting_age.or_else(|| pending_items.iter().map(|item| item.age_seconds).max());
+        let last_failure_at = waiting
             .iter()
             .filter_map(|item| parse_rfc3339(&item.submitted_at))
             .max();
@@ -448,27 +498,13 @@ pub(crate) fn analyze_rpc(
             );
             pending_transitions.saturating_add(worker_transitions)
         };
-        let contention_count = u64_from_usize(pending_count.saturating_sub(worker_count));
-        let (label, trend, severity, bottleneck) = if worker_count == 0 && pending_count > 0 {
+        let contention_count = u64_from_usize(waiting_count);
+        let (label, trend, severity, bottleneck) = if starved {
             (
                 DiagnosisLabel::WorkerStarvation,
                 DiagnosticTrend::Growing,
                 DiagnosticSeverity::High,
                 Some("worker starvation".to_string()),
-            )
-        } else if response_loss_pressure > 0 && pending_count == 0 {
-            (
-                DiagnosisLabel::DataLossRisk,
-                DiagnosticTrend::Stalled,
-                DiagnosticSeverity::High,
-                Some("missing pending response".to_string()),
-            )
-        } else if correlation_pressure > 0 && pending_count == 0 {
-            (
-                DiagnosisLabel::DataLossRisk,
-                DiagnosticTrend::Stalled,
-                DiagnosticSeverity::High,
-                Some("correlation mismatch".to_string()),
             )
         } else if transport_pressure > 0 {
             // The backlog is not the problem; the path to the client is.
@@ -478,8 +514,8 @@ pub(crate) fn analyze_rpc(
                 DiagnosticSeverity::High,
                 Some("transport backpressure".to_string()),
             )
-        } else if pending_count > worker_count
-            && (age_seconds.unwrap_or(0) >= 30 || pending_count >= worker_count.saturating_mul(2))
+        } else if waiting_count > 0
+            && (waiting_age.unwrap_or(0) >= 30 || waiting_count >= worker_count.saturating_mul(2))
         {
             (
                 DiagnosisLabel::BacklogGrowth,
@@ -491,7 +527,7 @@ pub(crate) fn analyze_rpc(
                 DiagnosticSeverity::High,
                 Some("route backlog".to_string()),
             )
-        } else if pending_count > worker_count {
+        } else if waiting_count > 0 {
             (
                 DiagnosisLabel::Contention,
                 DiagnosticTrend::Growing,
@@ -524,22 +560,19 @@ pub(crate) fn analyze_rpc(
                 None,
             )
         };
-        let failure_count = match label {
-            DiagnosisLabel::DataLossRisk => {
-                if response_loss_pressure > 0 {
-                    response_loss_pressure
-                } else {
-                    correlation_pressure
-                }
-            }
-            // Shed work is failed work: counting it as zero is what let a
-            // saturated broker report success totals with no failures.
-            DiagnosisLabel::TransportBackpressure => transport_pressure,
-            _ => 0,
+        // Shed work is failed work: counting it as zero is what let a
+        // saturated broker report success totals with no failures.
+        let failure_count = if label == DiagnosisLabel::TransportBackpressure {
+            transport_pressure
+        } else {
+            0
         };
         let mut hints = vec![];
         if pending_count > 0 {
             hints.push(format!("{pending_count} pending request(s)"));
+        }
+        if waiting_count > 0 {
+            hints.push(format!("{waiting_count} waiting for a worker"));
         }
         if worker_count > 0 {
             hints.push(format!("{worker_count} registered worker(s)"));
@@ -572,9 +605,6 @@ pub(crate) fn analyze_rpc(
                 "{response_loss_pressure} response(s) had no pending request state"
             ));
         }
-        if matches!(label, DiagnosisLabel::DataLossRisk) {
-            hints.push(RPC_RESPONSE_LOSS_HINT.to_string());
-        }
         if transport_pressure > 0 {
             hints.push(format!(
                 "{transport_pressure} timeout/backpressure rejection(s)"
@@ -593,7 +623,7 @@ pub(crate) fn analyze_rpc(
             recent_transition_count,
             failure_count,
             contention_count,
-            waiter_count: pending_count,
+            waiter_count: waiting_count,
             explanation_hints: hints,
         });
 
@@ -605,20 +635,21 @@ pub(crate) fn analyze_rpc(
             });
         }
 
+        let [realm, area, resource, operation] = route_path_segments(&key.1);
         hotspots.push(ScoredHotspot {
-            score: score_usize(pending_count) * 5.0
+            score: score_usize(waiting_count) * 5.0
                 + score_u64(contention_count) * 4.0
                 + score_u64(age_seconds.unwrap_or(0)) / 10.0
                 + slowest_worker_average_latency_ms / 10.0,
             hotspot: DiagnosticHotspot {
                 domain: "rpc".to_string(),
-                realm: Some(key.0),
-                area: Some(key.1),
-                resource: Some(key.2),
-                operation: Some(key.3),
-                family: None,
-                backlog: Some(pending_count),
-                inflight: Some(pending_count),
+                realm,
+                area,
+                resource,
+                operation,
+                family: Some(key.0),
+                backlog: Some(waiting_count),
+                inflight: Some(running_count),
                 ready: None,
                 delayed: None,
                 dead_letters: None,
@@ -633,8 +664,12 @@ pub(crate) fn analyze_rpc(
     }
 
     let has_route_hotspots = !hotspots.is_empty();
-    if !has_route_hotspots {
-        let data_loss_pressure = response_loss_pressure + correlation_pressure;
+    let data_loss_pressure = response_loss_pressure + correlation_pressure;
+    // Lost responses belong to no pending route, so they are reported besides
+    // the routes. Transport pressure already shows on each of them.
+    if data_loss_pressure > 0 || !has_route_hotspots {
+        // Calls of listed routes are counted on their own entries.
+        let unrouted: &[RpcPendingRequest] = if has_route_hotspots { &[] } else { pending };
         if data_loss_pressure > 0 || transport_pressure > 0 {
             let bottleneck = if response_loss_pressure > 0 {
                 "missing pending response"
@@ -685,13 +720,18 @@ pub(crate) fn analyze_rpc(
                     "{response_loss_pressure} response(s) had no pending request state"
                 ));
             }
+            if response_loss_pressure > 0 {
+                hints.push(RPC_RESPONSE_LOSS_HINT.to_string());
+            }
             if correlation_pressure > 0 {
                 hints.push(format!(
                     "{correlation_pressure} correlation mismatch event(s)"
                 ));
             }
             hotspots.push(ScoredHotspot {
-                score: score_u64(response_loss_pressure) * 12.0
+                // Lost work ranks above route entries that are merely busy.
+                score: if data_loss_pressure > 0 { 100.0 } else { 0.0 }
+                    + score_u64(response_loss_pressure) * 12.0
                     + score_u64(correlation_pressure) * 6.0
                     + score_u64(transport_pressure) * 2.0,
                 hotspot: DiagnosticHotspot {
@@ -701,8 +741,8 @@ pub(crate) fn analyze_rpc(
                     resource: None,
                     operation: None,
                     family: None,
-                    backlog: Some(pending.len()),
-                    inflight: Some(pending.len()),
+                    backlog: Some(unrouted.len()),
+                    inflight: Some(unrouted.len()),
                     ready: None,
                     delayed: None,
                     dead_letters: None,
@@ -719,7 +759,7 @@ pub(crate) fn analyze_rpc(
                         last_success_at: None,
                         last_failure_at: None,
                         age_seconds: Some(
-                            pending
+                            unrouted
                                 .iter()
                                 .map(|item| item.age_seconds)
                                 .max()
@@ -732,11 +772,11 @@ pub(crate) fn analyze_rpc(
                             transport_pressure
                         },
                         contention_count: correlation_pressure,
-                        waiter_count: pending.len(),
+                        waiter_count: unrouted.len(),
                         explanation_hints: hints,
                     }),
                 },
-                last_changed_at: pending
+                last_changed_at: unrouted
                     .iter()
                     .filter_map(|item| parse_rfc3339(&item.submitted_at))
                     .max(),

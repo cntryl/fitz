@@ -32,6 +32,7 @@ pub mod domain_event;
 pub mod domain_manifest;
 pub mod envelope;
 pub mod family_actor_pool;
+mod family_counts;
 pub mod ingress_support;
 pub mod mailbox;
 pub mod matcher;
@@ -64,6 +65,7 @@ pub use family_actor_pool::{
     FamilyActorPoolRuntime, FamilyActorShard, FamilyActorWork, FAMILY_ACTOR_CONTROL_LANE_CAPACITY,
     FAMILY_ACTOR_NORMAL_LANE_CAPACITY,
 };
+pub use family_counts::{FamilyCounts, FamilySlot};
 pub use mailbox::Mailbox;
 pub use matcher::{Pattern, PatternSegment};
 pub use periodic_permit::PeriodicPermit;

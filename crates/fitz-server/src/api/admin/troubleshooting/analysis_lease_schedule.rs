@@ -1,6 +1,10 @@
 use super::model::DiagnosticSnapshotInput;
 use chrono::{DateTime, Duration, Utc};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+
+use crate::boot::Runtime;
+use crate::control::admin::SchedulePendingClaimInfo;
+use crate::runtime::routing::{route_quad, RouteFamily};
 
 use super::{
     score_u64, score_usize, DiagnosisLabel, DiagnosticHotspot, DiagnosticSeverity,
@@ -8,11 +12,16 @@ use super::{
     ScheduleLatencyBuckets, ScoredHotspot, RECENT_WINDOW_SECS,
 };
 
+/// The broker sweeps expired leases every few milliseconds, so one still held
+/// this long after its expiry is overdue.
+const LEASE_EXPIRY_GRACE_SECS: i64 = 5;
+
 pub(crate) fn analyze_lease(leases: &[LeaseInfo], now: DateTime<Utc>) -> DomainAnalysis {
-    let mut grouped: HashMap<(String, String, String), Vec<&LeaseInfo>> = HashMap::new();
+    let mut grouped: HashMap<(u64, String, String, String), Vec<&LeaseInfo>> = HashMap::new();
     for lease in leases {
         grouped
             .entry((
+                lease.route_family,
                 lease.realm.clone(),
                 lease.area.clone(),
                 lease.resource.clone(),
@@ -24,8 +33,9 @@ pub(crate) fn analyze_lease(leases: &[LeaseInfo], now: DateTime<Utc>) -> DomainA
     let mut hotspots = Vec::new();
     let mut last_changed_at: Option<DateTime<Utc>> = None;
 
-    for ((realm, area, resource), items) in grouped {
-        let (hotspot, last_change) = build_lease_hotspot(&realm, &area, &resource, &items, now);
+    for ((family, realm, area, resource), items) in grouped {
+        let (mut hotspot, last_change) = build_lease_hotspot(&realm, &area, &resource, &items, now);
+        hotspot.hotspot.family = Some(family);
         update_last_changed(&mut last_changed_at, last_change);
         hotspots.push(hotspot);
     }
@@ -37,29 +47,121 @@ pub(crate) fn analyze_lease(leases: &[LeaseInfo], now: DateTime<Utc>) -> DomainA
     }
 }
 
+/// The claims that await their handoff in each of `families`.
+pub(crate) fn pending_schedule_claims(
+    runtime: &Runtime,
+    families: impl IntoIterator<Item = u64>,
+) -> Vec<SchedulePendingClaimInfo> {
+    families
+        .into_iter()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|family| u32::try_from(family).ok())
+        .flat_map(|family| {
+            runtime
+                .schedule_list_pending_claims(RouteFamily::new(family))
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// Claims that are counted but cannot be matched to a schedule. They are
+/// reported on their own, so that no schedule is blamed for them.
+pub(crate) fn unmatched_claims_hotspot(
+    count: usize,
+    family: Option<u64>,
+    claims_read: bool,
+) -> Option<ScoredHotspot> {
+    if count == 0 {
+        return None;
+    }
+    let snapshot = DiagnosticSnapshot::with_stage(DiagnosticSnapshotInput {
+        current_stage: DiagnosisLabel::StaleHandoff,
+        trend: DiagnosticTrend::Stalled,
+        severity: DiagnosticSeverity::High,
+        likely_bottleneck: Some("durable handoff".to_string()),
+        last_changed_at: None,
+        last_success_at: None,
+        last_failure_at: None,
+        age_seconds: None,
+        recent_transition_count: 0,
+        failure_count: 0,
+        contention_count: usize_to_u64(count),
+        waiter_count: count,
+        explanation_hints: vec![if claims_read {
+            format!("{count} pending fire claim(s) not matched to a schedule")
+        } else {
+            format!("{count} pending fire claim(s); the claims were not read")
+        }],
+    });
+    Some(ScoredHotspot {
+        score: score_usize(count) * 5.0,
+        hotspot: DiagnosticHotspot {
+            domain: "schedule".to_string(),
+            realm: None,
+            area: None,
+            resource: None,
+            operation: None,
+            family,
+            backlog: Some(count),
+            inflight: None,
+            ready: None,
+            delayed: None,
+            dead_letters: None,
+            workers: None,
+            subscriptions: None,
+            owner_session: None,
+            worker_session: None,
+            snapshot,
+        },
+        last_changed_at: None,
+    })
+}
+
+/// Route family, realm, area, resource and operation.
+type ScheduleKey = (u64, String, String, String, String);
+
+/// A schedule's rows and the times of its own pending claims.
+type ScheduleEvidence<'a> = (Vec<&'a ScheduleInfo>, Vec<u64>);
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn analyze_schedule(
     schedules: &[ScheduleInfo],
-    pending_fire_claims: usize,
-    pending_ack_retries: usize,
-    oldest_pending_claim_age_seconds: u64,
+    pending_claims: &[SchedulePendingClaimInfo],
     request_latency_buckets: ScheduleLatencyBuckets,
     notify_failures: u64,
     ack_failures: u64,
     overdue_normalizations: u64,
     now: DateTime<Utc>,
 ) -> DomainAnalysis {
-    let mut grouped: HashMap<(String, String, String, String), Vec<&ScheduleInfo>> = HashMap::new();
+    let mut grouped: HashMap<ScheduleKey, ScheduleEvidence<'_>> = HashMap::new();
     for schedule in schedules {
         grouped
             .entry((
+                schedule.route_family,
                 schedule.realm.clone(),
                 schedule.area.clone(),
                 schedule.resource.clone(),
                 schedule.operation.clone(),
             ))
             .or_default()
+            .0
             .push(schedule);
+    }
+    for claim in pending_claims {
+        if let Some(route) = route_quad(&claim.route) {
+            grouped
+                .entry((
+                    claim.route_family,
+                    route.realm.to_string(),
+                    route.area.to_string(),
+                    route.resource.to_string(),
+                    route.operation.to_string(),
+                ))
+                .or_default()
+                .1
+                .push(claim.claimed_at_ms);
+        }
     }
 
     let mut hotspots = Vec::new();
@@ -70,12 +172,15 @@ pub(crate) fn analyze_schedule(
     let latency_pressure = latency_total > 0
         && latency_tail_count > 0
         && (latency_tail_ratio >= 0.25 || latency_tail_count >= 3);
+    let now_ms = u64::try_from(now.timestamp_millis()).unwrap_or(0);
 
-    for ((realm, area, resource, operation), items) in grouped {
+    for ((family, realm, area, resource, operation), (items, claimed_at_ms)) in grouped {
         let context = ScheduleHotspotContext {
-            oldest_pending_claim_age_seconds,
-            pending_fire_claims,
-            pending_ack_retries,
+            oldest_pending_claim_age_seconds: claimed_at_ms
+                .iter()
+                .min()
+                .map_or(0, |at_ms| now_ms.saturating_sub(*at_ms) / 1_000),
+            pending_fire_claims: claimed_at_ms.len(),
             notify_failures,
             ack_failures,
             overdue_normalizations,
@@ -84,8 +189,9 @@ pub(crate) fn analyze_schedule(
             latency_tail_ratio,
             latency_pressure,
         };
-        let (hotspot, last_change) =
+        let (mut hotspot, last_change) =
             build_schedule_hotspot(&realm, &area, &resource, &operation, &items, now, &context);
+        hotspot.hotspot.family = Some(family);
         update_last_changed(&mut last_changed_at, last_change);
         hotspots.push(hotspot);
     }
@@ -158,7 +264,6 @@ fn update_last_changed(
 struct ScheduleHotspotContext {
     oldest_pending_claim_age_seconds: u64,
     pending_fire_claims: usize,
-    pending_ack_retries: usize,
     notify_failures: u64,
     ack_failures: u64,
     overdue_normalizations: u64,
@@ -188,42 +293,46 @@ fn build_lease_hotspot(
         .filter_map(|lease| parse_rfc3339(&lease.expires_at))
         .map(|expires| seconds_to_u64((expires - now).num_seconds().max(0)))
         .min();
+    // A lease renewed on time is never overdue, however short its TTL is.
+    let overdue = items
+        .iter()
+        .filter_map(|lease| parse_rfc3339(&lease.expires_at))
+        .any(|expires| (now - expires).num_seconds() >= LEASE_EXPIRY_GRACE_SECS);
     // Renewals alone are not ownership churn: a lease renewed by its
     // existing holder keeps the same owner and fencing token, so
     // `renewals` cannot be used as a churn/pressure signal here. Multiple
     // concurrently active leases in this grouping is the only contention
     // signal available in this context.
-    let (label, trend, severity, bottleneck) =
-        if remaining_seconds.unwrap_or(0) <= 30 && active_leases > 0 {
-            (
-                DiagnosisLabel::StaleHandoff,
-                DiagnosticTrend::Stalled,
-                DiagnosticSeverity::High,
-                Some("lease ownership".to_string()),
-            )
-        } else if active_leases > 0 {
-            (
-                DiagnosisLabel::Contention,
-                if active_leases > 1 {
-                    DiagnosticTrend::Growing
-                } else {
-                    DiagnosticTrend::Steady
-                },
-                if active_leases > 1 {
-                    DiagnosticSeverity::Medium
-                } else {
-                    DiagnosticSeverity::Low
-                },
-                Some("lease ownership".to_string()),
-            )
-        } else {
-            (
-                DiagnosisLabel::Healthy,
-                DiagnosticTrend::Steady,
-                DiagnosticSeverity::Informational,
-                None,
-            )
-        };
+    let (label, trend, severity, bottleneck) = if overdue {
+        (
+            DiagnosisLabel::StaleHandoff,
+            DiagnosticTrend::Stalled,
+            DiagnosticSeverity::High,
+            Some("lease ownership".to_string()),
+        )
+    } else if active_leases > 0 {
+        (
+            DiagnosisLabel::Contention,
+            if active_leases > 1 {
+                DiagnosticTrend::Growing
+            } else {
+                DiagnosticTrend::Steady
+            },
+            if active_leases > 1 {
+                DiagnosticSeverity::Medium
+            } else {
+                DiagnosticSeverity::Low
+            },
+            Some("lease ownership".to_string()),
+        )
+    } else {
+        (
+            DiagnosisLabel::Healthy,
+            DiagnosticTrend::Steady,
+            DiagnosticSeverity::Informational,
+            None,
+        )
+    };
     let mut hints = Vec::new();
     if active_leases > 0 {
         hints.push(format!("{active_leases} active lease(s)"));
@@ -291,7 +400,6 @@ fn build_schedule_hotspot(
     let ScheduleHotspotContext {
         oldest_pending_claim_age_seconds,
         pending_fire_claims,
-        pending_ack_retries,
         notify_failures,
         ack_failures,
         overdue_normalizations,
@@ -333,12 +441,12 @@ fn build_schedule_hotspot(
     .unwrap_or(u64::MAX);
     let contention_count = saturating_sum_u64([
         usize_to_u64(pending_fire_claims),
-        usize_to_u64(pending_ack_retries),
         usize_to_u64(latency_tail_count),
     ]);
     let failure_count = notify_failures + ack_failures;
-    let handoff_pressure =
-        pending_fire_claims > 0 || pending_ack_retries > 0 || overdue_normalizations > 0;
+    // Occurrences skipped at start are normal recovery: nothing is overdue now.
+    // A handoff that waits for its acknowledgement retry is still a claim.
+    let handoff_pressure = pending_fire_claims > 0;
     let (label, trend, severity, bottleneck) = if handoff_pressure {
         (
             DiagnosisLabel::StaleHandoff,
@@ -393,9 +501,6 @@ fn build_schedule_hotspot(
     if pending_fire_claims > 0 {
         hints.push(format!("{pending_fire_claims} pending fire claim(s)"));
     }
-    if pending_ack_retries > 0 {
-        hints.push(format!("{pending_ack_retries} pending ack retry(s)"));
-    }
     if oldest_pending_claim_age_seconds > 0 {
         hints.push(format!(
             "oldest pending claim is {oldest_pending_claim_age_seconds}s old"
@@ -434,11 +539,9 @@ fn build_schedule_hotspot(
     });
 
     let score = score_usize(pending_fire_claims) * 5.0
-        + score_usize(pending_ack_retries) * 3.5
-        + score_u64(overdue_normalizations) * 4.0
         + score_u64(failure_count) * 1.25
         + score_u64(age_seconds.unwrap_or(0)) / 20.0;
-    let backlog = pending_fire_claims.saturating_add(pending_ack_retries);
+    let backlog = pending_fire_claims;
     (
         ScoredHotspot {
             score,

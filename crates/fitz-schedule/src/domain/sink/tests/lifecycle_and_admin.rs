@@ -527,7 +527,9 @@ fn should_publish_schedule_definition_when_admin_refresh_is_requested() {
         .is_empty());
 
     // Act
-    sink.refresh_admin_snapshot_if_dirty();
+    for (_, reply) in sink.request_admin_snapshot_refresh(None) {
+        reply.expect("asked").recv().expect("refreshed");
+    }
     let schedules = admin_read_model.schedules_for_route_family(family.as_u64());
 
     // Assert

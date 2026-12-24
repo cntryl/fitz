@@ -104,3 +104,22 @@ fn should_not_warn_from_periodic_work_about_a_failed_family() {
     // Assert
     assert_eq!(warnings, Vec::<String>::new());
 }
+
+#[test]
+fn should_not_drop_the_workers_of_a_busy_family_from_the_count() {
+    // Arrange
+    let (sink, router, _collector) = two_family_sink();
+    register_worker(&sink, &router, 1, 42);
+    register_worker(&sink, &router, 2, 43);
+    let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
+    let (release_tx, release_rx) = crossbeam_channel::bounded(1);
+    sink.block_family_actor_for_tests(RouteFamily::new(1), entered_tx, release_rx);
+    entered_rx.recv().expect("family actor is busy");
+
+    // Act
+    let while_busy = sink.worker_count();
+    release_tx.send(()).expect("release family actor");
+
+    // Assert
+    assert_eq!(while_busy, 2);
+}

@@ -3,6 +3,7 @@ use super::{
     build_runtime_diagnostics_with_schedule, summarize_incident, IncidentStatus,
     ScheduleDiagnosticCounters,
 };
+use crate::api::admin::troubleshooting::PressureHistory;
 use crate::boot::Runtime;
 use crate::control::admin::read_model::AdminSnapshot;
 use crate::control::admin::ScheduleInfo;
@@ -101,6 +102,8 @@ fn should_not_report_full_health_when_global_projection_is_truncated() {
             .collect(),
     );
     let runtime = Runtime::with_admin_read_model(Arc::new(Router::new()), model);
+    // Broker counters are process-wide, and other tests raise them.
+    *runtime.pressure_history.lock() = PressureHistory::without_samples();
 
     // Act
     let diagnostics = super::build_runtime_diagnostics(&runtime);
@@ -115,4 +118,26 @@ fn should_not_report_full_health_when_global_projection_is_truncated() {
         .incident_summary
         .explanation
         .contains("bounded cached projection"));
+}
+
+#[test]
+fn should_say_that_claims_were_not_read_by_a_caller_that_does_not_wait() {
+    // Arrange
+    let runtime = Runtime::new(Arc::new(Router::new()));
+    let snapshot = AdminSnapshot {
+        pending_fire_claims: 1,
+        ..AdminSnapshot::default()
+    };
+
+    // Act
+    let view =
+        crate::api::admin::troubleshooting::family_view_diagnostics(&runtime, &snapshot, 1, false);
+
+    // Assert
+    // The hints of the label come before the hints of the entry.
+    let hints = &view.global.hotspots[0].snapshot.explanation_hints;
+    assert_eq!(
+        hints.last().map(String::as_str),
+        Some("1 pending fire claim(s); the claims were not read")
+    );
 }

@@ -1,53 +1,30 @@
 use super::Runtime;
-use crate::boot::domains::DomainAdminPorts;
+use crate::boot::domains::{DomainAdminPorts, ADMIN_REFRESH_BUDGET, PUBLISHED_DOMAINS};
 use crate::domains::kv::admin::{AdminKvRowsError, AdminKvRowsRequest, AdminKvRowsResult};
 use crate::domains::queue::{MessageId, QueueKey};
 use crate::domains::stream::admin::AdminStreamReadRequest;
 use crate::domains::stream::admin::{StreamInventoryPage, StreamInventoryScope};
 use crate::runtime::routing::RouteFamily;
+use crate::runtime::DomainKind;
 use chrono::{DateTime, Utc};
-use std::sync::atomic::{AtomicBool, Ordering};
-
-struct RefreshGuard<'a>(&'a AtomicBool);
-
-impl Drop for RefreshGuard<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
-    }
-}
-
-fn try_run_admin_snapshot_refresh(refreshing: &AtomicBool, refresh: impl FnOnce()) -> bool {
-    if refreshing
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
-    {
-        return false;
-    }
-    let _guard = RefreshGuard(refreshing);
-    refresh();
-    true
-}
+use std::time::Instant;
 
 impl Runtime {
-    fn refresh_queue_admin_snapshot(&self) {
+    /// Have the families of `kind` in the requested route family, or all of
+    /// them, publish their rows, waiting a bounded time for all of them
+    /// together. Returns those that did not answer.
+    pub(crate) fn refresh_domain_rows(
+        &self,
+        kind: DomainKind,
+        family: Option<u64>,
+    ) -> Vec<(DomainKind, RouteFamily)> {
         let domains = self.domain_admins.read().clone();
-        if let Some(domains) = domains {
-            domains.refresh_queue_admin_snapshot();
-        }
-    }
-
-    fn refresh_rpc_admin_snapshot(&self) {
-        let domains = self.domain_admins.read().clone();
-        if let Some(domains) = domains {
-            domains.refresh_rpc_admin_snapshot();
-        }
-    }
-
-    fn refresh_schedule_admin_snapshot(&self) {
-        let domains = self.domain_admins.read().clone();
-        if let Some(domains) = domains {
-            domains.refresh_schedule_admin_snapshot();
-        }
+        domains.map_or_else(Vec::new, |domains| {
+            let family = family.and_then(|family| RouteFamily::try_from(family).ok());
+            let families = family.as_ref().map(std::slice::from_ref);
+            let deadline = Instant::now() + ADMIN_REFRESH_BUDGET;
+            domains.refresh_admin_rows(&[kind], families, deadline)
+        })
     }
 
     pub(crate) fn stream_inspection(
@@ -66,12 +43,19 @@ impl Runtime {
         }
     }
 
-    pub(crate) fn refresh_admin_snapshots(&self) {
+    /// Have the families of the requested route family, or all of them,
+    /// publish their rows. One that does not answer in time keeps its older
+    /// ones. Does nothing while a running refresh asks as much.
+    pub(crate) fn refresh_admin_snapshots(&self, family: Option<u64>) {
         let domains = self.domain_admins.read().clone();
         if let Some(domains) = domains {
-            try_run_admin_snapshot_refresh(&self.admin_snapshot_refreshing, || {
-                domains.refresh_admin_snapshots();
-            });
+            let family = family.and_then(|family| RouteFamily::try_from(family).ok());
+            let Some(_running) = self.view_refreshes.begin(family) else {
+                return;
+            };
+            let families = family.as_ref().map(std::slice::from_ref);
+            let deadline = Instant::now() + ADMIN_REFRESH_BUDGET;
+            domains.refresh_admin_rows(&PUBLISHED_DOMAINS, families, deadline);
         }
     }
 
@@ -80,7 +64,7 @@ impl Runtime {
         family: Option<u64>,
         limit: usize,
     ) -> crate::control::admin::read_model::AdminSnapshot {
-        self.refresh_admin_snapshots();
+        self.refresh_admin_snapshots(family);
         self.admin_summary_snapshot(family, limit)
     }
 
@@ -89,8 +73,14 @@ impl Runtime {
         family: Option<u64>,
         limit: usize,
     ) -> crate::control::admin::read_model::AdminSnapshot {
-        let mut snapshot = self.admin_read_model.bounded_snapshot(family, limit);
-        if let Some(domains) = self.domain_admins.read().clone() {
+        let domains = self.domain_admins.read().clone();
+        let mut snapshot = if domains.is_some() {
+            self.admin_read_model
+                .bounded_snapshot_of_rows(family, limit)
+        } else {
+            self.admin_read_model.bounded_snapshot(family, limit)
+        };
+        if let Some(domains) = domains {
             let family = family.map(|family| {
                 RouteFamily::try_from(family)
                     .expect("admin route family is validated at the HTTP boundary")
@@ -543,7 +533,18 @@ impl Runtime {
 
     #[must_use]
     pub fn queue_list_queues(&self, realm: Option<&str>) -> Vec<crate::control::admin::QueueInfo> {
-        self.refresh_queue_admin_snapshot();
+        self.queue_list_queues_for(None, realm)
+    }
+
+    /// As [`Self::queue_list_queues`], for a page of `family`, which alone is asked for
+    /// current rows. The caller still filters by it.
+    #[must_use]
+    pub(crate) fn queue_list_queues_for(
+        &self,
+        family: Option<u64>,
+        realm: Option<&str>,
+    ) -> Vec<crate::control::admin::QueueInfo> {
+        self.refresh_domain_rows(DomainKind::Queue, family);
         self.admin_read_model.queues(realm)
     }
 
@@ -552,7 +553,18 @@ impl Runtime {
         &self,
         realm: Option<&str>,
     ) -> Vec<crate::control::admin::QueueInflight> {
-        self.refresh_queue_admin_snapshot();
+        self.queue_list_inflight_for(None, realm)
+    }
+
+    /// As [`Self::queue_list_inflight`], for a page of `family`, which alone is asked for
+    /// current rows. The caller still filters by it.
+    #[must_use]
+    pub(crate) fn queue_list_inflight_for(
+        &self,
+        family: Option<u64>,
+        realm: Option<&str>,
+    ) -> Vec<crate::control::admin::QueueInflight> {
+        self.refresh_domain_rows(DomainKind::Queue, family);
         self.admin_read_model.queue_inflight(realm)
     }
 
@@ -561,7 +573,18 @@ impl Runtime {
         &self,
         realm: Option<&str>,
     ) -> Vec<crate::control::admin::QueueDeadLetter> {
-        self.refresh_queue_admin_snapshot();
+        self.queue_list_dead_letters_for(None, realm)
+    }
+
+    /// As [`Self::queue_list_dead_letters`], for a page of `family`, which alone is asked for
+    /// current rows. The caller still filters by it.
+    #[must_use]
+    pub(crate) fn queue_list_dead_letters_for(
+        &self,
+        family: Option<u64>,
+        realm: Option<&str>,
+    ) -> Vec<crate::control::admin::QueueDeadLetter> {
+        self.refresh_domain_rows(DomainKind::Queue, family);
         self.admin_read_model.queue_dead_letters(realm)
     }
 
@@ -573,7 +596,7 @@ impl Runtime {
         resource: &str,
         message_id: u64,
     ) -> Option<crate::control::admin::QueueDeadLetter> {
-        self.refresh_queue_admin_snapshot();
+        self.refresh_domain_rows(DomainKind::Queue, Some(family));
         self.admin_read_model
             .queue_dead_letter(family, realm, area, resource, message_id)
     }
@@ -678,7 +701,18 @@ impl Runtime {
 
     #[must_use]
     pub fn rpc_list_workers(&self, realm: Option<&str>) -> Vec<crate::control::admin::RpcWorker> {
-        self.refresh_rpc_admin_snapshot();
+        self.rpc_list_workers_for(None, realm)
+    }
+
+    /// As [`Self::rpc_list_workers`], for a page of `family`, which alone is asked for
+    /// current rows. The caller still filters by it.
+    #[must_use]
+    pub(crate) fn rpc_list_workers_for(
+        &self,
+        family: Option<u64>,
+        realm: Option<&str>,
+    ) -> Vec<crate::control::admin::RpcWorker> {
+        self.refresh_domain_rows(DomainKind::Rpc, family);
         self.admin_read_model.rpc_workers(realm)
     }
 
@@ -687,12 +721,26 @@ impl Runtime {
         &self,
         realm: Option<&str>,
     ) -> Vec<crate::control::admin::RpcPendingRequest> {
-        self.refresh_rpc_admin_snapshot();
+        self.rpc_list_pending_for(None, realm)
+    }
+
+    /// As [`Self::rpc_list_pending`], for a page of `family`, which alone is asked for
+    /// current rows. The caller still filters by it.
+    #[must_use]
+    pub(crate) fn rpc_list_pending_for(
+        &self,
+        family: Option<u64>,
+        realm: Option<&str>,
+    ) -> Vec<crate::control::admin::RpcPendingRequest> {
+        self.refresh_domain_rows(DomainKind::Rpc, family);
         self.admin_read_model.rpc_pending(realm)
     }
 
-    pub(crate) fn rpc_pending_snapshot(&self) -> Vec<crate::control::admin::RpcPendingRequest> {
-        self.rpc_list_pending(None)
+    pub(crate) fn rpc_pending_snapshot(
+        &self,
+        family: Option<u64>,
+    ) -> Vec<crate::control::admin::RpcPendingRequest> {
+        self.rpc_list_pending_for(family, None)
     }
 
     #[must_use]
@@ -700,12 +748,32 @@ impl Runtime {
         self.admin_read_model.leases(realm)
     }
 
-    #[must_use]
-    pub fn lease_list_waiters(&self) -> Vec<crate::control::admin::LeaseWaiterInfo> {
-        self.domain_admins
-            .read()
-            .as_ref()
-            .map_or_default(DomainAdminPorts::lease_admin_waiters)
+    /// The acquires waiting in `family`, or in every family.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a family does not answer, so that its waiters are
+    /// not reported as absent.
+    pub fn lease_list_waiters(
+        &self,
+        family: Option<u64>,
+    ) -> Result<Vec<crate::control::admin::LeaseWaiterInfo>, String> {
+        let family = family
+            .map(RouteFamily::try_from)
+            .transpose()
+            .map_err(|_| "Invalid Lease route family".to_string())?;
+        let domains = self.domain_admins.read().clone();
+        let Some(domains) = domains else {
+            return Ok(Vec::new());
+        };
+        let (waiters, unanswered) = domains.lease_admin_waiters(family);
+        match unanswered.first() {
+            None => Ok(waiters),
+            Some(silent) => Err(format!(
+                "Lease route family {} did not answer the waiter read",
+                silent.id()
+            )),
+        }
     }
 
     #[must_use]
@@ -713,19 +781,104 @@ impl Runtime {
         &self,
         realm: Option<&str>,
     ) -> Vec<crate::control::admin::ScheduleInfo> {
-        self.refresh_schedule_admin_snapshot();
         self.admin_read_model.schedules(realm)
     }
 
-    #[must_use]
+    /// # Errors
+    ///
+    /// Returns an error when the family does not answer, so that its claims are
+    /// not reported as absent.
     pub fn schedule_list_pending_claims(
         &self,
         family: RouteFamily,
-    ) -> Vec<crate::control::admin::SchedulePendingClaimInfo> {
-        self.domain_admins
-            .read()
+    ) -> Result<Vec<crate::control::admin::SchedulePendingClaimInfo>, String> {
+        self.schedule_list_pending_claims_of(&[family])
+    }
+
+    /// # Errors
+    ///
+    /// As [`Self::schedule_list_pending_claims`], for any of `families`.
+    pub(crate) fn schedule_list_pending_claims_of(
+        &self,
+        families: &[RouteFamily],
+    ) -> Result<Vec<crate::control::admin::SchedulePendingClaimInfo>, String> {
+        let domains = self.domain_admins.read().clone();
+        domains.map_or_else(
+            || Ok(Vec::new()),
+            |domains| domains.schedule_admin_pending_claims(families),
+        )
+    }
+
+    pub(crate) fn schedule_family_counts(
+        &self,
+        family: u64,
+    ) -> Option<crate::control::admin::ScheduleFamilyCounts> {
+        let domains = self.domain_admins.read();
+        let family = RouteFamily::try_from(family).ok()?;
+        domains.as_ref()?.schedule_family_counts(family)
+    }
+
+    /// Notify and ack failures of each Schedule family that has any.
+    pub(crate) fn schedule_failures_by_family(
+        &self,
+    ) -> std::collections::BTreeMap<u64, (u64, u64)> {
+        let domains = self.domain_admins.read();
+        domains.as_ref().map_or_else(Default::default, |domains| {
+            domains
+                .schedule_failure_counts_by_family()
+                .into_iter()
+                .map(|(family, notify, ack)| (family.as_u64(), (notify, ack)))
+                .collect()
+        })
+    }
+
+    pub(crate) fn queue_family_stored_ages(&self, family: u64) -> Option<(u64, u64)> {
+        let domains = self.domain_admins.read();
+        let family = RouteFamily::try_from(family).ok()?;
+        domains.as_ref()?.queue_family_stored_ages(family)
+    }
+
+    pub(crate) fn stream_family_subscription_count(&self, family: u64) -> Option<usize> {
+        let domains = self.domain_admins.read();
+        let family = RouteFamily::try_from(family).ok()?;
+        domains.as_ref()?.stream_family_subscription_count(family)
+    }
+
+    /// The failed families of `domain` that a view of `family`, or of all
+    /// families, covers.
+    pub(crate) fn failed_families(
+        &self,
+        domain: crate::runtime::DomainKind,
+        family: Option<u64>,
+    ) -> Vec<u64> {
+        if domain == crate::runtime::DomainKind::Notice {
+            return self.admin_read_model().failed_notice_families(family);
+        }
+        let domains = self.domain_admins.read();
+        let mut failed = domains
             .as_ref()
-            .map_or_default(|domains| domains.schedule_admin_pending_claims(family))
+            .map_or_else(Vec::new, |domains| domains.failed_families(domain));
+        failed.retain(|failed| family.is_none_or(|family| family == failed.as_u64()));
+        failed.iter().map(RouteFamily::as_u64).collect()
+    }
+
+    /// Running Schedule families that broker totals leave out for now.
+    pub(crate) fn schedule_families_without_counts(&self) -> Vec<u64> {
+        let domains = self.domain_admins.read();
+        domains.as_ref().map_or_else(Vec::new, |domains| {
+            domains
+                .schedule_families_without_counts()
+                .iter()
+                .map(RouteFamily::as_u64)
+                .collect()
+        })
+    }
+
+    pub(crate) fn schedule_family_failed(&self, family: RouteFamily) -> bool {
+        let domains = self.domain_admins.read();
+        domains
+            .as_ref()
+            .is_some_and(|domains| domains.schedule_family_failed(family))
     }
 
     pub(crate) fn schedule_run_now(
@@ -799,7 +952,9 @@ impl Runtime {
     }
 }
 
-fn session_info(session: &crate::session::SessionInfo) -> crate::control::admin::SessionInfo {
+pub(super) fn session_info(
+    session: &crate::session::SessionInfo,
+) -> crate::control::admin::SessionInfo {
     let claims = session.claims.as_ref();
     crate::control::admin::SessionInfo {
         session_id: session.session_id.to_string(),
@@ -818,42 +973,5 @@ fn session_info(session: &crate::session::SessionInfo) -> crate::control::admin:
         messages_sent: session.messages_sent(),
         transport: session.transport_kind.to_string(),
         remote_addr: session.peer_addr.map_or_default(|addr| addr.to_string()),
-    }
-}
-
-#[cfg(test)]
-mod refresh_tests {
-    use super::try_run_admin_snapshot_refresh;
-    use std::sync::{atomic::AtomicBool, mpsc, Arc};
-
-    #[test]
-    fn should_skip_projection_refresh_while_another_refresh_is_running() {
-        // Arrange
-        let refreshing = Arc::new(AtomicBool::new(false));
-        let (entered_tx, entered_rx) = mpsc::channel();
-        let (release_tx, release_rx) = mpsc::channel();
-        let worker_refreshing = refreshing.clone();
-        let worker = std::thread::spawn(move || {
-            try_run_admin_snapshot_refresh(&worker_refreshing, || {
-                entered_tx.send(()).unwrap();
-                release_rx.recv().unwrap();
-            })
-        });
-        entered_rx.recv().unwrap();
-        let second_refresh_ran = Arc::new(AtomicBool::new(false));
-        let observed = second_refresh_ran.clone();
-
-        // Act
-        let second_started = try_run_admin_snapshot_refresh(&refreshing, move || {
-            observed.store(true, std::sync::atomic::Ordering::SeqCst);
-        });
-        release_tx.send(()).unwrap();
-        let first_started = worker.join().unwrap();
-
-        // Assert
-        assert!(first_started);
-        assert!(!second_started);
-        assert!(!second_refresh_ran.load(std::sync::atomic::Ordering::SeqCst));
-        assert!(!refreshing.load(std::sync::atomic::Ordering::Acquire));
     }
 }

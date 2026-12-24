@@ -132,13 +132,15 @@ fn aggregate_stream_resources(
     }
 }
 
-#[must_use]
+/// # Errors
+///
+/// Returns an error when a family does not answer the waiter read.
 pub fn collect_lease_resources(
     runtime: &Runtime,
     realm: &str,
     area: &str,
     family: Option<u64>,
-) -> LeaseResourceCollection {
+) -> Result<LeaseResourceCollection, String> {
     let mut resources = BTreeMap::<String, LeaseResourceEntry>::new();
     for lease in runtime
         .lease_list_leases(Some(realm))
@@ -158,9 +160,15 @@ pub fn collect_lease_resources(
             .oldest_lease_age_seconds
             .max(troubleshooting::age_seconds_since(&lease.acquired_at).unwrap_or(0));
     }
-    for waiter in runtime.lease_list_waiters().into_iter().filter(|waiter| {
-        matches_family(family, waiter.route_family) && waiter.realm == realm && waiter.area == area
-    }) {
+    for waiter in runtime
+        .lease_list_waiters(family)?
+        .into_iter()
+        .filter(|waiter| {
+            matches_family(family, waiter.route_family)
+                && waiter.realm == realm
+                && waiter.area == area
+        })
+    {
         let entry =
             resources
                 .entry(waiter.resource.clone())
@@ -172,11 +180,11 @@ pub fn collect_lease_resources(
                 });
         entry.waiters = entry.waiters.saturating_add(1);
     }
-    LeaseResourceCollection {
+    Ok(LeaseResourceCollection {
         realm: realm.to_string(),
         area: area.to_string(),
         resources: resources.into_values().collect(),
-    }
+    })
 }
 
 #[must_use]
@@ -236,6 +244,7 @@ pub fn collect_notice_resources(
         realm: realm.to_string(),
         area: area.to_string(),
         resources: resources.into_values().collect(),
+        diagnostics: super::failed_notice_diagnostics(runtime, family),
     }
 }
 
@@ -248,7 +257,7 @@ pub fn collect_rpc_resources(
 ) -> RpcResourceCollection {
     let mut resources = BTreeMap::<String, RpcResourceEntry>::new();
     for worker in runtime
-        .rpc_list_workers(Some(realm))
+        .rpc_list_workers_for(family, Some(realm))
         .into_iter()
         .filter(|worker| matches_family(family, worker.route_family))
     {
@@ -278,7 +287,7 @@ pub fn collect_rpc_resources(
         }
     }
     for pending in runtime
-        .rpc_list_pending(Some(realm))
+        .rpc_list_pending_for(family, Some(realm))
         .into_iter()
         .filter(|pending| matches_family(family, pending.route_family))
     {
@@ -325,13 +334,15 @@ fn schedule_families(
     )
 }
 
-#[must_use]
+/// # Errors
+///
+/// Returns an error when a family does not answer the pending claim read.
 pub fn collect_schedule_resources(
     runtime: &Runtime,
     realm: &str,
     area: &str,
     family: Option<u64>,
-) -> ScheduleResourceCollection {
+) -> Result<ScheduleResourceCollection, String> {
     let mut resources = BTreeMap::<String, ScheduleResourceEntry>::new();
     let schedules = runtime
         .schedule_list_schedules(Some(realm))
@@ -358,11 +369,16 @@ pub fn collect_schedule_resources(
             }
         }
     }
+    let requested = family;
     for family in schedule_families(runtime, family, &schedules) {
         let Ok(route_family) = RouteFamily::try_from(family) else {
             continue;
         };
-        for claim in runtime.schedule_list_pending_claims(route_family) {
+        // The list of every family goes on without a failed one.
+        if requested.is_none() && runtime.schedule_family_failed(route_family) {
+            continue;
+        }
+        for claim in runtime.schedule_list_pending_claims(route_family)? {
             let Some(operation) = parse_rpc_operation(&claim.route) else {
                 continue;
             };
@@ -380,11 +396,11 @@ pub fn collect_schedule_resources(
             entry.pending_claims = entry.pending_claims.saturating_add(1);
         }
     }
-    ScheduleResourceCollection {
+    Ok(ScheduleResourceCollection {
         realm: realm.to_string(),
         area: area.to_string(),
         resources: resources.into_values().collect(),
-    }
+    })
 }
 
 /// # Errors
@@ -467,7 +483,7 @@ pub fn collect_kv_resources(
 pub fn queue_resources(runtime: &Runtime, family: Option<u64>) -> Vec<ResourceRef> {
     collect_resource_refs(
         runtime
-            .queue_list_queues(None)
+            .queue_list_queues_for(family, None)
             .into_iter()
             .filter(|item| matches_family(family, item.family)),
     )
@@ -523,12 +539,12 @@ pub fn rpc_resources(runtime: &Runtime, family: Option<u64>) -> Vec<ResourceRef>
 
 fn rpc_live_routes(runtime: &Runtime, family: Option<u64>) -> Vec<String> {
     runtime
-        .rpc_list_workers(None)
+        .rpc_list_workers_for(family, None)
         .into_iter()
         .map(|worker| (worker.route_family, worker.route))
         .chain(
             runtime
-                .rpc_list_pending(None)
+                .rpc_list_pending_for(family, None)
                 .into_iter()
                 .map(|pending| (pending.route_family, pending.route)),
         )
@@ -544,12 +560,12 @@ pub fn rpc_operations(
     family: Option<u64>,
 ) -> OperationCollection {
     let workers = runtime
-        .rpc_list_workers(Some(path.realm))
+        .rpc_list_workers_for(family, Some(path.realm))
         .into_iter()
         .filter(|worker| matches_family(family, worker.route_family))
         .collect::<Vec<_>>();
     let pending = runtime
-        .rpc_list_pending(Some(path.realm))
+        .rpc_list_pending_for(family, Some(path.realm))
         .into_iter()
         .filter(|request| matches_family(family, request.route_family))
         .collect::<Vec<_>>();

@@ -674,6 +674,7 @@ fn should_not_count_rejected_single_candidate_when_a_later_candidate_accepts() {
     // Act
     sink.scan_due_schedules();
     let notification = receive_envelope(&live_mailbox, "accepted single-delivery handoff");
+    sink.settle_for_tests();
 
     // Assert
     assert!(notification.payload::<FrameContext>().is_some());

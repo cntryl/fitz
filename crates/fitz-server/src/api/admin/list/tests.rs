@@ -22,6 +22,7 @@ mod notice_wildcards;
 mod queue_dead_letters;
 mod rpc_metrics;
 mod schedule_detail;
+mod schedule_events_scope;
 
 fn current_epoch_ms() -> u64 {
     u64::try_from(
@@ -825,7 +826,8 @@ fn should_leave_schedule_next_run_missing_given_disabled_definitions() {
         }]);
 
     // Act
-    let collection = collect_schedule_resources(&runtime, "prod", "jobs", Some(1));
+    let collection =
+        collect_schedule_resources(&runtime, "prod", "jobs", Some(1)).expect("schedule resources");
 
     // Assert
     assert_eq!(collection.resources[0].schedules_active, 0);

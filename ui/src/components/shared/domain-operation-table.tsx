@@ -1,6 +1,7 @@
 import { currentRoute, navigate } from "@askrjs/askr/router";
 import DomainDrilldownTable, { type DomainDrilldownMetricColumn } from "./domain-drilldown-table";
 import { ROUTE_SEARCH_QUERY_PARAM, setRouteSearchQuery } from "./domain-resource-inventory-table";
+import InventorySearch, { SEARCH_CURSOR_QUERY_PARAM } from "./inventory-search";
 import { domainScopeHref, formatFitzRoute, type DomainSegment } from "@/shared/navigation/domains";
 
 export interface DomainOperationRow {
@@ -39,6 +40,10 @@ export default function DomainOperationTable<Row extends DomainOperationRow>({
 }: DomainOperationTableProps<Row>) {
   const route = currentRoute();
   const searchValue = route.query.get(ROUTE_SEARCH_QUERY_PARAM) ?? "";
+  const searchCursor = route.query.get(SEARCH_CURSOR_QUERY_PARAM) ?? undefined;
+  const serverSearch = (text: string) => (
+    <InventorySearch {...scope} cursor={searchCursor} domain={domain} text={text} />
+  );
   // Some domains report an operation as an already-qualified route; others report
   // the bare operation segment. Both render as one fully-qualified route.
   const routeText = (row: Row) =>
@@ -60,6 +65,7 @@ export default function DomainOperationTable<Row extends DomainOperationRow>({
       rows={rows}
       searchLabel={`Search ${title}`}
       searchValue={searchValue}
+      serverSearch={serverSearch}
       title={title}
     />
   );

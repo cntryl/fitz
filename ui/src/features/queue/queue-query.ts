@@ -7,7 +7,7 @@ import {
 } from "@/shared/navigation/domains";
 import type {
   DeadLetterFilters,
-  DeadLetterMessage,
+  DeadLetterList,
   QueueAreaDetail,
   QueueInventory,
   QueueOverview,
@@ -102,7 +102,7 @@ interface QueueDeadLettersQueryInput {
   resourceRef: QueueResourceRef;
 }
 
-const queueDeadLettersQuery = defineQuery<QueueDeadLettersQueryInput, DeadLetterMessage[]>({
+const queueDeadLettersQuery = defineQuery<QueueDeadLettersQueryInput, DeadLetterList>({
   key: ({ family, filters, resourceRef }) => queueDeadLettersQueryKey(resourceRef, filters, family),
   fetch: ({ family, filters, resourceRef }, { signal }) =>
     queueService.listDeadLetters(resourceRef, filters, { routeFamily: family, signal }),

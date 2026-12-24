@@ -59,12 +59,12 @@ Operator tooling should not call `/admin/sessions/{id}/close` or
 - `GET /api/v1/all/metrics` - Broker-wide structured metrics; wildcard authority required.
 - `POST /api/v1/runtime/drain` - Begin the planned runtime drain and continue automatically through session, listener, domain, and storage shutdown after the configured grace. Every live session receives a `GOAWAY` control message (code 0054 `DRAINING`, the remaining grace in milliseconds, and the configured close reason) the moment the drain begins.
 - `GET /api/v1/stats` - Global broker and domain statistics.
-- `GET /api/v1/{family}/stats` - Family-scoped broker and domain statistics.
-- `GET /api/v1/topology` - Messaging topology.
-- `GET /api/v1/{family}/topology` - Family-scoped messaging topology.
+- `GET /api/v1/{family}/stats` - Family-scoped broker and domain statistics. Some values are counted for the whole broker only; `unavailable_fields` lists their JSON pointers, and their zeros mean unknown. `GET /api/v1/{family}/{scheme}/stats` lists them relative to its own object.
+- `GET /api/v1/topology` - Messaging topology. A total since the broker started marks a lane as under pressure only while it grew within the same recent window that troubleshooting judges; the totals are still shown as counters. Each such increase is also a counter of its lane with a key that starts with `recent_`. The console lists the lanes under pressure in its "Whole broker" section.
+- `GET /api/v1/{family}/topology` - Family-scoped messaging topology. `broker`, the lanes and their states come from the family's own numbers. Values counted for the whole broker only are listed in `unavailable_fields` as JSON pointers, such as `/lanes/1/counters/2/value`, and their zeros mean unknown. The MCP tool `get_topology` with a `route_family` does the same.
 - `GET /api/v1/troubleshooting` - Global troubleshooting guidance.
 - `GET /api/v1/{family}/troubleshooting` - Family-scoped troubleshooting guidance.
-- `GET /api/v1/search` - Cross-domain admin search.
+- `GET /api/v1/search` - [Search resource names by route prefix](#admin-search).
 - `GET /api/v1/sessions` - Active sessions.
 - `GET /api/v1/{family}/sessions` - Active sessions for one authorized family.
 
@@ -74,6 +74,56 @@ family. Broker-wide counters, latency histograms, and router saturation are not
 attributable to a family and are excluded, so a family with no hotspots reports
 `healthy` with reduced confidence rather than the full confidence of the global
 check.
+
+### Admin Search
+`GET /api/v1/search?q={path}` searches names from their start and
+case-sensitively. Complete segments of `realm/area/resource/operation` match
+exactly and the last one matches by prefix:
+
+| `q` | Returns |
+| --- | ------- |
+| `pro` | realms starting with `pro` |
+| `prod/ord` | areas of `prod` starting with `ord` |
+| `prod/orders/order-001` | resources of `prod/orders` starting with `order-001` |
+| `prod/rpc/billing/ref` | operations of that resource starting with `ref` (Schedule, RPC and Notice) |
+
+A route as the pages display it, such as `kv://prod/orders`, is accepted: the
+scheme, in any case, selects the domain, and it is an error if it contradicts `domain`.
+
+`realm` and `area` go before the path in `q`; `resource` and `operation` are
+exact filters on what it finds. `route_family` and the caller's grant are
+applied first, then the path, then `limit`, so one family cannot push another
+out of a filtered search.
+
+Each domain returns its own page, ordered by name and then route family.
+`domains[]` gives a `next_cursor` when a domain may hold more, to send back with
+`domain`, the other parameters unchanged. A page can be empty and still have a
+cursor. `unavailable` says why part of a domain was not searched, or that recent
+changes may be missing: Queue and RPC rows are requested from their
+families, which get one second together to answer. Only
+`truncated: false` with no results means that nothing matches.
+
+Stream, KV and Queue names include stored resources. A Queue that has no
+messages can still be listed while storage holds rows of it. Wildcard
+subscriptions and registrations name no resource; a wildcard operation of a
+resource, and for Notice the whole rest of a pattern such as `a/b`, matches by
+its own text.
+
+Sessions match the start of their id, subject or identity value with the whole
+of `q`, slashes included, so `team/al` and `spiffe://td/svc` find identities. A
+scheme that names no domain is plain text. At most 10000 sessions are
+examined.
+
+Ids are not names. `GET /api/v1/search?id={id}` looks one up exactly: a session
+id, a KV `tx_id`, the `message_id` of an in-flight or dead-lettered Queue
+message, the `correlation_id` of a pending RPC call, or the `owner_id` of a
+held lease or the id of the session that holds it. It takes `route_family`, `domain` and `limit` only besides `id`.
+It reads no storage: ready and delayed Queue messages, messages of Queues that
+are not loaded and Stream records are not found. It examines at most 10000 rows
+of a kind in a route family, and says in `unavailable` when it left some out.
+
+The Admin UI uses the same search for the filter box of the domain pages, with
+the page's domain, route family, realm and area.
 
 ### Domain Routes
 Domain routes are always family-scoped: `/api/v1/{family}/{scheme}/...`.

@@ -1,5 +1,7 @@
+import type { JSXElement } from "@askrjs/askr/foundations/structures";
 import { currentRoute, navigate, updateRouteQuery } from "@askrjs/askr/router";
 import DomainDrilldownTable, { type DomainDrilldownMetricColumn } from "./domain-drilldown-table";
+import { SEARCH_CURSOR_QUERY_PARAM } from "./inventory-search";
 import type { DomainMetricRow } from "./domain-inventory-rollup";
 import type { ResourceInventoryResource } from "@/features/resource/resource-models";
 import {
@@ -43,6 +45,7 @@ export interface DomainResourceInventoryScope {
 }
 
 export interface DomainResourceInventoryTableProps {
+  serverSearch?: (text: string) => JSXElement;
   domain: DomainSegment;
   emptyDescription: string;
   inventory?: DomainResourceInventory | null;
@@ -53,6 +56,7 @@ export interface DomainResourceInventoryTableProps {
 }
 
 export interface PureDomainResourceInventoryTableProps {
+  serverSearch?: (text: string) => JSXElement;
   domain: DomainSegment;
   emptyDescription: string;
   metricColumns?: readonly DomainResourceMetricColumn[];
@@ -106,6 +110,8 @@ export function setRouteSearchQuery(routeSearchParam: string, value: string) {
       } else {
         params.set(routeSearchParam, value);
       }
+      // A cursor only continues the search that it came from.
+      params.delete(SEARCH_CURSOR_QUERY_PARAM);
     },
     { history: "replace" },
   );
@@ -126,6 +132,7 @@ export function PureDomainResourceInventoryTable({
   rowHref,
   rows,
   searchValue,
+  serverSearch,
   title,
 }: PureDomainResourceInventoryTableProps) {
   return (
@@ -145,6 +152,7 @@ export function PureDomainResourceInventoryTable({
       searchLabel={`Search ${title}`}
       searchText={(row) => routeSearchText(domain, row)}
       searchValue={searchValue}
+      serverSearch={serverSearch}
       title={title}
     />
   );
@@ -157,6 +165,7 @@ export default function DomainResourceInventoryTable({
   metricColumns = [],
   routeSearchParam = ROUTE_SEARCH_QUERY_PARAM,
   scope,
+  serverSearch,
   title,
 }: DomainResourceInventoryTableProps) {
   const route = currentRoute();
@@ -175,6 +184,7 @@ export default function DomainResourceInventoryTable({
       rowHref={resourceHref}
       rows={rows}
       searchValue={searchQuery}
+      serverSearch={serverSearch}
       title={title}
     />
   );

@@ -7,6 +7,7 @@ import DomainDrilldownTable, {
 } from "@/components/shared/domain-drilldown-table";
 import DomainHeader from "@/components/shared/domain-header";
 import DomainPageFrame from "@/components/shared/domain-page-frame";
+import InventorySearch, { SEARCH_CURSOR_QUERY_PARAM } from "@/components/shared/inventory-search";
 import {
   ROUTE_SEARCH_QUERY_PARAM,
   setRouteSearchQuery,
@@ -70,6 +71,11 @@ export default function StreamPage() {
     const href = domainScopeHref("stream", { realm, area });
     navigate(cursor ? `${href}?${new URLSearchParams({ after: cursor })}` : href);
   }
+
+  const searchCursor = route.query.get(SEARCH_CURSOR_QUERY_PARAM) ?? undefined;
+  const serverSearch = (text: string) => (
+    <InventorySearch area={area} cursor={searchCursor} domain="stream" realm={realm} text={text} />
+  );
 
   function openResource(event: Event) {
     event.preventDefault();
@@ -138,9 +144,10 @@ export default function StreamPage() {
               rowHref={rowHref}
               rowKey={(entry) => entry.name}
               rows={page.entries}
-              searchLabel={`Filter this page of ${title.toLowerCase()}`}
+              searchLabel={`Search ${title.toLowerCase()}`}
               searchText={(entry) => formatFitzRoute("stream", rowScope(entry))}
               searchValue={route.query.get(ROUTE_SEARCH_QUERY_PARAM) ?? ""}
+              serverSearch={serverSearch}
             />
             <Block direction="row" gap="sm">
               {after ? (

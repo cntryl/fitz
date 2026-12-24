@@ -90,15 +90,10 @@ fn normalize_uptime(value: &mut Value) {
     value["broker"]["uptime_seconds"] = Value::from(0);
 }
 
-const UNAVAILABLE_GLOBAL_STATS_FIELDS: [&str; 9] = [
+const UNAVAILABLE_GLOBAL_STATS_FIELDS: [&str; 4] = [
     "/domains/kv/operations_per_second",
     "/domains/stream/watermark_lag_buckets",
-    "/domains/schedule/executions_per_minute",
-    "/domains/schedule/subscriptions_active",
-    "/domains/schedule/pending_ack_retries",
     "/domains/schedule/oldest_pending_claim_age_seconds",
-    "/domains/schedule/notify_failures_total",
-    "/domains/schedule/ack_failures_total",
     "/domains/schedule/overdue_normalizations_total",
 ];
 
@@ -239,7 +234,7 @@ async fn should_mirror_rest_troubleshooting_via_mcp_tool() {
     let mut facts = validated_facts(
         &mcp_value,
         false,
-        &["resource-attributed Schedule claim, retry, age, failure and normalization pressure; aggregate domain latency cannot establish a resource cause"],
+        &["resource-attributed Schedule claim, retry, age and normalization pressure; aggregate domain latency cannot establish a resource cause"],
     );
     assert_eq!(mcp_value["_meta"]["collection_limit"], 256);
     assert!(mcp_value["_meta"].get("unavailable_fields").is_none());

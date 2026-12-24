@@ -238,6 +238,7 @@ export function mapMessagingTopology(
     fetchedAt: new Date().toISOString(),
     generatedAt: dto.generated_at,
     lanes: dto.lanes.map((lane) => mapLane(lane, family)),
+    unavailableFields: dto.unavailable_fields ?? [],
     sessionGroups: dto.session_groups.map((group) => ({
       maxIdleSeconds: group.max_idle_seconds,
       messagesReceived: group.messages_received,

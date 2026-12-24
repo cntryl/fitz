@@ -13,8 +13,8 @@ pub(super) struct StreamObservability {
     projection: Arc<StreamAdminProjection>,
     dirty: Arc<AtomicBool>,
     live_gauges: Arc<StreamLiveGaugeCoordinator>,
-    /// The family whose counts are in the live gauges.
-    published_family: Mutex<Option<RouteFamily>>,
+    /// The family whose counts are in the live gauges, and those counts.
+    published_family: Mutex<Option<(RouteFamily, StreamLiveCounts)>>,
     durable_metrics: Arc<StreamDurableMetrics>,
     committed_snapshot: Mutex<Option<super::projection::StreamCommittedAdminSnapshot>>,
     observed_drop_revision: AtomicU64,
@@ -71,8 +71,12 @@ impl StreamObservability {
     }
 
     pub(super) fn publish_family(&self, family: RouteFamily, counts: StreamLiveCounts) {
-        *self.published_family.lock() = Some(family);
-        self.live_gauges.publish_family(family, counts);
+        // The gauges are shared by all families, so only a change goes there.
+        let mut published = self.published_family.lock();
+        if *published != Some((family, counts)) {
+            self.live_gauges.publish_family(family, counts);
+            *published = Some((family, counts));
+        }
     }
 
     pub(super) fn publish_admin(&self, family: u64, snapshot: StreamFamilyAdminSnapshot) {
@@ -123,7 +127,7 @@ impl StreamObservability {
 /// its counts go with it.
 impl Drop for StreamObservability {
     fn drop(&mut self) {
-        if let Some(family) = *self.published_family.get_mut() {
+        if let Some((family, _)) = *self.published_family.get_mut() {
             self.live_gauges.clear_family(family);
         }
     }

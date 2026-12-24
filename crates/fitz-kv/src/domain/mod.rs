@@ -68,6 +68,13 @@ pub mod admin {
     pub use super::sink::{
         AdminKvPrefixScanResult, AdminKvRowsError, AdminKvRowsRequest, AdminKvRowsResult,
     };
+
+    /// Every committed KV resource has an inventory row under these keys.
+    pub const STORED_NAME_KEYS: fitz_storage::storage::name_scan::NameKeys =
+        fitz_storage::storage::name_scan::NameKeys {
+            domain: fitz_storage::utils::storage_key::DomainKeyspace::Kv,
+            marker: Some(super::key_layout::KV_INVENTORY_SCOPE_MARKER),
+        };
 }
 mod store;
 mod watch_registry;

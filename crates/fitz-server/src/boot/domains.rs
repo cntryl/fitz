@@ -14,6 +14,10 @@ use crate::domains::schedule::ScheduleDomain;
 use crate::domains::stream::StreamDomain;
 use crate::runtime::routing::RouteFamily;
 
+mod admin_refresh;
+mod admin_store;
+pub(crate) use admin_refresh::{ADMIN_REFRESH_BUDGET, PUBLISHED_DOMAINS};
+
 #[derive(Clone)]
 pub(crate) struct BrokerDomains {
     kv: Arc<KvDomain>,
@@ -23,6 +27,7 @@ pub(crate) struct BrokerDomains {
     rpc: Arc<RpcDomain>,
     lease: Arc<LeaseDomain>,
     schedule: Arc<ScheduleDomain>,
+    admin_store: Option<crate::storage::FitzStorageEngine>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,6 +165,7 @@ impl BrokerDomains {
             rpc,
             lease,
             schedule,
+            admin_store: None,
         }
     }
 
@@ -233,6 +239,33 @@ impl BrokerDomains {
         self.schedule.panic_actor_for_failpoint();
     }
 
+    #[cfg(test)]
+    pub(crate) fn panic_schedule_family_for_tests(&self, family: RouteFamily) {
+        self.schedule.panic_family_actor_for_failpoint(family);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn block_rpc_family_for_tests(
+        &self,
+        family: RouteFamily,
+        entered: crossbeam_channel::Sender<()>,
+        release: crossbeam_channel::Receiver<()>,
+    ) {
+        self.rpc
+            .block_family_actor_for_tests(family, entered, release);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn block_schedule_family_for_tests(
+        &self,
+        family: RouteFamily,
+        entered: crossbeam_channel::Sender<()>,
+        release: crossbeam_channel::Receiver<()>,
+    ) {
+        self.schedule
+            .block_family_for_tests(family, entered, release);
+    }
+
     pub(crate) fn panic_stream_actor_for_failpoint(&self) {
         self.stream.panic_actor_for_failpoint();
     }
@@ -262,6 +295,7 @@ impl BrokerDomains {
             rpc: self.rpc.clone(),
             lease: self.lease.clone(),
             schedule: self.schedule.clone(),
+            store: self.admin_store.clone(),
         }
     }
 }
@@ -281,33 +315,16 @@ pub(crate) struct DomainAdminPorts {
     rpc: RpcAdmin,
     lease: LeaseAdmin,
     schedule: ScheduleAdmin,
+    store: Option<crate::storage::FitzStorageEngine>,
 }
 
 impl DomainAdminPorts {
-    pub(crate) fn refresh_queue_admin_snapshot(&self) {
-        self.queue.refresh_admin_snapshot_if_dirty();
-    }
-
-    pub(crate) fn refresh_rpc_admin_snapshot(&self) {
-        self.rpc.refresh_admin_snapshot_if_dirty();
-    }
-
-    pub(crate) fn refresh_schedule_admin_snapshot(&self) {
-        self.schedule.refresh_admin_snapshot_if_dirty();
-    }
-
     pub(crate) fn stream_inspection(&self) -> Arc<StreamDomain> {
         self.stream.clone()
     }
 
     pub(crate) fn refresh_stream_admin_snapshot(&self) {
         self.stream.refresh_admin_snapshot_if_dirty();
-    }
-
-    pub(crate) fn refresh_admin_snapshots(&self) {
-        self.refresh_queue_admin_snapshot();
-        self.refresh_rpc_admin_snapshot();
-        self.refresh_schedule_admin_snapshot();
     }
 
     pub(crate) fn stream_durable_metrics_snapshot(
@@ -615,8 +632,14 @@ impl DomainAdminPorts {
         self.lease.lease_count()
     }
 
-    pub(crate) fn lease_admin_waiters(&self) -> Vec<crate::control::admin::LeaseWaiterInfo> {
-        self.lease.admin_waiters()
+    pub(crate) fn lease_admin_waiters(
+        &self,
+        family: Option<RouteFamily>,
+    ) -> (
+        Vec<crate::control::admin::LeaseWaiterInfo>,
+        Vec<RouteFamily>,
+    ) {
+        self.lease.read_waiters(family)
     }
 
     pub(crate) fn schedule_count(&self) -> usize {
@@ -657,9 +680,55 @@ impl DomainAdminPorts {
 
     pub(crate) fn schedule_admin_pending_claims(
         &self,
-        family: crate::runtime::routing::RouteFamily,
-    ) -> Vec<crate::control::admin::SchedulePendingClaimInfo> {
-        self.schedule.admin_pending_claims(family)
+        families: &[crate::runtime::routing::RouteFamily],
+    ) -> Result<Vec<crate::control::admin::SchedulePendingClaimInfo>, String> {
+        self.schedule.read_pending_claims(families)
+    }
+
+    pub(crate) fn schedule_family_counts(
+        &self,
+        family: RouteFamily,
+    ) -> Option<crate::control::admin::ScheduleFamilyCounts> {
+        self.schedule.family_counts(family)
+    }
+
+    pub(crate) fn schedule_failure_counts_by_family(&self) -> Vec<(RouteFamily, u64, u64)> {
+        self.schedule.failure_counts_by_family()
+    }
+
+    /// The oldest stored ready and waiting messages of `family`, as ages.
+    pub(crate) fn queue_family_stored_ages(&self, family: RouteFamily) -> Option<(u64, u64)> {
+        let counts = self.queue.family_counts(family)?;
+        Some((
+            counts.oldest_stored_ready_age_seconds,
+            counts.oldest_stored_waiting_age_seconds,
+        ))
+    }
+
+    /// The failed families of a domain. Notice keeps its record in the read
+    /// model.
+    pub(crate) fn failed_families(&self, domain: DomainKind) -> Vec<RouteFamily> {
+        match domain {
+            DomainKind::Kv => self.kv.failed_families(),
+            DomainKind::Queue => self.queue.failed_families(),
+            DomainKind::Notice => Vec::new(),
+            DomainKind::Stream => self.stream.failed_families(),
+            DomainKind::Rpc => self.rpc.failed_families(),
+            DomainKind::Lease => self.lease.failed_families(),
+            DomainKind::Schedule => self.schedule.failed_families(),
+        }
+    }
+
+    pub(crate) fn stream_family_subscription_count(&self, family: RouteFamily) -> Option<usize> {
+        self.stream.family_subscription_count(family)
+    }
+
+    pub(crate) fn schedule_families_without_counts(&self) -> Vec<RouteFamily> {
+        self.schedule.families_without_counts()
+    }
+
+    pub(crate) fn schedule_family_failed(&self, family: RouteFamily) -> bool {
+        self.schedule.is_family_failed(family)
     }
 
     pub(crate) fn schedule_run_now(
@@ -845,7 +914,7 @@ pub(crate) fn setup(
 
     let schedule_sink = Arc::new(
         ScheduleDomain::new_with_engine_and_families(
-            storage,
+            storage.clone(),
             router.clone(),
             admin_read_model.schedule.clone(),
             &route_families,
@@ -862,15 +931,18 @@ pub(crate) fn setup(
         DomainKind::ALL.len()
     );
 
-    let handles = Arc::new(BrokerDomains::new(
-        kv_sink,
-        queue_sink,
-        notice_sink,
-        stream_sink,
-        rpc_sink,
-        lease_sink,
-        schedule_sink,
-    ));
+    let handles = Arc::new(
+        BrokerDomains::new(
+            kv_sink,
+            queue_sink,
+            notice_sink,
+            stream_sink,
+            rpc_sink,
+            lease_sink,
+            schedule_sink,
+        )
+        .with_admin_store(storage),
+    );
     crate::api::background::start_domain_background_tasks(&handles);
     Ok(handles)
 }

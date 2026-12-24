@@ -437,3 +437,33 @@ fn should_replace_existing_lease_given_matching_identity_on_upsert() {
     assert_eq!(leases[0].owner_session_id, "11");
     assert_eq!(leases[0].fencing_token, 8);
 }
+
+#[test]
+fn should_keep_a_family_complete_when_streams_of_another_are_missing() {
+    // Arrange
+    let read_model = AdminReadModel::default();
+    read_model
+        .stream
+        .publish_stream_sample(Vec::new(), std::collections::BTreeSet::from([2]));
+
+    // Act
+    let snapshot = read_model.bounded_snapshot(Some(1), 10);
+
+    // Assert
+    assert!(!snapshot.truncated);
+}
+
+#[test]
+fn should_mark_a_family_whose_own_streams_are_missing() {
+    // Arrange
+    let read_model = AdminReadModel::default();
+    read_model
+        .stream
+        .publish_stream_sample(Vec::new(), std::collections::BTreeSet::from([2]));
+
+    // Act
+    let snapshot = read_model.bounded_snapshot(Some(2), 10);
+
+    // Assert
+    assert!(snapshot.truncated);
+}

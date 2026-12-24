@@ -74,6 +74,12 @@ export interface DeadLetterFilters {
   family?: number;
 }
 
+export interface DeadLetterList {
+  messages: DeadLetterMessage[];
+  /** The queue counts more dead letters than are listed. */
+  truncated: boolean;
+}
+
 export interface DeadLetterMessage {
   realm: string;
   area: string;

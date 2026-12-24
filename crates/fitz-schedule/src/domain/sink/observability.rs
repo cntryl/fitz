@@ -5,6 +5,9 @@
 
 use super::model::{now_epoch_ms, ScheduleDomainRuntime, ScheduleLiveCounts, EXECUTIONS_WINDOW_MS};
 
+/// How stale the age of the oldest pending claim may be.
+const OLDEST_CLAIM_KEPT: std::time::Duration = std::time::Duration::from_millis(250);
+
 impl ScheduleDomainRuntime<'_> {
     pub(super) fn subscription_count(&mut self) -> usize {
         self.core.subscriptions.subscription_count()
@@ -61,12 +64,32 @@ impl ScheduleDomainRuntime<'_> {
             .map_or_default(crate::domain::ScheduleActor::admin_pending_claims)
     }
 
-    pub(super) fn oldest_pending_claim_age_seconds(&mut self) -> u64 {
+    /// Looking for it walks all pending claims, so the answer is kept for a
+    /// while. The timer scan publishes often enough to renew it.
+    fn oldest_pending_claimed_at_ms(&mut self) -> Option<u64> {
+        let pending = self.pending_fire_count();
+        if pending == 0 {
+            self.core.oldest_claim = None;
+            return None;
+        }
+        if let Some((looked_at, claimed_at_ms)) = self.core.oldest_claim {
+            if looked_at.elapsed() < OLDEST_CLAIM_KEPT {
+                return Some(claimed_at_ms);
+            }
+        }
         let now_ms = now_epoch_ms();
-        self.core
-            .actor
-            .as_ref()
-            .map_or(0, |actor| actor.oldest_pending_claim_age_seconds(now_ms))
+        let actor = self.core.actor.as_ref()?;
+        let age_ms = actor.oldest_pending_claim_age_seconds(now_ms) * 1_000;
+        let claimed_at_ms = now_ms.saturating_sub(age_ms);
+        self.core.oldest_claim = Some((std::time::Instant::now(), claimed_at_ms));
+        Some(claimed_at_ms)
+    }
+
+    /// Show this family's counts to admin reads. Call it before an answer that
+    /// the counts must already agree with.
+    pub(super) fn publish_live_counts(&mut self) {
+        let counts = self.live_counts();
+        self.core.published_counts.publish(counts);
     }
 
     pub(super) fn overdue_normalization_count(&mut self) -> u64 {
@@ -78,6 +101,7 @@ impl ScheduleDomainRuntime<'_> {
 
     pub(super) fn live_counts(&mut self) -> ScheduleLiveCounts {
         ScheduleLiveCounts {
+            loaded: self.core.nothing_stored || self.core.actor.is_some(),
             subscriptions: self.subscription_count(),
             schedules: self.schedule_count(),
             pending_fires: self.pending_fire_count(),
@@ -85,7 +109,7 @@ impl ScheduleDomainRuntime<'_> {
             notify_failures: self.notify_failure_count(),
             ack_failures: self.ack_failure_count(),
             pending_ack_retries: self.pending_ack_retry_count(),
-            oldest_pending_claim_age_seconds: self.oldest_pending_claim_age_seconds(),
+            oldest_pending_claimed_at_ms: self.oldest_pending_claimed_at_ms(),
             overdue_normalizations: self.overdue_normalization_count(),
         }
     }
@@ -109,6 +133,7 @@ impl ScheduleDomainRuntime<'_> {
             metrics.set_schedule_count(schedules);
             metrics.set_pending_fire_count(pending);
         }
+        self.publish_live_counts();
     }
 
     /// Take a failed family's schedules and watches out of the gauges. The pool
@@ -119,6 +144,16 @@ impl ScheduleDomainRuntime<'_> {
             metrics.set_schedule_count(0);
             metrics.set_pending_fire_count(0);
         }
+        // Its counters stay, so that the broker's totals never go down.
+        self.core.published_counts.revise(|counts| {
+            *counts = ScheduleLiveCounts {
+                loaded: counts.loaded,
+                notify_failures: counts.notify_failures,
+                ack_failures: counts.ack_failures,
+                overdue_normalizations: counts.overdue_normalizations,
+                ..ScheduleLiveCounts::default()
+            };
+        });
     }
 
     pub(super) fn schedule_response_is_failure(response: &crate::domain::ScheduleResponse) -> bool {

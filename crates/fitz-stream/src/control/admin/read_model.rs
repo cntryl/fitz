@@ -1,8 +1,7 @@
 use super::model::{StreamAreaWatermarkDetail, StreamInfo, StreamRealmWatermarkDetail};
 use fitz_core::projection::{FamilyRow, FamilyRows};
 use parking_lot::{RwLock, RwLockReadGuard};
-use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 type StreamRealmIdentity = String;
 type StreamAreaIdentity = (String, String);
@@ -21,7 +20,8 @@ fn collect_slice_matches<T: Clone + FamilyRow>(
 #[derive(Default)]
 pub struct AdminReadModel {
     streams: RwLock<FamilyRows<StreamInfo>>,
-    streams_partial: AtomicBool,
+    /// Families whose streams the sample does not hold in full.
+    partial_families: RwLock<BTreeSet<u64>>,
     stream_realm_watermarks: RwLock<BTreeMap<StreamRealmIdentity, StreamRealmWatermarkDetail>>,
     stream_area_watermarks: RwLock<BTreeMap<StreamAreaIdentity, StreamAreaWatermarkDetail>>,
     stream_events_total: RwLock<usize>,
@@ -34,18 +34,28 @@ impl AdminReadModel {
     }
 
     pub fn replace_streams(&self, streams: Vec<StreamInfo>) {
-        self.publish_stream_sample(streams, false);
+        self.publish_stream_sample(streams, BTreeSet::new());
     }
 
-    pub(crate) fn publish_stream_sample(&self, streams: Vec<StreamInfo>, partial: bool) {
+    /// Publish a sample that holds only some streams of `partial_families`.
+    pub fn publish_stream_sample(&self, streams: Vec<StreamInfo>, partial_families: BTreeSet<u64>) {
         let mut current = self.streams.write();
         *current = streams.into();
-        self.streams_partial.store(partial, Ordering::Release);
+        *self.partial_families.write() = partial_families;
     }
 
     #[must_use]
     pub fn streams_partial(&self) -> bool {
-        self.streams_partial.load(Ordering::Acquire)
+        !self.partial_families.read().is_empty()
+    }
+
+    /// Whether streams of `family`, or of any family for `None`, are missing.
+    #[must_use]
+    pub fn streams_partial_for(&self, family: Option<u64>) -> bool {
+        family.map_or_else(
+            || self.streams_partial(),
+            |family| self.partial_families.read().contains(&family),
+        )
     }
 
     pub fn streams(&self, realm: Option<&str>) -> Vec<StreamInfo> {

@@ -93,7 +93,7 @@ async fn should_expose_seeded_operator_console_state_through_real_admin_apis() {
         "/api/v1/search",
         &[
             ("domain", "queue".to_string()),
-            ("q", "settlement".to_string()),
+            ("q", format!("{}/{}/settlement", first.realm, first.area)),
             ("route_family", first.route_family.to_string()),
         ],
     )
@@ -104,7 +104,7 @@ async fn should_expose_seeded_operator_console_state_through_real_admin_apis() {
         "/api/v1/search",
         &[
             ("domain", "queue".to_string()),
-            ("q", "settlement".to_string()),
+            ("q", format!("{}/{}/settlement", second.realm, second.area)),
             ("route_family", second.route_family.to_string()),
         ],
     )
@@ -113,10 +113,7 @@ async fn should_expose_seeded_operator_console_state_through_real_admin_apis() {
         &client,
         &server,
         "/api/v1/search",
-        &[
-            ("domain", "queue".to_string()),
-            ("q", "settlement".to_string()),
-        ],
+        &[("domain", "queue".to_string()), ("q", "realm-".to_string())],
     )
     .await;
     let kv_value: KvCommittedValueResponse = get_json(

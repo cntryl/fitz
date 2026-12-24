@@ -80,7 +80,10 @@ impl Runtime {
             admin_blocking_slots: Arc::new(std::sync::atomic::AtomicUsize::new(
                 super::ADMIN_BLOCKING_EXECUTOR_CAPACITY,
             )),
-            admin_snapshot_refreshing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            pressure_history: Arc::new(parking_lot::Mutex::new(
+                crate::api::admin::troubleshooting::PressureHistory::starting_at(now),
+            )),
+            view_refreshes: Arc::default(),
         }
     }
 

@@ -200,6 +200,13 @@ pub(super) struct ScheduleFamilyState {
     /// Write options for schedule persistence.
     pub(super) write_policy: fitz_storage::domains::WritePolicy,
     pub(super) metrics: Option<ScheduleMetrics>,
+    /// Where this family publishes its live counts for admin reads.
+    pub(super) published_counts: Arc<fitz_core::runtime::FamilySlot<ScheduleLiveCounts>>,
+    /// Nothing was stored for this family when it started, so it has nothing
+    /// to load.
+    pub(super) nothing_stored: bool,
+    /// The oldest pending claim and when it was last looked for.
+    pub(super) oldest_claim: Option<(std::time::Instant, u64)>,
     /// This family's own mailbox, used to queue follow-up scans.
     pub(super) ingress: FamilyActorIngress<ScheduleDomainCommand>,
     /// A follow-up scan is waiting in the normal lane.
@@ -218,8 +225,10 @@ pub(super) struct ScheduleDomainRuntime<'a> {
     pub(super) core: &'a mut ScheduleFamilyState,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct ScheduleLiveCounts {
+    /// Whether the stored schedules and claims are in these counts.
+    pub(super) loaded: bool,
     pub(super) subscriptions: usize,
     pub(super) schedules: usize,
     pub(super) pending_fires: usize,
@@ -227,7 +236,8 @@ pub(super) struct ScheduleLiveCounts {
     pub(super) notify_failures: u64,
     pub(super) ack_failures: u64,
     pub(super) pending_ack_retries: usize,
-    pub(super) oldest_pending_claim_age_seconds: u64,
+    /// A time, not an age, so that the age grows while the family is busy.
+    pub(super) oldest_pending_claimed_at_ms: Option<u64>,
     pub(super) overdue_normalizations: u64,
 }
 
@@ -313,9 +323,11 @@ impl ScheduleLiveCounts {
         self.pending_ack_retries = self
             .pending_ack_retries
             .saturating_add(other.pending_ack_retries);
-        self.oldest_pending_claim_age_seconds = self
-            .oldest_pending_claim_age_seconds
-            .max(other.oldest_pending_claim_age_seconds);
+        self.oldest_pending_claimed_at_ms = self
+            .oldest_pending_claimed_at_ms
+            .into_iter()
+            .chain(other.oldest_pending_claimed_at_ms)
+            .min();
         self.overdue_normalizations = self
             .overdue_normalizations
             .saturating_add(other.overdue_normalizations);
@@ -326,6 +338,7 @@ impl ScheduleLiveCounts {
 pub(super) enum ScheduleDomainCommand {
     Deliver(Envelope),
     CleanupSession(u64, crossbeam_channel::Sender<()>),
+    #[cfg(test)]
     ReadLiveCounts(crossbeam_channel::Sender<ScheduleLiveCounts>),
     ReadPendingClaims(
         fitz_core::runtime::routing::RouteFamily,
@@ -348,7 +361,7 @@ pub(super) enum ScheduleDomainCommand {
         crossbeam_channel::Sender<Result<Option<ScheduleRunNowResult>, ScheduleRunNowError>>,
     ),
     PanicForFailpoint,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     BlockForTests(
         crossbeam_channel::Sender<()>,
         crossbeam_channel::Receiver<()>,
@@ -367,6 +380,8 @@ pub struct ScheduleDomain {
     pub(super) due_scans_taken: Vec<Arc<AtomicBool>>,
     pub(super) active: Arc<AtomicBool>,
     pub(super) config: ScheduleDomainConfig,
+    /// How many families the totals left out when this was last logged.
+    pub(super) reported_missing: std::sync::atomic::AtomicUsize,
 }
 
 #[derive(Clone)]
@@ -377,4 +392,5 @@ pub(super) struct ScheduleDomainConfig {
     pub(super) next_sub_id: Arc<AtomicU64>,
     pub(super) write_policy: fitz_storage::domains::WritePolicy,
     pub(super) metrics: Option<ScheduleMetrics>,
+    pub(super) published_counts: Arc<fitz_core::runtime::FamilyCounts<ScheduleLiveCounts>>,
 }

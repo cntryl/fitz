@@ -46,6 +46,7 @@ describe("admin infrastructure smoke tests", () => {
         suggested_next_queries: [
           {
             endpoint: "/api/v1/queue/stats",
+            mcp_tool: { arguments: {}, name: "get_global_stats" },
             priority: 1,
             rationale: "Queue backlog is the top broker-visible pressure signal.",
             remediation: "Open Queue and inspect ready, inflight, and DLQ pressure.",
@@ -94,6 +95,46 @@ describe("admin infrastructure smoke tests", () => {
     expect(root.querySelector('a[href="/admin/1/sessions"]')).toBeTruthy();
     expect(root.querySelector('a[href="/admin/1/metrics"]')).toBeTruthy();
     expect(root.querySelector('a[href="/api/v1/queue/stats"]')).toBeTruthy();
+  });
+  it("links a suggested resource address to the admin page of its own route family", async () => {
+    const resource = "/api/v1/7/rpc/realms/prod%20east/areas/api/resources/users";
+    const suggestion = (priority: number, endpoint: string) => ({
+      endpoint,
+      mcp_tool: { arguments: {}, name: "inspect_resource_detail" },
+      priority,
+      rationale: "Calls are waiting.",
+      remediation: "Check the workers.",
+      title: `Suggestion ${priority}`,
+    });
+    const withSuggestions = {
+      ...diagnostics,
+      incident_summary: {
+        ...diagnostics.incident_summary,
+        suggested_next_queries: [
+          suggestion(1, `${resource}/operations/get`),
+          suggestion(2, "/api/v1/all/metrics"),
+        ],
+      },
+    };
+    mocks.queryStates.system = mockQuery(
+      { ...systemOverview, diagnostics: withSuggestions },
+      queryOptions(),
+    );
+    mocks.queryStates.topology = mockQuery(
+      { ...topologyOverview, diagnostics: withSuggestions },
+      queryOptions(),
+    );
+
+    const { default: DiagnosticsPage } = await import("@/pages/app/diagnostics");
+    const root = await mountRoute(
+      "/admin/1/diagnostics",
+      "/admin/{family}/diagnostics",
+      DiagnosticsPage,
+    );
+
+    expect(root.querySelector('a[href="/admin/7/rpc/prod%20east/api/users/get"]')).toBeTruthy();
+    expect(root.querySelector(`a[href="${resource}/operations/get"]`)).toBeNull();
+    expect(root.querySelector('a[href="/api/v1/all/metrics"]')).toBeNull();
   });
   it("refreshes every diagnostics source from the page action", async () => {
     const { default: DiagnosticsPage } = await import("@/pages/app/diagnostics");
@@ -206,7 +247,7 @@ describe("admin infrastructure smoke tests", () => {
       ).toBeTruthy();
       expect(
         searchResults?.querySelector(
-          '[aria-label="Admin search results"] a[href="/admin/1/kv?realm=acme"]',
+          '[aria-label="Admin search results"] a[href="/admin/1/kv/acme"]',
         ),
       ).toBeTruthy();
     });

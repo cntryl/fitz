@@ -1,6 +1,6 @@
 use super::model::{LeaseInfo, LeaseRecord};
 use crate::calendar::Calendar;
-use crate::domain::protocol::LeaseKey;
+use crate::domain::protocol::{session_scoped_parts, LeaseKey};
 use fitz_core::projection::ResourceIdentity;
 use fitz_core::runtime::routing::RouteFamily;
 use parking_lot::RwLock;
@@ -35,6 +35,24 @@ impl AdminReadModel {
         let mut counts = self.lease_waiter_counts.write();
         counts.insert(route_family, count);
         counts.values().sum()
+    }
+
+    /// The acquires that `route_family` last said were waiting.
+    pub fn lease_family_waiter_count(&self, route_family: u64) -> usize {
+        let counts = self.lease_waiter_counts.read();
+        counts.get(&route_family).copied().unwrap_or(0)
+    }
+
+    /// How long the longest-held lease of `route_family` has been held.
+    pub fn oldest_family_lease_age(&self, route_family: u64) -> Option<Duration> {
+        let family = RouteFamily::try_from(route_family).ok()?;
+        let leases = self.leases.read();
+        let oldest = leases
+            .iter()
+            .filter(|(key, _)| key.family == family)
+            .map(|(_, record)| record.acquired_at)
+            .min()?;
+        Some(oldest.elapsed())
     }
 
     pub fn lease_count(&self) -> usize {
@@ -85,6 +103,34 @@ impl AdminReadModel {
             family.is_none_or(|family| key.family == family)
         });
         to_infos(&rows)
+    }
+
+    /// The leases among the first `max` of one family that `holder` has, as
+    /// their owner id or their session id, and whether there are more to
+    /// examine. Only those are copied.
+    pub fn leases_of(&self, route_family: u64, holder: &str, max: usize) -> (Vec<LeaseInfo>, bool) {
+        use std::ops::Bound::{Included, Unbounded};
+        let Ok(family) = RouteFamily::try_from(route_family) else {
+            return (Vec::new(), false);
+        };
+        let start = LeaseKey::from_parts(family, "", "", "");
+        let (rows, more) = {
+            let leases = self.leases.read();
+            let mut examined = leases
+                .range::<LeaseKey, _>((Included(&start), Unbounded))
+                .take_while(|(key, _)| key.family == family);
+            let rows: Vec<LeaseRow> = examined
+                .by_ref()
+                .take(max)
+                .filter(|(_, record)| {
+                    let (session_id, owner_id) = session_scoped_parts(&record.owner_id);
+                    session_id == holder || owner_id == holder
+                })
+                .map(|(key, record)| (key.clone(), record.clone()))
+                .collect();
+            (rows, examined.next().is_some())
+        };
+        (to_infos(&rows), more)
     }
 
     pub fn lease(&self, identity: &ResourceIdentity) -> Option<LeaseInfo> {

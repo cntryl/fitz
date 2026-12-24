@@ -93,6 +93,8 @@ export interface MessagingTopologyOverview {
   generatedAt: string;
   lanes: TopologyLane[];
   sessionGroups: TopologySessionGroup[];
+  /** JSON pointers, as the API gives them, to values that were not measured. */
+  unavailableFields?: readonly string[];
 }
 
 export interface TopologyTrendPoint {

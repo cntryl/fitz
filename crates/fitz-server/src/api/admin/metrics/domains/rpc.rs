@@ -1,13 +1,13 @@
 use crate::boot::Runtime;
 use std::fmt::Write as _;
 
-pub(super) fn append_metrics(output: &mut String, runtime: &Runtime) {
-    append_gauge_metrics(output, runtime);
+pub(super) fn append_metrics(output: &mut String, runtime: &Runtime, family: Option<u64>) {
+    append_gauge_metrics(output, runtime, family);
     append_latency_bucket_metrics(output, runtime);
     append_counter_metrics(output, runtime);
 }
 
-fn append_gauge_metrics(output: &mut String, runtime: &Runtime) {
+fn append_gauge_metrics(output: &mut String, runtime: &Runtime, family: Option<u64>) {
     output.push_str("# HELP fitz_rpc_workers_registered Registered RPC workers\n");
     output.push_str("# TYPE fitz_rpc_workers_registered gauge\n");
     let _ = writeln!(
@@ -18,6 +18,9 @@ fn append_gauge_metrics(output: &mut String, runtime: &Runtime) {
     output.push('\n');
 
     output.push_str("# HELP fitz_rpc_requests_pending Pending RPC requests\n");
+    // One read for both values: it asks the families to bring their rows up to date.
+    let pending = runtime.rpc_pending_snapshot(family);
+
     output.push_str("# TYPE fitz_rpc_requests_pending gauge\n");
     let _ = writeln!(
         output,
@@ -33,7 +36,11 @@ fn append_gauge_metrics(output: &mut String, runtime: &Runtime) {
     let _ = writeln!(
         output,
         "fitz_rpc_oldest_pending_request_age_seconds {}",
-        runtime.rpc_oldest_pending_request_age_seconds()
+        pending
+            .iter()
+            .map(|request| request.age_seconds)
+            .max()
+            .unwrap_or(0)
     );
     output.push('\n');
 
@@ -44,7 +51,11 @@ fn append_gauge_metrics(output: &mut String, runtime: &Runtime) {
     let _ = writeln!(
         output,
         "fitz_rpc_pending_routes_active {}",
-        runtime.rpc_pending_routes_active()
+        pending
+            .iter()
+            .map(|request| request.route.as_str())
+            .collect::<std::collections::HashSet<_>>()
+            .len()
     );
     output.push('\n');
 

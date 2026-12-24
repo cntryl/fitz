@@ -491,6 +491,21 @@ describe("admin domain inventory smoke tests", () => {
     ).toBeTruthy();
     expect(root.querySelector("#notice-operations-search")).toBeTruthy();
   });
+  it("asks the server for the operations that the filter box names", async () => {
+    // Arrange
+    const { default: NoticePage } = await import("@/pages/app/notice");
+
+    // Act
+    const root = await mountRoute(
+      "/admin/1/notice/default/ops/primary?routeSearch=Get",
+      "/admin/{family}/notice/{realm}/{area}/{resource}",
+      NoticePage,
+    );
+
+    // Assert
+    expect(root.textContent).toContain("Searching...");
+  });
+
   it("shows Notice pattern evidence without repeating route totals on every subscriber", async () => {
     const { default: NoticeOperationPage } = await import("@/pages/app/notice-operation");
 

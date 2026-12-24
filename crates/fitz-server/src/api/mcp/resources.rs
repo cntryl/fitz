@@ -10,6 +10,7 @@ use crate::api::admin::troubleshooting::{
 use crate::api::admin::ResourcePath;
 use crate::runtime::DomainKind;
 
+const DEAD_LETTERS_UNREAD: &str = "some counted Queue dead letters are not listed because their details have not been read from storage yet; repeat the read";
 const RPC_DEADLINES_UNAVAILABLE: &str = "per-call deadlines are unavailable from the admin projection; request age does not identify the remaining deadline";
 const RPC_OUTCOMES_UNAVAILABLE: &str = "per-call execution, completion and failure outcomes are unavailable from the admin projection; caller completion does not establish worker cleanup";
 
@@ -104,7 +105,17 @@ pub(super) fn build_resource_timeline_value(
     if domain == DomainKind::Rpc {
         unavailable.extend([RPC_DEADLINES_UNAVAILABLE, RPC_OUTCOMES_UNAVAILABLE]);
     }
-    value["_meta"] = serde_json::json!({ "partial": snapshot.truncated, "collection_limit": snapshot.limit_per_collection, "unavailable": unavailable });
+    let dead_letters_unread = domain == DomainKind::Queue
+        && crate::api::admin::queue_dead_letters_truncated(
+            &snapshot.queues,
+            snapshot.queue_dead_letters.len(),
+            &path,
+            family,
+        );
+    if dead_letters_unread {
+        unavailable.push(DEAD_LETTERS_UNREAD);
+    }
+    value["_meta"] = serde_json::json!({ "partial": snapshot.truncated || dead_letters_unread, "collection_limit": snapshot.limit_per_collection, "unavailable": unavailable });
     Ok(value)
 }
 

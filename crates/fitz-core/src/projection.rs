@@ -124,6 +124,15 @@ impl<T: FamilyRow> FamilyRows<T> {
         self.patterns.retain(|_, rows| !rows.is_empty());
     }
 
+    /// Every row registered on exactly this resource.
+    pub fn resource_rows(&self, identity: &ResourceIdentity) -> impl Iterator<Item = &T> {
+        self.resources
+            .get(identity)
+            .into_iter()
+            .flatten()
+            .map(Arc::as_ref)
+    }
+
     pub fn resource_page(
         &self,
         start: ResourceIdentity,

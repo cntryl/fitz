@@ -320,6 +320,7 @@ function globalDiagnostics(body: Record<string, unknown>, scenario: FamilyScenar
       status: chaos ? "stalled" : "degraded",
       suggested_next_queries: affectedDomains.slice(0, 3).map((domain, index) => ({
         endpoint: `/api/v1/${scenario.family}/${domain}/stats`,
+        mcp_tool: { arguments: {}, name: "get_global_stats" },
         priority: index + 1,
         rationale: `${domain} has active ${chaos ? "chaotic" : "unhealthy"} signals.`,
         remediation: `Inspect ${domain} resources and current sessions.`,

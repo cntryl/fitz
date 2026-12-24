@@ -6,7 +6,15 @@ use super::super::{
 /// Returns the current lease search view for the requested scope.
 pub(crate) fn lease_search(runtime: &Runtime, request: &LeaseSearchRequest) -> Response {
     let leases = runtime.lease_list_leases(request.realm.as_deref());
-    let waiters = runtime.lease_list_waiters();
+    let waiters = match runtime.lease_list_waiters(Some(request.family)) {
+        Ok(waiters) => waiters,
+        Err(error) => {
+            return crate::api::admin::error_response(
+                hyper::StatusCode::SERVICE_UNAVAILABLE,
+                &error,
+            )
+        }
+    };
     let waiter_counts = waiters.iter().fold(HashMap::new(), |mut counts, waiter| {
         *counts
             .entry((

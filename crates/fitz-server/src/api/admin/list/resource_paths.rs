@@ -336,7 +336,7 @@ pub fn collect_queue_resources(
 #[must_use]
 pub fn queue_realm_detail(runtime: &Runtime, realm: &str, family: Option<u64>) -> QueueRealmDetail {
     let queues = runtime
-        .queue_list_queues(Some(realm))
+        .queue_list_queues_for(family, Some(realm))
         .into_iter()
         .filter(|queue| matches_family(family, queue.family))
         .collect::<Vec<_>>();
@@ -375,7 +375,7 @@ pub fn queue_area_detail(
     family: Option<u64>,
 ) -> QueueAreaDetail {
     let queues = runtime
-        .queue_list_queues(Some(realm))
+        .queue_list_queues_for(family, Some(realm))
         .into_iter()
         .filter(|queue| matches_family(family, queue.family))
         .collect::<Vec<_>>();

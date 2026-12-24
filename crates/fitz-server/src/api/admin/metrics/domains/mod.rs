@@ -11,12 +11,13 @@ use crate::boot::Runtime;
 pub(super) fn append_domain_metrics(
     output: &mut String,
     runtime: &Runtime,
+    family: Option<u64>,
     watermarks: Option<&crate::domains::stream::metrics::StreamDurableMetricsSnapshot>,
 ) {
     kv::append_metrics(output, runtime);
     notice::append_metrics(output, runtime);
     queue::append_metrics(output, runtime);
-    rpc::append_metrics(output, runtime);
+    rpc::append_metrics(output, runtime, family);
     lease::append_metrics(output, runtime);
     stream::append_metrics(output, runtime, watermarks);
     schedule::append_metrics(output, runtime);

@@ -54,6 +54,8 @@ fn should_apply_queue_attempt_limit_from_domain_setup_options() {
 
     // Act
     domains.queue.sweep_runtime_state();
+    // A round trip on the control lane, behind the sweep.
+    domains.queue.refresh_admin_snapshot_if_dirty();
     let counts = domains.queue.counts();
 
     // Assert

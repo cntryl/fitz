@@ -9,18 +9,19 @@ use crate::api::admin::topology::types::{
     TopologyConnectionBuilder, TopologyConnectionKind, TopologyLane, TopologyScopedResource,
     TopologyState,
 };
+use crate::api::admin::troubleshooting::PressureTotals;
 use std::collections::BTreeMap;
 
 pub(in crate::api::admin::topology) fn notice_lane(
     stats: &stats::NoticeStats,
+    recent: &PressureTotals,
     subscriptions: &[NoticeSubscription],
     include_route_family: bool,
     connections: &mut TopologyConnectionBuilder,
 ) -> TopologyLane {
-    let pressure = stats.delivery_drops_total
-        + stats.failure_total
-        + stats.wildcard_limit_rejects_total
-        + stats.unsubscribes_total;
+    let pressure = recent.notice_delivery_drops
+        + recent.lanes.notice_failures
+        + recent.lanes.notice_wildcard_rejects;
     let activity = stats.publishes_per_second > 0.0 || stats.subscriptions_active > 0;
     let lane_state = topology_state(&stats.diagnostics, pressure > 0, activity);
     let counters = vec![

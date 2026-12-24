@@ -1,4 +1,5 @@
 import { state } from "@askrjs/askr";
+import type { JSXElement } from "@askrjs/askr/foundations/structures";
 import { Link } from "@askrjs/askr/router";
 import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon, SearchIcon, XIcon } from "@askrjs/lucide";
 import { Input } from "@askrjs/ui";
@@ -46,6 +47,8 @@ export interface DomainDrilldownTableProps<Row> {
   searchLabel?: string;
   searchText?: (row: Row) => string;
   searchValue?: string;
+  /** Answers the search box from the server, in place of filtering `rows`. */
+  serverSearch?: (text: string) => JSXElement;
   title: string;
 }
 
@@ -158,6 +161,7 @@ export default function DomainDrilldownTable<Row>({
   searchLabel,
   searchText,
   searchValue = "",
+  serverSearch,
   title,
 }: DomainDrilldownTableProps<Row>) {
   const [sortState, setSortState] = state<DomainDrilldownSortState | null>(null);
@@ -165,7 +169,9 @@ export default function DomainDrilldownTable<Row>({
   const searchable = Boolean(onSearchChange);
   const rowText = searchText ?? primaryText;
   const routeFilter = searchValue.trim().toLowerCase();
-  const filteredRows = searchable ? filterDrilldownRows(allRows, searchValue, rowText) : allRows;
+  const answered = serverSearch && routeFilter ? serverSearch(searchValue.trim()) : null;
+  const filteredRows =
+    searchable && !serverSearch ? filterDrilldownRows(allRows, searchValue, rowText) : allRows;
   const rows = sortDrilldownRows(filteredRows, metricColumns, currentSort);
   const hasMetrics = metricColumns.length > 0;
   const secondaryColumns = metricColumns.filter((column) => column.priority === "secondary");
@@ -244,7 +250,7 @@ export default function DomainDrilldownTable<Row>({
         <div>
           <h2 id={id}>{title}</h2>
         </div>
-        {routeFilter ? (
+        {routeFilter && !serverSearch ? (
           <span role="status" aria-live="polite" aria-atomic="true">
             {formatNumber(filteredRows.length)} of {formatNumber(allRows.length)} routes match
           </span>
@@ -263,7 +269,7 @@ export default function DomainDrilldownTable<Row>({
               type="search"
               value={searchValue}
               onInput={(event: Event) => onSearchChange?.((event.target as HTMLInputElement).value)}
-              placeholder="Search routes"
+              placeholder={serverSearch ? "Name starts with" : "Search routes"}
             />
           </div>
           {routeFilter ? (
@@ -281,7 +287,9 @@ export default function DomainDrilldownTable<Row>({
         </div>
       ) : null}
 
-      {allRows.length === 0 ? (
+      {answered ? (
+        answered
+      ) : allRows.length === 0 ? (
         <QueryCompactEmptyState description={emptyDescription} />
       ) : rows.length === 0 ? (
         <QueryCompactEmptyState description="No routes match the current search. Clear filters to show all routes." />

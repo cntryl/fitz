@@ -23,6 +23,8 @@ pub(crate) struct AdminSnapshot {
     pub sessions: Vec<SessionInfo>,
     pub pending_fire_claims: usize,
     pub truncated: bool,
+    /// Whether `queues` lacks rows, so that sums over them are too low.
+    pub queues_truncated: bool,
     pub limit_per_collection: usize,
 }
 
@@ -59,7 +61,19 @@ impl AdminReadModel {
     }
 
     pub(crate) fn bounded_snapshot(&self, family: Option<u64>, limit: usize) -> AdminSnapshot {
-        let mut truncated = self.stream.streams_partial();
+        let mut snapshot = self.bounded_snapshot_of_rows(family, limit);
+        snapshot.truncated |= self.stream.streams_partial_for(family);
+        snapshot
+    }
+
+    /// Like [`Self::bounded_snapshot`], for a caller that replaces the sampled
+    /// streams, so that gaps in the sample do not count.
+    pub(crate) fn bounded_snapshot_of_rows(
+        &self,
+        family: Option<u64>,
+        limit: usize,
+    ) -> AdminSnapshot {
+        let mut truncated = false;
         macro_rules! page {
             ($rows:expr) => {
                 copy_page($rows, limit, &mut truncated)
@@ -70,7 +84,13 @@ impl AdminReadModel {
         truncated |= kv_transactions.len() > limit;
         kv_transactions.truncate(limit);
         let streams = page!(self.stream.streams_rows().scoped(family));
-        let queues = page!(self.queue.queues_rows().scoped(family));
+        let mut queues_truncated = false;
+        let queues = copy_page(
+            self.queue.queues_rows().scoped(family),
+            limit,
+            &mut queues_truncated,
+        );
+        truncated |= queues_truncated;
         let queue_inflight = page!(self.queue.queue_inflight_rows().scoped(family));
         let queue_dead_letters = page!(self.queue.queue_dead_letters_rows().scoped(family));
         let rpc_workers = page!(self.rpc.rpc_workers_rows().scoped(family));
@@ -136,6 +156,7 @@ impl AdminReadModel {
             sessions,
             pending_fire_claims,
             truncated,
+            queues_truncated,
             limit_per_collection: limit,
         }
     }

@@ -185,7 +185,13 @@ impl RpcFamilyRuntime<'_> {
         // Forward before touching the request's cursor. A stream whose cursor
         // moved past a chunk the caller never received would present every
         // later chunk as contiguous.
+        // The caller reads the counts as soon as it has the last chunk.
+        if stream_end {
+            self.publish_call_as_ended();
+        }
         if !self.forward_response_to_requester(meta, resp, caller_info) {
+            // The call is still there.
+            self.refresh_metrics_gauges();
             return self.handle_undeliverable_response(envelope, meta, resp, caller_info);
         }
 
@@ -212,6 +218,9 @@ impl RpcFamilyRuntime<'_> {
             state_changed = true;
         } else {
             let _ = state;
+            if stream_end {
+                self.refresh_metrics_gauges();
+            }
         }
 
         tracing::debug!(

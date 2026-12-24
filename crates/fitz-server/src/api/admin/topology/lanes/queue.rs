@@ -9,9 +9,11 @@ use crate::api::admin::topology::types::{
     TopologyConnectionBuilder, TopologyConnectionKind, TopologyLane, TopologyScopedResource,
     TopologyState,
 };
+use crate::api::admin::troubleshooting::PressureTotals;
 
 pub(in crate::api::admin::topology) fn queue_lane(
     stats: &stats::QueueStats,
+    recent: &PressureTotals,
     queues: &[QueueInfo],
     inflight: &[QueueInflight],
     connections: &mut TopologyConnectionBuilder,
@@ -20,9 +22,9 @@ pub(in crate::api::admin::topology) fn queue_lane(
         + stats.messages_ready
         + stats.messages_delayed
         + stats.messages_pending
-        + saturating_usize(stats.failure_total)
-        + saturating_usize(stats.notify_drops_total)
-        + saturating_usize(stats.complete_rejected_total);
+        + saturating_usize(recent.lanes.queue_failures)
+        + saturating_usize(recent.lanes.queue_notify_drops)
+        + saturating_usize(recent.lanes.queue_complete_rejected);
     let activity = stats.operations_per_second > 0.0 || stats.inflight_active > 0;
     let lane_state = topology_state(&stats.diagnostics, pressure > 0, activity);
     let counters = vec![

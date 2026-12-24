@@ -127,8 +127,28 @@ impl RpcFamilyRuntime<'_> {
         self.histogram_observe_us(name, Self::elapsed_us_saturating(start));
     }
 
-    pub(super) fn refresh_metrics_gauges(&mut self) {
+    /// Show this family's counts to admin reads. Call it before an answer that
+    /// the counts must already agree with.
+    pub(super) fn publish_live_counts(&mut self) -> RpcLiveCounts {
         let counts = self.live_counts();
+        if counts != self.core.last_published {
+            self.core.published_counts.publish(counts);
+            self.core.last_published = counts;
+        }
+        counts
+    }
+
+    /// Publish the counts without the call whose last chunk is about to leave.
+    /// The caller of this publishes again once the call is released or kept.
+    pub(super) fn publish_call_as_ended(&mut self) {
+        let mut counts = self.live_counts();
+        counts.pending_requests = counts.pending_requests.saturating_sub(1);
+        self.core.published_counts.publish(counts);
+        self.core.last_published = counts;
+    }
+
+    pub(super) fn refresh_metrics_gauges(&mut self) {
+        let counts = self.publish_live_counts();
         if let Some(metrics) = &self.core.metrics {
             metrics.set_worker_count(counts.workers);
             metrics.set_pending_request_count(counts.pending_requests);

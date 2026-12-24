@@ -25,6 +25,10 @@ Review dashboards, alerts and admin API clients before upgrading:
 - **`publishes_per_second` of the Notice stats is the number of publishes in the
   last minute, divided by 60.** It used to be all Notice requests divided by the
   uptime.
+- **The topology of one route family no longer shows broker totals.** Its
+  `broker`, lane counters and lane states come from that family, and
+  `unavailable_fields` lists what is counted for the whole broker only. Read
+  `/api/v1/stats` or `/api/v1/topology` for the totals.
 
 ## KV transactions expire, and some KV error codes changed
 
@@ -214,8 +218,7 @@ such as `session:1:worker-1`. They now give its two parts:
 
 A holder that sent an empty owner id has `owner_id` `""` and `owner_session_id`
 `1`. This applies to `/lease/search`, where a waiter's `owner_id` changes in the
-same way, and to the lease results of `/search`, whose metadata gains
-`owner_id`. The Lease wire protocol is unchanged: QUERY still answers the
+same way. The Lease wire protocol is unchanged: QUERY still answers the
 combined string.
 
 In dashboards and scripts:
@@ -227,6 +230,26 @@ In dashboards and scripts:
   session id, so `session:1` and `session:1:worker-1` now match nothing. Pass
   `worker-1`, or `1` for a session. Because `1` also matches session `12` and
   owner `worker-1`, compare `owner_session_id` for an exact session.
+
+## Admin search matches route prefixes
+
+`GET /api/v1/search` used to match text anywhere in a sample of at most 100 rows
+of each kind. It now searches all resource names from their start, as
+[Admin Search](../admin/api/sessions-status-safety.md#admin-search) describes.
+
+- Put the path in `q`, such as `prod/orders/order-001`. A single word is the
+  start of a realm name, or of a session id, subject or identity value.
+- Results are names: `kind` is `realm`, `area`, `resource`, `operation` or
+  `session`. Transactions, messages, workers, pending calls, subscriptions and
+  watermarks are no longer results of `q`. Send an id as `id` instead, which
+  matches it exactly.
+- `limit` applies to each domain. `total` is the number of results returned.
+- An unknown `domain` answers 400.
+
+A search no longer matches inside a name: `order` finds no resource called
+`new-order`. Type the start of a segment instead. Resources in the
+results also carry no health: their `health` field is null, and none is reported
+as `stale`. Sessions keep `live`.
 
 ## Midge 0.11.0 to 0.11.2
 

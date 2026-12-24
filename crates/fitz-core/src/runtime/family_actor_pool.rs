@@ -685,6 +685,12 @@ impl<M: Send + 'static> FamilyActorPoolRuntime<M> {
             && !self.failed.load(Ordering::Acquire)
     }
 
+    /// Whether the pool was stopped on purpose, as opposed to having failed.
+    #[must_use]
+    pub fn is_stopped(&self) -> bool {
+        !self.running.load(Ordering::Acquire) && !self.failed.load(Ordering::Acquire)
+    }
+
     /// Whether `family` is still accepting work.
     ///
     /// This is `false` for a family whose handler has panicked (fail-closed

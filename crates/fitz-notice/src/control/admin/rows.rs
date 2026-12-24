@@ -130,6 +130,26 @@ impl<R: Row> Rows<R> {
         found
     }
 
+    /// Up to `limit` patterns that name exactly `resource`, and whether there
+    /// are more.
+    pub(super) fn patterns_on(
+        &self,
+        resource: &ResourceIdentity,
+        limit: usize,
+    ) -> (Vec<String>, bool) {
+        let mut rows = self
+            .resources
+            .get(resource)
+            .into_iter()
+            .flat_map(BTreeMap::values);
+        let patterns = rows
+            .by_ref()
+            .take(limit)
+            .map(|row| row.pattern().to_string())
+            .collect();
+        (patterns, rows.next().is_some())
+    }
+
     /// Up to `limit` resources that a pattern names, from `start` on, while
     /// `within` accepts them.
     pub(super) fn resources_from(

@@ -50,6 +50,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/StructuredMetricsResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -99,6 +101,10 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
     get:
@@ -126,6 +132,8 @@ paths:
       responses:
         "204":
           description: Session cleared and cookie removed
+        "403":
+          $ref: "#/components/responses/Forbidden"
 
   /api/v1/features:
     get:
@@ -200,6 +208,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SessionsList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -246,6 +256,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GlobalStats"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -293,6 +305,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MessagingTopology"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -339,6 +353,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GlobalTroubleshootingDiagnostics"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -351,20 +367,53 @@ paths:
   /api/v1/search:
     get:
       tags: [Search]
-      summary: Search admin-visible broker state
-      description: Returns read-only, domain-aware search results from bounded cached admin projections and live session snapshots. Results may mix durable committed state and live broker-local state; each result kind follows the durability semantics of its source endpoint. Bounded search does not enumerate persisted KV resource inventory, so searches across all domains or the KV domain are marked truncated. When truncated is true, additional source rows or matches were omitted and total is the count among observed rows.
+      summary: Search resource names by route prefix
+      description: >-
+        Searches names from their start, case-sensitively. Complete segments of
+        realm/area/resource/operation match exactly and the last one matches by
+        prefix, so `pro` finds realms, `prod/ord` areas of prod, and
+        `prod/orders/order-001` resources. A route as the pages display it,
+        `kv://prod/orders`, is accepted and selects that domain; it is an error
+        if it contradicts `domain`. Only schedule, rpc and notice have
+        operations.
+        Family and path are applied before the limit. Each domain returns its own
+        page in order of name then route family, with a cursor when it may hold
+        more. Stream, KV and Queue names include stored resources; wildcard
+        subscriptions and registrations name no resource. Sessions have no route
+        and match the start of their id, subject or identity value with the
+        whole of q, slashes and other schemes included. A wildcard operation,
+        and for notice the whole rest of a pattern, matches by its own text.
+        Ids are not names; send one as id instead.
+        An empty result means that nothing matches only
+        when truncated is false.
       operationId: searchAdminState
       security:
         - sessionCookie: []
       parameters:
+        - name: id
+          in: query
+          required: false
+          description: >-
+            Exact lookup of a session, KV transaction, in-flight or dead-lettered
+            Queue message, pending RPC call (correlation id), or the leases of an
+            owner id or a session id. Not
+            with q, realm, area, resource, operation or cursor. Only what the
+            broker holds in memory is examined, at most 10000 rows of a kind in
+            a route family. No storage is read, so ready and delayed Queue
+            messages, messages of Queues that are not loaded and Stream records
+            are not found by id.
+          schema:
+            type: string
         - name: q
           in: query
           required: false
+          description: The path or its start. It follows the realm and area parameters.
           schema:
             type: string
         - name: route_family
           in: query
           required: false
+          description: Without it, every route family that the caller may see is searched.
           schema:
             type: string
         - name: domain
@@ -376,32 +425,43 @@ paths:
         - name: realm
           in: query
           required: false
+          description: Exact realm before the path in q.
           schema:
             type: string
         - name: area
           in: query
           required: false
+          description: Exact area before the path in q. Requires realm.
           schema:
             type: string
         - name: resource
           in: query
           required: false
+          description: Exact resource filter. The search must reach the resource segment.
           schema:
             type: string
         - name: operation
           in: query
           required: false
+          description: Exact operation filter. The search must reach the operation segment.
           schema:
             type: string
         - name: limit
           in: query
           required: false
+          description: Most results for each domain.
           schema:
             type: integer
             x-format: int64
             default: 50
             minimum: 1
             maximum: 100
+        - name: cursor
+          in: query
+          required: false
+          description: next_cursor of one domain, sent with that domain and the same other parameters.
+          schema:
+            type: string
       responses:
         "200":
           description: Search results
@@ -436,8 +496,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/KvStats"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -459,8 +523,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/StreamStats"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -482,8 +550,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NoticeStats"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -505,8 +577,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/QueueStats"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -528,8 +604,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RpcStats"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -551,8 +631,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LeaseStats"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -574,8 +658,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ScheduleStats"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -598,6 +686,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RealmCollection"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/{family}/kv/realms/{realm}:
     get:
       tags: [KV]
@@ -622,6 +716,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RealmDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/kv/realms/{realm}/areas:
     get:
       tags: [KV]
@@ -648,6 +748,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AreaCollection"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/{family}/kv/realms/{realm}/areas/{area}:
     get:
       tags: [KV]
@@ -677,6 +781,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AreaDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/kv/realms/{realm}/areas/{area}/resources:
     get:
       tags: [KV]
@@ -708,6 +818,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ResourceCollection"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/{family}/kv/realms/{realm}/areas/{area}/resources/{resource}:
     get:
       tags: [KV]
@@ -745,6 +859,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/KvResourceDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/{family}/kv/realms/{realm}/areas/{area}/resources/{resource}/value:
     get:
       tags: [KV]
@@ -962,6 +1080,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/KvTransactionsList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /api/v1/{family}/queue/realms:
     get:
@@ -980,6 +1104,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/QueueRealmCollection"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/queue/realms/{realm}:
     get:
       tags: [Queue]
@@ -1004,6 +1136,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/QueueRealmDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/queue/realms/{realm}/areas:
     get:
       tags: [Queue]
@@ -1028,6 +1166,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/QueueAreaCollection"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/queue/realms/{realm}/areas/{area}:
     get:
       tags: [Queue]
@@ -1057,6 +1201,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/QueueAreaDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/queue/realms/{realm}/areas/{area}/resources:
     get:
       tags: [Queue]
@@ -1086,6 +1236,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/QueueResourceCollection"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/queue/realms/{realm}/areas/{area}/resources/{resource}:
     get:
       tags: [Queue]
@@ -1121,6 +1277,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/QueueResourceDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/queue/realms/{realm}/areas/{area}/resources/{resource}/inflight:
     get:
       tags: [Queue]
@@ -1156,6 +1318,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/QueueInflightList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /api/v1/{family}/queue/realms/{realm}/areas/{area}/resources/{resource}/dead-letters:
     get:
@@ -1194,6 +1362,8 @@ paths:
                 $ref: "#/components/schemas/QueueDeadLettersList"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -1234,8 +1404,14 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
-          description: Dead-letter row not found
+          description: Dead-letter row not found, or the Route Family is not provisioned
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -1276,8 +1452,14 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
-          description: Dead-letter row not found
+          description: Dead-letter row not found, or the Route Family is not provisioned
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -1311,6 +1493,14 @@ paths:
                 $ref: "#/components/schemas/StreamInventoryPage"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/stream/realms:
     get:
       parameters:
@@ -1328,6 +1518,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RealmCollection"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/stream/realms/{realm}:
     get:
       tags: [Stream]
@@ -1352,6 +1550,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RealmDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/stream/realms/{realm}/areas:
     get:
       tags: [Stream]
@@ -1376,6 +1580,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AreaCollection"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/stream/realms/{realm}/areas/{area}:
     get:
       tags: [Stream]
@@ -1405,6 +1615,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AreaDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/stream/realms/{realm}/areas/{area}/resources:
     get:
       tags: [Stream]
@@ -1435,6 +1651,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/StreamResourceCollection"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/stream/realms/{realm}/areas/{area}/resources/{resource}:
     get:
       tags: [Stream]
@@ -1470,6 +1692,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/StreamResourceDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /api/v1/{family}/kv/inventory:
     get:
@@ -1500,6 +1728,16 @@ paths:
                       $ref: "#/components/schemas/ResourceEntry"
                   next_after:
                     type: [string, "null"]
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/stream/search:
     get:
       tags: [Stream]
@@ -1656,6 +1894,8 @@ paths:
                 $ref: "#/components/schemas/StreamRealmWatermarkDetail"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -1690,6 +1930,8 @@ paths:
                 $ref: "#/components/schemas/StreamAreaWatermarkDetail"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -1710,6 +1952,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RealmCollection"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/lease/realms/{realm}:
     get:
       tags: [Lease]
@@ -1734,6 +1984,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RealmDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/lease/realms/{realm}/areas:
     get:
       tags: [Lease]
@@ -1758,6 +2014,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AreaCollection"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/lease/realms/{realm}/areas/{area}:
     get:
       tags: [Lease]
@@ -1787,6 +2049,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AreaDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/lease/realms/{realm}/areas/{area}/resources:
     get:
       tags: [Lease]
@@ -1806,6 +2074,8 @@ paths:
           schema:
             type: string
       responses:
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
@@ -1816,6 +2086,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LeaseResourceCollection"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/{family}/lease/realms/{realm}/areas/{area}/resources/{resource}:
     get:
       tags: [Lease]
@@ -1851,6 +2125,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LeaseResourceDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /api/v1/{family}/lease/search:
     get:
@@ -1933,6 +2213,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RealmCollection"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/schedule/realms/{realm}:
     get:
       tags: [Schedule]
@@ -1957,6 +2245,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RealmDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/schedule/realms/{realm}/areas:
     get:
       tags: [Schedule]
@@ -1981,6 +2275,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AreaCollection"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/schedule/realms/{realm}/areas/{area}:
     get:
       tags: [Schedule]
@@ -2010,6 +2310,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AreaDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/schedule/realms/{realm}/areas/{area}/resources:
     get:
       tags: [Schedule]
@@ -2029,6 +2335,8 @@ paths:
           schema:
             type: string
       responses:
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
@@ -2039,6 +2347,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ScheduleResourceCollection"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/{family}/schedule/realms/{realm}/areas/{area}/resources/{resource}:
     get:
       tags: [Schedule]
@@ -2074,6 +2386,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ScheduleResourceDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /api/v1/{family}/schedule/missed:
     get:
@@ -2224,6 +2542,8 @@ paths:
       operationId: listNoticeRealms
       security: [{ sessionCookie: [] }]
       responses:
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -2232,6 +2552,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RealmCollection"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 
   /api/v1/{family}/notice/deliveries:
     get:
@@ -2302,6 +2628,8 @@ paths:
           schema:
             type: string
       responses:
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
@@ -2312,6 +2640,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RealmDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/{family}/notice/realms/{realm}/areas:
     get:
       tags: [Notice]
@@ -2326,6 +2658,8 @@ paths:
           schema:
             type: string
       responses:
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
@@ -2336,6 +2670,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AreaCollection"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/{family}/notice/realms/{realm}/areas/{area}:
     get:
       tags: [Notice]
@@ -2355,6 +2693,8 @@ paths:
           schema:
             type: string
       responses:
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
@@ -2365,6 +2705,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AreaDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/{family}/notice/realms/{realm}/areas/{area}/resources:
     get:
       tags: [Notice]
@@ -2396,6 +2740,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NoticeResourceCollection"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/{family}/notice/realms/{realm}/areas/{area}/resources/{resource}:
     get:
       tags: [Notice]
@@ -2432,6 +2780,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NoticeResourceDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/{family}/notice/realms/{realm}/areas/{area}/resources/{resource}/subscriptions:
     get:
       tags: [Notice]
@@ -2466,6 +2818,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NoticeSubscriptionsList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -2486,6 +2842,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RealmCollection"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/rpc/realms/{realm}:
     get:
       tags: [RPC]
@@ -2510,6 +2874,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RealmDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/rpc/realms/{realm}/areas:
     get:
       tags: [RPC]
@@ -2534,6 +2904,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AreaCollection"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/rpc/realms/{realm}/areas/{area}:
     get:
       tags: [RPC]
@@ -2563,6 +2939,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AreaDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/rpc/realms/{realm}/areas/{area}/resources:
     get:
       tags: [RPC]
@@ -2592,6 +2974,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RpcResourceCollection"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/rpc/realms/{realm}/areas/{area}/resources/{resource}:
     get:
       tags: [RPC]
@@ -2626,6 +3014,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OperationCollection"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/rpc/realms/{realm}/areas/{area}/resources/{resource}/operations:
     get:
       tags: [RPC]
@@ -2660,6 +3054,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OperationCollection"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/rpc/realms/{realm}/areas/{area}/resources/{resource}/operations/{operation}:
     get:
       tags: [RPC]
@@ -2699,6 +3099,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RpcOperationDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/rpc/realms/{realm}/areas/{area}/resources/{resource}/operations/{operation}/workers:
     get:
       tags: [RPC]
@@ -2740,6 +3146,8 @@ paths:
                 $ref: "#/components/schemas/RpcWorkersList"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /api/v1/{family}/rpc/calls:
@@ -2829,8 +3237,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RpcPendingList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -2880,6 +3292,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -2935,6 +3349,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -2984,6 +3400,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -3045,6 +3463,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -3094,6 +3514,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -3149,6 +3571,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -3198,6 +3622,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -3253,6 +3679,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -3302,6 +3730,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -3357,6 +3787,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -3406,6 +3838,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -3461,6 +3895,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -3510,6 +3946,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -3565,6 +4003,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -3726,7 +4166,7 @@ components:
 
     AdminSearchResponse:
       type: object
-      required: [query, limit, total, truncated, results]
+      required: [query, limit, total, truncated, results, domains]
       properties:
         query:
           type: string
@@ -3740,13 +4180,32 @@ components:
         total:
           type: integer
           x-format: int64
+          description: The number of results in this response. Matches beyond it are not counted.
         truncated:
           type: boolean
-          description: True when source rows or matching results were omitted by a bounded observation, including unenumerated persisted KV resource inventory.
+          description: True when a domain may hold more matches or was not searched completely.
         results:
           type: array
           items:
             $ref: "#/components/schemas/AdminSearchResult"
+        domains:
+          type: array
+          description: How far the search of each searched domain got.
+          items:
+            $ref: "#/components/schemas/AdminSearchDomain"
+
+    AdminSearchDomain:
+      type: object
+      required: [domain]
+      properties:
+        domain:
+          type: string
+        next_cursor:
+          type: [string, "null"]
+          description: Set when the domain may hold more matches. A page can be empty and still set it.
+        unavailable:
+          type: [string, "null"]
+          description: Why some of the domain was not searched.
 
     AdminSearchResult:
       type: object
@@ -3979,6 +4438,32 @@ components:
           items:
             $ref: "#/components/schemas/SuggestedQuery"
 
+    SuggestedToolCall:
+      type: object
+      required: [name, arguments]
+      properties:
+        name:
+          type: string
+          description: MCP tool that reads the same data as the endpoint.
+        arguments:
+          $ref: "#/components/schemas/SuggestedToolArguments"
+
+    SuggestedToolArguments:
+      type: object
+      description: Arguments for the suggested MCP tool. Empty for broker-wide tools.
+      properties:
+        scheme:
+          type: string
+        realm:
+          type: string
+        area:
+          type: string
+        resource:
+          type: string
+        route_family:
+          type: integer
+          x-format: int64
+
     SuggestedQuery:
       type: object
       required: [priority, title, endpoint, rationale, remediation]
@@ -3990,6 +4475,9 @@ components:
           type: string
         endpoint:
           type: string
+          description: Path of an admin API route, with the route family in its place and names percent-encoded.
+        mcp_tool:
+          $ref: "#/components/schemas/SuggestedToolCall"
         rationale:
           type: string
         remediation:
@@ -4259,6 +4747,13 @@ components:
       type: object
       required: [broker, domains, diagnostics]
       properties:
+        unavailable_fields:
+          type: array
+          description: >-
+            JSON pointers into this answer to values that were not measured for the
+            route family. Their zeros mean unknown, not zero. Absent when every
+            value was measured.
+          items: { type: string }
         broker:
           $ref: "#/components/schemas/BrokerStats"
         domains:
@@ -4303,6 +4798,13 @@ components:
       required:
         [generated_at, broker, diagnostics, session_groups, lanes, connections]
       properties:
+        unavailable_fields:
+          type: array
+          description: >-
+            JSON pointers into this answer to values that were not measured for the
+            route family. Their zeros mean unknown, not zero. Absent for the
+            topology of the whole broker.
+          items: { type: string }
         generated_at:
           type: string
           description: Server timestamp for this topology snapshot.
@@ -4532,6 +5034,13 @@ components:
           diagnostics,
         ]
       properties:
+        unavailable_fields:
+          type: array
+          description: >-
+            JSON pointers into this object to values that were not measured for the
+            route family. Their zeros mean unknown, not zero. Absent when every
+            value was measured.
+          items: { type: string }
         transactions_active:
           type: integer
         commits_failed_total:
@@ -4566,6 +5075,13 @@ components:
           diagnostics,
         ]
       properties:
+        unavailable_fields:
+          type: array
+          description: >-
+            JSON pointers into this object to values that were not measured for the
+            route family. Their zeros mean unknown, not zero. Absent when every
+            value was measured.
+          items: { type: string }
         streams_active:
           type: integer
         append_sessions_active:
@@ -4685,6 +5201,13 @@ components:
           diagnostics,
         ]
       properties:
+        unavailable_fields:
+          type: array
+          description: >-
+            JSON pointers into this object to values that were not measured for the
+            route family. Their zeros mean unknown, not zero. Absent when every
+            value was measured.
+          items: { type: string }
         subscriptions_active:
           type: integer
         routes_active:
@@ -4745,6 +5268,13 @@ components:
           diagnostics,
         ]
       properties:
+        unavailable_fields:
+          type: array
+          description: >-
+            JSON pointers into this object to values that were not measured for the
+            route family. Their zeros mean unknown, not zero. Absent when every
+            value was measured.
+          items: { type: string }
         messages_ready:
           type: integer
         messages_delayed:
@@ -4870,6 +5400,13 @@ components:
           diagnostics,
         ]
       properties:
+        unavailable_fields:
+          type: array
+          description: >-
+            JSON pointers into this object to values that were not measured for the
+            route family. Their zeros mean unknown, not zero. Absent when every
+            value was measured.
+          items: { type: string }
         workers_registered:
           type: integer
         requests_pending:
@@ -4946,6 +5483,13 @@ components:
           diagnostics,
         ]
       properties:
+        unavailable_fields:
+          type: array
+          description: >-
+            JSON pointers into this object to values that were not measured for the
+            route family. Their zeros mean unknown, not zero. Absent when every
+            value was measured.
+          items: { type: string }
         leases_active:
           type: integer
         waiter_depth:
@@ -5000,6 +5544,13 @@ components:
           diagnostics,
         ]
       properties:
+        unavailable_fields:
+          type: array
+          description: >-
+            JSON pointers into this object to values that were not measured for the
+            route family. Their zeros mean unknown, not zero. Absent when every
+            value was measured.
+          items: { type: string }
         schedules_active:
           type: integer
         executions_per_minute:
@@ -5235,6 +5786,10 @@ components:
         resources:
           type: array
           items: { $ref: "#/components/schemas/NoticeResourceEntry" }
+        diagnostics:
+          description: Present only when a Notice family that the list covers has failed.
+          allOf:
+            - $ref: "#/components/schemas/DiagnosticSnapshot"
     NoticeResourceEntry:
       type: object
       description: Live broker-local Notice state that resets after reconnect or broker restart.
@@ -6276,7 +6831,7 @@ components:
           description: Live in-memory workers currently registered for this exact operation on this broker process.
         requests_pending:
           type: integer
-          description: Live in-memory pending requests waiting for a worker on this broker process. Not durable across disconnect or restart.
+          description: All live pending requests on this broker process, running ones included; diagnostics judge only those that wait for a worker. Not durable across disconnect or restart.
         requests_handled_by_live_workers:
           type: [integer, "null"]
           x-format: int64
@@ -6425,6 +6980,10 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/NoticeSubscription"
+        diagnostics:
+          description: Present only when a Notice family that the list covers has failed.
+          allOf:
+            - $ref: "#/components/schemas/DiagnosticSnapshot"
 
     RpcWorker:
       type: object
@@ -6563,6 +7122,12 @@ components:
             $ref: "#/components/schemas/Error"
     NotFound:
       description: The requested resource was not found, or the authorized concrete Route Family is not provisioned by this broker
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    TooManyRequests:
+      description: Too many login attempts
       content:
         application/json:
           schema:

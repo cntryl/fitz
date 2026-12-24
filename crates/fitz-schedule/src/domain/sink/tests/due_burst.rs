@@ -162,7 +162,7 @@ impl Harness {
     /// Wait until the control lane, and then everything already waiting in the
     /// normal lane, has been handled.
     fn settle(&self) {
-        self.sink.schedule_count();
+        self.sink.settle_for_tests();
         let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         while self
             .sink
@@ -310,7 +310,8 @@ fn should_keep_firing_after_a_full_control_lane_refused_a_tick() {
     {}
     harness.sink.scan_due_schedules();
     release.send(()).expect("release actor");
-    wait_for_schedule_count(&harness.sink, BURST);
+    harness.sink.settle_for_tests();
+    assert_eq!(harness.sink.schedule_count(), BURST);
 
     // Act
     harness.sink.scan_due_schedules();

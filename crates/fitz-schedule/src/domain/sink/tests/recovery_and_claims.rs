@@ -36,6 +36,7 @@ fn should_ack_broadcast_given_no_subscribers() {
 
     // Act
     initial_sink.scan_due_schedules();
+    initial_sink.settle_for_tests();
     wait_for_pending_fire_count(&initial_sink, 0);
 
     // Assert

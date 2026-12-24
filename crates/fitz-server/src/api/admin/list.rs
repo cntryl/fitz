@@ -7,6 +7,7 @@ mod query_params;
 mod resource_inventory;
 mod resource_paths;
 mod snapshot_detail;
+pub(crate) use admin_reads::queue_dead_letters_truncated;
 pub(crate) use snapshot_detail::snapshot_detail;
 
 use crate::api::admin::troubleshooting::{
@@ -21,7 +22,7 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 
 pub(crate) use admin_reads::{
-    failed_notice_family_response, lease_search, rpc_call_observations,
+    failed_notice_diagnostics, failed_notice_family_response, lease_search, rpc_call_observations,
     schedule_missed_observations, stream_search,
 };
 pub use admin_reads::{

@@ -4,6 +4,7 @@ import { Alert, Button, Block } from "@askrjs/themes/components";
 import DomainHeader from "./domain-header";
 import type { DomainHeaderProps } from "./domain-header";
 import DomainPageFrame from "./domain-page-frame";
+import InventorySearch, { SEARCH_CURSOR_QUERY_PARAM } from "./inventory-search";
 import DomainScopeInventoryTable from "./domain-scope-inventory-table";
 import DomainResourceInventoryTable, {
   domainResourceInventoryRows,
@@ -64,6 +65,10 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
   const route = currentRoute();
   const { realm, area } = route.params;
   const searchValue = route.query.get(ROUTE_SEARCH_QUERY_PARAM) ?? "";
+  const searchCursor = route.query.get(SEARCH_CURSOR_QUERY_PARAM) ?? undefined;
+  const serverSearch = (text: string) => (
+    <InventorySearch area={area} cursor={searchCursor} domain={domain} realm={realm} text={text} />
+  );
   const domainTitle = domainTitleForSegment(domain);
   const scopedRows = area
     ? []
@@ -151,6 +156,7 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
                   realm={realm}
                   rows={scopedRows}
                   searchValue={searchValue}
+                  serverSearch={serverSearch}
                 />
               }
             >
@@ -159,10 +165,11 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
                 emptyDescription={emptyDescription}
                 inventory={inventory.data}
                 metricColumns={metricColumns}
+                serverSearch={serverSearch}
                 title={tableTitle}
               />
             </Show>
-            {inventory.data?.nextAfter ? (
+            {inventory.data?.nextAfter && !searchValue.trim() ? (
               <Button
                 variant="outline"
                 onPress={() => {
