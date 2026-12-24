@@ -45,13 +45,9 @@ impl Broker {
             kv_idle_transaction_ttl: std::time::Duration::from_secs(20),
             schedule_preload_timeout: crate::domains::schedule::DEFAULT_SCHEDULE_PRELOAD_TIMEOUT,
         };
-        let domains = crate::boot::domains::setup(
-            &router,
-            &store,
-            &runtime.admin_read_model(),
-            &options,
-        )
-        .expect("start domains");
+        let domains =
+            crate::boot::domains::setup(&router, &store, &runtime.admin_read_model(), &options)
+                .expect("start domains");
         runtime.attach_domains(domains.clone());
         let cookie = runtime
             .admin_auth()
