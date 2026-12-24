@@ -21,6 +21,7 @@ import { createResourceInventoryQuery } from "@/features/resource/resource-query
 import { formatNumber } from "@/shared/format";
 import NoticeOperationPage from "./notice-operation";
 import { routeNames } from "@/shared/navigation/route-names";
+import { hasText } from "@/shared/present";
 
 const noticeMetricColumns: readonly DomainResourceMetricColumn[] = [
   {
@@ -51,7 +52,7 @@ const noticeMetricColumns: readonly DomainResourceMetricColumn[] = [
 ];
 
 function parseLimit(value: string | null) {
-  if (!value) return 50;
+  if (!hasText(value)) return 50;
 
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return 50;
@@ -96,7 +97,11 @@ const noticeOperationColumns: readonly DomainOperationMetricColumn<NoticeResourc
   },
 ];
 
-function NoticeResourcePage(props: { realm: string; area: string; resource: string }) {
+function NoticeResourcePage(props: {
+  readonly realm: string;
+  readonly area: string;
+  readonly resource: string;
+}) {
   const route = currentRoute();
   const limit = parseLimit(route.query.get("limit"));
   const rowsQuery = createNoticeResourceRowsQuery({
@@ -119,7 +124,7 @@ function NoticeResourcePage(props: { realm: string; area: string; resource: stri
             busy: rowsQuery.refreshing,
             disabled: rowsQuery.refreshing,
             label: "Refresh operations",
-            onPress: () => rowsQuery.refresh(),
+            onPress: () => void rowsQuery.refresh(),
           }}
           status={queryHeaderStatus(rowsQuery)}
         />
@@ -130,7 +135,7 @@ function NoticeResourcePage(props: { realm: string; area: string; resource: stri
           <QueryErrorState
             title="Unable to load notice operation rows"
             error={rowsQuery.error}
-            onRetry={() => rowsQuery.refresh()}
+            onRetry={() => void rowsQuery.refresh()}
           />
         </Show>
 

@@ -1,15 +1,15 @@
 import { For } from "@askrjs/askr/control";
 
 export interface DomainFact {
-  label: string;
-  title?: string;
-  value: number | string;
+  readonly label: string;
+  readonly title?: string;
+  readonly value: number | string;
 }
 
 export interface DomainFactsProps {
-  id: string;
-  items: readonly DomainFact[];
-  title: string;
+  readonly id: string;
+  readonly items: readonly DomainFact[];
+  readonly title: string;
 }
 
 export default function DomainFacts({ id, items, title }: DomainFactsProps) {

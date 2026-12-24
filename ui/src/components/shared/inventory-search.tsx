@@ -12,18 +12,19 @@ import {
   formatFitzRoute,
   type DomainSegment,
 } from "@/shared/navigation/domains";
+import { hasText } from "@/shared/present";
 
 export const SEARCH_CURSOR_QUERY_PARAM = "searchCursor";
 const TYPING_PAUSE_MS = 250;
 
 export interface InventorySearchProps {
-  area?: string;
-  cursor?: string;
-  domain: DomainSegment;
-  realm?: string;
+  readonly area?: string;
+  readonly cursor?: string;
+  readonly domain: DomainSegment;
+  readonly realm?: string;
   /** With `realm` and `area`, search the operations of this resource. */
-  resource?: string;
-  text: string;
+  readonly resource?: string;
+  readonly text: string;
 }
 
 /**
@@ -46,7 +47,7 @@ export default function InventorySearch({
     delayMs: TYPING_PAUSE_MS,
     domain,
     limit: 50,
-    query: route || !resource ? text : `${resource}/${text}`,
+    query: route || !hasText(resource) ? text : `${resource}/${text}`,
     realm: route ? undefined : realm,
     routeFamily: currentRouteFamilySegment(),
   };
@@ -65,7 +66,7 @@ export default function InventorySearch({
         <QueryErrorState
           title="Unable to search"
           error={search.error}
-          onRetry={() => search.refresh()}
+          onRetry={() => void search.refresh()}
         />
       </Show>
       <For each={status?.notes ?? []} by={(note) => note}>
@@ -93,9 +94,9 @@ export default function InventorySearch({
       </ul>
       <SearchPager
         cursor={cursor}
-        onPage={(_domain, next) =>
-          updateRouteQuery({ [SEARCH_CURSOR_QUERY_PARAM]: next ?? null }, { history: "replace" })
-        }
+        onPage={(_domain, next) => {
+          updateRouteQuery({ [SEARCH_CURSOR_QUERY_PARAM]: next ?? null }, { history: "replace" });
+        }}
         search={answer}
       />
     </Block>

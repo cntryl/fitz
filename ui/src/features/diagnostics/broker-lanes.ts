@@ -1,4 +1,6 @@
 import type { MessagingTopology } from "@/adapters";
+import { hasText } from "@/shared/present";
+import type { DeepReadonly } from "@/shared/types";
 
 type Lane = MessagingTopology["lanes"][number];
 
@@ -10,12 +12,14 @@ const PENDING_NOW: Record<string, string[]> = {
   schedule: ["pending_claims", "pending_ack_retries"],
 };
 
-export function lanesUnderPressure(lanes: Lane[]): Lane[] {
+export function lanesUnderPressure(
+  lanes: DeepReadonly<readonly Lane[]>,
+): readonly DeepReadonly<Lane>[] {
   return lanes.filter((lane) => lane.state === "pressure" || lane.state === "blocked");
 }
 
 /** Why the lane is under pressure, as far as the broker says. */
-export function laneReasons(lane: Lane): string[] {
+export function laneReasons(lane: DeepReadonly<Lane>): string[] {
   const pending = PENDING_NOW[lane.id] ?? [];
   const counters = lane.counters
     .filter(
@@ -25,5 +29,5 @@ export function laneReasons(lane: Lane): string[] {
     .map((counter) => `${counter.label}: ${counter.value}`);
   const bottleneck = lane.diagnostics.likely_bottleneck;
 
-  return bottleneck ? [bottleneck, ...counters] : counters;
+  return hasText(bottleneck) ? [bottleneck, ...counters] : counters;
 }

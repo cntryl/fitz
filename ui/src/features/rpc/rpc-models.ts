@@ -1,70 +1,70 @@
 export interface RpcRealmSummary {
-  realm: string;
+  readonly realm: string;
 }
 
 export interface RpcStatsSummary {
-  invalidSequenceErrorsDroppedTotal: number;
-  invalidSequenceErrorsForwardedTotal: number;
-  invalidSequenceResponsesTotal: number;
-  failureTotal: number;
-  operationsPerSecond: number;
-  requestsPending: number;
-  pendingRoutesActive: number;
-  responsesDroppedClosedCallerTotal: number;
-  responsesMissingPendingTotal: number;
-  requestTimeoutsTotal: number;
-  workersRegistered: number;
+  readonly invalidSequenceErrorsDroppedTotal: number;
+  readonly invalidSequenceErrorsForwardedTotal: number;
+  readonly invalidSequenceResponsesTotal: number;
+  readonly failureTotal: number;
+  readonly operationsPerSecond: number;
+  readonly requestsPending: number;
+  readonly pendingRoutesActive: number;
+  readonly responsesDroppedClosedCallerTotal: number;
+  readonly responsesMissingPendingTotal: number;
+  readonly requestTimeoutsTotal: number;
+  readonly workersRegistered: number;
 }
 
 export interface RpcOverview {
-  realms: RpcRealmSummary[];
-  stats: RpcStatsSummary;
+  readonly realms: readonly RpcRealmSummary[];
+  readonly stats: RpcStatsSummary;
 }
 
 export interface RpcAreaInventory {
-  areas: Array<{
-    area: string;
-    realm: string;
-    resources: string[];
+  readonly areas: ReadonlyArray<{
+    readonly area: string;
+    readonly realm: string;
+    readonly resources: readonly string[];
   }>;
-  realm: string;
+  readonly realm: string;
 }
 
 export interface RpcResourceInventory {
-  area: string;
-  realm: string;
-  resources: string[];
+  readonly area: string;
+  readonly realm: string;
+  readonly resources: readonly string[];
 }
 
 export interface RpcResourceOperationRows {
-  area: string;
-  operations: Array<{
-    averageLatencyMs: number | null;
-    operation: string;
-    pendingRequests: number;
-    requestsHandled: number | null;
-    workers: number;
+  readonly area: string;
+  readonly operations: ReadonlyArray<{
+    readonly averageLatencyMs: number | null;
+    readonly operation: string;
+    readonly pendingRequests: number;
+    readonly requestsHandled: number | null;
+    readonly workers: number;
   }>;
-  realm: string;
-  resource: string;
-  totalPendingRequests: number;
-  totalWorkers: number;
+  readonly realm: string;
+  readonly resource: string;
+  readonly totalPendingRequests: number;
+  readonly totalWorkers: number;
 }
 
 export interface RpcOperationView {
-  calls: import("@/adapters").RpcCallObservationList;
-  detail: import("@/adapters").RpcOperationDetail;
+  readonly calls: import("@/adapters").RpcCallObservationList;
+  readonly detail: import("@/adapters").RpcOperationDetail;
 }
 
 export interface RpcCallSearchRequest {
-  area?: string;
-  correlationId?: string;
-  limit?: number;
-  operation?: string;
-  query?: string;
-  realm?: string;
-  resource?: string;
-  routeFamily: number | string;
+  readonly area?: string;
+  readonly correlationId?: string;
+  readonly limit?: number;
+  readonly operation?: string;
+  readonly query?: string;
+  readonly realm?: string;
+  readonly resource?: string;
+  readonly routeFamily: number | string;
 }
 
 /** Handled counts sum the current exact-name workers; wildcard workers cannot be attributed. */

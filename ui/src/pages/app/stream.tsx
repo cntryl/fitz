@@ -18,6 +18,8 @@ import { createStreamInventoryQuery } from "@/features/stream/stream-query";
 import { formatBytes, formatNumber } from "@/shared/format";
 import { domainScopeHref, formatFitzRoute } from "@/shared/navigation/domains";
 import { routeNames } from "@/shared/navigation/route-names";
+import { hasText } from "@/shared/present";
+import { formFields } from "@/shared/form-events";
 
 const metrics: readonly DomainDrilldownMetricColumn<StreamInventoryEntry>[] = [
   {
@@ -52,25 +54,74 @@ const metrics: readonly DomainDrilldownMetricColumn<StreamInventoryEntry>[] = [
   },
 ];
 
+function renderOpenStream(onSubmit: (event: Readonly<Event>) => void) {
+  return (
+    <Form onSubmit={onSubmit}>
+      <Block direction="row" align="end" gap="sm" wrap={true}>
+        <Block direction="column" gap="xs">
+          <Label for="stream-resource-name">Exact stream name</Label>
+          <Input id="stream-resource-name" name="resource" required={true} />
+        </Block>
+        <Button type="submit" variant="outline">
+          Open stream
+        </Button>
+      </Block>
+    </Form>
+  );
+}
+
+function renderPager(
+  hasPrevious: boolean,
+  nextAfter: string | null | undefined,
+  onOpen: (cursor?: string) => void,
+) {
+  return (
+    <Block direction="row" gap="sm">
+      {hasPrevious ? (
+        <Button
+          variant="outline"
+          onPress={() => {
+            onOpen();
+          }}
+        >
+          First page
+        </Button>
+      ) : null}
+      {hasText(nextAfter) ? (
+        <Button
+          variant="outline"
+          onPress={() => {
+            onOpen(nextAfter ?? undefined);
+          }}
+        >
+          Next page
+        </Button>
+      ) : null}
+    </Block>
+  );
+}
+
 export default function StreamPage() {
   const route = currentRoute();
   const { realm, area } = routeNames(route);
-  const after = route.query.get("after") || undefined;
+  const afterParam = route.query.get("after");
+  const after = hasText(afterParam) ? afterParam : undefined;
   const inventory = createStreamInventoryQuery({ after, area, realm });
   const page = inventory.data;
   const title = area ? "Resource inventory" : realm ? "Areas" : "Realms";
 
-  function rowScope({ name }: StreamInventoryEntry) {
+  function rowScope({ name }: Readonly<StreamInventoryEntry>) {
     if (area) return { realm, area, resource: name };
     if (realm) return { realm, area: name };
     return { realm: name };
   }
 
-  const rowHref = (entry: StreamInventoryEntry) => domainScopeHref("stream", rowScope(entry));
+  const rowHref = (entry: Readonly<StreamInventoryEntry>) =>
+    domainScopeHref("stream", rowScope(entry));
 
   function openPage(cursor?: string) {
     const href = domainScopeHref("stream", { realm, area });
-    navigate(cursor ? `${href}?${new URLSearchParams({ after: cursor })}` : href);
+    navigate(hasText(cursor) ? `${href}?${new URLSearchParams({ after: cursor })}` : href);
   }
 
   const searchCursor = route.query.get(SEARCH_CURSOR_QUERY_PARAM) ?? undefined;
@@ -78,10 +129,10 @@ export default function StreamPage() {
     <InventorySearch area={area} cursor={searchCursor} domain="stream" realm={realm} text={text} />
   );
 
-  function openResource(event: Event) {
+  function openResource(event: Readonly<Event>) {
     event.preventDefault();
-    const resource = new FormData(event.currentTarget as HTMLFormElement).get("resource");
-    if (typeof resource === "string" && resource.length > 0 && !/[/*]/.test(resource)) {
+    const resource = formFields(event).get("resource");
+    if (typeof resource === "string" && resource.length > 0 && !/[/*]/u.test(resource)) {
       navigate(domainScopeHref("stream", { realm, area, resource }));
     }
   }
@@ -116,30 +167,22 @@ export default function StreamPage() {
         ) : null}
         {page ? (
           <>
-            {area ? (
-              <Form onSubmit={openResource}>
-                <Block direction="row" align="end" gap="sm" wrap={true}>
-                  <Block direction="column" gap="xs">
-                    <Label for="stream-resource-name">Exact stream name</Label>
-                    <Input id="stream-resource-name" name="resource" required={true} />
-                  </Block>
-                  <Button type="submit" variant="outline">
-                    Open stream
-                  </Button>
-                </Block>
-              </Form>
-            ) : null}
+            {area ? renderOpenStream(openResource) : null}
             <DomainDrilldownTable<StreamInventoryEntry>
               id="stream-inventory"
               title={title}
               emptyDescription={
-                page.next_after
+                hasText(page.next_after)
                   ? "No committed streams on this page."
                   : "No stream resources are currently visible."
               }
               metricColumns={area ? metrics : []}
-              onRowOpen={(entry) => navigate(rowHref(entry))}
-              onSearchChange={(value) => setRouteSearchQuery(ROUTE_SEARCH_QUERY_PARAM, value)}
+              onRowOpen={(entry) => {
+                navigate(rowHref(entry));
+              }}
+              onSearchChange={(value) => {
+                setRouteSearchQuery(ROUTE_SEARCH_QUERY_PARAM, value);
+              }}
               primaryHeader="Route"
               primaryText={(entry) => formatFitzRoute("stream", rowScope(entry))}
               rowHref={rowHref}
@@ -150,18 +193,7 @@ export default function StreamPage() {
               searchValue={route.query.get(ROUTE_SEARCH_QUERY_PARAM) ?? ""}
               serverSearch={serverSearch}
             />
-            <Block direction="row" gap="sm">
-              {after ? (
-                <Button variant="outline" onPress={() => openPage()}>
-                  First page
-                </Button>
-              ) : null}
-              {page.next_after ? (
-                <Button variant="outline" onPress={() => openPage(page.next_after ?? undefined)}>
-                  Next page
-                </Button>
-              ) : null}
-            </Block>
+            {renderPager(hasText(after), page.next_after, openPage)}
           </>
         ) : null}
       </Block>

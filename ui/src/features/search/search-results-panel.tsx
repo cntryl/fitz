@@ -19,39 +19,40 @@ import { formatFitzRoute, pathWithRouteFamily } from "@/shared/navigation/domain
 import type { AdminSearchResult, AdminSearchResults } from "./search-models";
 import SearchPager, { type SearchPageHandler } from "./search-pager";
 import { describeSearch } from "./search-status";
+import { hasText } from "@/shared/present";
 
 export interface SearchResultsPanelProps {
-  cursor?: string;
-  onPage: SearchPageHandler;
-  error?: unknown;
-  loading?: boolean;
-  onRetry: () => void;
-  routeFamilyId: string;
-  routeFamilyLabel: string;
-  search?: AdminSearchResults | null;
+  readonly cursor?: string;
+  readonly onPage: SearchPageHandler;
+  readonly error?: unknown;
+  readonly loading?: boolean;
+  readonly onRetry: () => void;
+  readonly routeFamilyId: string;
+  readonly routeFamilyLabel: string;
+  readonly search?: AdminSearchResults | null;
 }
 
 function titleCase(value: string) {
   return value
-    .split(/[-_\s]+/)
+    .split(/[-_\s]+/u)
     .filter(Boolean)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
 }
 
 function routeText(result: AdminSearchResult) {
-  const hasDomainRoute = Boolean(
-    result.realm || result.area || result.resource || result.operation,
+  const hasDomainRoute = [result.realm, result.area, result.resource, result.operation].some(
+    (part) => hasText(part),
   );
 
   if (hasDomainRoute) return formatFitzRoute(result.domain, result);
-  if (result.routeFamily) return `Route Family ${result.routeFamily}`;
+  if (hasText(result.routeFamily)) return `Route Family ${result.routeFamily}`;
   return "Broker";
 }
 
 function resultHref(result: AdminSearchResult, selectedRouteFamilyId: string) {
   const target = new URL(result.href, "http://fitz.local");
-  const family = result.routeFamily || selectedRouteFamilyId;
+  const family = hasText(result.routeFamily) ? result.routeFamily : selectedRouteFamilyId;
 
   return `${pathWithRouteFamily(target.pathname, family)}${target.search}${target.hash}`;
 }
@@ -81,7 +82,7 @@ function searchColumns(
       width: "27%",
       cellComponent: ({ row }) => (
         <span class="domain-table-cell-truncate" title={routeText(row)}>
-          {routeText(row) || row.routeFamily || "Broker"}
+          {[routeText(row), row.routeFamily].find((text) => hasText(text)) ?? "Broker"}
         </span>
       ),
     },
@@ -156,7 +157,7 @@ export default function SearchResultsPanel({
           <QueryEmptyState
             title={status?.emptyTitle ?? ""}
             description={
-              search?.id
+              hasText(search?.id)
                 ? "An id matches exactly. Ready and delayed Queue messages are not found by id."
                 : "Search matches from the start of realm/area/resource, and is case-sensitive. To find a session, message, correlation or transaction id, or a lease owner, use Exact ID."
             }

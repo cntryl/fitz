@@ -1,94 +1,94 @@
 export interface KvRealmSummary {
-  realm: string;
+  readonly realm: string;
 }
 
 export interface KvStatsSummary {
-  commitsFailedTotal: number;
-  invalidTransactionRejectsTotal: number;
-  operationsPerSecond: number;
-  transactionsActive: number;
+  readonly commitsFailedTotal: number;
+  readonly invalidTransactionRejectsTotal: number;
+  readonly operationsPerSecond: number;
+  readonly transactionsActive: number;
 }
 
 export interface KvOverview {
-  realms: KvRealmSummary[];
-  stats: KvStatsSummary;
+  readonly realms: readonly KvRealmSummary[];
+  readonly stats: KvStatsSummary;
 }
 
 export type KvKeyEncoding = "utf8" | "base64";
 
 export interface KvByteValue {
-  base64: string;
-  lenBytes: number;
-  utf8: string | null;
+  readonly base64: string;
+  readonly lenBytes: number;
+  readonly utf8: string | null;
 }
 
 export interface KvCommittedValueResult {
-  area: string;
-  found: boolean;
-  key: KvByteValue;
-  realm: string;
-  resource: string;
-  routeFamily: number;
-  value: KvByteValue | null;
+  readonly area: string;
+  readonly found: boolean;
+  readonly key: KvByteValue;
+  readonly realm: string;
+  readonly resource: string;
+  readonly routeFamily: number;
+  readonly value: KvByteValue | null;
 }
 
 export interface KvCommittedPair {
-  key: KvByteValue;
-  value: KvByteValue;
+  readonly key: KvByteValue;
+  readonly value: KvByteValue;
 }
 
 export interface KvPrefixScanResult {
-  area: string;
-  hasMore: boolean;
-  items: KvCommittedPair[];
-  limit: number;
-  prefix: KvByteValue;
-  realm: string;
-  resource: string;
-  routeFamily: number;
+  readonly area: string;
+  readonly hasMore: boolean;
+  readonly items: readonly KvCommittedPair[];
+  readonly limit: number;
+  readonly prefix: KvByteValue;
+  readonly realm: string;
+  readonly resource: string;
+  readonly routeFamily: number;
 }
 
 export interface KvRowsResult {
-  area: string;
-  hasMore: boolean;
-  items: KvCommittedPair[];
-  limit: number;
-  nextCursor: string | null;
-  realm: string;
-  resource: string;
-  routeFamily: number;
-  startsWith: KvByteValue;
+  readonly area: string;
+  readonly hasMore: boolean;
+  readonly items: readonly KvCommittedPair[];
+  readonly limit: number;
+  readonly nextCursor: string | null;
+  readonly realm: string;
+  readonly resource: string;
+  readonly routeFamily: number;
+  readonly startsWith: KvByteValue;
 }
 
 export interface KvCommittedResourceScope {
-  area: string;
-  realm: string;
-  resource: string;
-  routeFamily: number;
+  readonly area: string;
+  readonly realm: string;
+  readonly resource: string;
+  readonly routeFamily: number;
 }
 
 export interface KvResourceScope {
-  area: string;
-  realm: string;
-  resource: string;
+  readonly area: string;
+  readonly realm: string;
+  readonly resource: string;
 }
 
 export interface KvTransaction {
-  idleSeconds?: number;
-  mode?: string;
-  operationsCount?: number;
-  startedAt?: string;
-  txId?: number;
+  readonly idleSeconds?: number;
+  readonly mode?: string;
+  readonly operationsCount?: number;
+  readonly startedAt?: string;
+  readonly txId?: number;
 }
 
 export interface KvResourceDetail {
-  estimatedRecordCount: number;
-  estimatedStorageBytes: number;
-  estimateComplete: boolean;
-  measurementsAvailable: boolean;
-  readLatencyAvgMs: number;
-  readLatencyP95Ms: number;
-  transactionsActive: number;
-  writeLatencyAvgMs: number;
-  writeLatencyP95Ms: number;
+  readonly estimatedRecordCount: number;
+  readonly estimatedStorageBytes: number;
+  readonly estimateComplete: boolean;
+  readonly measurementsAvailable: boolean;
+  readonly readLatencyAvgMs: number;
+  readonly readLatencyP95Ms: number;
+  readonly transactionsActive: number;
+  readonly writeLatencyAvgMs: number;
+  readonly writeLatencyP95Ms: number;
 }

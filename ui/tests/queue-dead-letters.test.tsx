@@ -17,7 +17,7 @@ const deadLetter = {
 };
 
 async function deadLetterPanel(
-  list: { messages: (typeof deadLetter)[]; truncated: boolean },
+  list: Readonly<{ messages: readonly Readonly<typeof deadLetter>[]; truncated: boolean }>,
   refresh = vi.fn(),
 ) {
   const { default: Page } = await import("@/pages/app/queue-resource");
@@ -30,8 +30,8 @@ async function deadLetterPanel(
   return { root, panel: root.querySelector<HTMLElement>("#queue-dead-letters-state")! };
 }
 
-function unmount(root: Element) {
-  cleanupApp(root);
+function unmount() {
+  cleanupApp("app");
   document.body.innerHTML = "";
 }
 
@@ -41,11 +41,11 @@ describe("queue dead letter list", () => {
     const list = { messages: [deadLetter], truncated: true };
 
     // Act
-    const { root, panel } = await deadLetterPanel(list);
+    const { panel } = await deadLetterPanel(list);
 
     // Assert
     expect(panel.textContent).toContain("Incomplete");
-    unmount(root);
+    unmount();
   });
 
   it("does not claim that an unread list has no dead letters", async () => {
@@ -53,17 +53,17 @@ describe("queue dead letter list", () => {
     const list = { messages: [], truncated: true };
 
     // Act
-    const { root, panel } = await deadLetterPanel(list);
+    const { panel } = await deadLetterPanel(list);
 
     // Assert
     expect(panel.textContent).not.toContain("No dead letters");
-    unmount(root);
+    unmount();
   });
 
   it("loads an incomplete list again on request", async () => {
     // Arrange
     const refresh = vi.fn();
-    const { root, panel } = await deadLetterPanel({ messages: [], truncated: true }, refresh);
+    const { panel } = await deadLetterPanel({ messages: [], truncated: true }, refresh);
 
     // Act
     click(
@@ -74,7 +74,7 @@ describe("queue dead letter list", () => {
 
     // Assert
     expect(refresh).toHaveBeenCalledTimes(1);
-    unmount(root);
+    unmount();
   });
 
   it("says that a complete empty list has no dead letters", async () => {
@@ -82,10 +82,10 @@ describe("queue dead letter list", () => {
     const list = { messages: [], truncated: false };
 
     // Act
-    const { root, panel } = await deadLetterPanel(list);
+    const { panel } = await deadLetterPanel(list);
 
     // Assert
     expect(panel.textContent).toContain("No dead letters");
-    unmount(root);
+    unmount();
   });
 });

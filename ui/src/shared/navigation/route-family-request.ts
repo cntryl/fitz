@@ -2,7 +2,7 @@ import type { ServiceRequestOptions } from "@/shared/errors/api";
 import { apiRouteFamilySegment } from "./domains";
 
 export interface RouteFamilyRequestOptions extends ServiceRequestOptions {
-  routeFamily?: number | string;
+  readonly routeFamily?: number | string;
 }
 
 export function routeFamilyRequest(options: RouteFamilyRequestOptions = {}) {

@@ -7,6 +7,7 @@ import type { SystemOverview } from "@/features/system/system-models";
 import { appConfig } from "@/shared/config";
 import { formatCount, formatNumber } from "@/shared/format";
 import { recordHealth, type HealthSample } from "./health-history";
+import type { DeepReadonly } from "@/shared/types";
 
 const metrics = [
   { key: "backlog", label: "Queue backlog", unit: "message" },
@@ -27,8 +28,8 @@ function TrendPlot({
   samples,
   selected,
 }: {
-  samples: readonly HealthSample[];
-  selected: () => Metric;
+  readonly samples: readonly HealthSample[];
+  readonly selected: () => Metric;
 }) {
   const metric = selected();
   const rows = samples.map((sample) => ({
@@ -37,7 +38,7 @@ function TrendPlot({
   }));
   const counts = rows.map((row) => row.count);
   const maximum = Math.max(...counts);
-  const movement = signedChange(counts[counts.length - 1] - counts[0]) || "No net change";
+  const movement = signedChange((counts.at(-1) ?? 0) - counts[0]) || "No net change";
   const hasDeadLetters = metric.key === "deadLetters" && maximum > 0;
 
   return (
@@ -61,7 +62,7 @@ function TrendPlot({
         mode="x"
         channels={["time", "count"]}
         format={({ time, count }) =>
-          `${clock.format(time as Date)} · ${formatCount(Number(count), metric.unit)}`
+          `${clock.format(time instanceof Date ? time : Number(time))} · ${formatCount(Number(count), metric.unit)}`
         }
       />
     </Trend.Root>
@@ -71,10 +72,10 @@ function TrendPlot({
 export default function HealthTrends({
   family,
   system,
-}: {
-  family: string;
-  system: SystemOverview;
-}) {
+}: DeepReadonly<{
+  readonly family: string;
+  readonly system: SystemOverview;
+}>) {
   const history = state<readonly HealthSample[]>([]);
   const selected = state<Metric>(metrics[0]);
   const isSelected = selector(selected);
@@ -85,8 +86,8 @@ export default function HealthTrends({
   });
 
   const samples = history();
-  const latest = samples[samples.length - 1];
-  if (!latest || latest.family !== family) return null;
+  const latest = samples.at(-1);
+  if (latest === undefined || latest.family !== family) return null;
   const readings = metrics.map((metric) => ({
     metric,
     count: latest[metric.key],
@@ -114,7 +115,9 @@ export default function HealthTrends({
               variant="outline"
               data-attention={metric.key === "deadLetters" && count > 0 ? "true" : undefined}
               aria-pressed={isSelected(metric)}
-              onPress={() => selected.set(metric)}
+              onPress={() => {
+                selected.set(metric);
+              }}
             >
               <span>{metric.label}</span>
               <span class="overview-trend-value">

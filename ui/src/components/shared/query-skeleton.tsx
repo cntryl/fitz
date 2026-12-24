@@ -4,7 +4,7 @@ import { Block, Card, CardContent, Grid, Skeleton } from "@askrjs/themes/compone
 const rowWidths = ["74%", "56%", "65%", "48%"];
 const summaryWidths = ["55%", "65%", "75%"];
 
-function Rows({ list = false }: { list?: boolean }) {
+function Rows({ list = false }: { readonly list?: boolean }) {
   return (
     <Block direction="column" borderTop>
       <For each={rowWidths} by={(width) => width} rowDeps={[list]}>
@@ -27,7 +27,7 @@ function Rows({ list = false }: { list?: boolean }) {
   );
 }
 
-function Facts({ count }: { count: number }) {
+function Facts({ count }: { readonly count: number }) {
   return (
     <Block direction="column" gap="sm">
       <Skeleton width="9rem" height="1.25rem" />
@@ -64,9 +64,32 @@ function SummaryCards() {
   );
 }
 
+function Sessions() {
+  return (
+    <Block direction="column" gap="md">
+      <SummaryCards />
+      <Skeleton width="10rem" height="1.75rem" />
+      <Skeleton width="32rem" />
+      <div class="session-list">
+        <For each={["10rem", "15rem"]} by={(width) => width} rowDeps={[]}>
+          {(width) => (
+            <div class="session-list-item">
+              <Block direction="column" gap="lg">
+                <Skeleton width={width} height="1.75rem" />
+                <Skeleton width="8rem" />
+                <Skeleton width="60%" height="0.875rem" />
+              </Block>
+            </div>
+          )}
+        </For>
+      </div>
+    </Block>
+  );
+}
+
 export type QuerySkeletonProps =
   | {
-      layout?:
+      readonly layout?:
         | "table"
         | "inventory"
         | "list"
@@ -76,7 +99,7 @@ export type QuerySkeletonProps =
         | "metrics"
         | "form";
     }
-  | { layout: "facts" | "detail"; factCount: number };
+  | { readonly layout: "facts" | "detail"; readonly factCount: number };
 
 export default function QuerySkeleton(props: QuerySkeletonProps) {
   switch (props.layout) {
@@ -105,26 +128,7 @@ export default function QuerySkeleton(props: QuerySkeletonProps) {
     case "list":
       return <Rows list />;
     case "sessions":
-      return (
-        <Block direction="column" gap="md">
-          <SummaryCards />
-          <Skeleton width="10rem" height="1.75rem" />
-          <Skeleton width="32rem" />
-          <div class="session-list">
-            <For each={["10rem", "15rem"]} by={(width) => width} rowDeps={[]}>
-              {(width) => (
-                <div class="session-list-item">
-                  <Block direction="column" gap="lg">
-                    <Skeleton width={width} height="1.75rem" />
-                    <Skeleton width="8rem" />
-                    <Skeleton width="60%" height="0.875rem" />
-                  </Block>
-                </div>
-              )}
-            </For>
-          </div>
-        </Block>
-      );
+      return <Sessions />;
     case "summary":
       return (
         <Block direction="column" gap="md">
@@ -177,7 +181,8 @@ export default function QuerySkeleton(props: QuerySkeletonProps) {
           <Skeleton height="2.5rem" />
         </Block>
       );
-    default:
+    case "table":
+    case undefined:
       return <Rows />;
   }
 }

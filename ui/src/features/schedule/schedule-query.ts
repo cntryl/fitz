@@ -26,11 +26,11 @@ export function scheduleAreaQueryKey(
 
 export function scheduleResourceQueryKey(
   request: {
-    area: string;
-    limit?: number;
-    offset?: number;
-    realm: string;
-    resource: string;
+    readonly area: string;
+    readonly limit?: number;
+    readonly offset?: number;
+    readonly realm: string;
+    readonly resource: string;
   },
   family = currentRouteFamilySegment(),
 ) {
@@ -47,11 +47,11 @@ export function scheduleResourceQueryKey(
 
 export function scheduleOperationQueryKey(
   request: {
-    area: string;
-    limit?: number;
-    operation: string;
-    realm: string;
-    resource: string;
+    readonly area: string;
+    readonly limit?: number;
+    readonly operation: string;
+    readonly realm: string;
+    readonly resource: string;
   },
   family = currentRouteFamilySegment(),
 ) {
@@ -68,12 +68,12 @@ export function scheduleOperationQueryKey(
 
 export function scheduleExecutionObservationsQueryKey(
   request: {
-    area: string;
-    limit?: number;
-    offset?: number;
-    operation?: string;
-    realm: string;
-    resource: string;
+    readonly area: string;
+    readonly limit?: number;
+    readonly offset?: number;
+    readonly operation?: string;
+    readonly realm: string;
+    readonly resource: string;
   },
   family = currentRouteFamilySegment(),
 ) {
@@ -91,11 +91,11 @@ export function scheduleExecutionObservationsQueryKey(
 
 export function scheduleMissedHandoffsQueryKey(
   request: {
-    area?: string;
-    limit?: number;
-    operation?: string;
-    realm?: string;
-    resource?: string;
+    readonly area?: string;
+    readonly limit?: number;
+    readonly operation?: string;
+    readonly realm?: string;
+    readonly resource?: string;
   },
   family = currentRouteFamilySegment(),
 ) {
@@ -131,12 +131,12 @@ const scheduleAreaQuery = defineQuery<
 });
 
 interface ScheduleResourceQueryInput {
-  area: string;
-  family: string;
-  limit: number;
-  offset: number;
-  realm: string;
-  resource: string;
+  readonly area: string;
+  readonly family: string;
+  readonly limit: number;
+  readonly offset: number;
+  readonly realm: string;
+  readonly resource: string;
 }
 
 const scheduleResourceQuery = defineQuery<ScheduleResourceQueryInput, ScheduleResourceView>({
@@ -146,12 +146,12 @@ const scheduleResourceQuery = defineQuery<ScheduleResourceQueryInput, ScheduleRe
 });
 
 interface ScheduleOperationQueryInput {
-  area: string;
-  family: string;
-  limit: number;
-  operation: string;
-  realm: string;
-  resource: string;
+  readonly area: string;
+  readonly family: string;
+  readonly limit: number;
+  readonly operation: string;
+  readonly realm: string;
+  readonly resource: string;
 }
 
 const scheduleOperationQuery = defineQuery<ScheduleOperationQueryInput, ScheduleOperationView>({
@@ -161,7 +161,7 @@ const scheduleOperationQuery = defineQuery<ScheduleOperationQueryInput, Schedule
 });
 
 interface ScheduleExecutionQueryInput extends ScheduleResourceQueryInput {
-  operation?: string;
+  readonly operation?: string;
 }
 
 const scheduleExecutionQuery = defineQuery<
@@ -174,12 +174,12 @@ const scheduleExecutionQuery = defineQuery<
 });
 
 interface ScheduleMissedQueryInput {
-  area?: string;
-  family: string;
-  limit: number;
-  operation?: string;
-  realm?: string;
-  resource?: string;
+  readonly area?: string;
+  readonly family: string;
+  readonly limit: number;
+  readonly operation?: string;
+  readonly realm?: string;
+  readonly resource?: string;
 }
 
 const scheduleMissedQuery = defineQuery<ScheduleMissedQueryInput, ScheduleMissedObservationList>({
@@ -201,11 +201,11 @@ export function createScheduleAreaQuery(realm: string, area: string) {
 }
 
 export function createScheduleResourceQuery(request: {
-  area: string;
-  limit?: number;
-  offset?: number;
-  realm: string;
-  resource: string;
+  readonly area: string;
+  readonly limit?: number;
+  readonly offset?: number;
+  readonly realm: string;
+  readonly resource: string;
 }) {
   const limit = request.limit ?? 20;
   const offset = request.offset ?? 0;
@@ -218,11 +218,11 @@ export function createScheduleResourceQuery(request: {
 }
 
 export function createScheduleOperationQuery(request: {
-  area: string;
-  limit?: number;
-  operation: string;
-  realm: string;
-  resource: string;
+  readonly area: string;
+  readonly limit?: number;
+  readonly operation: string;
+  readonly realm: string;
+  readonly resource: string;
 }) {
   const limit = request.limit ?? 20;
   return createQuery(scheduleOperationQuery, {
@@ -233,12 +233,12 @@ export function createScheduleOperationQuery(request: {
 }
 
 export function createScheduleExecutionObservationsQuery(request: {
-  area: string;
-  limit?: number;
-  offset?: number;
-  operation?: string;
-  realm: string;
-  resource: string;
+  readonly area: string;
+  readonly limit?: number;
+  readonly offset?: number;
+  readonly operation?: string;
+  readonly realm: string;
+  readonly resource: string;
 }) {
   const limit = request.limit ?? 20;
   const offset = request.offset ?? 0;
@@ -251,11 +251,11 @@ export function createScheduleExecutionObservationsQuery(request: {
 }
 
 export function createScheduleMissedHandoffsQuery(request: {
-  area?: string;
-  limit?: number;
-  operation?: string;
-  realm?: string;
-  resource?: string;
+  readonly area?: string;
+  readonly limit?: number;
+  readonly operation?: string;
+  readonly realm?: string;
+  readonly resource?: string;
 }) {
   const limit = request.limit ?? 20;
   return createQuery(scheduleMissedQuery, {

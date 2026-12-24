@@ -17,6 +17,7 @@ import { createSystemOverviewQuery } from "@/features/system/system-query";
 import { createMessagingTopologyQuery } from "@/features/topology/topology-query";
 import { formatUnknownError } from "@/shared/errors/format";
 import { formatRelativeTime, formatTimestamp } from "@/shared/format";
+import { hasText, isPresent } from "@/shared/present";
 
 function toneVariant(tone: OverviewTone) {
   if (tone === "danger") return "danger";
@@ -25,7 +26,7 @@ function toneVariant(tone: OverviewTone) {
   return "info";
 }
 
-function OverviewStatusBand({ overview }: { overview: OverviewStatus }) {
+function OverviewStatusBand({ overview }: { readonly overview: OverviewStatus }) {
   const Icon = overview.overall.tone === "success" ? CheckCircle2Icon : CircleAlertIcon;
 
   return (
@@ -37,7 +38,7 @@ function OverviewStatusBand({ overview }: { overview: OverviewStatus }) {
         <p class="domain-header-kicker">Current status</p>
         <h2>{overview.overall.title}</h2>
         <p>{overview.overall.description}</p>
-        {overview.generatedAt ? (
+        {hasText(overview.generatedAt) ? (
           <p class="overview-status-updated">
             Snapshot generated{" "}
             <time dateTime={overview.generatedAt} title={formatTimestamp(overview.generatedAt)}>
@@ -51,7 +52,7 @@ function OverviewStatusBand({ overview }: { overview: OverviewStatus }) {
   );
 }
 
-function OverviewIssues({ overview }: { overview: OverviewStatus }) {
+function OverviewIssues({ overview }: { readonly overview: OverviewStatus }) {
   return (
     <section class="domain-section overview-issues-section" aria-label="Actionable issues">
       <div class="domain-section-header">
@@ -101,7 +102,7 @@ function OverviewIssues({ overview }: { overview: OverviewStatus }) {
   );
 }
 
-function BrokerVitals({ overview }: { overview: OverviewStatus }) {
+function BrokerVitals({ overview }: { readonly overview: OverviewStatus }) {
   return (
     <section class="domain-section" aria-label="Broker vitals">
       <div class="domain-section-header">
@@ -117,13 +118,31 @@ function BrokerVitals({ overview }: { overview: OverviewStatus }) {
             <div>
               <dt>{vital.label}</dt>
               <dd>{vital.value}</dd>
-              {vital.caption ? <small>{vital.caption}</small> : null}
+              {hasText(vital.caption) ? <small>{vital.caption}</small> : null}
             </div>
           )}
         </For>
       </dl>
     </section>
   );
+}
+
+function overviewFreshness({
+  refreshing,
+  stale,
+  sourceUnavailable,
+  hasOperationalData,
+}: {
+  readonly refreshing: boolean;
+  readonly stale: boolean;
+  readonly sourceUnavailable: boolean;
+  readonly hasOperationalData: boolean;
+}) {
+  if (refreshing) return "Refreshing";
+  // A failed read also counts as stale, so what is missing has to be asked for first.
+  if (sourceUnavailable) return hasOperationalData ? "Partial" : "Unavailable";
+  if (stale) return "Stale";
+  return hasOperationalData ? "Live" : "Loading";
 }
 
 export default function Home() {
@@ -135,31 +154,26 @@ export default function Home() {
   const topology = topologyQuery.data;
   const system = systemQuery.data;
   const overview = buildOverviewStatus({ system, topology });
-  const hasOperationalData = Boolean(topology || system);
+  const hasOperationalData = isPresent(topology) || isPresent(system);
   const sourceUnavailable =
-    (!topology && Boolean(topologyQuery.error)) || (!system && Boolean(systemQuery.error));
-  const refreshState =
-    topologyQuery.refreshing || systemQuery.refreshing
-      ? "Refreshing"
-      : topologyQuery.stale || systemQuery.stale
-        ? "Stale"
-        : sourceUnavailable
-          ? hasOperationalData
-            ? "Partial"
-            : "Unavailable"
-          : hasOperationalData
-            ? "Live"
-            : "Loading";
+    (!topology && isPresent(topologyQuery.error)) || (!system && isPresent(systemQuery.error));
+  const refreshState = overviewFreshness({
+    refreshing: topologyQuery.refreshing || systemQuery.refreshing,
+    stale: topologyQuery.stale || systemQuery.stale,
+    sourceUnavailable,
+    hasOperationalData,
+  });
   const operationalLoading = !topology && !system && (topologyQuery.loading || systemQuery.loading);
-  const operationalFailure = !topology && !system && topologyQuery.error && systemQuery.error;
+  const operationalFailure =
+    !topology && !system && isPresent(topologyQuery.error) && isPresent(systemQuery.error);
 
   return (
     <DomainPageFrame>
-      <Show when={session.loading && !session.data}>
+      <Show when={session.loading}>
         <QueryLoadingState layout="overview" description="Loading admin dashboard..." />
       </Show>
       <Show when={session.error && !session.data}>
-        <QueryErrorState error={session.error} onRetry={() => session.refresh()} />
+        <QueryErrorState error={session.error} onRetry={() => void session.refresh()} />
       </Show>
       <Show when={Boolean(session.data)}>
         <Block direction="column" gap="sm">

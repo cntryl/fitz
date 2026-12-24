@@ -1,19 +1,19 @@
 export interface MetricSample {
-  labels: Record<string, string>;
-  name: string;
-  value: number;
+  readonly labels: Readonly<Record<string, string>>;
+  readonly name: string;
+  readonly value: number;
 }
 
 export interface MetricFamily {
-  help?: string;
-  name: string;
-  samples: MetricSample[];
-  type?: string;
+  readonly help?: string;
+  readonly name: string;
+  readonly samples: readonly MetricSample[];
+  readonly type?: string;
 }
 
 export interface MetricsOverview {
-  families: MetricFamily[];
-  generatedAt: number;
-  raw: string;
-  scope: "all" | "family";
+  readonly families: readonly MetricFamily[];
+  readonly generatedAt: number;
+  readonly raw: string;
+  readonly scope: "all" | "family";
 }
