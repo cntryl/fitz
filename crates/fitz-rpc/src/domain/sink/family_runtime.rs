@@ -144,11 +144,8 @@ impl RpcDomain {
                                     let _ = reply.send(());
                                 }
                             }
-                            RpcDomainCommand::RefreshAdminSnapshotIfDirty(reply) => {
-                                runtime.refresh_admin_snapshot_if_dirty();
-                                if let Some(reply) = reply {
-                                    let _ = reply.send(());
-                                }
+                            RpcDomainCommand::RefreshAdminSnapshotIfDirty(ticket) => {
+                                ticket.run(|| runtime.refresh_admin_snapshot_if_dirty());
                             }
                             #[cfg(test)]
                             RpcDomainCommand::ApplySessionCleanupForTests(session_id, reply) => {

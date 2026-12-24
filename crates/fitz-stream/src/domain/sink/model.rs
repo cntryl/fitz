@@ -328,7 +328,7 @@ pub(super) enum StreamDomainCommand {
         events: Vec<crate::domain::store::EventPayload>,
         reply: crossbeam_channel::Sender<Result<u64, String>>,
     },
-    RefreshAdminSnapshotIfDirty(crossbeam_channel::Sender<()>),
+    RefreshAdminSnapshotIfDirty(fitz_core::runtime::RefreshTicket),
     RunMaintenance {
         family: u64,
         reply: Option<crossbeam_channel::Sender<()>>,

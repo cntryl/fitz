@@ -12,7 +12,6 @@ mod admin_lookup;
 mod admin_queries;
 mod core;
 mod domain_stats;
-mod refresh_scopes;
 
 const LIFECYCLE_RUNNING: u8 = 0;
 const LIFECYCLE_DRAINING: u8 = 1;
@@ -160,7 +159,4 @@ pub struct Runtime {
     /// Recent samples of the counters that troubleshooting judges.
     pub(crate) pressure_history:
         Arc<parking_lot::Mutex<crate::api::admin::troubleshooting::PressureHistory>>,
-
-    /// A view does not ask again for what a running refresh asks already.
-    view_refreshes: Arc<refresh_scopes::RefreshScopes>,
 }

@@ -85,9 +85,8 @@ impl StreamFamilyRuntime {
                 self.service_watermark_timers();
                 let _ = reply.send(result);
             }
-            StreamDomainCommand::RefreshAdminSnapshotIfDirty(reply) => {
-                self.core.refresh_admin_snapshot_if_dirty();
-                let _ = reply.send(());
+            StreamDomainCommand::RefreshAdminSnapshotIfDirty(ticket) => {
+                ticket.run(|| self.core.refresh_admin_snapshot_if_dirty());
             }
             StreamDomainCommand::CountStoredEvents(reply) => {
                 self.core.count_stored_events();

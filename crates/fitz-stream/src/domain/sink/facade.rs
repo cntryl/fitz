@@ -12,7 +12,9 @@ use crate::domain::{StreamMetrics, StreamReadItem, StreamStorageLayout};
 #[cfg(test)]
 use fitz_core::runtime::routing::Route;
 use fitz_core::runtime::routing::RouteFamily;
-use fitz_core::runtime::{CleanedUpSessions, FamilyActorPool, FamilyActorPoolRuntime, Router};
+use fitz_core::runtime::{
+    CleanedUpSessions, FamilyActorPool, FamilyActorPoolRuntime, RefreshReply, Router,
+};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -622,11 +624,37 @@ impl StreamDomain {
     }
 
     pub fn refresh_admin_snapshot_if_dirty(&self) {
-        self.send_admin_snapshot_commands(
-            StreamDomainCommand::RefreshAdminSnapshotIfDirty,
-            "refresh_if_dirty",
-            true,
-        );
+        let asked = self.request_admin_snapshot_refresh();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        for (family, reply) in asked {
+            if !reply.wait_until(deadline) {
+                self.report_admin_snapshot_failure(family, "refresh_if_dirty", "no answer");
+            }
+        }
+    }
+
+    /// Ask the families whose rows changed to publish them. One that has stopped
+    /// is reported, also without changes.
+    pub(super) fn request_admin_snapshot_refresh(&self) -> Vec<(RouteFamily, RefreshReply)> {
+        let mut asked = Vec::new();
+        for family in self.family_families.iter().copied() {
+            let dirty = self.config.admin_dirty_flags[&family].load(Ordering::Acquire);
+            if !dirty && self.family_runtime.is_family_running(family) {
+                continue;
+            }
+            match self
+                .family_runtime
+                .request_refresh(family, StreamDomainCommand::RefreshAdminSnapshotIfDirty)
+            {
+                Ok(reply) => asked.push((family, reply)),
+                Err(error) => self.report_admin_snapshot_failure(
+                    family,
+                    "refresh_if_dirty",
+                    &error.to_string(),
+                ),
+            }
+        }
+        asked
     }
 
     pub fn durable_metrics_snapshot(
@@ -641,7 +669,6 @@ impl StreamDomain {
         self.send_admin_snapshot_commands(
             StreamDomainCommand::CountStoredEvents,
             "count_stored_events",
-            false,
         );
         let (streams, partial_families) = self.admin_summary_sample(None, 100, false);
         self.config
@@ -667,30 +694,16 @@ impl StreamDomain {
 
     #[cfg(test)]
     pub(super) fn sync_admin_snapshot(&self) {
-        self.send_admin_snapshot_commands(StreamDomainCommand::SyncAdminSnapshot, "sync", false);
+        self.send_admin_snapshot_commands(StreamDomainCommand::SyncAdminSnapshot, "sync");
     }
 
     fn send_admin_snapshot_commands(
         &self,
         build_command: fn(crossbeam_channel::Sender<()>) -> StreamDomainCommand,
         operation: &'static str,
-        only_dirty: bool,
     ) {
         let mut pending = Vec::new();
         for family in self.family_families.iter().copied() {
-            if only_dirty
-                && !self
-                    .config
-                    .admin_dirty_flags
-                    .get(&family)
-                    .expect("provisioned Stream family has admin dirty flag")
-                    .load(Ordering::Acquire)
-            {
-                if !self.family_runtime.is_family_running(family) {
-                    self.report_admin_snapshot_failure(family, operation, "family actor stopped");
-                }
-                continue;
-            }
             let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
             match self.dispatch_family_control(Some(family), build_command(reply_tx)) {
                 Ok(()) => {

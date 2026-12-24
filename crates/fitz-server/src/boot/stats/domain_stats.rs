@@ -304,7 +304,8 @@ impl Runtime {
 
     #[must_use]
     pub fn rpc_oldest_pending_request_age_seconds(&self) -> u64 {
-        self.rpc_pending_snapshot(None)
+        self.admin_read_model
+            .rpc_pending(None)
             .into_iter()
             .map(|request| request.age_seconds)
             .max()
@@ -313,7 +314,8 @@ impl Runtime {
 
     #[must_use]
     pub fn rpc_pending_routes_active(&self) -> usize {
-        self.rpc_pending_snapshot(None)
+        self.admin_read_model
+            .rpc_pending(None)
             .into_iter()
             .map(|request| request.route)
             .collect::<HashSet<_>>()

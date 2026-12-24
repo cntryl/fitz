@@ -138,7 +138,7 @@ pub(super) enum QueueDomainCommand {
         // stops waiting for it.
         Option<QueueAdmissionSlot>,
     ),
-    RefreshAdminSnapshotIfDirty(crossbeam_channel::Sender<()>),
+    RefreshAdminSnapshotIfDirty(fitz_core::runtime::RefreshTicket),
     SweepRuntimeStateAt(Instant, Option<crossbeam_channel::Sender<()>>),
     ReplayDeadLetter(
         QueueKey,

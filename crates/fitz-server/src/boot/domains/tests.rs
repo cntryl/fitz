@@ -4,6 +4,7 @@ use crate::runtime::routing::{Route, RouteAddress};
 use crate::runtime::Envelope;
 use bytes::{BufMut, Bytes};
 
+mod admin_refresh;
 mod contracts;
 mod health;
 mod kv_maintenance;

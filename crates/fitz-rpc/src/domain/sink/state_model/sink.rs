@@ -56,7 +56,7 @@ pub(in crate::domain::sink) enum RpcDomainCommand {
     ExpireTimedOutRequestsAt(Instant, Option<crossbeam_channel::Sender<()>>),
     #[cfg(test)]
     SyncAdminSnapshot(Option<crossbeam_channel::Sender<()>>),
-    RefreshAdminSnapshotIfDirty(Option<crossbeam_channel::Sender<()>>),
+    RefreshAdminSnapshotIfDirty(fitz_core::runtime::RefreshTicket),
     #[cfg(test)]
     ApplySessionCleanupForTests(u64, crossbeam_channel::Sender<RpcSessionCleanupResult>),
     #[cfg(test)]

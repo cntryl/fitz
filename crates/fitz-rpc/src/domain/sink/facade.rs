@@ -344,43 +344,31 @@ impl RpcDomain {
     }
 
     /// Ask each of `families` that serves, or every one that serves without a
-    /// list, to publish its admin rows if they changed, and wait for none. A family that could not be asked has no
-    /// reply.
+    /// list, to publish its admin rows if they changed, and wait for none. A
+    /// family that could not be asked has no reply.
     pub fn request_admin_snapshot_refresh(
         &self,
         families: Option<&[RouteFamily]>,
-    ) -> Vec<(RouteFamily, Option<crossbeam_channel::Receiver<()>>)> {
+    ) -> Vec<(RouteFamily, Option<fitz_core::runtime::RefreshReply>)> {
         self.family_families
             .iter()
             .copied()
             .filter(|family| families.is_none_or(|wanted| wanted.contains(family)))
             .filter(|family| !self.family_runtime.is_family_failed(*family))
             .map(|family| {
-                let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-                let command = RpcDomainCommand::RefreshAdminSnapshotIfDirty(Some(reply_tx));
-                let sent = self.try_send_control(Some(family), command);
-                (family, sent.ok().map(|()| reply_rx))
+                let reply = self
+                    .family_runtime
+                    .request_refresh(family, RpcDomainCommand::RefreshAdminSnapshotIfDirty);
+                (family, reply.ok())
             })
             .collect()
     }
 
     pub fn refresh_admin_snapshot_if_dirty(&self) {
-        let deadline = Instant::now() + Duration::from_secs(1);
-        let mut replies = Vec::new();
-        for family in self.serving_targets() {
-            let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-            if let Err(error) = self.try_send_control(
-                family,
-                RpcDomainCommand::RefreshAdminSnapshotIfDirty(Some(reply_tx)),
-            ) {
-                tracing::warn!(domain = "rpc", error = %error, "RPC admin snapshot refresh enqueue failed");
-                continue;
-            }
-            replies.push(reply_rx);
-        }
         // All families share the wait. A busy one keeps its older rows.
-        for reply in replies {
-            let _ = reply.recv_deadline(deadline);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        for (_, reply) in self.request_admin_snapshot_refresh(None) {
+            let _ = reply.map(|reply| reply.wait_until(deadline));
         }
     }
 

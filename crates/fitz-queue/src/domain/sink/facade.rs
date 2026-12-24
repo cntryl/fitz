@@ -652,6 +652,7 @@ impl QueueDomain {
             .filter(|family| !self.family_runtime.is_family_failed(**family))
     }
 
+    #[cfg(test)]
     fn send_unit_actor_command(
         &self,
         family: fitz_core::runtime::routing::RouteFamily,
@@ -682,38 +683,31 @@ impl QueueDomain {
     }
 
     /// Ask each of `families` that serves, or every one that serves without a
-    /// list, to publish its admin rows if they changed, and wait for none. A family that could not be asked has no
-    /// reply.
+    /// list, to publish its admin rows if they changed, and wait for none. A
+    /// family that could not be asked has no reply.
     pub fn request_admin_snapshot_refresh(
         &self,
         families: Option<&[fitz_core::runtime::routing::RouteFamily]>,
     ) -> Vec<(
         fitz_core::runtime::routing::RouteFamily,
-        Option<crossbeam_channel::Receiver<()>>,
+        Option<fitz_core::runtime::RefreshReply>,
     )> {
         self.serving_families()
             .filter(|family| families.is_none_or(|wanted| wanted.contains(family)))
             .map(|&family| {
-                let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-                let sent = self.family_runtime.try_enqueue(
-                    family,
-                    fitz_core::runtime::FamilyActorLane::Control,
-                    QueueDomainCommand::RefreshAdminSnapshotIfDirty(reply_tx),
-                );
-                (family, sent.ok().map(|()| reply_rx))
+                let reply = self
+                    .family_runtime
+                    .request_refresh(family, QueueDomainCommand::RefreshAdminSnapshotIfDirty);
+                (family, reply.ok())
             })
             .collect()
     }
 
     pub fn refresh_admin_snapshot_if_dirty(&self) {
-        // Best effort: the snapshot refreshes again on the next tick, so a
-        // missed one is not worth surfacing.
-        for family in self.serving_families() {
-            let _ = self.send_unit_actor_command(
-                *family,
-                "refresh_admin_snapshot_if_dirty",
-                QueueDomainCommand::RefreshAdminSnapshotIfDirty,
-            );
+        // All families share the wait. A busy one keeps its older rows.
+        let deadline = Instant::now() + QUEUE_ACTOR_REPLY_TIMEOUT;
+        for (_, reply) in self.request_admin_snapshot_refresh(None) {
+            let _ = reply.map(|reply| reply.wait_until(deadline));
         }
     }
 

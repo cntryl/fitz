@@ -148,13 +148,8 @@ fn should_report_that_nothing_changed_when_the_family_is_full() {
     // Arrange
     let bench = Bench::new();
     let leave_tx = occupy(&bench);
-    let (reply_tx, _reply_rx) = crossbeam_channel::unbounded();
-    let fill = || {
-        enqueue_control(
-            &bench,
-            QueueDomainCommand::RefreshAdminSnapshotIfDirty(reply_tx.clone()),
-        )
-    };
+    let now = Instant::now();
+    let fill = || enqueue_control(&bench, QueueDomainCommand::SweepRuntimeStateAt(now, None));
     let refused = std::iter::repeat_with(fill).find_map(Result::err);
 
     // Act
@@ -170,4 +165,47 @@ fn should_report_that_nothing_changed_when_the_family_is_full() {
         Some(fitz_core::runtime::FamilyActorEnqueueError::ControlLaneFull)
     );
     assert!(message.contains("nothing changed"), "{message}");
+}
+
+/// Dashboards keep asking while the family hangs.
+#[test]
+fn should_accept_control_work_when_a_thousand_admin_requests_ask_a_stalled_family() {
+    // Arrange
+    let bench = Bench::new();
+    let worker = bench.client(7);
+    bench.call(&worker, ENQUEUE, encode_queue_send(ROUTE, b"job"));
+    bench.call(&worker, RESERVE, encode_queue_reserve(ROUTE, 300, 1));
+    bench.sink.refresh_admin_snapshot_if_dirty();
+    let held_before = bench.read_model.queue_inflight(None).len();
+    let leave_tx = occupy(&bench);
+
+    // Act
+    for _ in 0..1_000 {
+        let _ = bench.sink.request_admin_snapshot_refresh(None);
+    }
+    bench.sink.request_runtime_sweep_at(Instant::now());
+    let queued = || bench.sink.family_runtime.ingress().queued_len(bench.family);
+    let waiting = queued();
+    let cleanup = std::thread::scope(|scope| {
+        let cleanup = scope.spawn(|| {
+            bench.sink.deliver_high_priority(Envelope::new(
+                RouteAddress::new(bench.family, Route::new("queue://cleanup")),
+                fitz_core::runtime::SessionCleanup {
+                    session_id: worker.session,
+                },
+            ))
+        });
+        while queued() == waiting && !cleanup.is_finished() {
+            std::thread::yield_now();
+        }
+        leave_tx.send(()).expect("family waits");
+        cleanup.join().expect("cleanup")
+    });
+    bench.sink.refresh_admin_snapshot_if_dirty();
+
+    // Assert
+    let held_after = bench.read_model.queue_inflight(None).len();
+    assert_eq!(waiting, 2, "one refresh and the sweep should wait");
+    assert_eq!(cleanup, Ok(()));
+    assert_eq!((held_before, held_after), (1, 0));
 }

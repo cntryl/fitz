@@ -786,3 +786,52 @@ fn should_forget_a_route_whose_worker_unsubscribed_before_it_disconnected() {
     // Assert
     assert_eq!(routes, (1, 0));
 }
+
+/// Dashboards keep asking while the family hangs.
+#[test]
+fn should_accept_cleanup_when_a_thousand_admin_requests_ask_a_stalled_family() {
+    // Arrange
+    let family = RouteFamily::new(1);
+    let admin = crate::control::admin::AdminReadModel::new();
+    let sink = RpcDomain::new(Arc::new(Router::new()), admin.clone());
+    let route = Route::new("rpc://acme/work/jobs/run");
+    for session_id in [7, 8] {
+        sink.register_registration_for_tests(test_rpc_worker(family, &route, session_id));
+    }
+    sink.sync_admin_snapshot();
+    let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
+    let (release_tx, release_rx) = crossbeam_channel::bounded(1);
+    sink.block_family_actor_for_tests(family, entered_tx, release_rx);
+    entered_rx.recv().expect("family hangs");
+
+    // Act
+    for _ in 0..1_000 {
+        let _ = sink.request_admin_snapshot_refresh(None);
+    }
+    let queued = || sink.family_runtime.ingress().queued_len(family);
+    let waiting = queued();
+    let cleanup = std::thread::scope(|scope| {
+        let cleanup = scope.spawn(|| {
+            sink.deliver_high_priority(Envelope::new(
+                RouteAddress::new(family, Route::new("rpc://cleanup")),
+                fitz_core::runtime::SessionCleanup { session_id: 7 },
+            ))
+        });
+        while queued() == waiting && !cleanup.is_finished() {
+            std::thread::yield_now();
+        }
+        release_tx.send(()).expect("release the family");
+        cleanup.join().expect("cleanup")
+    });
+    sink.refresh_admin_snapshot_if_dirty();
+
+    // Assert
+    let workers = admin.rpc_workers(None);
+    let sessions: Vec<_> = workers
+        .iter()
+        .map(|worker| worker.session_id.as_str())
+        .collect();
+    assert_eq!(waiting, 1, "one refresh should wait");
+    assert_eq!(cleanup, Ok(()));
+    assert_eq!(sessions, ["8"]);
+}

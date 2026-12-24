@@ -16,7 +16,9 @@ use std::thread;
 use std::time::Duration;
 
 mod lanes;
+mod refresh;
 use lanes::{FamilyActorReceivers, FamilyActorSender};
+pub use refresh::{RefreshReply, RefreshTicket};
 
 /// The normal data-plane capacity required by the domain contract.
 pub const FAMILY_ACTOR_NORMAL_LANE_CAPACITY: usize = 16_384;
@@ -317,6 +319,7 @@ pub struct FamilyActorPoolRuntime<M: Send + 'static> {
     failed: Arc<AtomicBool>,
     panic_count: Arc<AtomicU64>,
     family_failed: Arc<HashMap<u32, AtomicBool>>,
+    refreshes: HashMap<u32, Arc<refresh::WaitingRefresh>>,
     join_handles: parking_lot::Mutex<Vec<thread::JoinHandle<()>>>,
 }
 
@@ -615,6 +618,7 @@ impl<M: Send + 'static> FamilyActorPoolRuntime<M> {
         }
 
         Self {
+            refreshes: refresh::none_waiting(&ingress.families()),
             ingress,
             active,
             running,
