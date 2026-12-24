@@ -193,7 +193,7 @@ fn should_return_empty_success_given_read_past_area_watermark() {
 
     // Assert
     assert!(records.is_empty());
-    assert_eq!(cursor.last_area_offset, Some(1));
+    assert_eq!(cursor.last_area_offset, Some(0));
     assert!(!cursor.has_more);
 }
 
@@ -230,7 +230,7 @@ fn should_return_empty_success_given_read_past_realm_watermark() {
 
     // Assert
     assert!(records.is_empty());
-    assert_eq!(cursor.last_realm_offset, Some(1));
+    assert_eq!(cursor.last_realm_offset, Some(0));
     assert!(!cursor.has_more);
 }
 

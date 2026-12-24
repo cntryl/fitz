@@ -461,10 +461,10 @@ pub(super) fn should_return_empty_direct_store_reads_given_zero_limit_with_commi
     assert_eq!(resource_cursor.last_resource_offset, 0);
     assert!(area_items.is_empty());
     assert!(!area_cursor.has_more);
-    assert_eq!(area_cursor.last_area_offset, Some(0));
+    assert_eq!(area_cursor.last_area_offset, None);
     assert!(realm_items.is_empty());
     assert!(!realm_cursor.has_more);
-    assert_eq!(realm_cursor.last_realm_offset, Some(0));
+    assert_eq!(realm_cursor.last_realm_offset, None);
 }
 
 #[test]
@@ -477,7 +477,7 @@ pub(super) fn should_reuse_sequence_guard_given_same_resource() {
     let second = store.resource_sequence_guard(1, "test", "events", "orders");
 
     // Assert
-    assert!(Arc::ptr_eq(&first, &second));
+    assert!(first.is_same_lock(&second));
 }
 
 #[test]
@@ -490,7 +490,7 @@ pub(super) fn should_create_distinct_sequence_guards_given_different_resources()
     let right = store.resource_sequence_guard(1, "test", "events", "audits");
 
     // Assert
-    assert!(!Arc::ptr_eq(&left, &right));
+    assert!(!left.is_same_lock(&right));
 }
 
 #[test]

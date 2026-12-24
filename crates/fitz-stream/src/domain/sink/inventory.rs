@@ -64,6 +64,9 @@ impl StreamDomain {
         use std::collections::BTreeSet;
 
         let mut snapshot = self.durable_metrics_snapshot(limit);
+        if let Some(family) = family {
+            snapshot.events_total = snapshot.family_events_total(family.as_u64());
+        }
         let families = family
             .as_ref()
             .map_or(self.family_families.as_slice(), std::slice::from_ref);

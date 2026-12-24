@@ -279,6 +279,43 @@ fn should_not_retry_promotion_with_unknown_commit_outcome() {
 }
 
 #[test]
+fn should_refuse_a_late_commit_that_the_recovery_has_overtaken() {
+    // Arrange
+    let store = store();
+    let events = single_event(b"late");
+    let late = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let queue = late.clone();
+    let _hook =
+        super::super::write_admission::inject_commit_hook(Box::new(move |transaction, options| {
+            *queue.borrow_mut() = Some((transaction, options));
+            Err(cntryl_midge::MidgeError::Timeout("still queued".into()))
+        }));
+    let answer = store.commit_records(CommitRecordsParams {
+        family: 1,
+        realm: "north",
+        area: "orders",
+        resource: "created",
+        expected_resource_next_offset: 0,
+        events: &events,
+        ingest_metadata: None,
+        mode: StreamWriteMode::Sync,
+    });
+    let (transaction, options) = late.take().expect("the queued commit");
+
+    // Act
+    let applied = transaction.commit(options);
+
+    // Assert
+    answer.expect_err("the outcome is unknown");
+    assert!(matches!(
+        applied,
+        Err(cntryl_midge::MidgeError::WriteConflict(_))
+    ));
+    let next = store.get_next_resource_offset(1, "north", "orders", "created");
+    assert_eq!(next, Ok(0));
+}
+
+#[test]
 fn should_not_retry_global_watermark_with_unknown_commit_outcome() {
     // Arrange
     let store = store();

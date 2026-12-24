@@ -30,7 +30,8 @@ Sequence gaps are hints of possible loss, not a durable delivery ledger.
 ## SUBSCRIBE acknowledgment
 
 The request stays `[u32 BE pattern_len][bytes pattern]`. The successful
-response is `[u8 status=0][u8 has_subscription_id=1][u64 BE subscription_id]`
+response is
+`[u8 status=0][u8 has_subscription_id=1][u64 BE subscription_id][u32 BE data_len=0]`
 for clients that have not negotiated capability 4. When `stream_gap_sequence`
 (capability ID 4) is negotiated, the broker appends `[u64 BE next_seq]`:
 
@@ -38,6 +39,7 @@ for clients that have not negotiated capability 4. When `stream_gap_sequence`
 [u8]      0                    status: success
 [u8]      1                    subscription ID present
 [u64 BE]  subscription_id
+[u32 BE]  0                    data_len: no response data
 [u64 BE]  next_seq             present only with capability 4
 ```
 
@@ -72,8 +74,7 @@ Selector syntax and operation support are distinct. `stream://*/orders/created`
 is a valid selector for READ and SUBSCRIBE, but unsupported by GET_METADATA;
 GET_METADATA returns `2002 INVALID_ROUTE` for that well-formed selector.
 Malformed syntax includes empty segments, partial-segment wildcards such as
-`ord*ers`, and disallowed `**` placement. Malformed selectors may be rejected
-at ingress before a domain response is available. SUBSCRIBE and UNSUBSCRIBE
-return `2003 INVALID_PATTERN` for malformed selectors when validation reaches
-the Stream domain. See the
+`ord*ers`, and disallowed `**` placement. SUBSCRIBE and UNSUBSCRIBE return
+`2003 INVALID_PATTERN` for a malformed selector and leave the session open.
+See the
 [Stream selector contract](../../development/routing-design.md#8-stream-selector-contract).

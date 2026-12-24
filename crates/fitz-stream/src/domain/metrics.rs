@@ -1,7 +1,7 @@
 use fitz_core::observability::metrics::{DomainMetricSet, MetricsCollector};
 use parking_lot::RwLock;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 pub const METRIC_REQUESTS_TOTAL: &str = "fitz_stream_requests_total";
@@ -51,6 +51,7 @@ pub struct StreamAreaWatermarkMetric {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StreamDurableMetricsSnapshot {
     pub events_total: usize,
+    pub events_by_family: BTreeMap<u64, usize>,
     pub realm_watermarks: Vec<StreamRealmWatermarkMetric>,
     pub area_watermarks: Vec<StreamAreaWatermarkMetric>,
     pub truncated: bool,
@@ -58,20 +59,44 @@ pub struct StreamDurableMetricsSnapshot {
 
 impl StreamDurableMetricsSnapshot {
     #[must_use]
+    pub fn family_events_total(&self, family: u64) -> usize {
+        self.events_by_family
+            .get(&family)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    #[must_use]
     pub fn watermark_lag_buckets(&self) -> crate::control::admin::StreamLagBuckets {
-        let mut watermarks_by_area: BTreeMap<(&str, &str), Vec<u64>> = BTreeMap::new();
+        self.lag_buckets(|_| true)
+    }
+
+    /// How far one family trails the fastest family, over its own areas.
+    #[must_use]
+    pub fn family_watermark_lag_buckets(
+        &self,
+        family: u64,
+    ) -> crate::control::admin::StreamLagBuckets {
+        self.lag_buckets(|candidate| candidate == family)
+    }
+
+    fn lag_buckets(
+        &self,
+        include: impl Fn(u64) -> bool,
+    ) -> crate::control::admin::StreamLagBuckets {
+        let mut watermarks_by_area: BTreeMap<(&str, &str), Vec<(u64, u64)>> = BTreeMap::new();
         for metric in &self.area_watermarks {
             watermarks_by_area
                 .entry((&metric.realm, &metric.area))
                 .or_default()
-                .push(metric.watermark);
+                .push((metric.family, metric.watermark));
         }
 
         watermarks_by_area.values().fold(
             crate::control::admin::StreamLagBuckets::default(),
             |mut buckets, watermarks| {
-                let max_watermark = watermarks.iter().copied().max().unwrap_or(0);
-                for watermark in watermarks {
+                let max_watermark = watermarks.iter().map(|(_, end)| *end).max().unwrap_or(0);
+                for (_, watermark) in watermarks.iter().filter(|(family, _)| include(*family)) {
                     buckets.record_lag_events(max_watermark.saturating_sub(*watermark));
                 }
                 buckets
@@ -82,7 +107,7 @@ impl StreamDurableMetricsSnapshot {
 
 #[derive(Default)]
 pub(crate) struct StreamDurableMetrics {
-    events_total: AtomicUsize,
+    events_by_family: RwLock<BTreeMap<u64, u64>>,
     watermark_generation: std::sync::atomic::AtomicU64,
     realm_watermarks: RwLock<BTreeMap<(u64, String), u64>>,
     area_watermarks: RwLock<BTreeMap<(u64, String, String), u64>>,
@@ -91,11 +116,9 @@ pub(crate) struct StreamDurableMetrics {
 impl StreamDurableMetrics {
     pub(crate) fn observe_snapshot(
         &self,
-        events_total: usize,
         realm_details: &[crate::control::admin::StreamRealmWatermarkDetail],
         area_details: &[crate::control::admin::StreamAreaWatermarkDetail],
     ) {
-        self.events_total.fetch_max(events_total, Ordering::Relaxed);
         let mut realm_watermarks = self.realm_watermarks.write();
         for detail in realm_details {
             for watermark in &detail.family_watermarks {
@@ -118,12 +141,8 @@ impl StreamDurableMetrics {
         }
     }
 
-    pub(crate) fn record_events(&self, count: usize) {
-        let _ = self
-            .events_total
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-                Some(current.saturating_add(count))
-            });
+    pub(crate) fn set_events_total(&self, family: u64, events: u64) {
+        self.events_by_family.write().insert(family, events);
     }
 
     pub(crate) fn set_realm_watermark(&self, family: u64, realm: &str, watermark: u64) {
@@ -252,8 +271,17 @@ impl StreamDurableMetrics {
                 },
             )
             .collect();
+        let events_by_family: BTreeMap<u64, usize> = self
+            .events_by_family
+            .read()
+            .iter()
+            .map(|(family, events)| (*family, usize::try_from(*events).unwrap_or(usize::MAX)))
+            .collect();
         StreamDurableMetricsSnapshot {
-            events_total: self.events_total.load(Ordering::Relaxed),
+            events_total: events_by_family
+                .values()
+                .fold(0, |total, events| total.saturating_add(*events)),
+            events_by_family,
             realm_watermarks,
             area_watermarks,
             truncated: realm_truncated || area_truncated,
@@ -370,7 +398,7 @@ mod tests {
     fn should_not_regress_durable_metrics_given_an_older_admin_snapshot() {
         // Arrange
         let metrics = StreamDurableMetrics::default();
-        metrics.record_events(5);
+        metrics.set_events_total(1, 5);
         metrics.set_realm_watermark(1, "prod", 4);
         metrics.set_area_watermark(1, "prod", "audit", 4);
         let realm = crate::control::admin::StreamRealmWatermarkDetail::snapshot(
@@ -387,7 +415,7 @@ mod tests {
         );
 
         // Act
-        metrics.observe_snapshot(3, &[realm], &[area]);
+        metrics.observe_snapshot(&[realm], &[area]);
         let snapshot = metrics.snapshot();
 
         // Assert

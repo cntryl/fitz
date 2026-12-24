@@ -357,7 +357,10 @@ impl StreamFamilyState {
                 self.session_owners.remove(session_id);
                 self.actors.remove(&owner.key);
                 self.counter_inc("fitz_stream_append_sessions_ended_total");
-                self.observability.record_events(commit.batch_size);
+                self.count_committed_events(
+                    (&owner.key.realm, &owner.key.area, &owner.key.resource),
+                    commit.batch_size,
+                );
                 let watermark_commit = WatermarkCommit {
                     family: owner.key.family,
                     realm: owner.key.realm.clone(),
@@ -387,6 +390,7 @@ impl StreamFamilyState {
                 }
             }
             Err(error) => {
+                self.recount_after_failed_commit(&error);
                 let removed = self.remove_inactive_append_session(session_id, &owner.key);
                 self.recheck_commit_scopes(&owner.key.realm, &owner.key.area);
                 StreamCommitOutcome {
