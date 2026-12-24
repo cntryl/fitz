@@ -226,6 +226,17 @@ impl Runtime {
         )
     }
 
+    /// The ages of the oldest stored ready and waiting messages that the Queue
+    /// families published, or nothing without running domains. Asks no family.
+    pub(crate) fn queue_stored_ages(&self) -> Option<(u64, u64)> {
+        self.domain_admins.read().as_ref().map(|domains| {
+            (
+                domains.queue_oldest_stored_ready_age_seconds(),
+                domains.queue_oldest_stored_waiting_age_seconds(),
+            )
+        })
+    }
+
     #[must_use]
     pub fn queue_oldest_message_age_seconds(&self) -> u64 {
         let stored = self

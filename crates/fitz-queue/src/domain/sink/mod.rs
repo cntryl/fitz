@@ -20,6 +20,7 @@ mod subscriptions;
 mod wakeups;
 
 pub use dead_letter_commands::QueueDeadLetterError;
+pub use facade::QueueCounts;
 pub use model::QueueDomain;
 
 #[cfg(test)]

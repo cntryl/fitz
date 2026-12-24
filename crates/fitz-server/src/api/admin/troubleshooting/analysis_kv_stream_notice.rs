@@ -187,7 +187,7 @@ fn stream_latency_pressure(buckets: StreamLatencyBuckets) -> StreamLatencyPressu
     StreamLatencyPressure {
         total,
         tail_count,
-        active: total > 0 && tail_count > 0 && (tail_ratio >= 0.25 || tail_count >= 3),
+        active: super::slow_requests_are_pressure(tail_count, total, tail_ratio),
     }
 }
 
@@ -244,7 +244,7 @@ fn build_stream_hotspot(
     }
     if latency_pressure.active {
         hints.push(format!(
-            "stream request latency tail is {} of {} observation(s) over 100ms",
+            "stream request latency tail is {} of {} observation(s) over 100ms, counted for all of Stream, not for this stream",
             latency_pressure.tail_count, latency_pressure.total
         ));
     }

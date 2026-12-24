@@ -33,10 +33,11 @@ does not prove that a resource has no history or that an unavailable source is
 healthy. Cite evidence identifiers and timestamps when drawing conclusions.
 
 `get_global_stats` reports bounded projection counts and fixed broker counters.
-`_meta.unavailable_fields` identifies JSON pointers whose DTO defaults are
-placeholders: unavailable KV key totals and operation rate, Stream watermark
-lag buckets, and live Schedule execution/subscription/retry/claim-age/failure
-inputs. These defaults are unknown measurements. Global diagnostics report
+`_meta.unavailable_fields` identifies JSON pointers to values that are unknown
+or too low: unavailable KV key totals and operation rate, Stream watermark
+lag buckets, live Schedule execution/subscription/retry/claim-age/failure
+inputs, counts taken from a cut page of rows, and values of failed families. A
+zero in such a field is unknown, not measured. Global diagnostics report
 observed pressure as hypotheses; cached projections with unknown source age
 cannot establish that the broker is healthy.
 

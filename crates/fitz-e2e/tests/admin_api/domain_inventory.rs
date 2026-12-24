@@ -625,8 +625,9 @@ async fn should_return_schedule_stats_with_latency_pressure() {
         .histogram_get_buckets("fitz_schedule_latency_ms")
         .unwrap_or([0; 9]);
     metrics.histogram_observe_ms("fitz_schedule_latency_ms", 1);
-    metrics.histogram_observe_ms("fitz_schedule_latency_ms", 250);
-    metrics.histogram_observe_ms("fitz_schedule_latency_ms", 250);
+    for _ in 0..3 {
+        metrics.histogram_observe_ms("fitz_schedule_latency_ms", 250);
+    }
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     let cookie = login_cookie(runtime.clone()).await;
 
@@ -653,7 +654,7 @@ async fn should_return_schedule_stats_with_latency_pressure() {
     );
     assert_eq!(
         payload["request_latency_buckets"]["under_500ms"],
-        schedule_latency_before[5] + 2
+        schedule_latency_before[5] + 3
     );
     assert_eq!(payload["diagnostics"]["current_stage"], "throughput");
     assert_eq!(

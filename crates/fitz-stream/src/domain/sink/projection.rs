@@ -27,10 +27,19 @@ pub(super) struct StreamCommittedAdminSnapshot {
     pub(super) committed_events_total: usize,
 }
 
+#[derive(Default)]
+struct Observed {
+    families: BTreeMap<u64, StreamFamilyAdminSnapshot>,
+    /// The start-up sample of the families that have published nothing.
+    sample: Vec<StreamInfo>,
+    /// The families whose streams `sample` does not hold in full.
+    partial_families: BTreeSet<u64>,
+}
+
 pub(super) struct StreamAdminProjection {
     read_model: Arc<AdminReadModel>,
     durable_metrics: Arc<StreamDurableMetrics>,
-    families: Mutex<BTreeMap<u64, StreamFamilyAdminSnapshot>>,
+    observed: Mutex<Observed>,
 }
 
 impl StreamAdminProjection {
@@ -41,23 +50,32 @@ impl StreamAdminProjection {
         Self {
             read_model,
             durable_metrics,
-            families: Mutex::new(BTreeMap::new()),
+            observed: Mutex::default(),
         }
     }
 
+    /// Show a bounded sample of each family until that family publishes.
     pub(super) fn seed_stream_sample(
         &self,
-        streams: Vec<StreamInfo>,
-        partial_families: BTreeSet<u64>,
+        mut streams: Vec<StreamInfo>,
+        mut partial_families: BTreeSet<u64>,
     ) {
-        self.read_model
-            .publish_stream_sample(streams, partial_families);
+        let mut observed = self.observed.lock();
+        streams.retain(|stream| !observed.families.contains_key(&stream.route_family));
+        partial_families.retain(|family| !observed.families.contains_key(family));
+        observed.sample = streams;
+        observed.partial_families = partial_families;
+        self.publish_rows(&observed);
     }
 
     pub(super) fn publish(&self, family: u64, snapshot: StreamFamilyAdminSnapshot) {
-        let mut families = self.families.lock();
-        families.insert(family, snapshot);
-        self.publish_merged(&families);
+        let mut observed = self.observed.lock();
+        observed
+            .sample
+            .retain(|stream| stream.route_family != family);
+        observed.partial_families.remove(&family);
+        observed.families.insert(family, snapshot);
+        self.publish_merged(&observed);
     }
 
     pub(super) fn forget_drop_watermarks(&self, scope: &crate::domain::StreamDropScope) {
@@ -67,9 +85,9 @@ impl StreamAdminProjection {
         ) {
             return;
         }
-        let mut families = self.families.lock();
+        let mut observed = self.observed.lock();
         let family = scope.route_family.as_u64();
-        for snapshot in families.values_mut() {
+        for snapshot in observed.families.values_mut() {
             for detail in &mut snapshot.realm_watermarks {
                 if scope.resets_realm(&detail.realm) {
                     detail
@@ -96,8 +114,8 @@ impl StreamAdminProjection {
         realms: Vec<crate::domain::metrics::StreamRealmWatermarkMetric>,
         areas: Vec<crate::domain::metrics::StreamAreaWatermarkMetric>,
     ) {
-        let mut families = self.families.lock();
-        for snapshot in families.values_mut() {
+        let mut observed = self.observed.lock();
+        for snapshot in observed.families.values_mut() {
             for detail in &mut snapshot.realm_watermarks {
                 detail
                     .family_watermarks
@@ -114,8 +132,8 @@ impl StreamAdminProjection {
     }
 
     pub(super) fn clear_failed_family_live_sessions(&self, family: u64) {
-        let mut families = self.families.lock();
-        let Some(snapshot) = families.get_mut(&family) else {
+        let mut observed = self.observed.lock();
+        let Some(snapshot) = observed.families.get_mut(&family) else {
             return;
         };
         let mut changed = false;
@@ -134,20 +152,29 @@ impl StreamAdminProjection {
             .retain(|stream| stream.route_family != family || stream.committed_event_count > 0);
         changed |= snapshot.streams.len() != previous_len;
         if changed {
-            self.publish_merged(&families);
+            self.publish_merged(&observed);
         }
     }
 
-    fn publish_merged(&self, families: &BTreeMap<u64, StreamFamilyAdminSnapshot>) {
-        let mut streams = Vec::new();
+    /// Publish the rows of the families that have published, and the sample of
+    /// the others.
+    fn publish_rows(&self, observed: &Observed) {
+        let mut streams = observed.sample.clone();
+        for snapshot in observed.families.values() {
+            streams.extend(snapshot.streams.iter().cloned());
+        }
+        self.read_model
+            .publish_stream_sample(streams, observed.partial_families.clone());
+    }
+
+    fn publish_merged(&self, observed: &Observed) {
         let mut realm_watermarks: BTreeMap<String, StreamRealmWatermarkDetail> = BTreeMap::new();
         let mut area_watermarks: BTreeMap<(String, String), StreamAreaWatermarkDetail> =
             BTreeMap::new();
         let mut realm_areas: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut committed_events_total = 0usize;
 
-        for snapshot in families.values() {
-            streams.extend(snapshot.streams.iter().cloned());
+        for snapshot in observed.families.values() {
             committed_events_total =
                 committed_events_total.saturating_add(snapshot.committed_events_total);
 
@@ -197,7 +224,7 @@ impl StreamAdminProjection {
         let area_watermarks = area_watermarks.into_values().collect::<Vec<_>>();
         self.durable_metrics
             .observe_snapshot(&realm_watermarks, &area_watermarks);
-        self.read_model.replace_streams(streams);
+        self.publish_rows(observed);
         self.read_model
             .replace_stream_realm_watermarks(realm_watermarks);
         self.read_model

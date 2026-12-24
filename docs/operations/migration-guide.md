@@ -30,6 +30,18 @@ Review dashboards, alerts and admin API clients before upgrading:
   `broker`, lane counters and lane states come from that family, and
   `unavailable_fields` lists what is counted for the whole broker only. Read
   `/api/v1/stats` or `/api/v1/topology` for the totals.
+- **`unavailable_fields` of family stats and topology also lists cut counts.** A
+  count that is taken from a bounded page of rows is listed when the family has
+  more rows than the page holds, in every domain. The value is then too low.
+- **The broker topology and the MCP stats of the whole broker use the published
+  counts.** Queue, KV, RPC, Lease, Schedule and Stream counts include queues and
+  other resources beyond the listed page, so a backlog there now marks its lane.
+  `unavailable_fields` lists what only the page tells, such as Stream counts and
+  Notice subscriptions, and what a failed family leaves unknown.
+- **One slow request no longer marks Schedules.** Schedule and Stream count slow
+  requests (over 100 ms) as latency pressure when there are three of them, or a
+  quarter of at least five requests. The entry says that the latency is that of
+  the whole domain.
 
 ## KV transactions expire, and some KV error codes changed
 

@@ -12,7 +12,7 @@ mod bounded;
 mod family_rows;
 mod inventory;
 mod resource_snapshot;
-pub(crate) use bounded::AdminSnapshot;
+pub(crate) use bounded::{AdminSnapshot, CutPage};
 use family_rows::SessionRows;
 pub(crate) use inventory::{InventoryEntry, InventoryScope};
 

@@ -208,3 +208,74 @@ impl SessionRegistry {
         session
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::SessionRegistry;
+    use crate::runtime::routing::RouteFamily;
+    use crate::session::{
+        NewSessionConfig, Session, SessionMetadata, SessionPermissions, TransportKind,
+    };
+    use std::sync::Arc;
+
+    /// More sessions of family 1 than any limit here, and `visible` of family 2.
+    /// The map has no order, so the hidden ones are many to be met first.
+    fn registry_with_hidden_and_visible(visible: u64) -> SessionRegistry {
+        let registry = SessionRegistry {
+            accepting_sessions: Arc::default(),
+            sessions: Arc::default(),
+            session_actors: Arc::default(),
+            session_inbox_routes: Arc::default(),
+            closing_sessions: Arc::default(),
+            connecting_sessions: Arc::default(),
+            event_handler: None,
+            admin_read_model: None,
+            auth_required: false,
+        };
+        let hidden = (1_000..1_500).map(|id| (id, 1));
+        for (session_id, family) in hidden.chain((1..=visible).map(|id| (id, 2))) {
+            let config = NewSessionConfig::unauthenticated(
+                TransportKind::Tcp,
+                None,
+                SessionPermissions::empty(),
+                SessionMetadata::new(),
+                1,
+                None,
+                RouteFamily::new(family),
+            );
+            let session = Session::new(session_id, config).info();
+            registry.sessions.insert(session_id, session);
+        }
+        registry
+    }
+
+    #[test]
+    fn should_give_no_place_to_sessions_of_other_families() {
+        // Arrange
+        let registry = registry_with_hidden_and_visible(3);
+
+        // Act
+        let (sessions, incomplete) = registry.sessions_of_families(&[2], 3);
+
+        // Assert
+        let mut ids: Vec<_> = sessions.iter().map(|session| session.session_id).collect();
+        ids.sort_unstable();
+        assert_eq!((ids, incomplete), (vec![1, 2, 3], false));
+    }
+
+    #[test]
+    fn should_mark_more_sessions_of_the_families_than_the_limit() {
+        // Arrange
+        let registry = registry_with_hidden_and_visible(4);
+
+        // Act
+        let (sessions, incomplete) = registry.sessions_of_families(&[2], 3);
+
+        // Assert
+        let visible = sessions
+            .iter()
+            .filter(|session| session.route_family.as_u64() == 2)
+            .count();
+        assert_eq!((sessions.len(), visible, incomplete), (3, 3, true));
+    }
+}

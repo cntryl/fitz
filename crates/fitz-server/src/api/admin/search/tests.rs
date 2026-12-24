@@ -767,21 +767,31 @@ fn open_session(model: &AdminReadModel, session_id: u64, family: u32) {
 #[tokio::test]
 async fn should_not_count_other_families_sessions_against_the_caller() {
     // Arrange
+    // More hidden sessions than are examined, of the lower family and with ids
+    // that sort before the caller's in the page.
     let model = AdminReadModel::new();
     for index in 0..=super::sessions::MAX_EXAMINED_SESSIONS {
-        open_session(&model, 1000 + index as u64, 2);
+        open_session(&model, 10_000 + index as u64, 1);
     }
-    open_session(&model, 7, 1);
+    for session_id in [7, 8, 9] {
+        open_session(&model, session_id, 2);
+    }
     let runtime = read_model_runtime(model);
-    let access = AdminRouteFamilyAccess::Explicit(vec!["1".to_string()]);
+    let access = AdminRouteFamilyAccess::Explicit(vec!["2".to_string()]);
 
     // Act
-    let (_, body) = send(&runtime, "domain=sessions", access).await;
+    let (_, body) = send(&runtime, "domain=sessions&limit=2", access).await;
 
     // Assert
+    let ids: Vec<_> = body["results"]
+        .as_array()
+        .expect("results")
+        .iter()
+        .filter_map(|result| result["id"].as_str())
+        .collect();
     assert_eq!(
-        (kinds(&body), body["domains"][0]["unavailable"].as_str()),
-        (vec!["sessions:session".to_string()], None)
+        (ids, body["domains"][0]["unavailable"].as_str()),
+        (vec!["session:2:7", "session:2:8"], None)
     );
 }
 
@@ -920,4 +930,50 @@ async fn should_read_a_scheme_in_any_case_as_its_domain() {
 
     // Assert
     assert_eq!(names(&body), ["1:prod/orders/job"]);
+}
+
+#[test]
+fn should_link_each_name_so_that_one_decoding_gives_it_back() {
+    // Arrange
+    let names = [
+        "a b",
+        "a+b",
+        "100%",
+        "a%2Fb",
+        "a?b",
+        "a#b",
+        "a\\b",
+        "a/b",
+        "héllo 世界",
+    ];
+    let domains = [
+        "kv", "stream", "notice", "queue", "rpc", "lease", "schedule",
+    ];
+
+    // Act
+    let wrong: Vec<_> = domains
+        .iter()
+        .flat_map(|domain| names.iter().map(move |name| (*domain, *name)))
+        .filter(|(domain, name)| {
+            let segments = [
+                (*name).to_string(),
+                (*name).to_string(),
+                (*name).to_string(),
+            ];
+            let href = super::name_href(domain, &segments);
+            let decoded: Vec<_> = href
+                .split('/')
+                .skip(2)
+                .map(|segment| {
+                    percent_encoding::percent_decode_str(segment)
+                        .decode_utf8_lossy()
+                        .into_owned()
+                })
+                .collect();
+            decoded != segments || href.contains(['+', '?', '#', '\\', ' '])
+        })
+        .collect();
+
+    // Assert
+    assert_eq!(wrong, Vec::<(&str, &str)>::new());
 }

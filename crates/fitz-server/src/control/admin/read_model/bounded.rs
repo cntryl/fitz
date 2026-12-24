@@ -5,6 +5,20 @@ use super::{
     StreamAreaWatermarkDetail, StreamInfo, StreamRealmWatermarkDetail,
 };
 
+/// A collection of an [`AdminSnapshot`] whose rows are counted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CutPage {
+    KvTransactions,
+    Streams,
+    NoticeSubscriptions,
+    NoticeRoutes,
+    Queues,
+    RpcWorkers,
+    RpcPending,
+    Leases,
+    Schedules,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct AdminSnapshot {
     pub kv_transactions: Vec<KvTransaction>,
@@ -23,9 +37,48 @@ pub(crate) struct AdminSnapshot {
     pub sessions: Vec<SessionInfo>,
     pub pending_fire_claims: usize,
     pub truncated: bool,
-    /// Whether `queues` lacks rows, so that sums over them are too low.
-    pub queues_truncated: bool,
+    /// The collections that lack rows, so that counts over them are too low.
+    pub cut_pages: Vec<CutPage>,
     pub limit_per_collection: usize,
+}
+
+impl AdminSnapshot {
+    fn mark_cut(&mut self, page: CutPage) {
+        self.cut_pages.push(page);
+        self.truncated = true;
+    }
+
+    /// Put other streams in place of the listed ones.
+    pub(crate) fn replace_streams(&mut self, streams: Vec<StreamInfo>, partial: bool) {
+        self.streams = streams;
+        self.cut_pages.retain(|page| *page != CutPage::Streams);
+        if partial {
+            self.mark_cut(CutPage::Streams);
+        }
+    }
+}
+
+/// Note `page` as cut if `rows` holds more than `limit` of them.
+fn shorten<T>(mut rows: Vec<T>, limit: usize, page: CutPage, cut: &mut Vec<CutPage>) -> Vec<T> {
+    if rows.len() > limit {
+        cut.push(page);
+        rows.truncate(limit);
+    }
+    rows
+}
+
+fn copy_named_page<'a, T: Clone + 'a>(
+    items: impl Iterator<Item = &'a T>,
+    limit: usize,
+    page: CutPage,
+    cut: &mut Vec<CutPage>,
+) -> Vec<T> {
+    let mut truncated = false;
+    let rows = copy_page(items, limit, &mut truncated);
+    if truncated {
+        cut.push(page);
+    }
+    rows
 }
 
 fn copy_page<'a, T: Clone + 'a>(
@@ -62,7 +115,9 @@ impl AdminReadModel {
 
     pub(crate) fn bounded_snapshot(&self, family: Option<u64>, limit: usize) -> AdminSnapshot {
         let mut snapshot = self.bounded_snapshot_of_rows(family, limit);
-        snapshot.truncated |= self.stream.streams_partial_for(family);
+        if self.stream.streams_partial_for(family) {
+            snapshot.mark_cut(CutPage::Streams);
+        }
         snapshot
     }
 
@@ -79,34 +134,44 @@ impl AdminReadModel {
                 copy_page($rows, limit, &mut truncated)
             };
         }
-        let sessions = page!(self.sessions.read().scoped(family));
-        let mut kv_transactions = self.kv.transaction_page(family, limit.saturating_add(1));
-        truncated |= kv_transactions.len() > limit;
-        kv_transactions.truncate(limit);
-        let streams = page!(self.stream.streams_rows().scoped(family));
-        let mut queues_truncated = false;
-        let queues = copy_page(
-            self.queue.queues_rows().scoped(family),
-            limit,
-            &mut queues_truncated,
-        );
-        truncated |= queues_truncated;
-        let queue_inflight = page!(self.queue.queue_inflight_rows().scoped(family));
-        let queue_dead_letters = page!(self.queue.queue_dead_letters_rows().scoped(family));
-        let rpc_workers = page!(self.rpc.rpc_workers_rows().scoped(family));
-        let rpc_pending = page!(self.rpc.rpc_pending_rows().scoped(family));
-        macro_rules! shorten {
-            ($rows:expr) => {{
-                let mut rows = $rows;
-                truncated |= rows.len() > limit;
-                rows.truncate(limit);
-                rows
-            }};
+        let mut cut_pages = Vec::new();
+        macro_rules! named_page {
+            ($rows:expr, $page:ident) => {
+                copy_named_page($rows, limit, CutPage::$page, &mut cut_pages)
+            };
         }
         let one_more = limit.saturating_add(1);
-        let leases = shorten!(self.lease.lease_page(family, one_more));
-        let notice_subscriptions = shorten!(self.notice.subscription_page(family, one_more));
-        let notice_routes = shorten!(self.notice.route_page(family, one_more));
+        let sessions = page!(self.sessions.read().scoped(family));
+        let kv_transactions = shorten(
+            self.kv.transaction_page(family, one_more),
+            limit,
+            CutPage::KvTransactions,
+            &mut cut_pages,
+        );
+        let streams = named_page!(self.stream.streams_rows().scoped(family), Streams);
+        let queues = named_page!(self.queue.queues_rows().scoped(family), Queues);
+        let queue_inflight = page!(self.queue.queue_inflight_rows().scoped(family));
+        let queue_dead_letters = page!(self.queue.queue_dead_letters_rows().scoped(family));
+        let rpc_workers = named_page!(self.rpc.rpc_workers_rows().scoped(family), RpcWorkers);
+        let rpc_pending = named_page!(self.rpc.rpc_pending_rows().scoped(family), RpcPending);
+        let leases = shorten(
+            self.lease.lease_page(family, one_more),
+            limit,
+            CutPage::Leases,
+            &mut cut_pages,
+        );
+        let notice_subscriptions = shorten(
+            self.notice.subscription_page(family, one_more),
+            limit,
+            CutPage::NoticeSubscriptions,
+            &mut cut_pages,
+        );
+        let notice_routes = shorten(
+            self.notice.route_page(family, one_more),
+            limit,
+            CutPage::NoticeRoutes,
+            &mut cut_pages,
+        );
         let (start, end) = family.map_or((0, u64::MAX), |value| (value, value));
         let schedule_rows = self.schedule.schedules_rows();
         let mut schedule_rows = schedule_rows
@@ -125,7 +190,9 @@ impl AdminReadModel {
             .take(limit)
             .map(|(key, row)| row.info(key))
             .collect();
-        truncated |= schedule_rows.next().is_some();
+        if schedule_rows.next().is_some() {
+            cut_pages.push(CutPage::Schedules);
+        }
         let pending_fire_claims = family.map_or_else(
             || {
                 let counts = self.schedule.schedule_pending_fire_counts_rows();
@@ -140,6 +207,7 @@ impl AdminReadModel {
                     .unwrap_or_default()
             },
         );
+        truncated |= !cut_pages.is_empty();
         AdminSnapshot {
             kv_transactions,
             streams,
@@ -156,7 +224,7 @@ impl AdminReadModel {
             sessions,
             pending_fire_claims,
             truncated,
-            queues_truncated,
+            cut_pages,
             limit_per_collection: limit,
         }
     }
