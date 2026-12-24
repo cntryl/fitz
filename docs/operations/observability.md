@@ -186,6 +186,12 @@ distribution with a container log receiver.
   full. MCP also exports its own admission counters. This signal describes
   admin observation load and does not by itself mean data-plane work was
   rejected.
+- `fitz_transport_dropped_messages_total{domain="notice"}` counts Notice publishes
+  that were dropped because the frames waiting in the broker left no room for
+  them. Only publishes that did not ask for an acknowledgement are dropped; all
+  other requests get an answer. If it rises, a domain is slow or clients send
+  faster than the broker works. See
+  [transport byte admission](resource-limits.md#transport-byte-admission).
 - `fitz_pending_handshakes` reports handshakes in progress. The
   `fitz_admission_rejections_tcp_pending_total` and
   `fitz_admission_rejections_websocket_pending_total` counters report pending
@@ -215,13 +221,18 @@ refuses it. When the call ends for its caller, exactly one of these counts it:
 | Counter | Counts a call when |
 | --- | --- |
 | `fitz_rpc_success_total` | The worker's final response was handed to the caller's connection. The broker does not read response bodies, so an answer in which the worker reports an error of its own is a success. |
-| `fitz_rpc_failure_total` | The broker ended or refused the call with an error: a timeout, a lost worker, a broken stream, a failed route family, no worker, no permission, no capacity, too many open requests on the connection, or a request it cannot read or deliver. |
+| `fitz_rpc_failure_total` | The broker ended or refused the call with an error: a timeout, a lost worker, a broken stream, a failed route family, no worker, no permission, no capacity, no room for the request in the [transport buffers](resource-limits.md#transport-byte-admission), too many open requests on the connection, or a request it cannot read or deliver. |
 | `fitz_rpc_cancelled_total` | The caller cancelled the call, or disconnected before the final answer. |
 
 The difference between `fitz_rpc_requests_total` and the sum of the three is the
 number of calls that still wait for an answer. `fitz_rpc_requests_pending` can be
 higher, because a worker keeps the slot of a cancelled or timed-out call until it
 confirms its cleanup.
+
+`fitz_rpc_backpressure_rejects_total` also counts a refused call if its route
+family or the broker is full. It does not if the call was refused for a limit of
+its own connection, even if the family is full as well: too many open requests, or
+too many bytes or messages that wait.
 
 The first final answer decides. A caller that waits for a second without its
 route family getting to the call is told that the call timed out, and the call is

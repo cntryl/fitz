@@ -11,7 +11,13 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{sleep, timeout};
 
+mod memory_budget;
 mod queue_retention;
+mod transport_limits;
+
+#[doc(hidden)]
+pub use transport_limits::{DomainBacklog, StalledDomain};
+
 #[cfg(test)]
 mod shutdown_tests;
 mod simulated_cloud;
@@ -88,6 +94,7 @@ pub struct TestServer {
     _tcp_join: tokio::task::JoinHandle<()>,
     _ws_join: tokio::task::JoinHandle<()>,
     _permit: tokio::sync::OwnedSemaphorePermit,
+    transport_budget: Arc<crate::api::buffer_budget::BrokerBudget>,
 }
 impl TestServer {
     /// Return an observer for bounded benchmark storage snapshots.
@@ -158,8 +165,9 @@ impl TestServer {
             Vec::new(),
             route_families,
             default_test_route_family_mappings(),
-            max_message_bytes,
+            max_message_bytes.into(),
             crate::domains::queue::retention::QueueRetention::default(),
+            None,
             None,
         )
         .await
@@ -301,9 +309,10 @@ impl TestServer {
                 .into_iter()
                 .map(|(identity, family)| (identity.into(), family))
                 .collect(),
-            16_777_216,
+            16_777_216.into(),
             crate::domains::queue::retention::QueueRetention::default(),
             Some((1..=storage_family_ceiling).collect()),
+            None,
         )
         .await
     }
@@ -418,8 +427,9 @@ impl TestServer {
             ws_allowed_origins,
             route_families,
             route_family_mappings,
-            16_777_216,
+            16_777_216.into(),
             crate::domains::queue::retention::QueueRetention::default(),
+            None,
             None,
         )
         .await
@@ -435,9 +445,10 @@ impl TestServer {
         ws_allowed_origins: Vec<crate::api::origin::ExactOrigin>,
         route_families: Vec<u32>,
         route_family_mappings: Vec<(String, u32)>,
-        max_message_bytes: usize,
+        frame_limits: transport_limits::FrameLimits,
         queue_retention: crate::domains::queue::retention::QueueRetention,
         storage_route_families: Option<Vec<u32>>,
+        storage_memory_budget_bytes: Option<usize>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let permit = test_server_semaphore()
             .clone()
@@ -510,7 +521,7 @@ impl TestServer {
             max_connections_error: None,
             max_pending_connects: 256,
             max_pending_connects_error: None,
-            max_frame_size: max_message_bytes,
+            max_frame_size: frame_limits.max_message_bytes,
             channel_capacity: 10_000,
             cloud_durability: crate::boot::runtime::CloudDurabilityMode::Background,
             storage_memtable: if memory_storage && write_heavy_memory {
@@ -520,7 +531,7 @@ impl TestServer {
             } else {
                 crate::boot::runtime::StorageMemtableConfig::Auto
             },
-            storage_memory_budget_bytes: None,
+            storage_memory_budget_bytes,
             storage_memory_budget_error: None,
             storage_cloud_wal_recovery_memory_bytes: None,
             storage_cloud_wal_recovery_memory_error: None,
@@ -570,6 +581,8 @@ impl TestServer {
         } else {
             crate::boot::runtime::init(&boot_config)?
         };
+
+        let ingress_config = frame_limits.apply(ingress_config);
 
         runtime.mark_auth_config_ready();
 
@@ -667,6 +680,7 @@ impl TestServer {
             _tcp_join: tcp_join,
             _ws_join: ws_join,
             _permit: permit,
+            transport_budget: ingress_config.broker_budget(),
         })
     }
 
