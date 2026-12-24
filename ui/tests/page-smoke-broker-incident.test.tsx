@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { createDataRuntime } from "@askrjs/askr/data";
+import { click } from "@askrjs/askr/testing";
 import { createOperatorScopeSnapshot, OperatorScope } from "@/shared/operator-scope";
 import { mountRoute } from "./page-smoke/harness";
 
@@ -36,6 +37,20 @@ async function mountDiagnostics(routeFamiliesWildcard: boolean) {
     createDataRuntime(),
   );
 }
+
+const draining = { ok: false, status: 503, data: null, error: { error: "broker is draining" } };
+const incident = {
+  ok: true,
+  status: 200,
+  data: {
+    hotspots: [],
+    incident_summary: {
+      explanation: "RPC calls timed out in the last minute.",
+      severity: "high",
+      title: "Broker-wide RPC timeouts",
+    },
+  },
+};
 
 function lane(id: string, title: string, state: string, counters: unknown[]) {
   return { id, title, state, counters, diagnostics: {} };
@@ -79,18 +94,7 @@ describe("whole broker section of diagnostics", () => {
 
   it("shows the broker incident summary to an operator of every family", async () => {
     // Arrange
-    getTroubleshooting.mockResolvedValue({
-      ok: true,
-      status: 200,
-      data: {
-        hotspots: [],
-        incident_summary: {
-          explanation: "RPC calls timed out in the last minute.",
-          severity: "high",
-          title: "Broker-wide RPC timeouts",
-        },
-      },
-    });
+    getTroubleshooting.mockResolvedValue(incident);
 
     // Act
     const root = await mountDiagnostics(true);
@@ -116,20 +120,53 @@ describe("whole broker section of diagnostics", () => {
 
   it("says that the request failed while the rest of the page still works", async () => {
     // Arrange
-    getTroubleshooting.mockResolvedValue({
-      ok: false,
-      status: 503,
-      data: null,
-      error: { error: "broker is draining" },
-    });
+    getTroubleshooting.mockResolvedValue(draining);
 
     // Act
     const root = await mountDiagnostics(true);
 
     // Assert
-    await vi.waitFor(() => expect(root.textContent).toContain("Unable to load broker diagnostics"));
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("Unable to load the broker incident summary"),
+    );
+    expect(root.textContent).toContain("broker is draining");
+    expect(root.textContent).toContain("No broker lane is under pressure");
+    expect(root.textContent).not.toContain("Unable to load broker lanes");
     expect(
       root.querySelector('table[aria-label="Infrastructure diagnostic signals"]')?.textContent,
     ).toContain("Connections");
+  });
+
+  it("names the lanes when only they could not be loaded", async () => {
+    // Arrange
+    getTroubleshooting.mockResolvedValue(incident);
+    getTopology.mockResolvedValue(draining);
+
+    // Act
+    const root = await mountDiagnostics(true);
+
+    // Assert
+    await vi.waitFor(() => expect(root.textContent).toContain("Unable to load broker lanes"));
+    expect(root.textContent).toContain("Broker-wide RPC timeouts");
+    expect(root.textContent).not.toContain("No broker lane is under pressure");
+    expect(root.textContent).not.toContain("Unable to load the broker incident summary");
+  });
+
+  it("reports one failure when neither part could be loaded, and retries both", async () => {
+    // Arrange
+    getTroubleshooting.mockResolvedValue(draining);
+    getTopology.mockResolvedValue(draining);
+    const root = await mountDiagnostics(true);
+    await vi.waitFor(() => expect(root.textContent).toContain("Unable to load broker diagnostics"));
+    expect(root.textContent).not.toContain("Unable to load broker lanes");
+    getTroubleshooting.mockClear();
+    getTopology.mockClear();
+
+    // Act
+    click([...root.querySelectorAll("button")].find((button) => button.textContent === "Retry")!);
+
+    // Assert
+    await vi.waitFor(() => expect(getTopology).toHaveBeenCalled());
+    expect(getTroubleshooting).toHaveBeenCalled();
   });
 });

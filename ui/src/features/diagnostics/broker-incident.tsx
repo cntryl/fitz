@@ -1,16 +1,67 @@
 import { Show } from "@askrjs/askr/control";
 import {
+  Alert,
   Badge,
+  Button,
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
 } from "@askrjs/themes/components";
-import { QueryErrorState, QueryLoadingState } from "@/components/shared/query-state";
+import { QueryLoadingState } from "@/components/shared/query-state";
 import { badgeVariant, stateLabel } from "@/features/topology/topology-view";
+import { formatUnknownError } from "@/shared/errors/format";
 import { createBrokerIncidentQuery, createBrokerLanesQuery } from "./broker-incident-query";
 import { laneReasons, lanesUnderPressure } from "./broker-lanes";
+
+/** Names the part that failed and gives the broker's reason, also over older values. */
+function BrokerFailure({
+  errors,
+  onRetry,
+  stale,
+  title,
+}: {
+  errors: unknown[];
+  onRetry: () => void;
+  stale: boolean;
+  title: string;
+}) {
+  const reasons = errors
+    .filter(Boolean)
+    .map(formatUnknownError)
+    .filter((reason, index, all) => all.indexOf(reason) === index)
+    .join("; ");
+
+  return (
+    <Alert
+      variant="danger"
+      title={title}
+      description={stale ? `${reasons}. What is shown is from the last successful load.` : reasons}
+      actions={
+        <Button variant="outline" onPress={onRetry}>
+          Retry
+        </Button>
+      }
+    />
+  );
+}
+
+function BrokerLanes({ lanes }: { lanes: ReturnType<typeof lanesUnderPressure> }) {
+  if (lanes.length === 0) return <p class="domain-muted">No broker lane is under pressure.</p>;
+
+  return (
+    <ul aria-label="Broker lanes under pressure">
+      {lanes.map((lane) => (
+        <li key={lane.id}>
+          <Badge variant={badgeVariant(lane.state)}>{stateLabel(lane.state)}</Badge>
+          <strong>{lane.title}</strong>
+          <span>{laneReasons(lane).join("; ")}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 /**
  * The incident summary of the whole broker. The rest of the page shows one
@@ -32,11 +83,23 @@ export default function BrokerIncident() {
         <Show when={!incident.data && incident.loading}>
           <QueryLoadingState description="Loading broker diagnostics..." />
         </Show>
-        <Show when={!incident.data && incident.error}>
-          <QueryErrorState
+        <Show when={incident.error && lanes.error}>
+          <BrokerFailure
             title="Unable to load broker diagnostics"
-            error={incident.error}
-            onRetry={() => incident.refresh()}
+            errors={[incident.error, lanes.error]}
+            stale={Boolean(incident.data || lanes.data)}
+            onRetry={() => {
+              void incident.refresh();
+              void lanes.refresh();
+            }}
+          />
+        </Show>
+        <Show when={incident.error && !lanes.error}>
+          <BrokerFailure
+            title="Unable to load the broker incident summary"
+            errors={[incident.error]}
+            stale={Boolean(incident.data)}
+            onRetry={() => void incident.refresh()}
           />
         </Show>
         <Show when={incident.data}>
@@ -48,26 +111,15 @@ export default function BrokerIncident() {
             </div>
           )}
         </Show>
-        <Show when={!lanes.data && lanes.error}>
-          <QueryErrorState
+        <Show when={lanes.error && !incident.error}>
+          <BrokerFailure
             title="Unable to load broker lanes"
-            error={lanes.error}
-            onRetry={() => lanes.refresh()}
+            errors={[lanes.error]}
+            stale={Boolean(lanes.data)}
+            onRetry={() => void lanes.refresh()}
           />
         </Show>
-        <Show when={lanes.data}>
-          {(all) => (
-            <ul aria-label="Broker lanes under pressure">
-              {lanesUnderPressure(all).map((lane) => (
-                <li key={lane.id}>
-                  <Badge variant={badgeVariant(lane.state)}>{stateLabel(lane.state)}</Badge>
-                  <strong>{lane.title}</strong>
-                  <span>{laneReasons(lane).join("; ")}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Show>
+        <Show when={lanes.data}>{(all) => <BrokerLanes lanes={lanesUnderPressure(all)} />}</Show>
       </CardContent>
     </Card>
   );
