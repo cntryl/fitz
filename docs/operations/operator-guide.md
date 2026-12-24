@@ -103,6 +103,13 @@ budget and per-family limits of 5,000 jobs and 65,536 outstanding target
 attempts. Watch `fitz_stream_notify_drops_total` when diagnosing missing live
 hints. Applications advance their checkpoints from durable reads.
 
+`fitz_stream_events_total` and `events_total` in the Stream stats count the
+committed events of the resources that exist now. DROP lowers them. Event expiry
+does not, because an expired event keeps its offset. The broker reads up to
+1,024 resources of each family at startup and the rest during maintenance, so in
+a larger family the total is a lower bound shortly after a restart. It counts a
+family again in the same way after a COMMIT or DROP whose outcome is unknown.
+
 ## Secure the Operator Surface
 
 For deployments outside local development, use protected admin auth, verified

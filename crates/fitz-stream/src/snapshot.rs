@@ -10,6 +10,11 @@ pub struct SnapshotStreamRecord {
     pub body: Vec<u8>,
     /// Optional event metadata bytes.
     pub metadata: Option<Vec<u8>>,
+    /// Optional discriminator used by filtered reads. Artifacts from before
+    /// Fitz captured it have no such field, and an event without one is still
+    /// written that way, so their checksums stay valid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discriminator: Option<String>,
 }
 
 /// Readable committed history for one concrete Stream resource.

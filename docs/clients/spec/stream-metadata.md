@@ -32,7 +32,7 @@ Area pattern `stream://{realm}/{area}/*`, or realm pattern `stream://{realm}/*/*
   for a checkpoint at offset `c` is `next_offset - (c + 1)`.
 - Access requires read permission covering the whole pattern.
 - A valid Stream selector outside these shapes returns `2002` `INVALID_ROUTE`.
-  A malformed selector returns `2002` or `2003` `INVALID_PATTERN`. Both leave the
-  session open.
+  A malformed selector returns `2003` `INVALID_PATTERN`. Both leave the session
+  open.
 - Brokers before this layout answered pattern routes with success and empty
   `data`. Treat empty `data` for a pattern as "not supported".

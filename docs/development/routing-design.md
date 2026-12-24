@@ -345,9 +345,15 @@ Append and metadata mutation require a concrete route. `READ`, `SUBSCRIBE`,
 and `UNSUBSCRIBE` accept the selectors below. Every `READ` item, including an
 exact-resource item, carries its resolved concrete route.
 
-`LAST` retains its legacy empty-success response for area and realm selectors
-whose area or resource segment is `*`. Its concrete actor-key guard rejects a
-wildcard realm paired with concrete area and resource segments.
+`BEGIN`, `LAST`, and `READ` read a route with the same grammar. `BEGIN` accepts
+exactly `stream://{realm}/{area}/{resource}` and returns `INVALID_ROUTE` for any
+other route. The other operations return `INVALID_PATTERN` for a route outside
+the grammar. A route with further segments is never shortened to its first
+three.
+
+`LAST` retains its legacy empty-success response for selectors whose area or
+resource segment is `*`, and for their `**` aliases. It returns `INVALID_ROUTE`
+for a wildcard realm paired with concrete area and resource segments.
 
 `GET_METADATA` accepts concrete routes, area patterns (`{realm}/{area}/*`),
 and realm patterns (`{realm}/*/*` or `{realm}/**`). For a supported pattern it
@@ -495,11 +501,23 @@ Posting indexes preserve the order of their parent scope:
   contending on a mutable tail page.
 - Background compaction may merge adjacent fragments into larger pages after
   they are below the governing watermark. Readers accept both representations.
-- One synchronous maintenance slice examines at most one bucket or 4 MiB so
-  strict storage commits yield to client commands between buckets.
-  Successful commits enqueue only their touched bucket prefixes. The first
-  maintenance slice after restart rebuilds pending work with one lazy family
-  scan; later slices consume the queue without rescanning the family history.
+- One synchronous maintenance slice compacts at most one bucket and examines at
+  most 4 MiB. A tick runs once per second and family. It goes on with further
+  slices until the work is done or they have taken 200 ms. Each further slice
+  waits in the same queue as client commands, behind those already queued.
+  Maintenance commits are buffered: their sources are already committed, so a
+  power loss undoes a replacement as a whole and loses no event.
+- A commit queues a bucket of the resource, area, realm, or global scope only
+  when it can hold more than 8 fragments: when the commit crosses a multiple of
+  8 offsets after the first 8, or fills the bucket. Compacting a realm or global
+  page queues those of its posting buckets that index more than 8 of its
+  records. Work therefore grows with the events written, not with the number of
+  resources, and the last bucket of a scope can hold up to 16 fragments until
+  the next step.
+- The queue holds at most 4,096 bucket names per family. A bucket that does not
+  fit stays readable, and discovery finds it again. Discovery reads the family
+  after a restart, and after the queue overflowed, in parts of at most 1,024
+  rows or 1 MiB per slice. It pauses while 2,048 buckets are queued.
   `fitz_stream_maintenance_attempts_total`, `_failures_total`,
   `_retries_total`, and `_buckets_compacted_total` expose process-local
   maintenance progress. A retry is counted only when this process previously
@@ -528,16 +546,27 @@ Stream commit ordering is specified in
 
 The first page of a global read captures the family-global watermark. Every
 global continuation is bounded by that captured watermark, producing a stable
-finite snapshot. Records committed later require a new read or live
-subscription. Resource reads remain ungated. Area and realm reads retain their
-legacy wire contract and use the current committed frontier on each request;
-they do not claim snapshot pinning without a versioned cursor.
+finite snapshot. A page that ends early, at its item limit, byte budget, or scan
+bound, has `has_more=true` and carries the token and the watermark, also when a
+filter removed all of its events. The last page, with `has_more=false`, carries
+neither, so a client that echoes what it got starts a new read. Records committed
+later require a new read or live subscription. Resource reads remain ungated.
+Area and realm reads retain their legacy wire contract and use the current
+committed frontier on each request; they do not claim snapshot pinning without a
+versioned cursor.
 
 An initial `from_offset` is inclusive. A continuation resumes strictly after
 the last examined scope offset. The two forms are never interpreted
-interchangeably. A zero-limit global read examines nothing, leaves
-`last_global_offset` absent, and binds its integrity token to the unchanged
-request offset so resuming the returned cursor cannot skip a record.
+interchangeably.
+
+A read that examines nothing, because it starts at or past the frontier or has a
+zero limit, names the offset before `from_offset` on its axis. A global read
+also binds its integrity token to the unchanged request offset, so resuming the
+returned cursor cannot skip a record. Area, realm, and global leave the axis
+absent at offset 0. `last_resource_offset` has no presence byte, so an exact
+resource page reports 0 there and the client recognizes it by the absent area
+offset. See the [client replay
+contract](../clients/spec/notice-stream.md#client-replay-and-follow-contract).
 
 ### 11.2 Global structured cursor and wire boundary
 

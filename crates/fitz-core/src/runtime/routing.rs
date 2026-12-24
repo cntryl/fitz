@@ -55,7 +55,7 @@
 //! rpc://acme/auth/users/authenticate
 //! notice://acme/events/orders/created
 //! queue://acme/jobs/worker/process
-//! stream://acme/analytics/events/append
+//! stream://acme/analytics/events
 //! lease://acme/locks/db/migration/acquire
 //! ```
 //!
@@ -362,7 +362,7 @@ impl fmt::Display for RouteFamily {
 /// rpc://acme/auth/users/authenticate
 /// notice://acme/events/orders/created
 /// queue://acme/jobs/worker/process
-/// stream://acme/analytics/events/append
+/// stream://acme/analytics/events
 /// lease://acme/locks/db/migration/acquire
 /// ```
 ///

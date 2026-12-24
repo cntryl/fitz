@@ -451,7 +451,11 @@ Every Stream request error, READ included, uses the common envelope
 [error-codes.md](error-codes.md). Success and NOTIFY layouts are unchanged.
 Codes are stable; messages are diagnostic. Unclassified backend failures use
 `2006` BACKEND with effect INDETERMINATE, never an inferred concurrency
-conflict.
+conflict. A request that the broker refuses before storage answers
+NOT_APPLIED: `2002` INVALID_ROUTE or `2003` INVALID_PATTERN for its route, and
+`2008` BAD_REQUEST for a payload that cannot be decoded, a COMMIT without
+events, a batch over the size limit, or a field with an invalid value. The
+connection stays open.
 
 #### BEGIN Request
 
@@ -474,6 +478,10 @@ Response (status=1):
   [u32 BE] error_len
   [bytes]  error_msg
 ```
+
+`route` names one resource with exactly three segments,
+`stream://{realm}/{area}/{resource}`. Any other route answers `2002`
+INVALID_ROUTE. The broker does not shorten a longer route.
 
 BEGIN creates a session only. Optimistic concurrency is enforced when appending records.
 
@@ -661,13 +669,14 @@ For a global-scope selector, the response uses the extended layout:
 - the cursor adds `[u8 has_last_global_offset][u64 BE last_global_offset]`
   immediately before `has_more`; and
 - the cursor adds optional `cursor_fingerprint` and `captured_watermark` u64
-  fields immediately after `has_more`.
+  fields immediately after `has_more`. Both are absent (flag 0) on a page with
+  `has_more=false`.
 
 The global fields are always decoded according to selector scope, not by
 probing the payload. LAST and resource-, area-, and realm-scoped READ never
 contain them. Existing READ requests may omit the two trailing continuation
 fields. A client continuing a global read echoes both values from the prior
-page.
+page. A page with `has_more=false` ends the read; there is nothing to continue.
 
 The concrete route is always present, including for exact resource reads. Tag
 `0` is an event record, tag `1` is a filtered offset, and tag `2` is a filtered
@@ -698,20 +707,47 @@ issues READ until the first `has_more=false` response, yields that terminal
 batch, and completes. `follow` establishes SUBSCRIBE before its initial READ,
 drains through `has_more=false`, then waits for a commit or reconnect wake.
 Subscribing first prevents a lost commit between catch-up and subscription.
+A global read ends with `has_more=false`: the next READ omits both continuation
+fields. One that carries them never returns an event committed after page one.
 
 Every successful page is observable as one batch, including filtered-only
 pages and empty pages whose cursor advances. A batch contains all tagged items,
 the event-only record view, the requested offset, the next durable client
-offset derived from the selector's cursor axis, and `caughtUp`. A client MUST
-NOT fabricate an offset when the applicable cursor axis is absent; it retains
-the requested offset.
+offset derived from the selector's cursor axis, and `caughtUp`.
+
+The next offset is the last examined offset on the selector's own axis plus one.
+**When that axis is absent, a client MUST retain the requested offset and MUST
+NOT use another axis instead.** A READ at or past the end of its axis, or with a
+zero limit, examines nothing and does not move the client:
+
+- Area, realm, and global axes carry `from_offset - 1`. The axis is absent when
+  `from_offset` is 0. `last_resource_offset` is 0 on these pages and says
+  nothing about the selector.
+- `last_resource_offset` is always present on the wire, so an exact resource
+  read carries `from_offset - 1`, and 0 when `from_offset` is 0. That 0 also
+  names a page that examined offset 0. `last_area_offset` tells them apart: the
+  broker sets it whenever an exact resource page examined a record. **A client
+  MUST retain the requested offset when an exact resource page has no
+  `last_area_offset`.** Adding one to `last_resource_offset` there skips the
+  first event of a stream that was empty when it was read.
+
+Brokers through 0.5.4 returned `from_offset` itself on such pages, on the
+resource, area, and realm axes. The resource rule above is also correct for
+them. A client that must support them also retains the requested offset when an
+area or realm page has no items, has `has_more=false`, and names exactly
+`from_offset`. The `emptyPages` cases in the fixture list the expected values.
 
 Continuation fingerprint and captured watermark fields are protocol-private.
-Clients carry them automatically between global READ pages and do not expose
-them as application resume tokens. Two consecutive `has_more=true` responses
-with the same applicable cursor position are a non-retryable stalled read even
-if private continuation values rotate. This permits one empty continuation page
-while bounding a malformed broker loop.
+Clients carry them from a global page with `has_more=true` to the next READ and
+do not expose them as application resume tokens. **Brokers through 0.5.4 also set
+them on the last page. A client that supports those brokers MUST drop them there,
+or its follow never sees a later event.** The broker answers `2008` BAD_REQUEST
+when they do not belong to the READ or were issued before the broker restarted;
+brokers through 0.5.4 answer `2006` with an indeterminate effect. In both cases
+the client omits both and starts a new read at its next offset. Two consecutive
+`has_more=true` responses with the same applicable cursor position are a
+non-retryable stalled read even if private continuation values rotate. This
+permits one empty continuation page while bounding a malformed broker loop.
 
 Cancellation, iterator return, reconnect failure, decode failure, and other
 terminal failures release a live subscription. Explicit unsubscribe operations
@@ -724,6 +760,11 @@ surface broker errors; automatic iterator disposal is best effort.
 [bytes]   route
 Response: status byte + data
 ```
+
+`route` names one resource. A selector with `*` as its area or resource, or an
+alias of one such as `stream://{realm}/**`, answers success without data.
+`stream://*/{area}/{resource}` answers `2002` INVALID_ROUTE. A malformed route,
+such as one with a fourth segment, answers `2003` INVALID_PATTERN.
 
 #### GET_METADATA Request
 
@@ -845,16 +886,16 @@ code from message wording.
 - 2055 = ERR_STREAM_FILTER_UNSUPPORTED_VERSION (read filter marker/version is not supported by this broker)
 - 2056 = ERR_STREAM_FILTER_INVALID_PAYLOAD (read filter payload malformed)
 - 2001 = ERR_UNAUTHORIZED
-- 2002 = ERR_INVALID_ROUTE (DROP names a scope it does not accept, or GET_METADATA a selector it does not support)
-- 2003 = ERR_INVALID_PATTERN (SUBSCRIBE or UNSUBSCRIBE names a malformed selector)
-- 2008 = ERR_BAD_REQUEST (undecodable BEGIN, READ, LAST, GET_METADATA, SUBSCRIBE, UNSUBSCRIBE, or DROP)
+- 2002 = ERR_INVALID_ROUTE (BEGIN or DROP names a route the operation does not accept, LAST or GET_METADATA a selector it does not support, or any of these or READ a reserved area `__realm__` or resource `__area__`, such as `stream://acme/__realm__/x`; this holds for an exact resource, while READ, LAST and GET_METADATA on `stream://acme/__realm__/*` succeed)
+- 2003 = ERR_INVALID_PATTERN (malformed selector in READ, LAST, GET_METADATA, SUBSCRIBE or UNSUBSCRIBE)
+- 2008 = ERR_BAD_REQUEST (undecodable payload, a field with an invalid value, a COMMIT without events, or a batch over the size limit)
 - 2004 = ERR_SUBSCRIPTION_LIMIT
 - 2006 = ERR_BACKEND_ERROR
 - 2007 = ERR_TIMEOUT (accepted, outcome indeterminate)
 - 2057 = ERR_READ_RESPONSE_TOO_LARGE (a single record's wire-encoded size alone exceeds `max_message_bytes` from HELLO and can never be returned by any READ call at that offset; this is distinct from `max_bytes` pagination, which stops a page early instead of failing)
 - 2005 = ERR_BUSY (retryable)
 
-`ERR_BUSY` means the domain mailbox was full and the request was never accepted. Nothing applied, so re-sending after a backoff is safe. `ERR_BACKEND_ERROR` and `ERR_TIMEOUT` have indeterminate effects; retry only when the operation is idempotent or after verifying its outcome. `ERR_TIMEOUT` retains the accepted operation's deadline failure class.
+`ERR_BUSY` means the domain mailbox was full and the request was never accepted. Nothing applied, so re-sending after a backoff is safe. `ERR_BACKEND_ERROR` and `ERR_TIMEOUT` have indeterminate effects; retry only when the operation is idempotent or after verifying its outcome. `ERR_TIMEOUT` retains the accepted operation's deadline failure class. To verify a COMMIT or DROP, use READ, LAST or GET_METADATA: the broker settles the earlier write before it serves them, so a success shows the final outcome, and they fail while storage cannot tell. A COMMIT retried in the same session never stores its events twice: it answers 2050 if the first one was applied.
 
 #### Acceptance Tests
 
@@ -880,9 +921,9 @@ unchanged. Full ACK and notification details are in
 
 Subscriptions are session-scoped. Reconnect creates a fresh registration;
 SUBSCRIBE is not a replay cursor. A well-formed selector unsupported by
-GET_METADATA returns `2002 INVALID_ROUTE`. SUBSCRIBE and UNSUBSCRIBE return
-`2003 INVALID_PATTERN` for a malformed selector; READ, LAST, and GET_METADATA
-may return another Stream error for one. None of these closes the session.
+GET_METADATA returns `2002 INVALID_ROUTE`. A malformed selector returns
+`2003 INVALID_PATTERN` from SUBSCRIBE, UNSUBSCRIBE, READ, LAST, and
+GET_METADATA. None of these closes the session.
 See [Stream notifications](stream-notifications.md) for selector examples and
 sequence recovery limits.
 

@@ -280,3 +280,19 @@ fn should_stop_group_retry_at_the_original_admission_deadline() {
         "group retried past its budget"
     );
 }
+
+#[test]
+fn should_name_the_route_family_that_stays_under_pressure() {
+    // Arrange
+    let store = store();
+    let events = single_event(b"placed");
+    let _budget = override_admission_budget(Duration::ZERO);
+    let _outcomes = inject_commit_outcomes([Some(memory_rejection())]);
+
+    // Act
+    let committed = store.commit_records(params("order-1", 0, &events));
+
+    // Assert
+    let error = committed.expect_err("storage never admits the commit");
+    assert!(error.ends_with("in route family 1"), "{error}");
+}

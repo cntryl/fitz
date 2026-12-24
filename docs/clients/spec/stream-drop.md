@@ -19,6 +19,7 @@ as Stream COMMIT; background configuration does not downgrade Sync.
 A successful response is exactly `[u8 status=0]`. Errors use the common
 [error envelope](error-codes.md). A timeout or indeterminate backend outcome
 does not establish that deletion failed; clients must not blindly retry.
+A later successful READ, LAST or GET_METADATA shows the final outcome.
 A repeated DROP also removes history appended since the earlier request.
 
 ## Selectors and authorization

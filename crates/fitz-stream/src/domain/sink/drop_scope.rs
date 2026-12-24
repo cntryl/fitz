@@ -54,11 +54,14 @@ impl StreamFamilyRuntime {
                 ),
             );
         }
-        match self.core.stream_store.drop_scope_with_deadline(
+        let counted = self.counted_events_in(scope);
+        let result = self.core.stream_store.drop_scope_with_deadline(
             scope,
             request.mode,
             envelope.deadline(),
-        ) {
+        );
+        self.uncount_dropped_events(counted.filter(|_| result.is_ok()));
+        match result {
             Ok(()) => {
                 self.forget_dropped_runtime_state(scope);
                 self.core.discard_drop_notifications(scope);
