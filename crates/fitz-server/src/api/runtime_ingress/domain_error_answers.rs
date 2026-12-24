@@ -32,6 +32,7 @@ pub(super) struct DomainErrorFrame<'a> {
     pub(super) correlation: Option<std::num::NonZeroU64>,
     /// Present only when an RPC REQUEST carries a complete 16-byte UUID.
     pub(super) rpc_request_id: Option<uuid::Uuid>,
+    pub(super) received_at: Instant,
 }
 
 impl<'a> DomainErrorFrame<'a> {
@@ -54,6 +55,21 @@ impl<'a> DomainErrorFrame<'a> {
             } else {
                 None
             },
+            received_at: dispatch.received_at,
+        }
+    }
+
+    /// Count an RPC call that ingress refuses. The RPC domain counts every call
+    /// that reaches it, and never learns of this one.
+    fn count_refused_call(&self) {
+        if !super::types_and_helpers::ingress_descriptor(self.domain)
+            .answers_with_terminal_reply(self.msg_type.as_u16())
+        {
+            return;
+        }
+        if let Ok(collector) = std::panic::catch_unwind(obs::metrics) {
+            crate::domains::rpc::RpcMetrics::new((*collector).clone())
+                .record_refused_request(self.received_at);
         }
     }
 }
@@ -136,6 +152,7 @@ impl DomainFrameDispatcher {
         &self,
         dispatch: &DomainDispatchRequest<'_>,
     ) -> Result<(), IngressDecision> {
+        DomainErrorFrame::for_dispatch(dispatch).count_refused_call();
         self.send_domain_error_response(
             dispatch,
             Self::unauthorized_error_code(dispatch.domain),
@@ -180,6 +197,7 @@ impl DomainFrameDispatcher {
             router,
             correlation,
             rpc_request_id,
+            received_at: _,
         } = frame;
         if let Some(operation) = request_telemetry::current()
             .as_ref()
@@ -259,6 +277,8 @@ impl DomainFrameDispatcher {
         // The session may stay open, so a client can repeat this at will. The
         // counter shows it without filling the log.
         obs::counter_inc(obs::METRIC_INGRESS_MALFORMED_REQUESTS);
+        let frame = DomainErrorFrame::for_dispatch(dispatch);
+        frame.count_refused_call();
         debug!(
             session_id = dispatch.session_id,
             domain = dispatch.domain.as_str(),
@@ -287,7 +307,7 @@ impl DomainFrameDispatcher {
             code,
             error,
         );
-        self.send_domain_error_frame(DomainErrorFrame::for_dispatch(dispatch), code, &message)
+        self.send_domain_error_frame(frame, code, &message)
     }
 
     /// Refuse a `PUBLISH` that is too large to be delivered to a subscriber.
@@ -364,6 +384,7 @@ impl DomainFrameDispatcher {
         backpressure_started_at: Instant,
     ) -> IngressDecision {
         Self::record_backpressure_exhausted(backpressure_started_at);
+        frame.count_refused_call();
         warn!(
             session_id = frame.session_id,
             domain = frame.domain.as_str(),

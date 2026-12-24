@@ -1,7 +1,8 @@
 use super::state_model::{
-    rpc_admin_snapshot_due, rpc_timeout_sweep_interval, RpcFamilyRuntime, RpcLiveCounts,
-    RpcPendingErrorDelivery, RpcState, RPC_FAMILY_FAILED_ERROR, RPC_TIMEOUT_ERROR,
+    rpc_admin_snapshot_due, rpc_timeout_sweep_interval, RpcCallEnd, RpcFamilyRuntime,
+    RpcLiveCounts, RpcPendingErrorDelivery, RpcState, RPC_FAMILY_FAILED_ERROR, RPC_TIMEOUT_ERROR,
 };
+use crate::domain::metrics::METRIC_CANCELLED_TOTAL;
 use crate::domain::protocol::{RpcClientRequest, RpcClientRequestIngress, RpcMessage};
 use fitz_core::runtime::envelope::ReplyClaim;
 use fitz_core::runtime::Envelope;
@@ -56,6 +57,35 @@ impl RpcFamilyRuntime<'_> {
         );
     }
 
+    /// Count the end of one call for its caller.
+    ///
+    /// Everything that ends a call goes through here exactly once. A worker can
+    /// hold the slot of an ended call for longer; freeing it counts nothing.
+    pub(super) fn count_call_end(&mut self, end: RpcCallEnd) {
+        let Some(metrics) = &self.core.metrics else {
+            return;
+        };
+        match end {
+            RpcCallEnd::Answered { received_at } => metrics.record_success(received_at),
+            RpcCallEnd::Failed { received_at } => metrics.record_failure(received_at),
+            RpcCallEnd::Cancelled => metrics.counter_inc(METRIC_CANCELLED_TOTAL),
+        }
+    }
+
+    /// Count the call that `error` ends, if it ends one.
+    pub(super) fn count_failed_call(&mut self, error: &RpcPendingErrorDelivery) {
+        if let Some(received_at) = error.ends_call_from {
+            self.count_call_end(RpcCallEnd::Failed { received_at });
+        }
+    }
+
+    /// Count the call of the current message if nothing accepted or ended it.
+    pub(super) fn count_refused_call(&mut self) {
+        if let Some(received_at) = self.undecided_call.take() {
+            self.count_call_end(RpcCallEnd::Failed { received_at });
+        }
+    }
+
     /// Discard the state of a family whose handler panicked and answer its callers.
     ///
     /// Nothing remains that could time these calls out later, so this is their
@@ -73,13 +103,19 @@ impl RpcFamilyRuntime<'_> {
         self.refresh_metrics_gauges();
         self.sync_admin_snapshot();
         for caller in abandoned {
-            if handled.is_some_and(|call| call.is_from(&caller) && !call.reply_claim.try_claim()) {
-                continue;
+            if let Some(call) = handled.filter(|call| call.is_from(&caller)) {
+                // It was already waiting, so it is counted with the others.
+                self.undecided_call = None;
+                if !call.reply_claim.try_claim() {
+                    self.count_failed_call(&caller);
+                    continue;
+                }
             }
             let _ = catch_unwind(AssertUnwindSafe(|| {
                 self.answer_failed_family_caller(caller);
             }));
         }
+        self.count_refused_call();
     }
 
     fn answer_failed_family_caller(&mut self, caller: RpcPendingErrorDelivery) {

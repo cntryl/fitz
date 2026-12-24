@@ -212,6 +212,7 @@ impl RpcState {
                         correlation_id: key.correlation_id,
                         caller_session_id: pending.dispatch_info.caller_session_id,
                         caller_inbox_addr,
+                        ends_call_from: Some(pending.dispatch_info.submitted_at_instant),
                     });
                 } else {
                     closed_caller_drops = closed_caller_drops.saturating_add(1);
@@ -229,6 +230,7 @@ impl RpcState {
                 correlation_id: key.correlation_id,
                 caller_session_id: queued.caller_session_id,
                 caller_inbox_addr: queued.caller_inbox_addr,
+                ends_call_from: Some(queued.submitted_at_instant),
             });
         }
 

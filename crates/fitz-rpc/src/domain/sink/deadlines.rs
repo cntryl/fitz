@@ -33,6 +33,7 @@ impl RpcFamilyRuntime<'_> {
                     correlation_id: request.correlation_id,
                     caller_session_id: pending.dispatch_info.caller_session_id,
                     caller_inbox_addr,
+                    ends_call_from: Some(pending.dispatch_info.submitted_at_instant),
                 }],
                 crate::wire::error_codes::rpc::ERR_TIMEOUT,
                 RPC_BUDGET_EXPIRED_ERROR,

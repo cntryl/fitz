@@ -693,10 +693,12 @@ impl RpcPendingTable {
         session_id: u64,
     ) -> RpcPendingCleanupResult {
         let mut cleanup = self.remove_matching(|pending| pending.worker_session_id == session_id);
+        let ended_calls = cleanup.disconnect_deliveries.len();
         // A session that called itself is gone as a caller too.
         cleanup
             .disconnect_deliveries
             .retain(|delivery| delivery.caller_session_id != session_id);
+        cleanup.own_calls = ended_calls - cleanup.disconnect_deliveries.len();
         cleanup
     }
 
@@ -732,6 +734,7 @@ impl RpcPendingTable {
                     correlation_id: key.correlation_id,
                     caller_session_id: pending.dispatch_info.caller_session_id,
                     caller_inbox_addr,
+                    ends_call_from: Some(pending.dispatch_info.submitted_at_instant),
                 });
             }
         }
@@ -739,6 +742,7 @@ impl RpcPendingTable {
             routes,
             removed_pending: keys.len(),
             disconnect_deliveries,
+            own_calls: 0,
         }
     }
 

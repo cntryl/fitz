@@ -89,6 +89,10 @@ pub(in crate::domain::sink) struct RpcLiveCounts {
 pub(in crate::domain::sink) struct RpcFamilyRuntime<'a> {
     pub(in crate::domain::sink) core: &'a mut RpcFamilyState,
     pub(in crate::domain::sink) active: &'a AtomicBool,
+    /// Arrival of the call that the current message asks for. It is taken when
+    /// the call is queued, given to a worker, or counted as ended. What is left
+    /// once the message has been handled was refused.
+    pub(in crate::domain::sink) undecided_call: Option<Instant>,
 }
 
 pub struct RpcDomain {

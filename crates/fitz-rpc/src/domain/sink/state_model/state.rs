@@ -408,6 +408,7 @@ impl RpcState {
         let (ended_calls, cancellations) =
             self.end_detached_calls(detached, now + cancellation_grace);
         let queued_removed = self.cleanup_queued_session(session_id);
+        let cancelled_calls = worker_cleanup.own_calls + detached_callers + queued_removed;
 
         for family in affected_families {
             self.refresh_ready_routes_for_family(family);
@@ -422,6 +423,7 @@ impl RpcState {
         RpcSessionCleanupResult {
             removed_registrations: removed_registration_ids.len(),
             detached_callers,
+            cancelled_calls,
             removed_pending: worker_cleanup.removed_pending + ended_calls + queued_removed,
             pending_len: self.live_request_count(),
             disconnect_deliveries: worker_cleanup.disconnect_deliveries,
@@ -477,6 +479,7 @@ impl RpcState {
                 correlation_id: key.correlation_id,
                 caller_session_id: pending.dispatch_info.caller_session_id,
                 caller_inbox_addr: pending.dispatch_info.caller_inbox_addr.clone()?,
+                ends_call_from: Some(pending.dispatch_info.submitted_at_instant),
             })
         });
         let queued = self
@@ -486,6 +489,7 @@ impl RpcState {
                 correlation_id: key.correlation_id,
                 caller_session_id: queued.caller_session_id,
                 caller_inbox_addr: queued.caller_inbox_addr.clone(),
+                ends_call_from: Some(queued.submitted_at_instant),
             });
         dispatched.chain(queued).collect()
     }
@@ -559,6 +563,7 @@ impl RpcState {
     ) -> RpcRequestDispatch {
         self.dispatch_or_queue_request_with_deadline(
             request,
+            Instant::now(),
             None,
             caller_session_id,
             caller_inbox_addr,
@@ -573,6 +578,7 @@ impl RpcState {
     pub(in crate::domain::sink) fn dispatch_or_queue_request_with_deadline(
         &mut self,
         request: crate::domain::protocol::RpcRequest,
+        received_at: Instant,
         deadline: Option<Instant>,
         caller_session_id: u64,
         caller_inbox_addr: RouteAddress,
@@ -641,12 +647,13 @@ impl RpcState {
         );
         match action {
             DispatchAction::Queue => {
-                let queued = RpcQueuedRequest::from_request(
+                let mut queued = RpcQueuedRequest::from_request(
                     request,
                     caller_session_id,
                     caller_inbox_addr,
                     expires_at,
                 );
+                queued.submitted_at_instant = received_at;
                 self.pending
                     .track_queued_for_family(family, correlation_id, queued);
                 self.mark_route_ready_if_eligible(family, &route);
@@ -660,17 +667,16 @@ impl RpcState {
                 }
             }
             DispatchAction::Dispatch(registration) => {
-                self.pending.track_pending_for_family(
-                    family,
-                    correlation_id,
-                    RpcPendingRequest::from_dispatch(
-                        &request,
-                        caller_session_id,
-                        caller_inbox_addr,
-                        &registration,
-                        expires_at,
-                    ),
+                let mut pending = RpcPendingRequest::from_dispatch(
+                    &request,
+                    caller_session_id,
+                    caller_inbox_addr,
+                    &registration,
+                    expires_at,
                 );
+                pending.dispatch_info.submitted_at_instant = received_at;
+                self.pending
+                    .track_pending_for_family(family, correlation_id, pending);
                 RpcRequestDispatch::Immediate {
                     request,
                     registration,

@@ -50,6 +50,7 @@ pub(in crate::domain::sink) struct RpcPendingDispatchInfo {
     pub(in crate::domain::sink) caller_session_id: u64,
     pub(in crate::domain::sink) caller_inbox_addr: Option<RouteAddress>,
     pub(in crate::domain::sink) registration_id: RpcRegistrationId,
+    /// When the broker received the request.
     pub(in crate::domain::sink) submitted_at_instant: Instant,
     /// The caller's `trace_context`, held until the request reaches a worker.
     pub(in crate::domain::sink) trace_context: Option<bytes::Bytes>,
@@ -192,6 +193,20 @@ pub(in crate::domain::sink) struct RpcPendingErrorDelivery {
     pub(in crate::domain::sink) correlation_id: uuid::Uuid,
     pub(in crate::domain::sink) caller_session_id: u64,
     pub(in crate::domain::sink) caller_inbox_addr: RouteAddress,
+    /// Arrival of the call that this error ends for its caller. `None` for an
+    /// error that ends no call, such as one sent to a worker.
+    pub(in crate::domain::sink) ends_call_from: Option<Instant>,
+}
+
+/// How a call ended for its caller.
+#[derive(Clone, Copy)]
+pub(in crate::domain::sink) enum RpcCallEnd {
+    /// The worker's final response was handed to the caller.
+    Answered { received_at: Instant },
+    /// The broker ended the call with an error.
+    Failed { received_at: Instant },
+    /// The caller cancelled the call or disconnected.
+    Cancelled,
 }
 
 pub(in crate::domain::sink) struct RpcPendingCleanupResult {
@@ -199,12 +214,16 @@ pub(in crate::domain::sink) struct RpcPendingCleanupResult {
     pub(in crate::domain::sink) routes: Vec<(fitz_core::runtime::routing::RouteFamily, Route)>,
     pub(in crate::domain::sink) removed_pending: usize,
     pub(in crate::domain::sink) disconnect_deliveries: Vec<RpcPendingErrorDelivery>,
+    /// Calls that the disconnected worker had made to itself.
+    pub(in crate::domain::sink) own_calls: usize,
 }
 
 #[derive(Default)]
 pub(in crate::domain::sink) struct RpcSessionCleanupResult {
     pub(in crate::domain::sink) removed_registrations: usize,
     pub(in crate::domain::sink) detached_callers: usize,
+    /// Calls that ended because the session was their caller.
+    pub(in crate::domain::sink) cancelled_calls: usize,
     pub(in crate::domain::sink) removed_pending: usize,
     pub(in crate::domain::sink) pending_len: usize,
     pub(in crate::domain::sink) disconnect_deliveries: Vec<RpcPendingErrorDelivery>,
@@ -248,6 +267,21 @@ pub(in crate::domain::sink) enum RpcCancellationDisposition {
     WorkerFinished,
     AlreadyCancelled,
     UnauthorizedOrUnknown,
+}
+
+impl RpcCancellationDisposition {
+    /// Whether this cancellation ended the call for its caller. A worker that
+    /// cannot be told goes on with it.
+    pub(in crate::domain::sink) fn ends_call(self) -> bool {
+        match self {
+            Self::QueuedRemoved | Self::WorkerFinished => true,
+            Self::Dispatched {
+                supports_cancellation,
+                ..
+            } => supports_cancellation,
+            Self::AlreadyCancelled | Self::UnauthorizedOrUnknown => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
