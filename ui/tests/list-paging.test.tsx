@@ -5,6 +5,7 @@ import DomainInventoryPage from "@/components/shared/domain-inventory-page";
 import { setRouteSearchQuery } from "@/components/shared/domain-resource-inventory-table";
 import { queueService } from "@/features/queue/queue-service";
 import { resourceService } from "@/features/resource/resource-service";
+import { mockFitzResponse } from "../dev/mock-api";
 
 const mocks = vi.hoisted(() => {
   const domains = ["Lease", "Schedule", "Notice", "Rpc", "Queue"];
@@ -186,5 +187,35 @@ describe("the search of a domain page", () => {
 
     // Assert
     expect(window.location.search).toBe("");
+  });
+});
+
+interface MockPage {
+  readonly next_cursor?: string;
+  readonly resources: readonly { readonly resource: string }[];
+}
+
+function isMockPage(value: unknown): value is MockPage {
+  return typeof value === "object" && value !== null && "resources" in value;
+}
+
+function mockPage(query: string): MockPage {
+  const list = "/api/v1/2/lease/realms/acme/areas/payments/resources";
+  const body: unknown = JSON.parse(mockFitzResponse("GET", `${list}?${query}`)?.body ?? "null");
+  if (!isMockPage(body)) throw new Error("Expected a page of resources");
+  return body;
+}
+
+describe("the mock broker", () => {
+  it("pages a name list from its cursor", () => {
+    // Arrange
+    const first = mockPage("limit=1");
+
+    // Act
+    const second = mockPage(`limit=1&cursor=${first.next_cursor}`);
+
+    // Assert
+    expect(second.resources).toHaveLength(1);
+    expect(second.resources).not.toEqual(first.resources);
   });
 });
