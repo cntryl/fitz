@@ -30,6 +30,7 @@ pub(crate) const FLOOR_BYTES: usize = 8 * 1024;
 
 /// How long an RPC response or a cancellation waits in its connection for room.
 const RESULT_PATIENCE: Duration = Duration::from_secs(5);
+const RESULT_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Whose limit refuses a frame or a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,10 +75,19 @@ enum Kind {
     /// connection. Accepting one leads to a reply of the same size, which must
     /// find room.
     Result,
-    /// A cancellation for a worker: a few bytes, and one at most for each call.
+    /// A cancellation for a worker, or the answer to one from a caller. Each has
+    /// a few bytes, so the message slots of the session bound them.
     Stop,
     /// A reply. Refusing it costs the session its connection.
     Required,
+}
+
+impl Kind {
+    /// Whether the frame leaves room for the other sessions of its family, and
+    /// is refused before the family is full.
+    fn shares_the_family(self) -> bool {
+        matches!(self, Self::Ordinary | Self::Call)
+    }
 }
 
 impl TransportLimits {
@@ -237,7 +247,7 @@ impl BufferBudget {
         }
         let deadline = tokio::time::Instant::now() + RESULT_PATIENCE;
         while tokio::time::Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(2)).await;
+            tokio::time::sleep(RESULT_RETRY_INTERVAL).await;
             if let Ok(frame) = self.incoming(frame.clone()) {
                 return Some(frame);
             }
@@ -273,11 +283,17 @@ impl BufferBudget {
     /// Whether a call for the client would find room now. Encoding it copies it.
     pub(crate) fn has_room_for_call(&self, bytes: usize) -> bool {
         let limits = &self.0.limits;
-        let held = self.0.outgoing.load(Relaxed).saturating_add(bytes);
-        let of_family = self.0.share().1.load(Relaxed);
+        let held = self.0.outgoing.load(Relaxed);
+        let with_call = held.saturating_add(bytes);
+        if with_call > limits.calls() {
+            return false;
+        }
+        let (_, family, family_limit) = self.0.share();
+        let of_family = family.load(Relaxed);
         let of_broker = self.0.broker.held.load(Relaxed);
-        held <= limits.calls()
-            && (held <= FLOOR_BYTES || of_family + of_broker < limits.of_broker(Kind::Call))
+        with_call <= FLOOR_BYTES
+            || (held + of_family < family_limit
+                && of_family + of_broker < limits.of_broker(Kind::Call))
     }
 
     /// Whether the broker should start another request of this session. While
@@ -315,10 +331,8 @@ impl BufferBudget {
     /// together are not one. Between them, the counts taken from one level can
     /// be out of date when the next one uses them. That can make a share a
     /// little larger or smaller than an equal part, but not break a limit. A
-    /// frame that is refused by the broker also counts in its family for a
-    /// moment, so that family can look larger by the messages that are being
-    /// refused. A required frame only notices this if its family is that close to
-    /// its part of the ceiling.
+    /// frame that the broker refuses counts in no family, unless the last room
+    /// went to another thread at that moment.
     fn reserve(
         &self,
         direction: Direction,
@@ -356,15 +370,15 @@ impl BufferBudget {
             Share::Floor | Share::Strangers => Kind::Ordinary,
         };
         let broker_limit = limits.of_broker(kind);
+        let of_all = &account.broker.held;
         let of_family = family
             .try_update(Relaxed, Relaxed, |of_family| {
-                (kind != Kind::Ordinary || held + of_family < family_limit)
-                    .then_some(of_family + bytes)
+                let room = of_family + of_all.load(Relaxed) < broker_limit
+                    && (!kind.shares_the_family() || held + of_family < family_limit);
+                room.then_some(of_family + bytes)
             })
             .map_err(|_| Full::Shared)?;
-        account
-            .broker
-            .held
+        of_all
             .try_update(Relaxed, Relaxed, |of_broker| {
                 (of_family + of_broker < broker_limit).then_some(of_broker + bytes)
             })
@@ -375,6 +389,20 @@ impl BufferBudget {
         reservation.share = share;
         Ok(reservation)
     }
+}
+
+/// A session whose family has no room left, and the replies that take the room.
+#[cfg(test)]
+pub(crate) fn session_without_room() -> (BufferBudget, Vec<Bytes>) {
+    let limits = TransportLimits::new(64 * 1024, 512 * 1024);
+    let broker = Arc::new(BrokerBudget::new(limits));
+    let session = || {
+        let session = BufferBudget::new(broker.clone());
+        session.join_family(1);
+        session
+    };
+    let reply = || session().outgoing(vec![0; 16 * 1024].into(), |_| true).ok();
+    (session(), std::iter::from_fn(reply).collect())
 }
 
 impl Default for BufferBudget {

@@ -179,7 +179,10 @@ impl TcpHandler {
             let frame = match self.buffer_budget.incoming(frame.clone()) {
                 Ok(frame) => frame,
                 Err(full) => {
-                    let Some(frame) = self.buffer_budget.incoming_later(&frame).await else {
+                    let waiting = self.outbound.as_ref().map(|sink| sink.wait_for_room());
+                    let later = self.buffer_budget.incoming_later(&frame).await;
+                    drop(waiting);
+                    let Some(frame) = later else {
                         self.reject_unqueued_frame(&frame, received_at, full)?;
                         continue;
                     };
@@ -535,6 +538,38 @@ mod tests {
 
         // Assert
         assert_eq!([taken, ended], [Some(received_at), None]);
+    }
+
+    #[tokio::test]
+    async fn should_let_an_rpc_response_wait_until_there_is_room() {
+        // Arrange
+        use crate::api::outbound::SessionOutboundSink;
+        use crate::runtime::router::MailboxSink as _;
+        let wait = Duration::from_millis(100);
+        let (mut handler, mut rx) = test_handler().await;
+        let (budget, held) = crate::api::buffer_budget::session_without_room();
+        handler.buffer_budget = budget;
+        let (tx, _outbound) = mpsc::channel(1);
+        let sink = Arc::new(SessionOutboundSink::new(tx));
+        let handler = handler.with_outbound(sink.clone());
+        let mut response = vec![7; 16 * 1024];
+        response[..2].copy_from_slice(&303_u16.to_be_bytes());
+        let mut buffer = BytesMut::new();
+        append_record(&mut buffer, &response);
+
+        // Act
+        let mut forwarding =
+            std::pin::pin!(handler.forward_complete_frames(&mut buffer, Instant::now()));
+        let while_full = tokio::time::timeout(wait, forwarding.as_mut()).await;
+        drop(held);
+        let forwarded = forwarding.await;
+
+        // Assert
+        assert!(while_full.is_err());
+        assert_eq!(forwarded, Ok(()));
+        assert_eq!(rx.recv().await.unwrap().frame, response);
+        // A cleanup acknowledgement behind it gets this time on top.
+        assert!(sink.frame_loop_busy_time(Instant::now()).unwrap() >= wait / 2);
     }
 
     #[tokio::test]

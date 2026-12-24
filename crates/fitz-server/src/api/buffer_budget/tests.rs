@@ -571,3 +571,58 @@ async fn should_refuse_a_request_without_letting_it_wait() {
     assert_eq!(taken, None);
     assert_eq!(started.elapsed(), Duration::ZERO);
 }
+
+/// 18 workers alone could hold the 72 MiB of the family in calls they do not read.
+#[test]
+fn should_leave_room_for_a_call_beside_many_workers_that_do_not_read() {
+    // Arrange
+    const CALL: usize = 128 * KIB;
+    let limits = TransportLimits::for_message_limit(1024 * KIB);
+    let broker = Arc::new(BrokerBudget::new(limits));
+    let call = message(302, CALL);
+    let stuck: Vec<_> = (0..20).map(|_| session(&broker, 1)).collect();
+    let _unread: Vec<Vec<_>> = stuck
+        .iter()
+        .map(|worker| std::iter::from_fn(|| worker.outgoing(call.clone(), |_| true).ok()).collect())
+        .collect();
+    let unread_bytes = family_bytes(&broker, 1);
+    let healthy = session(&broker, 1);
+
+    // Act
+    let expected = healthy.has_room_for_call(CALL);
+    let taken = healthy.outgoing(call, |_| true);
+
+    // Assert
+    assert!(unread_bytes > 71 * 1024 * KIB);
+    assert_eq!([expected, taken.is_ok()], [true, true]);
+}
+
+/// Every response that waits tries again and again. Together they would take the
+/// room of the replies that have to leave before one of them fits.
+#[test]
+fn should_not_count_a_frame_in_its_family_while_there_is_no_room_for_it() {
+    // Arrange
+    let broker = broker();
+    let _held = fill_to_the_ceiling(&broker);
+    let worker = session(&broker, 1);
+    let response = rpc_response(SESSION / 2);
+    let trying = std::sync::atomic::AtomicBool::new(true);
+
+    // Act
+    let most = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for _ in 0..100_000 {
+                assert!(worker.incoming(response.clone()).is_err());
+            }
+            trying.store(false, SeqCst);
+        });
+        let mut most = 0;
+        while trying.load(SeqCst) {
+            most = most.max(family_bytes(&broker, 1));
+        }
+        most
+    });
+
+    // Assert
+    assert_eq!(most, 0);
+}

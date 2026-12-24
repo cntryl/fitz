@@ -87,7 +87,7 @@ above 4 MiB. Nothing else configures them.
 | --- | --- | --- |
 | Each direction of a session, always free | 8 KiB | 8 KiB |
 | Each direction of a session, at most | 8 MiB | 2 _m_, if that is more |
-| RPC calls that wait for one worker connection | 4 MiB of its 8 MiB | _m_, if that is more |
+| A worker connection that gets another RPC call, with all it has not read | 4 MiB | _m_, if that is more |
 | All connections that have not authenticated yet | 32 MiB | _m_, if that is more |
 | All sessions of one route family | 72 MiB | the limit of a direction, plus 64 MiB or, if that is more, 2 _m_ |
 | The broker | 144 MiB | twice the limit of a family |
@@ -105,15 +105,23 @@ Replies, RPC responses and cancellations cannot be refused without losing an
 outcome. The limit of the family does not apply to them, only the limit of their
 session and the last two rows of the table, by the same rule: one family can hold
 108 MiB with them, and two families 72 MiB each. Responses stop earlier than
-replies, because each one becomes a reply to its caller. Cancellations on their way
-to a worker are a few bytes each and count only for its session.
+replies, because each one becomes a reply to its caller. The broker's own messages
+about cancellations (305), to workers and to callers, count only for their session.
+They have a few bytes each, so its 1,000 message slots bound them.
 
 An RPC call for a worker can wait in the RPC domain instead. It finds no room when
-the family is full, when calls already hold half of what the worker's connection may
-hold, or when half of its message slots are in use. The other half stays free for
-replies and cancellations. Such a call goes to another worker or waits until its
-deadline, and `fitz_rpc_worker_queue_full_total` counts each time a worker had no
-room.
+the worker's connection holds as much as its family has free, when it would hold more
+than half of its 8 MiB with the call, or when half of its message slots are in use.
+All messages that the worker has not read count for this, not only calls. The other
+half stays free for replies and cancellations. Such a call goes to another worker or
+waits until its deadline, and `fitz_rpc_worker_queue_full_total` counts each time a
+worker had no room.
+
+**Calls that wait in the RPC domain are limited by number, not by bytes**: 1,000 for
+a route and 4,096 in the broker. With messages of 1 MiB that is up to 1 GiB for a
+route and 4 GiB in the broker (calculated, not measured), on top of the limits in the
+table. A limit in bytes is planned
+([#810](https://github.com/cntryl/fitz/issues/810)).
 
 A frame is accepted as a whole, so each shared limit can be exceeded by one
 message. **With 1,000 connections and the default message limit, waiting frames
@@ -145,7 +153,8 @@ When a limit is reached:
   is open, every publish reaches Notice, counts there, or is answered with BUSY.
 - A live notification is dropped for that subscriber.
 - An RPC response or a cancellation from a client waits up to 5 seconds for room.
-  The broker reads nothing else from that connection meanwhile.
+  The broker reads nothing else from that connection meanwhile. This is only for the
+  limits in bytes, not for the 1,000 message slots of the connection.
 - A session closes when a reply finds no room, or an RPC response or a cancellation
   still finds none, which leaves its outstanding outcomes indeterminate. This happens
   to a session that holds 8 MiB itself, and to sessions of a family that holds its

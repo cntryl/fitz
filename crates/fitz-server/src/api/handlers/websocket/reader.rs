@@ -59,7 +59,10 @@ where
                         // Pongs are not read while the frame waits, but the
                         // client has just shown that it is there.
                         context.client_is_alive();
-                        let Some(frame) = context.budget.incoming_later(&frame).await else {
+                        let waiting = context.sink.wait_for_room();
+                        let later = context.budget.incoming_later(&frame).await;
+                        drop(waiting);
+                        let Some(frame) = later else {
                             reject(&frame, full)?;
                             continue;
                         };
@@ -139,5 +142,48 @@ mod tests {
 
         // Assert
         assert_eq!([taken, ended], [Some(frame.received_at), None]);
+    }
+
+    #[tokio::test]
+    async fn should_let_an_rpc_response_wait_until_there_is_room() {
+        // Arrange
+        let wait = std::time::Duration::from_millis(100);
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let mut client = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        let server = WebSocketStream::from_raw_socket(server, Role::Server, None).await;
+        let (_, mut receiver) = server.split();
+        let (outbound, _outbound) = mpsc::channel(1);
+        let (frames, mut queued) = mpsc::channel(1);
+        let (control, _control) = mpsc::channel(1);
+        let sink = SessionOutboundSink::new(outbound);
+        let (budget, held) = crate::api::buffer_budget::session_without_room();
+        let context = ReaderContext {
+            config: &IngressConfig::default(),
+            budget,
+            frames,
+            control: &control,
+            last_pong: &Arc::default(),
+            monotonic_origin: &Arc::new(Instant::now()),
+            session_id: 7,
+            sink: &sink,
+        };
+        let mut response = vec![7; 16 * 1024];
+        response[..2].copy_from_slice(&303_u16.to_be_bytes());
+        let frame = Message::Binary(response.clone().into());
+        client.send(frame).await.expect("send response");
+        client.close(None).await.expect("close connection");
+
+        // Act
+        let mut reading = std::pin::pin!(read_frames(&mut receiver, context));
+        let while_full = tokio::time::timeout(wait, reading.as_mut()).await;
+        drop(held);
+        let read = reading.await;
+
+        // Assert
+        assert!(while_full.is_err());
+        assert_eq!(read, Ok(()));
+        assert_eq!(queued.recv().await.expect("response").frame, response);
+        // A cleanup acknowledgement behind it gets this time on top.
+        assert!(sink.frame_loop_busy_time(Instant::now()).unwrap() >= wait / 2);
     }
 }

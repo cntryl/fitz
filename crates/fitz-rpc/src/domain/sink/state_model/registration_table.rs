@@ -172,20 +172,39 @@ impl RegistrationTable {
         any
     }
 
+    fn session_has_credit(&self, session_id: u64) -> bool {
+        self.by_session
+            .get(&session_id)
+            .into_iter()
+            .flatten()
+            .filter_map(|key| self.by_id.get(self.by_registration.get(key)?))
+            .any(RpcWorker::is_available)
+    }
+
     /// Frees a slot of a registration, and shows that its worker still works.
+    /// Returns the family if calls that wait can go to that worker again. The slot
+    /// may do that for this registration, and an end of the full mark for each one
+    /// of the worker.
     pub(in crate::domain::sink) fn release_slot(
         &mut self,
         registration_id: RpcRegistrationId,
         latency_us: Option<u64>,
     ) -> Option<RouteFamily> {
-        let was_available = self.is_available(registration_id);
         let registration = self.by_id.get_mut(&registration_id)?;
+        let had_credit = registration.is_available();
         if let Some(latency_us) = latency_us {
             registration.record_completion(latency_us);
         }
         registration.release_slot();
-        self.full_sessions.remove(&registration.session_id);
-        (!was_available && registration.is_available()).then_some(*registration.addr.family())
+        let has_credit = registration.is_available();
+        let family = *registration.addr.family();
+        let session_id = registration.session_id;
+        let takes_calls = if self.full_sessions.remove(&session_id) {
+            self.session_has_credit(session_id)
+        } else {
+            has_credit && !had_credit
+        };
+        takes_calls.then_some(family)
     }
 
     pub(in crate::domain::sink) fn insert(

@@ -72,6 +72,36 @@ async fn outcomes(caller: &mut TcpRpcConnector, calls: usize) -> Vec<u16> {
     outcomes
 }
 
+/// What the admin API exports for `fitz_rpc_worker_queue_full_total`.
+async fn exported_full_queues(server: &TestServer) -> f64 {
+    let client = reqwest::Client::builder().no_proxy().build();
+    let page = format!("http://{}/api/v1/all/metrics", server.ws_addr);
+    let answer = client.expect("client").get(page).send().await;
+    let body = answer.expect("metrics").text().await.expect("body");
+    let metrics: serde_json::Value = serde_json::from_str(&body).expect("JSON");
+    let samples = metrics["samples"].as_array().expect("samples");
+    samples
+        .iter()
+        .find(|sample| sample["name"] == "fitz_rpc_worker_queue_full_total")
+        .map_or(0.0, |sample| sample["value"].as_f64().expect("value"))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn should_export_how_often_a_worker_had_no_room_for_a_call() {
+    // Arrange
+    std::env::set_var("FITZ_ADMIN_AUTH_MODE", "open");
+    let server = TestServer::start().await.expect("start server");
+    let _stuck = subscribe(connect(&server).await, 60).await;
+    let mut caller = connect(&server).await;
+    let before = exported_full_queues(&server).await;
+
+    // Act
+    send_large_calls(&server, &mut caller, 60).await;
+
+    // Assert
+    assert!(exported_full_queues(&server).await > before);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn should_finish_every_call_of_a_worker_that_pauses_with_a_full_queue() {
     // Arrange
@@ -124,7 +154,7 @@ async fn should_serve_calls_next_to_a_worker_that_does_not_read() {
     let server = TestServer::start().await.expect("start server");
     let _stuck = subscribe(connect(&server).await, 60).await;
     let mut filler = connect(&server).await;
-    send_large_calls(&server, &mut filler, 30).await;
+    send_large_calls(&server, &mut filler, 60).await;
     let healthy = subscribe(connect(&server).await, 60).await;
     let working = tokio::spawn(serve(healthy, 4));
     let mut caller = connect(&server).await;
@@ -157,6 +187,10 @@ async fn should_keep_every_reading_client_when_large_calls_need_more_room_than_t
         tokio::spawn(serve(worker, LARGEST - KIB));
     }
 
+    let full_queues =
+        || fitz::observability::metrics().counter_get("fitz_rpc_worker_queue_full_total");
+    let full_queues_before = full_queues();
+
     // Act
     let mut callers = tokio::task::JoinSet::new();
     for _ in 0..CALLERS {
@@ -184,4 +218,5 @@ async fn should_keep_every_reading_client_when_large_calls_need_more_room_than_t
     let done: Vec<_> = ended.iter().map(|end| end.as_ref().map(|e| e.1)).collect();
     assert_eq!(done, vec![Ok(CALLS); CALLERS]);
     assert_eq!(server.runtime.session_count(), CALLERS + WORKERS);
+    assert!(full_queues() > full_queues_before, "no limit was reached");
 }

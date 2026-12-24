@@ -82,10 +82,12 @@ while the worker read normally.
   another worker with room, or waits.
 - Callers therefore see fewer `6005` and `6050`. When all workers are slow, a call can
   end with `6007` at its deadline instead of with an immediate `6005`.
-- Waiting calls count as pending. `6005` still answers when too many calls wait.
+- Waiting calls count as pending. `6005` still answers when too many calls wait. Their
+  number is limited, not their bytes, so large calls to slow workers can use more
+  memory than before. See [resource limits](resource-limits.md#transport-byte-admission).
 - A worker connection holds at most 4 MiB of calls that it has not read, or one
   message if that limit is larger.
-- `fitz_rpc_worker_queue_full_total` shows workers that read too slowly.
+- `fitz_rpc_worker_queue_full_total` counts how often a worker had no room for a call.
 - A worker that takes nothing at all is disconnected after a minute, as described
   above.
 

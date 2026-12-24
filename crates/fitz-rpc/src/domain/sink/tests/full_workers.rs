@@ -103,11 +103,15 @@ impl Broker {
     }
 
     fn register(&self, session: u64, route: &str) {
+        self.register_with(session, route, 1);
+    }
+
+    fn register_with(&self, session: u64, route: &str, max_concurrent: usize) {
         self.sink.register_registration_for_tests(RpcWorker::new(
             RouteAddress::new(family(), Route::new(route)),
             session_inbox_address(family(), session),
             session,
-            1,
+            max_concurrent,
         ));
     }
 
@@ -222,6 +226,29 @@ fn should_offer_a_held_call_to_a_full_worker_that_finishes_another() {
 
     // Assert
     assert_eq!(*broker.first.calls.lock(), [running, held]);
+}
+
+/// The worker has lowered its limit for the route of the call that it finishes, so
+/// that route takes no call yet. The other one does.
+#[test]
+fn should_offer_a_held_call_when_a_full_worker_finishes_one_of_a_route_over_its_limit() {
+    // Arrange
+    let [busy, other] = ["rpc://acme/work/busy/run", "rpc://acme/work/other/run"];
+    let broker = Broker::new(|sink| sink);
+    broker.register_with(FIRST, busy, 3);
+    broker.register(FIRST, other);
+    let running = [busy; 3].map(|route| broker.call_route(route));
+    broker.register_with(FIRST, busy, 1);
+    broker.first.set_full(true);
+    let held = broker.call_route(other);
+    broker.first.set_full(false);
+
+    // Act
+    broker.answer(FIRST, running[0]);
+
+    // Assert
+    let [first, second, third] = running;
+    assert_eq!(*broker.first.calls.lock(), [first, second, third, held]);
 }
 
 #[test]

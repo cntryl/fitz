@@ -345,7 +345,7 @@ impl RpcFamilyRuntime<'_> {
     fn hold_refused_call(&mut self, req: &RpcRequest, worker_session_id: u64) -> bool {
         let held = self.core.state.hold_refused_call(req, worker_session_id);
         if held {
-            self.counter_inc("rpc_worker_queue_full_total");
+            self.counter_inc(crate::domain::metrics::METRIC_WORKER_QUEUE_FULL_TOTAL);
             tracing::debug!(
                 domain = "rpc",
                 correlation_id = %req.correlation_id,

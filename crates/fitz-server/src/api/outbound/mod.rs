@@ -89,6 +89,12 @@ impl SessionOutboundSink {
     pub(crate) fn begin_frame(&self) -> frame_loop::FrameLoopBusy<'_> {
         self.frame_loop.begin_frame(Instant::now())
     }
+
+    /// Marks this session busy until the returned guard drops: its connection reads
+    /// nothing while a frame waits for room.
+    pub(crate) fn wait_for_room(&self) -> frame_loop::WaitingForRoom<'_> {
+        self.frame_loop.wait_for_room(Instant::now())
+    }
 }
 
 impl SessionOutboundSink {
