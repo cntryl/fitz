@@ -178,6 +178,9 @@ impl QueueActor {
                 ReserveWireBudgetDecision::Skip => continue,
                 decision => {
                     budget_exhausted = decision == ReserveWireBudgetDecision::Stop;
+                    if budget_exhausted && prepared.is_empty() {
+                        self.refused_head = Some(id);
+                    }
                     break;
                 }
             };

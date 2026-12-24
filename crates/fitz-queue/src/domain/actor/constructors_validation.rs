@@ -140,6 +140,7 @@ impl QueueActor {
             index_meta_written: false,
             recovery_path: RecoveryPath::Empty,
             ready_arrived: false,
+            refused_head: None,
             clock,
             max_attempts,
             retention: super::super::retention::QueueRetention::default(),
@@ -154,6 +155,8 @@ impl QueueActor {
 
         actor.recover_from_store()?;
         actor.learn_oldest_times();
+        // A wildcard can have been refused before the queue left memory.
+        actor.refused_head = actor.first_ready();
         Ok(actor)
     }
 }

@@ -4,6 +4,7 @@
 use super::actor_delivery::decode_routed_reserve_response;
 use super::client_bench::*;
 use super::*;
+use crate::domain::QueueActor;
 
 /// Enqueue one message and take it again, so that only the name is left.
 fn use_and_drain(bench: &Bench, client: &Client, route: &str) {
@@ -348,4 +349,83 @@ fn should_serve_busy_queues_in_turn_when_a_message_fits_no_wildcard_answer() {
     assert!(served.iter().all(|routes| !routes.is_empty()), "{served:?}");
     assert_eq!(times.len(), 3, "{times:?}");
     assert!(times.values().all(|count| *count >= 8), "{times:?}");
+}
+
+/// The operator lowered the message limit, so the second message only fits the
+/// answer to an exact route. A wildcard worker waits behind it.
+fn wildcard_worker_behind_a_large_message(large_expires_in: Duration) -> (Bench, Client) {
+    let store = crate::testkit::create_test_engine_with_cfs(vec![1]);
+    let earlier = Bench::with_message_limit(store.clone(), 4_000);
+    let key = earlier.key(ROUTE);
+    let mut writer = QueueActor::with_clock(
+        key.family,
+        key.clone(),
+        earlier.sink.config.store.clone(),
+        Box::new(LateClock(Duration::from_hours(1) - large_expires_in)),
+        None,
+        earlier.sink.config.dedup_store.clone(),
+    );
+    let one_hour = std::num::NonZeroU32::new(1);
+    writer.handle_send(Bytes::from_static(b"first"), None);
+    writer.handle_send_with_ttl(Bytes::from_static(&[b'x'; 1_950]), None, one_hour);
+    writer.handle_send(Bytes::from_static(b"small"), None);
+    drop((writer, earlier));
+    let bench = Bench::with_message_limit(store, 2_000);
+    let wildcard = bench.client(3);
+    let first = bench.call(&wildcard, RESERVE, encode_queue_reserve(ROUTE, 300, 1));
+    let (id, token) = receive_response_first_message(&first);
+    bench.call(&wildcard, COMPLETE, encode_queue_ack(ROUTE, id, token));
+    let request = encode_queue_reserve_wait(ANY, 300, 1, 300);
+    bench.send(&wildcard, RESERVE, request);
+    bench.sweep(2);
+    assert_eq!(wildcard.frames().len(), 0);
+    (bench, wildcard)
+}
+
+fn assert_got_the_small_message(wildcard: &Client) {
+    let answers = wildcard.frames();
+    assert_eq!(answers.len(), 1);
+    assert_eq!(decode_routed_reserve_response(&answers[0])[0].1, b"small");
+}
+
+#[test]
+fn should_wake_a_wildcard_worker_when_a_large_message_is_taken() {
+    // Arrange
+    let (bench, wildcard) = wildcard_worker_behind_a_large_message(Duration::from_mins(5));
+    let exact = bench.client(4);
+
+    // Act
+    bench.call(&exact, RESERVE, encode_queue_reserve(ROUTE, 300, 1));
+
+    // Assert
+    assert_got_the_small_message(&wildcard);
+}
+
+#[test]
+fn should_wake_a_wildcard_worker_when_a_large_message_of_an_unloaded_queue_is_taken() {
+    // Arrange
+    let (bench, wildcard) = wildcard_worker_behind_a_large_message(Duration::from_mins(5));
+    let (exact, key) = (bench.client(4), bench.key(ROUTE));
+    bench
+        .sink
+        .inspect_family_for_tests(bench.family, move |state| state.actor_registry.evict(&key));
+
+    // Act
+    bench.call(&exact, RESERVE, encode_queue_reserve(ROUTE, 300, 1));
+
+    // Assert
+    assert_got_the_small_message(&wildcard);
+}
+
+#[test]
+fn should_wake_a_wildcard_worker_when_a_large_message_expires() {
+    // Arrange
+    let (bench, wildcard) = wildcard_worker_behind_a_large_message(Duration::from_secs(2));
+    std::thread::sleep(Duration::from_millis(2_100));
+
+    // Act
+    bench.sweep(2);
+
+    // Assert
+    assert_got_the_small_message(&wildcard);
 }

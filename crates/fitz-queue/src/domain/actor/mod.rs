@@ -669,6 +669,10 @@ pub struct QueueActor {
     /// A message became available since `take_ready_arrival` was last called.
     ready_arrived: bool,
 
+    /// The first ready message, if it may be too large for the answer to a
+    /// wildcard. The messages behind it become available when it is gone.
+    refused_head: Option<MessageId>,
+
     /// Clock for time-based operations
     clock: Box<dyn Clock>,
 
