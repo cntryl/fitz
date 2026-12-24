@@ -66,6 +66,8 @@ fn should_reconstruct_queue_actor_after_unknown_applied_enqueue() {
     ))
     .expect("deliver first enqueue");
     let unknown_response = receive_queue_frame(&sender_mailbox, "unknown enqueue response");
+    sink.settle_unknown_writes();
+    sink.sweep_runtime_state_at(Instant::now());
     let queue_key = queue_key(family, "acme", "jobs", "unknown");
     let applied_message_was_recovered = sink.inspect_family_for_tests(family, move |state| {
         state
@@ -269,7 +271,7 @@ fn should_release_long_poll_capacity_when_reserves_expire() {
 
     // Act
     sink.inspect_family_for_tests(family, |state| {
-        state.expire_pending_reserves_at(Instant::now() + Duration::from_secs(31));
+        state.sweep_pending_reserves_at(Instant::now() + Duration::from_secs(31));
     });
 
     // Assert
@@ -443,7 +445,7 @@ fn should_reject_stale_ack_after_visibility_expiry_already_released_inflight_to_
     // deleting a message a live consumer now owns.
     let (_, ack_error) = crate::wire::error_codes::decode_error_body(ack_frame.payload.as_ref())
         .expect("stale ack must fail with an error envelope");
-    assert_eq!(ack_error, "NotFound");
+    assert_eq!(ack_error, "InflightExpired");
 
     // The message must still exist exactly once: a fresh reserve can pick it
     // up with a new token.

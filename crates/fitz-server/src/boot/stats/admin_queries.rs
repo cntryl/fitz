@@ -43,13 +43,6 @@ impl Runtime {
         }
     }
 
-    fn refresh_notice_admin_snapshot(&self) {
-        let domains = self.domain_admins.read().clone();
-        if let Some(domains) = domains {
-            domains.refresh_notice_admin_snapshot();
-        }
-    }
-
     fn refresh_schedule_admin_snapshot(&self) {
         let domains = self.domain_admins.read().clone();
         if let Some(domains) = domains {
@@ -536,7 +529,6 @@ impl Runtime {
         realm: Option<&str>,
         route_pattern: Option<&str>,
     ) -> Vec<crate::control::admin::NoticeSubscription> {
-        self.refresh_notice_admin_snapshot();
         self.admin_read_model
             .notice_subscriptions(realm, route_pattern)
     }
@@ -546,7 +538,6 @@ impl Runtime {
         &self,
         realm: Option<&str>,
     ) -> Vec<crate::control::admin::NoticeRouteInfo> {
-        self.refresh_notice_admin_snapshot();
         self.admin_read_model.notice_routes(realm)
     }
 
@@ -642,12 +633,12 @@ impl Runtime {
         area: &str,
         resource: &str,
         message_id: u64,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, crate::domains::queue::QueueDeadLetterError> {
         let domains = self
             .domain_admins
             .read()
             .clone()
-            .ok_or_else(|| "Queue domain is not initialized".to_string())?;
+            .ok_or(crate::domains::queue::QueueDeadLetterError::DomainUnavailable)?;
         let key = QueueKey {
             family,
             realm: realm.to_string(),
@@ -670,12 +661,12 @@ impl Runtime {
         area: &str,
         resource: &str,
         message_id: u64,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, crate::domains::queue::QueueDeadLetterError> {
         let domains = self
             .domain_admins
             .read()
             .clone()
-            .ok_or_else(|| "Queue domain is not initialized".to_string())?;
+            .ok_or(crate::domains::queue::QueueDeadLetterError::DomainUnavailable)?;
         let key = QueueKey {
             family,
             realm: realm.to_string(),

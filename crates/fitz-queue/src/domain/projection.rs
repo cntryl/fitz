@@ -59,7 +59,8 @@ pub(crate) struct QueueProjectionEntry {
 pub(crate) struct QueueProjectionState {
     queues: Vec<QueueInfo>,
     inflight: Vec<QueueInflight>,
-    dead_letters: Vec<QueueDeadLetter>,
+    /// `None` leaves the published dead letters of the family as they are.
+    dead_letters: Option<Vec<QueueDeadLetter>>,
 }
 
 impl QueueProjectionState {
@@ -117,20 +118,31 @@ impl QueueProjectionState {
         Self {
             queues,
             inflight,
-            dead_letters,
+            dead_letters: Some(dead_letters),
         }
     }
 
-    fn combine(states: impl Iterator<Item = Self>) -> Self {
+    /// Dead letters are kept without a limit by default, so their rows are
+    /// only built when they changed.
+    #[must_use]
+    pub(crate) fn with_unchanged_dead_letters(mut self) -> Self {
+        self.dead_letters = None;
+        self
+    }
+
+    fn combine<'a>(states: impl Iterator<Item = &'a Self>, with_dead_letters: bool) -> Self {
         let mut combined = Self {
             queues: Vec::new(),
             inflight: Vec::new(),
-            dead_letters: Vec::new(),
+            dead_letters: None,
         };
+        let mut dead_letters = Vec::new();
         for state in states {
-            combined.queues.extend(state.queues);
-            combined.inflight.extend(state.inflight);
-            combined.dead_letters.extend(state.dead_letters);
+            combined.queues.extend_from_slice(&state.queues);
+            combined.inflight.extend_from_slice(&state.inflight);
+            if with_dead_letters {
+                dead_letters.extend(state.dead_letters.iter().flatten().cloned());
+            }
         }
         combined.queues.sort_by(|left, right| {
             (&left.realm, &left.area, &left.resource).cmp(&(
@@ -147,7 +159,7 @@ impl QueueProjectionState {
                 right.message_id,
             ))
         });
-        combined.dead_letters.sort_by(|left, right| {
+        dead_letters.sort_by(|left: &QueueDeadLetter, right| {
             (&left.realm, &left.area, &left.resource, left.message_id).cmp(&(
                 &right.realm,
                 &right.area,
@@ -155,6 +167,7 @@ impl QueueProjectionState {
                 right.message_id,
             ))
         });
+        combined.dead_letters = with_dead_letters.then_some(dead_letters);
         combined
     }
 
@@ -266,7 +279,16 @@ impl QueueAdminProjection {
         F: FnOnce() -> QueueProjectionState,
     {
         if self.dirty_families.lock().remove(&family.id()) {
-            self.family_states.lock().insert(family.id(), build_state());
+            let mut state = build_state();
+            let dead_letters_changed = state.dead_letters.is_some();
+            {
+                let mut states = self.family_states.lock();
+                let previous = states.remove(&family.id());
+                if !dead_letters_changed {
+                    state.dead_letters = previous.and_then(|previous| previous.dead_letters);
+                }
+                states.insert(family.id(), state);
+            }
             #[cfg(test)]
             let hook = self.before_publish.lock().clone();
             #[cfg(test)]
@@ -278,8 +300,10 @@ impl QueueAdminProjection {
             // Recombine under the publication fence so a delayed publisher
             // cannot apply an older multi-family snapshot last.
             let _publication = self.publication.lock();
-            let combined =
-                QueueProjectionState::combine(self.family_states.lock().values().cloned());
+            let combined = QueueProjectionState::combine(
+                self.family_states.lock().values(),
+                dead_letters_changed,
+            );
             self.apply(combined);
         }
     }
@@ -287,8 +311,9 @@ impl QueueAdminProjection {
     fn apply(&self, state: QueueProjectionState) {
         self.read_model.replace_queues(state.queues);
         self.read_model.replace_queue_inflight(state.inflight);
-        self.read_model
-            .replace_queue_dead_letters(state.dead_letters);
+        if let Some(dead_letters) = state.dead_letters {
+            self.read_model.replace_queue_dead_letters(dead_letters);
+        }
     }
 }
 
@@ -362,7 +387,7 @@ mod tests {
         assert_eq!(state.queues[0].resource, "billing");
         assert_eq!(state.queues[1].realm, "zeta");
         assert_eq!(state.inflight[0].realm, "alpha");
-        assert_eq!(state.dead_letters[0].realm, "alpha");
+        assert_eq!(state.dead_letters.expect("dead letters")[0].realm, "alpha");
     }
 
     #[test]

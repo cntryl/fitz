@@ -2319,6 +2319,8 @@ paths:
       responses:
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
         "200":
           description: Notice resources
           content:
@@ -2351,6 +2353,8 @@ paths:
       responses:
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
         "200":
           description: Notice resource
           content:
@@ -2389,6 +2393,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NoticeSubscriptionsList"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /api/v1/{family}/rpc/realms:
     get:
@@ -6252,12 +6258,15 @@ components:
 
     QueueDeadLettersList:
       type: object
-      required: [messages]
+      required: [messages, truncated]
       properties:
         messages:
           type: array
           items:
             $ref: "#/components/schemas/QueueDeadLetter"
+        truncated:
+          type: boolean
+          description: Whether the queue counts more dead letters than are listed, because the details of some have not been read from storage yet.
 
     QueueDeadLetter:
       type: object

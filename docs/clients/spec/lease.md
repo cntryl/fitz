@@ -85,10 +85,10 @@ The connection stays open.
 ```
 
 **Design Notes:**
-- `fencing_token` MUST match current holder; mismatch returns `Fenced` error
+- `fencing_token` MUST be the lease's current token, and the caller MUST be its
+  holder. See [Losing a lease](#losing-a-lease) for the answers otherwise
 - The fencing token is unchanged on successful renewal — it identifies the
   current ownership epoch and advances only on a new ACQUIRE, never on RENEW
-- Fails if lease expired or held by different owner
 
 **Response (status=0, success):**
 ```
@@ -117,8 +117,10 @@ The connection stays open.
 ```
 
 **Design Notes:**
-- `fencing_token` MUST match current holder
-- Failing token prevents zombie holders from releasing
+- `fencing_token` MUST be the lease's current token, and the caller MUST be its
+  holder. This keeps a former holder from releasing the lease of the next one.
+  See [Losing a lease](#losing-a-lease)
+- Releasing a lease that is free, or that has expired, succeeds
 - Server FIFO-grants next waiter (if any) immediately
 
 **Response (status=0, success):**
@@ -409,12 +411,12 @@ event log.
 | Error | Meaning | Cause | Recovery |
 |-------|---------|-------|----------|
 | `HeldByOther` | Immediate rejection | `wait_seconds=0` and lease held by other | Retry with `wait_seconds=N` or back off |
-| `Timeout` | Wait expired | Waited full `wait_seconds`, still unavailable | Retry with longer timeout or try different resource |
+| `Timeout` | Wait expired | The lease did not become available within `wait_seconds` | Retry with longer timeout or try different resource |
 | `QueueFull` | Too many waiters | >100 pending acquirers on lease | Back off; DoS prevention limit reached |
-| `NotHeld` | Not lease owner | Renew/Release without ownership | Check current holder via QUERY |
-| `Fenced` | Token mismatch | `fencing_token` doesn't match server | Acquire fresh lease; old lease was released |
-| `Expired` | Lease expired | Query on released lease (no holder) | Lease available; acquire fresh |
-| `NotFound` | Lease doesn't exist | Route never acquired before | New lease; acquire automatically creates |
+| `NotHeld` (5053) | Not lease owner | Renew of a free lease, or Renew/Release of another holder's lease with a token that is not older than theirs | Stop work under the lease; acquire it again if needed |
+| `Fenced` (5051) | Token is out of date | Renew/Release while the lease is held with a newer token, or by the holder itself with a wrong token | Stop work under the lease; acquire it again if needed |
+| `Expired` (5052) | Lease expired | Renew after the TTL ran out | Stop work under the lease; acquire it again if needed |
+| `RegistrationLimit` (5004) | Too many subscriptions | SUBSCRIBE beyond 1,024 subscriptions, or 128 wildcard subscriptions, for one session | Unsubscribe from something, or use a wildcard selector in place of many exact ones |
 | `BadRequest` (5008) | Malformed request | Payload does not decode, or an ACQUIRE, RENEW, RELEASE, or QUERY route is not an exact `lease://{realm}/{area}/{resource}` | Fix the request; no lease state was changed |
 | `InvalidPattern` (5003) | Malformed SUBSCRIBE, UNSUBSCRIBE, or LIST selector | Partial wildcard, missing or wrong scheme, wrong depth, empty segment, over 4,096 bytes | Fix the selector; no state was retained and no inventory was scanned |
 | `InvalidListCursor` (5057) | LIST cursor rejected | Cursor's selector/family/snapshot doesn't match this call, its scan was dropped, or broker restarted | Start a fresh LIST (omit the cursor) |
@@ -430,6 +432,10 @@ event log.
 - Client-specified `wait_seconds` (1-30) limits how long to wait
 - Server counts down; if lease becomes available within timeout → `Acquired` (async)
 - If lease still held after timeout → `Timeout` response (async)
+- What counts is when the lease became available, not when the server noticed. A
+  waiter whose wait ended after the holder's TTL ran out still gets the lease,
+  and one whose wait ended before that gets `Timeout`
+- A waiter gets exactly one of the two
 - Client should NOT assume timeout fires at exactly `wait_seconds`; treat as "approximately" N seconds
 
 **Server Constraints:**
@@ -447,6 +453,8 @@ event log.
 
 **Grant on Release/Expiry:**
 - When current holder releases or lease expires, next FIFO waiter automatically gets `Acquired` response
+- The TTL of the new holder starts at the grant
+- A waiter that has disconnected is skipped
 - All other waiters remain queued or time out
 
 **Lease Transitions:**
@@ -614,8 +622,9 @@ if response.type == "Renewed":
         owner_id="client-1",
         fencing_token=token
     )
-elif response.type == "Fenced":
-    print(f"Token mismatch; lease no longer ours (held by {response.current_holder})")
+elif response.type in ("Fenced", "Expired", "NotHeld"):
+    # 5051, 5052, 5053: the lease is no longer ours.
+    print("Lease lost; stopping work")
     # Abort and acquire fresh lease if needed
 ```
 
@@ -626,7 +635,7 @@ elif response.type == "Fenced":
 - Useful for "set desired state" patterns
 
 **Fencing Against Zombies:**
-- RENEW and RELEASE require matching `fencing_token`
+- RENEW and RELEASE require the current `fencing_token`, sent by its holder
 - Prevents stale holder (expired but still executing) from affecting current holder
 - Token is stable across RENEW; it changes only on a new ACQUIRE (a new ownership epoch)
 
@@ -659,10 +668,34 @@ elif response.type == "Fenced":
 **`fencing_token` is server-generated opaque `u64` value:**
 - Prevents stale commands from affecting current holder or leaked state
 - Clients MUST treat as cookie (no prediction, caching, or reuse)
+- Is not a secret and proves nothing by itself. The answers to RENEW and RELEASE
+  tell any caller whether its token is older than the current one, so the current
+  token can be guessed. The broker accepts it only from the session and
+  `owner_id` that hold the lease
 - Generated fresh at ACQUIRE time
 - Stable across successful RENEW; unchanged for the life of the ownership epoch
 - Restart resets the token lineage; tokens are not durable or cluster-wide
-- Validated by server on RENEW/RELEASE; mismatch → `Fenced` error
+- Validated by server on RENEW/RELEASE
+
+##### Losing a Lease
+
+RENEW and RELEASE check the caller against the lease as it is now:
+
+| Lease now | Caller | RENEW | RELEASE |
+| --- | --- | --- | --- |
+| Free | anyone | `NotHeld` (5053) | `Released` |
+| Past its TTL, not yet handed on | anyone | `Expired` (5052) | `Released` |
+| Held | its holder, with the current token | `Renewed` | `Released` |
+| Held | its holder, with any other token | `Fenced` (5051) | `Fenced` (5051) |
+| Held | anyone else, with an older token | `Fenced` (5051) | `Fenced` (5051) |
+| Held | anyone else, with the current or a newer token | `NotHeld` (5053) | `NotHeld` (5053) |
+
+- A client that held a lease and gets 5051, 5052, or 5053 from RENEW no longer
+  holds it. It MUST stop the work that the lease protects.
+- Tokens only grow, so a token older than the current one was overtaken. The
+  broker compares the two and keeps no record of former holders. `Fenced` says
+  that the token is out of date, not that the caller once held the lease.
+- The error message names the current token only to the holder.
 
 **Use Case Example:**
 - Client-A acquires lease (token T1), gets delayed
@@ -676,13 +709,14 @@ elif response.type == "Fenced":
 - 5050 = ERR_LEASE_HELD (immediate rejection with `wait_seconds=0`)
 - 5051 = ERR_INVALID_FENCE (fencing token invalid or out of order)
 - 5052 = ERR_LEASE_EXPIRED (lease no longer valid)
-- 5053 = ERR_LEASE_NOT_FOUND (route never acquired)
+- 5053 = ERR_LEASE_NOT_FOUND (the lease is free, or someone else holds it and the token is not older than theirs)
 - 5054 = ERR_INVALID_TOKEN (lease token invalid or wrong)
 - 5055 = ERR_ACQUIRE_WAIT_EXPIRED (pending acquire timed out)
 - 5056 = ERR_WAITERS_LIMIT (retryable; too many pending waiters, or the lease mailbox was full and the request was never accepted)
 - 5008 = ERR_BAD_REQUEST (malformed Lease operation request)
 - 5001 = ERR_UNAUTHORIZED
 - 5003 = ERR_INVALID_PATTERN
+- 5004 = ERR_SUBSCRIPTION_LIMIT (the session has too many Lease subscriptions)
 
 #### Acceptance Tests
 
@@ -690,9 +724,12 @@ elif response.type == "Fenced":
 - acquire fails on held lease with `wait_seconds=0`, returns `HeldByOther`
 - acquire with `wait_seconds>0` returns `Queued`, later receives `Acquired` when available
 - acquire with short `wait_seconds` receives `Timeout` if unavailable
+- a waiter whose wait outlasted the holder's TTL receives `Acquired`, even if both ended together
 - multiple waiters receive `Acquired` in FIFO order as lease released
 - renew with valid token extends TTL and returns the unchanged fencing token
-- renew with invalid token fails with `Fenced`
+- renew by the holder with a wrong token fails with `Fenced`
+- renew or release by a former holder, after someone else acquired the lease, fails with `Fenced`
+- renew or release with the current token from another session fails with `NotHeld`
 - release with valid token releases, grants next waiter
 - release with invalid token fails with `Fenced`
 - expired lease acquirable by new owner (FIFO waiters bypass expiry)

@@ -1,103 +1,103 @@
-//! Immutable family observations projected into the admin read model.
+//! Starts and ends subscriptions, and keeps their rows in the admin read model.
+//!
+//! Every way a subscription starts or ends goes through here, so a change costs
+//! its own row and a publish costs none.
 
-use super::{notice_route_realm, NoticeDomainConfig, NoticeFamilyState};
-use chrono::Utc;
-use std::collections::HashMap;
-use std::time::Instant;
+use super::{NoticeFamilyState, NoticeSubscription};
+use crate::control::admin::RouteRecord;
+use fitz_core::runtime::routing::RouteFamily;
+use std::sync::Arc;
 
 impl NoticeFamilyState {
-    pub(super) fn mark_admin_snapshot_dirty(&mut self) {
-        self.publish_observation();
+    pub(super) fn insert_subscription(
+        &mut self,
+        family_id: RouteFamily,
+        subscription: NoticeSubscription,
+    ) {
+        let pattern = &subscription.pattern_route;
+        let route = self.routes.entry(pattern.clone()).or_insert_with(|| {
+            let route = Arc::new(RouteRecord::new(family_id.as_u64(), pattern));
+            self.admin_read_model.publish_route(route.clone());
+            route
+        });
+        route.add_subscriber();
+        self.admin_read_model
+            .publish_subscription(subscription.target.record.clone());
+        let state = self.families.entry(family_id).or_default();
+        state.insert(family_id, subscription);
+        self.refresh_subscription_gauge();
     }
 
-    fn publish_observation(&mut self) {
-        let now = Instant::now();
-        let mut subscriptions = Vec::new();
-        let mut subscriber_counts = HashMap::new();
-        for (family, state) in &self.families {
-            for subscription in state.values() {
-                let pattern = subscription.pattern.route().to_string();
-                if let Some(realm) = notice_route_realm(&pattern) {
-                    subscriptions.push((
-                        *family,
-                        subscription.subscription_id,
-                        subscription.session_id,
-                        realm.to_owned(),
-                        pattern.clone(),
-                    ));
-                    *subscriber_counts
-                        .entry((*family, subscription.pattern_route.clone()))
-                        .or_insert(0_usize) += 1;
-                }
+    /// Ends one subscription, if the session owns it. Returns whether it did.
+    pub(super) fn remove_subscription(&mut self, session_id: u64, subscription_id: u64) -> bool {
+        self.remove_subscriptions(session_id, |subscription| {
+            subscription.target.subscription_id == subscription_id
+        }) > 0
+    }
+
+    /// Ends the session's subscriptions that `ends` selects. Returns how many.
+    /// Publishes that wait for them are not delivered any more.
+    pub(super) fn remove_subscriptions(
+        &mut self,
+        session_id: u64,
+        ends: impl Fn(&NoticeSubscription) -> bool,
+    ) -> usize {
+        let mut ended = Vec::new();
+        for (family_id, state) in &mut self.families {
+            let first = ended.len();
+            ended.extend(
+                state
+                    .values_for_session(session_id)
+                    .filter(|subscription| ends(subscription))
+                    .map(|subscription| {
+                        (
+                            subscription.pattern_route.clone(),
+                            subscription.target.clone(),
+                        )
+                    }),
+            );
+            for (_, target) in &ended[first..] {
+                let id = target.subscription_id;
+                state.remove_subscription_for_session(*family_id, session_id, id);
             }
         }
-        self.route_stats
-            .retain(|route, _| subscriber_counts.contains_key(route));
-        let routes = subscriber_counts
-            .into_iter()
-            .map(|((family, route), subscribers)| {
-                let (publishes_total, publishes_per_minute) = self
-                    .route_stats
-                    .get_mut(&(family, route.clone()))
-                    .map_or((0, 0.0), |stats| {
-                        stats.prune_recent_publishes(now);
-                        (stats.publishes_total(), stats.publishes_per_minute(now))
-                    });
-                (
-                    family,
-                    route.to_string(),
-                    subscribers,
-                    publishes_total,
-                    publishes_per_minute,
-                )
-            })
-            .collect::<Vec<_>>();
-        let created_at = Utc::now().to_rfc3339();
-        let subscription_count = subscriptions.len();
-        self.admin_read_model.replace_notice_family_subscriptions(
-            self.family.as_u64(),
-            subscriptions
-                .into_iter()
-                .map(|(family, subscription_id, session_id, realm, pattern)| {
-                    crate::control::admin::NoticeSubscription::snapshot(
-                        family.as_u64(),
-                        subscription_id,
-                        session_id,
-                        &realm,
-                        pattern,
-                        &created_at,
-                    )
-                })
-                .collect(),
-        );
-        self.admin_read_model.replace_notice_family_routes(
-            self.family.as_u64(),
-            routes
-                .into_iter()
-                .map(
-                    |(family, route, subscribers, publishes_total, publishes_per_minute)| {
-                        let mut entry = crate::control::admin::NoticeRouteInfo::snapshot(
-                            family.as_u64(),
-                            route,
-                            subscribers,
-                        );
-                        entry.publishes_total = publishes_total;
-                        entry.publishes_per_minute = publishes_per_minute;
-                        entry
-                    },
-                )
-                .collect(),
-        );
-        if let Some(metrics) = &self.metrics {
-            let total = self.admin_read_model.notice_subscriptions(None, None).len();
-            debug_assert!(total >= subscription_count);
-            metrics.set_subscription_count(total);
+        if ended.is_empty() {
+            return 0;
+        }
+        self.families.retain(|_, state| !state.is_empty());
+        for (pattern, target) in &ended {
+            target.end();
+            self.admin_read_model.withdraw_subscription(&target.record);
+            self.release_route(pattern);
+        }
+        self.refresh_subscription_gauge();
+        ended.len()
+    }
+
+    /// Forgets a pattern and its publish counts when its last subscriber left.
+    fn release_route(&mut self, pattern: &Arc<str>) {
+        let is_last = self
+            .routes
+            .get(pattern)
+            .is_some_and(|route| route.remove_subscriber());
+        if is_last {
+            if let Some(route) = self.routes.remove(pattern) {
+                self.admin_read_model.withdraw_route(&route);
+            }
         }
     }
-}
 
-impl NoticeDomainConfig {
-    pub(super) fn refresh_admin_snapshot_if_dirty() {
-        // Family workers publish immutable snapshots as part of each mutation.
+    /// Withdraws the family's rows after it failed. Nothing else would, because
+    /// a failed family no longer handles the disconnects of its sessions.
+    pub(super) fn withdraw_failed_family(&mut self) {
+        self.admin_read_model.fail_family(self.family.as_u64());
+        self.refresh_subscription_gauge();
+    }
+
+    fn refresh_subscription_gauge(&self) {
+        if let Some(metrics) = &self.metrics {
+            self.admin_read_model
+                .with_subscription_count(|count| metrics.set_subscription_count(count));
+        }
     }
 }

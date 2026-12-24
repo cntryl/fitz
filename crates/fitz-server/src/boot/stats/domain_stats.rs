@@ -237,22 +237,30 @@ impl Runtime {
 
     #[must_use]
     pub fn queue_oldest_message_age_seconds(&self) -> u64 {
+        let stored = self
+            .domain_admins
+            .read()
+            .as_ref()
+            .map_or(0, DomainAdminPorts::queue_oldest_stored_ready_age_seconds);
         self.admin_read_model
             .queues(None)
             .into_iter()
             .map(|queue| queue.oldest_message_age_seconds)
-            .max()
-            .unwrap_or(0)
+            .fold(stored, u64::max)
     }
 
     #[must_use]
     pub fn queue_oldest_backlog_age_seconds(&self) -> u64 {
+        let stored = self
+            .domain_admins
+            .read()
+            .as_ref()
+            .map_or(0, DomainAdminPorts::queue_oldest_stored_waiting_age_seconds);
         self.admin_read_model
             .queues(None)
             .into_iter()
             .map(|queue| queue.oldest_backlog_age_seconds)
-            .max()
-            .unwrap_or(0)
+            .fold(stored, u64::max)
     }
 
     #[must_use]

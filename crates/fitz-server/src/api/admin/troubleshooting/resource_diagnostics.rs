@@ -3,6 +3,7 @@ use super::{
     is_recent, parse_rfc3339, rfc3339, DiagnosisLabel, DiagnosticSeverity, DiagnosticSnapshot,
     DiagnosticTrend, QueueAgeBuckets,
 };
+use crate::boot::Runtime;
 use chrono::Utc;
 
 /// Read-only transactions block nobody, so the caller must leave them out.
@@ -40,7 +41,8 @@ pub(crate) fn queue_resource_diagnostics(
     oldest_backlog_age_seconds: u64,
     delay_age_buckets: QueueAgeBuckets,
 ) -> DiagnosticSnapshot {
-    let backlog = messages_ready + messages_delayed;
+    // No worker can take a delayed message yet, so it is no sign of trouble.
+    let backlog = messages_ready;
     let has_dead_letters = messages_dead_lettered > 0;
     let has_backlog = backlog > 0;
     let has_inflight = messages_inflight > 0;
@@ -228,7 +230,42 @@ pub(crate) fn lease_resource_diagnostics(
     })
 }
 
-pub(crate) fn notice_resource_diagnostics(subscriptions_active: usize) -> DiagnosticSnapshot {
+/// What to tell an admin who asks about a Notice family that failed.
+pub(crate) fn notice_family_failure(runtime: &Runtime, family: u64) -> Option<String> {
+    let failed = runtime
+        .admin_read_model()
+        .failed_notice_families(Some(family));
+    failed.first().copied().map(notice_failure_message)
+}
+
+fn notice_failure_message(family: u64) -> String {
+    format!("Notice family {family} has failed and serves no requests until the broker restarts")
+}
+
+/// `subscriptions_active` counts the healthy families, and `failed_families`
+/// are the failed ones that the same view covers.
+pub(crate) fn notice_resource_diagnostics(
+    subscriptions_active: usize,
+    failed_families: &[u64],
+) -> DiagnosticSnapshot {
+    if !failed_families.is_empty() {
+        let failures = failed_families.iter().copied();
+        return DiagnosticSnapshot::with_stage(DiagnosticSnapshotInput {
+            current_stage: DiagnosisLabel::WorkerStarvation,
+            trend: DiagnosticTrend::Stalled,
+            severity: DiagnosticSeverity::Critical,
+            likely_bottleneck: Some("failed route family".to_string()),
+            last_changed_at: None,
+            last_success_at: None,
+            last_failure_at: None,
+            age_seconds: None,
+            recent_transition_count: 0,
+            failure_count: usize_to_u64(failed_families.len()),
+            contention_count: 0,
+            waiter_count: 0,
+            explanation_hints: failures.map(notice_failure_message).collect(),
+        });
+    }
     if subscriptions_active == 0 {
         return DiagnosticSnapshot::healthy();
     }

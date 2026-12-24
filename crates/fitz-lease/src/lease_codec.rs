@@ -314,6 +314,7 @@ pub fn encode_domain_response_into(
         }
         DomainLeaseResponse::Error(_)
         | DomainLeaseResponse::InvalidSubscriptionRoute(_)
+        | DomainLeaseResponse::SubscriptionLimit
         | DomainLeaseResponse::InvalidListPattern(_)
         | DomainLeaseResponse::InvalidListCursor
         | DomainLeaseResponse::Timeout
@@ -345,6 +346,10 @@ fn encode_plain_error_response_into(
         | DomainLeaseResponse::InvalidListPattern(message) => {
             (err::ERR_INVALID_PATTERN, message.clone())
         }
+        DomainLeaseResponse::SubscriptionLimit => (
+            err::ERR_SUBSCRIPTION_LIMIT,
+            "subscription registration limit exceeded".to_string(),
+        ),
         DomainLeaseResponse::InvalidListCursor => (
             err::ERR_INVALID_LIST_CURSOR,
             "InvalidListCursor".to_string(),
@@ -363,7 +368,10 @@ fn encode_plain_error_response_into(
         DomainLeaseResponse::NotHeld => (err::ERR_LEASE_NOT_FOUND, "NotHeld".to_string()),
         DomainLeaseResponse::Fenced { current_token } => (
             err::ERR_INVALID_FENCE,
-            format!("Fenced: current_token={current_token}"),
+            current_token.map_or_else(
+                || "Fenced".to_string(),
+                |token| format!("Fenced: current_token={token}"),
+            ),
         ),
         DomainLeaseResponse::Expired => (err::ERR_LEASE_EXPIRED, "Expired".to_string()),
         _ => return None,

@@ -150,6 +150,8 @@ GET /api/v1/stream/realms/{realm}/areas/{area}/resources/{resource}
 ### Notice Domain
 All Notice admin responses reflect live in-memory broker state only. Notice subscriptions are session-scoped, disappear on disconnect, and are not restored after broker restart.
 
+A Notice family that fails closed serves nobody until the broker restarts, and its subscriptions leave all views. For that family, the resource list, the resource detail and the subscription, delivery and event views answer `503` with a message that names the failed family. The MCP tools `inspect_resource_detail` and `inspect_resource_timeline` refuse that family with the same message. The views under `/all/` keep showing the healthy families. Of these, the resource detail and the events have `diagnostics`, which then report `worker_starvation` with severity `critical` and name each failed family. The `/all/` resource and subscription lists only leave out the rows of a failed family and do not say so.
+
 The Notice resource list includes `subscriptions_active`,
 `notifications_received`, and `publishes_per_minute`. These are current-process
 counters and rates, not durable delivery history. `/all/` sums identical paths
@@ -177,8 +179,8 @@ resource. It resets on disconnect cleanup and broker restart.
 GET /api/v1/notice/realms/{realm}/areas/{area}/resources/{resource}/subscriptions
 ```
 `created_at` is the time the current in-memory subscription was created.
-`notifications_received` is a live delivery counter for the current in-memory
-subscription and resets when the client reconnects or the broker restarts.
+`notifications_received` counts the notifications that the current in-memory
+subscription's session accepted, and resets when the client reconnects or the broker restarts.
 
 **Response**:
 ```json
@@ -224,6 +226,8 @@ boundary may differ by up to one second; storage remains bounded under high publ
 ```
 ### Queue Domain
 Queue admin responses reflect only the current broker's warm in-memory actor state unless otherwise noted. Queue persistence is always best effort, so accepted mutations can be lost on a crash, but warm resource counts and live lease rows can disappear after disconnect cleanup, idle actor eviction, or broker restart until traffic rehydrates that queue.
+
+The broker-wide metrics `fitz_queue_messages_pending`, `fitz_queue_oldest_message_age_seconds`, and `fitz_queue_oldest_backlog_age_seconds` also cover queues that are only stored. The age buckets, and metrics that are filtered to one route family, cover queues in memory only.
 
 #### List Queue Resources Under An Area
 ```
@@ -300,15 +304,19 @@ GET /api/v1/queue/realms/{realm}/areas/{area}/resources/{resource}/dead-letters?
       "attempts": 3,
       "reason": "max_attempts_exceeded"
     }
-  ]
+  ],
+  "truncated": false
 }
 ```
+The broker reads the details of dead letters from storage in steps after it loads a queue, and reads one again later if that failed. Until all are read, `truncated` is `true`: the queue counts more dead letters than are listed.
 
 #### Replay Queue Dead Letter
 ```
 POST /api/v1/queue/realms/{realm}/areas/{area}/resources/{resource}/dead-letters/{message_id}/replay?family={family}
 ```
 `family` is required for destructive queue actions because queue identity includes route family. On success the retained DLQ row is moved back to ready state, its attempts counter resets, and the endpoint returns `204 No Content`.
+
+Replay and purge return `503` when they have no result, and the message says which case it is. If the outcome is unknown, the queue did not answer in time or storage did not confirm the change, so it may still take effect: check the message before you repeat the command, because a second replay can deliver it twice. If the command was not started, or failed before storage took the change, nothing changed.
 
 #### Purge Queue Dead Letter
 ```

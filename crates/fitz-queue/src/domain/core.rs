@@ -5,7 +5,7 @@ use lexkey::LexKey;
 use serde::{Deserialize, Serialize};
 
 /// Parsed queue identity.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct QueueKey {
     pub family: RouteFamily,
     pub realm: String,

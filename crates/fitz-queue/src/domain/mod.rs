@@ -157,7 +157,7 @@ pub mod projection;
 pub mod protocol;
 pub mod retention;
 pub(crate) mod sink;
-pub use sink::QueueDomain;
+pub use sink::{QueueDeadLetterError, QueueDomain};
 
 pub(crate) use actor::QueueActor;
 pub(crate) use actor::QueueActorLiveCounts;

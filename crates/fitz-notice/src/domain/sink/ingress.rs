@@ -4,6 +4,7 @@
 #[cfg(test)]
 use super::{test_client_channel_from_protocol, FrameContext};
 use super::{Envelope, NoticeFamilyState, NoticeMetrics};
+use crate::domain::NoticeClientError;
 use fitz_core::runtime::DeliveryError;
 use fitz_core::runtime::SessionScoped as _;
 use std::time::Instant;
@@ -70,31 +71,20 @@ impl NoticeFamilyState {
             return Ok(());
         }
 
-        let acknowledges_publish = meta.ack_requested
-            && matches!(
+        let wants_answer = meta.ack_requested
+            || !matches!(
                 notice_msg,
                 crate::domain::protocol::NotificationMessage::Publish(_)
             );
-        let (response_opt, should_sync_admin_snapshot) =
-            self.dispatch_notice_message(notice_msg, envelope.trace_context());
-        // Success here means accepted for fan-out, never delivered: a PUBLISH
+        // Success for a PUBLISH means accepted for fan-out, never delivered: one
         // with no matching subscriber is still acknowledged.
-        let response_opt = response_opt
-            .or_else(|| acknowledges_publish.then_some(crate::domain::NoticeResponse::Ok));
-        if should_sync_admin_snapshot {
-            self.mark_admin_snapshot_dirty();
-        }
+        let (response, is_new_subscription) =
+            self.dispatch_notice_message(notice_msg, envelope.trace_context());
 
-        if let Some(response) = response_opt {
-            if !self.route_notice_response(envelope, meta, &response, request_started)
-                && should_sync_admin_snapshot
-                && self.rollback_undeliverable_subscribe(
-                    meta.route_family,
-                    meta.session_id,
-                    &response,
-                )
-            {
-                self.mark_admin_snapshot_dirty();
+        if wants_answer {
+            let answered = self.route_notice_response(envelope, meta, &response, request_started);
+            if !answered && is_new_subscription {
+                self.rollback_undeliverable_subscribe(meta.session_id, &response);
             }
         } else if let (Some(metrics), Some(started_at)) = (self.metrics.as_ref(), request_started) {
             metrics.record_success(started_at);
@@ -161,14 +151,14 @@ impl NoticeFamilyState {
         &mut self,
         envelope: &Envelope,
         meta: fitz_core::runtime::ClientFrameMeta,
-        message: Result<crate::domain::protocol::NotificationMessage, String>,
+        message: Result<crate::domain::protocol::NotificationMessage, NoticeClientError>,
         request_started: Option<Instant>,
     ) -> Option<crate::domain::protocol::NotificationMessage> {
         match message {
             Ok(message) => Some(message),
             Err(error) => {
-                tracing::warn!(domain = "notice", error = %error, "Failed to parse notice message");
-                self.reject_with(envelope, meta, &error, request_started);
+                tracing::warn!(domain = "notice", error = %error.message, "Failed to parse notice message");
+                self.reject_with(envelope, meta, error, request_started);
                 None
             }
         }

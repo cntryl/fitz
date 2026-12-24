@@ -3,8 +3,6 @@
 
 use super::model::{QueueDomain, QueueDomainCommand, QueueFamilyRuntime};
 use crate::domain::actor::{QUEUE_ACTOR_REPLY_TIMEOUT, QUEUE_CLIENT_ACTOR_REPLY_TIMEOUT};
-#[cfg(test)]
-use fitz_core::runtime::SessionScoped as _;
 use fitz_core::runtime::{DeliveryError, Envelope, MailboxSink};
 use std::sync::atomic::Ordering;
 use std::time::Instant;
@@ -45,11 +43,6 @@ impl QueueFamilyRuntime {
             }
             QueueDomainCommand::ReadLiveCounts(reply) => {
                 let _ = reply.send(self.core.live_counts());
-            }
-            #[cfg(test)]
-            QueueDomainCommand::CleanupSession(session_id, reply) => {
-                self.core.cleanup_session(session_id);
-                let _ = reply.send(());
             }
             QueueDomainCommand::SweepRuntimeStateAt(now, Some(reply)) => {
                 self.core.sweep_runtime_state_at(now);
@@ -112,7 +105,7 @@ impl QueueDomain {
             None
         } else {
             Some(super::model::admit_client_delivery(
-                &self.inflight_client_deliveries,
+                &self.inflight_client_deliveries[&family.id()],
                 service,
                 self.family_runtime
                     .is_family_running(*envelope.destination().family()),

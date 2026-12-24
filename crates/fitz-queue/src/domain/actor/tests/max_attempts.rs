@@ -187,7 +187,7 @@ fn should_recover_a_flushed_dead_letter_after_persistent_store_reopen() {
 
     // Act
     let store = super::fast_flush::local_engine(directory.path());
-    let actor = QueueActor::with_clock(
+    let mut actor = QueueActor::with_clock(
         key.family,
         key,
         store.clone(),
