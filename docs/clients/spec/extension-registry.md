@@ -113,10 +113,12 @@ Messages and events always come first:
   out first.
 - In cloud mode, storage refuses a transaction above a sixteenth of its memory
   budget. The broker then stores the message of an ENQUEUE, or the events of a
-  COMMIT, without their values, if storage accepts that.
+  COMMIT, without their values, if storage accepts that. The NOTIFY of such a
+  COMMIT can still carry its first value, although a later READ returns none.
 - A Queue message is stored without the value if no RESERVE could return both.
-- When the room for waiting Stream notifications is full, a NOTIFY loses its value
-  before any NOTIFY is dropped.
+- All families share the room for waiting Stream notifications. When it is full, a
+  new NOTIFY and the waiting ones of the same route family lose their values before
+  the new one is dropped. The values of other families stay.
 
 **Consumers link, they do not join.** A message or event can be handled long
 after it was sent, more than once, and by several consumers. Start a new trace
