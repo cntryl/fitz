@@ -79,6 +79,9 @@ pub(super) const QUEUE_IDLE_SWEEP_BATCH_SIZE: usize = 64;
 /// Queues with due work that one sweep or wildcard RESERVE visits.
 pub(super) const QUEUE_DUE_BATCH_SIZE: usize = 64;
 pub(super) const QUEUE_LOAD_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+/// A sweep starts to read no further queue after this time, so that requests
+/// are served in between.
+pub(super) const QUEUE_LOAD_STEP_TIME: Duration = Duration::from_millis(250);
 pub(super) const QUEUE_DEDUP_SWEEP_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Queue domain runtime core with per-queue `QueueActor` instances.

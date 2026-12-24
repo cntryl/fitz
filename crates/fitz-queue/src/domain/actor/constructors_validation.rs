@@ -48,6 +48,8 @@ impl QueueActor {
         dedup_store: Arc<crate::utils::idempotency::DedupStore>,
     ) -> Result<Self, String> {
         #[cfg(test)]
+        super::read_faults::on_load(&queue_key)?;
+        #[cfg(test)]
         if super::FAIL_NEXT_QUEUE_LOAD.with(|cell| cell.replace(false)) {
             return Err("Injected queue load failure".to_string());
         }

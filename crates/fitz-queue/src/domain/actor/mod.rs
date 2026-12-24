@@ -710,6 +710,8 @@ mod inflight_release;
 mod leases;
 mod mutation_storage;
 mod nack;
+#[cfg(test)]
+pub(crate) mod read_faults;
 mod ready_head;
 mod recovery_state;
 mod reservation_batch;

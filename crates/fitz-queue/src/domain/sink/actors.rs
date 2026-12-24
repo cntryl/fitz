@@ -3,7 +3,7 @@
 use super::actor_registry::QueueAccessError;
 use super::model::{
     QueueFamilyState, StoredQueues, QUEUE_ACTOR_IDLE_TTL, QUEUE_DUE_BATCH_SIZE,
-    QUEUE_IDLE_SWEEP_BATCH_SIZE,
+    QUEUE_IDLE_SWEEP_BATCH_SIZE, QUEUE_LOAD_STEP_TIME,
 };
 use super::QueueDeadLetterError;
 use crate::domain::protocol::UNSETTLED_WRITE;
@@ -281,18 +281,29 @@ impl QueueFamilyState {
             && self.reservation_book.inventory_error().is_none()
     }
 
-    /// Open the queues again whose unconfirmed writes storage has settled.
+    /// Open the queues again whose unconfirmed writes storage has settled, and
+    /// read those again that could not be read. The next sweep goes on when
+    /// this takes too long.
     ///
     /// This is the only place where a closed family opens. What happened in
     /// its other queues meanwhile did not reach the workers that wait.
-    fn open_settled_queues(&mut self, now: Instant) {
+    fn read_queues_again(&mut self) {
         let family_was_closed = self.actor_registry.is_family_closed();
-        let opened = self
-            .actor_registry
-            .open_settled(now, &self.store, &self.dedup_store);
-        if opened {
-            // The late writes landed without being counted.
-            self.mark_operation_dirty();
+        let started = Instant::now();
+        while started.elapsed() < QUEUE_LOAD_STEP_TIME {
+            let settled = self.store.settled_writes();
+            let Some(key) = self.actor_registry.next_to_read(Instant::now(), settled) else {
+                break;
+            };
+            if !self.actor_registry.is_closed(&key) {
+                self.run_due_work(&key);
+            } else if self
+                .actor_registry
+                .open(&key, &self.store, &self.dedup_store)
+            {
+                // The late writes landed without being counted.
+                self.mark_operation_dirty();
+            }
         }
         if family_was_closed && !self.actor_registry.is_family_closed() {
             self.reservation_book.restart_scans();
@@ -310,7 +321,7 @@ impl QueueFamilyState {
     }
 
     pub(super) fn sweep_idle_actors_at(&mut self, now: Instant) {
-        self.open_settled_queues(now);
+        self.read_queues_again();
         self.run_due_queues(now, QUEUE_DUE_BATCH_SIZE);
         let sweep_keys = self
             .actor_registry
@@ -326,17 +337,22 @@ impl QueueFamilyState {
     }
 
     /// Return due messages of the queues that waited longest, loading those
-    /// that are only stored. The visit of one queue can close the family. The
-    /// others stay due then.
+    /// that are only stored. The visit of one queue can close the family, take
+    /// long, or show that storage does not work. The others stay due then.
     pub(super) fn run_due_queues(&mut self, now: Instant, limit: usize) {
-        let due = self.actor_registry.availability.due(now);
+        let started = Instant::now();
+        let registry = &self.actor_registry;
+        let due = registry.availability.due(now);
+        let due = due.filter(|key| registry.may_do_due_work(key, started));
         let due: Vec<_> = due.take(limit).cloned().collect();
         for key in due {
-            if self.actor_registry.is_family_closed() {
+            if self.actor_registry.is_family_closed() || started.elapsed() >= QUEUE_LOAD_STEP_TIME {
                 return;
             }
-            self.actor_registry.unlist_due(&key);
-            self.run_due_work(&key);
+            if self.actor_registry.may_do_due_work(&key, Instant::now()) {
+                self.actor_registry.unlist_due(&key);
+                self.run_due_work(&key);
+            }
         }
     }
 
@@ -359,7 +375,7 @@ impl QueueFamilyState {
                         "Failed to load a queue with due messages"
                     );
                     self.actor_registry
-                        .retry_due_work_later(key, started.elapsed());
+                        .read_failed(key, &error, started.elapsed());
                     return false;
                 }
             },

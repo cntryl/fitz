@@ -63,6 +63,8 @@ impl QueueActor {
         id: MessageId,
     ) -> Result<QueueRecord, String> {
         #[cfg(test)]
+        super::read_faults::on_message(&self.queue_key)?;
+        #[cfg(test)]
         if FAIL_NEXT_RECORD_LOAD.with(|cell| cell.replace(false)) {
             return Err(format!(
                 "Injected queue record load failure for message {id}"
@@ -104,6 +106,8 @@ impl QueueActor {
         &self,
         id: MessageId,
     ) -> Result<QueueRecord, String> {
+        #[cfg(test)]
+        super::read_faults::on_message(&self.queue_key)?;
         let cf_id = self.queue_key.family.id();
         let header_key = self.cached_header_key(id);
         let body_key = self.cached_body_key(id);

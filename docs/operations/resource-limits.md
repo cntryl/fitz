@@ -42,6 +42,12 @@ A queue takes about 25 KB in memory while it is in use and for five minutes
 after that. A request on a name without messages keeps no queue in memory. If a
 RESERVE waits for one, it counts against the limits above.
 
+After a failed attempt to read queues, a family pauses for one to ten seconds
+before the next one. When storage works again, it therefore starts to read these
+queues after ten seconds at most, however many there are, and reads them one
+after the other without further pauses. Each queue that is itself damaged can
+add one pause.
+
 ## Memory for Single Delivery
 
 A schedule with single delivery remembers the turns of its matching

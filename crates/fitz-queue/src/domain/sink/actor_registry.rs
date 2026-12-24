@@ -3,7 +3,7 @@
 
 use super::availability::{Availability, Listing};
 use super::load_retries::LoadRetries;
-use super::model::{WarmQueueActor, QUEUE_LOAD_RETRY_INTERVAL};
+use super::model::WarmQueueActor;
 use super::stored_ages::StoredAges;
 use crate::domain::actor::recovery_store::QueueStore;
 use crate::domain::actor::stored_summary::StoredQueueSummary;
@@ -24,7 +24,7 @@ pub(super) struct QueueActorRegistry {
     stored_ages: StoredAges,
     pub(super) availability: Availability,
     idle_sweep_keys: VecDeque<Arc<QueueKey>>,
-    pub(super) load_retries: LoadRetries,
+    load_retries: LoadRetries,
 }
 
 /// Why a queue cannot be used.
@@ -117,9 +117,9 @@ impl QueueActorRegistry {
             return Ok(operation(&mut actor.actor));
         }
 
-        let actor = self.load(key, store, dedup_store).inspect_err(|_| {
-            self.relist_due(key, Instant::now() + QUEUE_LOAD_RETRY_INTERVAL);
-        })?;
+        let actor = self
+            .load(key, store, dedup_store)
+            .inspect_err(|_| self.read_again_later(key))?;
         self.insert(key, actor);
         let mut actor = self
             .get_mut(key)
@@ -141,13 +141,16 @@ impl QueueActorRegistry {
             self.max_attempts.map(std::num::NonZeroU32::get),
             dedup_store.clone(),
         )
+        .inspect(|_| self.load_retries.succeeded(key))
         .map(|actor| actor.with_retention(self.retention))
         .map_err(|error| {
             let write = store.last_unsettled_write();
             if write == last_write {
                 return QueueAccessError::NotLoaded(error);
             }
-            // Loading can write the index again, and that was not confirmed.
+            // The queue could be read, but loading can write the index again,
+            // and that was not confirmed.
+            self.load_retries.succeeded(key);
             self.close_without_actor(key, write);
             QueueAccessError::Unsettled
         })
@@ -162,40 +165,51 @@ impl QueueActorRegistry {
         }
     }
 
-    /// Read the closed queues again whose unconfirmed writes storage has
-    /// settled, and open them. Returns whether there were any.
+    /// A closed queue whose unconfirmed writes storage has settled up to
+    /// `settled`, or a queue that could not be read and has its turn.
+    pub(super) fn next_to_read(&self, now: Instant, settled: u64) -> Option<Arc<QueueKey>> {
+        let closed = &self.availability.closed;
+        // Queues that are only stored cannot be used while the family is closed.
+        let family_is_closed = self.is_family_closed();
+        let can_be_read = |key: &QueueKey| {
+            closed.is_settled(key, settled) || !(family_is_closed || closed.contains(key))
+        };
+        let new = if self.load_retries.may_read_new(now) {
+            closed
+                .keys()
+                .find(|key| can_be_read(key) && !self.load_retries.contains(key))
+        } else {
+            None
+        };
+        new.or_else(|| self.load_retries.next(now, can_be_read))
+            .cloned()
+    }
+
+    /// Read a closed queue again and open it. Returns whether that worked.
     ///
-    /// Requests did not find these queues while they were closed. Their
-    /// messages therefore count as new, for waiting workers and all subscribers.
-    pub(super) fn open_settled(
+    /// Requests did not find the queue while it was closed. Its messages
+    /// therefore count as new, for waiting workers and all subscribers.
+    pub(super) fn open(
         &mut self,
-        now: Instant,
+        key: &QueueKey,
         store: &QueueStore,
         dedup_store: &Arc<DedupStore>,
     ) -> bool {
-        let settled = self
-            .availability
-            .closed
-            .settled(store.settled_writes(), now);
-        for key in &settled {
-            let started = Instant::now();
-            if let Err(error) = self.open(key, store, dedup_store) {
-                tracing::error!(
-                    domain = "queue",
-                    queue = ?key,
-                    error_reason = %error,
-                    "Failed to read a queue again after an unconfirmed write"
-                );
-                let retry_at = self
-                    .load_retries
-                    .schedule(Instant::now(), started.elapsed());
-                self.availability.closed.retry_at(key, retry_at);
-            }
-        }
-        !settled.is_empty()
+        let started = Instant::now();
+        let Err(error) = self.try_open(key, store, dedup_store) else {
+            return true;
+        };
+        tracing::error!(
+            domain = "queue",
+            queue = ?key,
+            error_reason = %error,
+            "Failed to read a queue again after an unconfirmed write"
+        );
+        self.read_failed(key, &error, started.elapsed());
+        false
     }
 
-    fn open(
+    fn try_open(
         &mut self,
         key: &QueueKey,
         store: &QueueStore,
@@ -254,22 +268,31 @@ impl QueueActorRegistry {
         );
     }
 
-    /// The due work of this queue could not be done, because reading it failed
-    /// after `took`.
-    pub(super) fn retry_due_work_later(&mut self, key: &QueueKey, took: Duration) {
-        let retry_at = self.load_retries.schedule(Instant::now(), took);
-        self.relist_due(key, retry_at);
+    /// A sweep could not read this queue. A queue whose new index was not
+    /// confirmed is another case: it is closed until storage has settled that.
+    pub(super) fn read_failed(&mut self, key: &QueueKey, error: &QueueAccessError, took: Duration) {
+        if matches!(error, QueueAccessError::NotLoaded(_)) {
+            self.load_retries.failed(key, Instant::now(), took);
+        }
     }
 
-    fn relist_due(&mut self, key: &QueueKey, at: Instant) {
-        let Some((key, mut stored)) = self.stored.remove_entry(key) else {
+    /// A stored queue could not be read. Waiting requests may need its messages.
+    fn read_again_later(&mut self, key: &QueueKey) {
+        if self.is_closed(key) {
             return;
-        };
-        self.availability.unlist_due(&key, &mut stored.listing);
-        if !self.availability.closed.contains(&key) {
-            self.availability.list_due(&key, &mut stored.listing, at);
         }
-        self.stored.insert(key, stored);
+        if let Some((key, mut stored)) = self.stored.remove_entry(key) {
+            // It is read when it has its turn.
+            self.availability.unlist_due(&key, &mut stored.listing);
+            self.load_retries.add(&key);
+            self.stored.insert(key, stored);
+        }
+    }
+
+    /// Whether the due work of this queue may be done now. A queue in memory
+    /// does not have to be read for that.
+    pub(super) fn may_do_due_work(&self, key: &QueueKey, now: Instant) -> bool {
+        self.is_warm(key) || self.load_retries.may_read_new(now)
     }
 
     fn unload(&mut self, key: &QueueKey) {
