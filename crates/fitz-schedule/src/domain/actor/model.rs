@@ -107,6 +107,10 @@ pub struct ScheduleActor {
     /// The last scan filled its batch, so more occurrences may be due. The next
     /// scan continues that burst and is exempt from the deduplication window.
     pub(super) due_backlog: bool,
+    /// Splits the claims of a scan. Without effect until they exceed what storage
+    /// accepts in one transaction. That limit follows from the memory budget, so
+    /// later scans split right away.
+    pub(super) max_bytes_per_claim_commit: usize,
     /// Derived min-heap of due timestamps keyed by route. Stale entries are
     /// tolerated and ignored by comparing each popped timestamp against the
     /// current definition's `next_fire_ms`.

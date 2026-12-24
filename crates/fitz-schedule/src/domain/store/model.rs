@@ -108,7 +108,8 @@ pub struct ScheduleStore {
     #[cfg(test)]
     pub(super) commits_until_failure: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(test)]
-    pub(super) stall_next_commit: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(super) refuse_next_commit:
+        std::sync::Arc<std::sync::Mutex<Option<cntryl_midge::MidgeError>>>,
     #[cfg(test)]
     pub(super) unknown_after_apply: std::sync::Arc<std::sync::atomic::AtomicBool>,
     #[cfg(test)]
@@ -138,6 +139,25 @@ impl SchedulePersistenceError {
     #[must_use]
     pub fn is_write_stall(&self) -> bool {
         matches!(self.source, Some(cntryl_midge::MidgeError::WriteStall(_)))
+    }
+
+    /// Whether storage had no room for a write of this size, either ever or right
+    /// now. It stored nothing, and a smaller transaction may still fit.
+    #[must_use]
+    pub fn is_refused_for_size(&self) -> bool {
+        use cntryl_midge::MidgeError;
+        matches!(
+            self.source,
+            Some(MidgeError::ResourceLimit(_) | MidgeError::NoSpace(_))
+        )
+    }
+
+    /// Whether the write is larger than storage ever accepts in one transaction.
+    #[must_use]
+    pub fn exceeds_transaction_limit(&self) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(fitz_storage::storage::write_admission::is_transaction_size_rejection)
     }
 
     fn classified_message(&self) -> String {

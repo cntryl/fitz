@@ -40,6 +40,15 @@ fn claim_commit_bytes(route: &str, payload: &[u8]) -> usize {
     super::row_commit_bytes(route.len(), 0) + super::row_commit_bytes(route.len(), payload.len())
 }
 
+/// What became of one claim transaction.
+enum ClaimCommit {
+    Stored,
+    /// Storage has no room for a transaction of this size, and stored nothing.
+    /// Smaller ones may still fit.
+    TooLarge(String),
+    Failed,
+}
+
 /// Starts a list position that is not a route.
 const SHORT_LIST_POSITION_MARKER: char = '#';
 
@@ -252,7 +261,12 @@ impl ScheduleActor {
     /// and tell whether more may be due. Entries left behind by a cancelled or
     /// changed schedule do not count, so they can neither shrink a transaction nor
     /// end a burst early. The first occurrence always fits, whatever its size.
-    fn pop_due_from_heap(&mut self, now_ms: u64, limit: usize) -> (Vec<(u64, Arc<str>)>, bool) {
+    fn pop_due_from_heap(
+        &mut self,
+        now_ms: u64,
+        limit: usize,
+        max_bytes: usize,
+    ) -> (Vec<(u64, Arc<str>)>, bool) {
         let mut popped: Vec<(u64, Arc<str>)> = Vec::with_capacity(limit);
         let mut commit_bytes = 0;
         while popped.len() < limit {
@@ -276,7 +290,7 @@ impl ScheduleActor {
                 continue;
             };
             commit_bytes += claim_commit_bytes(route, &schedule.entry.payload);
-            if !popped.is_empty() && commit_bytes > super::MAX_BYTES_PER_COMMIT {
+            if !popped.is_empty() && commit_bytes > max_bytes {
                 return (popped, true);
             }
             let (Reverse(fire_ms), route) = PeekMut::pop(next);
@@ -310,27 +324,47 @@ impl ScheduleActor {
         rescheduled
     }
 
-    fn persist_claims(&mut self, claims: &[PendingScheduleFire], claimed_at_ms: u64) -> bool {
+    /// Store the claims in one transaction. Without success they are due again.
+    fn persist_claims(
+        &mut self,
+        claims: &[PendingScheduleFire],
+        claimed_at_ms: u64,
+    ) -> ClaimCommit {
         let store_items = self.store_claims_for(claims, claimed_at_ms);
-        if let Err(error) = super::retry_persistence(|| {
+        let (mut too_large, mut always) = (false, false);
+        let result = super::retry_persistence(|| {
             persist_claim_batch(
                 &self.store,
                 self.family.as_u64(),
                 &store_items,
                 self.write_policy,
             )
-        }) {
+            .inspect_err(|error| {
+                too_large = error.is_refused_for_size();
+                always = error.exceeds_transaction_limit();
+            })
+        });
+        let Err(error) = result else {
+            return ClaimCommit::Stored;
+        };
+        if always {
+            self.max_bytes_per_claim_commit = super::MAX_BYTES_PER_COMMIT;
+        }
+        if !too_large {
             warn!("Failed to persist schedule reschedule batch: {error}");
             if self.reconcile_unknown_commit().unwrap_or(false) {
-                return false;
+                return ClaimCommit::Failed;
             }
-            for item in claims {
-                self.ready_heap
-                    .push((Reverse(item.previous_fire_ms), Arc::clone(&item.route)));
-            }
-            return false;
         }
-        true
+        for item in claims {
+            self.ready_heap
+                .push((Reverse(item.previous_fire_ms), Arc::clone(&item.route)));
+        }
+        if too_large {
+            ClaimCommit::TooLarge(error)
+        } else {
+            ClaimCommit::Failed
+        }
     }
 
     fn apply_claims_to_state(
@@ -375,17 +409,31 @@ impl ScheduleActor {
         claimed
     }
 
-    /// Claim up to `MAX_DUE_CLAIMS_PER_SCAN` occurrences, in as many transactions
-    /// as their size needs. A transaction that fails ends the scan.
+    /// Claim up to `MAX_DUE_CLAIMS_PER_SCAN` occurrences in one transaction, or in
+    /// several small ones where storage has no room for a large one. Any other
+    /// failure ends the scan.
     fn claim_due_fires_at(&mut self, now_ms: u64) -> Vec<PersistedPendingFireClaim> {
         let mut claimed = Vec::new();
+        let mut max_bytes = self.max_bytes_per_claim_commit;
         loop {
             let limit = super::MAX_DUE_CLAIMS_PER_SCAN - claimed.len();
-            let (popped, more_due) = self.pop_due_from_heap(now_ms, limit);
+            let (popped, more_due) = self.pop_due_from_heap(now_ms, limit, max_bytes);
             let to_reschedule = self.recompute_next_fires(popped, now_ms);
             // Schedules whose next fire cannot be computed stay due, and must not
             // keep a burst going.
-            let stored = !to_reschedule.is_empty() && self.persist_claims(&to_reschedule, now_ms);
+            let stored = !to_reschedule.is_empty()
+                && match self.persist_claims(&to_reschedule, now_ms) {
+                    ClaimCommit::Stored => true,
+                    ClaimCommit::TooLarge(_) if max_bytes > super::MAX_BYTES_PER_COMMIT => {
+                        max_bytes = super::MAX_BYTES_PER_COMMIT;
+                        continue;
+                    }
+                    ClaimCommit::TooLarge(error) => {
+                        warn!("Storage has no room to claim due schedules: {error}");
+                        false
+                    }
+                    ClaimCommit::Failed => false,
+                };
             self.due_backlog = stored && more_due;
             if stored {
                 claimed.extend(self.apply_claims_to_state(to_reschedule, now_ms));

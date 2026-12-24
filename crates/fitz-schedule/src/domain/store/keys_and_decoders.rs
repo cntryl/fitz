@@ -26,7 +26,7 @@ impl ScheduleStore {
             #[cfg(test)]
             commits_until_failure: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             #[cfg(test)]
-            stall_next_commit: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            refuse_next_commit: Arc::default(),
             #[cfg(test)]
             unknown_after_apply: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             #[cfg(test)]
@@ -388,13 +388,13 @@ impl ScheduleStore {
         next_fire_ms: u64,
         last_fire_ms: Option<u64>,
         executions_total: u64,
-    ) -> Result<(), String> {
+    ) -> Result<(), SchedulePersistenceError> {
         txn.put(
             Self::encode_route_key(route, DEFINITION_PREFIX),
             Self::encode_definition_metadata_value(next_fire_ms, last_fire_ms, executions_total),
             None,
         )
-        .map_err(|e| format!("put schedule definition failed: {e:?}"))
+        .map_err(|error| SchedulePersistenceError::midge("put schedule definition failed", error))
     }
 
     pub(super) fn put_definition_body(

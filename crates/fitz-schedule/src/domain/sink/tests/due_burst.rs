@@ -118,6 +118,14 @@ impl Harness {
         }
     }
 
+    /// Storage has no room for the next scan as one transaction, and then fails
+    /// the second one of the smaller transactions.
+    fn fail_second_part_of_next_scan(&self) {
+        let no_room = cntryl_midge::MidgeError::ResourceLimit("no memory for it".to_string());
+        self.store.refuse_next_commit_for_tests(no_room);
+        self.store.fail_commit_after_for_tests(2);
+    }
+
     fn during_next_notify(&self, action: impl FnOnce() + Send + 'static) {
         *self.clients[0].during_next_notify.lock().expect("action") = Some(Box::new(action));
     }
@@ -490,7 +498,7 @@ fn should_keep_a_constant_burst_at_the_timer_pace_while_a_recipient_stays_full()
     assert_eq!(per_tick, [MAX_DUE_CLAIMS_PER_SCAN; 100]);
 }
 
-/// A payload of which four claims fit one transaction, so a scan needs eight.
+/// A payload of which four claims fit one transaction when a scan has to split.
 const LARGE: usize = 60_000;
 const LARGE_CLAIMS_PER_COMMIT: usize = 4;
 
@@ -513,7 +521,7 @@ fn should_end_a_paced_tick_when_a_later_claim_cannot_be_stored() {
     let harness = Harness::with_payloads(ScheduleDeliveryMode::Broadcast, &[BURST, 1], LARGE);
     let tick = || harness.tick_after(Duration::from_millis(250), &harness.clients[..1]);
     tick();
-    harness.store.fail_commit_after_for_tests(1);
+    harness.fail_second_part_of_next_scan();
 
     // Act
     let per_tick = [tick(), tick()];
@@ -526,7 +534,7 @@ fn should_end_a_paced_tick_when_a_later_claim_cannot_be_stored() {
 fn should_leave_a_burst_to_the_timer_when_a_later_claim_cannot_be_stored() {
     // Arrange
     let harness = Harness::with_payloads(ScheduleDeliveryMode::Broadcast, &[BURST], LARGE);
-    harness.store.fail_commit_after_for_tests(1);
+    harness.fail_second_part_of_next_scan();
 
     // Act
     let fired = harness.tick();
