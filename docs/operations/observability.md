@@ -150,6 +150,12 @@ distribution with a container log receiver.
   full. MCP also exports its own admission counters. This signal describes
   admin observation load and does not by itself mean data-plane work was
   rejected.
+- `fitz_transport_dropped_messages_total{domain="notice"}` counts Notice publishes
+  that were dropped because the frames waiting in the broker left no room for
+  them. Only publishes that did not ask for an acknowledgement are dropped; all
+  other requests get an answer. If it rises, a domain is slow or clients send
+  faster than the broker works. See
+  [transport byte admission](resource-limits.md#transport-byte-admission).
 - `fitz_pending_handshakes` reports handshakes in progress. The
   `fitz_admission_rejections_tcp_pending_total` and
   `fitz_admission_rejections_websocket_pending_total` counters report pending

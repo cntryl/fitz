@@ -287,6 +287,11 @@ impl Runtime {
     }
 
     #[must_use]
+    pub fn transport_dropped_notice_publishes_total(&self) -> u64 {
+        metric_counter(crate::observability::METRIC_TRANSPORT_DROPPED_MESSAGES)
+    }
+
+    #[must_use]
     pub fn rpc_workers_registered(&self) -> usize {
         self.domain_admins.read().as_ref().map_or_else(
             || self.admin_read_model.rpc_workers(None).len(),

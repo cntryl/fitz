@@ -47,6 +47,9 @@ impl SessionOutboundSink {
             && code == crate::protocol::error_codes::protocol::ERR_BUSY
             && frame[2] & 1 == 0
         {
+            crate::observability::counter_inc(
+                crate::observability::METRIC_TRANSPORT_DROPPED_MESSAGES,
+            );
             return Ok(());
         }
         if kind == 1

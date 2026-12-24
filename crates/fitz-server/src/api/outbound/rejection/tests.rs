@@ -44,10 +44,16 @@ fn should_drop_unacknowledged_publish_when_incoming_buffer_admission_fails() {
     sink.send_message(1, 2, None, &[]).unwrap();
     rx.try_recv().unwrap();
     let frame = encode_message(500, HeaderFlags::none(), None, &[]);
+    let dropped = || {
+        crate::observability::metrics()
+            .counter_get(crate::observability::METRIC_TRANSPORT_DROPPED_MESSAGES)
+    };
+    let before = dropped();
     // Act
     let result = sink.reject_unqueued_frame(1, &frame);
     // Assert
     assert!(result.is_ok());
+    assert!(dropped() > before);
     assert!(rx.try_recv().is_err());
     assert!(signal.borrow().is_none());
 }
