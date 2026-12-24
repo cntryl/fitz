@@ -9,6 +9,7 @@ mod admin_api {
     mod failpoints;
     mod family_troubleshooting;
     mod fixed_page_names;
+    mod list_paging;
     mod metrics_primary;
     mod openapi;
     mod openapi_answers;

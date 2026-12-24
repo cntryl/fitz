@@ -15,6 +15,7 @@ export interface DomainScopeInventoryTableProps {
   readonly metricColumns?: readonly DomainResourceMetricColumn[];
   readonly inventory?: DomainResourceInventory | null;
   readonly onSearchChange: (value: string) => void;
+  readonly paged?: boolean;
   readonly realm?: string;
   readonly rows: readonly DomainResourceInventoryRow[];
   readonly searchValue: string;
@@ -27,6 +28,7 @@ export default function DomainScopeInventoryTable({
   metricColumns = [],
   inventory,
   onSearchChange,
+  paged,
   realm,
   rows,
   searchValue,
@@ -49,6 +51,7 @@ export default function DomainScopeInventoryTable({
         navigate(scopeHref(row));
       }}
       onSearchChange={onSearchChange}
+      paged={paged}
       primaryHeader="Route"
       primaryText={(row) => formatFitzRoute(domain, { area: row.area, realm: row.realm })}
       rowHref={scopeHref}

@@ -76,9 +76,10 @@ const queueOverviewQuery = defineQuery<{ family: string }, QueueOverview>({
 });
 
 const queueInventoryQuery = defineQuery<{ family: string } & InventoryScope, QueueInventory>({
-  key: ({ family, realm, area }) => queueQueries.key("inventory", family, realm ?? "", area ?? ""),
-  fetch: ({ family, realm, area }, { signal }) =>
-    queueService.listInventory({ routeFamily: family, realm, area, signal }),
+  key: ({ family, realm, area, after }) =>
+    queueQueries.key("inventory", family, realm ?? "", area ?? "", after ?? ""),
+  fetch: ({ family, realm, area, after }, { signal }) =>
+    queueService.listInventory({ routeFamily: family, realm, area, after, signal }),
 });
 
 const queueRealmQuery = defineQuery<{ family: string; realm: string }, QueueRealmDetail>({

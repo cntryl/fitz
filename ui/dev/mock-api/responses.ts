@@ -127,6 +127,35 @@ function streamInventory(query: Readonly<URLSearchParams>) {
   });
 }
 
+/**
+ * Cuts a name list as the broker does for `limit` and `cursor` on the Lease,
+ * Schedule, Notice, RPC and Queue lists. The mock's cursor is the last name.
+ */
+function nameList<List extends "areas" | "realms" | "resources">(
+  domain: Domain,
+  query: Readonly<URLSearchParams>,
+  list: List,
+  body: Readonly<Record<List, readonly object[]>>,
+): MockResponse {
+  const cursor = query.get("cursor");
+  const requested = query.get("limit");
+  if (domain === "kv" || domain === "stream" || (cursor === null && requested === null)) {
+    return json(body);
+  }
+  const limit = Number(present(requested) ? requested : 50);
+  const field = list.slice(0, -1);
+  const name = (row: object) => String(Object.entries(row).find(([key]) => key === field)?.[1]);
+  const remaining = body[list]
+    .filter((row) => cursor === null || name(row) > cursor)
+    .toSorted((left, right) => name(left).localeCompare(name(right)));
+  const last = remaining.length > limit ? remaining[limit - 1] : undefined;
+  return json({
+    ...body,
+    [list]: remaining.slice(0, limit),
+    ...(last === undefined ? {} : { next_cursor: name(last) }),
+  });
+}
+
 function familyWatermarks() {
   return routeFamilies.map((id) => ({
     family: routeFamilyFrom(id),
@@ -152,7 +181,9 @@ export function domainResponse(
   if (domain === "stream" && rest[0] === "inventory") return streamInventory(query);
 
   if (rest[0] !== "realms") return null;
-  if (rest.length === 1) return json({ realms: realms.map((realm) => ({ realm })) });
+  if (rest.length === 1) {
+    return nameList(domain, query, "realms", { realms: realms.map((realm) => ({ realm })) });
+  }
 
   const realm = rest[1] ?? realms[0];
   if (rest.length === 2) return domain === "queue" ? json(queueRealm(realm)) : json({ realm });
@@ -165,7 +196,7 @@ export function domainResponse(
     });
   }
   if (rest[2] !== "areas") return null;
-  if (rest.length === 3) return json(areaCollection(realm));
+  if (rest.length === 3) return nameList(domain, query, "areas", areaCollection(realm));
 
   const area = rest[3] ?? areas[0];
   if (rest.length === 4)
@@ -179,7 +210,9 @@ export function domainResponse(
     });
   }
   if (rest[4] !== "resources") return null;
-  if (rest.length === 5) return json(resourceCollection(realm, area, domain));
+  if (rest.length === 5) {
+    return nameList(domain, query, "resources", resourceCollection(realm, area, domain));
+  }
 
   const resource = rest[5] ?? resources[0];
   return resourceResponse(domain, { area, family, realm, resource }, rest.slice(6));

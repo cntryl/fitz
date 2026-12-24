@@ -14,11 +14,12 @@ import {
 } from "@/components/shared/domain-resource-inventory-table";
 import { queryHeaderStatus } from "@/components/shared/query-header-status";
 import { QueryErrorState, QueryLoadingState } from "@/components/shared/query-state";
+import { renderInventoryPager, useShownPage } from "@/components/shared/inventory-paging";
 import { createStreamInventoryQuery } from "@/features/stream/stream-query";
 import { formatBytes, formatNumber } from "@/shared/format";
 import { domainScopeHref, formatFitzRoute } from "@/shared/navigation/domains";
 import { routeNames } from "@/shared/navigation/route-names";
-import { hasText } from "@/shared/present";
+import { hasText, isPresent } from "@/shared/present";
 import { formFields } from "@/shared/form-events";
 
 const metrics: readonly DomainDrilldownMetricColumn<StreamInventoryEntry>[] = [
@@ -70,44 +71,13 @@ function renderOpenStream(onSubmit: (event: Readonly<Event>) => void) {
   );
 }
 
-function renderPager(
-  hasPrevious: boolean,
-  nextAfter: string | null | undefined,
-  onOpen: (cursor?: string) => void,
-) {
-  return (
-    <Block direction="row" gap="sm">
-      {hasPrevious ? (
-        <Button
-          variant="outline"
-          onPress={() => {
-            onOpen();
-          }}
-        >
-          First page
-        </Button>
-      ) : null}
-      {hasText(nextAfter) ? (
-        <Button
-          variant="outline"
-          onPress={() => {
-            onOpen(nextAfter ?? undefined);
-          }}
-        >
-          Next page
-        </Button>
-      ) : null}
-    </Block>
-  );
-}
-
 export default function StreamPage() {
   const route = currentRoute();
   const { realm, area } = routeNames(route);
   const afterParam = route.query.get("after");
   const after = hasText(afterParam) ? afterParam : undefined;
   const inventory = createStreamInventoryQuery({ after, area, realm });
-  const page = inventory.data;
+  const page = useShownPage(inventory.data, [realm, area], isPresent(inventory.error));
   const title = area ? "Resource inventory" : realm ? "Areas" : "Realms";
 
   function rowScope({ name }: Readonly<StreamInventoryEntry>) {
@@ -118,11 +88,6 @@ export default function StreamPage() {
 
   const rowHref = (entry: Readonly<StreamInventoryEntry>) =>
     domainScopeHref("stream", rowScope(entry));
-
-  function openPage(cursor?: string) {
-    const href = domainScopeHref("stream", { realm, area });
-    navigate(hasText(cursor) ? `${href}?${new URLSearchParams({ after: cursor })}` : href);
-  }
 
   const searchCursor = route.query.get(SEARCH_CURSOR_QUERY_PARAM) ?? undefined;
   const serverSearch = (text: string) => (
@@ -188,12 +153,18 @@ export default function StreamPage() {
               rowHref={rowHref}
               rowKey={(entry) => entry.name}
               rows={page.entries}
+              paged={after !== undefined || hasText(page.next_after)}
               searchLabel={`Search ${title.toLowerCase()}`}
               searchText={(entry) => formatFitzRoute("stream", rowScope(entry))}
               searchValue={route.query.get(ROUTE_SEARCH_QUERY_PARAM) ?? ""}
               serverSearch={serverSearch}
             />
-            {renderPager(hasText(after), page.next_after, openPage)}
+            {renderInventoryPager({
+              after,
+              headingId: "stream-inventory",
+              href: domainScopeHref("stream", { realm, area }),
+              nextAfter: inventory.data?.next_after,
+            })}
           </>
         ) : null}
       </Block>

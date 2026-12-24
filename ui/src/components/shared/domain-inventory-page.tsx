@@ -1,9 +1,11 @@
 import { Show } from "@askrjs/askr/control";
-import { currentRoute, navigate } from "@askrjs/askr/router";
+import type { JSXElement } from "@askrjs/askr/foundations/structures";
+import { currentRoute } from "@askrjs/askr/router";
 import { Alert, Button, Block } from "@askrjs/themes/components";
 import DomainHeader from "./domain-header";
 import type { DomainHeaderProps } from "./domain-header";
 import DomainPageFrame from "./domain-page-frame";
+import { renderInventoryPager, useClearRefusedCursor, useShownPage } from "./inventory-paging";
 import InventorySearch, { SEARCH_CURSOR_QUERY_PARAM } from "./inventory-search";
 import DomainScopeInventoryTable from "./domain-scope-inventory-table";
 import DomainResourceInventoryTable, {
@@ -78,17 +80,66 @@ function inventoryFreshness(
     : undefined;
 }
 
-function renderNextPage(nextAfter: string | null | undefined, searchValue: string, href: string) {
-  return hasText(nextAfter) && !searchValue.trim() ? (
-    <Button
-      variant="outline"
-      onPress={() => {
-        navigate(`${href}?${new URLSearchParams({ after: nextAfter })}`);
+/** A later page can be empty because its names have gone since it was linked. */
+function pageEmptyText(after: string | null, emptyDescription: string) {
+  return hasText(after)
+    ? "Nothing is left on this page. Go back to the first page."
+    : emptyDescription;
+}
+
+/** The resources of an area, or else the realms or areas below the scope. */
+function renderInventoryTable({
+  area,
+  realm,
+  searchValue,
+  title,
+  ...table
+}: {
+  readonly area?: string;
+  readonly domain: DomainSegment;
+  readonly emptyDescription: string;
+  readonly inventory?: DomainResourceInventory;
+  readonly metricColumns: readonly DomainResourceMetricColumn[];
+  readonly paged: boolean;
+  readonly realm?: string;
+  readonly searchValue: string;
+  readonly serverSearch: (text: string) => JSXElement;
+  readonly title: string;
+}) {
+  if (hasText(area)) return <DomainResourceInventoryTable {...table} title={title} />;
+  return (
+    <DomainScopeInventoryTable
+      {...table}
+      onSearchChange={(value) => {
+        setRouteSearchQuery(ROUTE_SEARCH_QUERY_PARAM, value);
       }}
-    >
-      Next page
-    </Button>
-  ) : null;
+      realm={realm}
+      rows={scopeDomainResourceInventoryRows(domainResourceInventoryRows(table.inventory), {
+        realm,
+      })}
+      searchValue={searchValue}
+    />
+  );
+}
+
+/** What stands in for a list that has not arrived yet. */
+function renderFirstLoad(
+  inventory: Readonly<DomainInventoryQuery<DomainResourceInventory>>,
+  shown: boolean,
+  loadingDescription: string,
+  errorTitle: string,
+  onRefresh: () => void,
+) {
+  return (
+    <>
+      <Show when={!shown && inventory.loading}>
+        <QueryLoadingState layout="inventory" description={loadingDescription} />
+      </Show>
+      <Show when={!shown && inventory.error}>
+        <QueryErrorState title={errorTitle} error={inventory.error} onRetry={onRefresh} />
+      </Show>
+    </>
+  );
 }
 
 function renderRefreshFailure(error: unknown, onRefresh: () => void) {
@@ -138,12 +189,14 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
   const { realm, area } = routeNames(route);
   const searchValue = route.query.get(ROUTE_SEARCH_QUERY_PARAM) ?? "";
   const searchCursor = route.query.get(SEARCH_CURSOR_QUERY_PARAM) ?? undefined;
+  const after = route.query.get("after");
+  const shown = useShownPage(inventory.data, [domain, realm, area], isPresent(inventory.error));
+  useClearRefusedCursor(inventory.data?.refusedCursor);
+  const paged = hasText(after) || hasText(shown?.nextAfter);
+  const emptyText = pageEmptyText(after, emptyDescription);
   const serverSearch = (text: string) => (
     <InventorySearch area={area} cursor={searchCursor} domain={domain} realm={realm} text={text} />
   );
-  const scopedRows = area
-    ? []
-    : scopeDomainResourceInventoryRows(domainResourceInventoryRows(inventory.data), { realm });
   const heading = inventoryHeading(domain, { realm, area }, { eyebrow, title });
   const onRefresh = () => void inventory.refresh();
   const isRefreshing = refreshing ?? inventory.refreshing;
@@ -167,54 +220,37 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
           status={hasScopedInventory ? undefined : status}
         />
 
-        <Show when={!inventory.data && inventory.loading}>
-          <QueryLoadingState layout="inventory" description={loadingDescription} />
-        </Show>
+        {renderFirstLoad(inventory, Boolean(shown), loadingDescription, errorTitle, onRefresh)}
 
-        <Show when={!inventory.data && inventory.error}>
-          <QueryErrorState title={errorTitle} error={inventory.error} onRetry={onRefresh} />
-        </Show>
-
-        <Show when={inventory.data}>
+        <Show when={shown}>
           <Block direction="column" gap="sm">
             <Show when={isRefreshing}>
               <QueryRefreshingState description={refreshingDescription} />
             </Show>
             {renderRefreshFailure(inventory.error, onRefresh)}
-            <Show
-              when={area}
-              fallback={
-                <DomainScopeInventoryTable
-                  domain={domain}
-                  emptyDescription={emptyDescription}
-                  inventory={inventory.data}
-                  metricColumns={metricColumns}
-                  onSearchChange={(value) => {
-                    setRouteSearchQuery(ROUTE_SEARCH_QUERY_PARAM, value);
-                  }}
-                  realm={realm}
-                  rows={scopedRows}
-                  searchValue={searchValue}
-                  serverSearch={serverSearch}
-                />
-              }
-            >
-              <DomainResourceInventoryTable
-                domain={domain}
-                emptyDescription={emptyDescription}
-                inventory={inventory.data}
-                metricColumns={metricColumns}
-                serverSearch={serverSearch}
-                title={tableTitle}
-              />
-            </Show>
-            {renderNextPage(
-              inventory.data?.nextAfter,
+            {renderInventoryTable({
+              domain,
+              emptyDescription: emptyText,
+              inventory: shown,
+              metricColumns,
+              paged,
+              realm,
+              area,
               searchValue,
-              domainScopeHref(domain, { realm, area }),
-            )}
+              serverSearch,
+              title: tableTitle,
+            })}
           </Block>
         </Show>
+
+        {searchValue.trim()
+          ? null
+          : renderInventoryPager({
+              after,
+              headingId: `${domain}-inventory`,
+              href: domainScopeHref(domain, { realm, area }),
+              nextAfter: inventory.data?.nextAfter,
+            })}
       </Block>
     </DomainPageFrame>
   );

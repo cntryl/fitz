@@ -138,7 +138,10 @@ export function routeSearchParams(query: RouteQuery) {
 }
 
 export function routeFamilyLinks(route: DeepReadonly<RouteSnapshot>) {
-  const search = routeSearchParams(route.query).toString();
+  const params = routeSearchParams(route.query);
+  // A page position belongs to the Route Family that it was read from.
+  params.delete("after");
+  const search = params.toString();
   const suffix = (search ? `?${search}` : "") + (route.hash ?? "");
   return (family: string) => pathWithRouteFamily(route.path, family) + suffix;
 }

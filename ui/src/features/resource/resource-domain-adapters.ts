@@ -1,5 +1,6 @@
 import {
   apiParams,
+  apiParamsQuery,
   apiv1,
   type LeaseResourceEntry,
   type NoticeResourceEntry,
@@ -10,6 +11,7 @@ import {
 } from "@/adapters";
 import { unwrapResponse, type ServiceRequestOptions } from "@/shared/errors/api";
 import type { DomainId } from "./resource-models";
+import { namePageQuery } from "./name-page";
 
 export type InventoryResourceEntry = Partial<
   ResourceEntry &
@@ -20,161 +22,210 @@ export type InventoryResourceEntry = Partial<
     StreamResourceEntry
 > & { readonly operation?: string; readonly resource: string };
 
+/** One page of a list. The KV and Stream lists are whole. */
+export interface InventoryList<Entry> {
+  readonly entries: readonly Entry[];
+  readonly nextAfter?: string;
+}
+
 export interface ResourceInventoryAdapter {
   readonly domain: DomainId;
   listRealms(
     family: string,
     options: ServiceRequestOptions,
-  ): Promise<ReadonlyArray<{ readonly realm: string }>>;
+    after?: string,
+  ): Promise<InventoryList<{ readonly realm: string }>>;
   listAreas(
     realm: string,
     family: string,
     options: ServiceRequestOptions,
-  ): Promise<ReadonlyArray<{ readonly area: string }>>;
+    after?: string,
+  ): Promise<InventoryList<{ readonly area: string }>>;
   listResources(
     ref: { readonly area: string; readonly realm: string },
     family: string,
     options: ServiceRequestOptions,
-  ): Promise<readonly InventoryResourceEntry[]>;
+    after?: string,
+  ): Promise<InventoryList<InventoryResourceEntry>>;
 }
 
 export const resourceInventoryAdapterRegistry = {
   kv: {
     domain: "kv",
     async listRealms(family, options) {
-      return unwrapResponse(
+      const list = unwrapResponse(
         await apiv1.listKvRealms(apiParams({ family }, options)),
         "Unable to load KV realms",
-      ).realms;
+      );
+      return { entries: list.realms };
     },
     async listAreas(realm, family, options) {
-      return unwrapResponse(
+      const list = unwrapResponse(
         await apiv1.listKvAreas(apiParams({ family, realm }, options)),
         "Unable to load KV areas",
-      ).areas;
+      );
+      return { entries: list.areas };
     },
     async listResources(ref, family, options) {
-      return unwrapResponse(
+      const list = unwrapResponse(
         await apiv1.listKvResources(
           apiParams({ area: ref.area, family, realm: ref.realm }, options),
         ),
         "Unable to load KV resources",
-      ).resources;
+      );
+      return { entries: list.resources };
     },
   },
   lease: {
     domain: "lease",
-    async listRealms(family, options) {
-      return unwrapResponse(
-        await apiv1.listLeaseRealms(apiParams({ family }, options)),
+    async listRealms(family, options, after) {
+      const page = unwrapResponse(
+        await apiv1.listLeaseRealms(apiParamsQuery({ family }, namePageQuery(after), options)),
         "Unable to load lease realms",
-      ).realms;
+      );
+      return { entries: page.realms, nextAfter: page.next_cursor };
     },
-    async listAreas(realm, family, options) {
-      return unwrapResponse(
-        await apiv1.listLeaseAreas(apiParams({ family, realm }, options)),
+    async listAreas(realm, family, options, after) {
+      const page = unwrapResponse(
+        await apiv1.listLeaseAreas(
+          apiParamsQuery({ family, realm }, namePageQuery(after), options),
+        ),
         "Unable to load lease areas",
-      ).areas;
+      );
+      return { entries: page.areas, nextAfter: page.next_cursor };
     },
-    async listResources(ref, family, options) {
-      return unwrapResponse(
+    async listResources(ref, family, options, after) {
+      const page = unwrapResponse(
         await apiv1.listLeaseResources(
-          apiParams({ area: ref.area, family, realm: ref.realm }, options),
+          apiParamsQuery(
+            { area: ref.area, family, realm: ref.realm },
+            namePageQuery(after),
+            options,
+          ),
         ),
         "Unable to load lease resources",
-      ).resources;
+      );
+      return { entries: page.resources, nextAfter: page.next_cursor };
     },
   },
   notice: {
     domain: "notice",
-    async listRealms(family, options) {
-      return unwrapResponse(
-        await apiv1.listNoticeRealms(apiParams({ family }, options)),
+    async listRealms(family, options, after) {
+      const page = unwrapResponse(
+        await apiv1.listNoticeRealms(apiParamsQuery({ family }, namePageQuery(after), options)),
         "Unable to load notice realms",
-      ).realms;
+      );
+      return { entries: page.realms, nextAfter: page.next_cursor };
     },
-    async listAreas(realm, family, options) {
-      return unwrapResponse(
-        await apiv1.listNoticeAreas(apiParams({ family, realm }, options)),
+    async listAreas(realm, family, options, after) {
+      const page = unwrapResponse(
+        await apiv1.listNoticeAreas(
+          apiParamsQuery({ family, realm }, namePageQuery(after), options),
+        ),
         "Unable to load notice areas",
-      ).areas;
+      );
+      return { entries: page.areas, nextAfter: page.next_cursor };
     },
-    async listResources(ref, family, options) {
-      return unwrapResponse(
+    async listResources(ref, family, options, after) {
+      const page = unwrapResponse(
         await apiv1.listNoticeResources(
-          apiParams({ area: ref.area, family, realm: ref.realm }, options),
+          apiParamsQuery(
+            { area: ref.area, family, realm: ref.realm },
+            namePageQuery(after),
+            options,
+          ),
         ),
         "Unable to load notice resources",
-      ).resources;
+      );
+      return { entries: page.resources, nextAfter: page.next_cursor };
     },
   },
   rpc: {
     domain: "rpc",
-    async listRealms(family, options) {
-      return unwrapResponse(
-        await apiv1.listRpcRealms(apiParams({ family }, options)),
+    async listRealms(family, options, after) {
+      const page = unwrapResponse(
+        await apiv1.listRpcRealms(apiParamsQuery({ family }, namePageQuery(after), options)),
         "Unable to load RPC realms",
-      ).realms;
+      );
+      return { entries: page.realms, nextAfter: page.next_cursor };
     },
-    async listAreas(realm, family, options) {
-      return unwrapResponse(
-        await apiv1.listRpcAreas(apiParams({ family, realm }, options)),
+    async listAreas(realm, family, options, after) {
+      const page = unwrapResponse(
+        await apiv1.listRpcAreas(apiParamsQuery({ family, realm }, namePageQuery(after), options)),
         "Unable to load RPC areas",
-      ).areas;
+      );
+      return { entries: page.areas, nextAfter: page.next_cursor };
     },
-    async listResources(ref, family, options) {
-      return unwrapResponse(
+    async listResources(ref, family, options, after) {
+      const page = unwrapResponse(
         await apiv1.listRpcResources(
-          apiParams({ area: ref.area, family, realm: ref.realm }, options),
+          apiParamsQuery(
+            { area: ref.area, family, realm: ref.realm },
+            namePageQuery(after),
+            options,
+          ),
         ),
         "Unable to load RPC resources",
-      ).resources;
+      );
+      return { entries: page.resources, nextAfter: page.next_cursor };
     },
   },
   schedule: {
     domain: "schedule",
-    async listRealms(family, options) {
-      return unwrapResponse(
-        await apiv1.listScheduleRealms(apiParams({ family }, options)),
+    async listRealms(family, options, after) {
+      const page = unwrapResponse(
+        await apiv1.listScheduleRealms(apiParamsQuery({ family }, namePageQuery(after), options)),
         "Unable to load schedule realms",
-      ).realms;
+      );
+      return { entries: page.realms, nextAfter: page.next_cursor };
     },
-    async listAreas(realm, family, options) {
-      return unwrapResponse(
-        await apiv1.listScheduleAreas(apiParams({ family, realm }, options)),
+    async listAreas(realm, family, options, after) {
+      const page = unwrapResponse(
+        await apiv1.listScheduleAreas(
+          apiParamsQuery({ family, realm }, namePageQuery(after), options),
+        ),
         "Unable to load schedule areas",
-      ).areas;
+      );
+      return { entries: page.areas, nextAfter: page.next_cursor };
     },
-    async listResources(ref, family, options) {
-      return unwrapResponse(
+    async listResources(ref, family, options, after) {
+      const page = unwrapResponse(
         await apiv1.listScheduleResources(
-          apiParams({ area: ref.area, family, realm: ref.realm }, options),
+          apiParamsQuery(
+            { area: ref.area, family, realm: ref.realm },
+            namePageQuery(after),
+            options,
+          ),
         ),
         "Unable to load schedule resources",
-      ).resources;
+      );
+      return { entries: page.resources, nextAfter: page.next_cursor };
     },
   },
   stream: {
     domain: "stream",
     async listRealms(family, options) {
-      return unwrapResponse(
+      const list = unwrapResponse(
         await apiv1.listStreamRealms(apiParams({ family }, options)),
         "Unable to load stream realms",
-      ).realms;
+      );
+      return { entries: list.realms };
     },
     async listAreas(realm, family, options) {
-      return unwrapResponse(
+      const list = unwrapResponse(
         await apiv1.listStreamAreas(apiParams({ family, realm }, options)),
         "Unable to load stream areas",
-      ).areas;
+      );
+      return { entries: list.areas };
     },
     async listResources(ref, family, options) {
-      return unwrapResponse(
+      const list = unwrapResponse(
         await apiv1.listStreamResources(
           apiParams({ area: ref.area, family, realm: ref.realm }, options),
         ),
         "Unable to load stream resources",
-      ).resources;
+      );
+      return { entries: list.resources };
     },
   },
 } satisfies Record<DomainId, ResourceInventoryAdapter>;

@@ -3,11 +3,13 @@ mod detail_views;
 mod dto_operations;
 mod dto_queue_runtime;
 mod dto_resources;
+mod name_page;
 mod query_params;
 mod resource_inventory;
 mod resource_paths;
 mod snapshot_detail;
 pub(crate) use admin_reads::queue_dead_letters_truncated;
+pub(crate) use name_page::{list_response, name_paged, NamePage};
 pub(crate) use snapshot_detail::snapshot_detail;
 
 use crate::api::admin::troubleshooting::{
