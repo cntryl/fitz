@@ -33,12 +33,12 @@ fn should_discover_single_fragments_without_loading_unused_deletion_fences() {
     super::super::drop_scope::take_cutoff_gets();
 
     // Act
-    let buckets = super::super::maintenance::scan_maintenance_buckets(&store, 1).unwrap();
+    let (rows, _) = store.discover_maintenance_groups(1).unwrap();
     let gets = super::super::drop_scope::take_cutoff_gets();
 
     // Assert
-    assert!(!buckets.is_empty());
-    assert!(buckets.values().all(|count| *count == 1));
+    assert!(rows >= 8, "one fragment in each plane");
+    assert_eq!(store.queued_maintenance_buckets_for_tests(1), 0);
     assert_eq!(gets, 0, "discovery loaded {gets} unused deletion fences");
 }
 

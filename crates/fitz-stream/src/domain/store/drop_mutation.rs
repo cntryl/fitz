@@ -6,6 +6,7 @@ use super::{
     StreamWriteMode,
 };
 use crate::domain::{StreamDropScope, StreamDropTarget};
+use fitz_storage::storage::write_admission::is_commit_refusal;
 use fitz_storage::utils::storage_key::{self, DomainKeyspace};
 use std::time::{Duration, Instant};
 
@@ -322,7 +323,12 @@ impl StreamStore {
                 Err(error) if admission.is_rejection(&error) => {
                     admission.wait_after_rejection(&self.db)?;
                 }
-                Err(error) => return Err(format!("Stream DROP commit failed: {error:?}")),
+                Err(error) => {
+                    if !is_commit_refusal(&error) {
+                        self.mark_unsettled(u64::from(family));
+                    }
+                    return Err(format!("Stream DROP commit failed: {error:?}"));
+                }
             }
         }
     }

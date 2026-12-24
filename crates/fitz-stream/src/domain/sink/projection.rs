@@ -190,11 +190,8 @@ impl StreamAdminProjection {
 
         let realm_watermarks = realm_watermarks.into_values().collect::<Vec<_>>();
         let area_watermarks = area_watermarks.into_values().collect::<Vec<_>>();
-        self.durable_metrics.observe_snapshot(
-            committed_events_total,
-            &realm_watermarks,
-            &area_watermarks,
-        );
+        self.durable_metrics
+            .observe_snapshot(&realm_watermarks, &area_watermarks);
         self.read_model.replace_streams(streams);
         self.read_model
             .replace_stream_realm_watermarks(realm_watermarks);

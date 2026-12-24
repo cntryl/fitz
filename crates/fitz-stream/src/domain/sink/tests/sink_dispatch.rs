@@ -368,7 +368,7 @@ fn should_return_concrete_routes_given_wildcard_stream_read() {
 }
 
 #[test]
-fn should_return_area_cursor_given_zero_limit_area_wildcard_read() {
+fn should_omit_area_cursor_given_zero_limit_area_wildcard_read() {
     // Arrange
     let context = setup_test_context();
     seed_committed_stream_route(&context, "stream://bench/events/orders", 1, b"orders");
@@ -379,13 +379,13 @@ fn should_return_area_cursor_given_zero_limit_area_wildcard_read() {
     // Assert
     assert!(read_payload.records.is_empty());
     assert_eq!(read_payload.last_resource_offset, 0);
-    assert_eq!(read_payload.last_area_offset, Some(0));
+    assert_eq!(read_payload.last_area_offset, None);
     assert_eq!(read_payload.last_realm_offset, None);
     assert!(!read_payload.has_more);
 }
 
 #[test]
-fn should_return_realm_cursor_given_zero_limit_realm_wildcard_read() {
+fn should_omit_realm_cursor_given_zero_limit_realm_wildcard_read() {
     // Arrange
     let context = setup_test_context();
     seed_committed_stream_route(&context, "stream://bench/events/orders", 1, b"orders");
@@ -397,7 +397,7 @@ fn should_return_realm_cursor_given_zero_limit_realm_wildcard_read() {
     assert!(read_payload.records.is_empty());
     assert_eq!(read_payload.last_resource_offset, 0);
     assert_eq!(read_payload.last_area_offset, None);
-    assert_eq!(read_payload.last_realm_offset, Some(0));
+    assert_eq!(read_payload.last_realm_offset, None);
     assert!(!read_payload.has_more);
 }
 
@@ -444,6 +444,7 @@ fn should_keep_sink_alive_given_malformed_filter_payload_on_stream_read() {
 fn should_preserve_append_session_without_notify_given_commit_failure() {
     // Arrange
     let context = setup_test_context();
+    context.sink.initialize_admin_snapshot();
     let route = "stream://bench/events/orders";
     let (subscriber_source, subscriber_inbox) =
         register_session_queue_sink(&context.router, context.family, 2);

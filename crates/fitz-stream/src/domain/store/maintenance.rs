@@ -1,4 +1,6 @@
 use super::{
+    encode_global_area_posting_key, encode_global_area_resource_posting_key,
+    encode_global_resource_posting_key, encode_realm_resource_posting_key,
     family_to_storage_partition, CompactAreaPageRecord, CompactAreaPageValue,
     CompactGlobalPageRecord, CompactGlobalPageValue, CompactRealmPageRecord,
     CompactResourcePageRecord, CompactResourcePageValue, CompressedCompactRealmPageValue,
@@ -7,10 +9,9 @@ use super::{
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-const FRAGMENT_COMPACTION_THRESHOLD: usize = 8;
+pub(super) const FRAGMENT_COMPACTION_THRESHOLD: usize = 8;
 // Maintenance executes on the same synchronous family actor as client Stream
-// commands. Yield after one bucket so a series of strict storage commits cannot
-// monopolize that actor beyond the client liveness budget.
+// commands. Yield after one bucket so waiting client commands run in between.
 const MAX_BUCKETS_PER_INVOCATION: usize = 1;
 const MAX_BYTES_PER_INVOCATION: usize = 4 * 1024 * 1024;
 
@@ -31,6 +32,8 @@ pub(super) fn after_next_scan_for_tests(hook: Box<dyn FnOnce()>) {
 pub struct StreamMaintenanceResult {
     pub buckets_compacted: usize,
     pub records_compacted: usize,
+    /// Fragment rows read, both to find buckets and to compact one.
+    pub rows_examined: usize,
     pub bytes_examined: usize,
 }
 
@@ -41,7 +44,7 @@ pub(crate) enum StreamMaintenanceKind {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Plane {
+pub(super) enum Plane {
     Resource,
     Area,
     Realm,
@@ -173,6 +176,57 @@ impl MergedPage {
         }
     }
 
+    /// Fragment keys, one per posting bucket that can hold more fragments than
+    /// the threshold. A realm or global page lists every record its posting
+    /// buckets index, and each posting fragment holds at least one of them.
+    fn crowded_posting_keys(&self, group_key: &[u8], bucket_start: u64) -> Vec<Vec<u8>> {
+        let mut records_by_key = BTreeMap::<_, usize>::new();
+        match self {
+            Self::Realm(records) => {
+                for record in records {
+                    *records_by_key
+                        .entry((None, Some(&record.resource)))
+                        .or_default() += 1;
+                }
+            }
+            Self::Global(records) => {
+                for record in records {
+                    let (area, resource) = (Some(&record.area), Some(&record.resource));
+                    for scope in [(area, None), (None, resource), (area, resource)] {
+                        *records_by_key.entry(scope).or_default() += 1;
+                    }
+                }
+            }
+            Self::Resource(_) | Self::Area(_) | Self::Posting(_) => {}
+        }
+        let realm = fitz_storage::utils::storage_key::split_domain_key(
+            group_key,
+            fitz_storage::utils::storage_key::DomainKeyspace::Stream,
+        )
+        .map_or("", |(realm, _)| realm);
+        records_by_key
+            .into_iter()
+            .filter(|(_, records)| *records > FRAGMENT_COMPACTION_THRESHOLD)
+            .filter_map(|(scope, _)| match (self, scope) {
+                (Self::Realm(_), (_, Some(resource))) => Some(encode_realm_resource_posting_key(
+                    realm,
+                    resource,
+                    bucket_start,
+                )),
+                (_, (Some(area), None)) => Some(encode_global_area_posting_key(area, bucket_start)),
+                (_, (None, Some(resource))) => {
+                    Some(encode_global_resource_posting_key(resource, bucket_start))
+                }
+                (_, (Some(area), Some(resource))) => Some(encode_global_area_resource_posting_key(
+                    area,
+                    resource,
+                    bucket_start,
+                )),
+                (_, (None, None)) => None,
+            })
+            .collect()
+    }
+
     fn encode(self) -> Vec<u8> {
         match self {
             Self::Resource(records) => CompactResourcePageValue { records }.encode(),
@@ -202,12 +256,20 @@ struct CompactedBucket {
     replacement_generation: u64,
     bytes_examined: usize,
     merged: MergedPage,
+    /// False when a global page has a gap. Its fragments then stay as they are.
+    contiguous: bool,
+}
+
+struct BucketMaintenance {
+    rows: usize,
+    bytes: usize,
+    outcome: BucketMaintenanceOutcome,
 }
 
 enum BucketMaintenanceOutcome {
-    NotCompactable { bytes: usize },
-    OverBudget { bytes: usize },
-    Compacted { records: usize, bytes: usize },
+    NotCompactable,
+    OverBudget,
+    Compacted { records: usize },
 }
 
 fn fragment_reset_fence(
@@ -244,7 +306,7 @@ pub(crate) enum MaintenanceFailureStage {
     BeforeDeletion = 3,
 }
 
-fn compactable_plane(prefix: u8) -> Option<Plane> {
+pub(super) fn compactable_plane(prefix: u8) -> Option<Plane> {
     match prefix {
         value if value == KeyPrefix::CompactResourcePage as u8 => Some(Plane::Resource),
         value if value == KeyPrefix::CompactAreaPage as u8 => Some(Plane::Area),
@@ -263,48 +325,6 @@ fn compactable_plane(prefix: u8) -> Option<Plane> {
         }
         _ => None,
     }
-}
-
-pub(super) fn scan_maintenance_buckets(
-    store: &StreamStore,
-    family: u64,
-) -> Result<BTreeMap<Vec<u8>, usize>, String> {
-    #[cfg(test)]
-    store
-        .maintenance_full_scans
-        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let txn = store
-        .db
-        .begin_tx(
-            family_to_storage_partition(family),
-            cntryl_midge::TransactionMode::ReadOnly,
-        )
-        .map_err(|error| format!("begin Stream maintenance scan failed: {error:?}"))?;
-    let mut buckets: BTreeMap<Vec<u8>, usize> = BTreeMap::new();
-    fitz_storage::storage::domain_scan::visit_domain_marker_rows(
-        &txn,
-        fitz_storage::utils::storage_key::DomainKeyspace::Stream,
-        |marker| compactable_plane(marker).is_some(),
-        "scan Stream maintenance rows failed",
-        |key, _| {
-            let suffix = crate::domain::storage::stream_key_suffix(key);
-            if suffix
-                .first()
-                .copied()
-                .and_then(compactable_plane)
-                .is_none()
-            {
-                return Ok(());
-            }
-            if key.len() < 24 {
-                return Err("ERR_STREAM_CORRUPT_FRAGMENT: compactable key too short".to_string());
-            }
-            let group_key = key[..key.len() - 16].to_vec();
-            *buckets.entry(group_key).or_default() += 1;
-            Ok(())
-        },
-    )?;
-    Ok(buckets)
 }
 
 fn scan_maintenance_bucket(
@@ -380,6 +400,7 @@ fn merge_maintenance_bucket(
         .ok_or_else(|| "ERR_STREAM_CORRUPT_FRAGMENT: generation exhausted".to_string())?;
     let mut merged = MergedPage::empty(plane);
     let mut expected = bucket_start;
+    let mut contiguous = true;
     let mut prior_posting = None;
     for fragment in &fragments {
         let before = merged.len();
@@ -395,13 +416,15 @@ fn merge_maintenance_bucket(
                 bucket_start,
                 &mut prior_posting,
             )?;
-        } else if fragment.first_offset != expected {
-            if plane == Plane::Global {
-                return Ok(None);
-            }
-            return Err("ERR_STREAM_CORRUPT_FRAGMENT: gap or overlap".to_string());
         } else {
-            expected = expected
+            if fragment.first_offset != expected {
+                if plane != Plane::Global {
+                    return Err("ERR_STREAM_CORRUPT_FRAGMENT: gap or overlap".to_string());
+                }
+                contiguous = false;
+            }
+            expected = fragment
+                .first_offset
                 .checked_add(u64::try_from(count).map_err(|_| {
                     "ERR_STREAM_CORRUPT_FRAGMENT: record count overflow".to_string()
                 })?)
@@ -422,6 +445,7 @@ fn merge_maintenance_bucket(
         replacement_generation,
         bytes_examined,
         merged,
+        contiguous,
     }))
 }
 
@@ -451,17 +475,8 @@ fn validate_merged_posting(
 }
 
 impl StreamStore {
-    pub(crate) fn has_pending_maintenance(&self, family: u64) -> bool {
-        self.has_pending_drop_reclamation(family)
-            || self
-                .maintenance_queues
-                .lock()
-                .get(&family)
-                .is_none_or(|queue| !queue.initialized || !queue.buckets.is_empty())
-    }
-
     #[cfg(test)]
-    pub(super) fn fail_maintenance_at_for_tests(&self, stage: MaintenanceFailureStage) {
+    pub(in crate::domain) fn fail_maintenance_at_for_tests(&self, stage: MaintenanceFailureStage) {
         self.maintenance_failure_stage
             .store(stage as u8, std::sync::atomic::Ordering::Release);
     }
@@ -492,96 +507,39 @@ impl StreamStore {
         Ok(())
     }
 
-    pub(super) fn queue_maintenance_key(&self, family: u64, fragment_key: &[u8]) {
-        if fragment_key.len() >= 16 {
-            self.maintenance_queues
-                .lock()
-                .entry(family)
-                .or_default()
-                .buckets
-                .insert(fragment_key[..fragment_key.len() - 16].to_vec());
-        }
-    }
-
-    fn next_maintenance_group(&self, family: u64) -> Result<Option<(Vec<u8>, bool)>, String> {
-        loop {
-            {
-                let mut queues = self.maintenance_queues.lock();
-                let queue = queues.entry(family).or_default();
-                if queue.initialized {
-                    let next = queue
-                        .last_group
-                        .as_ref()
-                        .and_then(|last| {
-                            queue
-                                .buckets
-                                .range::<Vec<u8>, _>((
-                                    std::ops::Bound::Excluded(last),
-                                    std::ops::Bound::Unbounded,
-                                ))
-                                .next()
-                        })
-                        .or_else(|| queue.buckets.first())
-                        .cloned();
-                    return Ok(next.map(|group_key| {
-                        queue.buckets.remove(&group_key);
-                        // Advance before attempting compaction so a malformed
-                        // group cannot win every retry ahead of healthy work.
-                        queue.last_group = Some(group_key.clone());
-                        let is_retry = queue.retry_buckets.contains(&group_key);
-                        (group_key, is_retry)
-                    }));
-                }
-            }
-            let discovered = scan_maintenance_buckets(self, family)?;
-            let mut queues = self.maintenance_queues.lock();
-            let queue = queues.entry(family).or_default();
-            if !queue.initialized {
-                queue.buckets.extend(
-                    discovered
-                        .into_iter()
-                        .filter(|(_, count)| *count > FRAGMENT_COMPACTION_THRESHOLD)
-                        .map(|(group_key, _)| group_key),
-                );
-                queue.initialized = true;
-            }
-        }
-    }
-
-    fn requeue_maintenance_group(&self, family: u64, group_key: Vec<u8>, failed: bool) {
-        let mut queues = self.maintenance_queues.lock();
-        let queue = queues.entry(family).or_default();
-        queue.buckets.insert(group_key.clone());
-        if failed {
-            queue.retry_buckets.insert(group_key);
-        }
-    }
-
-    fn clear_maintenance_retry(&self, family: u64, group_key: &[u8]) {
-        if let Some(queue) = self.maintenance_queues.lock().get_mut(&family) {
-            queue.retry_buckets.remove(group_key);
-        }
-    }
-
     fn compact_maintenance_group(
         &self,
         family: u64,
         group_key: Vec<u8>,
         remaining_bytes: usize,
-    ) -> Result<BucketMaintenanceOutcome, String> {
+    ) -> Result<BucketMaintenance, String> {
         let fragments = scan_maintenance_bucket(self, family, &group_key)?;
-        let bytes_examined = fragments.iter().fold(0usize, |total, fragment| {
+        let rows = fragments.len();
+        let bytes = fragments.iter().fold(0usize, |total, fragment| {
             total.saturating_add(fragment.value.len())
         });
+        let examined = |outcome| BucketMaintenance {
+            rows,
+            bytes,
+            outcome,
+        };
         let Some(bucket) = merge_maintenance_bucket(group_key, fragments)? else {
-            return Ok(BucketMaintenanceOutcome::NotCompactable {
-                bytes: bytes_examined,
-            });
+            return Ok(examined(BucketMaintenanceOutcome::NotCompactable));
         };
         if bucket.bytes_examined > remaining_bytes {
-            return Ok(BucketMaintenanceOutcome::OverBudget {
-                bytes: bucket.bytes_examined,
-            });
+            return Ok(examined(BucketMaintenanceOutcome::OverBudget));
+        }
+        let posting_keys = bucket
+            .merged
+            .crowded_posting_keys(&bucket.group_key, bucket.bucket_start);
+        let queue_postings = || {
+            for key in &posting_keys {
+                self.queue_maintenance_key(family, key);
+            }
+        };
+        if !bucket.contiguous {
+            queue_postings();
+            return Ok(examined(BucketMaintenanceOutcome::NotCompactable));
         }
         let record_count = bucket.merged.len();
         #[cfg(test)]
@@ -645,20 +603,24 @@ impl StreamStore {
                     .map_err(|error| format!("delete Stream source failed: {error:?}"))?;
             }
         }
+        // Do not make the family wait for the disk. The transaction is atomic,
+        // so losing it to a power loss leaves the committed sources in place.
         write_txn
-            .commit(self.sync_write_options)
+            .commit(self.buffered_write_options)
             .map_err(|error| format!("commit Stream maintenance failed: {error:?}"))?;
-        Ok(BucketMaintenanceOutcome::Compacted {
+        // After the commit: a failed bucket is retried and names them again.
+        queue_postings();
+        Ok(examined(BucketMaintenanceOutcome::Compacted {
             records: record_count,
-            bytes: bucket.bytes_examined,
-        })
+        }))
     }
 
     /// Runs one bounded synchronous D4/D5 maintenance slice.
     ///
     /// Maintenance is separate from append so discovery never adds historical
     /// payload reads to commits. One invocation handles at most one bucket and
-    /// four MiB across resource, area, realm, global, and posting planes.
+    /// four MiB across resource, area, realm, global, and posting planes. While
+    /// discovery is unfinished, it also reads one bounded part of the family.
     /// Absolute record expirations remain authoritative after replacement;
     /// Midge reclaims the replacement at the latest contained deadline.
     ///
@@ -691,12 +653,17 @@ impl StreamStore {
                 return Ok((result, StreamMaintenanceKind::DropReclamation));
             }
         }
-        let mut result = StreamMaintenanceResult::default();
+        let (rows_examined, bytes_examined) = self.discover_maintenance_groups(family)?;
+        let mut result = StreamMaintenanceResult {
+            rows_examined,
+            bytes_examined,
+            ..StreamMaintenanceResult::default()
+        };
         let mut buckets_examined = 0usize;
         while buckets_examined < MAX_BUCKETS_PER_INVOCATION
             && result.bytes_examined < MAX_BYTES_PER_INVOCATION
         {
-            let Some((group_key, is_retry)) = self.next_maintenance_group(family)? else {
+            let Some((group_key, is_retry)) = self.next_maintenance_group(family) else {
                 break;
             };
             buckets_examined += 1;
@@ -707,35 +674,37 @@ impl StreamStore {
                     .counter_inc(crate::domain::metrics::METRIC_MAINTENANCE_RETRIES_TOTAL);
             }
             let remaining_bytes = MAX_BYTES_PER_INVOCATION.saturating_sub(result.bytes_examined);
-            match self.compact_maintenance_group(family, group_key.clone(), remaining_bytes) {
-                Ok(BucketMaintenanceOutcome::NotCompactable { bytes }) => {
+            let bucket = self
+                .compact_maintenance_group(family, group_key.clone(), remaining_bytes)
+                .inspect_err(|_| {
+                    self.requeue_maintenance_group(family, group_key.clone(), true);
+                    self.maintenance_metrics
+                        .counter_inc(crate::domain::metrics::METRIC_MAINTENANCE_FAILURES_TOTAL);
+                })?;
+            result.rows_examined = result.rows_examined.saturating_add(bucket.rows);
+            result.bytes_examined = result.bytes_examined.saturating_add(bucket.bytes);
+            match bucket.outcome {
+                BucketMaintenanceOutcome::NotCompactable => {
                     self.clear_maintenance_retry(family, &group_key);
-                    result.bytes_examined = result.bytes_examined.saturating_add(bytes);
                 }
-                Ok(BucketMaintenanceOutcome::OverBudget { bytes }) => {
+                BucketMaintenanceOutcome::OverBudget => {
                     self.requeue_maintenance_group(family, group_key, false);
-                    result.bytes_examined = result.bytes_examined.saturating_add(bytes);
                     break;
                 }
-                Ok(BucketMaintenanceOutcome::Compacted { records, bytes }) => {
+                BucketMaintenanceOutcome::Compacted { records } => {
                     self.clear_maintenance_retry(family, &group_key);
                     self.maintenance_metrics.counter_inc(
                         crate::domain::metrics::METRIC_MAINTENANCE_BUCKETS_COMPACTED_TOTAL,
                     );
                     result.buckets_compacted += 1;
                     result.records_compacted = result.records_compacted.saturating_add(records);
-                    result.bytes_examined = result.bytes_examined.saturating_add(bytes);
-                }
-                Err(error) => {
-                    self.requeue_maintenance_group(family, group_key, true);
-                    self.maintenance_metrics
-                        .counter_inc(crate::domain::metrics::METRIC_MAINTENANCE_FAILURES_TOTAL);
-                    return Err(error);
                 }
             }
         }
         if buckets_examined == 0 && !prefer_drop {
-            if let Some(drop_result) = self.run_drop_reclamation(family)? {
+            if let Some(mut drop_result) = self.run_drop_reclamation(family)? {
+                drop_result.rows_examined += result.rows_examined;
+                drop_result.bytes_examined += result.bytes_examined;
                 return Ok((drop_result, StreamMaintenanceKind::DropReclamation));
             }
         }

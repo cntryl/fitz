@@ -75,10 +75,6 @@ impl StreamObservability {
         self.projection.publish(family, snapshot);
     }
 
-    pub(super) fn record_events(&self, count: usize) {
-        self.durable_metrics.record_events(count);
-    }
-
     pub(super) fn durable_metrics(&self) -> Arc<StreamDurableMetrics> {
         self.durable_metrics.clone()
     }

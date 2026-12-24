@@ -48,6 +48,60 @@ scheme, an extra leading `/`, and routes over 4,096 bytes. Update clients that
 send one of those forms before upgrading. See the
 [Lease route form](../clients/spec/lease.md) for the error codes.
 
+## Stream clients that follow an empty or caught-up stream
+
+A READ that finds nothing now names the offset before `from_offset` as the last
+examined one, so a client that resumes at the last offset plus one no longer
+skips the next event. The wire layout is unchanged and clients need no update
+before the broker is upgraded.
+
+A read from offset 0 that finds nothing has no earlier offset to name. There the
+client must keep the offset it asked for, or it skips the first event. Check
+that every client follows these three rules:
+
+- For an area, realm, or global selector, use only the offset of that axis. When
+  the page has none, keep the requested offset. Never use another field instead:
+  `last_resource_offset` is 0 on these pages.
+- For an exact resource, keep the requested offset when the page has no
+  `last_area_offset`. `last_resource_offset` is always present and is 0 for a
+  resource that is still empty.
+- For a global selector, send `cursor_fingerprint` and `captured_watermark` back
+  only after a page with `has_more=true`. A page with `has_more=false` ends the
+  read, and the next READ omits both. With them it stays at the old watermark and
+  never returns a later event.
+
+The broker now leaves both fields out of the last page of a global read. A client
+that sends back whatever the last page had, such as the TypeScript and Go
+libraries, used to stop receiving events on a global selector once it had caught
+up. It works with this broker without an update. A client that still talks to
+brokers through 0.5.4 must drop the fields itself. A follow that caught up on such
+a broker still holds them: its first READ after the upgrade answers `2008`, as
+after any restart of that broker, and it must start again at its next offset
+without them.
+
+See the [client replay
+contract](../clients/spec/notice-stream.md#client-replay-and-follow-contract).
+
+## Stream writes need a three-segment route
+
+BEGIN now accepts only `stream://realm/area/resource` and answers `2002` for a
+longer route or one without `stream://`. LAST answers `2003` for them, like READ.
+Both used to drop further segments, so `stream://acme/orders/2026/east` was stored in
+`stream://acme/orders/2026`. That history stays where it is. Before upgrading,
+change producers that send a longer route, such as one that ends in `/append`,
+to the three segments that hold their events.
+
+## Stream request errors that used to answer `2006`
+
+A COMMIT without events, a COMMIT with an invalid mode, and an APPEND over the
+batch limit now answer `2008`. So does an APPEND, COMMIT, or ROLLBACK that cannot
+be decoded, and a global READ whose continuation fields belong to another read or
+to a broker that has restarted. BEGIN on a selector answers `2002`. READ on a
+route with more than three segments or without `stream://` answers `2003`.
+GET_METADATA also answers `2003` for these routes, where it used to answer
+`2002`. Nothing was applied in these cases. Clients that match on the old codes
+need an update. Storage failures still answer `2006`.
+
 ## Schedule changes
 
 - LIST with a `limit` above 1000 now answers 7008 `BAD_REQUEST`, as documented.

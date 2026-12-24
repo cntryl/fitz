@@ -6,7 +6,7 @@ use cntryl_midge::{Engine, OpenOptions};
 use std::time::Duration;
 
 pub(super) struct CrashStore {
-    path: tempfile::TempDir,
+    path: Arc<tempfile::TempDir>,
     pub(super) device: CrashDevice,
     clock: SimulatedClock,
     pub(super) engine: Arc<Engine>,
@@ -15,7 +15,7 @@ pub(super) struct CrashStore {
 
 impl CrashStore {
     pub(super) fn new() -> Self {
-        let path = tempfile::tempdir().unwrap();
+        let path = Arc::new(tempfile::tempdir().unwrap());
         let device = CrashDevice::new();
         let clock = SimulatedClock::new();
         let engine = Self::open(&path, &device, &clock);
@@ -49,9 +49,21 @@ impl CrashStore {
     pub(super) fn recover(&self, image: &CrashDevice) -> StreamStore {
         image.process_crash();
         image.power_loss_with(|_| 0);
+        self.restart(image.clone()).store
+    }
+
+    /// The broker that starts from `device` after this one is gone.
+    pub(super) fn restart(&self, device: CrashDevice) -> Self {
         let clock = self.clock.fork();
         clock.advance(Duration::from_secs(3));
-        StreamStore::new(Self::open(&self.path, image, &clock))
+        let engine = Self::open(&self.path, &device, &clock);
+        Self {
+            path: self.path.clone(),
+            store: StreamStore::new(engine.clone()),
+            device,
+            clock,
+            engine,
+        }
     }
 }
 

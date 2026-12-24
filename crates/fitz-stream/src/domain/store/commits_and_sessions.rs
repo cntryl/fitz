@@ -33,11 +33,25 @@ impl StreamStore {
         self.commit_records_fenced(params, cutoff)
     }
 
+    /// Note that storage may still apply a commit of this family.
+    ///
+    /// From now on, every read and write of the family first recovers its global
+    /// ordering, and fails until that has worked. The recovery is a commit
+    /// itself, so it settles the late one just like
+    /// [`FitzStorageEngine::commit_barrier`]: once it is stored, the late one
+    /// has either applied or never will. It also raises the writer epoch, which
+    /// refuses a data commit that it has overtaken.
+    ///
+    /// [`FitzStorageEngine::commit_barrier`]: fitz_storage::storage::FitzStorageEngine::commit_barrier
+    pub(super) fn mark_unsettled(&self, family: u64) {
+        self.recovered_global_families.lock().remove(&family);
+    }
+
     pub(super) fn recover_global_ordering_after_unknown_commit(
         &self,
         family: u64,
     ) -> Result<(), String> {
-        self.recovered_global_families.lock().remove(&family);
+        self.mark_unsettled(family);
         self.recover_global_ordering_once(family)
     }
 

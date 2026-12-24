@@ -47,21 +47,70 @@ pub fn visit_domain_marker_rows(
     domain: DomainKeyspace,
     include_marker: impl Fn(u8) -> bool,
     context: &str,
-    mut visit: impl FnMut(&[u8], &[u8]) -> Result<(), String>,
+    visit: impl FnMut(&[u8], &[u8]) -> Result<(), String>,
 ) -> Result<(), String> {
-    let mut query = Query::new();
+    let everything = ScanBudget {
+        rows: usize::MAX,
+        bytes: usize::MAX,
+    };
+    visit_domain_marker_rows_from(
+        transaction,
+        domain,
+        include_marker,
+        context,
+        None,
+        everything,
+        visit,
+    )
+    .map(|_| ())
+}
+
+/// How much one bounded scan may read. Rows that only identify a skipped range
+/// count too. The row that spends the budget is still read in full.
+#[derive(Debug, Clone, Copy)]
+pub struct ScanBudget {
+    pub rows: usize,
+    pub bytes: usize,
+}
+
+/// [`visit_domain_marker_rows`] in bounded parts: start at `start`, stop when
+/// the budget is spent, and return the key to continue from. `None` means that
+/// the scan reached the end. Each part may use its own snapshot.
+///
+/// # Errors
+/// Returns the first storage or visitor failure. Earlier callbacks may have run.
+pub fn visit_domain_marker_rows_from(
+    transaction: &impl TransactionApi,
+    domain: DomainKeyspace,
+    include_marker: impl Fn(u8) -> bool,
+    context: &str,
+    start: Option<Vec<u8>>,
+    mut budget: ScanBudget,
+    mut visit: impl FnMut(&[u8], &[u8]) -> Result<(), String>,
+) -> Result<Option<Vec<u8>>, String> {
+    let mut start = start;
     loop {
-        let resume = try_fold_scan(transaction, &query, context, None, |_, key, value| {
-            if let Some(end) = skip_range(key, domain, &include_marker) {
-                return Ok(ControlFlow::Break(Some(end)));
+        let query = start
+            .take()
+            .map_or_else(Query::new, |key| Query::new().start_key(Bytes::from(key)));
+        let stop = try_fold_scan(transaction, &query, context, None, |_, key, value| {
+            budget.rows = budget.rows.saturating_sub(1);
+            budget.bytes = budget.bytes.saturating_sub(key.len() + value.len());
+            let skipped_to = skip_range(key, domain, &include_marker);
+            if skipped_to.is_none() {
+                visit(key, value)?;
             }
-            visit(key, value)?;
-            Ok(ControlFlow::Continue(None))
+            let spent = budget.rows == 0 || budget.bytes == 0;
+            Ok(match skipped_to {
+                Some(end) => ControlFlow::Break(Some(end)),
+                None if spent => ControlFlow::Break(Some([key, &[0]].concat())),
+                None => ControlFlow::Continue(None),
+            })
         })?;
-        let Some(start) = resume else {
-            return Ok(());
-        };
-        query = Query::new().start_key(Bytes::from(start));
+        if stop.is_none() || budget.rows == 0 || budget.bytes == 0 {
+            return Ok(stop);
+        }
+        start = stop;
     }
 }
 
@@ -326,6 +375,93 @@ mod tests {
 
         // Assert
         assert_eq!(actual, expected);
+    }
+
+    /// Every selected row, read in parts of at most `budget`, and the number of parts.
+    fn visit_in_parts(keys: &[Vec<u8>], budget: ScanBudget) -> (Vec<Vec<u8>>, usize) {
+        let engine = seeded_engine(keys);
+        let (mut rows, mut parts, mut start) = (Vec::new(), 0, None);
+        loop {
+            let tx = engine.begin_tx(1, TransactionMode::ReadOnly).unwrap();
+            parts += 1;
+            start = visit_domain_marker_rows_from(
+                &tx,
+                DomainKeyspace::Stream,
+                |marker| marker == RESOURCE_META,
+                "inventory",
+                start,
+                budget,
+                |key, _| {
+                    rows.push(key.to_vec());
+                    Ok(())
+                },
+            )
+            .unwrap();
+            if start.is_none() {
+                return (rows, parts);
+            }
+        }
+    }
+
+    #[test]
+    fn should_continue_a_bounded_visit_without_missing_or_repeating_rows() {
+        // Arrange
+        let expected = (0..5_u8)
+            .map(|index| prefixed_key("a", DomainKeyspace::Stream, &[RESOURCE_META, index]))
+            .collect::<Vec<_>>();
+        let two_rows = ScanBudget {
+            rows: 2,
+            bytes: usize::MAX,
+        };
+
+        // Act
+        let (rows, parts) = visit_in_parts(&expected, two_rows);
+
+        // Assert
+        assert_eq!(rows, expected);
+        assert_eq!(parts, 3);
+    }
+
+    #[test]
+    fn should_stop_a_bounded_visit_when_its_bytes_are_spent() {
+        // Arrange
+        let expected = (0..3_u8)
+            .map(|index| prefixed_key("a", DomainKeyspace::Stream, &[RESOURCE_META, index]))
+            .collect::<Vec<_>>();
+        let one_byte = ScanBudget {
+            rows: usize::MAX,
+            bytes: 1,
+        };
+
+        // Act
+        let (rows, parts) = visit_in_parts(&expected, one_byte);
+
+        // Assert
+        assert_eq!(rows, expected);
+        assert_eq!(parts, 4);
+    }
+
+    #[test]
+    fn should_count_the_row_that_identifies_a_skipped_range() {
+        // Arrange
+        let expected = vec![prefixed_key(
+            "z",
+            DomainKeyspace::Stream,
+            &[RESOURCE_META, 0],
+        )];
+        let mut keys = expected.clone();
+        keys.extend(["a", "b"].map(|realm| prefixed_key(realm, DomainKeyspace::Kv, b"row")));
+        let one_row = ScanBudget {
+            rows: 1,
+            bytes: usize::MAX,
+        };
+
+        // Act
+        let (rows, parts) = visit_in_parts(&keys, one_row);
+
+        // Assert
+        assert_eq!(rows, expected);
+        assert_eq!(parts, 4);
     }
 
     #[test]

@@ -180,7 +180,7 @@ async fn should_allow_stream_append_with_active_notice_subscription_tcp() {
         .expect("notice connect");
 
     // Establish the append session before exercising coexistence.
-    let begin_frame = build_stream_begin("stream://test/stream/events/write");
+    let begin_frame = build_stream_begin("stream://test/stream/events");
     let begin_response = stream_client
         .send_and_receive(&begin_frame, 3000)
         .await
@@ -228,7 +228,7 @@ async fn should_allow_stream_append_with_active_notice_subscription_ws() {
         .expect("notice connect");
 
     // Establish the append session before exercising coexistence.
-    let begin_frame = build_stream_begin("stream://test/stream/events/write");
+    let begin_frame = build_stream_begin("stream://test/stream/events");
     let begin_response = stream_client
         .send_and_receive(&begin_frame, 3000)
         .await
@@ -282,7 +282,7 @@ async fn should_read_stream_with_active_notice_subscription_tcp() {
     // Act
 
     // Create stream session
-    let stream_write_route = "stream://test/stream/data/write";
+    let stream_write_route = "stream://test/stream/data";
     let stream_read_route = "stream://test/stream/data";
     let begin_frame = build_stream_begin(stream_write_route);
     let begin_response = stream_client
@@ -337,7 +337,7 @@ async fn should_read_stream_with_active_notice_subscription_ws() {
     // Act
 
     // Create stream session
-    let stream_write_route = "stream://test/stream/data/write";
+    let stream_write_route = "stream://test/stream/data";
     let stream_read_route = "stream://test/stream/data";
     let begin_frame = build_stream_begin(stream_write_route);
     let begin_response = stream_client
@@ -417,7 +417,7 @@ async fn should_append_to_stream_after_successful_rpc_call_tcp() {
         .expect("rpc request");
 
     // Create stream session
-    let begin_frame = build_stream_begin("stream://test/stream/results/write");
+    let begin_frame = build_stream_begin("stream://test/stream/results");
     let begin_response = stream_client
         .send_and_receive(&begin_frame, 2000)
         .await
@@ -486,7 +486,7 @@ async fn should_append_to_stream_after_successful_rpc_call_ws() {
         .expect("rpc request");
 
     // Create stream session
-    let begin_frame = build_stream_begin("stream://test/stream/results/write");
+    let begin_frame = build_stream_begin("stream://test/stream/results");
     let begin_response = stream_client
         .send_and_receive(&begin_frame, 2000)
         .await
@@ -535,7 +535,7 @@ async fn should_append_stream_records_given_interleaved_rpc_calls_tcp() {
 
     // Act
     // Create stream session first
-    let begin_frame = build_stream_begin("stream://test/stream/audit/write");
+    let begin_frame = build_stream_begin("stream://test/stream/audit");
     let begin_response = stream_client
         .send_and_receive(&begin_frame, 2000)
         .await
@@ -626,7 +626,7 @@ async fn should_append_stream_records_given_interleaved_rpc_calls_ws() {
 
     // Act
     // Create stream session first
-    let begin_frame = build_stream_begin("stream://test/stream/audit/write");
+    let begin_frame = build_stream_begin("stream://test/stream/audit");
     let begin_response = stream_client
         .send_and_receive(&begin_frame, 2000)
         .await

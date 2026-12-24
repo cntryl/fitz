@@ -160,14 +160,14 @@ pub fn realm_stream_route(realm: &str) -> String {
     format!("stream://{realm}/*/*")
 }
 
-/// Create append operation route
+/// Create the route that an append names
 #[must_use]
 pub fn append_route(realm: &str, area: &str, resource: &str) -> String {
-    format!("stream://{realm}/{area}/{resource}/append")
+    format!("stream://{realm}/{area}/{resource}")
 }
 
-/// Create read operation route
+/// Create the route that a resource read names
 #[must_use]
 pub fn read_route(realm: &str, area: &str, resource: &str) -> String {
-    format!("stream://{realm}/{area}/{resource}/read")
+    format!("stream://{realm}/{area}/{resource}")
 }

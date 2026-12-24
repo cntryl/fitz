@@ -2,14 +2,17 @@
 //! per-family actor lookup reads are executed against.
 
 use super::model::{StreamFamilyState, StreamReadExecution, StreamResourceScope};
-use crate::domain::protocol::ReadResponse;
+use crate::domain::protocol::{
+    ReadCursor, ReadResponse, ERR_CONCRETE_ROUTE, ERR_RESERVED_NAME_SUFFIX,
+};
+use crate::domain::route_grammar::{classify_stream_route_shape, StreamRouteShape};
 use crate::domain::StreamActor;
-use fitz_core::runtime::routing::{route_triplet, Route, RouteFamily};
+use fitz_core::runtime::routing::{Route, RouteFamily};
 
 mod read_finalization;
 mod wire_encoding;
 
-use read_finalization::apply_global_snapshot_boundary;
+use read_finalization::{apply_global_snapshot_boundary, empty_global_page};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReadScope {
@@ -25,8 +28,15 @@ const PATTERN_HEAD_AREA: u8 = 1;
 const PATTERN_HEAD_REALM: u8 = 2;
 
 impl StreamFamilyState {
-    pub(in crate::domain::sink) fn run_maintenance_slice(&mut self, family: u64) {
-        if self.stream_store.has_pending_maintenance(family) {
+    /// Run one slice. Returns whether another one can make progress. After a
+    /// failure the next tick retries, so a bad bucket costs one attempt a tick.
+    pub(in crate::domain::sink) fn run_maintenance_slice(&mut self, family: u64) -> bool {
+        let pending = self.stream_store.has_pending_maintenance(family);
+        let recovery_needed = pending || self.event_count.needs_recovery();
+        let recovered = !recovery_needed || self.recover_in_tick();
+        let uncounted = self.count_stored_events();
+        let mut more = pending && recovered;
+        if more {
             match self.stream_store.run_maintenance_classified(family) {
                 Ok((result, crate::domain::store::StreamMaintenanceKind::Regular))
                     if result.buckets_compacted > 0 =>
@@ -35,6 +45,7 @@ impl StreamFamilyState {
                 }
                 Ok(_) => {}
                 Err(error) => {
+                    more = false;
                     tracing::warn!(
                         domain = "stream",
                         family,
@@ -60,6 +71,7 @@ impl StreamFamilyState {
                 );
             }
         }
+        uncounted || more && self.stream_store.has_pending_maintenance(family)
     }
 
     fn cursor_integrity_token(
@@ -88,34 +100,29 @@ impl StreamFamilyState {
         family_id: RouteFamily,
         route: &Route,
     ) -> Result<StreamResourceScope, String> {
-        let parts =
-            route_triplet(route.as_str()).ok_or_else(|| "invalid stream route".to_string())?;
-        if parts.realm.is_empty()
-            || parts.area.is_empty()
-            || parts.resource.is_empty()
-            || parts.realm.contains('*')
-            || parts.area.contains('*')
-            || parts.resource.contains('*')
-        {
-            return Err("stream append routes require concrete realm/area/resource".to_string());
-        }
-        if parts.area == crate::domain::INTERNAL_REALM_SEGMENT {
-            return Err(format!(
-                "area '{}' is reserved for internal broker use",
-                crate::domain::INTERNAL_REALM_SEGMENT
-            ));
-        }
-        if parts.resource == crate::domain::INTERNAL_AREA_SEGMENT {
-            return Err(format!(
-                "resource '{}' is reserved for internal broker use",
-                crate::domain::INTERNAL_AREA_SEGMENT
-            ));
+        // The same grammar as READ, so nothing is written to a route that
+        // READ would refuse.
+        let Ok(StreamRouteShape::Resource {
+            realm,
+            area,
+            resource,
+        }) = classify_stream_route_shape(route.as_str())
+        else {
+            return Err(ERR_CONCRETE_ROUTE.to_string());
+        };
+        for (kind, name, reserved) in [
+            ("area", area, crate::domain::INTERNAL_REALM_SEGMENT),
+            ("resource", resource, crate::domain::INTERNAL_AREA_SEGMENT),
+        ] {
+            if name == reserved {
+                return Err(format!("{kind} '{reserved}'{ERR_RESERVED_NAME_SUFFIX}"));
+            }
         }
         Ok(StreamResourceScope {
             family: family_id,
-            realm: parts.realm.to_string(),
-            area: parts.area.to_string(),
-            resource: parts.resource.to_string(),
+            realm: realm.to_string(),
+            area: area.to_string(),
+            resource: resource.to_string(),
         })
     }
 
@@ -154,25 +161,23 @@ impl StreamFamilyState {
         result
     }
 
-    fn empty_global_read_cursor(
+    /// Bind the next page of a global read to its snapshot. The last page gets
+    /// no continuation: a client that sent it back would stay at this snapshot
+    /// and never see a later event.
+    fn seal_global_cursor(
         &mut self,
-        request: &StreamReadExecution<'_>,
+        cursor: &mut ReadCursor,
+        from_offset: u64,
         selector_fingerprint: u64,
         captured_watermark: u64,
-    ) -> crate::domain::protocol::ReadCursor {
-        crate::domain::protocol::ReadCursor {
-            last_resource_offset: 0,
-            last_area_offset: None,
-            last_realm_offset: None,
-            last_global_offset: None,
-            has_more: request.from_offset < captured_watermark,
-            cursor_fingerprint: Some(self.cursor_integrity_token(
-                selector_fingerprint,
-                captured_watermark,
-                request.from_offset,
-            )),
-            captured_watermark: Some(captured_watermark),
-        }
+    ) {
+        let next_offset = cursor
+            .last_global_offset
+            .map_or(from_offset, |offset| offset.saturating_add(1));
+        cursor.cursor_fingerprint = cursor.has_more.then(|| {
+            self.cursor_integrity_token(selector_fingerprint, captured_watermark, next_offset)
+        });
+        cursor.captured_watermark = cursor.has_more.then_some(captured_watermark);
     }
 
     fn execute_read_plan(
@@ -252,35 +257,11 @@ impl StreamFamilyState {
         Ok(ReadResponse { items, cursor })
     }
 
-    fn finalize_read_response(
-        &mut self,
-        request: &StreamReadExecution<'_>,
-        selector_fingerprint: u64,
-        captured_watermark: u64,
-        mut response: ReadResponse,
-    ) -> ReadResponse {
-        apply_global_snapshot_boundary(request.from_offset, captured_watermark, &mut response);
-        let next_offset = response
-            .cursor
-            .last_global_offset
-            .map_or(request.from_offset, |offset| offset.saturating_add(1));
-        response.cursor.cursor_fingerprint = Some(self.cursor_integrity_token(
-            selector_fingerprint,
-            captured_watermark,
-            next_offset,
-        ));
-        response.cursor.captured_watermark = Some(captured_watermark);
-        response
-    }
-
     pub(in crate::domain::sink) fn encode_read_response_data(
         &mut self,
         request: StreamReadExecution<'_>,
     ) -> Result<Vec<u8>, String> {
-        use crate::domain::route_grammar::StreamRouteShape;
-
-        let shape =
-            crate::domain::route_grammar::classify_stream_route_shape(request.route.as_str())?;
+        let shape = classify_stream_route_shape(request.route.as_str())?;
         let (scope, realm, area, area_filter, resource_filter) = match &shape {
             StreamRouteShape::Resource { realm, area, .. } => {
                 (ReadScope::Resource, Some(*realm), Some(*area), None, None)
@@ -348,18 +329,19 @@ impl StreamFamilyState {
                     .to_string(),
             );
         }
-        if request.limit == 0 {
-            let cursor =
-                self.empty_global_read_cursor(&request, selector_fingerprint, captured_watermark);
-            return Ok(Self::encode_stream_read_data(&[], &cursor, true));
-        }
-        let response =
-            self.execute_read_plan(scope, realm, area, area_filter, resource_filter, &request)?;
-        let response = self.finalize_read_response(
-            &request,
+        let mut response = if request.limit == 0 {
+            empty_global_page(request.from_offset, captured_watermark)
+        } else {
+            let mut response =
+                self.execute_read_plan(scope, realm, area, area_filter, resource_filter, &request)?;
+            apply_global_snapshot_boundary(request.from_offset, captured_watermark, &mut response);
+            response
+        };
+        self.seal_global_cursor(
+            &mut response.cursor,
+            request.from_offset,
             selector_fingerprint,
             captured_watermark,
-            response,
         );
         Ok(Self::encode_stream_read_data(
             &response.items,
@@ -373,10 +355,11 @@ impl StreamFamilyState {
         family_id: RouteFamily,
         route: &Route,
     ) -> Result<Vec<u8>, String> {
-        let parts =
-            route_triplet(route.as_str()).ok_or_else(|| "invalid stream route".to_string())?;
-        if parts.area == "*" || parts.resource == "*" {
-            return Ok(Vec::new());
+        match classify_stream_route_shape(route.as_str())? {
+            // `actor_key_for_route` refuses the second one.
+            StreamRouteShape::Resource { .. }
+            | StreamRouteShape::GlobalFilterAreaResource { .. } => {}
+            _ => return Ok(Vec::new()),
         }
         let key = Self::actor_key_for_route(family_id, route)?;
         self.with_read_actor(&key, |actor| {
@@ -393,16 +376,14 @@ impl StreamFamilyState {
         family_id: RouteFamily,
         route: &Route,
     ) -> Result<Vec<u8>, String> {
-        use crate::domain::route_grammar::{classify_stream_route_shape, StreamRouteShape};
-
         let family = family_id.as_u64();
-        let head = match classify_stream_route_shape(route.as_str()) {
-            Ok(StreamRouteShape::Resource { .. }) => None,
-            Ok(StreamRouteShape::Area { realm, area }) => Some((
+        let head = match classify_stream_route_shape(route.as_str())? {
+            StreamRouteShape::Resource { .. } => None,
+            StreamRouteShape::Area { realm, area } => Some((
                 PATTERN_HEAD_AREA,
                 self.stream_store.area_visible_end(family, realm, area)?,
             )),
-            Ok(StreamRouteShape::Realm { realm }) => Some((
+            StreamRouteShape::Realm { realm } => Some((
                 PATTERN_HEAD_REALM,
                 self.stream_store.realm_visible_end(family, realm)?,
             )),

@@ -5,6 +5,11 @@ use super::{
 };
 
 impl StreamStore {
+    /// Whether the family needs no recovery before it is used.
+    pub(in crate::domain) fn is_recovered(&self, family: u64) -> bool {
+        self.recovered_global_families.lock().contains(&family)
+    }
+
     pub(super) fn recover_global_ordering_once(&self, family: u64) -> Result<(), String> {
         if self.recovered_global_families.lock().contains(&family) {
             return Ok(());
@@ -29,7 +34,7 @@ impl StreamStore {
         let admission = super::write_admission::StreamWriteAdmission::within_drop(family, deadline);
         loop {
             let (txn, repaired_head) = self.prepare_global_recovery(family)?;
-            match txn.commit(self.sync_write_options) {
+            match Self::submit(txn, self.sync_write_options) {
                 Ok(()) => return self.finish_recovery_cache(family, repaired_head, deadline),
                 Err(cntryl_midge::MidgeError::WriteConflict(_)) => {
                     if deadline.is_some_and(|limit| std::time::Instant::now() >= limit) {
@@ -156,6 +161,11 @@ impl StreamStore {
         } else {
             completion.lock()
         };
+        // The new writer epoch fences the open reservations, and the repaired
+        // head skips them. A retried COMMIT has to reserve its range again.
+        self.pending_global_reservations
+            .lock()
+            .retain(|(pending_family, ..), _| *pending_family != family);
         completion.watermark = Some(repaired_head);
         completion.resolved.clear();
         let mut recovered = if let Some(deadline) = deadline {

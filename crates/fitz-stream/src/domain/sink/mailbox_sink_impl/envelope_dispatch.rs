@@ -143,7 +143,9 @@ impl StreamFamilyState {
         match frame {
             Ok(frame) => Some(frame),
             Err(error) => {
-                let response = Self::stream_error_response(error);
+                let response = Self::stream_error_response(
+                    crate::domain::StreamClientError::unreadable_request(error),
+                );
                 self.route_stream_response(envelope, meta, &response, request_started);
                 None
             }

@@ -55,23 +55,13 @@ impl StreamStore {
         realm: &str,
         area: &str,
         resource: &str,
-    ) -> SequenceGuard {
-        let mut guards = self.sequencing_guards.lock();
-        let key = (
+    ) -> super::resource_guards::ResourceGuard<'_> {
+        self.sequencing_guards.take((
             family,
             realm.to_string(),
             area.to_string(),
             resource.to_string(),
-        );
-
-        match guards.entry(key) {
-            Entry::Occupied(entry) => entry.get().clone(),
-            Entry::Vacant(entry) => {
-                let guard = Arc::new(Mutex::new(()));
-                entry.insert(guard.clone());
-                guard
-            }
-        }
+        ))
     }
 
     pub(in crate::domain::store) fn now_epoch_ms(&self) -> u64 {

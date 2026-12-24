@@ -33,7 +33,7 @@ fn should_reject_extended_stream_rollback_success() {
 #[test]
 fn should_classify_exact_actor_batch_limit_response() {
     // Arrange
-    let error = "Stream error code 2006: batch too large";
+    let error = "Stream error code 2008: batch too large";
     // Act
     let result = admission::batch_limit(error);
     // Assert

@@ -57,7 +57,7 @@ async fn should_keep_a_responsive_websocket_alive_while_domain_dispatch_is_block
         }
     }
     let mut payload = PayloadEncoder::new();
-    payload.put_string("stream://acme/logs/events/append");
+    payload.put_string("stream://acme/logs/events");
     payload.put_u8(0);
     let request = encode_message(
         600,

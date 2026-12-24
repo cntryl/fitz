@@ -182,6 +182,12 @@ impl StreamFamilyState {
         }
         for family_id in projection_families {
             let records = self.stream_store.list_resource_metadata(family_id)?;
+            if family_id == self.family.as_u64() {
+                let events = records.iter().fold(0_u64, |total, record| {
+                    total.saturating_add(record.next_offset)
+                });
+                self.set_counted_events(events);
+            }
             for crate::domain::store::StreamAdminRecord {
                 realm,
                 area,

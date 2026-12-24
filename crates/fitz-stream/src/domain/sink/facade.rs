@@ -52,6 +52,8 @@ impl StreamFamilyState {
                 config.live_gauges.clone(),
                 config.durable_metrics.clone(),
             ),
+            event_count: super::event_count::EventCount::default(),
+            tick_recovery: super::tick_recovery::TickRecovery::default(),
             sync_write_mode: config.sync_write_mode,
             metrics: config.metrics.clone(),
             active: config.active.clone(),
@@ -620,8 +622,13 @@ impl StreamDomain {
         self.config.durable_metrics.snapshot_bounded(limit)
     }
 
-    /// Seed bounded resource and watermark observations for passive readers.
+    /// Seed bounded resource, event and watermark observations for passive readers.
     pub fn initialize_admin_snapshot(&self) {
+        self.send_admin_snapshot_commands(
+            StreamDomainCommand::CountStoredEvents,
+            "count_stored_events",
+            false,
+        );
         let (streams, partial) = self.admin_summary_sample(None, 100, false);
         self.config
             .admin_projection

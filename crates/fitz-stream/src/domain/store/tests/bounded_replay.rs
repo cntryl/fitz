@@ -432,6 +432,6 @@ fn should_skip_earlier_fragments_when_area_and_realm_replay_are_caught_up() {
     // Assert
     assert!(area.0.is_empty() && realm.0.is_empty());
     assert!(!area.1.has_more && !realm.1.has_more);
-    assert_eq!(area.1.last_area_offset, Some(1));
-    assert_eq!(realm.1.last_realm_offset, Some(1));
+    assert_eq!(area.1.last_area_offset, Some(0));
+    assert_eq!(realm.1.last_realm_offset, Some(0));
 }

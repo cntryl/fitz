@@ -3,10 +3,18 @@
 use super::{encode_resource_meta_key, KeyPrefix, ResourceMetaValue, StreamStore};
 use bytes::Bytes;
 use cntryl_midge::{CacheFill, Query, Transaction};
-use fitz_storage::storage::domain_scan::{try_fold_scan, visit_domain_marker_rows};
+use fitz_storage::storage::domain_scan::{
+    try_fold_scan, visit_domain_marker_rows, visit_domain_marker_rows_from, ScanBudget,
+};
 use fitz_storage::utils::storage_key::{self, DomainKeyspace};
 use serde::Serialize;
 use std::ops::ControlFlow;
+
+/// What one part of an event count may read.
+pub(super) const EVENT_COUNT_BUDGET: ScanBudget = ScanBudget {
+    rows: 1_024,
+    bytes: 1024 * 1024,
+};
 
 #[derive(Clone, Copy)]
 pub enum StreamInventoryScope<'a> {
@@ -254,6 +262,78 @@ impl StreamStore {
             resource_count,
             watermark,
         })
+    }
+
+    /// Add up the committed events of the next resource rows. Returns the key
+    /// to continue from, or `None` at the end of the family.
+    pub(in crate::domain) fn count_events_from(
+        &self,
+        family: u64,
+        start: Option<Vec<u8>>,
+    ) -> Result<(u64, Option<Vec<u8>>), String> {
+        let txn = super::read_support::begin_read_tx(self, family, "Stream event count")?;
+        let mut events = 0_u64;
+        let next = visit_domain_marker_rows_from(
+            &txn,
+            DomainKeyspace::Stream,
+            |marker| marker == KeyPrefix::ResourceMeta as u8,
+            "count Stream events",
+            start,
+            EVENT_COUNT_BUDGET,
+            |key, value| {
+                if Self::resource_identity_from_key(KeyPrefix::ResourceMeta as u8, key).is_ok() {
+                    let meta = ResourceMetaValue::decode(value)?;
+                    events = events.saturating_add(meta.next_offset);
+                }
+                Ok(())
+            },
+        )?;
+        Ok((events, next))
+    }
+
+    /// Add up the events of the included resource rows in a DROP scope.
+    /// `None` means that the scope has too many rows to read at once.
+    pub(in crate::domain) fn count_events_in(
+        &self,
+        scope: &crate::domain::StreamDropScope,
+        include: impl Fn(&[u8]) -> bool,
+    ) -> Result<Option<u64>, String> {
+        use crate::domain::StreamDropTarget;
+
+        let family = scope.route_family.as_u64();
+        let txn = super::read_support::begin_read_tx(self, family, "Stream DROP event count")?;
+        let area = match &scope.target {
+            StreamDropTarget::Realm => None,
+            StreamDropTarget::Area { area } => Some(area.as_str()),
+            StreamDropTarget::Resource { area, resource } => {
+                let key = encode_resource_meta_key(&scope.realm, area, resource);
+                let row = txn.get(&key).map_err(|error| error.to_string())?;
+                let meta = row.filter(|_| include(&key));
+                let meta = meta
+                    .map(|row| ResourceMetaValue::decode(&row))
+                    .transpose()?;
+                return Ok(Some(meta.map_or(0, |meta| meta.next_offset)));
+            }
+        };
+        let limit = EVENT_COUNT_BUDGET.rows;
+        let (rows, events) = try_fold_scan(
+            &txn,
+            &resource_query(&scope.realm, area).limit(limit + 1),
+            "count Stream events of a DROP scope",
+            (0, 0_u64),
+            |(rows, events), key, value| {
+                let counted = if include(key) {
+                    ResourceMetaValue::decode(value)?.next_offset
+                } else {
+                    0
+                };
+                Ok(ControlFlow::Continue((
+                    rows + 1,
+                    events.saturating_add(counted),
+                )))
+            },
+        )?;
+        Ok((rows <= limit).then_some(events))
     }
 
     pub(in crate::domain) fn exact_stream_inventory(

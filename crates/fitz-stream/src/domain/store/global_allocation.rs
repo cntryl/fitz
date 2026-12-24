@@ -4,6 +4,7 @@ use super::{
     GlobalReservation, PromotionWriteFailure, RealmCounterValue, StreamStore, WatermarkValue,
 };
 use cntryl_midge::Transaction;
+use fitz_storage::storage::write_admission::is_commit_refusal;
 
 fn stage_global_head(
     txn: &mut Transaction,
@@ -153,11 +154,7 @@ impl StreamStore {
                     } else {
                         ""
                     };
-                    if matches!(
-                        &error,
-                        cntryl_midge::MidgeError::OutcomeUnknown(_)
-                            | cntryl_midge::MidgeError::Timeout(_)
-                    ) {
+                    if !is_commit_refusal(&error) {
                         drop(sequence_lock);
                         self.recover_global_ordering_after_unknown_commit(family).map_err(|recovery_error| {
                             format!(

@@ -415,6 +415,7 @@ pub(crate) mod test_support;
 #[cfg(test)]
 mod tests {
     mod invalid_routes;
+    mod stream_records;
     use super::{SnapshotArtifact, SnapshotDomain, SnapshotKvEntry, SnapshotSelector};
     use crate::runtime::routing::RouteFamily;
 
@@ -536,10 +537,12 @@ mod tests {
                     super::SnapshotStreamRecord {
                         body: b"first".to_vec(),
                         metadata: None,
+                        discriminator: Some("order.placed".to_string()),
                     },
                     super::SnapshotStreamRecord {
                         body: b"second".to_vec(),
                         metadata: Some(b"meta".to_vec()),
+                        discriminator: None,
                     },
                 ],
             }],
@@ -559,6 +562,12 @@ mod tests {
         assert_eq!(
             decoded.stream_resources()[0].records[1].metadata.as_deref(),
             Some(&b"meta"[..])
+        );
+        assert_eq!(
+            decoded.stream_resources()[0].records[0]
+                .discriminator
+                .as_deref(),
+            Some("order.placed")
         );
     }
 
@@ -601,6 +610,7 @@ mod tests {
                 records: vec![super::SnapshotStreamRecord {
                     body: vec![0; crate::domains::stream::protocol::MAX_EVENT_SIZE + 1],
                     metadata: None,
+                    discriminator: None,
                 }],
             }],
         );

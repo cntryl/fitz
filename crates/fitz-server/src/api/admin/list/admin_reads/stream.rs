@@ -68,7 +68,12 @@ pub fn stream_records_for_resource(
                 from_offset,
                 limit,
                 has_more: cursor.has_more,
-                next_cursor: None,
+                // Filtered records count toward the limit, so a page can be
+                // empty and still have more. Only a page that stopped early
+                // has a last examined offset to continue from.
+                next_cursor: cursor
+                    .has_more
+                    .then(|| cursor.last_resource_offset.saturating_add(1).to_string()),
                 records,
             })
         }

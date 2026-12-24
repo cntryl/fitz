@@ -104,7 +104,7 @@ fn domain_ingress_cases() -> Vec<DomainIngressCase> {
         (
             "stream",
             ChannelId::Pub,
-            crate::benchkit::build_stream_begin("stream://test/logs/events/append"),
+            crate::benchkit::build_stream_begin("stream://test/logs/events"),
         ),
         (
             "rpc",

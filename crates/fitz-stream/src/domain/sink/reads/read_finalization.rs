@@ -1,4 +1,20 @@
-use crate::domain::protocol::{ReadResponse, StreamReadItem};
+use crate::domain::protocol::{ReadCursor, ReadResponse, StreamReadItem};
+
+/// The page of a global READ with a zero limit. It examines nothing.
+pub(super) fn empty_global_page(from_offset: u64, captured_watermark: u64) -> ReadResponse {
+    ReadResponse {
+        items: Vec::new(),
+        cursor: ReadCursor {
+            last_resource_offset: 0,
+            last_area_offset: None,
+            last_realm_offset: None,
+            last_global_offset: from_offset.checked_sub(1),
+            has_more: from_offset < captured_watermark,
+            cursor_fingerprint: None,
+            captured_watermark: None,
+        },
+    }
+}
 
 pub(super) fn apply_global_snapshot_boundary(
     from_offset: u64,
@@ -33,7 +49,7 @@ pub(super) fn apply_global_snapshot_boundary(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::protocol::{ReadCursor, StreamRecord};
+    use crate::domain::protocol::StreamRecord;
     use bytes::Bytes;
     use fitz_core::runtime::routing::Route;
 

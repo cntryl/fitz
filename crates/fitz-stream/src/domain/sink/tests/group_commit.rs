@@ -243,6 +243,33 @@ fn should_isolate_a_dropped_stream_from_the_rest_of_a_family_group() {
 }
 
 #[test]
+fn should_count_each_group_member_once_when_one_answer_is_lost() {
+    // Arrange
+    let context = setup_test_context();
+    context.sink.initialize_admin_snapshot();
+    let commits = ROUTES.map(|route| {
+        let session = appended_session(&context, route, b"placed");
+        (route, build_stream_commit(session, 1))
+    });
+    // The members then commit alone, and the first one loses its answer.
+    event_totals::refuse_the_next_commit(&context);
+    event_totals::lose_a_commit_answer_after(&context, 0);
+
+    // Act
+    run_queued(&context, &commits);
+    let responses = context.inbox.drain();
+    event_totals::finish_count(&context);
+
+    // Assert
+    let refused = responses
+        .iter()
+        .filter(|frame| frame.msg_type.as_u16() == 602)
+        .map(|frame| decode_stream_error_message(&frame.payload).is_ok());
+    assert_eq!(refused.collect::<Vec<_>>(), [true, false, false]);
+    assert_eq!(event_totals::events_total(&context), ROUTES.len());
+}
+
+#[test]
 fn should_hold_a_staged_commit_delivery_until_its_commit_response_is_routed() {
     // Arrange
     let context = setup_test_context();

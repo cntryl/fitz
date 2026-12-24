@@ -212,6 +212,7 @@ fn should_reject_restore_given_wildcard_resource_route_before_mutating_destinati
                 records: vec![crate::snapshot::SnapshotStreamRecord {
                     body: b"hidden".to_vec(),
                     metadata: None,
+                    discriminator: None,
                 }],
             },
             crate::snapshot::SnapshotStreamResource {
@@ -220,6 +221,7 @@ fn should_reject_restore_given_wildcard_resource_route_before_mutating_destinati
                 records: vec![crate::snapshot::SnapshotStreamRecord {
                     body: b"hidden".to_vec(),
                     metadata: None,
+                    discriminator: None,
                 }],
             },
         ],

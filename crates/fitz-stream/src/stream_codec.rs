@@ -9,7 +9,7 @@
 use crate::domain::protocol::{
     IngestMetadata, StreamClientErrorKind, StreamClientFrame, StreamClientResponseBody,
     StreamDiscriminator, StreamDropRequest, StreamDropScope, StreamFilterSet, StreamMessage,
-    StreamSubscriptionFailure, StreamSubscriptionMessage, StreamWriteMode,
+    StreamSubscriptionFailure, StreamSubscriptionMessage, StreamWriteMode, ERR_DROP_ROUTE,
     ERR_STREAM_FILTER_INVALID_PAYLOAD, ERR_STREAM_FILTER_UNSUPPORTED_VERSION,
 };
 use fitz_core::protocol::frame_context::FrameContext;
@@ -75,7 +75,8 @@ pub fn parse_request(
         610 => {
             let (route, mode) = decode_drop(payload)?;
             Ok(StreamClientFrame::Drop(StreamDropRequest {
-                scope: StreamDropScope::parse(route_family, route)?,
+                scope: StreamDropScope::parse(route_family, route)
+                    .map_err(|error| format!("{ERR_DROP_ROUTE}{error}"))?,
                 mode,
             }))
         }

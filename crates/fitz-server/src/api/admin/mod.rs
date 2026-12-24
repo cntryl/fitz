@@ -5,7 +5,7 @@
 
 mod assets;
 pub(crate) mod observation_metrics;
-pub(crate) use list::snapshot_detail;
+pub(crate) use list::{snapshot_detail, MAX_ADMIN_RECORD_LIMIT};
 pub mod auth;
 pub(crate) mod commands;
 pub mod handlers;

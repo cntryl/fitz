@@ -21,6 +21,29 @@ pub fn is_memory_admission_rejection(error: &cntryl_midge::MidgeError, family: u
             || detail == "memtable memory is held by retired generations")
 }
 
+/// Whether Midge refused a commit, so that none of its writes can ever apply.
+///
+/// Midge reports every failure after a commit may have reached its log as
+/// `OutcomeUnknown`. The errors listed here are its refusals. Take any other
+/// one for an unknown outcome too: settling a commit for nothing is harmless,
+/// but missing a late one loses writes.
+#[must_use]
+pub fn is_commit_refusal(error: &cntryl_midge::MidgeError) -> bool {
+    use cntryl_midge::MidgeError;
+
+    matches!(
+        error,
+        MidgeError::WriteConflict(_)
+            | MidgeError::Aborted(_)
+            | MidgeError::InvalidArgument(_)
+            | MidgeError::ResourceLimit(_)
+            | MidgeError::NoSpace(_)
+            | MidgeError::WriteStall(_)
+            | MidgeError::Busy(_)
+            | MidgeError::Fenced(_)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

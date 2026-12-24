@@ -1,16 +1,29 @@
 use super::{
     family_to_storage_partition, PromotionTransactionFailure, StreamStore, StreamWriteMode,
 };
+use fitz_storage::storage::write_admission::is_commit_refusal;
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
 use std::sync::atomic::Ordering;
 
+/// Starts the error of a commit whose events may have been stored, after the
+/// timeout prefix if there is one.
+const COMMIT_OUTCOME_UNKNOWN: &str = "Stream commit outcome is unknown: ";
+
+/// Whether the events of a failed commit may have been stored.
+pub(in crate::domain) fn commit_outcome_is_unknown(error: &str) -> bool {
+    error
+        .strip_prefix(crate::domain::protocol::ERR_STREAM_TIMEOUT)
+        .unwrap_or(error)
+        .starts_with(COMMIT_OUTCOME_UNKNOWN)
+}
+
 /// One storage operation's budget for waiting out Midge write pressure.
 pub(super) struct StreamWriteAdmission {
     family: u32,
     deadline: Instant,
-    expired: fn() -> String,
+    expired: fn(u32) -> String,
 }
 
 /// Whether Midge rejected the write before WAL submission, so that rebuilding
@@ -32,8 +45,11 @@ impl StreamWriteAdmission {
         Self {
             family: family_to_storage_partition(family),
             deadline: Instant::now() + budget,
-            expired: || {
-                "Stream storage admission remained stalled for its 30-second budget".to_string()
+            expired: |family| {
+                format!(
+                    "Stream storage admission remained stalled for its 30-second budget \
+                     in route family {family}"
+                )
             },
         }
     }
@@ -44,7 +60,7 @@ impl StreamWriteAdmission {
         match drop_deadline {
             Some(deadline) => Self {
                 deadline: admission.deadline.min(deadline),
-                expired: super::drop_mutation::timeout,
+                expired: |_| super::drop_mutation::timeout(),
                 ..admission
             },
             None => admission,
@@ -74,7 +90,7 @@ impl StreamWriteAdmission {
                 .map_err(|error| format!("Stream storage admission failed: {error:?}"))?
             || Instant::now() >= self.deadline
         {
-            return Err((self.expired)());
+            return Err((self.expired)(self.family));
         }
         Ok(())
     }
@@ -97,7 +113,7 @@ type CommitHook = Box<
 >;
 
 #[cfg(test)]
-pub(super) struct CommitHookGuard;
+pub(in crate::domain) struct CommitHookGuard;
 
 #[cfg(test)]
 impl Drop for CommitHookGuard {
@@ -107,7 +123,7 @@ impl Drop for CommitHookGuard {
 }
 
 #[cfg(test)]
-pub(super) fn inject_commit_hook(hook: CommitHook) -> CommitHookGuard {
+pub(in crate::domain) fn inject_commit_hook(hook: CommitHook) -> CommitHookGuard {
     COMMIT_HOOK.with(|pending| {
         assert!(pending.borrow().is_none());
         *pending.borrow_mut() = Some(hook);
@@ -135,7 +151,7 @@ pub(super) fn override_admission_budget(budget: Duration) -> AdmissionBudgetGuar
 }
 
 #[cfg(test)]
-pub(super) struct CommitOutcomesGuard;
+pub(in crate::domain) struct CommitOutcomesGuard;
 
 #[cfg(test)]
 impl Drop for CommitOutcomesGuard {
@@ -145,7 +161,7 @@ impl Drop for CommitOutcomesGuard {
 }
 
 #[cfg(test)]
-pub(super) fn inject_commit_outcomes(
+pub(in crate::domain) fn inject_commit_outcomes(
     outcomes: impl IntoIterator<Item = Option<cntryl_midge::MidgeError>>,
 ) -> CommitOutcomesGuard {
     COMMIT_OUTCOMES.with(|pending| {
@@ -156,7 +172,7 @@ pub(super) fn inject_commit_outcomes(
 }
 
 #[cfg(test)]
-pub(super) struct CommitOutcomesAfterApplyGuard;
+pub(in crate::domain) struct CommitOutcomesAfterApplyGuard;
 
 #[cfg(test)]
 impl Drop for CommitOutcomesAfterApplyGuard {
@@ -166,7 +182,7 @@ impl Drop for CommitOutcomesAfterApplyGuard {
 }
 
 #[cfg(test)]
-pub(super) fn inject_commit_outcomes_after_apply(
+pub(in crate::domain) fn inject_commit_outcomes_after_apply(
     outcomes: impl IntoIterator<Item = Option<cntryl_midge::MidgeError>>,
 ) -> CommitOutcomesAfterApplyGuard {
     COMMIT_OUTCOMES_AFTER_APPLY.with(|pending| {
@@ -191,7 +207,7 @@ impl StreamStore {
         {
             return Err(error);
         }
-        let result = transaction.commit(options);
+        let result = Self::submit(transaction, options);
 
         #[cfg(test)]
         if result.is_ok() {
@@ -201,6 +217,18 @@ impl StreamStore {
         }
 
         result
+    }
+
+    /// Hand a transaction to storage, which can apply it after its answer has
+    /// timed out.
+    pub(super) fn submit(
+        transaction: cntryl_midge::Transaction,
+        options: cntryl_midge::WriteOptions,
+    ) -> cntryl_midge::MidgeResult<()> {
+        #[cfg(test)]
+        return super::late_writes::commit(transaction, options);
+        #[cfg(not(test))]
+        transaction.commit(options)
     }
 }
 
@@ -263,21 +291,22 @@ impl StreamStore {
             cntryl_midge::MidgeError::WriteConflict(_) => {
                 PromotionTransactionFailure::WriteConflict
             }
-            error @ (cntryl_midge::MidgeError::OutcomeUnknown(_)
-            | cntryl_midge::MidgeError::Timeout(_)) => {
+            other if is_pre_wal_rejection(&other, family_to_storage_partition(family)) => {
+                PromotionTransactionFailure::AdmissionRejected
+            }
+            other if is_commit_refusal(&other) => {
+                PromotionTransactionFailure::Other(format!("midge commit error: {other:?}"))
+            }
+            error => {
                 let prefix = if matches!(&error, cntryl_midge::MidgeError::Timeout(_)) {
                     crate::domain::protocol::ERR_STREAM_TIMEOUT
                 } else {
                     ""
                 };
                 PromotionTransactionFailure::Ambiguous(format!(
-                    "{prefix}midge commit error: {error:?}"
+                    "{prefix}{COMMIT_OUTCOME_UNKNOWN}{error:?}"
                 ))
             }
-            other if is_pre_wal_rejection(&other, family_to_storage_partition(family)) => {
-                PromotionTransactionFailure::AdmissionRejected
-            }
-            other => PromotionTransactionFailure::Other(format!("midge commit error: {other:?}")),
         })?;
 
         Ok(())

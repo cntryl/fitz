@@ -96,9 +96,9 @@ fn should_not_regress_area_read_cursor_past_expired_records_before_from_offset()
     assert_eq!(event_records(first_items).len(), 2);
     assert!(tail_items.is_empty());
     assert_eq!(
-        tail_cursor.last_area_offset,
+        tail_cursor.last_area_offset.map(|last| last + 1),
         Some(resume_from),
-        "an empty page must leave the cursor at the requested offset, not behind it"
+        "an empty page must leave the resume point at the requested offset, not behind it"
     );
 }
 
@@ -135,9 +135,9 @@ fn should_not_regress_realm_read_cursor_past_expired_records_before_from_offset(
     // Assert
     assert!(tail_items.is_empty());
     assert_eq!(
-        tail_cursor.last_realm_offset,
+        tail_cursor.last_realm_offset.map(|last| last + 1),
         Some(resume_from),
-        "an empty page must leave the cursor at the requested offset, not behind it"
+        "an empty page must leave the resume point at the requested offset, not behind it"
     );
 }
 
@@ -176,7 +176,8 @@ fn should_not_regress_resource_read_cursor_past_expired_records_before_from_offs
     // Assert
     assert!(items.is_empty());
     assert_eq!(
-        cursor.last_resource_offset, 5,
-        "an empty page must not move the cursor behind the requested offset"
+        cursor.last_resource_offset + 1,
+        5,
+        "an empty page must not move the resume point behind the requested offset"
     );
 }

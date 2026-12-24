@@ -132,9 +132,19 @@ impl StreamStore {
                     if record.resource_offset >= watermark {
                         return Err("Stream snapshot record exceeds captured watermark".into());
                     }
+                    let discriminator = Self::load_optional_discriminator(
+                        txn,
+                        &crate::domain::storage::encode_resource_discriminator_key(
+                            realm,
+                            area,
+                            resource,
+                            record.resource_offset,
+                        ),
+                    )?;
                     Ok(SnapshotStreamRecord {
                         body: record.body.to_vec(),
                         metadata: record.metadata.map(|meta| meta.to_vec()),
+                        discriminator,
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()?;

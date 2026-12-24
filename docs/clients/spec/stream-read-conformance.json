@@ -1,13 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "fixture": "fitz.stream-read-conformance",
-  "version": 1,
+  "version": 2,
   "offsetSemantics": {
     "resource": "lastResourceOffset + 1",
     "area": "lastAreaOffset + 1",
     "realm": "lastRealmOffset + 1",
     "global": "lastGlobalOffset + 1",
     "missingApplicableAxis": "retain fromOffset",
+    "resourcePageWithoutLastAreaOffset": "retain fromOffset",
     "filteredMarkersAdvance": true,
     "emptyAdvancingPagesVisible": true
   },
@@ -23,6 +24,19 @@
     { "selector": "stream://*/*/*", "axis": "global", "canonical": "stream://*/*/*" },
     { "selector": "stream://**", "axis": "global", "canonical": "stream://*/*/*" }
   ],
+  "emptyPages": {
+    "description": "Cursor fields of a page that examined no offset, and the offset the next READ must use. A zero limit and a read at or past the tail both produce such a page.",
+    "cases": [
+      { "axis": "resource", "fromOffset": 0, "lastResourceOffset": 0, "lastAreaOffset": null, "nextOffset": 0 },
+      { "axis": "resource", "fromOffset": 2, "lastResourceOffset": 1, "lastAreaOffset": null, "nextOffset": 2 },
+      { "axis": "area", "fromOffset": 0, "lastAreaOffset": null, "nextOffset": 0 },
+      { "axis": "area", "fromOffset": 2, "lastAreaOffset": 1, "nextOffset": 2 },
+      { "axis": "realm", "fromOffset": 0, "lastRealmOffset": null, "nextOffset": 0 },
+      { "axis": "realm", "fromOffset": 2, "lastRealmOffset": 1, "nextOffset": 2 },
+      { "axis": "global", "fromOffset": 0, "lastGlobalOffset": null, "nextOffset": 0 },
+      { "axis": "global", "fromOffset": 2, "lastGlobalOffset": 1, "nextOffset": 2 }
+    ]
+  },
   "invalidSelectors": [
     "stream://realm/area",
     "stream://realm/area/resource/extra",
@@ -42,6 +56,12 @@
     "replayCompletesAfterFirstCaughtUpBatch": true,
     "followSubscribesBeforeInitialRead": true,
     "privateContinuationFields": ["cursorFingerprint", "capturedWatermark"],
+    "globalContinuation": {
+      "echoBothFieldsAfter": "hasMore == true",
+      "omitBothFieldsAfter": "hasMore == false",
+      "fieldsOnLastPage": "absent; present through broker 0.5.4",
+      "readWithFieldsIsBoundedBy": "watermark at the first page"
+    },
     "stallBound": {
       "consecutiveHasMorePagesWithoutLogicalProgress": 2,
       "continuationRotationDoesNotCountAsProgress": true,

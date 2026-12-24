@@ -4,14 +4,23 @@ use super::model::{StreamDomain, StreamDomainCommand, StreamFamilyRuntime, Water
 #[cfg(test)]
 use crate::domain::protocol::{ReadCursor, StreamReadItem};
 use crate::domain::store::{CommitRecordsParams, DropFence, EventPayload};
-#[cfg(test)]
-use crate::snapshot::SnapshotStreamRecord;
-use crate::snapshot::{SnapshotArtifact, SnapshotDomain, SnapshotSelector, SnapshotStreamResource};
+use crate::snapshot::{
+    SnapshotArtifact, SnapshotDomain, SnapshotSelector, SnapshotStreamRecord,
+    SnapshotStreamResource,
+};
 use fitz_core::runtime::routing::RouteFamily;
 use std::collections::BTreeMap;
 
 const RESTORE_BATCH_EVENTS: usize = 64;
 const RESTORE_BATCH_BYTES: usize = 2 * 1024 * 1024;
+
+fn record_bytes(record: &SnapshotStreamRecord) -> usize {
+    record
+        .body
+        .len()
+        .saturating_add(record.metadata.as_ref().map_or(0, Vec::len))
+        .saturating_add(record.discriminator.as_ref().map_or(0, String::len))
+}
 
 impl StreamDomain {
     /// Assemble a small compatibility artifact from the consistent capture stream.
@@ -29,8 +38,7 @@ impl StreamDomain {
         self.visit_stream_snapshot(selector, |chunk| {
             size = size.saturating_add(chunk.route.len()).saturating_add(128);
             size = chunk.records.iter().fold(size, |size, record| {
-                size.saturating_add(64).saturating_add(record.body.len())
-                    .saturating_add(record.metadata.as_ref().map_or(0, Vec::len))
+                size.saturating_add(64).saturating_add(record_bytes(record))
             });
             if size > MAX_ARTIFACT_BYTES {
                 return Err("Stream snapshot exceeds the in-memory capture budget. Use visit_stream_snapshot for a streamed export.".into());
@@ -111,9 +119,7 @@ impl StreamDomain {
             let mut batch = Vec::new();
             let mut bytes = 0usize;
             while let Some(record) = records.peek() {
-                let next_bytes = bytes
-                    .saturating_add(record.body.len())
-                    .saturating_add(record.metadata.as_ref().map_or(0, Vec::len));
+                let next_bytes = bytes.saturating_add(record_bytes(record));
                 if batch.len() == RESTORE_BATCH_EVENTS || next_bytes > RESTORE_BATCH_BYTES {
                     break;
                 }
@@ -123,7 +129,7 @@ impl StreamDomain {
                         .metadata
                         .as_deref()
                         .map(bytes::Bytes::copy_from_slice),
-                    discriminator: None,
+                    discriminator: record.discriminator.clone().map(Into::into),
                 });
                 bytes = next_bytes;
                 records.next();
@@ -188,6 +194,7 @@ pub(super) fn capture_resource_records(
             records.push(SnapshotStreamRecord {
                 body: record.body.to_vec(),
                 metadata: record.metadata.map(|value| value.to_vec()),
+                discriminator: None,
             });
         }
         // A read reports no more only after scanning every remaining page, so
@@ -218,7 +225,7 @@ impl StreamFamilyRuntime {
     ) -> Result<u64, String> {
         let (realm, area, name) = parse_stream_resource_route(route)
             .ok_or_else(|| format!("invalid Stream resource route in snapshot: {route}"))?;
-        let commit = self.core.stream_store.commit_records_fenced(
+        let result = self.core.stream_store.commit_records_fenced(
             CommitRecordsParams {
                 family: self.core.family.as_u64(),
                 realm,
@@ -230,8 +237,10 @@ impl StreamFamilyRuntime {
                 mode: crate::domain::protocol::StreamWriteMode::Sync,
             },
             fence,
-        )?;
-        self.core.observability.record_events(events.len());
+        );
+        let commit = result.inspect_err(|error| self.core.recount_after_failed_commit(error))?;
+        self.core
+            .count_committed_events((realm, area, name), events.len());
         self.core.mark_committed_admin_snapshot_dirty();
         self.enqueue_watermark_commit(WatermarkCommit {
             targets: crate::domain::sink::model::WatermarkTargets::both(),
