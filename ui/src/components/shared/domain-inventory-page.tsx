@@ -43,7 +43,10 @@ export interface DomainInventoryPageProps<TInventory extends DomainResourceInven
   readonly eyebrow: string;
   readonly inventory: DomainInventoryQuery<TInventory>;
   readonly loadingDescription: string;
-  readonly metricColumns?: readonly DomainResourceMetricColumn[];
+  /** Columns that depend on the rows are made from the page that is shown. */
+  readonly metricColumns?:
+    | readonly DomainResourceMetricColumn[]
+    | ((shown: DomainResourceInventory) => readonly DomainResourceMetricColumn[]);
   readonly refreshing?: boolean;
   readonly refreshLabel: string;
   readonly refreshingDescription: string;
@@ -160,6 +163,14 @@ function renderRefreshFailure(error: unknown, onRefresh: () => void) {
   );
 }
 
+function columnsFor(
+  columns: NonNullable<DomainInventoryPageProps<DomainResourceInventory>["metricColumns"]>,
+  shown: DomainResourceInventory | undefined,
+) {
+  if (typeof columns !== "function") return columns;
+  return shown ? columns(shown) : [];
+}
+
 /** A realm or area page is named after its scope. */
 function inventoryHeading(
   domain: DomainSegment,
@@ -234,7 +245,7 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
               domain,
               emptyDescription: emptyText,
               inventory: shown,
-              metricColumns,
+              metricColumns: columnsFor(metricColumns, shown),
               paged,
               realm,
               area,

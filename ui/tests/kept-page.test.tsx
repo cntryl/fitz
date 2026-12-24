@@ -31,7 +31,9 @@ describe("a domain list between two pages", () => {
       "/admin/{family}/kv/{realm}/{area}",
       () => {
         const [loading, setLoading] = state(false);
-        load = () => setLoading(true);
+        load = () => {
+          setLoading(true);
+        };
         const query = mockQuery(kvTables, queryOptions());
         mocks.queryStates.inventory = Object.defineProperty({ ...query }, "data", {
           get: () => (loading() ? null : kvTables),
