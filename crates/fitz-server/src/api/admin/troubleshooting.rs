@@ -72,6 +72,8 @@ mod failed_family_tests;
 #[cfg(test)]
 mod family_keys_tests;
 #[cfg(test)]
+mod latency_tests;
+#[cfg(test)]
 mod lease_judgement_tests;
 #[cfg(test)]
 mod notice_judgement_tests;
@@ -95,6 +97,16 @@ mod schedule_timeline_tests;
 mod suggested_query_tests;
 #[cfg(test)]
 mod tests;
+
+/// Fewest requests whose slow share says something. Below this, a single slow
+/// one can be a quarter or more of them.
+const MIN_REQUESTS_FOR_SLOW_SHARE: usize = 5;
+
+/// Whether the slow requests among `total` requests of a domain are pressure:
+/// three of them, or a quarter of enough requests.
+pub(crate) fn slow_requests_are_pressure(slow: usize, total: usize, slow_share: f64) -> bool {
+    slow >= 3 || (total >= MIN_REQUESTS_FOR_SLOW_SHARE && slow_share >= 0.25)
+}
 
 pub(crate) fn score_usize(value: usize) -> f64 {
     value.to_f64().unwrap_or(f64::MAX)

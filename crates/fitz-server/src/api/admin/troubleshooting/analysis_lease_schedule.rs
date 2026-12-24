@@ -169,9 +169,8 @@ pub(crate) fn analyze_schedule(
     let latency_total = request_latency_buckets.total();
     let latency_tail_count = request_latency_buckets.slow_tail_count();
     let latency_tail_ratio = request_latency_buckets.slow_tail_ratio();
-    let latency_pressure = latency_total > 0
-        && latency_tail_count > 0
-        && (latency_tail_ratio >= 0.25 || latency_tail_count >= 3);
+    let latency_pressure =
+        super::slow_requests_are_pressure(latency_tail_count, latency_total, latency_tail_ratio);
     let now_ms = u64::try_from(now.timestamp_millis()).unwrap_or(0);
 
     for ((family, realm, area, resource, operation), (items, claimed_at_ms)) in grouped {
@@ -508,7 +507,7 @@ fn build_schedule_hotspot(
     }
     if latency_pressure {
         hints.push(format!(
-            "schedule request latency tail is {latency_tail_count} of {latency_total} observation(s) over 100ms"
+            "schedule request latency tail is {latency_tail_count} of {latency_total} observation(s) over 100ms, counted for all of Schedule, not for this schedule"
         ));
     }
     if overdue_normalizations > 0 {
