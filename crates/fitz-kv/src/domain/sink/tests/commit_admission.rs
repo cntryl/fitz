@@ -380,6 +380,29 @@ fn should_abort_a_waiting_commit_when_its_family_fails() {
 }
 
 #[test]
+fn should_answer_a_waiting_commit_when_its_family_fails_while_committing_it() {
+    // Arrange
+    let mut waiting = Waiting::new();
+    waiting
+        .broker
+        .sink
+        .run_on_family_for_tests(RouteFamily::new(1), |_| {
+            crate::domain::KvActor::panic_after_next_data_commit_for_tests();
+        });
+
+    // Act: the ROLLBACK frees the memory, and the retry after it panics.
+    waiting
+        .broker
+        .rollback(1, 7, waiting.reader, READER)
+        .expect("ROLLBACK");
+    waiting.broker.maintained = true;
+    let commit = waiting.broker.receive(1, 8);
+
+    // Assert
+    assert_eq!(commit.map_err(|(code, _)| code), Err(1006));
+}
+
+#[test]
 fn should_abort_a_waiting_commit_when_the_broker_stops() {
     // Arrange
     let waiting = Waiting::new();

@@ -11,6 +11,7 @@ use crate::domain::store::{DetachedWrites, KvTransaction, ADMISSION_PROBE, MAX_D
 use crate::domain::{KvDropScope, KvError, KvResponse};
 use fitz_core::runtime::{ClientFrameMeta, DeliveryError, Envelope};
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Longest a COMMIT waits for storage memory before the client is told to
@@ -47,7 +48,10 @@ struct KvParkedCommit {
 /// The commits of one family that wait for storage memory, oldest first.
 #[derive(Default)]
 pub(super) struct KvParkedCommits {
-    waiting: VecDeque<KvParkedCommit>,
+    waiting: VecDeque<Arc<KvParkedCommit>>,
+    /// The commit that a retry works on. One that is still here after the retry
+    /// was interrupted by a failure of the family.
+    in_retry: Option<Arc<KvParkedCommit>>,
     /// Set after a retry that found no room.
     paused_until: Option<Instant>,
 }
@@ -88,7 +92,9 @@ impl KvParkedCommits {
     #[cfg(test)]
     pub(super) fn give_up_now_for_tests(&mut self) {
         for parked in &mut self.waiting {
-            parked.give_up_at = Instant::now();
+            Arc::get_mut(parked)
+                .expect("no retry is running")
+                .give_up_at = Instant::now();
         }
     }
 }
@@ -115,7 +121,7 @@ impl KvFamilyRuntime<'_> {
                 .finish_commit(&commit, tx),
             Ok(false) => match tx.detach(self.core.parked_commits.free_bytes()) {
                 Ok(Some(writes)) => {
-                    self.core.parked_commits.waiting.push_back(KvParkedCommit {
+                    let parked = Arc::new(KvParkedCommit {
                         envelope: envelope.clone_for_deferred_reply(),
                         reply,
                         tx_id,
@@ -123,6 +129,7 @@ impl KvFamilyRuntime<'_> {
                         writes,
                         give_up_at: Instant::now() + PARK_LIMIT,
                     });
+                    self.core.parked_commits.waiting.push_back(parked);
                     // Closing its transaction may already have freed all the
                     // memory it needs. The retry after this request finds out.
                     return Ok(());
@@ -149,6 +156,7 @@ impl KvFamilyRuntime<'_> {
             let Some(parked) = self.core.parked_commits.waiting.pop_front() else {
                 break;
             };
+            self.core.parked_commits.in_retry = Some(parked.clone());
             let gives_up = parked.give_up_at <= started;
             // Before giving up, wait long enough to tell slow storage from full.
             let probe = if gives_up {
@@ -165,12 +173,14 @@ impl KvFamilyRuntime<'_> {
                 has_room = false;
                 if !gives_up {
                     let parked_commits = &mut self.core.parked_commits;
+                    parked_commits.in_retry = None;
                     parked_commits.waiting.push_front(parked);
                     parked_commits.paused_until = Some(Instant::now() + RETRY_PAUSE);
                     break;
                 }
             }
             self.answer_parked_commit(&parked, result);
+            self.core.parked_commits.in_retry = None;
         }
     }
 
@@ -195,6 +205,11 @@ impl KvFamilyRuntime<'_> {
 
     /// Give up on every parked commit, because the family stops serving.
     pub(super) fn abort_parked_commits(&mut self) {
+        if let Some(interrupted) = self.core.parked_commits.in_retry.take() {
+            let failed = KvError::BackendError("the broker failed during the commit".to_string());
+            let unknown = KvError::OutcomeUnknown(Box::new(failed));
+            self.answer_parked_commit(&interrupted, Err(unknown));
+        }
         while let Some(parked) = self.core.parked_commits.waiting.pop_front() {
             let stopped = KvError::Aborted("the broker stopped before it could commit".to_string());
             self.answer_parked_commit(&parked, Err(stopped));
