@@ -21,9 +21,9 @@ function laneStates(body: unknown) {
   );
 }
 
-function everyAt(body: unknown, path: readonly string[], test: (entry: unknown) => boolean) {
+function everyAt(body: unknown, path: readonly string[], matches: (entry: unknown) => boolean) {
   const entries = listAt(body, ...path);
-  return entries.length > 0 && entries.every((entry) => test(entry));
+  return entries.length > 0 && entries.every((entry) => matches(entry));
 }
 
 function metricValue(body: unknown, name: string) {
