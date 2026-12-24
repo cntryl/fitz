@@ -12,6 +12,7 @@ pub fn build_envelope(
         route_family,
         source,
         destination,
+        received_at,
         ..
     } = request;
     let parsed =
@@ -19,6 +20,6 @@ pub fn build_envelope(
     Envelope::from_route(
         source,
         destination,
-        crate::KvClientRequest::new(meta, parsed),
+        crate::KvClientRequest::new(meta, parsed, received_at),
     )
 }

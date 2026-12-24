@@ -30,9 +30,11 @@ is no cross-resource atomicity claim.
 Restore does not wait for client transactions. Before it mutates anything, it
 checks every target resource. If any target is still locked by an open
 read-write transaction, the whole restore is rejected with an error naming
-that route, and no other transaction is expired. Otherwise it expires the idle
-resource locks the same way a read-write `BEGIN` does and proceeds. Retry after
-that transaction commits, rolls back, or expires.
+that route, and no other transaction is expired. The restore is also rejected
+while the outcome of an earlier write to a target resource is unknown. Otherwise
+it expires the idle resource locks the same way a read-write `BEGIN` does and
+proceeds. Retry after that transaction commits, rolls back, or expires, or after
+storage has settled the earlier write.
 
 After each resource transaction commits, restore routes one live KV watch
 notification for that resource route, the same way a client commit does. The

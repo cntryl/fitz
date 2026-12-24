@@ -78,6 +78,7 @@ pub(crate) fn kv_resource_timeline(
     let now = Utc::now();
     let mut candidates = Vec::new();
     let mut open_transactions = 0usize;
+    let mut read_write_transactions = 0usize;
     let mut oldest_idle_seconds = 0u64;
     let mut latest_started_at: Option<DateTime<Utc>> = None;
 
@@ -86,6 +87,7 @@ pub(crate) fn kv_resource_timeline(
         .filter(|tx| matches_resource_path(path, &tx.realm, &tx.area, &tx.resource))
     {
         open_transactions += 1;
+        read_write_transactions += usize::from(tx.is_read_write());
         oldest_idle_seconds = oldest_idle_seconds.max(tx.idle_seconds);
         let started_at = parse_rfc3339(&tx.started_at).unwrap_or(now);
         latest_started_at = Some(match latest_started_at {
@@ -122,7 +124,7 @@ pub(crate) fn kv_resource_timeline(
         ));
     }
 
-    let diagnostics = kv_resource_diagnostics(open_transactions);
+    let diagnostics = kv_resource_diagnostics(read_write_transactions);
     if open_transactions > 0 {
         let summary = match latest_started_at {
             Some(started_at) => format!(

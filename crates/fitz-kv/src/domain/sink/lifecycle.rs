@@ -1,10 +1,13 @@
 //! Sink construction, pre-registration configuration, and family lifecycle.
 
 use super::commands::KvDomainCommand;
+use super::parked_commits::KvParkedCommits;
 use super::state::{KvDomain, KvDomainConfig, KvFamilyRuntime, KvFamilyState};
+use super::waiting_requests::KvWaitingRequests;
 use fitz_core::runtime::routing::RouteFamily;
 use fitz_core::runtime::Router;
 use std::collections::HashMap;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -14,6 +17,9 @@ impl KvFamilyState {
             store: config.store.clone(),
             actors: HashMap::new(),
             resource_locks: HashMap::new(),
+            parked_commits: KvParkedCommits::default(),
+            unsettled_writes: config.unsettled_writes.clone(),
+            waiting_requests: config.waiting_requests.clone(),
             watch_registries: HashMap::new(),
             cleaned_up_sessions: fitz_core::runtime::CleanedUpSessions::new(
                 fitz_core::domains::DOMAIN_ACTOR_MAILBOX_CAPACITY,
@@ -78,6 +84,8 @@ impl KvDomain {
                 admin_read_model,
             )),
             active_transactions: Arc::default(),
+            unsettled_writes: Arc::default(),
+            waiting_requests: Arc::new(KvWaitingRequests::new(route_families)),
             metrics: None,
             sync_write_policy: fitz_storage::domains::WritePolicy::Sync,
             buffered_write_policy: fitz_storage::domains::WritePolicy::Buffered,
@@ -91,6 +99,7 @@ impl KvDomain {
             family_runtime,
             route_families: route_families.to_vec(),
             active,
+            maintenance_taken: route_families.iter().map(|_| Arc::default()).collect(),
             config,
         }
     }
@@ -106,7 +115,15 @@ impl KvDomain {
             pool,
             active,
             move |_family| KvFamilyState::new(&config),
-            |state, _, _, command| KvFamilyRuntime { core: state }.receive(command),
+            |state, _, _, command| {
+                let mut runtime = KvFamilyRuntime { core: state };
+                let received = catch_unwind(AssertUnwindSafe(|| runtime.receive(command)));
+                if let Err(panic) = received {
+                    // The pool keeps a failed family's state but never uses it.
+                    runtime.abandon();
+                    resume_unwind(panic);
+                }
+            },
             crate::domain::metrics::METRIC_FAMILY_FAILED_CLOSED_TOTAL,
         )
     }
@@ -173,6 +190,10 @@ impl KvDomain {
         self.family_runtime.stop();
     }
 
+    pub fn is_active(&self) -> bool {
+        self.active.load(Ordering::Relaxed)
+    }
+
     /// Pool availability uses the existing aggregate flags without copying family health rows.
     pub fn has_usable_family(&self) -> bool {
         self.family_runtime.is_running()
@@ -197,11 +218,15 @@ impl KvDomain {
 
     pub fn panic_actor_for_failpoint(&self) {
         for family in &self.route_families {
-            let _ = self.try_send(
-                *family,
-                fitz_core::runtime::FamilyActorLane::Control,
-                KvDomainCommand::PanicForFailpoint,
-            );
+            self.panic_family_actor_for_failpoint(*family);
         }
+    }
+
+    pub fn panic_family_actor_for_failpoint(&self, family: RouteFamily) {
+        let _ = self.try_send(
+            family,
+            fitz_core::runtime::FamilyActorLane::Control,
+            KvDomainCommand::PanicForFailpoint,
+        );
     }
 }

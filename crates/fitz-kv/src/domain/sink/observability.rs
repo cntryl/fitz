@@ -1,7 +1,7 @@
 //! KV metrics, latency, and admin-projection updates.
 
 use super::locks::KvResourceLockKey;
-use super::state::{KvAdminTransactionUpdate, KvFamilyRuntime};
+use super::state::KvFamilyRuntime;
 #[cfg(test)]
 use chrono::Utc;
 
@@ -72,30 +72,6 @@ impl KvFamilyRuntime<'_> {
             .collect();
         self.core.projection.mark_dirty();
         self.core.projection.refresh_if_dirty(|| transactions);
-        self.refresh_metrics_gauges();
-    }
-
-    pub(super) fn apply_admin_transaction_update(&self, update: KvAdminTransactionUpdate) {
-        match update {
-            KvAdminTransactionUpdate::None => return,
-            KvAdminTransactionUpdate::Upsert {
-                session_id,
-                transaction,
-            } => {
-                self.core.active_transactions.upsert(
-                    session_id,
-                    &transaction,
-                    self.core.metrics.as_ref(),
-                );
-                self.core.projection.upsert_transaction(transaction);
-            }
-            KvAdminTransactionUpdate::Remove { session_id, tx_id } => {
-                self.core
-                    .active_transactions
-                    .remove(session_id, tx_id, self.core.metrics.as_ref());
-                self.core.projection.remove_transaction(session_id, tx_id);
-            }
-        }
         self.refresh_metrics_gauges();
     }
 
