@@ -137,7 +137,7 @@ export type GlobalStats = {
 
 export type GlobalTroubleshootingDiagnostics = {
   "incident_summary": IncidentSummary;
-  "top_bottleneck"?: DiagnosticHotspot;
+  "top_bottleneck"?: DiagnosticHotspot | null;
   "last_significant_transition_at"?: string | null;
   "hotspots": Array<DiagnosticHotspot>;
 };
@@ -796,13 +796,13 @@ export type RpcStats = {
   "requests_total": number;
   "success_total": number;
   "failure_total": number;
+  "cancelled_total": number;
   "request_timeouts_total": number;
   "backpressure_rejects_total": number;
   "duplicate_correlation_rejects_total": number;
   "wrong_worker_rejects_total": number;
   "responses_dropped_closed_caller_total": number;
   "responses_missing_pending_total": number;
-  "acks_rejected_wrong_worker_total": number;
   "invalid_sequence_responses_total": number;
   "invalid_sequence_errors_forwarded_total": number;
   "invalid_sequence_errors_dropped_total": number;

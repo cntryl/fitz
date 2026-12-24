@@ -8,8 +8,26 @@ use crate::api::admin::troubleshooting::PressureTotals;
 /// The other counters count from the start of the broker, so they cannot say
 /// why a lane is under pressure now.
 pub(super) fn add_recent_causes(lanes: &mut [TopologyLane], recent: &PressureTotals) {
+    for (domain, key, label, count) in causes(recent) {
+        if count == 0 {
+            continue;
+        }
+        for lane in lanes.iter_mut().filter(|lane| lane.id == domain) {
+            lane.counters.push(count_u64(
+                &format!("recent_{key}"),
+                &format!("{label}, last 5 minutes"),
+                count,
+            ));
+        }
+    }
+}
+
+/// Lane, counter key, label and recent increase.
+type Cause = (&'static str, &'static str, &'static str, u64);
+
+fn causes(recent: &PressureTotals) -> [Cause; 20] {
     let own = &recent.lanes;
-    let causes: [(&str, &str, &str, u64); 18] = [
+    [
         ("queue", "failures", "Failures", own.queue_failures),
         (
             "queue",
@@ -30,7 +48,24 @@ pub(super) fn add_recent_causes(lanes: &mut [TopologyLane], recent: &PressureTot
             "Backpressure",
             recent.rpc_backpressure_rejects,
         ),
-        ("rpc", "failures", "Failures", own.rpc_failures),
+        (
+            "rpc",
+            "calls_without_worker",
+            "Calls without a worker",
+            own.rpc_calls_without_worker,
+        ),
+        (
+            "rpc",
+            "lost_worker_calls",
+            "Calls that lost their worker",
+            own.rpc_lost_worker_calls,
+        ),
+        (
+            "rpc",
+            "failed_families",
+            "Failed route families",
+            own.rpc_failed_families,
+        ),
         (
             "rpc",
             "missing_pending",
@@ -88,17 +123,5 @@ pub(super) fn add_recent_causes(lanes: &mut [TopologyLane], recent: &PressureTot
             "Invalid rejects",
             own.kv_invalid_rejects,
         ),
-    ];
-    for (domain, key, label, count) in causes {
-        if count == 0 {
-            continue;
-        }
-        for lane in lanes.iter_mut().filter(|lane| lane.id == domain) {
-            lane.counters.push(count_u64(
-                &format!("recent_{key}"),
-                &format!("{label}, last 5 minutes"),
-                count,
-            ));
-        }
-    }
+    ]
 }

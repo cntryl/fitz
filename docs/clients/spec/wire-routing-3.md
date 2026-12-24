@@ -136,7 +136,7 @@ Wire 3 is the final planned compatibility cutover from the deployed Fitz
 unchanged historical contract; the Wire 3 broker does not serve either older
 generation. Upgrade the broker and all five supported SDKs together, then roll
 back both sides together if needed. Wire changes do not imply storage
-migration. See the [migration guide](../../operations/migration-guide.md#wire-3-coordinated-cutover)
+migration. See the [migration guide](../../operations/migration-guide-older.md#wire-3-coordinated-cutover)
 and [format compatibility ledger](../../development/format-compatibility.md).
 
 ## Performance Contract

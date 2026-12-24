@@ -35,6 +35,33 @@ describe("admin client answers", () => {
     vi.unstubAllGlobals();
   });
 
+  it("accepts the guidance of a broker that knows of no problem", async () => {
+    // Arrange
+    const healthyAnswer = {
+      incident_summary: {
+        status: "healthy",
+        title: "Broker is healthy",
+        likely_bottleneck: null,
+        severity: "informational",
+        confidence: 0.92,
+        explanation: "No active bottleneck is visible.",
+        recommended_next_query: null,
+        suggested_next_queries: [],
+      },
+      top_bottleneck: null,
+      last_significant_transition_at: null,
+      hotspots: [],
+    };
+    stubBroker(() => Response.json(healthyAnswer));
+    const { apiv1 } = await import("@/adapters");
+
+    // Act
+    const response = await apiv1.getGlobalTroubleshootingGuidance({});
+
+    // Assert
+    expect(response.ok).toBe(true);
+  });
+
   it("reports a search answer without its domain list as an error", async () => {
     // Arrange
     const oldAnswer = { query: "a", limit: 1, total: 0, truncated: false, results: [] };

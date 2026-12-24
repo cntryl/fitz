@@ -226,6 +226,17 @@ impl Runtime {
         )
     }
 
+    /// The ages of the oldest stored ready and waiting messages that the Queue
+    /// families published, or nothing without running domains. Asks no family.
+    pub(crate) fn queue_stored_ages(&self) -> Option<(u64, u64)> {
+        self.domain_admins.read().as_ref().map(|domains| {
+            (
+                domains.queue_oldest_stored_ready_age_seconds(),
+                domains.queue_oldest_stored_waiting_age_seconds(),
+            )
+        })
+    }
+
     #[must_use]
     pub fn queue_oldest_message_age_seconds(&self) -> u64 {
         let stored = self
@@ -556,6 +567,29 @@ impl Runtime {
     #[must_use]
     pub fn rpc_failure_total(&self) -> u64 {
         metric_counter("fitz_rpc_failure_total")
+    }
+
+    #[must_use]
+    pub fn rpc_cancelled_total(&self) -> u64 {
+        metric_counter(crate::domains::rpc::metrics::METRIC_CANCELLED_TOTAL)
+    }
+
+    /// Calls refused because no worker served their route.
+    #[must_use]
+    pub fn rpc_calls_without_worker_total(&self) -> u64 {
+        metric_counter("rpc_requests_rejected_no_worker_total")
+    }
+
+    /// Calls that ended because their worker disconnected or unregistered.
+    #[must_use]
+    pub fn rpc_lost_worker_calls_total(&self) -> u64 {
+        metric_counter("rpc_worker_disconnect_errors_forwarded_total")
+            .saturating_add(metric_counter("rpc_worker_disconnect_errors_dropped_total"))
+    }
+
+    #[must_use]
+    pub fn rpc_failed_families_total(&self) -> u64 {
+        metric_counter(crate::domains::rpc::metrics::METRIC_FAMILY_FAILED_CLOSED_TOTAL)
     }
 
     #[must_use]

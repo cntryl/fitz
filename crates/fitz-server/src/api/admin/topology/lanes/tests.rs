@@ -124,6 +124,39 @@ fn should_mark_a_lane_for_work_pending_now() {
 }
 
 #[test]
+fn should_mark_an_rpc_lane_for_each_missing_worker_or_family() {
+    let causes = [
+        LaneTotals {
+            rpc_calls_without_worker: 1,
+            ..LaneTotals::default()
+        },
+        LaneTotals {
+            rpc_lost_worker_calls: 1,
+            ..LaneTotals::default()
+        },
+        LaneTotals {
+            rpc_failed_families: 1,
+            ..LaneTotals::default()
+        },
+    ];
+    for lanes in causes {
+        // Arrange
+        let stats = idle_stats().rpc;
+        let recent = PressureTotals {
+            lanes,
+            ..PressureTotals::default()
+        };
+        let mut connections = TopologyConnectionBuilder::new(8);
+
+        // Act
+        let lane = rpc_lane(&stats, &recent, &[], &[], false, &mut connections);
+
+        // Assert
+        assert!(matches!(lane.state, TopologyState::Pressure));
+    }
+}
+
+#[test]
 fn should_not_mark_a_notice_lane_for_unsubscribes() {
     // Arrange
     let mut stats = idle_stats().notice;
