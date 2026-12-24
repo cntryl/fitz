@@ -887,7 +887,7 @@ code from message wording.
 - 2057 = ERR_READ_RESPONSE_TOO_LARGE (a single record's wire-encoded size alone exceeds `max_message_bytes` from HELLO and can never be returned by any READ call at that offset; this is distinct from `max_bytes` pagination, which stops a page early instead of failing)
 - 2005 = ERR_BUSY (retryable)
 
-`ERR_BUSY` means the domain mailbox was full and the request was never accepted. Nothing applied, so re-sending after a backoff is safe. `ERR_BACKEND_ERROR` and `ERR_TIMEOUT` have indeterminate effects; retry only when the operation is idempotent or after verifying its outcome. `ERR_TIMEOUT` retains the accepted operation's deadline failure class.
+`ERR_BUSY` means the domain mailbox was full and the request was never accepted. Nothing applied, so re-sending after a backoff is safe. `ERR_BACKEND_ERROR` and `ERR_TIMEOUT` have indeterminate effects; retry only when the operation is idempotent or after verifying its outcome. `ERR_TIMEOUT` retains the accepted operation's deadline failure class. To verify a COMMIT or DROP, use READ, LAST or GET_METADATA: the broker settles the earlier write before it serves them, so a success shows the final outcome, and they fail while storage cannot tell. A COMMIT retried in the same session never stores its events twice: it answers 2050 if the first one was applied.
 
 #### Acceptance Tests
 

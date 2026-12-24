@@ -1,6 +1,7 @@
 use super::{
     family_to_storage_partition, PromotionTransactionFailure, StreamStore, StreamWriteMode,
 };
+use fitz_storage::storage::write_admission::is_commit_refusal;
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
@@ -112,7 +113,7 @@ type CommitHook = Box<
 >;
 
 #[cfg(test)]
-pub(super) struct CommitHookGuard;
+pub(in crate::domain) struct CommitHookGuard;
 
 #[cfg(test)]
 impl Drop for CommitHookGuard {
@@ -122,7 +123,7 @@ impl Drop for CommitHookGuard {
 }
 
 #[cfg(test)]
-pub(super) fn inject_commit_hook(hook: CommitHook) -> CommitHookGuard {
+pub(in crate::domain) fn inject_commit_hook(hook: CommitHook) -> CommitHookGuard {
     COMMIT_HOOK.with(|pending| {
         assert!(pending.borrow().is_none());
         *pending.borrow_mut() = Some(hook);
@@ -206,7 +207,7 @@ impl StreamStore {
         {
             return Err(error);
         }
-        let result = transaction.commit(options);
+        let result = Self::submit(transaction, options);
 
         #[cfg(test)]
         if result.is_ok() {
@@ -216,6 +217,18 @@ impl StreamStore {
         }
 
         result
+    }
+
+    /// Hand a transaction to storage, which can apply it after its answer has
+    /// timed out.
+    pub(super) fn submit(
+        transaction: cntryl_midge::Transaction,
+        options: cntryl_midge::WriteOptions,
+    ) -> cntryl_midge::MidgeResult<()> {
+        #[cfg(test)]
+        return super::late_writes::commit(transaction, options);
+        #[cfg(not(test))]
+        transaction.commit(options)
     }
 }
 
@@ -278,8 +291,13 @@ impl StreamStore {
             cntryl_midge::MidgeError::WriteConflict(_) => {
                 PromotionTransactionFailure::WriteConflict
             }
-            error @ (cntryl_midge::MidgeError::OutcomeUnknown(_)
-            | cntryl_midge::MidgeError::Timeout(_)) => {
+            other if is_pre_wal_rejection(&other, family_to_storage_partition(family)) => {
+                PromotionTransactionFailure::AdmissionRejected
+            }
+            other if is_commit_refusal(&other) => {
+                PromotionTransactionFailure::Other(format!("midge commit error: {other:?}"))
+            }
+            error => {
                 let prefix = if matches!(&error, cntryl_midge::MidgeError::Timeout(_)) {
                     crate::domain::protocol::ERR_STREAM_TIMEOUT
                 } else {
@@ -289,10 +307,6 @@ impl StreamStore {
                     "{prefix}{COMMIT_OUTCOME_UNKNOWN}{error:?}"
                 ))
             }
-            other if is_pre_wal_rejection(&other, family_to_storage_partition(family)) => {
-                PromotionTransactionFailure::AdmissionRejected
-            }
-            other => PromotionTransactionFailure::Other(format!("midge commit error: {other:?}")),
         })?;
 
         Ok(())

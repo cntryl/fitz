@@ -3,6 +3,7 @@
 use super::*;
 use crate::domain::sink::model::{StreamDomainCommand, StreamFamilyRuntime};
 use crate::domain::storage::{encode_resource_meta_key, ResourceMetaValue};
+use crate::domain::store::late_writes;
 use crate::domain::store::write_admission::{
     inject_commit_outcomes, inject_commit_outcomes_after_apply,
 };
@@ -68,7 +69,7 @@ pub(super) fn finish_count(context: &TestContext) {
 }
 
 /// Run `prepare` on the family's actor, whose thread keeps injected outcomes.
-fn on_actor<T>(context: &TestContext, prepare: impl FnOnce() -> T + Send + 'static) {
+pub(super) fn on_actor<T>(context: &TestContext, prepare: impl FnOnce() -> T + Send + 'static) {
     let (sender, done) = crossbeam_channel::bounded(1);
     let inspect = Box::new(move |_: &mut StreamFamilyRuntime| std::mem::forget(prepare()));
     context
@@ -83,13 +84,12 @@ fn on_actor<T>(context: &TestContext, prepare: impl FnOnce() -> T + Send + 'stat
     done.recv().expect("the actor ran it");
 }
 
-/// The next data commit is stored, but its answer is lost.
-pub(super) fn lose_the_next_commit_answer(context: &TestContext) {
-    on_actor(context, || {
-        inject_commit_outcomes_after_apply([Some(cntryl_midge::MidgeError::Timeout(
-            "answer lost".into(),
-        ))])
-    });
+/// After so many more commits, one is stored but its answer is lost.
+pub(super) fn lose_a_commit_answer_after(context: &TestContext, commits: usize) {
+    let healthy = std::iter::repeat_with(|| None).take(commits);
+    let lost = cntryl_midge::MidgeError::Timeout("answer lost".into());
+    let outcomes = healthy.chain([Some(lost)]).collect::<Vec<_>>();
+    on_actor(context, || inject_commit_outcomes_after_apply(outcomes));
 }
 
 /// The next data commit fails without storing anything.
@@ -124,7 +124,7 @@ fn should_count_events_of_a_commit_whose_answer_was_lost() {
     let context = setup_test_context();
     context.sink.initialize_admin_snapshot();
     seed_committed_stream_route(&context, "stream://acme/orders/42", 5, b"x");
-    lose_the_next_commit_answer(&context);
+    lose_a_commit_answer_after(&context, 0);
 
     // Act
     let answer = try_commit(&context, "stream://acme/orders/43", 3);
@@ -136,12 +136,30 @@ fn should_count_events_of_a_commit_whose_answer_was_lost() {
 }
 
 #[test]
+fn should_count_events_that_storage_applies_after_the_error() {
+    // Arrange
+    let context = setup_test_context();
+    context.sink.initialize_admin_snapshot();
+    seed_committed_stream_route(&context, "stream://acme/orders/42", 5, b"x");
+    on_actor(&context, || late_writes::get_stuck_after(0));
+    try_commit(&context, "stream://acme/orders/43", 3).expect_err("storage is stuck");
+    finish_count(&context);
+
+    // Act
+    on_actor(&context, late_writes::recover);
+    finish_count(&context);
+
+    // Assert
+    assert_eq!(events_total(&context), 5 + 3);
+}
+
+#[test]
 fn should_drop_events_of_a_commit_whose_answer_was_lost_from_the_total() {
     // Arrange
     let context = setup_test_context();
     context.sink.initialize_admin_snapshot();
     seed_committed_stream_route(&context, "stream://acme/orders/42", 5, b"x");
-    lose_the_next_commit_answer(&context);
+    lose_a_commit_answer_after(&context, 0);
     try_commit(&context, "stream://acme/orders/43", 3).expect_err("the answer is lost");
 
     // Act
@@ -167,7 +185,7 @@ fn should_count_events_of_a_restored_batch_whose_answer_was_lost() {
     let snapshot = source.sink.capture_stream_snapshot(&selector);
     let context = setup_test_context();
     context.sink.initialize_admin_snapshot();
-    lose_the_next_commit_answer(&context);
+    lose_a_commit_answer_after(&context, 0);
 
     // Act
     let restored = context

@@ -4,7 +4,7 @@
 use super::{KvError, KvStore, KvTransaction};
 use fitz_storage::domains::WritePolicy;
 use fitz_storage::storage::write_admission::{
-    is_l0_admission_rejection, is_memory_admission_rejection,
+    is_commit_refusal, is_l0_admission_rejection, is_memory_admission_rejection,
 };
 use std::time::Duration;
 
@@ -115,28 +115,14 @@ impl KvTransaction {
 
 /// What the failure of a submitted commit says about its writes.
 ///
-/// Midge reports every failure after a commit may have reached its log as
-/// `OutcomeUnknown`. The other errors listed here are its refusals, which leave
-/// nothing behind. Any further one counts as unknown too: closing a resource
-/// for a moment is harmless, but reopening it too early loses writes.
+/// Closing a resource for a moment is harmless, but reopening it too early
+/// loses writes, so everything but a refusal counts as an unknown outcome.
 pub(super) fn submission_error(error: &cntryl_midge::MidgeError, family: u32) -> KvError {
-    use cntryl_midge::MidgeError;
-
-    match error {
-        error
-            if is_l0_admission_rejection(error, family)
-                || is_memory_admission_rejection(error, family) =>
-        {
-            KvError::Busy(error.to_string())
-        }
-        MidgeError::WriteConflict(_)
-        | MidgeError::Aborted(_)
-        | MidgeError::InvalidArgument(_)
-        | MidgeError::ResourceLimit(_)
-        | MidgeError::NoSpace(_)
-        | MidgeError::WriteStall(_)
-        | MidgeError::Busy(_)
-        | MidgeError::Fenced(_) => KvStore::map_error(error),
-        _ => KvError::OutcomeUnknown(Box::new(KvStore::map_error(error))),
+    if is_l0_admission_rejection(error, family) || is_memory_admission_rejection(error, family) {
+        KvError::Busy(error.to_string())
+    } else if is_commit_refusal(error) {
+        KvStore::map_error(error)
+    } else {
+        KvError::OutcomeUnknown(Box::new(KvStore::map_error(error)))
     }
 }

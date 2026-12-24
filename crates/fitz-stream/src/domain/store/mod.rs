@@ -811,6 +811,8 @@ pub use inventory::{
     StreamCatalogPage, StreamCatalogPosition, StreamInventoryEntry, StreamInventoryPage,
     StreamInventoryScope,
 };
+#[cfg(test)]
+pub(in crate::domain) mod late_writes;
 mod maintenance;
 mod maintenance_queue;
 pub(in crate::domain) mod write_admission;

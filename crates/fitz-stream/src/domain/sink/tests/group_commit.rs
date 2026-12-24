@@ -253,7 +253,7 @@ fn should_count_each_group_member_once_when_one_answer_is_lost() {
     });
     // The members then commit alone, and the first one loses its answer.
     event_totals::refuse_the_next_commit(&context);
-    event_totals::lose_the_next_commit_answer(&context);
+    event_totals::lose_a_commit_answer_after(&context, 0);
 
     // Act
     run_queued(&context, &commits);

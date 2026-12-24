@@ -521,7 +521,10 @@ impl StreamStore {
         }
     }
 
-    pub(super) fn ensure_layout_activation_for_family(&self, family: u64) -> Result<(), String> {
+    pub(in crate::domain) fn ensure_layout_activation_for_family(
+        &self,
+        family: u64,
+    ) -> Result<(), String> {
         // Recovery is recorded only after the layout marker and cursor have
         // validated, and Midge holds the family's exclusive writer lease for
         // this store's lifetime. Rechecking those immutable rows on every

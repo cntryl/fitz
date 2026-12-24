@@ -60,13 +60,20 @@ fn setup_test_context_configuring_sink(
     subscriptions: StreamSubscriptionLimits,
     configure: impl FnOnce(StreamDomain) -> StreamDomain,
 ) -> TestContext {
+    let engine = fitz_storage::testkit::create_test_engine_with_cfs(vec![1, 2]);
+    setup_test_context_on_engine(engine, subscriptions, configure)
+}
+
+fn setup_test_context_on_engine(
+    engine: Arc<cntryl_midge::Engine>,
+    subscriptions: StreamSubscriptionLimits,
+    configure: impl FnOnce(StreamDomain) -> StreamDomain,
+) -> TestContext {
     let family = RouteFamily::new(1);
     let router = Arc::new(Router::new());
     let admin_read_model = crate::control::admin::AdminReadModel::new();
     let sink = StreamDomain::new_with_storage_layout_and_families(
-        fitz_storage::storage::FitzStorageEngine::new(
-            fitz_storage::testkit::create_test_engine_with_cfs(vec![1, 2]),
-        ),
+        fitz_storage::storage::FitzStorageEngine::new(engine),
         router.clone(),
         admin_read_model.clone(),
         StreamStorageLayout::default(),
@@ -480,6 +487,7 @@ mod event_totals;
 mod fault_injection;
 mod global_reads;
 mod group_commit;
+mod late_engine_commit;
 mod live_gauges;
 mod maintenance_turns;
 mod metadata_heads;
@@ -489,4 +497,5 @@ mod sink_dispatch;
 mod snapshot;
 mod snapshot_filters;
 mod tail_cursor;
+mod unknown_commits;
 mod watermark_wiring;

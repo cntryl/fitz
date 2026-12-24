@@ -19,6 +19,8 @@ pub(super) struct EventCount {
 enum Progress {
     #[default]
     NotStarted,
+    /// Not started either, and storage may still apply a commit.
+    Unsettled,
     /// Rows before this key are counted.
     Before(Vec<u8>),
     Complete,
@@ -27,7 +29,7 @@ enum Progress {
 impl EventCount {
     fn includes(&self, resource_key: &[u8]) -> bool {
         match &self.progress {
-            Progress::NotStarted => false,
+            Progress::NotStarted | Progress::Unsettled => false,
             Progress::Before(next) => resource_key < next.as_slice(),
             Progress::Complete => true,
         }
@@ -37,13 +39,19 @@ impl EventCount {
 impl StreamFamilyState {
     /// Count the next part of the family. Returns whether rows are left.
     pub(super) fn count_stored_events(&mut self) -> bool {
-        let start = match &self.event_count.progress {
-            Progress::NotStarted => None,
-            Progress::Before(next) => Some(next.clone()),
+        let family = self.family.as_u64();
+        let counted = match &self.event_count.progress {
+            Progress::NotStarted => self.stream_store.count_events_from(family, None),
+            Progress::Unsettled => self
+                .stream_store
+                .ensure_layout_activation_for_family(family)
+                .and_then(|()| self.stream_store.count_events_from(family, None)),
+            Progress::Before(next) => self
+                .stream_store
+                .count_events_from(family, Some(next.clone())),
             Progress::Complete => return false,
         };
-        let family = self.family.as_u64();
-        match self.stream_store.count_events_from(family, start) {
+        match counted {
             Ok((events, next)) => {
                 let events = self.event_count.events.saturating_add(events);
                 let progress = next.map_or(Progress::Complete, Progress::Before);
@@ -78,14 +86,21 @@ impl StreamFamilyState {
         }
     }
 
-    /// Forget the count when a failed commit may have stored its events. The
-    /// next maintenance tick reads the rows again. Reading them here would
-    /// count the later members of a commit group twice: their events are stored
-    /// already, and [`Self::count_committed_events`] is still to come.
+    /// Count again from the next maintenance tick on when a failed commit may
+    /// have stored its events. Reading the rows here would count the later
+    /// members of a commit group twice: their events are stored already, and
+    /// [`Self::count_committed_events`] is still to come.
     pub(super) fn recount_after_failed_commit(&mut self, error: &str) {
         if commit_outcome_is_unknown(error) {
-            self.event_count = EventCount::default();
+            self.recount();
         }
+    }
+
+    fn recount(&mut self) {
+        self.event_count = EventCount {
+            events: 0,
+            progress: Progress::Unsettled,
+        };
     }
 
     /// Take over a total that was just read from every resource row.
@@ -126,8 +141,7 @@ impl StreamFamilyRuntime {
             count.events = count.events.saturating_sub(dropped);
             self.core.publish_events_total();
         } else {
-            self.core.event_count = EventCount::default();
-            self.core.count_stored_events();
+            self.core.recount();
         }
     }
 }

@@ -10,6 +10,7 @@ use super::protocol::{
     StreamDiscriminator, StreamFilterSet, StreamWriteMode, ERR_BATCH_TOO_LARGE, ERR_EMPTY_BATCH,
     MAX_EVENT_SIZE,
 };
+use super::store::write_admission::commit_outcome_is_unknown;
 use super::store::{CommitRecordsParams, DropFence, EventPayload, StreamStore, StreamStoreError};
 
 #[derive(Debug, Clone)]
@@ -47,7 +48,8 @@ pub struct StreamActor {
     area: String,
     resource: String,
     store: Arc<StreamStore>,
-    next_resource_offset: u64,
+    /// `None` after a commit with an unknown outcome: only storage can tell.
+    next_resource_offset: Option<u64>,
     drop_fence: DropFence,
     active_session: Option<ActiveAppendSession>,
 }
@@ -74,7 +76,7 @@ impl StreamActor {
             area,
             resource,
             store,
-            next_resource_offset,
+            next_resource_offset: Some(next_resource_offset),
             drop_fence,
             active_session: None,
         })
@@ -104,13 +106,13 @@ impl StreamActor {
             &self.area,
             &self.resource,
         )?;
-        if drop_fence != self.drop_fence {
-            self.next_resource_offset = self.store.get_next_resource_offset(
+        if drop_fence != self.drop_fence || self.next_resource_offset.is_none() {
+            self.next_resource_offset = Some(self.store.get_next_resource_offset(
                 self.family_id.as_u64(),
                 &self.realm,
                 &self.area,
                 &self.resource,
-            )?;
+            )?);
             self.drop_fence = drop_fence;
         }
 
@@ -174,7 +176,7 @@ impl StreamActor {
             }
             next_expected_offset
         } else {
-            if expected_offset != self.next_resource_offset {
+            if Some(expected_offset) != self.next_resource_offset {
                 return Err(StreamStoreError::ConcurrencyConflict
                     .client_message()
                     .to_string());
@@ -318,6 +320,9 @@ impl StreamActor {
         let response = match result {
             Ok(response) => response,
             Err(error) => {
+                if commit_outcome_is_unknown(&error) {
+                    self.next_resource_offset = None;
+                }
                 let store_error = StreamStoreError::from_store_message(&error);
                 if store_error != Some(StreamStoreError::Dropped) {
                     self.active_session = Some(pending.session);
@@ -326,7 +331,7 @@ impl StreamActor {
             }
         };
 
-        self.next_resource_offset = response.last_resource_offset.saturating_add(1);
+        self.next_resource_offset = Some(response.last_resource_offset.saturating_add(1));
         Ok(CommitSessionResponse {
             first_resource_offset: response.first_resource_offset,
             last_resource_offset: response.last_resource_offset,
@@ -459,7 +464,10 @@ impl StreamActor {
         max_bytes: Option<usize>,
         filter: Option<&StreamFilterSet>,
     ) -> Result<ReadResponse, String> {
-        if limit == 0 || from_offset >= self.next_resource_offset {
+        let is_past_the_end = self
+            .next_resource_offset
+            .is_some_and(|next| from_offset >= next);
+        if limit == 0 || is_past_the_end {
             return Ok(ReadResponse {
                 items: Vec::new(),
                 cursor: StreamStore::unread_resource_cursor(from_offset),
@@ -483,7 +491,7 @@ impl StreamActor {
     ///
     /// Returns an error when the underlying durable peek fails.
     pub fn last(&self) -> Result<PeekResponse, String> {
-        if self.next_resource_offset == 0 {
+        if self.next_resource_offset == Some(0) {
             return Ok(PeekResponse { record: None });
         }
 
