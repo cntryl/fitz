@@ -5,17 +5,18 @@ import {
   topologyApiPayload,
 } from "./shell/api-fixtures";
 import { openDashboard } from "./shell/chrome";
+import { inSequence } from "../sequence";
 
 test("uses mobile below 48rem and desktop at 48rem", async ({ page }) => {
   await page.setViewportSize({ width: 767, height: 900 });
   await openDashboard(page);
 
   const primaryNav = page.getByRole("navigation", { name: "Primary navigation" });
-  await expect(primaryNav.getByRole("button", { name: /Menu|Navigation/ })).toBeVisible();
+  await expect(primaryNav.getByRole("button", { name: /Menu|Navigation/u })).toBeVisible();
 
   await page.setViewportSize({ width: 768, height: 900 });
   await expect(primaryNav.getByRole("link", { name: "Overview" })).toBeVisible();
-  await expect(primaryNav.getByRole("button", { name: /Menu|Navigation/ })).toBeHidden();
+  await expect(primaryNav.getByRole("button", { name: /Menu|Navigation/u })).toBeHidden();
 });
 
 test("keeps route-family actions as native keyboard links", async ({ page }) => {
@@ -32,38 +33,38 @@ test("keeps route-family actions as native keyboard links", async ({ page }) => 
   await openWorkspace.focus();
   await expect(openWorkspace).toBeFocused();
   await openWorkspace.press("Enter");
-  await expect(page).toHaveURL(/\/admin\/1$/);
+  await expect(page).toHaveURL(/\/admin\/1$/u);
 });
 
 test("lists every provisioned route family and opens a valid idle family", async ({ page }) => {
   await mockAdminFeatures(page);
   await page.goto("/admin");
 
-  for (const family of ["1", "2", "3", "4", "5"]) {
+  await inSequence(["1", "2", "3", "4", "5"], async (family) => {
     await expect(
       page.getByRole("link", { name: `Open workspace for Route Family ${family}` }),
     ).toBeVisible();
-  }
+  });
 
   await page.getByRole("link", { name: "Open workspace for Route Family 5" }).click();
-  await expect(page).toHaveURL(/\/admin\/5$/);
+  await expect(page).toHaveURL(/\/admin\/5$/u);
   await expect(page.getByRole("navigation", { name: "Primary navigation" })).toBeVisible();
 });
 
 test("renders unavailable base and nested route families as SPA 404 pages", async ({ page }) => {
   await mockAdminFeatures(page);
 
-  for (const path of ["/admin/6", "/admin/6/queue"]) {
+  await inSequence(["/admin/6", "/admin/6/queue"], async (path) => {
     await page.goto(path);
 
     await expect(page.getByRole("heading", { name: "Route Family not found" })).toBeVisible();
-    await expect(page.getByText(/404/)).toBeVisible();
+    await expect(page.getByText(/404/u)).toBeVisible();
     await expect(page.getByRole("link", { name: "Back to Route Families" })).toHaveAttribute(
       "href",
       "/admin",
     );
     await expect(page.getByRole("navigation", { name: "Primary navigation" })).toHaveCount(0);
-  }
+  });
 });
 
 test("shows dashboard refresh while the topology request is pending", async ({
@@ -121,14 +122,15 @@ test("keeps focus on the same queue issue when polling changes its rank", async 
   let resources = ["billing", "events", "orders"];
   await page.route("**/api/v1/1/topology", (route) => {
     const topology = structuredClone(topologyApiPayload);
-    topology.diagnostics.hotspots = resources.map((resource, index) => ({
-      ...topologyApiPayload.diagnostics.hotspots[0],
-      resource,
-      current_stage: "dead_letter_pressure",
-      likely_bottleneck: "dead-letter pressure",
-      dead_letters: resources.length - index,
-      severity: "high",
-    }));
+    topology.diagnostics.hotspots = resources.map((resource, index) =>
+      Object.assign({}, topologyApiPayload.diagnostics.hotspots[0], {
+        resource,
+        current_stage: "dead_letter_pressure",
+        likely_bottleneck: "dead-letter pressure",
+        dead_letters: resources.length - index,
+        severity: "high",
+      }),
+    );
     return route.fulfill({ json: topology });
   });
   await page.goto("/admin/1");
@@ -167,7 +169,7 @@ test("captures desktop domain navigation", async ({ page }, testInfo) => {
 
   await mockDomainOverviewApis(page);
   await primaryNav.getByRole("link", { name: "Queue" }).click();
-  await expect(page).toHaveURL(/\/admin\/1\/queue$/);
+  await expect(page).toHaveURL(/\/admin\/1\/queue$/u);
   await expect(page.locator("main#main-content")).toHaveCount(1);
 });
 
@@ -192,7 +194,9 @@ test("applies the default Askr theme in explicit and system color modes", async 
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.emulateMedia({ colorScheme: "dark" });
   const explicitLight = await palette();
-  await page.evaluate(() => localStorage.removeItem("fitz-admin-theme"));
+  await page.evaluate(() => {
+    localStorage.removeItem("fitz-admin-theme");
+  });
   await page.reload();
   await expect(page.getByRole("heading", { name: "Fitz status", exact: true })).toBeVisible();
   const systemDark = await palette();

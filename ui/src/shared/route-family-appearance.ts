@@ -10,7 +10,7 @@ export function routeFamilyIconSlot(routeFamilyId: string) {
   let hash = 0;
 
   for (const character of routeFamilyId) {
-    hash = (Math.imul(hash, 31) + character.charCodeAt(0)) >>> 0;
+    hash = (Math.imul(hash, 31) + (character.codePointAt(0) ?? 0)) >>> 0;
   }
 
   return ROUTE_FAMILY_ICON_SLOTS[hash % ROUTE_FAMILY_ICON_SLOTS.length];

@@ -1,3 +1,4 @@
+import type { mapMessagingTopology } from "@/features/topology/topology-mappers";
 import type {
   DiagnosticSnapshot,
   GlobalTroubleshootingDiagnostics,
@@ -107,12 +108,12 @@ export function topologyAppLane(
   id: TopologyDomain,
   title: string,
   state: TopologyState = "flowing",
-  counters: TopologyCounter[] = [],
+  counters: readonly Readonly<TopologyCounter>[] = [],
 ): TopologyLane {
   return {
     activityPerSecond: 1,
     consumers: 1,
-    counters,
+    counters: [...counters],
     diagnostics: {
       ...healthyDiagnostics,
       current_stage: state === "blocked" ? "dead_letter_pressure" : "healthy",
@@ -230,6 +231,83 @@ export const topologyOverview: MessagingTopologyOverview = {
       routeFamily: 1,
       sessions: 1,
       transports: ["ws"],
+    },
+  ],
+};
+
+/** A broker topology with one inflight queue connection and a lane per domain. */
+export const topologyDto: Parameters<typeof mapMessagingTopology>[0] = {
+  broker: {
+    connections: 3,
+    messages_per_second: 2,
+    realms: ["prod"],
+    router_backpressure_total: 0,
+    router_high_lane_backpressure_total: 0,
+    sessions: 2,
+    uptime_seconds: 60,
+  },
+  connections: {
+    items: [
+      {
+        id: "queue-inflight:4:99",
+        kind: "queue_inflight_consumer",
+        label: "jobs / worker inflight",
+        metrics: [{ key: "attempts", label: "Attempts", value: 2 }],
+        scope: {
+          area: "jobs",
+          realm: "prod",
+          resource: "worker",
+          route_family: 4,
+          session_id: "11",
+        },
+        source: "domain:queue",
+        state: "flowing",
+        target: "session:11",
+      },
+    ],
+    limit: 250,
+    total: 1,
+    truncated: false,
+  },
+  diagnostics: {
+    ...healthyGlobalDiagnostics,
+    top_bottleneck: {
+      ...healthyDiagnostics,
+      area: "jobs",
+      current_stage: "dead_letter_pressure",
+      domain: "queue",
+      realm: "prod",
+      resource: "worker",
+      severity: "high",
+    },
+  },
+  generated_at: "2026-05-21T13:10:00Z",
+  lanes: [
+    topologyDtoLane("queue", "blocked", 4),
+    topologyDtoLane("rpc", "flowing", 1),
+    topologyDtoLane("notice", "quiet", 0),
+    topologyDtoLane("schedule", "pressure", 2),
+    topologyDtoLane("stream", "flowing", 3),
+    topologyDtoLane("lease", "quiet", 0),
+    topologyDtoLane("kv", "flowing", 1),
+  ],
+  session_groups: [
+    {
+      max_idle_seconds: 12,
+      messages_received: 5,
+      messages_sent: 7,
+      representative_sessions: [
+        {
+          messages_received: 5,
+          messages_sent: 7,
+          route_family: 4,
+          session_id: "11",
+          transport: "websocket",
+        },
+      ],
+      route_family: 4,
+      sessions: 1,
+      transports: ["websocket"],
     },
   ],
 };

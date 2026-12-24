@@ -1,83 +1,83 @@
 export interface LeaseRealmSummary {
-  realm: string;
+  readonly realm: string;
 }
 
 export interface LeaseStatsSummary {
-  acquireTimeoutsTotal: number;
-  forcedReleasesTotal: number;
-  invalidTokenRejectsTotal: number;
-  leasesActive: number;
-  operationsPerSecond: number;
-  oldestLeaseAgeSeconds: number;
-  waiterDepth: number;
+  readonly acquireTimeoutsTotal: number;
+  readonly forcedReleasesTotal: number;
+  readonly invalidTokenRejectsTotal: number;
+  readonly leasesActive: number;
+  readonly operationsPerSecond: number;
+  readonly oldestLeaseAgeSeconds: number;
+  readonly waiterDepth: number;
 }
 
 export interface LeaseOverview {
-  realms: LeaseRealmSummary[];
-  stats: LeaseStatsSummary;
+  readonly realms: readonly LeaseRealmSummary[];
+  readonly stats: LeaseStatsSummary;
 }
 
 export interface LeaseAreaSummary {
-  area: string;
-  realm: string;
-  resources: string[];
+  readonly area: string;
+  readonly realm: string;
+  readonly resources: readonly string[];
 }
 
 export interface LeaseRealmInventory {
-  realm: string;
-  areas: LeaseAreaSummary[];
+  readonly realm: string;
+  readonly areas: readonly LeaseAreaSummary[];
 }
 
 export interface LeaseAreaResourceRows {
-  area: string;
-  realm: string;
-  resources: string[];
+  readonly area: string;
+  readonly realm: string;
+  readonly resources: readonly string[];
 }
 
 export type LeaseSearchState = "owned" | "waiting" | "contention";
 export type LeaseOwnershipRowState = "owned" | "owned_with_waiters" | "waiting";
 
 export interface LeaseSearchRequest {
-  area?: string;
-  limit?: number;
-  owner?: string;
-  realm?: string;
-  resource?: string;
-  state?: LeaseSearchState;
-  routeFamily?: number | string;
+  readonly area?: string;
+  readonly limit?: number;
+  readonly owner?: string;
+  readonly realm?: string;
+  readonly resource?: string;
+  readonly state?: LeaseSearchState;
+  readonly routeFamily?: number | string;
 }
 
 export type LeaseOwnershipSearchRequest = LeaseSearchRequest;
 
 export interface LeaseOwnershipSearchRow {
-  acquiredAt: string | null;
-  ageSeconds: number | null;
-  area: string;
-  expiresAt: string | null;
-  ownerId: string | null;
-  ownerSessionId: string | null;
-  pendingWaiters: number;
-  queuedToken: number | null;
-  realm: string;
-  resource: string;
-  routeFamily: number;
-  state: LeaseOwnershipRowState;
+  readonly acquiredAt: string | null;
+  readonly ageSeconds: number | null;
+  readonly area: string;
+  readonly expiresAt: string | null;
+  readonly ownerId: string | null;
+  readonly ownerSessionId: string | null;
+  readonly pendingWaiters: number;
+  readonly queuedToken: number | null;
+  readonly realm: string;
+  readonly resource: string;
+  readonly routeFamily: number;
+  readonly state: LeaseOwnershipRowState;
 }
 
 export interface LeaseRemainingLifetime {
-  label: string;
-  remainingSeconds: number | null;
-  status: "active" | "expired" | "missing";
+  readonly label: string;
+  readonly remainingSeconds: number | null;
+  readonly status: "active" | "expired" | "missing";
 }
 
 export interface LeaseOwnershipSearchResult {
-  items: LeaseOwnershipSearchRow[];
-  limit: number;
-  routeFamily: number;
+  readonly items: readonly LeaseOwnershipSearchRow[];
+  readonly limit: number;
+  readonly routeFamily: number;
 }
 
 export interface LeaseOwnershipSearchScope {
-  area: string;
-  realm: string;
-  resource: string;
+  readonly area: string;
+  readonly realm: string;
+  readonly resource: string;
 }

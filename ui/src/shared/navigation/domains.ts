@@ -12,52 +12,54 @@ import {
   Rows3Icon,
   TimerResetIcon,
 } from "@askrjs/lucide";
+import { hasText } from "@/shared/present";
+import type { DeepReadonly } from "@/shared/types";
 
 export type DomainSegment = "stream" | "kv" | "schedule" | "queue" | "lease" | "notice" | "rpc";
 export type GenericResourceDomainSegment = Exclude<DomainSegment, "queue">;
 
 export interface ResourceRouteScope {
-  area: string;
-  realm: string;
-  resource: string;
-  operation?: string;
+  readonly area: string;
+  readonly realm: string;
+  readonly resource: string;
+  readonly operation?: string;
 }
 
 export interface FitzRouteDisplayScope {
-  area?: string | null;
-  operation?: string | null;
-  realm?: string | null;
-  resource?: string | null;
+  readonly area?: string | null;
+  readonly operation?: string | null;
+  readonly realm?: string | null;
+  readonly resource?: string | null;
 }
 
 export interface DomainLink {
-  href: string;
-  segment: DomainSegment;
-  title: string;
-  description: string;
-  icon: typeof BoxesIcon;
+  readonly href: string;
+  readonly segment: DomainSegment;
+  readonly title: string;
+  readonly description: string;
+  readonly icon: typeof BoxesIcon;
 }
 
 export type DomainRouteScopeLevel = "realm" | "area" | "resource" | "operation";
 
 export interface DomainRouteMetadata {
-  scopeLevels: readonly DomainRouteScopeLevel[];
+  readonly scopeLevels: readonly DomainRouteScopeLevel[];
 }
 
 export interface DomainDefinition extends DomainLink {
-  routes: DomainRouteMetadata;
+  readonly routes: DomainRouteMetadata;
 }
 
 export interface ShellLink {
-  href: string;
-  title: string;
-  icon: typeof BoxesIcon;
+  readonly href: string;
+  readonly title: string;
+  readonly icon: typeof BoxesIcon;
 }
 
 export const DEFAULT_ROUTE_FAMILY_SEGMENT = "1";
 export const LEGACY_ALL_ROUTE_FAMILY_SEGMENT = "all";
 export const RESOURCE_ROUTE_SHAPE = "{realm}/{area}/{resource}";
-const routeFamilyPattern = /^\d+$/;
+const routeFamilyPattern = /^\d+$/u;
 const domainSegmentValues = [
   "stream",
   "kv",
@@ -122,7 +124,7 @@ export function adminHref(family = currentRouteFamilySegment()) {
 }
 
 export function adminChildHref(path: string, family = currentRouteFamilySegment()) {
-  const child = path.replace(/^\/+/, "");
+  const child = path.replace(/^\/+/u, "");
 
   return child ? `${adminHref(family)}/${child}` : adminHref(family);
 }
@@ -135,7 +137,7 @@ export function routeSearchParams(query: RouteQuery) {
   return params;
 }
 
-export function routeFamilyLinks(route: RouteSnapshot) {
+export function routeFamilyLinks(route: DeepReadonly<RouteSnapshot>) {
   const search = routeSearchParams(route.query).toString();
   const suffix = (search ? `?${search}` : "") + (route.hash ?? "");
   return (family: string) => pathWithRouteFamily(route.path, family) + suffix;
@@ -230,7 +232,12 @@ export function domainScopeHref(
     domainDefinitions[segment].routes.scopeLevels;
   const hasScopeLevel = (level: DomainRouteScopeLevel) => scopeLevels.includes(level);
 
-  if (hasScopeLevel("resource") && scope.realm && scope.area && scope.resource) {
+  if (
+    hasScopeLevel("resource") &&
+    hasText(scope.realm) &&
+    hasText(scope.area) &&
+    hasText(scope.resource)
+  ) {
     const base = domainResourceHref(
       segment,
       {
@@ -246,17 +253,17 @@ export function domainScopeHref(
       : base;
   }
 
-  if (hasScopeLevel("area") && scope.realm && scope.area) {
+  if (hasScopeLevel("area") && hasText(scope.realm) && hasText(scope.area)) {
     return `${domainHref(segment, family)}/${encodeURIComponent(scope.realm)}/${encodeURIComponent(
       scope.area,
     )}`;
   }
 
-  if (hasScopeLevel("realm") && scope.realm) {
+  if (hasScopeLevel("realm") && hasText(scope.realm)) {
     return `${domainHref(segment, family)}/${encodeURIComponent(scope.realm)}`;
   }
 
-  if (scope.realm && scope.area && scope.resource) {
+  if (hasText(scope.realm) && hasText(scope.area) && hasText(scope.resource)) {
     return domainResourceHref(
       segment,
       {
@@ -270,9 +277,9 @@ export function domainScopeHref(
 
   const query = new URLSearchParams();
 
-  if (scope.realm) query.set("realm", scope.realm);
-  if (scope.area) query.set("area", scope.area);
-  if (scope.resource) query.set("resource", scope.resource);
+  if (hasText(scope.realm)) query.set("realm", scope.realm);
+  if (hasText(scope.area)) query.set("area", scope.area);
+  if (hasText(scope.resource)) query.set("resource", scope.resource);
 
   const queryString = query.toString();
 

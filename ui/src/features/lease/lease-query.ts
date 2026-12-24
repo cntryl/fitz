@@ -60,11 +60,11 @@ const leaseAreaQuery = defineQuery<
 });
 
 interface LeaseResourceRowsQueryInput {
-  area: string;
-  family: string;
-  limit: number;
-  realm: string;
-  resource: string;
+  readonly area: string;
+  readonly family: string;
+  readonly limit: number;
+  readonly realm: string;
+  readonly resource: string;
 }
 
 const leaseResourceRowsQuery = defineQuery<LeaseResourceRowsQueryInput, LeaseOwnershipSearchResult>(
@@ -89,10 +89,10 @@ export function createLeaseAreaQuery(realm: string, area: string) {
 }
 
 export function createLeaseResourceRowsQuery(request: {
-  realm: string;
-  area: string;
-  resource: string;
-  limit?: number;
+  readonly realm: string;
+  readonly area: string;
+  readonly resource: string;
+  readonly limit?: number;
 }) {
   const limit = request.limit ?? 50;
   return createQuery(leaseResourceRowsQuery, {

@@ -22,14 +22,15 @@ import type {
   KvTransaction,
   KvResourceDetail,
 } from "./kv-models";
+import type { DeepReadonly } from "@/shared/types";
 
-export function mapKvRealm(dto: RealmEntry): KvRealmSummary {
+export function mapKvRealm(dto: Readonly<RealmEntry>): KvRealmSummary {
   return {
     realm: dto.realm,
   };
 }
 
-export function mapKvStats(dto: KvStats): KvStatsSummary {
+export function mapKvStats(dto: DeepReadonly<KvStats>): KvStatsSummary {
   return {
     commitsFailedTotal: dto.commits_failed_total,
     invalidTransactionRejectsTotal: dto.invalid_transaction_rejects_total,
@@ -38,14 +39,17 @@ export function mapKvStats(dto: KvStats): KvStatsSummary {
   };
 }
 
-export function mapKvOverview(realms: RealmEntry[], stats: KvStats): KvOverview {
+export function mapKvOverview(
+  realms: DeepReadonly<readonly RealmEntry[]>,
+  stats: DeepReadonly<KvStats>,
+): KvOverview {
   return {
-    realms: realms.map(mapKvRealm),
+    realms: realms.map((dto) => mapKvRealm(dto)),
     stats: mapKvStats(stats),
   };
 }
 
-export function mapKvResourceDetail(dto: KvResourceDetailDto): KvResourceDetail {
+export function mapKvResourceDetail(dto: DeepReadonly<KvResourceDetailDto>): KvResourceDetail {
   return {
     estimatedRecordCount: dto.estimated_record_count,
     estimatedStorageBytes: dto.estimated_storage_bytes,
@@ -59,7 +63,7 @@ export function mapKvResourceDetail(dto: KvResourceDetailDto): KvResourceDetail 
   };
 }
 
-function mapKvTransaction(dto: KvTransactionDto): KvTransaction {
+function mapKvTransaction(dto: Readonly<KvTransactionDto>): KvTransaction {
   return {
     idleSeconds: dto.idle_seconds,
     mode: dto.mode,
@@ -69,11 +73,11 @@ function mapKvTransaction(dto: KvTransactionDto): KvTransaction {
   };
 }
 
-export function mapKvTransactions(dto: KvTransactionsList): KvTransaction[] {
+export function mapKvTransactions(dto: DeepReadonly<KvTransactionsList>): KvTransaction[] {
   return dto.transactions.map(mapKvTransaction);
 }
 
-export function mapKvByteValue(dto: KvByteValueDto): KvByteValue {
+export function mapKvByteValue(dto: Readonly<KvByteValueDto>): KvByteValue {
   return {
     base64: dto.base64,
     lenBytes: dto.len_bytes,
@@ -81,14 +85,16 @@ export function mapKvByteValue(dto: KvByteValueDto): KvByteValue {
   };
 }
 
-export function mapKvCommittedPair(dto: KvCommittedPairDto): KvCommittedPair {
+export function mapKvCommittedPair(dto: DeepReadonly<KvCommittedPairDto>): KvCommittedPair {
   return {
     key: mapKvByteValue(dto.key),
     value: mapKvByteValue(dto.value),
   };
 }
 
-export function mapKvCommittedValue(dto: KvCommittedValueResponse): KvCommittedValueResult {
+export function mapKvCommittedValue(
+  dto: DeepReadonly<KvCommittedValueResponse>,
+): KvCommittedValueResult {
   return {
     area: dto.area,
     found: dto.found,
@@ -100,7 +106,7 @@ export function mapKvCommittedValue(dto: KvCommittedValueResponse): KvCommittedV
   };
 }
 
-export function mapKvPrefixScan(dto: KvPrefixScanResponse): KvPrefixScanResult {
+export function mapKvPrefixScan(dto: DeepReadonly<KvPrefixScanResponse>): KvPrefixScanResult {
   return {
     area: dto.area,
     hasMore: dto.has_more,
@@ -113,7 +119,7 @@ export function mapKvPrefixScan(dto: KvPrefixScanResponse): KvPrefixScanResult {
   };
 }
 
-export function mapKvRows(dto: KvRowsResponse): KvRowsResult {
+export function mapKvRows(dto: DeepReadonly<KvRowsResponse>): KvRowsResult {
   return {
     area: dto.area,
     hasMore: dto.has_more,

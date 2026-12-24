@@ -8,7 +8,7 @@ export function createRunScheduleNowMutation(
   request: Parameters<typeof scheduleService.runScheduleNow>[0],
 ) {
   const { routeFamily, realm, area, resource, operation } = request;
-  return createMutation<undefined, ScheduleRunNowResponse>({
+  return createMutation<void, ScheduleRunNowResponse>({
     key: schedules.key("run-now", routeFamily, realm, area, resource, operation),
     action: (_, { signal }) => scheduleService.runScheduleNow(request, { signal }),
   });

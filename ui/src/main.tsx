@@ -5,7 +5,7 @@ import { routeRegistry } from "./pages/_routes";
 
 // Create and start the SPA
 void createSPA({
-  root: document.getElementById("app")!,
+  root: document.querySelector<HTMLElement>("#app")!,
   registry: routeRegistry,
   auth: sessionRouteAuth,
 });

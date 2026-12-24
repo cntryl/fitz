@@ -11,20 +11,21 @@ import {
   Text,
 } from "@askrjs/themes/components";
 import { formatDisplayValue } from "@/shared/format";
+import { hasText } from "@/shared/present";
 
 export interface DomainSummaryItem {
-  caption?: string;
-  label: string;
-  value: string | number;
+  readonly caption?: string;
+  readonly label: string;
+  readonly value: string | number;
 }
 
 export interface DomainSummaryStripProps {
-  ariaLabel?: string;
-  class?: string;
-  description?: string;
-  id?: string;
-  items: readonly DomainSummaryItem[];
-  title?: string;
+  readonly ariaLabel?: string;
+  readonly class?: string;
+  readonly description?: string;
+  readonly id?: string;
+  readonly items: readonly DomainSummaryItem[];
+  readonly title?: string;
 }
 
 export default function DomainSummaryStrip({
@@ -35,23 +36,22 @@ export default function DomainSummaryStrip({
   items,
   title,
 }: DomainSummaryStripProps) {
-  const titleId = title
-    ? (id ?? `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-title`)
-    : undefined;
+  const slug = title?.toLowerCase().replaceAll(/[^a-z0-9]+/gu, "-");
+  const titleId = hasText(title) ? (id ?? `${slug}-title`) : undefined;
 
   return (
     <Section
-      class={`domain-summary-strip${className ? ` ${className}` : ""}`}
+      class={`domain-summary-strip${hasText(className) ? ` ${className}` : ""}`}
       direction="column"
       gap="sm"
       paddingY="0"
-      aria-label={ariaLabel ?? (title ? undefined : "Summary")}
+      aria-label={ariaLabel ?? (hasText(title) ? undefined : "Summary")}
       aria-labelledby={titleId}
     >
-      {title || description ? (
+      {hasText(title) || hasText(description) ? (
         <Block as="header" class="domain-summary-header">
-          {title ? <h2 id={titleId}>{title}</h2> : null}
-          {description ? (
+          {hasText(title) ? <h2 id={titleId}>{title}</h2> : null}
+          {hasText(description) ? (
             <Text tone="muted" size="sm">
               {description}
             </Text>
@@ -70,7 +70,7 @@ export default function DomainSummaryStrip({
                       {formatDisplayValue(item.value)}
                     </Text>
                   </StatValue>
-                  {item.caption ? <StatDescription>{item.caption}</StatDescription> : null}
+                  {hasText(item.caption) ? <StatDescription>{item.caption}</StatDescription> : null}
                 </Stat>
               </CardContent>
             </Card>

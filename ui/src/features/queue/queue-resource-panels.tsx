@@ -30,8 +30,13 @@ import {
   formatTimelineKind,
   humanizeSeconds,
 } from "./queue-resource-presenters";
+import { isPresent } from "@/shared/present";
 
-export function QueueResourceCurrentValuesPanel({ detail }: { detail: QueueResourceDetail }) {
+export function QueueResourceCurrentValuesPanel({
+  detail,
+}: {
+  readonly detail: QueueResourceDetail;
+}) {
   return (
     <DomainFacts
       id="queue-current-values"
@@ -58,7 +63,11 @@ export function QueueResourceCurrentValuesPanel({ detail }: { detail: QueueResou
   );
 }
 
-export function QueueResourceInflightPanel({ messages }: { messages: QueueInflightMessage[] }) {
+export function QueueResourceInflightPanel({
+  messages,
+}: {
+  readonly messages: readonly QueueInflightMessage[];
+}) {
   return (
     <DomainDataSection
       id="queue-inflight"
@@ -93,14 +102,14 @@ export function QueueResourceDeadLettersPanel({
   reloading,
   truncated,
 }: {
-  messages: DeadLetterMessage[];
-  onPurge: (message: DeadLetterMessage) => void;
-  onReload: () => void;
-  onReplay: (message: DeadLetterMessage) => void;
-  pendingAction: "replay" | "purge" | null;
-  pendingMessageId: number | null;
-  reloading: boolean;
-  truncated: boolean;
+  readonly messages: readonly DeadLetterMessage[];
+  readonly onPurge: (message: DeadLetterMessage) => void;
+  readonly onReload: () => void;
+  readonly onReplay: (message: DeadLetterMessage) => void;
+  readonly pendingAction: "replay" | "purge" | null;
+  readonly pendingMessageId: number | null;
+  readonly reloading: boolean;
+  readonly truncated: boolean;
 }) {
   return (
     <DomainDataSection
@@ -156,7 +165,7 @@ function timelineKindVariant(kind: QueueResourceTimelineEvent["kind"]) {
   return "outline" as const;
 }
 
-function QueueTimelineItem({ event }: { event: QueueResourceTimelineEvent }) {
+function QueueTimelineItem({ event }: { readonly event: QueueResourceTimelineEvent }) {
   const context = formatTimelineContext(event);
 
   return (
@@ -193,7 +202,9 @@ function QueueTimelineItem({ event }: { event: QueueResourceTimelineEvent }) {
             <time dateTime={event.observedAt}>{formatTimestamp(event.observedAt)}</time>
           </Text>
           <Text as="span" tone="muted" size="sm">
-            {event.ageSeconds == null ? "Age unknown" : `${humanizeSeconds(event.ageSeconds)} ago`}
+            {isPresent(event.ageSeconds)
+              ? `${humanizeSeconds(event.ageSeconds)} ago`
+              : "Age unknown"}
           </Text>
         </Block>
       </ItemActions>
@@ -201,7 +212,11 @@ function QueueTimelineItem({ event }: { event: QueueResourceTimelineEvent }) {
   );
 }
 
-export function QueueResourceTimelinePanel({ timeline }: { timeline: QueueResourceTimeline }) {
+export function QueueResourceTimelinePanel({
+  timeline,
+}: {
+  readonly timeline: QueueResourceTimeline;
+}) {
   return (
     <DomainDataSection
       id="queue-timeline"

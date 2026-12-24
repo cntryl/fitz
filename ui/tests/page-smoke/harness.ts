@@ -6,8 +6,8 @@ import type { RouteHandler } from "@askrjs/askr/router";
 import { mockQuery, mutationState, renderRoute, type RenderResult } from "@askrjs/askr/testing";
 
 const mocks = {
-  queryStates: {} as Record<string, Query<{}>>,
-  refresh: vi.fn(async () => undefined),
+  queryStates: {} as Record<string, Query<object>>,
+  refresh: vi.fn(async () => {}),
   mutation: mutationState(),
 };
 
@@ -114,11 +114,13 @@ vi.mock("@/features/schedule/schedule-query", () => ({
 
 vi.mock("@/features/stream/stream-query", () => ({
   createStreamAreaQuery: () => mocks.queryStates.streamArea,
-  createStreamInventoryQuery: ({ area, realm }: { area?: string; realm?: string }) =>
+  createStreamInventoryQuery: ({ area, realm }: Readonly<{ area?: string; realm?: string }>) =>
     mocks.queryStates.streamInventory ??
     mockQuery(
       {
-        entries: [{ name: area ? "primary" : realm ? "ops" : "default" }],
+        entries: [
+          { name: (area ?? "") === "" ? ((realm ?? "") === "" ? "default" : "ops") : "primary" },
+        ],
         next_after: null,
       },
       queryOptions(),
@@ -171,21 +173,7 @@ import {
   topologyOverview,
 } from "./fixtures";
 
-export function resetQueries() {
-  delete mocks.queryStates.streamInventory;
-  mocks.queryStates.currentSession = mockQuery(
-    {
-      authenticated: true,
-      routeFamilies: ["1"],
-      routeFamiliesWildcard: false,
-      username: "root",
-    },
-    queryOptions(),
-  );
-  mocks.queryStates.activeSessions = mockQuery(activeSessions, queryOptions());
-  mocks.queryStates.system = mockQuery(systemOverview, queryOptions());
-  mocks.queryStates.topology = mockQuery(topologyOverview, queryOptions());
-  mocks.queryStates.metrics = mockQuery(metricsOverview, queryOptions());
+function resetSearchQuery() {
   mocks.queryStates.search = mockQuery(
     {
       domains: [],
@@ -223,6 +211,9 @@ export function resetQueries() {
     },
     queryOptions(),
   );
+}
+
+function resetStoreQueries() {
   mocks.queryStates.queue = mockQuery(queueOverview, queryOptions());
   mocks.queryStates.queueArea = mockQuery(queueAreaDetail, queryOptions());
   mocks.queryStates.queueDeadLetters = mockQuery(
@@ -246,6 +237,9 @@ export function resetQueries() {
   mocks.queryStates.noticeArea = mockQuery(noticeAreaInventory, queryOptions());
   mocks.queryStates.noticeResourceRows = mockQuery(noticeResourceRows, queryOptions());
   mocks.queryStates.noticeOperationRows = mockQuery(noticeOperationRows, queryOptions());
+}
+
+function resetMessagingQueries() {
   mocks.queryStates.rpc = mockQuery(rpcOverview, queryOptions());
   mocks.queryStates.rpcRealm = mockQuery(rpcRealm, queryOptions());
   mocks.queryStates.rpcArea = mockQuery(rpcArea, queryOptions());
@@ -283,6 +277,26 @@ export function resetQueries() {
     },
     queryOptions(),
   );
+}
+
+export function resetQueries() {
+  delete mocks.queryStates.streamInventory;
+  mocks.queryStates.currentSession = mockQuery(
+    {
+      authenticated: true,
+      routeFamilies: ["1"],
+      routeFamiliesWildcard: false,
+      username: "root",
+    },
+    queryOptions(),
+  );
+  mocks.queryStates.activeSessions = mockQuery(activeSessions, queryOptions());
+  mocks.queryStates.system = mockQuery(systemOverview, queryOptions());
+  mocks.queryStates.topology = mockQuery(topologyOverview, queryOptions());
+  mocks.queryStates.metrics = mockQuery(metricsOverview, queryOptions());
+  resetSearchQuery();
+  resetStoreQueries();
+  resetMessagingQueries();
   mocks.mutation = mutationState();
 }
 
@@ -296,7 +310,7 @@ export async function mountRoute(
   activeRender = null;
   document.body.innerHTML = '<div id="app"></div>';
 
-  const root = document.getElementById("app");
+  const root = document.querySelector<HTMLElement>("#app");
   if (!root) {
     throw new Error("Missing test app root");
   }
@@ -310,7 +324,9 @@ export async function mountRoute(
     url: path,
   });
 
-  await new Promise<void>((resolve) => queueMicrotask(() => resolve()));
+  await new Promise<void>((resolve) => {
+    queueMicrotask(resolve);
+  });
   return activeRender.root;
 }
 

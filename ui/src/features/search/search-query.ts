@@ -3,6 +3,7 @@ import { answerKey } from "./search-answer";
 import { searchService } from "./search-service";
 import { AppApiError } from "@/shared/errors/api";
 import type { AdminSearchRequest, AdminSearchResults } from "./search-models";
+import { hasText } from "@/shared/present";
 
 const searchQueries = queryScope("search");
 const adminSearchQuery = defineQuery<AdminSearchRequest, AdminSearchResults>({
@@ -24,7 +25,7 @@ const adminSearchQuery = defineQuery<AdminSearchRequest, AdminSearchResults>({
 });
 
 /** Resolves after `ms`, or rejects as soon as the request is given up. */
-function pause(ms: number, signal: AbortSignal) {
+function pause(ms: number, signal: Readonly<AbortSignal>) {
   return new Promise<void>((resolve, reject) => {
     const abort = () => {
       clearTimeout(timer);
@@ -41,9 +42,9 @@ function pause(ms: number, signal: AbortSignal) {
 
 export async function runAdminSearch(
   request: AdminSearchRequest,
-  signal: AbortSignal,
+  signal: Readonly<AbortSignal>,
 ): Promise<AdminSearchResults> {
-  if (!request.query.trim() && !request.id) {
+  if (!request.query.trim() && !hasText(request.id)) {
     return {
       domains: [],
       limit: request.limit ?? 50,
@@ -56,7 +57,7 @@ export async function runAdminSearch(
   }
 
   // A search while typing waits for a pause; the next key gives it up.
-  if (request.delayMs) await pause(request.delayMs, signal);
+  if (request.delayMs !== undefined && request.delayMs > 0) await pause(request.delayMs, signal);
   return { ...(await firstPageIfRefused(request, signal)), asked: answerKey(request) };
 }
 
@@ -64,12 +65,14 @@ export async function runAdminSearch(
  * A cursor in the address can belong to another family or search. The answer
  * is then the first page.
  */
-async function firstPageIfRefused(request: AdminSearchRequest, signal: AbortSignal) {
+async function firstPageIfRefused(request: AdminSearchRequest, signal: Readonly<AbortSignal>) {
   try {
     return await searchService.searchAdminState(request, { signal });
   } catch (error) {
     const refused =
-      request.cursor && error instanceof AppApiError && error.message === "Invalid search cursor";
+      hasText(request.cursor) &&
+      error instanceof AppApiError &&
+      error.message === "Invalid search cursor";
     if (!refused) throw error;
     return searchService.searchAdminState({ ...request, cursor: undefined }, { signal });
   }

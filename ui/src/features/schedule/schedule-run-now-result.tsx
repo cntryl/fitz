@@ -1,7 +1,12 @@
 import { Alert } from "@askrjs/themes/components";
 import type { ScheduleRunNowResponse } from "@/adapters";
+import type { DeepReadonly } from "@/shared/types";
 
-export default function ScheduleRunNowResult(props: { result: ScheduleRunNowResponse | null }) {
+export default function ScheduleRunNowResult(
+  props: DeepReadonly<{
+    readonly result: ScheduleRunNowResponse | null;
+  }>,
+) {
   if (!props.result) return null;
   const accepted = props.result.accepted_handoffs > 0;
   return (

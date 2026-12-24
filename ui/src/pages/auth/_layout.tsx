@@ -2,7 +2,7 @@ import { MoonIcon, SunIcon } from "@askrjs/lucide";
 import { Block } from "@askrjs/themes/components";
 import { ThemeToggle } from "@askrjs/themes/theme";
 
-export default function Layout({ children }: { children?: unknown }) {
+export default function Layout({ children }: { readonly children?: unknown }) {
   return (
     <Block
       as="main"

@@ -3,9 +3,10 @@ import { buildDomainRows, sumMeasured } from "../src/features/diagnostics/diagno
 import type { SystemOverview } from "../src/features/system/system-models";
 import { systemOverview } from "./page-smoke/fixtures";
 
-const system = {
+const system: SystemOverview = {
+  ...systemOverview,
   unavailableFields: ["/domains/schedule/create_persistence_failures_total"],
-} as unknown as SystemOverview;
+};
 
 describe("cumulative signals", () => {
   it("adds up the measured counters and marks the sum as incomplete", () => {
@@ -19,7 +20,7 @@ describe("cumulative signals", () => {
 
   it("counts a failure once when the domain also counts its cause", () => {
     const { lease, notice, rpc, stream } = systemOverview.domains;
-    const failing = {
+    const failing: SystemOverview = {
       ...systemOverview,
       domains: {
         ...systemOverview.domains,
@@ -34,7 +35,7 @@ describe("cumulative signals", () => {
         },
         stream: { ...stream, appendConflictsTotal: 5, failureTotal: 5 },
       },
-    } as unknown as SystemOverview;
+    };
 
     const rows = buildDomainRows(failing);
 

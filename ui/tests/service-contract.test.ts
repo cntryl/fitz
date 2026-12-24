@@ -81,6 +81,9 @@ describe("service endpoint contracts", () => {
       query: { area: "ops", realm: "default", after: undefined },
     });
   });
+});
+
+describe("service endpoint contracts: committed KV and queue resources", () => {
   it("loads committed KV exact key reads through the committed value endpoint", async () => {
     const { kvService } = await import("@/features/kv/kv-service");
 
@@ -156,6 +159,9 @@ describe("service endpoint contracts", () => {
     expect(mocks.apiv1.getQueueResource).toHaveBeenCalledTimes(1);
     expect(mocks.apiv1.listQueueResourceEvents).not.toHaveBeenCalled();
   });
+});
+
+describe("service endpoint contracts: queue and lease drill-down", () => {
   it("loads queue drill-down rollups from queue-specific endpoints", async () => {
     const { queueService } = await import("@/features/queue/queue-service");
 
@@ -233,6 +239,9 @@ describe("service endpoint contracts", () => {
       params: { area: "ops", family: "9", realm: "default" },
     });
   });
+});
+
+describe("service endpoint contracts: lease ownership and comparisons", () => {
   it("loads lease ownership rows through the search endpoint with active route-family scope", async () => {
     const { leaseService } = await import("@/features/lease/lease-service");
 

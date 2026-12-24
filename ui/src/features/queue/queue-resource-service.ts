@@ -70,7 +70,7 @@ async function getTimeline(
 
 async function compareResource(
   resourceRef: QueueResourceRef,
-  againstResourceRef: QueueResourceRef & { family?: number | null },
+  againstResourceRef: QueueResourceRef & { readonly family?: number | null },
   options: RouteFamilyRequestOptions = {},
 ): Promise<QueueResourceComparison> {
   const { family, requestOptions } = routeFamilyRequest(options);

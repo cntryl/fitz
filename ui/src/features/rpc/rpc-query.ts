@@ -68,10 +68,10 @@ const rpcAreaQuery = defineQuery<
 });
 
 interface RpcResourceQueryInput {
-  area: string;
-  family: string;
-  realm: string;
-  resource: string;
+  readonly area: string;
+  readonly family: string;
+  readonly realm: string;
+  readonly resource: string;
 }
 
 const rpcResourceQuery = defineQuery<RpcResourceQueryInput, RpcResourceOperationRows>({
@@ -81,8 +81,8 @@ const rpcResourceQuery = defineQuery<RpcResourceQueryInput, RpcResourceOperation
 });
 
 interface RpcOperationQueryInput extends RpcResourceQueryInput {
-  limit: number;
-  operation: string;
+  readonly limit: number;
+  readonly operation: string;
 }
 
 const rpcOperationQuery = defineQuery<RpcOperationQueryInput, RpcOperationView>({
@@ -117,11 +117,11 @@ export function createRpcResourceQuery(realm: string, area: string, resource: st
 }
 
 export function createRpcOperationQuery(request: {
-  area: string;
-  limit?: number;
-  operation: string;
-  realm: string;
-  resource: string;
+  readonly area: string;
+  readonly limit?: number;
+  readonly operation: string;
+  readonly realm: string;
+  readonly resource: string;
 }) {
   const limit = request.limit ?? 50;
   return createQuery(rpcOperationQuery, {

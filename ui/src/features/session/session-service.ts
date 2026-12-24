@@ -13,10 +13,11 @@ import type {
   SessionState,
   SignOutResult,
 } from "./session-models";
+import type { DeepReadonly } from "@/shared/types";
 
 export type { LoginPayload, SessionState } from "./session-models";
 
-function openAdminSession(features: AdminFeaturesResponse): SessionState {
+function openAdminSession(features: DeepReadonly<AdminFeaturesResponse>): SessionState {
   return {
     authRequired: false,
     authenticated: true,
@@ -46,7 +47,7 @@ async function getCurrentSession(
   const response = await apiv1.getAdminSession(options);
 
   if (response.status === 401) {
-    return features.admin_oidc_enabled
+    return features.admin_oidc_enabled === true
       ? {
           authRequired: true,
           oidcEnabled: true,

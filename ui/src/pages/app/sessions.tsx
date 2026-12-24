@@ -8,12 +8,13 @@ import SessionTable from "@/components/shared/session-table";
 import { createActiveSessionsQuery } from "@/features/session/session-query";
 import type { ActiveSession } from "@/features/session/session-models";
 import { formatNumber } from "@/shared/format";
+import { isPresent } from "@/shared/present";
 
-function countTransportKinds(sessions: ActiveSession[]) {
+function countTransportKinds(sessions: readonly ActiveSession[]) {
   return new Set(sessions.map((session) => session.transport ?? "Unknown")).size;
 }
 
-function longestIdleSeconds(sessions: ActiveSession[]) {
+function longestIdleSeconds(sessions: readonly ActiveSession[]) {
   const reported = sessions
     .map((session) => session.idleSeconds)
     .filter((idleSeconds): idleSeconds is number => idleSeconds !== undefined);
@@ -28,7 +29,7 @@ export default function SessionsPage() {
   const transportKinds = countTransportKinds(sessions);
   const longestIdle = longestIdleSeconds(sessions);
   const isInitialLoad = sessionsQuery.loading && !data;
-  const isInitialError = sessionsQuery.error && !data;
+  const isInitialError = !data && isPresent(sessionsQuery.error);
 
   // Session counts are shown below; the badge only reports abnormal data state.
   const headerStatus = isInitialLoad
@@ -52,7 +53,7 @@ export default function SessionsPage() {
             busy: sessionsQuery.refreshing,
             disabled: sessionsQuery.refreshing,
             label: "Refresh sessions",
-            onPress: () => sessionsQuery.refresh(),
+            onPress: () => void sessionsQuery.refresh(),
           }}
           status={headerStatus}
         />
@@ -68,17 +69,17 @@ export default function SessionsPage() {
           <QueryErrorState
             title="Unable to load active sessions"
             error={sessionsQuery.error}
-            onRetry={() => sessionsQuery.refresh()}
+            onRetry={() => void sessionsQuery.refresh()}
           />
         </Show>
 
         <Show when={data}>
-          {(data) => (
+          {(loaded) => (
             <Block direction="column" gap="sm">
               <DomainSummaryStrip
                 ariaLabel="Session summary"
                 items={[
-                  { label: "Sessions", value: data.sessions.length },
+                  { label: "Sessions", value: loaded.sessions.length },
                   { label: "Transports", value: transportKinds },
                   {
                     label: "Longest idle",
@@ -87,7 +88,7 @@ export default function SessionsPage() {
                 ]}
               />
 
-              <SessionTable sessions={data.sessions} />
+              <SessionTable sessions={loaded.sessions} />
             </Block>
           )}
         </Show>

@@ -1,58 +1,58 @@
 export interface StreamRealmSummary {
-  realm: string;
+  readonly realm: string;
 }
 
 export interface StreamLagBucketsSummary {
-  caughtUp: number;
-  over100: number;
-  under10: number;
-  under100: number;
+  readonly caughtUp: number;
+  readonly over100: number;
+  readonly under10: number;
+  readonly under100: number;
 }
 
 export interface StreamStatsSummary {
-  eventsTotal: number;
-  operationsPerSecond: number;
-  watermarkLagBuckets: StreamLagBucketsSummary;
-  streamsActive: number;
-  subscriptionsActive: number;
+  readonly eventsTotal: number;
+  readonly operationsPerSecond: number;
+  readonly watermarkLagBuckets: StreamLagBucketsSummary;
+  readonly streamsActive: number;
+  readonly subscriptionsActive: number;
 }
 
 export interface StreamOverview {
-  realms: StreamRealmSummary[];
-  stats: StreamStatsSummary;
+  readonly realms: readonly StreamRealmSummary[];
+  readonly stats: StreamStatsSummary;
 }
 
 export interface StreamRealmRollup {
-  areaCount: number;
-  areas: Array<{
-    area: string;
-    resources: string[];
+  readonly areaCount: number;
+  readonly areas: ReadonlyArray<{
+    readonly area: string;
+    readonly resources: readonly string[];
   }>;
-  familyWatermarks: Array<{
-    family: number;
-    watermark: number;
+  readonly familyWatermarks: ReadonlyArray<{
+    readonly family: number;
+    readonly watermark: number;
   }>;
-  realm: string;
-  resourceCount: number;
+  readonly realm: string;
+  readonly resourceCount: number;
 }
 
 export interface StreamAreaRollup {
-  area: string;
-  familyWatermarks: Array<{
-    family: number;
-    watermark: number;
+  readonly area: string;
+  readonly familyWatermarks: ReadonlyArray<{
+    readonly family: number;
+    readonly watermark: number;
   }>;
-  realm: string;
-  resourceCount: number;
-  resources: string[];
+  readonly realm: string;
+  readonly resourceCount: number;
+  readonly resources: readonly string[];
 }
 
 export interface StreamRecordSearchRequest {
-  area?: string;
-  discriminator?: string;
-  fromOffset?: number;
-  limit?: number;
-  realm?: string;
-  resource?: string;
-  routeFamily: number | string;
+  readonly area?: string;
+  readonly discriminator?: string;
+  readonly fromOffset?: number;
+  readonly limit?: number;
+  readonly realm?: string;
+  readonly resource?: string;
+  readonly routeFamily: number | string;
 }

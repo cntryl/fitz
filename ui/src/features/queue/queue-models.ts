@@ -1,108 +1,108 @@
 export interface QueueResourceRef {
-  realm: string;
-  area: string;
-  resource: string;
+  readonly realm: string;
+  readonly area: string;
+  readonly resource: string;
 }
 
 export type QueueStatus = "idle" | "draining" | "backlogged" | "falling_behind";
 
 export interface QueueOperationalSummary {
-  completeSuccessTotal: number;
-  enqueueSuccessTotal: number;
-  inRatePerSecond: number;
-  messagesDeadLettered: number;
-  messagesDelayed: number;
-  messagesInflight: number;
-  messagesReady: number;
-  messagesTotal: number;
-  oldestBacklogAgeSeconds: number;
-  outRatePerSecond: number;
-  status: QueueStatus;
-  subscriptionsActive: number;
+  readonly completeSuccessTotal: number;
+  readonly enqueueSuccessTotal: number;
+  readonly inRatePerSecond: number;
+  readonly messagesDeadLettered: number;
+  readonly messagesDelayed: number;
+  readonly messagesInflight: number;
+  readonly messagesReady: number;
+  readonly messagesTotal: number;
+  readonly oldestBacklogAgeSeconds: number;
+  readonly outRatePerSecond: number;
+  readonly status: QueueStatus;
+  readonly subscriptionsActive: number;
 }
 
 export interface QueueRealmSummary extends QueueOperationalSummary {
-  areaCount: number;
-  queueCount: number;
-  realm: string;
+  readonly areaCount: number;
+  readonly queueCount: number;
+  readonly realm: string;
 }
 
 export interface QueueAreaSummary extends QueueOperationalSummary {
-  area: string;
-  queueCount: number;
-  realm: string;
+  readonly area: string;
+  readonly queueCount: number;
+  readonly realm: string;
 }
 
 export interface QueueResourceSummary extends QueueOperationalSummary {
-  area: string;
-  familyCount: number;
-  realm: string;
-  resource: string;
+  readonly area: string;
+  readonly familyCount: number;
+  readonly realm: string;
+  readonly resource: string;
 }
 
 export interface QueueStatsSummary {
-  inflightActive: number;
-  messagesDeadLettered: number;
-  messagesDelayed: number;
-  messagesPending: number;
-  messagesReady: number;
-  oldestBacklogAgeSeconds: number;
-  operationsPerSecond: number;
+  readonly inflightActive: number;
+  readonly messagesDeadLettered: number;
+  readonly messagesDelayed: number;
+  readonly messagesPending: number;
+  readonly messagesReady: number;
+  readonly oldestBacklogAgeSeconds: number;
+  readonly operationsPerSecond: number;
 }
 
 export interface QueueOverview {
-  realms: QueueRealmSummary[];
-  stats: QueueStatsSummary;
+  readonly realms: readonly QueueRealmSummary[];
+  readonly stats: QueueStatsSummary;
 }
 
 export interface QueueRealmDetail extends QueueOperationalSummary {
-  areaCount: number;
-  areas: QueueAreaSummary[];
-  queueCount: number;
-  queues: QueueResourceSummary[];
-  realm: string;
+  readonly areaCount: number;
+  readonly areas: readonly QueueAreaSummary[];
+  readonly queueCount: number;
+  readonly queues: readonly QueueResourceSummary[];
+  readonly realm: string;
 }
 
 export interface QueueAreaDetail extends QueueOperationalSummary {
-  area: string;
-  queueCount: number;
-  queues: QueueResourceSummary[];
-  realm: string;
+  readonly area: string;
+  readonly queueCount: number;
+  readonly queues: readonly QueueResourceSummary[];
+  readonly realm: string;
 }
 
 export interface DeadLetterFilters {
-  family?: number;
+  readonly family?: number;
 }
 
 export interface DeadLetterList {
-  messages: DeadLetterMessage[];
+  readonly messages: readonly DeadLetterMessage[];
   /** The queue counts more dead letters than are listed. */
-  truncated: boolean;
+  readonly truncated: boolean;
 }
 
 export interface DeadLetterMessage {
-  realm: string;
-  area: string;
-  resource: string;
-  family: number;
-  messageId: number;
-  attempts: number;
-  reason: string;
-  deadLetteredAt: string;
+  readonly realm: string;
+  readonly area: string;
+  readonly resource: string;
+  readonly family: number;
+  readonly messageId: number;
+  readonly attempts: number;
+  readonly reason: string;
+  readonly deadLetteredAt: string;
 }
 
 export interface QueueInventoryArea {
-  area: string;
-  resourceEntries: QueueResourceSummary[];
-  resources: string[];
+  readonly area: string;
+  readonly resourceEntries: readonly QueueResourceSummary[];
+  readonly resources: readonly string[];
 }
 
 export interface QueueInventoryRealm {
-  areas: QueueInventoryArea[];
-  realm: string;
+  readonly areas: readonly QueueInventoryArea[];
+  readonly realm: string;
 }
 
 export interface QueueInventory {
-  domain: "queue";
-  realms: QueueInventoryRealm[];
+  readonly domain: "queue";
+  readonly realms: readonly QueueInventoryRealm[];
 }

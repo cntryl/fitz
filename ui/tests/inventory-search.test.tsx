@@ -5,7 +5,7 @@ import InventorySearch from "@/components/shared/inventory-search";
 import { answerKey } from "@/features/search/search-answer";
 import { currentRouteFamilySegment } from "@/shared/navigation/domains";
 
-const search = vi.hoisted(() => ({ data: null as unknown }));
+const search = vi.hoisted((): { data: unknown } => ({ data: null }));
 vi.mock("@/features/search/search-query", () => ({
   createAdminSearchQuery: () => ({ data: search.data, error: null, refresh: vi.fn() }),
 }));
@@ -13,14 +13,16 @@ vi.mock("@/features/search/search-query", () => ({
 async function mountSearch() {
   document.body.innerHTML = '<div id="app"></div>';
   window.history.pushState({}, "", "/");
-  const root = document.getElementById("app") as HTMLElement;
+  const root = document.querySelector<HTMLElement>("#app")!;
   await createSPA({
     root,
     registry: createRouteRegistry(() => {
       route("/", () => <InventorySearch domain="kv" realm="acme" text="or" />);
     }),
   });
-  await new Promise<void>((resolve) => queueMicrotask(() => resolve()));
+  await new Promise<void>((resolve) => {
+    queueMicrotask(resolve);
+  });
   return root;
 }
 

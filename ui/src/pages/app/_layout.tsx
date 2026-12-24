@@ -53,6 +53,7 @@ import {
 } from "@/shared/operator-scope";
 import { routeFamilyIconSlot } from "@/shared/route-family-appearance";
 import RouteFamilySelectorPage, { RouteFamilyNotFoundPage } from "./route-family";
+import type { DeepReadonly } from "@/shared/types";
 
 const workspaceLinks = shellLinks.filter(
   (link) =>
@@ -61,7 +62,7 @@ const workspaceLinks = shellLinks.filter(
     link.title === "Diagnostics" ||
     link.title === "Metrics",
 );
-const sidebarDomainLinks = [...domainLinks].sort((first, second) =>
+const sidebarDomainLinks = domainLinks.toSorted((first, second) =>
   first.title.localeCompare(second.title),
 );
 
@@ -79,9 +80,9 @@ function RouteFamilyMenuItem({
   href,
   onNavigate,
 }: {
-  family: RouteFamilyOption;
-  href: string;
-  onNavigate: () => void;
+  readonly family: RouteFamilyOption;
+  readonly href: string;
+  readonly onNavigate: () => void;
 }) {
   return (
     <DropdownMenuItem
@@ -103,15 +104,16 @@ function RouteFamilyMenuItem({
   );
 }
 
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- the link carries an icon component, which is a mutable function object.
 function ScopedSidebarMenuItem({
   exact,
   link,
   onNavigate,
-}: {
-  exact: boolean;
-  link: DomainLink | ShellLink;
-  onNavigate: () => void;
-}) {
+}: DeepReadonly<{
+  readonly exact: boolean;
+  readonly link: DomainLink | ShellLink;
+  readonly onNavigate: () => void;
+}>) {
   const route = currentRoute();
   const family = routeFamilyFromPath(route.path) ?? "";
   const active = isActiveShellLink(route.path, link.href, exact);
@@ -134,15 +136,82 @@ function ScopedSidebarMenuItem({
   );
 }
 
+interface RouteFamilyGroup {
+  readonly operator: ReturnType<typeof createOperatorScopeSnapshot>;
+  readonly familyHref: (family: string) => string;
+  readonly open: boolean;
+  readonly setOpen: (open: boolean) => void;
+  readonly onNavigate: () => void;
+}
+
+function renderRouteFamilyGroup({
+  operator,
+  familyHref,
+  open,
+  setOpen,
+  onNavigate,
+}: DeepReadonly<RouteFamilyGroup>) {
+  const { selectedRouteFamily } = operator;
+
+  return (
+    <SidebarGroup>
+      <SidebarGroupLabel>Route Family</SidebarGroupLabel>
+      <SidebarGroupContent>
+        <DropdownMenu open={open} onOpenChange={setOpen}>
+          <DropdownMenuTrigger
+            class="operator-route-family-trigger"
+            aria-label="Route Family selector"
+          >
+            <NetworkIcon
+              class="route-family-icon"
+              data-route-family-identity={routeFamilyIconSlot(selectedRouteFamily.id)}
+              size={16}
+              aria-hidden="true"
+            />
+            <Text as="span" size="sm" weight="medium">
+              {selectedRouteFamily.label}
+            </Text>
+            <ChevronDownIcon size={14} aria-hidden="true" />
+          </DropdownMenuTrigger>
+          <DropdownMenuPortal>
+            <DropdownMenuContent align="start" sideOffset={8}>
+              <DropdownMenuLabel>Route Family</DropdownMenuLabel>
+              <For each={operator.routeFamilies} by={(family) => family.id}>
+                {(family) => (
+                  <RouteFamilyMenuItem
+                    family={family}
+                    href={familyHref(family.id)}
+                    onNavigate={onNavigate}
+                  />
+                )}
+              </For>
+              {operator.routeFamilyState === "loading" ? (
+                <DropdownMenuItem disabled>Loading Route Families…</DropdownMenuItem>
+              ) : null}
+              {operator.routeFamilyState === "error" ? (
+                <DropdownMenuItem onSelect={operator.retryRouteFamilies}>
+                  Retry Route Families
+                </DropdownMenuItem>
+              ) : null}
+              {operator.routeFamilyState === "empty" ? (
+                <DropdownMenuItem disabled>No Route Families available</DropdownMenuItem>
+              ) : null}
+            </DropdownMenuContent>
+          </DropdownMenuPortal>
+        </DropdownMenu>
+      </SidebarGroupContent>
+    </SidebarGroup>
+  );
+}
+
 function OperatorNavigation({
   operator,
 }: {
-  operator: ReturnType<typeof createOperatorScopeSnapshot>;
+  readonly operator: ReturnType<typeof createOperatorScopeSnapshot>;
 }) {
   const [navigationOpen, setNavigationOpen] = state(false);
   const [routeFamilyMenuOpen, setRouteFamilyMenuOpen] = state(false);
   const familyHref = routeFamilyLinks(currentRoute());
-  const { selectedRouteFamily } = operator;
 
   function closeMobileNavigation() {
     setNavigationOpen(false);
@@ -164,7 +233,7 @@ function OperatorNavigation({
       width="full"
       aria-label="Primary navigation"
       role="navigation"
-      onKeyDown={(event: KeyboardEvent) => {
+      onKeyDown={(event: Readonly<Pick<KeyboardEvent, "key">>) => {
         if (event.key === "Escape") closeMobileNavigation();
       }}
     >
@@ -174,7 +243,9 @@ function OperatorNavigation({
         aria-controls="operator-sidebar-panel"
         aria-expanded={navigationOpen() ? "true" : "false"}
         aria-label="Navigation menu"
-        onPress={() => setNavigationOpen((open) => !open)}
+        onPress={() => {
+          setNavigationOpen((open) => !open);
+        }}
       >
         <MenuIcon size={16} />
         <span>Navigation</span>
@@ -186,53 +257,13 @@ function OperatorNavigation({
         data-open={navigationOpen() ? "true" : undefined}
       >
         <SidebarContent>
-          <SidebarGroup>
-            <SidebarGroupLabel>Route Family</SidebarGroupLabel>
-            <SidebarGroupContent>
-              <DropdownMenu open={routeFamilyMenuOpen()} onOpenChange={setRouteFamilyMenuOpen}>
-                <DropdownMenuTrigger
-                  class="operator-route-family-trigger"
-                  aria-label="Route Family selector"
-                >
-                  <NetworkIcon
-                    class="route-family-icon"
-                    data-route-family-identity={routeFamilyIconSlot(selectedRouteFamily.id)}
-                    size={16}
-                    aria-hidden="true"
-                  />
-                  <Text as="span" size="sm" weight="medium">
-                    {selectedRouteFamily.label}
-                  </Text>
-                  <ChevronDownIcon size={14} aria-hidden="true" />
-                </DropdownMenuTrigger>
-                <DropdownMenuPortal>
-                  <DropdownMenuContent align="start" sideOffset={8}>
-                    <DropdownMenuLabel>Route Family</DropdownMenuLabel>
-                    <For each={operator.routeFamilies} by={(family) => family.id}>
-                      {(family) => (
-                        <RouteFamilyMenuItem
-                          family={family}
-                          href={familyHref(family.id)}
-                          onNavigate={selectRouteFamily}
-                        />
-                      )}
-                    </For>
-                    {operator.routeFamilyState === "loading" ? (
-                      <DropdownMenuItem disabled>Loading Route Families…</DropdownMenuItem>
-                    ) : null}
-                    {operator.routeFamilyState === "error" ? (
-                      <DropdownMenuItem onSelect={operator.retryRouteFamilies}>
-                        Retry Route Families
-                      </DropdownMenuItem>
-                    ) : null}
-                    {operator.routeFamilyState === "empty" ? (
-                      <DropdownMenuItem disabled>No Route Families available</DropdownMenuItem>
-                    ) : null}
-                  </DropdownMenuContent>
-                </DropdownMenuPortal>
-              </DropdownMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
+          {renderRouteFamilyGroup({
+            operator,
+            familyHref,
+            open: routeFamilyMenuOpen(),
+            setOpen: setRouteFamilyMenuOpen,
+            onNavigate: selectRouteFamily,
+          })}
 
           <SidebarGroup>
             <SidebarGroupLabel>Workspace</SidebarGroupLabel>
@@ -277,8 +308,8 @@ function WorkspaceShell({
   children,
   operator,
 }: {
-  children?: unknown;
-  operator: ReturnType<typeof createOperatorScopeSnapshot>;
+  readonly children?: unknown;
+  readonly operator: ReturnType<typeof createOperatorScopeSnapshot>;
 }) {
   return (
     <Grid class="operator-shell-layout" gap="md" align="start">
@@ -288,7 +319,7 @@ function WorkspaceShell({
   );
 }
 
-export default function Layout({ children }: { children?: unknown }) {
+export default function Layout({ children }: { readonly children?: unknown }) {
   const route = currentRoute();
   const currentSession = createCurrentSessionQuery();
   const activeRouteFamilyId = routeFamilyFromPath(route.path) ?? "";
@@ -344,7 +375,7 @@ export default function Layout({ children }: { children?: unknown }) {
                   lightIcon={<SunIcon size={16} />}
                   darkIcon={<MoonIcon size={16} />}
                 />
-                {currentSession.data?.authenticated &&
+                {currentSession.data?.authenticated === true &&
                 currentSession.data.authRequired !== false ? (
                   <Button asChild variant="ghost" size="icon">
                     <Link href="/logout" aria-label="Sign out" title="Sign out">

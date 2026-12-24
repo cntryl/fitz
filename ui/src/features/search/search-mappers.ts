@@ -1,11 +1,12 @@
 import type { AdminSearchResponse, AdminSearchResult as AdminSearchResultDto } from "@/adapters";
 import type { AdminSearchResult, AdminSearchResults } from "./search-models";
+import type { DeepReadonly } from "@/shared/types";
 
 function optionalString(value: string | null | undefined) {
   return value ?? undefined;
 }
 
-export function mapAdminSearchResult(dto: AdminSearchResultDto): AdminSearchResult {
+export function mapAdminSearchResult(dto: DeepReadonly<AdminSearchResultDto>): AdminSearchResult {
   return {
     area: optionalString(dto.area),
     domain: dto.domain,
@@ -24,7 +25,7 @@ export function mapAdminSearchResult(dto: AdminSearchResultDto): AdminSearchResu
   };
 }
 
-export function mapAdminSearchResponse(dto: AdminSearchResponse): AdminSearchResults {
+export function mapAdminSearchResponse(dto: DeepReadonly<AdminSearchResponse>): AdminSearchResults {
   return {
     domain: optionalString(dto.domain),
     domains: dto.domains.map((page) => ({

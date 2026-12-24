@@ -9,6 +9,11 @@ vi.mock("@askrjs/askr/router", async (importOriginal) => {
   };
 });
 
+type Tool = Readonly<{
+  name: string;
+  execute: (input: Readonly<Record<string, unknown>>) => string;
+}>;
+
 describe("Fitz WebMCP", () => {
   it("should build route-family-aware navigation targets", () => {
     // Arrange
@@ -17,16 +22,13 @@ describe("Fitz WebMCP", () => {
     expect(navigationTarget("queue", "42")).toBe("/admin/42/queue");
   });
 
-  it("should register a navigation tool with the document model context", async () => {
+  it("should register a navigation tool with the document model context", () => {
     // Arrange
-    const registered: Array<{ name: string; execute: (input: Record<string, unknown>) => string }> =
-      [];
+    const registered: Tool[] = [];
     const modelContext = {
-      registerTool: vi.fn(
-        (tool: { name: string; execute: (input: Record<string, unknown>) => string }) => {
-          registered.push(tool);
-        },
-      ),
+      registerTool: vi.fn((tool: Tool) => {
+        registered.push(tool);
+      }),
     };
     Object.defineProperty(document, "modelContext", {
       configurable: true,

@@ -6,9 +6,9 @@ import { currentRouteFamilySegment } from "@/shared/navigation/domains";
 const kvRowsQueries = queryScope("kv");
 
 export interface KvRowsQueryState {
-  cursor?: string | null;
-  limit: number;
-  startsWith: string;
+  readonly cursor?: string | null;
+  readonly limit: number;
+  readonly startsWith: string;
 }
 
 export function kvRowsQueryKey(
@@ -29,9 +29,9 @@ export function kvRowsQueryKey(
 }
 
 interface KvRowsQueryInput {
-  family: string;
-  scope: KvResourceScope;
-  state: KvRowsQueryState;
+  readonly family: string;
+  readonly scope: KvResourceScope;
+  readonly state: KvRowsQueryState;
 }
 
 const kvRowsQuery = defineQuery<KvRowsQueryInput, KvRowsResult>({

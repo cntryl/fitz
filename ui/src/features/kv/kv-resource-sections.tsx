@@ -36,6 +36,7 @@ import { createKvValueQuery } from "@/features/kv/kv-value-query";
 import { formatNumber, formatTimestamp } from "@/shared/format";
 import { domainResourceHref } from "@/shared/navigation/domains";
 import { rowsRequestQuery } from "@/shared/navigation/rows-request";
+import { hasText } from "@/shared/present";
 
 export const DEFAULT_ROWS_LIMIT = 50;
 
@@ -44,28 +45,28 @@ function bytePreview(value: KvByteValue) {
 }
 
 function bytePreviewKind(value: KvByteValue) {
-  return value.utf8 ? "utf8" : "base64";
+  return hasText(value.utf8) ? "utf8" : "base64";
 }
 
 export function rowsHref(
   scope: KvResourceScope,
   params: {
-    cursor?: string | null;
-    cursorTrail?: readonly string[];
-    limit: number;
-    startsWith: string;
-    transactions?: boolean;
+    readonly cursor?: string | null;
+    readonly cursorTrail?: readonly string[];
+    readonly limit: number;
+    readonly startsWith: string;
+    readonly transactions?: boolean;
   },
 ) {
   const query = rowsRequestQuery();
 
   if (params.startsWith) query.set("startsWith", params.startsWith);
-  if (params.cursor) query.set("cursor", params.cursor);
+  if (hasText(params.cursor)) query.set("cursor", params.cursor);
   for (const trailCursor of params.cursorTrail ?? []) {
     query.append("cursorTrail", trailCursor);
   }
   if (params.limit !== DEFAULT_ROWS_LIMIT) query.set("limit", params.limit.toString());
-  if (params.transactions) query.set("transactions", "1");
+  if (params.transactions === true) query.set("transactions", "1");
 
   return `${domainResourceHref("kv", scope)}?${query.toString()}`;
 }
@@ -95,12 +96,57 @@ const rowColumns: readonly DataTableColumn<KvCommittedPair>[] = [
 ];
 
 export interface KvRowsSectionProps {
-  cursor: string | null;
-  cursorTrail: readonly string[];
-  limit: number;
-  scope: KvResourceScope;
-  startsWith: string;
-  transactions: boolean;
+  readonly cursor: string | null;
+  readonly cursorTrail: readonly string[];
+  readonly limit: number;
+  readonly scope: KvResourceScope;
+  readonly startsWith: string;
+  readonly transactions: boolean;
+}
+
+function renderRowsPager(
+  { cursor, cursorTrail, limit, scope, startsWith, transactions }: Readonly<KvRowsSectionProps>,
+  { hasMore, nextCursor }: { readonly hasMore: boolean; readonly nextCursor: string | null },
+) {
+  const previousCursor = cursorTrail.at(-1) ?? null;
+  const previousCursorTrail = cursorTrail.slice(0, -1);
+
+  return (
+    <Block direction="row" gap="xs" wrap={true}>
+      <Show when={cursor !== null}>
+        <Link class="page-action-link" href={rowsHref(scope, { limit, startsWith, transactions })}>
+          First page
+        </Link>
+        <Link
+          class="page-action-link"
+          href={rowsHref(scope, {
+            cursor: previousCursor,
+            cursorTrail: previousCursorTrail,
+            limit,
+            startsWith,
+            transactions,
+          })}
+        >
+          Previous page
+        </Link>
+      </Show>
+      <Show when={hasMore && nextCursor}>
+        <Button asChild>
+          <Link
+            href={rowsHref(scope, {
+              cursor: nextCursor,
+              cursorTrail: [...cursorTrail, cursor ?? ""],
+              limit,
+              startsWith,
+              transactions,
+            })}
+          >
+            Next page
+          </Link>
+        </Button>
+      </Show>
+    </Block>
+  );
 }
 
 /**
@@ -118,8 +164,6 @@ export function KvRowsSection({
   const rowsQuery = createKvRowsQuery(scope, { cursor, limit, startsWith });
   const rows = rowsQuery.data?.items ?? [];
   const nextCursor = rowsQuery.data?.nextCursor ?? null;
-  const previousCursor = cursorTrail[cursorTrail.length - 1] ?? null;
-  const previousCursorTrail = cursorTrail.slice(0, -1);
 
   return (
     <Block direction="column" gap="sm">
@@ -134,7 +178,7 @@ export function KvRowsSection({
           Refresh rows
         </Button>
       </Block>
-      <Show when={rowsQuery.loading && !rowsQuery.data}>
+      <Show when={rowsQuery.loading}>
         <QueryLoadingState description="Loading committed KV rows..." />
       </Show>
 
@@ -146,7 +190,7 @@ export function KvRowsSection({
         <QueryErrorState
           title="Unable to load committed KV rows"
           error={rowsQuery.error}
-          onRetry={() => rowsQuery.refresh()}
+          onRetry={() => void rowsQuery.refresh()}
         />
       </Show>
 
@@ -172,43 +216,10 @@ export function KvRowsSection({
         </DomainDataSection>
       </Show>
 
-      <Block direction="row" gap="xs" wrap={true}>
-        <Show when={cursor !== null}>
-          <Link
-            class="page-action-link"
-            href={rowsHref(scope, { limit, startsWith, transactions })}
-          >
-            First page
-          </Link>
-          <Link
-            class="page-action-link"
-            href={rowsHref(scope, {
-              cursor: previousCursor,
-              cursorTrail: previousCursorTrail,
-              limit,
-              startsWith,
-              transactions,
-            })}
-          >
-            Previous page
-          </Link>
-        </Show>
-        <Show when={rowsQuery.data?.hasMore && nextCursor}>
-          <Button asChild>
-            <Link
-              href={rowsHref(scope, {
-                cursor: nextCursor,
-                cursorTrail: [...cursorTrail, cursor ?? ""],
-                limit,
-                startsWith,
-                transactions,
-              })}
-            >
-              Next page
-            </Link>
-          </Button>
-        </Show>
-      </Block>
+      {renderRowsPager(
+        { cursor, cursorTrail, limit, scope, startsWith, transactions },
+        { hasMore: rowsQuery.data?.hasMore === true, nextCursor },
+      )}
     </Block>
   );
 }
@@ -216,7 +227,7 @@ export function KvRowsSection({
 function formatTransactionDetail(transaction: KvTransaction) {
   return [
     transaction.mode ?? "--",
-    `started ${transaction.startedAt ? formatTimestamp(transaction.startedAt) : "--"}`,
+    `started ${hasText(transaction.startedAt) ? formatTimestamp(transaction.startedAt) : "--"}`,
     `${transaction.operationsCount === undefined ? "--" : formatNumber(transaction.operationsCount)} operations`,
   ].join(" · ");
 }
@@ -241,21 +252,21 @@ const transactionColumns: readonly DataTableColumn<KvTransaction>[] = [
   },
 ];
 
-export function KvTransactionsSection({ scope }: { scope: KvResourceScope }) {
+export function KvTransactionsSection({ scope }: { readonly scope: KvResourceScope }) {
   const query = createKvTransactionsQuery(scope);
   const transactions = query.data ?? [];
 
   return (
     <DomainDataSection id="kv-active-transactions" title="Active transactions">
       <Block direction="column" gap="sm">
-        <Show when={query.loading && !query.data}>
+        <Show when={query.loading}>
           <QueryLoadingState description="Loading active KV transactions..." />
         </Show>
         <Show when={query.error}>
           <QueryErrorState
             title="Unable to load active KV transactions"
             error={query.error}
-            onRetry={() => query.refresh()}
+            onRetry={() => void query.refresh()}
           />
         </Show>
         <Show when={query.data && transactions.length === 0}>
@@ -283,9 +294,9 @@ export function KvTransactionsSection({ scope }: { scope: KvResourceScope }) {
 }
 
 export interface KvValueLookupResultProps {
-  lookup: { key: string; keyEncoding: KvKeyEncoding };
-  routeFamily: number;
-  scope: KvResourceScope;
+  readonly lookup: { readonly key: string; readonly keyEncoding: KvKeyEncoding };
+  readonly routeFamily: number;
+  readonly scope: KvResourceScope;
 }
 
 /** Reads one exact key; rendered only once a key has been submitted. */
@@ -302,7 +313,7 @@ export function KvValueLookupResult({ lookup, routeFamily, scope }: KvValueLooku
         <QueryErrorState
           title="Unable to look up committed KV value"
           error={valueQuery.error}
-          onRetry={() => valueQuery.refresh()}
+          onRetry={() => void valueQuery.refresh()}
         />
       </Show>
       <Show when={valueResult && !valueResult.found}>
@@ -311,7 +322,7 @@ export function KvValueLookupResult({ lookup, routeFamily, scope }: KvValueLooku
           description="No current committed value exists for this exact key."
         />
       </Show>
-      <Show when={valueResult?.found && valueResult.value}>
+      <Show when={valueResult?.found === true && valueResult.value}>
         <DomainDataSection
           id="kv-exact-key-result"
           title="Exact key result"

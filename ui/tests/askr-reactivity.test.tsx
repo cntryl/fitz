@@ -14,12 +14,12 @@ afterEach(() => {
 
 it("keeps a focused row attached to its record and uses its refreshed value", () => {
   // Arrange
-  type Row = { id: string; value: string };
+  type Row = Readonly<{ id: string; value: string }>;
   const columns: DataTableColumn<Row>[] = [
     { id: "value", header: "Value", cellComponent: ({ row }) => <button>{row.value}</button> },
   ];
   const getKey = (row: Row) => row.id;
-  const onRowClick = vi.fn();
+  const onRowClick = vi.fn<() => void>();
   const view = render(() => {
     const rows = state([
       { id: "a", value: "First" },
@@ -27,7 +27,11 @@ it("keeps a focused row attached to its record and uses its refreshed value", ()
     ]);
     return (
       <div>
-        <button onClick={() => rows.set(([a, b]) => [{ ...b, value: "Updated" }, a])}>
+        <button
+          onClick={() => {
+            rows.set(([a, b]) => [{ ...b, value: "Updated" }, a]);
+          }}
+        >
           Refresh
         </button>
         <DataTable
@@ -41,7 +45,7 @@ it("keeps a focused row attached to its record and uses its refreshed value", ()
     );
   });
   try {
-    const second = view.root.querySelectorAll("td button")[1] as HTMLButtonElement;
+    const second = view.root.querySelectorAll<HTMLButtonElement>("td button")[1];
     second.focus();
 
     // Act
@@ -127,9 +131,9 @@ it("updates the stream offset field when paging on the same resource", async () 
   );
 
   // Assert
-  await vi.waitFor(() =>
-    expect(new URLSearchParams(window.location.search).get("fromOffset")).toBe("50"),
-  );
+  await vi.waitFor(() => {
+    expect(new URLSearchParams(window.location.search).get("fromOffset")).toBe("50");
+  });
   expect(offset()).toBe("50");
 });
 
@@ -147,12 +151,16 @@ it("keeps KV edits across section changes and resets them on a new filter", asyn
 
   // Act
   navigate(path + "?rows=1&transactions=1", { scroll: "preserve" });
-  await vi.waitFor(() => expect(window.location.search).toContain("transactions=1"));
+  await vi.waitFor(() => {
+    expect(window.location.search).toContain("transactions=1");
+  });
   expect(prefix().value).toBe("draft");
   navigate(path + "?rows=1&startsWith=applied", { scroll: "preserve" });
 
   // Assert
-  await vi.waitFor(() => expect(prefix().value).toBe("applied"));
+  await vi.waitFor(() => {
+    expect(prefix().value).toBe("applied");
+  });
 });
 
 it("clears the previous KV lookup when the family changes", async () => {
@@ -172,7 +180,9 @@ it("clears the previous KV lookup when the family changes", async () => {
 
   // Act
   navigate("/admin/8/kv/default/ops/primary", { scroll: "preserve" });
-  await vi.waitFor(() => expect(window.location.pathname).toBe("/admin/8/kv/default/ops/primary"));
+  await vi.waitFor(() => {
+    expect(window.location.pathname).toBe("/admin/8/kv/default/ops/primary");
+  });
 
   // Assert
   expect(root.querySelector<HTMLInputElement>("#kv-exact-key")?.value).toBe("");

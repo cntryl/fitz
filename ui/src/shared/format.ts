@@ -1,3 +1,4 @@
+import { hasText, isPresent } from "@/shared/present";
 /** A missing or non-finite value renders as a placeholder, never as NaN. */
 export function formatNumber(value: number) {
   return Number.isFinite(value) ? new Intl.NumberFormat("en-US").format(value) : "--";
@@ -19,7 +20,7 @@ function formatDateTime(date: Date) {
 }
 
 export function formatTimestamp(value?: string) {
-  if (!value) {
+  if (!hasText(value)) {
     return "Unknown";
   }
 
@@ -33,7 +34,7 @@ export function formatTimestamp(value?: string) {
 }
 
 export function formatTimestampMs(value?: number | null) {
-  if (value == null || !Number.isFinite(value) || value <= 0) {
+  if (!isPresent(value) || !Number.isFinite(value) || value <= 0) {
     return "Unknown";
   }
 
@@ -41,7 +42,7 @@ export function formatTimestampMs(value?: number | null) {
 }
 
 export function formatRelativeTime(value?: string, reference = Date.now()) {
-  if (!value) {
+  if (!hasText(value)) {
     return "Unknown";
   }
 

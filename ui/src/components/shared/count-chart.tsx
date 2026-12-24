@@ -2,17 +2,17 @@ import { createPlot } from "@askrjs/charts";
 import { formatCount, formatNumber } from "@/shared/format";
 
 interface CountRow {
-  label: string;
-  count: number;
-  tone?: "warning" | "danger";
+  readonly label: string;
+  readonly count: number;
+  readonly tone?: "warning" | "danger";
 }
 
 interface CountChartProps {
-  title: string;
-  description?: string;
-  headingLevel: 2 | 3;
-  unit: string;
-  rows: readonly CountRow[];
+  readonly title: string;
+  readonly description?: string;
+  readonly headingLevel: 2 | 3;
+  readonly unit: string;
+  readonly rows: readonly CountRow[];
 }
 
 const Counts = createPlot<CountRow>();

@@ -1,5 +1,3 @@
-import type { FetchResult } from "@askrjs/fetch";
-
 export type AppApiErrorCode =
   | "badRequest"
   | "unauthenticated"
@@ -11,8 +9,17 @@ export type AppApiErrorCode =
   | "unknown";
 
 export interface ServiceRequestOptions {
-  signal?: AbortSignal;
-  timeout?: number;
+  readonly signal?: Readonly<AbortSignal>;
+  readonly timeout?: number;
+}
+
+/** What the helpers below read from a client result; a `FetchResult` is one. */
+export interface ServiceResponse<Data = unknown> {
+  readonly data?: Data | null;
+  readonly error?: unknown;
+  readonly kind?: string;
+  readonly ok: boolean;
+  readonly status: number;
 }
 
 export class AppApiError extends Error {
@@ -37,7 +44,7 @@ function errorCodeForStatus(status: number): AppApiErrorCode {
   return "unknown";
 }
 
-function errorMessage<T>(response: FetchResult<T>, fallbackMessage: string) {
+function errorMessage<T>(response: ServiceResponse<T>, fallbackMessage: string) {
   if (response.ok) return fallbackMessage;
   if (typeof response.error === "object" && response.error !== null) {
     // The broker answers `{ "error": "..." }`; transport failures are `Error` objects.
@@ -48,7 +55,7 @@ function errorMessage<T>(response: FetchResult<T>, fallbackMessage: string) {
 }
 
 // Service boundary helper: unwrap FetchResult<T> before data leaves services.
-export function unwrapResponse<T>(response: FetchResult<T>, fallbackMessage: string): T {
+export function unwrapResponse<T>(response: ServiceResponse<T>, fallbackMessage: string): T {
   if (response.ok && response.data !== null && response.data !== undefined) {
     return response.data;
   }
@@ -64,7 +71,7 @@ export function unwrapResponse<T>(response: FetchResult<T>, fallbackMessage: str
   );
 }
 
-export function ensureResponseOk<T>(response: FetchResult<T>, fallbackMessage: string) {
+export function ensureResponseOk<T>(response: ServiceResponse<T>, fallbackMessage: string) {
   if (response.ok) {
     return;
   }

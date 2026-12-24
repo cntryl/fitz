@@ -14,7 +14,7 @@
     "install:browsers": "playwright install chromium",
     "check:generated": "askr generate ../public/openapi.yml -o ./src/adapters/generated --check",
     "type-check": "tsc --noEmit",
-    "lint": "vp lint",
+    "lint": "vp lint --deny-warnings",
     "fmt": "vp fmt",
     "fmt:check": "vp fmt --check",
     "gen": "npm run gen:adapters && npm run fmt",

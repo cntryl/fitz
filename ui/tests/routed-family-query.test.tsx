@@ -97,9 +97,9 @@ describe("routed family query binding", () => {
 
       // Act
       navigate(`/admin/8/queue/default/ops/${destinationResource}`, { scroll: "preserve" });
-      await vi.waitFor(() =>
-        expect(window.location.pathname).toBe(`/admin/8/queue/default/ops/${destinationResource}`),
-      );
+      await vi.waitFor(() => {
+        expect(window.location.pathname).toBe(`/admin/8/queue/default/ops/${destinationResource}`);
+      });
       await renderedQuery?.refresh();
 
       // Assert

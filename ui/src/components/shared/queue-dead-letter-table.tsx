@@ -6,11 +6,11 @@ import type { DeadLetterMessage } from "@/features/queue/queue-models";
 import { formatTimestamp } from "@/shared/format";
 
 export interface QueueDeadLetterTableProps {
-  messages: DeadLetterMessage[];
-  pendingAction?: "replay" | "purge" | null;
-  pendingMessageId?: number | null;
-  onPurge?: (message: DeadLetterMessage) => void | Promise<void>;
-  onReplay?: (message: DeadLetterMessage) => void | Promise<void>;
+  readonly messages: readonly DeadLetterMessage[];
+  readonly pendingAction?: "replay" | "purge" | null;
+  readonly pendingMessageId?: number | null;
+  readonly onPurge?: (message: DeadLetterMessage) => void;
+  readonly onReplay?: (message: DeadLetterMessage) => void;
 }
 
 export default function QueueDeadLetterTable({
@@ -20,7 +20,7 @@ export default function QueueDeadLetterTable({
   pendingAction = null,
   pendingMessageId = null,
 }: QueueDeadLetterTableProps) {
-  const hasActions = Boolean(onReplay || onPurge);
+  const hasActions = onReplay !== undefined || onPurge !== undefined;
   const columns: readonly DataTableColumn<DeadLetterMessage>[] = [
     {
       id: "message",
@@ -53,7 +53,9 @@ export default function QueueDeadLetterTable({
                     variant="secondary"
                     aria-busy={pendingAction === "replay" && pendingMessageId === row.messageId}
                     aria-label={`Replay message ${row.messageId}`}
-                    onPress={() => onReplay(row)}
+                    onPress={() => {
+                      onReplay(row);
+                    }}
                     disabled={pendingMessageId === row.messageId}
                   >
                     <RefreshCwIcon size={15} />
@@ -67,7 +69,9 @@ export default function QueueDeadLetterTable({
                     variant="destructive"
                     aria-busy={pendingAction === "purge" && pendingMessageId === row.messageId}
                     aria-label={`Purge message ${row.messageId}`}
-                    onPress={() => onPurge(row)}
+                    onPress={() => {
+                      onPurge(row);
+                    }}
                     disabled={pendingMessageId === row.messageId}
                   >
                     <Trash2Icon size={15} />

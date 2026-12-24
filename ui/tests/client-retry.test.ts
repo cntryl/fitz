@@ -20,7 +20,7 @@ function answer(status: number, error: string) {
 }
 
 function stubBroker(respond: () => Response) {
-  const broker = vi.fn(async (_request: Request) => respond());
+  const broker = vi.fn((_request: Pick<Request, "url">) => Promise.resolve().then(respond));
   vi.stubGlobal("fetch", broker);
   return broker;
 }
@@ -92,7 +92,7 @@ describe("admin client retries", () => {
     // Act
     const failure = await purge().then(
       () => "purged",
-      (error: Error) => error.message,
+      (error: Readonly<Error>) => error.message,
     );
 
     // Assert
@@ -110,7 +110,7 @@ describe("admin client retries", () => {
     // Act
     const failure = await purge().then(
       () => "purged",
-      (error: Error) => error.message,
+      (error: Readonly<Error>) => error.message,
     );
 
     // Assert
@@ -124,7 +124,7 @@ describe("admin client retries", () => {
     const { queueService } = await import("@/features/queue/queue-service");
 
     // Act
-    await queueService.listDeadLetters(resourceRef).catch(() => undefined);
+    await queueService.listDeadLetters(resourceRef).catch(() => {});
 
     // Assert
     expect(broker).toHaveBeenCalledTimes(3);
@@ -146,7 +146,7 @@ describe("admin client error messages", () => {
       // Act
       const failure = await queueService[change](resourceRef, 7, 1).then(
         () => "changed",
-        (error: Error) => error.message,
+        (error: Readonly<Error>) => error.message,
       );
 
       // Assert
@@ -156,26 +156,28 @@ describe("admin client error messages", () => {
 
   it("shows the broker's message when sign-in is rate limited", async () => {
     // Arrange
-    vi.stubGlobal("fetch", async (request: Request) =>
-      request.url.endsWith("/features")
-        ? new Response(
-            JSON.stringify({
-              admin_auth_mode: "protected",
-              admin_auth_required: true,
-              admin_oidc_enabled: false,
-              route_families: [],
-              route_families_wildcard: false,
-            }),
-            { status: 200, headers: { "content-type": "application/json" } },
-          )
-        : answer(429, "Too many login attempts"),
+    vi.stubGlobal("fetch", (request: Pick<Request, "url">) =>
+      Promise.resolve(
+        request.url.endsWith("/features")
+          ? new Response(
+              JSON.stringify({
+                admin_auth_mode: "protected",
+                admin_auth_required: true,
+                admin_oidc_enabled: false,
+                route_families: [],
+                route_families_wildcard: false,
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            )
+          : answer(429, "Too many login attempts"),
+      ),
     );
     const { sessionService } = await import("@/features/session/session-service");
 
     // Act
     const failure = await sessionService.signIn({ password: "secret", username: "root" }).then(
       () => "signed in",
-      (error: Error) => error.message,
+      (error: Readonly<Error>) => error.message,
     );
 
     // Assert

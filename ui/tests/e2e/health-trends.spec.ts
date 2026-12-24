@@ -16,7 +16,7 @@ test("keeps the last successful reading when the next stats request fails", asyn
   await expect(page.getByText("Stale", { exact: true })).toBeVisible();
   await expect(reading).toHaveText(firstRead);
   await expect(trends.getByText("1 snapshot")).toBeVisible();
-  await expect(trends.getByRole("group", { name: /over time/ })).toHaveCount(0);
+  await expect(trends.getByRole("group", { name: /over time/u })).toHaveCount(0);
 });
 
 test("tracks refreshed counts and clears chart history on a family switch", async ({ page }) => {
@@ -37,14 +37,14 @@ test("tracks refreshed counts and clears chart history on a family switch", asyn
   );
   await page.goto("/admin/1");
   const trends = page.getByRole("region", { name: "Health trends" });
-  await expect(trends.getByRole("button", { name: /Queue backlog/ })).toContainText("12");
+  await expect(trends.getByRole("button", { name: /Queue backlog/u })).toContainText("12");
   await expect(trends.getByText("1 snapshot")).toBeVisible();
 
   backlog = 27;
   await page.clock.fastForward(10_000);
   const plot = trends.getByRole("group", { name: "Queue backlog over time" });
   await expect(plot).toBeVisible();
-  await expect(trends.getByRole("button", { name: /Queue backlog/ })).toContainText("27 +15");
+  await expect(trends.getByRole("button", { name: /Queue backlog/u })).toContainText("27 +15");
   await expect(trends).toContainText("+15 since");
   await expect(trends).toContainText("Peak 27");
   await plot.press("ArrowRight");
@@ -54,19 +54,19 @@ test("tracks refreshed counts and clears chart history on a family switch", asyn
   await expect(trends.getByRole("table").getByRole("cell")).toHaveText(["12", "27"]);
   await trends.getByRole("button", { name: "Hide data" }).click();
 
-  await trends.getByRole("button", { name: /Pending RPCs/ }).press("Enter");
+  await trends.getByRole("button", { name: /Pending RPCs/u }).press("Enter");
   await expect(trends.getByRole("group", { name: "Pending RPCs over time" })).toBeVisible();
   await expect(trends).toContainText("Peak 4");
   await expect(trends.getByText("2 snapshots")).toBeVisible();
 
   backlog = 8;
   await page.getByRole("button", { name: "Refresh overview" }).click();
-  await expect(trends.getByRole("button", { name: /Queue backlog/ })).toContainText("8 -4");
+  await expect(trends.getByRole("button", { name: /Queue backlog/u })).toContainText("8 -4");
   await expect(trends.getByText("3 snapshots")).toBeVisible();
 
   await page.getByRole("button", { name: "Route Family selector" }).click();
   await page.getByRole("menuitem", { name: "Route Family 2" }).click();
   await expect(page).toHaveURL("/admin/2");
   await expect(trends.getByText("1 snapshot")).toBeVisible();
-  await expect(trends.getByRole("group", { name: /over time/ })).toHaveCount(0);
+  await expect(trends.getByRole("group", { name: /over time/u })).toHaveCount(0);
 });

@@ -1,3 +1,4 @@
+import { hasText } from "@/shared/present";
 type FitzLogLevel = "debug" | "info" | "warn" | "error";
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
@@ -8,7 +9,7 @@ function parseLogLevel(value: string | undefined): FitzLogLevel {
     return value;
   }
 
-  if (value) {
+  if (hasText(value)) {
     throw new Error(
       `Invalid VITE_FITZ_LOG_LEVEL value "${value}". Expected debug, info, warn, or error.`,
     );
@@ -18,7 +19,7 @@ function parseLogLevel(value: string | undefined): FitzLogLevel {
 }
 
 function parseTimeoutMs(value: string | undefined) {
-  if (!value) {
+  if (!hasText(value)) {
     return DEFAULT_REQUEST_TIMEOUT_MS;
   }
 
@@ -34,7 +35,7 @@ function parseTimeoutMs(value: string | undefined) {
 }
 
 export function parseDashboardPollIntervalMs(value: string | undefined) {
-  if (!value) {
+  if (!hasText(value)) {
     return DEFAULT_DASHBOARD_POLL_INTERVAL_MS;
   }
 

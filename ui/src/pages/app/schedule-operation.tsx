@@ -24,10 +24,12 @@ import TitledCell from "@/components/shared/titled-cell";
 import { currentRouteFamilySegment } from "@/shared/navigation/domains";
 import { formatDurationSeconds, formatTimestamp } from "@/shared/format";
 import { routeNames } from "@/shared/navigation/route-names";
+import type { DeepReadonly } from "@/shared/types";
+import type { ScheduleExecutionObservation } from "@/adapters";
 
 const RESOURCE_SCHEDULE_LIMIT = 100;
 
-function MissedRows(props: { rows: ScheduleMissedObservation[] }) {
+function MissedRows(props: DeepReadonly<{ readonly rows: readonly ScheduleMissedObservation[] }>) {
   return (
     <Show
       when={props.rows.length > 0}
@@ -67,6 +69,55 @@ function MissedRows(props: { rows: ScheduleMissedObservation[] }) {
   );
 }
 
+function renderTiming(
+  scheduleRow: Readonly<ScheduleExecutionObservation> | undefined,
+  pendingCount: number,
+  missedTruncated: boolean,
+) {
+  const timingMetric = scheduleTimingMetric(scheduleRow?.next_run);
+
+  return (
+    <DomainFacts
+      id="schedule-operation-timing"
+      title="Schedule timing"
+      items={[
+        { label: "Cron", value: scheduleRow?.cron ?? "unset" },
+        {
+          label: timingMetric.label,
+          value: timingMetric.value,
+          title: timingMetric.caption,
+        },
+        { label: "Delivery mode", value: scheduleRow?.delivery_mode ?? "--" },
+        { label: "Last handoff", value: formatScheduleTimestamp(scheduleRow?.last_run) },
+        {
+          label: "Pending handoffs",
+          value: missedTruncated ? `${pendingCount}+` : pendingCount,
+          title: missedTruncated ? "Observation list reached the API cap" : undefined,
+        },
+      ]}
+    />
+  );
+}
+
+function renderMissedHandoffs(
+  missedRows: DeepReadonly<ScheduleMissedObservation[]>,
+  missedTruncated: boolean,
+) {
+  return (
+    <DomainDataSection
+      id="schedule-missed-handoffs-section"
+      title="Pending and missed handoffs"
+      actions={
+        missedTruncated ? (
+          <Badge variant="warning">Observation sample reached {RESOURCE_SCHEDULE_LIMIT}</Badge>
+        ) : undefined
+      }
+    >
+      <MissedRows rows={missedRows} />
+    </DomainDataSection>
+  );
+}
+
 export default function ScheduleOperationPage() {
   const route = currentRoute();
   const { area, realm, resource, operation } = routeNames(route);
@@ -79,14 +130,13 @@ export default function ScheduleOperationPage() {
   const scheduleRow = data?.executionObservations.observations[0];
   const missedRows = data?.missedHandoffs.observations ?? [];
   const missedTruncated = missedRows.length >= RESOURCE_SCHEDULE_LIMIT;
-  const timingMetric = scheduleTimingMetric(scheduleRow?.next_run);
   const [runNowOpen, setRunNowOpen] = state(false);
   const runNow = createRunScheduleNowMutation({ ...ref, routeFamily: currentRouteFamilySegment() });
 
   async function confirmRun() {
     if (runNow.pending) return;
     try {
-      await runNow.execute(undefined);
+      await runNow.execute();
       setRunNowOpen(false);
     } catch {
       // Keep the confirmation open with the mutation error for retry.
@@ -104,13 +154,15 @@ export default function ScheduleOperationPage() {
             busy: runNow.pending,
             disabled: runNow.pending || !scheduleRow,
             label: runNow.pending ? "Running…" : "Run now",
-            onPress: () => setRunNowOpen(true),
+            onPress: () => {
+              setRunNowOpen(true);
+            },
           }}
           secondaryAction={{
             busy: query.refreshing,
             disabled: query.refreshing || runNow.pending,
             label: "Refresh schedule",
-            onPress: () => query.refresh(),
+            onPress: () => void query.refresh(),
           }}
           status={queryHeaderStatus(
             query,
@@ -128,7 +180,7 @@ export default function ScheduleOperationPage() {
           <QueryErrorState
             title="Unable to load schedule"
             error={query.error}
-            onRetry={() => query.refresh()}
+            onRetry={() => void query.refresh()}
           />
         </Show>
 
@@ -138,43 +190,13 @@ export default function ScheduleOperationPage() {
               <QueryRefreshingState description="Refreshing schedule..." />
             </Show>
 
-            <DomainFacts
-              id="schedule-operation-timing"
-              title="Schedule timing"
-              items={[
-                { label: "Cron", value: scheduleRow?.cron ?? "unset" },
-                {
-                  label: timingMetric.label,
-                  value: timingMetric.value,
-                  title: timingMetric.caption,
-                },
-                { label: "Delivery mode", value: scheduleRow?.delivery_mode ?? "--" },
-                { label: "Last handoff", value: formatScheduleTimestamp(scheduleRow?.last_run) },
-                {
-                  label: "Pending handoffs",
-                  value: missedTruncated ? `${missedRows.length}+` : missedRows.length,
-                  title: missedTruncated ? "Observation list reached the API cap" : undefined,
-                },
-              ]}
-            />
+            {renderTiming(scheduleRow, missedRows.length, missedTruncated)}
 
             <Block direction="row" gap="sm">
               <ScheduleRunNowResult result={runNow.result} />
             </Block>
 
-            <DomainDataSection
-              id="schedule-missed-handoffs-section"
-              title="Pending and missed handoffs"
-              actions={
-                missedTruncated ? (
-                  <Badge variant="warning">
-                    Observation sample reached {RESOURCE_SCHEDULE_LIMIT}
-                  </Badge>
-                ) : undefined
-              }
-            >
-              <MissedRows rows={missedRows} />
-            </DomainDataSection>
+            {renderMissedHandoffs(missedRows, missedTruncated)}
           </Block>
         </Show>
         <ScheduleRunNowDialog
@@ -187,7 +209,7 @@ export default function ScheduleOperationPage() {
             if (!open && runNow.error) runNow.reset();
             setRunNowOpen(open);
           }}
-          onRunAction={confirmRun}
+          onRunAction={() => void confirmRun()}
         />
       </Block>
     </DomainPageFrame>

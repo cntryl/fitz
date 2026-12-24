@@ -11,8 +11,8 @@ import {
 import { queueResourceQueryKey } from "./queue-resource-query";
 
 export interface DeadLetterAction {
-  kind: "replay" | "purge";
-  message: DeadLetterMessage;
+  readonly kind: "replay" | "purge";
+  readonly message: DeadLetterMessage;
 }
 
 export function affectedQueueKeys(resourceRef: QueueResourceRef, family: string) {

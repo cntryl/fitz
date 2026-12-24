@@ -97,9 +97,9 @@ const queueAreaQuery = defineQuery<
 });
 
 interface QueueDeadLettersQueryInput {
-  family: string;
-  filters: DeadLetterFilters;
-  resourceRef: QueueResourceRef;
+  readonly family: string;
+  readonly filters: DeadLetterFilters;
+  readonly resourceRef: QueueResourceRef;
 }
 
 const queueDeadLettersQuery = defineQuery<QueueDeadLettersQueryInput, DeadLetterList>({

@@ -1,27 +1,28 @@
 import type { DomainHeaderProps } from "./domain-header";
+import { hasText, isPresent } from "@/shared/present";
 
 type QueryHeaderStatus = NonNullable<DomainHeaderProps["status"]>;
 
 export interface QueryPresentationState {
-  data?: unknown;
-  error?: unknown;
-  loading?: boolean;
-  refreshing?: boolean;
-  stale?: boolean;
+  readonly data?: unknown;
+  readonly error?: unknown;
+  readonly loading?: boolean;
+  readonly refreshing?: boolean;
+  readonly stale?: boolean;
 }
 
 export interface QueryReadyStatus {
-  label?: string;
-  tone?: QueryHeaderStatus["tone"];
+  readonly label?: string;
+  readonly tone?: QueryHeaderStatus["tone"];
 }
 
 type QueryFreshnessStatus = NonNullable<QueryHeaderStatus["freshness"]>;
 
 function queryFreshnessBadge(query: QueryPresentationState): QueryFreshnessStatus | undefined {
-  if (query.refreshing) return { label: "Refreshing", tone: "info" };
-  if (query.error) return { label: "Update unavailable", tone: "warning" };
-  if (query.stale) return { label: "Stale", tone: "warning" };
-  if (query.loading) return { label: "Updating", tone: "info" };
+  if (query.refreshing === true) return { label: "Refreshing", tone: "info" };
+  if (isPresent(query.error)) return { label: "Update unavailable", tone: "warning" };
+  if (query.stale === true) return { label: "Stale", tone: "warning" };
+  if (query.loading === true) return { label: "Updating", tone: "info" };
   return undefined;
 }
 
@@ -38,9 +39,9 @@ export function queryHeaderStatus(
   if (hasData) {
     const freshness = queryFreshnessBadge(query);
 
-    if (ready.label || freshness) {
+    if (hasText(ready.label) || freshness) {
       return {
-        ...(ready.label ? { label: ready.label, tone: ready.tone ?? "success" } : {}),
+        ...(hasText(ready.label) ? { label: ready.label, tone: ready.tone ?? "success" } : {}),
         ...(freshness ? { freshness } : {}),
       };
     }
@@ -48,23 +49,23 @@ export function queryHeaderStatus(
     return undefined;
   }
 
-  if (query.loading || query.refreshing) {
+  if (query.loading === true || query.refreshing === true) {
     return {
       label: "Loading",
       tone: "info",
     };
   }
 
-  if (query.error) return { label: "Unavailable", tone: "warning" };
+  if (isPresent(query.error)) return { label: "Unavailable", tone: "warning" };
   return undefined;
 }
 
 export function queryFreshness(query: QueryPresentationState) {
   const hasData = hasQueryData(query);
 
-  if (query.refreshing) return "Refreshing";
-  if (query.error) return hasData ? "Stale" : "Unavailable";
-  if (query.stale) return "Stale";
-  if (query.loading || !hasData) return "Loading";
+  if (query.refreshing === true) return "Refreshing";
+  if (isPresent(query.error)) return hasData ? "Stale" : "Unavailable";
+  if (query.stale === true) return "Stale";
+  if (query.loading === true || !hasData) return "Loading";
   return "Live";
 }

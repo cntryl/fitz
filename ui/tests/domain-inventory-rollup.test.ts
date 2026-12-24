@@ -127,7 +127,9 @@ describe("domain inventory rollup", () => {
       },
     ]);
   });
+});
 
+describe("domain inventory rollup: structural scopes", () => {
   it("preserves structural realms and areas that contain no resources", () => {
     expect(
       realmRollupRows(rows, [

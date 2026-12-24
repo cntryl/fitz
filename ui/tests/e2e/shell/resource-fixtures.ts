@@ -1,16 +1,17 @@
 import type { DiagnosticSnapshot } from "@/adapters";
+import type { DeepReadonly } from "../../readonly";
 import { scenarioNow, scenarioTime } from "./api-fixtures";
 
-export type ResourceScope = {
+export type ResourceScope = Readonly<{
   area: string;
   realm: string;
   resource: string;
   routeFamily?: number;
-};
+}>;
 
 export type ResourceDomain = "kv" | "lease" | "notice" | "rpc" | "schedule" | "stream";
 
-export function parseResourceScope(segments: string[]): ResourceScope | null {
+export function parseResourceScope(segments: readonly string[]): ResourceScope | null {
   if (segments.length < 9) {
     return null;
   }
@@ -77,7 +78,7 @@ export function leaseSearchRowsFixture(
 export function resourceDetailFixture(
   domain: ResourceDomain,
   scope: ResourceScope,
-  diagnostics: DiagnosticSnapshot,
+  diagnostics: DeepReadonly<DiagnosticSnapshot>,
 ) {
   if (domain === "kv") {
     return {
@@ -173,7 +174,7 @@ export function resourceDetailFixture(
 export function resourceTimelineFixture(
   domain: string,
   scope: ResourceScope,
-  diagnostics: DiagnosticSnapshot,
+  diagnostics: DeepReadonly<DiagnosticSnapshot>,
 ) {
   return {
     area: scope.area,
@@ -269,14 +270,16 @@ export function scheduleMissedHandoffsFixture(scope: ResourceScope) {
   };
 }
 
-export function rpcCallsFixture(options: {
-  area: string;
-  limit: number;
-  operation?: string | null;
-  realm: string;
-  resource: string;
-  routeFamily?: number;
-}) {
+export function rpcCallsFixture(
+  options: Readonly<{
+    area: string;
+    limit: number;
+    operation?: string | null;
+    realm: string;
+    resource: string;
+    routeFamily?: number;
+  }>,
+) {
   const operation = options.operation ?? "GetStatus";
 
   return {
@@ -319,13 +322,15 @@ export function rpcCallsFixture(options: {
   };
 }
 
-export function streamRecordsFixture(options: {
-  area: string;
-  limit: number;
-  realm: string;
-  resource: string;
-  routeFamily?: number;
-}) {
+export function streamRecordsFixture(
+  options: Readonly<{
+    area: string;
+    limit: number;
+    realm: string;
+    resource: string;
+    routeFamily?: number;
+  }>,
+) {
   return {
     area: options.area,
     has_more: false,

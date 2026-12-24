@@ -112,5 +112,5 @@ test("should_redirect_to_login_after_logout_completes", async ({ page }) => {
   await page.goto("/logout");
 
   // Assert
-  await expect(page).toHaveURL(/\/login$/);
+  await expect(page).toHaveURL(/\/login$/u);
 });

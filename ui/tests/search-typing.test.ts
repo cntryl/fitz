@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-const searchAdminState = vi.hoisted(() => vi.fn());
+const searchAdminState = vi.hoisted(() =>
+  vi.fn<(request: Readonly<{ query: string; cursor?: string }>) => Promise<{ results: never[] }>>(),
+);
 vi.mock("@/features/search/search-service", () => ({
   searchService: { searchAdminState },
 }));

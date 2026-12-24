@@ -3,6 +3,7 @@ import DomainInventoryPage from "@/components/shared/domain-inventory-page";
 import type { DomainResourceMetricColumn } from "@/components/shared/domain-resource-inventory-table";
 import { createResourceInventoryQuery } from "@/features/resource/resource-query";
 import { formatNumber } from "@/shared/format";
+import { isPresent } from "@/shared/present";
 
 function maybeCount(value: number | undefined) {
   return value === undefined ? "--" : formatNumber(value);
@@ -32,9 +33,9 @@ const rpcMetricColumns: readonly DomainResourceMetricColumn[] = [
     header: "Slowest worker avg ms",
     width: "20%",
     cell: (row) =>
-      row.slowestWorkerAverageLatencyMs == null
-        ? "--"
-        : row.slowestWorkerAverageLatencyMs.toFixed(1),
+      isPresent(row.slowestWorkerAverageLatencyMs)
+        ? row.slowestWorkerAverageLatencyMs.toFixed(1)
+        : "--",
     sortValue: (row) => row.slowestWorkerAverageLatencyMs,
   },
 ];

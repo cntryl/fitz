@@ -9,58 +9,58 @@ export type AdminSearchDomain =
   | "rpc";
 
 export interface AdminSearchRequest {
-  area?: string;
+  readonly area?: string;
   /** nextCursor of one domain, sent with that domain. */
-  cursor?: string;
+  readonly cursor?: string;
   /** Wait this long before asking, for a search that follows typing. */
-  delayMs?: number;
-  domain?: AdminSearchDomain;
+  readonly delayMs?: number;
+  readonly domain?: AdminSearchDomain;
   /** Exact lookup by id, sent with an empty query. */
-  id?: string;
-  limit?: number;
-  operation?: string;
-  query: string;
-  realm?: string;
-  resource?: string;
-  routeFamily?: string;
+  readonly id?: string;
+  readonly limit?: number;
+  readonly operation?: string;
+  readonly query: string;
+  readonly realm?: string;
+  readonly resource?: string;
+  readonly routeFamily?: string;
 }
 
 export interface AdminSearchResult {
-  area?: string;
-  domain: string;
-  health?: string;
-  href: string;
-  id: string;
-  kind: string;
-  matchedFields: string[];
-  metadata: Record<string, string>;
-  operation?: string;
-  realm?: string;
-  resource?: string;
-  routeFamily?: string;
-  summary: string;
-  title: string;
+  readonly area?: string;
+  readonly domain: string;
+  readonly health?: string;
+  readonly href: string;
+  readonly id: string;
+  readonly kind: string;
+  readonly matchedFields: readonly string[];
+  readonly metadata: Readonly<Record<string, string>>;
+  readonly operation?: string;
+  readonly realm?: string;
+  readonly resource?: string;
+  readonly routeFamily?: string;
+  readonly summary: string;
+  readonly title: string;
 }
 
 export interface AdminSearchDomainPage {
-  domain: string;
+  readonly domain: string;
   /** Set when the domain may hold more matches. */
-  nextCursor?: string;
+  readonly nextCursor?: string;
   /** Why some of the domain was not searched. */
-  unavailable?: string;
+  readonly unavailable?: string;
 }
 
 export interface AdminSearchResults {
   /** The `answerKey` of the request that this answers. */
-  asked?: string;
-  domain?: string;
-  domains: AdminSearchDomainPage[];
+  readonly asked?: string;
+  readonly domain?: string;
+  readonly domains: readonly AdminSearchDomainPage[];
   /** Set when this answers a lookup by id and not a search of names. */
-  id?: string;
-  limit: number;
-  query: string;
-  results: AdminSearchResult[];
-  routeFamily?: string;
-  total: number;
-  truncated: boolean;
+  readonly id?: string;
+  readonly limit: number;
+  readonly query: string;
+  readonly results: readonly AdminSearchResult[];
+  readonly routeFamily?: string;
+  readonly total: number;
+  readonly truncated: boolean;
 }

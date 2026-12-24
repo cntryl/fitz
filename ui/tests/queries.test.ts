@@ -129,6 +129,9 @@ describe("Data query layer", () => {
       noticeResourceRowsQueryKey(ref.realm, ref.area, ref.resource, 51, "1"),
     );
   });
+});
+
+describe("Data query layer: RPC, Stream and Schedule keys", () => {
   it("builds hierarchical RPC query keys", () => {
     const ref = {
       area: "ops",

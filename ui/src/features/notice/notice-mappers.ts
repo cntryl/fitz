@@ -16,8 +16,10 @@ import type {
   NoticeAreaResourceRows,
   NoticeResourceOperationRow,
 } from "./notice-models";
+import type { Mutable } from "@/shared/types";
+import type { DeepReadonly } from "@/shared/types";
 
-export function mapNoticeRealm(dto: RealmEntry): NoticeRealmSummary {
+export function mapNoticeRealm(dto: Readonly<RealmEntry>): NoticeRealmSummary {
   return {
     realm: dto.realm,
   };
@@ -26,7 +28,7 @@ export function mapNoticeRealm(dto: RealmEntry): NoticeRealmSummary {
 export function mapNoticeRealmAreaSummary(
   realm: string,
   area: string,
-  resources: ResourceEntry[],
+  resources: DeepReadonly<readonly ResourceEntry[]>,
 ): NoticeRealmAreaSummary {
   return {
     area,
@@ -37,7 +39,7 @@ export function mapNoticeRealmAreaSummary(
 
 export function mapNoticeRealmInventory(
   realm: string,
-  areas: NoticeRealmAreaSummary[],
+  areas: readonly NoticeRealmAreaSummary[],
 ): NoticeRealmInventory {
   return {
     realm,
@@ -48,7 +50,7 @@ export function mapNoticeRealmInventory(
 export function mapNoticeAreaResourceRows(
   realm: string,
   area: string,
-  resources: ResourceEntry[],
+  resources: DeepReadonly<readonly ResourceEntry[]>,
 ): NoticeAreaResourceRows {
   return {
     area,
@@ -57,7 +59,7 @@ export function mapNoticeAreaResourceRows(
   };
 }
 
-export function mapNoticeStats(dto: NoticeStats): NoticeStatsSummary {
+export function mapNoticeStats(dto: DeepReadonly<NoticeStats>): NoticeStatsSummary {
   return {
     publishesPerSecond: dto.publishes_per_second,
     deliveryDropsTotal: dto.delivery_drops_total,
@@ -68,15 +70,18 @@ export function mapNoticeStats(dto: NoticeStats): NoticeStatsSummary {
   };
 }
 
-export function mapNoticeOverview(realms: RealmEntry[], stats: NoticeStats): NoticeOverview {
+export function mapNoticeOverview(
+  realms: DeepReadonly<readonly RealmEntry[]>,
+  stats: DeepReadonly<NoticeStats>,
+): NoticeOverview {
   return {
-    realms: realms.map(mapNoticeRealm),
+    realms: realms.map((dto) => mapNoticeRealm(dto)),
     stats: mapNoticeStats(stats),
   };
 }
 
 export function mapNoticeDeliveryRow(
-  dto: NoticeDeliveryObservation,
+  dto: Readonly<NoticeDeliveryObservation>,
 ): NoticeDeliveryRows["observations"][number] {
   return {
     area: dto.area ?? "",
@@ -93,8 +98,13 @@ export function mapNoticeDeliveryRow(
 }
 
 export function mapNoticeDeliveryRows(
-  dto: NoticeDeliveryObservationList,
-  scope: { area: string; operation: string; realm: string; resource: string },
+  dto: DeepReadonly<NoticeDeliveryObservationList>,
+  scope: {
+    readonly area: string;
+    readonly operation: string;
+    readonly realm: string;
+    readonly resource: string;
+  },
 ): NoticeDeliveryRows {
   const prefix = `notice://${scope.realm}/${scope.area}/${scope.resource}/`;
   return {
@@ -110,17 +120,20 @@ export function mapNoticeDeliveryRows(
           observation.route.startsWith(prefix) &&
           observation.route.slice(prefix.length) === scope.operation,
       )
-      .map(mapNoticeDeliveryRow),
+      .map((observation) => mapNoticeDeliveryRow(observation)),
     realm: scope.realm,
     routeFamily: dto.route_family,
   };
 }
 
 export function mapNoticeResourceOperationRows(
-  dto: NoticeDeliveryObservationList,
-  scope: { area: string; realm: string; resource: string },
+  dto: DeepReadonly<NoticeDeliveryObservationList>,
+  scope: { readonly area: string; readonly realm: string; readonly resource: string },
 ): NoticeResourceOperationRows {
-  const aggregation = new Map<string, NoticeResourceOperationRow & { subscribers: Set<string> }>();
+  const aggregation = new Map<
+    string,
+    Mutable<NoticeResourceOperationRow> & { subscribers: Set<string> }
+  >();
 
   for (const observation of dto.observations) {
     if (
@@ -172,7 +185,7 @@ export function mapNoticeResourceOperationRows(
       rollingMessageCount: row.rollingMessageCount,
       latencyMs: row.latencyMs,
     }))
-    .sort((left, right) => left.operation.localeCompare(right.operation));
+    .toSorted((left, right) => left.operation.localeCompare(right.operation));
 
   return {
     area: scope.area,

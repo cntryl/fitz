@@ -5,6 +5,15 @@ import { diagnostics, systemOverview, topologyOverview } from "./page-smoke/fixt
 
 const mocks = pageSmokeMocks();
 
+const suggestion = (priority: number, endpoint: string) => ({
+  endpoint,
+  mcp_tool: { arguments: {}, name: "inspect_resource_detail" },
+  priority,
+  rationale: "Calls are waiting.",
+  remediation: "Check the workers.",
+  title: `Suggestion ${priority}`,
+});
+
 describe("admin infrastructure smoke tests", () => {
   it("renders the status-first dashboard sections", async () => {
     const { default: Home } = await import("@/pages/app/home");
@@ -96,16 +105,11 @@ describe("admin infrastructure smoke tests", () => {
     expect(root.querySelector('a[href="/admin/1/metrics"]')).toBeTruthy();
     expect(root.querySelector('a[href="/api/v1/queue/stats"]')).toBeTruthy();
   });
+});
+
+describe("admin infrastructure smoke tests: diagnostics actions", () => {
   it("links a suggested resource address to the admin page of its own route family", async () => {
     const resource = "/api/v1/7/rpc/realms/prod%20east/areas/api/resources/users";
-    const suggestion = (priority: number, endpoint: string) => ({
-      endpoint,
-      mcp_tool: { arguments: {}, name: "inspect_resource_detail" },
-      priority,
-      rationale: "Calls are waiting.",
-      remediation: "Check the workers.",
-      title: `Suggestion ${priority}`,
-    });
     const withSuggestions = {
       ...diagnostics,
       incident_summary: {
@@ -173,6 +177,9 @@ describe("admin infrastructure smoke tests", () => {
     );
     expect(root.textContent).toContain("fitz_rpc_latency_histogram");
   });
+});
+
+describe("admin infrastructure smoke tests: diagnostics search", () => {
   it("marks diagnostics partial when secondary inputs fail", async () => {
     const { default: DiagnosticsPage } = await import("@/pages/app/diagnostics");
     mocks.queryStates.metrics = mockQuery.error(
@@ -224,9 +231,7 @@ describe("admin infrastructure smoke tests", () => {
       "/admin/{family}/diagnostics",
       DiagnosticsPage,
     );
-    const input = root.querySelector(
-      'input[aria-label="Search diagnostics"]',
-    ) as HTMLInputElement | null;
+    const input = root.querySelector<HTMLInputElement>('input[aria-label="Search diagnostics"]');
     const form = root.querySelector('form[role="search"]');
 
     if (input) {

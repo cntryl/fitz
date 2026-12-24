@@ -99,9 +99,9 @@ async function scanCommittedPrefix(
 async function browseCommittedRows(
   scope: KvResourceScope,
   request: {
-    cursor?: string | null;
-    limit?: number;
-    startsWith?: string;
+    readonly cursor?: string | null;
+    readonly limit?: number;
+    readonly startsWith?: string;
   },
   options: RouteFamilyRequestOptions = {},
 ): Promise<KvRowsResult> {

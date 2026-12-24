@@ -4,7 +4,7 @@ import { createQueryTestRegistry, mockQuery } from "@askrjs/askr/testing";
 import { mountRoute } from "./page-smoke/harness";
 
 const ROUTED_QUERY_KEY = "test/page-smoke-runtime";
-const fetchRoutedQuery = async () => ({ source: "network" });
+const fetchRoutedQuery = () => Promise.resolve({ source: "network" });
 
 function RoutedQueryFixture() {
   const query = createQuery({

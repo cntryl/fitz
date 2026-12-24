@@ -1,4 +1,3 @@
-import type { FetchResult } from "@askrjs/fetch";
 import type { InventoryScope } from "@/features/resource/resource-service";
 import { apiParams, apiv1 } from "@/adapters";
 import {
@@ -6,6 +5,7 @@ import {
   ensureResponseOk,
   unwrapResponse,
   type ServiceRequestOptions,
+  type ServiceResponse,
 } from "@/shared/errors/api";
 import { apiRouteFamilySegment } from "@/shared/navigation/domains";
 import {
@@ -28,6 +28,7 @@ import type {
   QueueRealmDetail,
   QueueResourceRef,
 } from "./queue-models";
+import { hasText, isPresent } from "@/shared/present";
 
 export type { DeadLetterFilters, DeadLetterMessage, QueueResourceRef } from "./queue-models";
 
@@ -75,7 +76,7 @@ async function listDeadLetters(
     apiParams(
       {
         area: resourceRef.area,
-        family: filters.family == null ? family : apiRouteFamilySegment(filters.family),
+        family: isPresent(filters.family) ? apiRouteFamilySegment(filters.family) : family,
         realm: resourceRef.realm,
         resource: resourceRef.resource,
       },
@@ -92,14 +93,14 @@ async function listInventory(
 ): Promise<QueueInventory> {
   const { realm, area, after: _after, ...request } = options;
   const { family, requestOptions } = routeFamilyRequest(request);
-  if (!realm) {
+  if (!hasText(realm)) {
     const { realms } = unwrapResponse(
       await apiv1.listQueueRealms(apiParams({ family }, requestOptions)),
       "Unable to load queue realms for inventory",
     );
-    return { domain: "queue", realms: realms.map(({ realm }) => ({ realm, areas: [] })) };
+    return { domain: "queue", realms: realms.map((entry) => ({ realm: entry.realm, areas: [] })) };
   }
-  if (!area) {
+  if (!hasText(area)) {
     const { areas } = unwrapResponse(
       await apiv1.listQueueAreas(apiParams({ family, realm }, requestOptions)),
       `Unable to load queue areas for ${realm}`,
@@ -107,7 +108,10 @@ async function listInventory(
     return {
       domain: "queue",
       realms: [
-        { realm, areas: areas.map(({ area }) => ({ area, resources: [], resourceEntries: [] })) },
+        {
+          realm,
+          areas: areas.map((entry) => ({ area: entry.area, resources: [], resourceEntries: [] })),
+        },
       ],
     };
   }
@@ -115,7 +119,7 @@ async function listInventory(
     await apiv1.listQueueResources(apiParams({ area, family, realm }, requestOptions)),
     `Unable to load queue resources for ${realm}/${area}`,
   );
-  const resourceEntries = resources.map(mapQueueResource);
+  const resourceEntries = resources.map((dto) => mapQueueResource(dto));
   return {
     domain: "queue",
     realms: [
@@ -130,7 +134,7 @@ async function listInventory(
 }
 
 // Without an answer from the broker, the change may or may not have taken effect.
-function ensureDeadLetterChange<T>(response: FetchResult<T>, action: "replay" | "purge") {
+function ensureDeadLetterChange<T>(response: ServiceResponse<T>, action: "replay" | "purge") {
   if (
     !response.ok &&
     response.kind !== "http" &&

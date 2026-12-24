@@ -80,9 +80,22 @@ const healthyDiagnostics = {
   waiter_count: 0,
 };
 
-beforeEach(() => {
-  vi.clearAllMocks();
+const queueOperationalDto = {
+  complete_success_total: 3,
+  enqueue_success_total: 8,
+  in_rate_per_second: 1.5,
+  messages_dead_lettered: 0,
+  messages_delayed: 1,
+  messages_inflight: 2,
+  messages_ready: 3,
+  messages_total: 6,
+  oldest_backlog_age_seconds: 30,
+  out_rate_per_second: 0.5,
+  status: "falling_behind",
+  subscriptions_active: 2,
+};
 
+function stubKvAnswers() {
   mocks.apiv1.listKvRealms.mockResolvedValue({
     ok: true,
     status: 200,
@@ -93,14 +106,26 @@ beforeEach(() => {
     status: 200,
     data: { areas: [{ area: "ops" }] },
   });
-  mocks.apiv1.listKvInventory.mockImplementation(async ({ query }) => ({
-    ok: true,
-    status: 200,
-    data: {
-      entries: [{ resource: query.area ? "primary" : query.realm ? "ops" : "default" }],
-      next_after: null,
-    },
-  }));
+  mocks.apiv1.listKvInventory.mockImplementation(
+    ({ query }: Readonly<{ query: Readonly<{ area?: string; realm?: string }> }>) =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        data: {
+          entries: [
+            {
+              resource:
+                (query.area ?? "") === ""
+                  ? (query.realm ?? "") === ""
+                    ? "default"
+                    : "ops"
+                  : "primary",
+            },
+          ],
+          next_after: null,
+        },
+      }),
+  );
   mocks.apiv1.listKvResources.mockResolvedValue({
     ok: true,
     status: 200,
@@ -160,6 +185,9 @@ beforeEach(() => {
       route_family: 7,
     },
   });
+}
+
+function stubLeaseAnswers() {
   mocks.apiv1.listLeaseRealms.mockResolvedValue({
     ok: true,
     status: 200,
@@ -196,34 +224,18 @@ beforeEach(() => {
       ],
     },
   });
-  mocks.apiv1.searchStreamRecords.mockResolvedValue({
+  mocks.apiv1.searchLeaseOwnership.mockResolvedValue({
     ok: true,
     status: 200,
     data: {
-      area: "ops",
-      from_offset: 3,
-      has_more: false,
+      items: [],
       limit: 10,
-      realm: "default",
-      records: [],
-      resource: "events",
       route_family: 7,
     },
   });
-  mocks.apiv1.readStreamResourceRecords.mockResolvedValue({
-    ok: true,
-    status: 200,
-    data: {
-      area: "ops",
-      from_offset: 0,
-      has_more: false,
-      limit: 10,
-      realm: "default",
-      records: [],
-      resource: "events",
-      route_family: 7,
-    },
-  });
+}
+
+function stubScheduleAnswers() {
   mocks.apiv1.listScheduleAreas.mockResolvedValue({
     ok: true,
     status: 200,
@@ -292,15 +304,9 @@ beforeEach(() => {
       triggered_at: "2026-05-21T13:00:00.000Z",
     },
   });
-  mocks.apiv1.searchLeaseOwnership.mockResolvedValue({
-    ok: true,
-    status: 200,
-    data: {
-      items: [],
-      limit: 10,
-      route_family: 7,
-    },
-  });
+}
+
+function stubNoticeAnswers() {
   mocks.apiv1.searchNoticeDeliveries.mockResolvedValue({
     ok: true,
     status: 200,
@@ -331,6 +337,9 @@ beforeEach(() => {
       ],
     },
   });
+}
+
+function stubRpcAnswers() {
   mocks.apiv1.searchRpcCalls.mockResolvedValue({
     ok: true,
     status: 200,
@@ -402,6 +411,37 @@ beforeEach(() => {
       workers_registered: 2,
     },
   });
+}
+
+function stubStreamAnswers() {
+  mocks.apiv1.searchStreamRecords.mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: {
+      area: "ops",
+      from_offset: 3,
+      has_more: false,
+      limit: 10,
+      realm: "default",
+      records: [],
+      resource: "events",
+      route_family: 7,
+    },
+  });
+  mocks.apiv1.readStreamResourceRecords.mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: {
+      area: "ops",
+      from_offset: 0,
+      has_more: false,
+      limit: 10,
+      realm: "default",
+      records: [],
+      resource: "events",
+      route_family: 7,
+    },
+  });
   mocks.apiv1.listStreamAreas.mockResolvedValue({
     ok: true,
     status: 200,
@@ -452,6 +492,9 @@ beforeEach(() => {
       watermark: 10,
     },
   });
+}
+
+function stubAdminSearchAnswers() {
   mocks.apiv1.searchAdminState.mockResolvedValue({
     ok: true,
     status: 200,
@@ -483,22 +526,9 @@ beforeEach(() => {
       truncated: false,
     },
   });
+}
 
-  const queueOperationalDto = {
-    complete_success_total: 3,
-    enqueue_success_total: 8,
-    in_rate_per_second: 1.5,
-    messages_dead_lettered: 0,
-    messages_delayed: 1,
-    messages_inflight: 2,
-    messages_ready: 3,
-    messages_total: 6,
-    oldest_backlog_age_seconds: 30,
-    out_rate_per_second: 0.5,
-    status: "falling_behind",
-    subscriptions_active: 2,
-  };
-
+function stubQueueAnswers() {
   mocks.apiv1.listQueueRealms.mockResolvedValue({
     ok: true,
     status: 200,
@@ -574,6 +604,9 @@ beforeEach(() => {
       ],
     },
   });
+}
+
+function stubQueueRollupAnswers() {
   mocks.apiv1.getQueueRealm.mockResolvedValue({
     ok: true,
     status: 200,
@@ -613,7 +646,9 @@ beforeEach(() => {
       realm: "default",
     },
   });
+}
 
+function stubQueueResourceAnswers() {
   mocks.apiv1.getQueueResource.mockResolvedValue({
     ok: true,
     status: 200,
@@ -683,4 +718,18 @@ beforeEach(() => {
       summary: "Snapshots match",
     },
   });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  stubKvAnswers();
+  stubLeaseAnswers();
+  stubScheduleAnswers();
+  stubNoticeAnswers();
+  stubRpcAnswers();
+  stubStreamAnswers();
+  stubAdminSearchAnswers();
+  stubQueueAnswers();
+  stubQueueRollupAnswers();
+  stubQueueResourceAnswers();
 });

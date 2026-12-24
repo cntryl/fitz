@@ -15,7 +15,7 @@ import type {
 } from "./stream-models";
 
 async function getInventoryPage(
-  scope: { after?: string; area?: string; realm?: string },
+  scope: { readonly after?: string; readonly area?: string; readonly realm?: string },
   options: RouteFamilyRequestOptions = {},
 ): Promise<StreamInventoryPage> {
   const { family, requestOptions } = routeFamilyRequest(options);

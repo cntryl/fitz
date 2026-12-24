@@ -75,12 +75,12 @@ export function queueResourceComparisonQueryKey(
 }
 
 interface QueueResourceQueryInput {
-  family: string;
-  resourceRef: QueueResourceRef;
+  readonly family: string;
+  readonly resourceRef: QueueResourceRef;
 }
 
 interface QueueResourceComparisonQueryInput extends QueueResourceQueryInput {
-  againstResourceRef: QueueResourceComparisonSide["scope"];
+  readonly againstResourceRef: QueueResourceComparisonSide["scope"];
 }
 
 const queueResourceQuery = defineQuery<QueueResourceQueryInput, QueueResourceDetail>({

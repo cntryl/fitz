@@ -19,6 +19,9 @@ import type { RpcCallObservation } from "@/adapters";
 import { createRpcOperationQuery } from "@/features/rpc/rpc-query";
 import { formatDisplayValue, formatNumber, formatTimestamp } from "@/shared/format";
 import { routeNames } from "@/shared/navigation/route-names";
+import { hasText, isPresent } from "@/shared/present";
+import type { DeepReadonly } from "@/shared/types";
+import type { RpcOperationDetail } from "@/adapters";
 
 function parseLimit(value: string | null) {
   const parsed = Number(value ?? 50);
@@ -26,7 +29,7 @@ function parseLimit(value: string | null) {
 }
 
 function formatLatency(value: number | null | undefined) {
-  return value == null ? "--" : `${formatNumber(value)} ms`;
+  return isPresent(value) ? `${formatNumber(value)} ms` : "--";
 }
 
 function formatObservationState(value: string) {
@@ -37,9 +40,9 @@ function formatObservationState(value: string) {
     .join(" ");
 }
 
-function formatObservedAt(row: RpcCallObservation) {
-  if (row.submitted_at) return `Submitted ${formatTimestamp(row.submitted_at)}`;
-  if (row.registered_at) return `Registered ${formatTimestamp(row.registered_at)}`;
+function formatObservedAt(row: Readonly<RpcCallObservation>) {
+  if (hasText(row.submitted_at)) return `Submitted ${formatTimestamp(row.submitted_at)}`;
+  if (hasText(row.registered_at)) return `Registered ${formatTimestamp(row.registered_at)}`;
   return "Observed at --";
 }
 
@@ -72,7 +75,9 @@ const callColumns: readonly DataTableColumn<RpcCallObservation>[] = [
   },
 ];
 
-function RpcCallEvidenceList(props: { rows: RpcCallObservation[] }) {
+function RpcCallEvidenceList(
+  props: DeepReadonly<{ readonly rows: readonly RpcCallObservation[] }>,
+) {
   return (
     <DataTable<RpcCallObservation>
       ariaLabel="Live call evidence"
@@ -80,12 +85,84 @@ function RpcCallEvidenceList(props: { rows: RpcCallObservation[] }) {
       columns={callColumns}
       getKey={(row, index) =>
         row.correlation_id ??
-        (row.worker_session_id
+        (hasText(row.worker_session_id)
           ? JSON.stringify([row.worker_session_id, row.registered_at])
           : "anonymous-" + index)
       }
       rows={props.rows}
     />
+  );
+}
+
+function renderRouteEvidence(
+  loaded: DeepReadonly<RpcOperationDetail>,
+  limit: number | undefined,
+  rows: DeepReadonly<readonly RpcCallObservation[]>,
+  refreshing: boolean,
+) {
+  return (
+    <Block direction="column" gap="sm">
+      <Show when={refreshing}>
+        <QueryRefreshingState description="Refreshing RPC operation..." />
+      </Show>
+      <DomainFacts
+        id="rpc-operation-facts"
+        title="Current route"
+        items={[
+          { label: "Pending calls", value: formatNumber(loaded.requests_pending) },
+          {
+            label: "Matching worker registrations",
+            value: formatNumber(loaded.workers_registered),
+          },
+          {
+            label: "Slowest worker average",
+            value:
+              loaded.workers_registered === 0
+                ? "--"
+                : formatLatency(loaded.slowest_worker_average_latency_ms),
+          },
+        ]}
+      />
+      <details class="domain-evidence-disclosure">
+        <summary>Worker averages and handled counts</summary>
+        <CountChart
+          title="Workers by average latency"
+          description="The under 5 ms group includes workers that have not handled a request."
+          headingLevel={2}
+          unit="worker"
+          rows={[
+            { label: "Under 5 ms", count: loaded.worker_latency_buckets.under_5ms },
+            { label: "5 to <25 ms", count: loaded.worker_latency_buckets.under_25ms },
+            { label: "25 to <100 ms", count: loaded.worker_latency_buckets.under_100ms },
+            {
+              label: "100 ms and over",
+              count: loaded.worker_latency_buckets.over_100ms,
+              tone: "warning",
+            },
+          ]}
+        />
+        <p title="Wildcard registrations prevent exact operation attribution.">
+          Handled by exact live workers{" "}
+          <strong>{formatDisplayValue(loaded.requests_handled_by_live_workers ?? "--")}</strong>
+        </p>
+      </details>
+      <DomainDataSection
+        id="rpc-live-call-evidence"
+        title="Live call evidence"
+        actions={
+          limit !== undefined && rows.length >= limit ? (
+            <Badge variant="warning">Observation sample reached {limit}</Badge>
+          ) : undefined
+        }
+      >
+        <Show when={rows.length === 0} fallback={<RpcCallEvidenceList rows={rows} />}>
+          <QueryCompactEmptyState
+            title="No live calls"
+            description="No live RPC call evidence is currently visible."
+          />
+        </Show>
+      </DomainDataSection>
+    </Block>
   );
 }
 
@@ -110,11 +187,11 @@ export default function RpcOperationPage() {
             busy: query.refreshing,
             disabled: query.refreshing,
             label: "Refresh operation",
-            onPress: () => query.refresh(),
+            onPress: () => void query.refresh(),
           }}
           status={queryHeaderStatus(
             query,
-            detail?.requests_pending ? { label: "Pending calls", tone: "info" } : {},
+            (detail?.requests_pending ?? 0) > 0 ? { label: "Pending calls", tone: "info" } : {},
           )}
         />
         <Show when={!data && query.loading}>
@@ -124,76 +201,11 @@ export default function RpcOperationPage() {
           <QueryErrorState
             title="Unable to load RPC operation"
             error={query.error}
-            onRetry={() => query.refresh()}
+            onRetry={() => void query.refresh()}
           />
         </Show>
         <Show when={detail}>
-          {(detail) => (
-            <Block direction="column" gap="sm">
-              <Show when={query.refreshing}>
-                <QueryRefreshingState description="Refreshing RPC operation..." />
-              </Show>
-              <DomainFacts
-                id="rpc-operation-facts"
-                title="Current route"
-                items={[
-                  { label: "Pending calls", value: formatNumber(detail.requests_pending) },
-                  {
-                    label: "Matching worker registrations",
-                    value: formatNumber(detail.workers_registered),
-                  },
-                  {
-                    label: "Slowest worker average",
-                    value:
-                      detail.workers_registered === 0
-                        ? "--"
-                        : formatLatency(detail.slowest_worker_average_latency_ms),
-                  },
-                ]}
-              />
-              <details class="domain-evidence-disclosure">
-                <summary>Worker averages and handled counts</summary>
-                <CountChart
-                  title="Workers by average latency"
-                  description="The under 5 ms group includes workers that have not handled a request."
-                  headingLevel={2}
-                  unit="worker"
-                  rows={[
-                    { label: "Under 5 ms", count: detail.worker_latency_buckets.under_5ms },
-                    { label: "5 to <25 ms", count: detail.worker_latency_buckets.under_25ms },
-                    { label: "25 to <100 ms", count: detail.worker_latency_buckets.under_100ms },
-                    {
-                      label: "100 ms and over",
-                      count: detail.worker_latency_buckets.over_100ms,
-                      tone: "warning",
-                    },
-                  ]}
-                />
-                <p title="Wildcard registrations prevent exact operation attribution.">
-                  Handled by exact live workers{" "}
-                  <strong>
-                    {formatDisplayValue(detail.requests_handled_by_live_workers ?? "--")}
-                  </strong>
-                </p>
-              </details>
-              <DomainDataSection
-                id="rpc-live-call-evidence"
-                title="Live call evidence"
-                actions={
-                  data && rows.length >= data.calls.limit ? (
-                    <Badge variant="warning">Observation sample reached {data.calls.limit}</Badge>
-                  ) : undefined
-                }
-              >
-                <Show when={rows.length === 0} fallback={<RpcCallEvidenceList rows={rows} />}>
-                  <QueryCompactEmptyState
-                    title="No live calls"
-                    description="No live RPC call evidence is currently visible."
-                  />
-                </Show>
-              </DomainDataSection>
-            </Block>
-          )}
+          {(loaded) => renderRouteEvidence(loaded, data?.calls.limit, rows, query.refreshing)}
         </Show>
       </Block>
     </DomainPageFrame>

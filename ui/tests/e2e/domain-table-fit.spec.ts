@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { ReadonlyPage } from "../readonly";
+import { expect, test } from "@playwright/test";
 import { normalizedAdminApiSegments, scenarioTime } from "./shell/api-fixtures";
 import { mockResourceDetailApis } from "./shell/resource-mocks";
 
@@ -12,7 +13,7 @@ const viewports = [
 ];
 
 /** Long identifiers are the worst case for table width, so every fixture uses them. */
-async function mockLongIdentifierRows(page: Page) {
+async function mockLongIdentifierRows(page: ReadonlyPage) {
   await page.route("**/api/v1/**", async (route) => {
     const segments = normalizedAdminApiSegments(new URL(route.request().url()).pathname);
     const [, , domain] = segments;
@@ -92,7 +93,7 @@ async function mockLongIdentifierRows(page: Page) {
   });
 }
 
-async function expectTableFits(page: Page, sectionId: string, longText: string) {
+async function expectTableFits(page: ReadonlyPage, sectionId: string, longText: string) {
   const wrap = page.locator(`[aria-labelledby="${sectionId}"] .domain-table-wrap`);
   await expect(wrap.locator('[data-slot="table"]')).toBeVisible();
   await expect(wrap).toContainText(longText);

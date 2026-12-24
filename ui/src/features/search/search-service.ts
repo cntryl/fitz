@@ -2,9 +2,10 @@ import { apiQuery, apiv1 } from "@/adapters";
 import { unwrapResponse, type ServiceRequestOptions } from "@/shared/errors/api";
 import { mapAdminSearchResponse } from "./search-mappers";
 import type { AdminSearchRequest, AdminSearchResults } from "./search-models";
+import { hasText } from "@/shared/present";
 
 function routeFamilyParam(routeFamily: string | undefined) {
-  return routeFamily || undefined;
+  return hasText(routeFamily) ? routeFamily : undefined;
 }
 
 async function searchAdminState(

@@ -5,7 +5,7 @@ import { kvRows, streamResource } from "./page-smoke/fixtures";
 
 const mocks = pageSmokeMocks();
 
-function linkQuery(root: Element, label: string) {
+function linkQuery(root: Pick<Element, "querySelectorAll">, label: string) {
   const link = Array.from(root.querySelectorAll("a")).find(
     (anchor) => anchor.textContent?.trim() === label,
   );
@@ -89,7 +89,9 @@ describe("evidence links keep the sections already on screen", () => {
     expect(previousPage.get("transactions")).toBe("1");
     expect(previousPage.get("cursor")).toBe("cursor-1");
   });
+});
 
+describe("evidence links keep the sections already on screen: KV rows", () => {
   it("keeps inspected KV transactions when advancing rows", async () => {
     // Arrange
     const { default: KvResourcePage } = await import("@/pages/app/kv-resource");
@@ -166,7 +168,9 @@ describe("evidence links keep the sections already on screen", () => {
       expect(root.textContent).toContain("Active transactions");
     });
   });
+});
 
+describe("evidence links keep the sections already on screen: Stream records", () => {
   it("continues Stream records where the broker stopped on an empty page", async () => {
     // Arrange
     const { default: StreamResourcePage } = await import("@/pages/app/stream-resource");

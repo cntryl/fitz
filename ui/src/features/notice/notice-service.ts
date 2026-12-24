@@ -26,11 +26,11 @@ import type {
 const NOTICE_INVENTORY_CONCURRENCY = 4;
 
 async function mapWithConcurrency<T, R>(
-  items: T[],
+  items: readonly T[],
   worker: (item: T) => Promise<R>,
   concurrency = 4,
 ): Promise<R[]> {
-  const results = Array.from<R | undefined>({ length: items.length });
+  const results: R[] = [];
   let index = 0;
 
   async function run() {
@@ -46,7 +46,7 @@ async function mapWithConcurrency<T, R>(
 
   await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, () => run()));
 
-  return results as R[];
+  return results;
 }
 
 async function getOverview(options: RouteFamilyRequestOptions = {}): Promise<NoticeOverview> {
@@ -141,9 +141,10 @@ async function searchOperationRows(
   options: ServiceRequestOptions = {},
 ): Promise<NoticeDeliveryRows> {
   const prefix = `notice://${request.realm}/${request.area}/${request.resource}/`;
-  const operation = request.operation?.startsWith(prefix)
-    ? request.operation.slice(prefix.length)
-    : (request.operation ?? "");
+  const operation =
+    request.operation?.startsWith(prefix) === true
+      ? request.operation.slice(prefix.length)
+      : (request.operation ?? "");
   const response = await searchDeliveries(
     {
       ...request,

@@ -15,8 +15,11 @@ import type {
   QueueResourceTimeline as QueueResourceTimelineModel,
   QueueResourceTimelineEvent as QueueResourceTimelineEventModel,
 } from "./queue-resource-models";
+import type { DeepReadonly } from "@/shared/types";
 
-export function mapQueueResourceDetail(dto: QueueResourceDetailDto): QueueResourceDetail {
+export function mapQueueResourceDetail(
+  dto: DeepReadonly<QueueResourceDetailDto>,
+): QueueResourceDetail {
   return {
     area: dto.area,
     realm: dto.realm,
@@ -37,7 +40,7 @@ export function mapQueueResourceDetail(dto: QueueResourceDetailDto): QueueResour
   };
 }
 
-export function mapQueueInflight(dto: QueueInflight): QueueInflightMessage {
+export function mapQueueInflight(dto: Readonly<QueueInflight>): QueueInflightMessage {
   return {
     area: dto.area,
     attempts: dto.attempts,
@@ -52,7 +55,7 @@ export function mapQueueInflight(dto: QueueInflight): QueueInflightMessage {
 }
 
 function mapQueueResourceTimelineEvent(
-  dto: ResourceTimelineEvent,
+  dto: Readonly<ResourceTimelineEvent>,
 ): QueueResourceTimelineEventModel {
   return {
     ageSeconds: dto.age_seconds ?? null,
@@ -71,7 +74,9 @@ function mapQueueResourceTimelineEvent(
   };
 }
 
-export function mapQueueResourceTimeline(dto: ResourceTimeline): QueueResourceTimelineModel {
+export function mapQueueResourceTimeline(
+  dto: DeepReadonly<ResourceTimeline>,
+): QueueResourceTimelineModel {
   return {
     area: dto.area,
     derived: dto.derived,
@@ -83,7 +88,7 @@ export function mapQueueResourceTimeline(dto: ResourceTimeline): QueueResourceTi
 }
 
 function mapQueueResourceComparisonScope(
-  scope: ResourceComparison["left"]["scope"],
+  scope: Readonly<ResourceComparison["left"]["scope"]>,
 ): QueueResourceComparisonScope {
   return {
     area: scope.area,
@@ -94,7 +99,7 @@ function mapQueueResourceComparisonScope(
 }
 
 function mapQueueResourceComparisonMetrics(
-  metrics: ResourceComparison["left"]["metrics"],
+  metrics: Readonly<ResourceComparison["left"]["metrics"]>,
 ): QueueResourceComparisonMetrics {
   return {
     ageSeconds: metrics.age_seconds ?? null,
@@ -109,7 +114,7 @@ function mapQueueResourceComparisonMetrics(
 }
 
 function mapQueueResourceComparisonSide(
-  side: ResourceComparison["left"],
+  side: DeepReadonly<ResourceComparison["left"]>,
 ): QueueResourceComparisonSide {
   return {
     metrics: mapQueueResourceComparisonMetrics(side.metrics),
@@ -117,7 +122,9 @@ function mapQueueResourceComparisonSide(
   };
 }
 
-export function mapQueueResourceComparison(dto: ResourceComparison): QueueResourceComparison {
+export function mapQueueResourceComparison(
+  dto: DeepReadonly<ResourceComparison>,
+): QueueResourceComparison {
   return {
     comparisonMode: dto.comparison_mode,
     derived: dto.derived,

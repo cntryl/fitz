@@ -1,4 +1,5 @@
 import type { AdminSearchResults } from "./search-models";
+import { hasText } from "@/shared/present";
 
 const domainLabels: Record<string, string> = {
   kv: "KV",
@@ -18,16 +19,16 @@ export function searchDomainLabel(domain: string) {
 /** What the results panel may claim: "nothing matches" only for a complete search. */
 export function describeSearch(search: AdminSearchResults) {
   const notes = search.domains
-    .filter((domain) => domain.unavailable)
+    .filter((domain) => hasText(domain.unavailable))
     .map((domain) => `${searchDomainLabel(domain.domain)}: ${domain.unavailable}`);
   const more = search.domains
-    .filter((domain) => domain.nextCursor)
+    .filter((domain) => hasText(domain.nextCursor))
     .map((domain) => searchDomainLabel(domain.domain));
   if (more.length > 0) {
     notes.push(`More matches in ${more.join(", ")}.`);
   }
 
-  const nothing = search.id
+  const nothing = hasText(search.id)
     ? `Nothing in memory has the id ${search.id}`
     : `No names start with ${search.query}`;
 

@@ -1,11 +1,12 @@
 import { formatRelativeTime, formatTimestamp } from "@/shared/format";
+import { hasText } from "@/shared/present";
 
 export function formatScheduleTimestamp(value?: string | null) {
-  return value ? formatTimestamp(value) : "--";
+  return hasText(value) ? formatTimestamp(value) : "--";
 }
 
 export function formatScheduleTiming(value?: string | null, reference = Date.now()) {
-  if (!value) return "No next run scheduled";
+  if (!hasText(value)) return "No next run scheduled";
 
   const timestamp = new Date(value).getTime();
   if (Number.isNaN(timestamp)) return value;
@@ -15,7 +16,7 @@ export function formatScheduleTiming(value?: string | null, reference = Date.now
 }
 
 export function scheduleTimingMetric(value?: string | null) {
-  if (!value) {
+  if (!hasText(value)) {
     return {
       label: "Next run",
       value: "No next run scheduled",

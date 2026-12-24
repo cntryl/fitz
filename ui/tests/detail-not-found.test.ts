@@ -63,19 +63,19 @@ describe("detail pages of a missing Route Family", () => {
 
   it.each(reads)("shows the broker's message on the %s detail page", async (_domain, read) => {
     // Arrange
-    vi.stubGlobal(
-      "fetch",
-      async () =>
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(
         new Response(JSON.stringify({ error: message }), {
           status: 404,
           headers: { "content-type": "application/json" },
         }),
+      ),
     );
 
     // Act
     const failure = await read().then(
       () => "loaded",
-      (error: Error) => error.message,
+      (error: Readonly<Error>) => error.message,
     );
 
     // Assert

@@ -5,9 +5,9 @@ import type { KvCommittedResourceScope, KvCommittedValueResult, KvKeyEncoding } 
 const kvValueQueries = queryScope("kv");
 
 interface KvValueQueryInput {
-  key: string;
-  keyEncoding: KvKeyEncoding;
-  scope: KvCommittedResourceScope;
+  readonly key: string;
+  readonly keyEncoding: KvKeyEncoding;
+  readonly scope: KvCommittedResourceScope;
 }
 
 export function kvValueQueryKey(

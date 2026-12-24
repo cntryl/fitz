@@ -1,38 +1,38 @@
 export interface SessionState {
-  authRequired?: boolean;
-  oidcEnabled?: boolean;
-  authenticated: boolean;
-  routeFamilies: string[];
-  routeFamiliesWildcard: boolean;
-  username: string;
+  readonly authRequired?: boolean;
+  readonly oidcEnabled?: boolean;
+  readonly authenticated: boolean;
+  readonly routeFamilies: readonly string[];
+  readonly routeFamiliesWildcard: boolean;
+  readonly username: string;
 }
 
 export interface LoginPayload {
-  username: string;
-  password: string;
+  readonly username: string;
+  readonly password: string;
 }
 
 export interface ActiveSession {
-  key: string;
-  connectedAt?: string;
-  idleSeconds?: number;
-  identityClaim?: string;
-  identityValue?: string;
-  messagesReceived?: number;
-  messagesSent?: number;
-  remoteAddress?: string;
-  routeFamily?: number;
-  serviceName?: string;
-  sessionId?: string;
-  subject?: string;
-  transport?: string;
+  readonly key: string;
+  readonly connectedAt?: string;
+  readonly idleSeconds?: number;
+  readonly identityClaim?: string;
+  readonly identityValue?: string;
+  readonly messagesReceived?: number;
+  readonly messagesSent?: number;
+  readonly remoteAddress?: string;
+  readonly routeFamily?: number;
+  readonly serviceName?: string;
+  readonly sessionId?: string;
+  readonly subject?: string;
+  readonly transport?: string;
 }
 
 export interface ActiveSessionsOverview {
-  sessions: ActiveSession[];
+  readonly sessions: readonly ActiveSession[];
 }
 
 export interface SignOutResult {
-  performed: boolean;
-  oidcEnabled?: boolean;
+  readonly performed: boolean;
+  readonly oidcEnabled?: boolean;
 }
