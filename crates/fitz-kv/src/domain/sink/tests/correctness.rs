@@ -119,8 +119,11 @@ fn should_roll_back_read_write_begin_when_response_cannot_be_delivered() {
     let result = sink.run_on_family_for_tests(family, move |runtime| {
         runtime.handle_actor_operation_frame(
             &request,
-            meta,
-            Instant::now(),
+            super::super::parked_commits::KvReply {
+                meta,
+                request_started: Instant::now(),
+                operation_started: Instant::now(),
+            },
             Instant::now(),
             crate::domain::KvMessage::Begin {
                 scope: KvResourceScope::new(family, "acme", "app", "users"),
@@ -164,8 +167,11 @@ fn should_roll_back_read_only_begin_when_response_cannot_be_delivered() {
     let result = sink.run_on_family_for_tests(family, move |runtime| {
         runtime.handle_actor_operation_frame(
             &request,
-            meta,
-            Instant::now(),
+            super::super::parked_commits::KvReply {
+                meta,
+                request_started: Instant::now(),
+                operation_started: Instant::now(),
+            },
             Instant::now(),
             crate::domain::KvMessage::Begin {
                 scope: KvResourceScope::new(family, "acme", "app", "users"),
@@ -515,6 +521,7 @@ fn should_reject_kv_request_when_source_and_destination_families_differ() {
                 mode: crate::domain::TxMode::ReadWrite,
             },
         )),
+        Instant::now(),
     );
 
     // Act
@@ -560,6 +567,7 @@ fn should_reject_kv_operation_when_decoded_family_differs_from_request() {
                 mode: crate::domain::TxMode::ReadWrite,
             },
         )),
+        Instant::now(),
     );
 
     // Act
@@ -600,6 +608,7 @@ fn should_reject_kv_subscription_before_allocating_family_state() {
                 subscriber: source.clone(),
             },
         )),
+        Instant::now(),
     );
 
     // Act

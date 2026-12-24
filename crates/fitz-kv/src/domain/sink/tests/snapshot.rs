@@ -501,15 +501,10 @@ fn should_reject_multi_resource_restore_without_expiring_idle_lock_on_earlier_ro
     .expect("begin active KV transaction");
     let _ = receive_frame(&locked_mailbox, "active begin ack envelope");
     sink.run_on_family_for_tests(family, |runtime| {
-        let key = super::super::locks::KvResourceLockKey::new(1, "acme", "jobs", "orders");
-        runtime
-            .core
-            .resource_locks
-            .get_mut(&key)
-            .expect("idle transaction owns its resource lock")
-            .last_activity = Instant::now()
-            .checked_sub(Duration::from_secs(120))
-            .expect("test clock supports a two-minute idle age");
+        runtime.core.actors[&7]
+            .activity_for_tx(1)
+            .expect("idle transaction is open")
+            .age_for_tests(Duration::from_secs(120));
     });
     let selector = crate::snapshot::SnapshotSelector::new(
         crate::snapshot::SnapshotDomain::Kv,

@@ -1,7 +1,9 @@
 //! Live KV transaction and latency projection for the admin read model.
 
-use crate::control::admin::AdminReadModel;
-use crate::control::admin::{KvLatencySnapshot, KvTransaction};
+use crate::control::admin::{
+    AdminReadModel, KvLatencySnapshot, KvTransaction, KvTransactionActivity, KvTransactionKey,
+};
+use crate::domain::TxMode;
 use parking_lot::Mutex;
 use std::collections::{HashMap, VecDeque};
 #[cfg(test)]
@@ -134,17 +136,19 @@ impl KvAdminProjection {
         }
     }
 
-    pub(crate) fn upsert_transaction(&self, transaction: KvTransaction) {
-        self.read_model.upsert_kv_transaction(transaction);
+    /// List a transaction that has just begun.
+    pub(crate) fn publish_transaction(
+        &self,
+        key: KvTransactionKey,
+        mode: TxMode,
+        activity: Arc<KvTransactionActivity>,
+    ) {
+        let begun = KvTransaction::begun(&key, mode);
+        self.read_model.publish_transaction(key, begun, activity);
     }
 
-    pub(crate) fn remove_transaction(&self, session_id: u64, tx_id: u64) {
-        self.read_model.remove_kv_transaction(session_id, tx_id);
-    }
-
-    pub(crate) fn remove_session_transactions(&self, session_id: u64) {
-        self.read_model
-            .remove_kv_transactions_for_session(session_id);
+    pub(crate) fn withdraw_transaction(&self, key: &KvTransactionKey) {
+        self.read_model.withdraw_transaction(key);
     }
 
     pub(crate) fn record_read_latency(&self, key: &KvResourceLockKey, latency_ms: f64) {

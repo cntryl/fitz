@@ -53,6 +53,9 @@ impl KvFamilyRuntime<'_> {
                 ),
             };
         }
+        if let Err(error) = self.ensure_scope_settled(scope) {
+            return KvResponse::Error { error };
+        }
         let cloud =
             self.core.sync_write_policy.is_cloud() || self.core.buffered_write_policy.is_cloud();
         match self
@@ -68,7 +71,10 @@ impl KvFamilyRuntime<'_> {
                     .retain(|key, _| !key.is_in_drop_scope(scope));
                 KvResponse::DropOk
             }
-            Err(error) => KvResponse::Error { error },
+            Err(error) => {
+                self.close_scope_if_unsettled(&error, scope.clone());
+                KvResponse::Error { error }
+            }
         }
     }
 }

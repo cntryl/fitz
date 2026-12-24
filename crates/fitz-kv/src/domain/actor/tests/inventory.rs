@@ -95,8 +95,7 @@ fn should_persist_inventory_estimate_after_commit_in_cloud_mode() {
         stored
             .as_deref()
             .expect("inventory estimate should be persisted even in cloud mode"),
-    )
-    .expect("decode persisted inventory estimate");
+    );
     assert_eq!(estimate.estimated_record_count, 1);
 }
 
@@ -159,7 +158,7 @@ fn should_mark_concurrent_insert_estimate_incomplete_without_conflicting() {
         crate::domain::inventory::encode_estimate(crate::domain::inventory::KvInventoryEstimate {
             estimated_record_count: 0,
             estimated_storage_bytes: 0,
-            estimate_complete: true,
+            coverage: crate::domain::inventory::KvEstimateCoverage::Complete,
         }),
     )
     .expect("seed complete inventory estimate");
@@ -213,13 +212,12 @@ fn should_mark_concurrent_insert_estimate_incomplete_without_conflicting() {
         .expect("read inventory metadata");
     let estimate = crate::domain::inventory::decode_estimate(
         stored.as_deref().expect("inventory estimate exists"),
-    )
-    .expect("decode inventory estimate");
+    );
 
     // Assert
     assert!(matches!(first_commit, KvResponse::CommitOk));
     assert!(matches!(second_commit, KvResponse::CommitOk));
-    assert!(!estimate.estimate_complete);
+    assert!(!estimate.is_complete());
 }
 
 #[test]
@@ -259,9 +257,8 @@ fn should_mark_inventory_incomplete_for_put_without_adding_a_hot_path_read() {
         ))
         .expect("read inventory estimate")
         .expect("incomplete estimate should be persisted");
-    let estimate =
-        crate::domain::inventory::decode_estimate(&encoded).expect("decode inventory estimate");
-    assert!(!estimate.estimate_complete);
+    let estimate = crate::domain::inventory::decode_estimate(&encoded);
+    assert!(!estimate.is_complete());
 }
 
 #[test]

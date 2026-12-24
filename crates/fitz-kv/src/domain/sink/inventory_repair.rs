@@ -1,8 +1,8 @@
 //! Retry of inventory estimate repairs after a failed post-commit update.
 //!
-//! A committed KV write whose estimate update failed leaves the persisted
-//! estimate stale but marked complete. The family keeps the resource until it
-//! persists the estimate as incomplete, which makes the admin path rescan.
+//! After a committed KV write whose estimate update failed, the family keeps the
+//! resource until the persisted estimate is marked as outdated, which makes the
+//! admin path count the rows again.
 
 use super::locks::KvResourceLockKey;
 use super::state::KvFamilyRuntime;
@@ -51,15 +51,17 @@ impl KvFamilyRuntime<'_> {
         // Estimates are best-effort bookkeeping; use the same companion policy
         // as the post-commit update rather than a synchronous write.
         let write_policy = KvActor::inventory_write_policy(self.core.sync_write_policy);
+        // One failure is enough to know. Every further attempt could wait for
+        // storage again while the family's requests wait behind it.
+        let mut failed = false;
         self.core
             .pending_inventory_repairs
             .retain(|_, (column_family, scope)| {
-                match KvActor::mark_inventory_incomplete(
-                    &store,
-                    *column_family,
-                    scope,
-                    write_policy,
-                ) {
+                if failed {
+                    return true;
+                }
+                match KvActor::mark_inventory_outdated(&store, *column_family, scope, write_policy)
+                {
                     Ok(()) => false,
                     Err(error) => {
                         tracing::warn!(
@@ -68,6 +70,7 @@ impl KvFamilyRuntime<'_> {
                             resource = %scope.resource,
                             "KV inventory estimate repair failed; will retry"
                         );
+                        failed = true;
                         true
                     }
                 }

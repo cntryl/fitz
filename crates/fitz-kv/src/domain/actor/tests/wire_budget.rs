@@ -1,12 +1,18 @@
 use super::*;
+use fitz_core::protocol::wire2::header::HEADER_LEN;
+
+/// An actor whose responses may carry 65,535 payload bytes.
+fn small_message_actor() -> KvActor {
+    test_actor().with_max_message_bytes(usize::from(u16::MAX) + HEADER_LEN)
+}
 
 #[test]
 fn should_bound_scan_response_to_one_wire_frame() {
     // Arrange
-    // KV scan responses have a domain payload limit in addition to their item
-    // cap. Every pair here is individually legal; only the aggregate exceeds
+    // The negotiated message size limits a page in addition to its item cap.
+    // Every pair here is individually legal; only the aggregate exceeds
     // the response limit.
-    let mut actor = test_actor();
+    let mut actor = small_message_actor();
     let scope = KvResourceScope::new(RouteFamily::new(1), "test", "kv", "wire-bounded-scan");
     let tx_id = begin_with_scope(&mut actor, scope.clone());
     let value = Bytes::from(vec![b'v'; 1024]);
@@ -45,7 +51,7 @@ fn should_bound_scan_response_to_one_wire_frame() {
     });
     assert!(
         u16::try_from(encoded.len()).is_ok(),
-        "scan response is {} bytes, past the {}-byte domain payload limit",
+        "scan response is {} bytes, past the {}-byte payload limit",
         encoded.len(),
         u16::MAX
     );
@@ -66,7 +72,7 @@ fn should_refuse_a_key_that_cannot_become_a_continuation_boundary() {
     // key would hand the client a page it can never resume past, silently
     // stranding every later key. This must fail loudly at the boundary
     // instead, exactly as an unencodable pair already does.
-    let mut actor = test_actor();
+    let mut actor = small_message_actor();
     let scope = KvResourceScope::new(RouteFamily::new(1), "test", "kv", "huge-key-resume");
     let tx_id = begin_with_scope(&mut actor, scope.clone());
     // Lexicographically first, so it lands on page one; a second key exists
@@ -123,16 +129,14 @@ fn should_refuse_a_key_that_cannot_become_a_continuation_boundary() {
 fn should_return_frame_valid_terminal_key_larger_than_continuation_limit() {
     // Arrange
     // A key only needs to fit a continuation request when another matching row
-    // remains. This key is deliberately one byte beyond that conservative
-    // boundary, but its PUT and the terminal SCAN response both remain valid
-    // KV response payload limit.
-    let mut actor = test_actor();
+    // remains. This one fits its PUT, but no request that also has an end key.
+    let mut actor = small_message_actor();
     let scope = KvResourceScope::new(RouteFamily::new(1), "test", "kv", "terminal-large-key");
     let tx_id = begin_with_scope(&mut actor, scope.clone());
-    let key_len = crate::domain::scan_wire_budget::kv_scan_continuation_max_key_bytes() + 1;
-    let terminal_key = Bytes::from(vec![b'z'; key_len]);
     let value = Bytes::from_static(b"v");
     let route = format!("kv://{}/{}/{}", scope.realm, scope.area, scope.resource);
+    let largest_resume_key = usize::from(u16::MAX) - 20 - route.len();
+    let terminal_key = Bytes::from(vec![b'z'; largest_resume_key - value.len()]);
     let put_payload_len = 20 + route.len() + terminal_key.len() + value.len();
     assert!(u16::try_from(put_payload_len).is_ok());
     assert!(matches!(
@@ -151,7 +155,7 @@ fn should_return_frame_valid_terminal_key_larger_than_continuation_limit() {
         scope,
         query: ScanQuery {
             start: None,
-            end: None,
+            end: Some(Bytes::from_static(b"zzzzzzzz~")),
             limit: None,
             reverse: false,
             start_exclusive: false,
@@ -184,7 +188,7 @@ fn should_keep_oversized_scan_pair_error_inside_one_wire_frame() {
     // `has_more` would read false too, leaving the client no way to detect
     // the gap. An explicit, retried-forever-safe error is the honest
     // response; only a direct GET can still return this particular value.
-    let mut actor = test_actor();
+    let mut actor = small_message_actor();
     let scope = KvResourceScope::new(RouteFamily::new(1), "test", "kv", "oversized-pair");
     let tx_id = begin_with_scope(&mut actor, scope.clone());
     // Invalid UTF-8 throughout, so lossy conversion expands every byte
@@ -232,7 +236,50 @@ fn should_keep_oversized_scan_pair_error_inside_one_wire_frame() {
         u16::MAX
     );
     assert!(
-        matches!(response, KvResponse::Error { .. }),
+        matches!(
+            response,
+            KvResponse::Error {
+                error: KvError::ReadResponseTooLarge
+            }
+        ),
         "an unencodable pair must be reported, got {response:?}"
     );
+}
+
+#[test]
+fn should_end_a_page_before_a_key_that_the_next_request_cannot_carry() {
+    // Arrange
+    let mut actor = small_message_actor();
+    let scope = KvResourceScope::new(RouteFamily::new(1), "test", "kv", "late-large-key");
+    let tx_id = begin_with_scope(&mut actor, scope.clone());
+    let large_key = Bytes::from(vec![b'b'; 65_400]);
+    for key in [
+        Bytes::from_static(b"a"),
+        large_key,
+        Bytes::from_static(b"c"),
+    ] {
+        assert!(matches!(
+            actor.handle(KvMessage::Put {
+                tx_id,
+                scope: scope.clone(),
+                key,
+                value: Bytes::from_static(b"v"),
+            }),
+            KvResponse::PutOk
+        ));
+    }
+    let query = ScanQuery {
+        start: None,
+        end: Some(Bytes::from(vec![b'z'; 200])),
+        limit: Some(2),
+        reverse: false,
+        start_exclusive: false,
+    };
+
+    // Act
+    let (keys, has_more) = scan_keys(&mut actor, tx_id, &scope, query);
+
+    // Assert
+    assert_eq!(keys, [&b"a"[..]]);
+    assert!(has_more);
 }

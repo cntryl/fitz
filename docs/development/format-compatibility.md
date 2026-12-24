@@ -22,6 +22,14 @@ bounds validation. See the [Wire 3 design](wire-format-3-design.md),
 For a wire-generation cutover, qualify all five SDKs, shared conformance,
 exact-candidate performance, and rollback.
 
+## KV inventory estimates
+
+The estimate row of a KV resource keeps its version and length. Its second byte
+was 0 for an incomplete estimate and 1 for a complete one. It can now also be 2:
+the count stopped after 10,000 rows, and counting again cannot improve it until
+the resource changes. Rolling back needs no conversion. An older broker reads 2
+as complete and shows 10,000 rows for the resource until the next write to it.
+
 ## Released wire format 2 (0.3.0; historical contract)
 
 Fitz 0.3.0 uses the fixed 15-byte header, structured CONNECT answered by

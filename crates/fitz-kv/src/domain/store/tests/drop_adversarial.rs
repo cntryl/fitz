@@ -12,7 +12,7 @@ use fitz_core::runtime::{Envelope, Mailbox, MailboxSink, Router};
 use std::time::Duration;
 
 struct RefreshDropOutcome {
-    ack_before_release: bool,
+    answer: Result<(), u16>,
     rows_present: bool,
     inventory_present: bool,
 }
@@ -30,8 +30,8 @@ fn drop_during_stalled_refresh(family_id: u32, route: &str) -> RefreshDropOutcom
     seed.put(
         key_layout::inventory_metadata_key("acme", "app", "rows"),
         crate::domain::inventory::encode_estimate(crate::domain::inventory::KvInventoryEstimate {
-            estimate_complete: false,
-            ..Default::default()
+            coverage: crate::domain::inventory::KvEstimateCoverage::Outdated,
+            ..crate::domain::inventory::KvInventoryEstimate::EMPTY
         }),
     )
     .unwrap();
@@ -76,30 +76,19 @@ fn drop_during_stalled_refresh(family_id: u32, route: &str) -> RefreshDropOutcom
         ),
     ))
     .unwrap();
-    let before_admin_release = inbox.receiver().recv_timeout(Duration::from_secs(2));
+    let response = inbox
+        .receiver()
+        .recv_timeout(Duration::from_secs(10))
+        .expect("DROP must answer while the refresh is still stalled");
     release_tx.send(()).unwrap();
-    let refresh = admin.join().unwrap();
-    let eventual = if before_admin_release.is_err() {
-        Some(
-            inbox
-                .receiver()
-                .recv_timeout(Duration::from_secs(5))
-                .unwrap(),
-        )
-    } else {
-        None
+    assert!(admin.join().unwrap().is_ok());
+    let payload = &response.payload::<FrameContext>().unwrap().payload;
+    let answer = match payload[0] {
+        0 => Ok(()),
+        _ => Err(crate::wire::error_codes::decode_error_body(payload)
+            .expect("error body")
+            .0),
     };
-
-    assert!(refresh.is_ok());
-    let response = before_admin_release
-        .as_ref()
-        .ok()
-        .or(eventual.as_ref())
-        .unwrap();
-    assert_eq!(
-        response.payload::<FrameContext>().unwrap().payload.as_ref(),
-        &[0]
-    );
     let tx = store.begin(1, TxMode::ReadOnly).unwrap();
     let rows_present = tx
         .get(&key_layout::encode_scoped_key(&prefix, b"key"))
@@ -115,7 +104,7 @@ fn drop_during_stalled_refresh(family_id: u32, route: &str) -> RefreshDropOutcom
     drop(store);
     crate::testkit::midge::shutdown_test_engine(engine);
     RefreshDropOutcome {
-        ack_before_release: before_admin_release.is_ok(),
+        answer,
         rows_present,
         inventory_present,
     }
@@ -128,22 +117,19 @@ fn should_complete_drop_while_another_familys_admin_refresh_is_stalled() {
     // Act
     let outcome = drop_during_stalled_refresh(family, "kv://other/*");
     // Assert
-    assert!(
-        outcome.ack_before_release,
-        "family 2 DROP only completed after releasing family 1 admin refresh"
-    );
+    assert_eq!(outcome.answer, Ok(()));
     assert!(outcome.rows_present);
     assert!(outcome.inventory_present);
 }
 
 #[test]
-fn should_wait_for_its_family_refresh_before_dropping_inventory() {
+fn should_answer_busy_when_its_own_familys_admin_refresh_is_stalled() {
     // Arrange
     let family = 1;
     // Act
     let outcome = drop_during_stalled_refresh(family, "kv://acme/*");
     // Assert
-    assert!(!outcome.ack_before_release);
-    assert!(!outcome.rows_present);
-    assert!(!outcome.inventory_present);
+    assert_eq!(outcome.answer, Err(crate::wire::error_codes::kv::ERR_BUSY));
+    assert!(outcome.rows_present);
+    assert!(outcome.inventory_present);
 }

@@ -372,9 +372,11 @@ pub(crate) fn collect_kv_candidates(
         metadata.insert("idle_seconds".to_string(), tx.idle_seconds.to_string());
         candidates.push(candidate(
             AdminSearchResult {
+                // A transaction id is only unique within the session that the
+                // mode names, and several sessions can read one resource.
                 id: format!(
-                    "kv:transaction:{}:{}:{}:{}:{}",
-                    route_family, tx.realm, tx.area, tx.resource, tx.tx_id
+                    "kv:transaction:{}:{}:{}:{}:{}:{}",
+                    route_family, tx.realm, tx.area, tx.resource, tx.mode, tx.tx_id
                 ),
                 domain: "kv".to_string(),
                 kind: "transaction".to_string(),

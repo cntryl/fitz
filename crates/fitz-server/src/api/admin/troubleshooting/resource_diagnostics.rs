@@ -5,14 +5,15 @@ use super::{
 };
 use chrono::Utc;
 
-pub(crate) fn kv_resource_diagnostics(transactions_active: usize) -> DiagnosticSnapshot {
-    if transactions_active == 0 {
+/// Read-only transactions block nobody, so the caller must leave them out.
+pub(crate) fn kv_resource_diagnostics(read_write_transactions: usize) -> DiagnosticSnapshot {
+    if read_write_transactions == 0 {
         return DiagnosticSnapshot::healthy();
     }
 
     DiagnosticSnapshot::with_stage(DiagnosticSnapshotInput {
         current_stage: DiagnosisLabel::Contention,
-        trend: if transactions_active > 1 {
+        trend: if read_write_transactions > 1 {
             DiagnosticTrend::Growing
         } else {
             DiagnosticTrend::Steady
@@ -25,9 +26,9 @@ pub(crate) fn kv_resource_diagnostics(transactions_active: usize) -> DiagnosticS
         age_seconds: None,
         recent_transition_count: 0,
         failure_count: 0,
-        contention_count: usize_to_u64(transactions_active),
-        waiter_count: transactions_active,
-        explanation_hints: vec![format!("{transactions_active} open transaction(s)")],
+        contention_count: usize_to_u64(read_write_transactions),
+        waiter_count: read_write_transactions,
+        explanation_hints: vec![format!("{read_write_transactions} open transaction(s)")],
     })
 }
 

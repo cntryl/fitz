@@ -121,6 +121,16 @@ pub trait MailboxSink: Send + Sync {
     fn frame_loop_busy_time(&self, _now: std::time::Instant) -> Option<std::time::Duration> {
         None
     }
+
+    /// Arrival time of the oldest inbound frame that the owning session's frame
+    /// loop has not finished, or `None` when the session has sent nothing more.
+    ///
+    /// No domain has seen the frames behind that one. A domain that ends state
+    /// of quiet sessions must therefore not count the time since then as quiet.
+    /// A finished frame is already in the mailbox of its domain.
+    fn unfinished_frames_since(&self) -> Option<std::time::Instant> {
+        None
+    }
 }
 
 /// Errors that can occur during envelope delivery

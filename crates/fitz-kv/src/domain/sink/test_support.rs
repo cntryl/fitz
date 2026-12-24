@@ -28,40 +28,26 @@ impl KvDomain {
         result_rx.recv().expect("receive KV family test result")
     }
 
+    /// Fail one family closed and wait until its worker has stopped.
+    pub(super) fn fail_family_for_tests(&self, family: fitz_core::runtime::routing::RouteFamily) {
+        self.panic_family_actor_for_failpoint(family);
+        while self.family_runtime.is_family_running(family) {
+            std::thread::yield_now();
+        }
+    }
+
     /// Stop the mailbox actor without changing the sink's active flag.
     pub(super) fn stop_actor_for_tests(&self) {
         self.family_runtime.stop();
     }
 
-    /// Report whether the sink has not been stopped.
-    pub(super) fn is_active_for_tests(&self) -> bool {
-        use std::sync::atomic::Ordering;
-
-        self.active.load(Ordering::Relaxed)
-    }
-
     /// Seed one session actor for state-cleanup regressions.
     pub(super) fn insert_actor_for_tests(&self, session_id: u64, actor: crate::domain::KvActor) {
-        let started_at = chrono::Utc::now().to_rfc3339();
-        let transactions = actor
-            .active_transaction_snapshots()
-            .into_iter()
-            .map(|snapshot| {
-                crate::control::admin::KvTransaction::snapshot(
-                    snapshot.scope.route_family.as_u64(),
-                    snapshot.tx_id,
-                    session_id,
-                    &snapshot.scope.realm,
-                    &snapshot.scope.area,
-                    &snapshot.scope.resource,
-                    &started_at,
-                )
-            })
-            .collect::<Vec<_>>();
         self.inspect_for_tests(move |core| {
-            for transaction in &transactions {
+            for snapshot in actor.active_transaction_snapshots() {
+                let resource = KvResourceLockKey::from_scope(&snapshot.scope);
                 core.active_transactions
-                    .upsert(session_id, transaction, None);
+                    .open(session_id, snapshot.tx_id, resource, None);
             }
             core.actors.insert(session_id, actor);
         });

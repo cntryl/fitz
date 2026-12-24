@@ -62,7 +62,5 @@ impl KvStore {
 }
 
 fn coordination_timeout() -> KvError {
-    KvError::BackendUnavailable(
-        "KV inventory coordination exhausted its admission budget".to_string(),
-    )
+    KvError::Busy("an admin estimate refresh is still running".to_string())
 }

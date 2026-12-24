@@ -1,8 +1,8 @@
 use super::KvActor;
 use crate::domain::key_layout;
+use crate::domain::scan_wire_budget;
 use crate::domain::{KvError, KvGetBatchRequestItem, KvGetBatchResultItem, KvResponse, TxMode};
 
-const OUTER_MESSAGE_HEADER_BYTES: usize = fitz_core::protocol::wire2::header::HEADER_LEN;
 const RESPONSE_HEADER_BYTES: usize = 5;
 
 impl KvActor {
@@ -35,9 +35,7 @@ impl KvActor {
             Ok(transaction) => transaction,
             Err(error) => return KvResponse::Error { error },
         };
-        let payload_budget = self
-            .max_message_bytes
-            .saturating_sub(OUTER_MESSAGE_HEADER_BYTES);
+        let payload_budget = scan_wire_budget::payload_limit(self.max_message_bytes);
         if payload_budget < RESPONSE_HEADER_BYTES {
             return KvResponse::Error {
                 error: KvError::ReadResponseTooLarge,

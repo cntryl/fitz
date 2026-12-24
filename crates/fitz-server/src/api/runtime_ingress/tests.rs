@@ -6,6 +6,7 @@ mod authorization_routes;
 mod authorization_routes_kv;
 mod authorization_routes_lease;
 mod cleanup_concurrency;
+mod cleanup_with_failed_family;
 mod connect_auth_claims;
 mod connect_diagnostics;
 mod domain_backpressure;

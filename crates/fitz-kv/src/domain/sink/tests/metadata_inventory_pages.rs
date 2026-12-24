@@ -26,7 +26,7 @@ fn sink() -> KvDomain {
                     encode_estimate(KvInventoryEstimate {
                         estimated_record_count: 7,
                         estimated_storage_bytes: 999,
-                        estimate_complete: false,
+                        coverage: crate::domain::inventory::KvEstimateCoverage::Outdated,
                     })
                 } else {
                     b"invalid sibling metadata".to_vec()
@@ -65,7 +65,7 @@ fn should_return_the_current_page_when_the_inventory_lookahead_value_is_invalid(
         .unwrap();
     tx.put(
         key_layout::inventory_metadata_key("acme", "jobs", "alpha"),
-        encode_estimate(KvInventoryEstimate::default()),
+        encode_estimate(KvInventoryEstimate::EMPTY),
     )
     .unwrap();
     tx.put(

@@ -113,6 +113,8 @@ export type ListKvRealmsResponse200 = RealmCollection;
 
 export type ListKvRealmsError_404 = Error;
 
+export type ListKvRealmsError_503 = Error;
+
 export type GetKvRealmPath = {
   "family": string;
   "realm": string;
@@ -130,6 +132,8 @@ export type ListKvAreasPath = {
 export type ListKvAreasResponse200 = AreaCollection;
 
 export type ListKvAreasError_404 = Error;
+
+export type ListKvAreasError_503 = Error;
 
 export type GetKvAreaPath = {
   "area": string;
@@ -151,6 +155,8 @@ export type ListKvResourcesResponse200 = ResourceCollection;
 
 export type ListKvResourcesError_404 = Error;
 
+export type ListKvResourcesError_503 = Error;
+
 export type GetKvResourcePath = {
   "area": string;
   "family": string;
@@ -161,6 +167,8 @@ export type GetKvResourcePath = {
 export type GetKvResourceResponse200 = KvResourceDetail;
 
 export type GetKvResourceError_404 = Error;
+
+export type GetKvResourceError_503 = Error;
 
 export type CompareKvResourceSnapshotsPath = {
   "area": string;

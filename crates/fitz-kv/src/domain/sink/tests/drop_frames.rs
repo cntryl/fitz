@@ -53,6 +53,7 @@ impl Fixture {
                 scope: KvDropScope::parse(decoded_family, ROUTE).unwrap(),
                 persistence: CommitPersistence::Sync,
             })),
+            Instant::now(),
         );
         Envelope::from_route(
             self.source.clone(),
@@ -96,7 +97,7 @@ fn should_reject_a_queued_standalone_drop_after_session_cleanup() {
     let family = RouteFamily::new(1);
     fixture.seed(family);
     let queued = fixture.drop_frame(family);
-    fixture.sink.cleanup_session(7).unwrap();
+    fixture.sink.cleanup_session(family, 7).unwrap();
 
     // Act
     fixture.sink.deliver(queued).unwrap();
@@ -105,7 +106,7 @@ fn should_reject_a_queued_standalone_drop_after_session_cleanup() {
     // Assert
     assert_eq!(
         decode_error_code(&response.payload),
-        error_codes::kv::ERR_INVALID_ROUTE
+        error_codes::kv::ERR_BAD_REQUEST
     );
     assert_eq!(fixture.value(family), Some(b"value".to_vec()));
     assert!(fixture.sink.actors_are_empty_for_tests());

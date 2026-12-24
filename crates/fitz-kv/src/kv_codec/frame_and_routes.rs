@@ -48,7 +48,7 @@ pub fn parse_frame(
     route_family: RouteFamily,
     session_id: u64,
     subscriber: RouteAddress,
-) -> Result<KvClientFrame, String> {
+) -> Result<KvClientFrame, KvError> {
     match ctx.msg_type.0 {
         msg_type::BEGIN
         | msg_type::COMMIT
@@ -65,19 +65,28 @@ pub fn parse_frame(
         msg_type::DROP => {
             let drop = decode_drop(payload)?;
             Ok(KvClientFrame::Drop(KvDropRequest {
-                scope: KvDropScope::parse(route_family, drop.route)?,
+                scope: KvDropScope::parse(route_family, drop.route)
+                    .map_err(KvError::InvalidRoute)?,
                 persistence: drop.persistence,
             }))
         }
         msg_type::SUBSCRIBE => {
-            parse_subscribe(route_family, session_id, subscriber, payload).map(KvClientFrame::Sub)
+            let message = parse_subscribe(route_family, session_id, subscriber, payload)?;
+            Ok(KvClientFrame::Sub(message))
         }
         msg_type::UNSUBSCRIBE => {
-            parse_unsubscribe(route_family, session_id, subscriber, payload).map(KvClientFrame::Sub)
+            let message = parse_unsubscribe(route_family, session_id, subscriber, payload)?;
+            Ok(KvClientFrame::Sub(message))
         }
-        msg_type::NOTIFY => Err("KV_NOTIFY is server-to-client only".to_string()),
-        _ => Err(format!("Unknown KV message type: {}", ctx.msg_type.0)),
+        msg_type::NOTIFY => Err(KvError::InvalidRequest(
+            "KV_NOTIFY is server-to-client only".to_string(),
+        )),
+        _ => Err(unknown_message_type(ctx.msg_type.0)),
     }
+}
+
+fn unknown_message_type(msg_type: u16) -> KvError {
+    KvError::InvalidRequest(format!("Unknown KV message type: {msg_type}"))
 }
 
 /// Parse a resource-scoped KV transaction request from bytes.
@@ -91,7 +100,7 @@ pub fn parse_request(
     msg_type: u16,
     route_family: RouteFamily,
     payload: &[u8],
-) -> Result<KvMessage, String> {
+) -> Result<KvMessage, KvError> {
     match msg_type {
         msg_type::BEGIN => parse_begin(route_family, payload),
         msg_type::COMMIT => parse_commit(route_family, payload),
@@ -103,7 +112,7 @@ pub fn parse_request(
         msg_type::DELETE_RANGE => parse_delete_range(route_family, payload),
         msg_type::SCAN => parse_scan(route_family, payload),
         msg_type::GET_BATCH => super::mutation_parsers::parse_get_batch(route_family, payload),
-        _ => Err(format!("Unknown KV message type: {msg_type}")),
+        _ => Err(unknown_message_type(msg_type)),
     }
 }
 
@@ -196,16 +205,19 @@ fn kv_error_code(error: &KvError) -> u16 {
         KvError::InvalidTxId | KvError::NoActiveTx => kv::ERR_TRANSACTION_NOT_FOUND,
         KvError::NotFound => kv::ERR_KEY_NOT_FOUND,
         KvError::Conflict(_) => kv::ERR_ISOLATION_CONFLICT,
+        KvError::Aborted(_) => kv::ERR_TRANSACTION_ABORTED,
+        KvError::Busy(_) => kv::ERR_BUSY,
+        KvError::InvalidRequest(_) => kv::ERR_BAD_REQUEST,
         KvError::AlreadyExists => kv::ERR_KEY_EXISTS,
         KvError::ReadOnlyWrite => kv::ERR_WRITE_IN_READONLY,
         KvError::RealmMismatch => kv::ERR_REALM_MISMATCH,
         KvError::BackendUnavailable(_) | KvError::BackendError(_) => kv::ERR_BACKEND_ERROR,
         KvError::ReadResponseTooLarge => kv::ERR_READ_RESPONSE_TOO_LARGE,
         KvError::Timeout(_) => kv::ERR_TIMEOUT,
+        KvError::OutcomeUnknown(error) => kv_error_code(error),
         KvError::InvalidSubscriptionPattern(_) => kv::ERR_INVALID_SUBSCRIPTION_PATTERN,
         KvError::SubscriptionLimit => kv::ERR_SUBSCRIPTION_LIMIT,
         KvError::InvalidRoute(_)
-        | KvError::InvalidRequest(_)
         | KvError::InvalidRealm
         | KvError::InvalidRouteFamily
         | KvError::UnknownResource(_)
@@ -267,22 +279,22 @@ fn read_route_str<'a>(
 pub(super) fn parse_scope(
     route_family: RouteFamily,
     route_str: &str,
-) -> Result<KvResourceScope, String> {
+) -> Result<KvResourceScope, KvError> {
     match split_route(route_str) {
         Some((realm, area, resource)) => {
             Ok(KvResourceScope::new(route_family, realm, area, resource))
         }
-        None => Err(format!(
+        None => Err(KvError::InvalidRoute(format!(
             "Route must be realm/area/resource, got '{route_str}'"
-        )),
+        ))),
     }
 }
 
 pub(super) fn parse_batch_scope(
     route_family: RouteFamily,
     route: &str,
-) -> Result<KvResourceScope, String> {
-    validate_batch_route(route)?;
+) -> Result<KvResourceScope, KvError> {
+    validate_batch_route(route).map_err(KvError::InvalidRequest)?;
     parse_scope(route_family, route)
 }
 
@@ -412,7 +424,7 @@ fn decode_drop(payload: &[u8]) -> Result<DropFields<'_>, String> {
     Ok(DropFields { route, persistence })
 }
 
-fn parse_commit(route_family: RouteFamily, payload: &[u8]) -> Result<KvMessage, String> {
+fn parse_commit(route_family: RouteFamily, payload: &[u8]) -> Result<KvMessage, KvError> {
     // Wire format: [u64 tx_id][u32 route_len][route][u8 persistence]
     let mut decoder = PayloadDecoder::new(payload);
     let tx_id = decoder.get_u64()?;
@@ -426,7 +438,7 @@ fn parse_commit(route_family: RouteFamily, payload: &[u8]) -> Result<KvMessage, 
     })
 }
 
-fn parse_rollback(route_family: RouteFamily, payload: &[u8]) -> Result<KvMessage, String> {
+fn parse_rollback(route_family: RouteFamily, payload: &[u8]) -> Result<KvMessage, KvError> {
     // Wire format per `CLIENT_SPEC`: [u64 tx_id][u32 route_len][route]
     let mut decoder = PayloadDecoder::new(payload);
     let tx_id = decoder.get_u64()?;
@@ -467,7 +479,7 @@ pub fn begin_mode(payload: &[u8]) -> Result<TxMode, String> {
     decode_begin(payload).map(|begin| begin.mode)
 }
 
-fn parse_begin(route_family: RouteFamily, payload: &[u8]) -> Result<KvMessage, String> {
+fn parse_begin(route_family: RouteFamily, payload: &[u8]) -> Result<KvMessage, KvError> {
     let begin = decode_begin(payload)?;
     Ok(KvMessage::Begin {
         scope: parse_scope(route_family, begin.route)?,

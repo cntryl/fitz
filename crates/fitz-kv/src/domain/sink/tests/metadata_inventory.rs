@@ -42,7 +42,7 @@ fn should_read_incomplete_kv_inventory_metadata_without_refreshing_user_values()
     let metadata = encode_estimate(KvInventoryEstimate {
         estimated_record_count: 99,
         estimated_storage_bytes: 123,
-        estimate_complete: false,
+        coverage: crate::domain::inventory::KvEstimateCoverage::Outdated,
     });
     write_fixture(&sink, family, Some(metadata.clone()));
 
@@ -106,7 +106,7 @@ fn should_read_kv_inventory_metadata_only_from_selected_family() {
     let metadata = encode_estimate(KvInventoryEstimate {
         estimated_record_count: 3,
         estimated_storage_bytes: 100,
-        estimate_complete: true,
+        coverage: crate::domain::inventory::KvEstimateCoverage::Complete,
     });
     write_fixture(&sink, RouteFamily::new(1), Some(metadata));
     write_fixture(
@@ -137,7 +137,7 @@ fn should_read_exact_kv_metadata_while_the_live_transaction_index_is_locked() {
         Some(encode_estimate(KvInventoryEstimate {
             estimated_record_count: 3,
             estimated_storage_bytes: 100,
-            estimate_complete: true,
+            coverage: crate::domain::inventory::KvEstimateCoverage::Complete,
         })),
     );
     let resource = KvResourceLockKey::new(1, "acme", "jobs", "orders");
@@ -180,7 +180,7 @@ fn should_page_kv_metadata_while_the_live_transaction_index_is_locked() {
         Some(encode_estimate(KvInventoryEstimate {
             estimated_record_count: 3,
             estimated_storage_bytes: 100,
-            estimate_complete: true,
+            coverage: crate::domain::inventory::KvEstimateCoverage::Complete,
         })),
     );
     let locked = sink.config.active_transactions.lock_for_tests();
@@ -218,25 +218,13 @@ fn should_preserve_operational_fields_in_full_kv_inventory() {
         Some(encode_estimate(KvInventoryEstimate {
             estimated_record_count: 3,
             estimated_storage_bytes: 100,
-            estimate_complete: true,
+            coverage: crate::domain::inventory::KvEstimateCoverage::Complete,
         })),
     );
     let resource = KvResourceLockKey::new(1, "acme", "jobs", "orders");
     sink.config.projection.record_read_latency(&resource, 12.0);
     sink.config.projection.record_write_latency(&resource, 24.0);
-    sink.config.active_transactions.upsert(
-        9,
-        &crate::control::admin::KvTransaction::snapshot(
-            1,
-            7,
-            9,
-            "acme",
-            "jobs",
-            "orders",
-            "2026-10-04T00:00:00Z",
-        ),
-        None,
-    );
+    sink.config.active_transactions.open(9, 7, resource, None);
 
     // Act
     let result = sink

@@ -1,8 +1,7 @@
-//! Transaction lookup, activity tracking, and operation-scope validation.
+//! Transaction lookup and operation-scope validation.
 
 use super::{ActiveKvTx, KvActor};
 use crate::domain::{KvError, KvResourceScope, KvResponse, TxMode};
-use std::time::Instant;
 
 impl KvActor {
     pub(super) fn scoped_transaction_or_err(
@@ -16,31 +15,25 @@ impl KvActor {
             .ok_or_else(|| KvResponse::Error {
                 error: KvError::InvalidTxId,
             })?;
-        transaction.last_activity = Instant::now();
-        Self::validate_operation_scope(transaction, scope)?;
+        Self::validate_operation_scope(transaction, scope)
+            .map_err(|error| KvResponse::Error { error })?;
         Ok(transaction)
     }
 
     pub(super) fn validate_operation_scope(
         active: &ActiveKvTx,
         scope: &KvResourceScope,
-    ) -> Result<(), KvResponse> {
+    ) -> Result<(), KvError> {
         if scope.route_family != active.scope.route_family {
-            return Err(KvResponse::Error {
-                error: KvError::InvalidRouteFamily,
-            });
+            return Err(KvError::InvalidRouteFamily);
         }
         if scope.realm != active.scope.realm {
-            return Err(KvResponse::Error {
-                error: KvError::RealmMismatch,
-            });
+            return Err(KvError::RealmMismatch);
         }
         if scope.area != active.scope.area || scope.resource != active.scope.resource {
-            return Err(KvResponse::Error {
-                error: KvError::TxScopeViolation {
-                    expected: format!("{}/{}", active.scope.area, active.scope.resource),
-                    actual: format!("{}/{}", scope.area, scope.resource),
-                },
+            return Err(KvError::TxScopeViolation {
+                expected: format!("{}/{}", active.scope.area, active.scope.resource),
+                actual: format!("{}/{}", scope.area, scope.resource),
             });
         }
         Ok(())

@@ -387,10 +387,12 @@ pub fn collect_schedule_resources(
     }
 }
 
-pub fn kv_resources(runtime: &Runtime, family: Option<u64>) -> Vec<ResourceRef> {
+/// # Errors
+///
+/// Returns an error when the stored resources cannot be read.
+pub fn kv_resources(runtime: &Runtime, family: Option<u64>) -> Result<Vec<ResourceRef>, String> {
     let mut resources = runtime
-        .kv_inventory_entries(family)
-        .unwrap_or_default()
+        .kv_inventory_entries(family)?
         .into_iter()
         .map(IntoResourceRef::into_resource_ref)
         .collect::<Vec<_>>();
@@ -400,23 +402,24 @@ pub fn kv_resources(runtime: &Runtime, family: Option<u64>) -> Vec<ResourceRef> 
             .into_iter()
             .filter(|item| matches_family(family, item.route_family)),
     ));
-    resources
+    Ok(resources
         .into_iter()
         .collect::<BTreeSet<_>>()
         .into_iter()
-        .collect()
+        .collect())
 }
 
-#[must_use]
+/// # Errors
+///
+/// Returns an error when the stored resources cannot be read.
 pub fn collect_kv_resources(
     runtime: &Runtime,
     realm: &str,
     area: &str,
     family: Option<u64>,
-) -> ResourceCollection {
+) -> Result<ResourceCollection, String> {
     let mut resources = runtime
-        .kv_inventory_area(family, realm, area)
-        .unwrap_or_default()
+        .kv_inventory_area(family, realm, area)?
         .into_iter()
         .map(|entry| {
             (
@@ -453,11 +456,11 @@ pub fn collect_kv_resources(
             });
     }
 
-    ResourceCollection {
+    Ok(ResourceCollection {
         realm: realm.to_string(),
         area: area.to_string(),
         resources: resources.into_values().collect(),
-    }
+    })
 }
 
 #[must_use]

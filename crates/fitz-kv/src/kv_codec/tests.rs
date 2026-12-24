@@ -531,6 +531,7 @@ fn should_reject_commit_with_invalid_persistence() {
     assert!(results.iter().all(|result| result
         .as_ref()
         .unwrap_err()
+        .to_string()
         .contains("Invalid commit persistence")));
 }
 
@@ -547,7 +548,10 @@ fn should_reject_begin_with_too_few_route_segments() {
     let result = parse_request(msg_type::BEGIN, RouteFamily::new(1), &payload);
 
     // Assert
-    assert!(result.unwrap_err().contains("realm/area/resource"));
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("realm/area/resource"));
 }
 
 #[test]
@@ -636,6 +640,25 @@ fn should_encode_timeout_with_indeterminate_effect() {
         decoded.effect,
         crate::wire::wire2::envelope::Effect::Indeterminate
     );
+}
+
+#[test]
+fn should_keep_the_error_code_of_a_write_whose_outcome_is_unknown() {
+    // Arrange
+    let late = KvError::Timeout("commit response deadline elapsed".to_string());
+    let failed = KvError::BackendError("sync failed".to_string());
+
+    // Act
+    let codes = [late, failed].map(|error| {
+        let error = KvError::OutcomeUnknown(Box::new(error));
+        let encoded = encode_response(&KvResponse::Error { error });
+        crate::wire::error_codes::decode_error_body(&encoded)
+            .expect("error envelope")
+            .0
+    });
+
+    // Assert
+    assert_eq!(codes, [1007, 1006]);
 }
 
 #[test]

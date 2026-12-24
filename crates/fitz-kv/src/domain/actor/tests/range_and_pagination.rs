@@ -479,7 +479,7 @@ fn should_page_a_byte_bounded_scan_to_completion_via_start_key() {
     // for a client that supplied no limit at all - re-issue with `start_key`
     // set to the last key returned, which is inclusive and so repeats as the
     // first item of the next page.
-    let mut actor = test_actor();
+    let mut actor = test_actor().with_max_message_bytes(usize::from(u16::MAX));
     let scope = KvResourceScope::new(RouteFamily::new(1), "test", "kv", "paged-scan");
     let tx_id = begin_with_scope(&mut actor, scope.clone());
     let value = Bytes::from(vec![b'v'; 1024]);

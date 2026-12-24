@@ -35,6 +35,7 @@ pub mod family_actor_pool;
 pub mod ingress_support;
 pub mod mailbox;
 pub mod matcher;
+mod periodic_permit;
 pub mod reply_wait;
 pub mod router;
 pub mod routing;
@@ -65,6 +66,7 @@ pub use family_actor_pool::{
 };
 pub use mailbox::Mailbox;
 pub use matcher::{Pattern, PatternSegment};
+pub use periodic_permit::PeriodicPermit;
 pub use router::{DeliveryError, MailboxSink, RouteError, Router};
 pub use subscriptions::{SubscriptionId, SubscriptionIndex};
 pub use supervision::{SupervisionAction, SupervisorStrategy};

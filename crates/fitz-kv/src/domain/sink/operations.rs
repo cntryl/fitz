@@ -1,8 +1,6 @@
-//! Actor lookup, operation dispatch, and request-envelope validation.
+//! Actor lookup and request-envelope validation.
 
-use super::locks::KvResourceLockKey;
 use super::state::KvFamilyRuntime;
-use super::state::{KvAdminTransactionUpdate, KvOperationOutcome};
 use crate::domain::KvActor;
 use crate::domain::KvClientRequest;
 use crate::domain::{KvError, KvResponse};
@@ -11,33 +9,6 @@ use crate::wire::frame_context::FrameContext;
 use fitz_core::runtime::Envelope;
 
 impl KvFamilyRuntime<'_> {
-    pub(super) fn dispatch_actor_operation(
-        &mut self,
-        session_id: u64,
-        meta: fitz_core::runtime::ClientFrameMeta,
-        kv_message: crate::domain::KvMessage,
-    ) -> KvOperationOutcome {
-        use crate::domain::{KvMessage, TxMode};
-        let write_lock = match &kv_message {
-            KvMessage::Begin { scope, mode, .. } if *mode == TxMode::ReadWrite => {
-                Some(KvResourceLockKey::from_scope(scope))
-            }
-            _ => None,
-        };
-        if let Some(lock_key) = write_lock {
-            return self.handle_begin_read_write(session_id, &lock_key, kv_message);
-        }
-        match kv_message {
-            message @ KvMessage::Commit { tx_id, .. } => {
-                self.handle_commit_frame(session_id, meta.route_family, tx_id, message)
-            }
-            message @ KvMessage::Rollback { tx_id, .. } => {
-                self.handle_rollback_frame(session_id, meta.route_family, tx_id, message)
-            }
-            message => self.handle_regular_operation_frame(session_id, meta.message_type, message),
-        }
-    }
-
     pub(super) fn actor_for_session(&mut self, session_id: u64, context: &str) -> &mut KvActor {
         self.core.actors.entry(session_id).or_insert_with(|| {
             tracing::trace!(
@@ -49,26 +20,6 @@ impl KvFamilyRuntime<'_> {
                 .with_max_message_bytes(self.core.max_message_bytes)
                 .with_write_policies(self.core.sync_write_policy, self.core.buffered_write_policy)
         })
-    }
-
-    fn handle_regular_operation_frame(
-        &mut self,
-        session_id: u64,
-        message_type: u16,
-        kv_message: crate::domain::KvMessage,
-    ) -> KvOperationOutcome {
-        let actor = self.actor_for_session(session_id, "other operation");
-        tracing::trace!(
-            domain = "kv",
-            session_id = session_id,
-            msg_type = message_type,
-            "Calling actor.handle() for operation"
-        );
-        KvOperationOutcome::new(
-            actor.handle(kv_message),
-            KvAdminTransactionUpdate::None,
-            None,
-        )
     }
 
     pub(super) fn request_from_envelope(envelope: &Envelope) -> Option<KvClientRequest> {
@@ -96,7 +47,8 @@ impl KvFamilyRuntime<'_> {
                 frame_ctx.session_id,
                 subscriber,
             );
-            Some(KvClientRequest::new(meta, parsed))
+            let received_at = envelope.queued_at().unwrap_or_else(std::time::Instant::now);
+            Some(KvClientRequest::new(meta, parsed, received_at))
         }
 
         #[cfg(not(test))]
@@ -128,9 +80,9 @@ impl KvFamilyRuntime<'_> {
             && envelope.source().is_none_or(|source| source == subscriber)
     }
 
-    pub(super) fn error_response(reason: &str) -> KvResponse {
+    pub(super) fn family_mismatch_response() -> KvResponse {
         KvResponse::Error {
-            error: KvError::InvalidRequest(reason.to_string()),
+            error: KvError::InvalidRoute("route family mismatch".to_string()),
         }
     }
 

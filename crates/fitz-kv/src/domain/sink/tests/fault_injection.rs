@@ -213,7 +213,7 @@ fn should_release_kv_resource_lock_after_session_cleanup() {
     assert_eq!(sink.active_transaction_count(), 1);
 
     // Act
-    sink.cleanup_session(7).expect("cleanup KV session");
+    sink.cleanup_session(family, 7).expect("cleanup KV session");
 
     // Assert
     assert!(sink.resource_locks_are_empty_for_tests());
@@ -349,9 +349,8 @@ fn should_flag_inventory_estimate_incomplete_after_failed_post_commit_update() {
             .get(&key)
             .expect("read estimate")
             .expect("estimate persisted"),
-    )
-    .expect("decode estimate");
-    assert!(!estimate.estimate_complete);
+    );
+    assert!(!estimate.is_complete());
 }
 
 #[test]
@@ -392,7 +391,7 @@ fn should_rescan_inventory_after_failed_estimate_update() {
                 crate::domain::inventory::KvInventoryEstimate {
                     estimated_record_count: 1,
                     estimated_storage_bytes: 12,
-                    estimate_complete: true,
+                    coverage: crate::domain::inventory::KvEstimateCoverage::Complete,
                 },
             ),
         )
@@ -467,7 +466,7 @@ fn should_back_off_inventory_repair_retries_after_failure() {
     tx.put(
         key_layout::inventory_metadata_key("acme", "app", "users"),
         crate::domain::inventory::encode_estimate(
-            crate::domain::inventory::KvInventoryEstimate::default(),
+            crate::domain::inventory::KvInventoryEstimate::EMPTY,
         ),
     )
     .unwrap();

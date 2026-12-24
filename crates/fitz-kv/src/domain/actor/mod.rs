@@ -5,8 +5,9 @@
 //! broker-local state and disappear on cleanup or restart.
 
 use std::collections::HashMap;
-use std::time::Instant;
+use std::sync::Arc;
 
+use crate::control::admin::KvTransactionActivity;
 use crate::prelude::Actor;
 use fitz_core::runtime::actor::Context;
 
@@ -24,6 +25,7 @@ mod transactions;
 use inventory_delta::KvInventoryDelta;
 #[cfg(test)]
 use scan::MAX_SCAN_ITEMS;
+pub(crate) use transactions::KvCommit;
 
 #[cfg(test)]
 use super::protocol::{KvError, ScanQuery};
@@ -38,7 +40,7 @@ struct ActiveKvTx {
     tx: super::store::KvTransaction,
     mode: TxMode,
     mutation_count: u64,
-    last_activity: Instant,
+    activity: Arc<KvTransactionActivity>,
     inventory_delta: KvInventoryDelta,
 }
 
@@ -69,6 +71,27 @@ impl KvActor {
     }
 
     pub fn handle(&mut self, message: KvMessage) -> KvResponse {
+        let tx_id = message.tx_id();
+        let ends_transaction = matches!(
+            message,
+            KvMessage::Commit { .. } | KvMessage::Rollback { .. }
+        );
+        let response = self.run(message);
+        if let Some(tx_id) = tx_id {
+            let accepted = !matches!(response, KvResponse::Error { .. });
+            self.finish_request(tx_id, accepted && !ends_transaction);
+        }
+        response
+    }
+
+    /// The client of an open transaction is quiet from now on.
+    fn finish_request(&self, tx_id: u64, ran_operation: bool) {
+        if let Some(active) = self.transactions.get(&tx_id) {
+            active.activity.finish_request(ran_operation);
+        }
+    }
+
+    fn run(&mut self, message: KvMessage) -> KvResponse {
         match message {
             KvMessage::GetBatch {
                 route_family,

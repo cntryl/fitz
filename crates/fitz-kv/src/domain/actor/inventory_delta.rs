@@ -2,12 +2,15 @@
 //!
 //! A successful `INSERT` proves that a key was absent and can be counted
 //! exactly. `PUT`, `DELETE`, and `DELETE_RANGE` deliberately avoid hot-path
-//! reads and mark the estimate incomplete; the admin inventory path then
-//! refreshes it from committed rows.
+//! reads. Every write marks the estimate as outdated, and the admin inventory
+//! path then counts the committed rows again.
 
 use super::KvActor;
-use crate::domain::inventory::encode_estimate;
+use crate::domain::inventory::{
+    decode_estimate, encode_estimate, KvEstimateCoverage, KvInventoryEstimate,
+};
 use crate::domain::key_layout;
+use crate::domain::store::{KvStore, KvTransaction};
 use crate::domain::{KvError, KvResourceScope, TxMode};
 use std::collections::HashMap;
 
@@ -40,27 +43,20 @@ impl KvInventoryDelta {
 }
 
 impl KvActor {
-    pub(super) fn mark_inventory_incomplete_in_transaction(
-        active: &mut super::ActiveKvTx,
+    /// Stage the estimate of the written resource as outdated.
+    pub(super) fn stage_outdated_estimate(
+        tx: &mut KvTransaction,
+        scope: &KvResourceScope,
     ) -> Result<(), KvError> {
-        let key = key_layout::inventory_metadata_key(
-            &active.scope.realm,
-            &active.scope.area,
-            &active.scope.resource,
-        );
-        let existing = active.tx.get(&key)?;
-        let mut estimate = existing
-            .as_deref()
-            .map(crate::domain::inventory::decode_estimate)
-            .transpose()
-            .map_err(KvError::BackendError)?
-            .unwrap_or_default();
+        let key = key_layout::inventory_metadata_key(&scope.realm, &scope.area, &scope.resource);
+        let stored = tx.get(&key)?;
+        let estimate = stored.map_or(KvInventoryEstimate::UNKNOWN, |stored| {
+            decode_estimate(&stored)
+        });
         // Always stage the marker with the data. An earlier indeterminate
-        // DROP can remove an already-incomplete marker after this snapshot
+        // DROP can remove an already-outdated marker after this snapshot
         // but before this newer data transaction commits.
-        estimate.estimate_complete = false;
-        active.tx.put(key, encode_estimate(estimate))?;
-        Ok(())
+        tx.put(key, encode_estimate(estimate.outdated()))
     }
 
     pub(crate) fn inventory_write_policy(
@@ -72,16 +68,58 @@ impl KvActor {
     }
 
     pub(super) fn apply_inventory_delta(
-        store: &crate::domain::store::KvStore,
+        store: &KvStore,
         column_family: u32,
         scope: &KvResourceScope,
         inventory_delta: &KvInventoryDelta,
         write_policy: fitz_storage::domains::WritePolicy,
     ) -> Result<(), KvError> {
-        if inventory_delta.is_empty() {
+        if inventory_delta.inserted_key_bytes.is_empty() {
             return Ok(());
         }
+        Self::rewrite_estimate(store, column_family, scope, write_policy, |mut estimate| {
+            // The data commit marked the estimate as outdated. If it no longer
+            // is, the rows were counted since then, inserted ones included.
+            if estimate.coverage != KvEstimateCoverage::Outdated {
+                return estimate;
+            }
+            for stored_bytes in inventory_delta.inserted_key_bytes.values() {
+                estimate.estimated_record_count = estimate.estimated_record_count.saturating_add(1);
+                estimate.estimated_storage_bytes = estimate
+                    .estimated_storage_bytes
+                    .saturating_add(*stored_bytes as u64);
+            }
+            estimate
+        })
+    }
 
+    /// Persist the estimate as outdated so the admin path counts the rows again.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the estimate cannot be read or written.
+    pub(crate) fn mark_inventory_outdated(
+        store: &KvStore,
+        column_family: u32,
+        scope: &KvResourceScope,
+        write_policy: fitz_storage::domains::WritePolicy,
+    ) -> Result<(), KvError> {
+        Self::rewrite_estimate(
+            store,
+            column_family,
+            scope,
+            write_policy,
+            KvInventoryEstimate::outdated,
+        )
+    }
+
+    fn rewrite_estimate(
+        store: &KvStore,
+        column_family: u32,
+        scope: &KvResourceScope,
+        write_policy: fitz_storage::domains::WritePolicy,
+        change: impl FnOnce(KvInventoryEstimate) -> KvInventoryEstimate,
+    ) -> Result<(), KvError> {
         let key = key_layout::inventory_metadata_key(&scope.realm, &scope.area, &scope.resource);
         let mut tx = store.begin(column_family, TxMode::ReadWrite)?;
         // Every mutating data commit creates its inventory marker atomically.
@@ -89,20 +127,7 @@ impl KvActor {
         let Some(existing) = tx.get(&key)? else {
             return Ok(());
         };
-        let mut estimate =
-            crate::domain::inventory::decode_estimate(&existing).map_err(KvError::BackendError)?;
-
-        for stored_bytes in inventory_delta.inserted_key_bytes.values() {
-            estimate.estimated_record_count = estimate.estimated_record_count.saturating_add(1);
-            estimate.estimated_storage_bytes = estimate
-                .estimated_storage_bytes
-                .saturating_add(*stored_bytes as u64);
-        }
-        if inventory_delta.estimate_incomplete {
-            estimate.estimate_complete = false;
-        }
-
-        let encoded = encode_estimate(estimate);
+        let encoded = encode_estimate(change(decode_estimate(&existing)));
         if existing.as_ref() == encoded.as_slice() {
             return Ok(());
         }
@@ -119,22 +144,6 @@ impl KvActor {
         tx.assert_value(key.clone(), Some(&existing))?;
         tx.put(key, encoded)?;
         tx.commit(write_policy)
-    }
-
-    /// Persist the estimate as incomplete so the admin path rescans exact counts.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the estimate cannot be read or written.
-    pub(crate) fn mark_inventory_incomplete(
-        store: &crate::domain::store::KvStore,
-        column_family: u32,
-        scope: &KvResourceScope,
-        write_policy: fitz_storage::domains::WritePolicy,
-    ) -> Result<(), KvError> {
-        let mut delta = KvInventoryDelta::default();
-        delta.mark_incomplete();
-        Self::apply_inventory_delta(store, column_family, scope, &delta, write_policy)
     }
 
     /// Hand over resources whose post-commit estimate update failed.

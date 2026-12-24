@@ -184,7 +184,7 @@ export const api = defineApi({
   listKvRealms: get("/api/v1/{family}/kv/realms")
     .params<ListKvRealmsPath>({ "family": { style: "simple", explode: false } })
     .returns(json(s.raw<RealmCollection>({}, value => validateRealmCollection.safeParse(value)) as import("@askrjs/schema").Schema<RealmCollection>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getKvRealm: get("/api/v1/{family}/kv/realms/{realm}")
     .params<GetKvRealmPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
@@ -194,7 +194,7 @@ export const api = defineApi({
   listKvAreas: get("/api/v1/{family}/kv/realms/{realm}/areas")
     .params<ListKvAreasPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<AreaCollection>({}, value => validateAreaCollection.safeParse(value)) as import("@askrjs/schema").Schema<AreaCollection>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getKvArea: get("/api/v1/{family}/kv/realms/{realm}/areas/{area}")
     .params<GetKvAreaPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
@@ -204,12 +204,12 @@ export const api = defineApi({
   listKvResources: get("/api/v1/{family}/kv/realms/{realm}/areas/{area}/resources")
     .params<ListKvResourcesPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<ResourceCollection>({}, value => validateResourceCollection.safeParse(value)) as import("@askrjs/schema").Schema<ResourceCollection>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getKvResource: get("/api/v1/{family}/kv/realms/{realm}/areas/{area}/resources/{resource}")
     .params<GetKvResourcePath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .returns(json(s.raw<KvResourceDetail>({}, value => validateKvResourceDetail.safeParse(value)) as import("@askrjs/schema").Schema<KvResourceDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   compareKvResourceSnapshots: get("/api/v1/{family}/kv/realms/{realm}/areas/{area}/resources/{resource}/compare")
     .params<CompareKvResourceSnapshotsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })

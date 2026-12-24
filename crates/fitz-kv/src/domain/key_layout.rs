@@ -6,6 +6,8 @@ use lexkey::LexKey;
 
 pub(super) const KV_KEY_SCOPE_MARKER: u8 = 0x01;
 pub(crate) const KV_INVENTORY_SCOPE_MARKER: u8 = 0x02;
+/// Rows under this marker are only ever deleted.
+const KV_BARRIER_MARKER: u8 = 0x03;
 
 /// Separate user-data and inventory ranges for one DROP scope.
 pub(crate) fn drop_prefixes(scope: &crate::domain::KvDropScope) -> [Vec<u8>; 2] {
@@ -71,6 +73,11 @@ pub(crate) fn inventory_realm_prefix(realm: &str) -> Vec<u8> {
 
 pub(crate) fn inventory_area_prefix(realm: &str, area: &str) -> Vec<u8> {
     scope_prefix(realm, KV_INVENTORY_SCOPE_MARKER, &[area])
+}
+
+/// A key that nothing reads, for commits that only wait for earlier ones.
+pub(crate) fn barrier_key() -> Vec<u8> {
+    scope_prefix("fitz", KV_BARRIER_MARKER, &[])
 }
 
 fn scope_prefix(realm: &str, marker: u8, segments: &[&str]) -> Vec<u8> {

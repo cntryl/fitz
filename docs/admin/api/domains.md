@@ -30,7 +30,9 @@ reported as `503`. Neither result changes committed data.
 GET /api/v1/kv/realms/{realm}/areas/{area}/resources/{resource}
 ```
 `transactions_active` counts only live session-scoped transactions for the
-current broker process. It resets on disconnect cleanup or broker restart.
+current broker process, read-only ones included. It resets on disconnect cleanup
+or broker restart. `diagnostics` counts read-write transactions only, because a
+read-only transaction blocks nobody.
 
 **Response**:
 ```json
@@ -58,7 +60,7 @@ survive disconnect or restart.
       "realm": "prod",
       "area": "app",
       "resource": "users",
-      "mode": "ReadWrite",
+      "mode": "session:42:readwrite",
       "started_at": "2026-01-31T10:30:00Z",
       "operations_count": 5,
       "idle_seconds": 12
@@ -66,6 +68,18 @@ survive disconnect or restart.
   ]
 }
 ```
+
+Read-only and read-write transactions are listed. `mode` names the session that
+owns the transaction and ends in `readonly` or `readwrite`. A `tx_id` is only
+unique within its session. `operations_count` counts the accepted reads and
+writes, and `idle_seconds` is the time since the broker's last answer for the
+transaction. The broker ends idle transactions after
+[`FITZ_KV_IDLE_TRANSACTION_TTL_SECS`](../../user-guides/vars.md), and search
+labels a transaction `stale` once it has been idle for more than 300 seconds.
+With a lower limit, no transaction gets that old.
+
+When the stored KV resources cannot be read, the KV realm, area, resource and
+comparison endpoints answer 503 instead of an empty result.
 ### Stream Domain
 Stream admin responses combine durable committed stream metadata with live
 current-process append-session counts. Committed streams remain visible after

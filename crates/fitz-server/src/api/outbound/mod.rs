@@ -53,7 +53,18 @@ impl SessionOutboundSink {
         self
     }
 
-    /// Marks this session's frame loop busy until the returned guard drops.
+    /// Counts a frame as waiting for this session's frame loop from now on.
+    pub(crate) fn frame_arrived(&self, received_at: Instant) {
+        self.frame_loop.frame_arrived(received_at);
+    }
+
+    /// Takes back the last [`Self::frame_arrived`]: the loop never gets it.
+    pub(crate) fn last_frame_refused(&self) {
+        self.frame_loop.last_frame_refused();
+    }
+
+    /// Marks this session's frame loop busy with the oldest waiting frame until
+    /// the returned guard drops. That frame is then finished.
     pub(crate) fn begin_frame(&self) -> frame_loop::FrameLoopBusy<'_> {
         self.frame_loop.begin_frame(Instant::now())
     }
@@ -205,6 +216,10 @@ impl MailboxSink for SessionOutboundSink {
 
     fn frame_loop_busy_time(&self, now: Instant) -> Option<Duration> {
         Some(self.frame_loop.busy_time(now))
+    }
+
+    fn unfinished_frames_since(&self) -> Option<Instant> {
+        self.frame_loop.unfinished_since()
     }
 }
 

@@ -34,7 +34,15 @@ impl AdminReadModel {
                 }};
             }
             match domain {
-                DomainKind::Kv => copy_rows!(kv, kv_transactions, kv_transactions_rows),
+                DomainKind::Kv => {
+                    let remaining = limit.saturating_sub(snapshot.kv_transactions.len());
+                    let mut rows = self
+                        .kv
+                        .transactions_on(&identity, remaining.saturating_add(1));
+                    snapshot.truncated |= rows.len() > remaining;
+                    rows.truncate(remaining);
+                    snapshot.kv_transactions.extend(rows);
+                }
                 DomainKind::Stream => copy_rows!(stream, streams, streams_rows),
                 DomainKind::Notice => {
                     copy_rows!(notice, notice_subscriptions, notice_subscriptions_rows);

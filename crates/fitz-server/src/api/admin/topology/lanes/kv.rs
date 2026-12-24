@@ -70,7 +70,7 @@ pub(in crate::api::admin::topology) fn kv_lane(
 
         connections.push(topology_connection(
             (
-                format!("kv-transaction:{}", transaction.tx_id),
+                format!("kv-transaction:{}:{}", transaction.mode, transaction.tx_id),
                 domain_node_id("kv"),
                 target,
             ),

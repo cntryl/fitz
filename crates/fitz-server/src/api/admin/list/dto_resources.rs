@@ -1,8 +1,8 @@
 // Hierarchical list endpoints for admin API
 
 use super::{
-    KvResourceInventoryEntry, QueueInfo, ResourcePath, RpcLatencyBuckets, RpcOperationPath,
-    ScheduleInfo, StreamInfo,
+    KvResourceInventoryEntry, KvTransaction, QueueInfo, ResourcePath, RpcLatencyBuckets,
+    RpcOperationPath, ScheduleInfo, StreamInfo,
 };
 use crate::api::admin::troubleshooting::{self, DiagnosticSnapshot};
 use serde::{Deserialize, Serialize};
@@ -346,14 +346,22 @@ pub struct RpcOperationDetail {
 }
 
 impl KvResourceDetail {
-    pub(super) fn from_inventory(
+    /// `transactions` are the open transactions of this resource. They count for
+    /// `transactions_active`, because an inventory entry that was read from
+    /// stored metadata has no live count.
+    pub(super) fn from_inventory<'a>(
         path: &ResourcePath<'_>,
         inventory: Option<KvResourceInventoryEntry>,
-        transactions_active: usize,
+        transactions: impl IntoIterator<Item = &'a KvTransaction>,
     ) -> Self {
+        let mut transactions_active = 0;
+        let mut read_write_transactions = 0;
+        for transaction in transactions {
+            transactions_active += 1;
+            read_write_transactions += usize::from(transaction.is_read_write());
+        }
+        let diagnostics = troubleshooting::kv_resource_diagnostics(read_write_transactions);
         if let Some(inventory) = inventory {
-            let diagnostics =
-                troubleshooting::kv_resource_diagnostics(inventory.transactions_active);
             return Self {
                 route_family: (inventory.route_family != 0).then_some(inventory.route_family),
                 realm: inventory.realm,
@@ -366,12 +374,11 @@ impl KvResourceDetail {
                 read_latency_p95_ms: inventory.read_latency_p95_ms,
                 write_latency_avg_ms: inventory.write_latency_avg_ms,
                 write_latency_p95_ms: inventory.write_latency_p95_ms,
-                transactions_active: inventory.transactions_active,
+                transactions_active,
                 diagnostics,
             };
         }
 
-        let diagnostics = troubleshooting::kv_resource_diagnostics(transactions_active);
         Self {
             route_family: None,
             realm: path.realm.to_string(),

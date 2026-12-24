@@ -303,3 +303,27 @@ fn should_remove_kv_subscription_given_unsubscribe() {
     assert_no_envelope(&watcher_mailbox);
     assert!(sink.watch_registries_are_empty_for_tests());
 }
+
+#[test]
+fn should_notify_when_a_committed_write_operation_changed_nothing() {
+    // Arrange
+    let route = "kv://acme/app/users";
+    let mut broker = super::broker::Broker::new(&[1], |sink| sink);
+    broker
+        .call(1, 7, 109, encode_kv_subscribe(route))
+        .expect("SUBSCRIBE");
+    let writer = broker.begin(1, 8, route, 1);
+    broker
+        .operation(1, 8, 106, writer, &[route.as_bytes(), b"missing"])
+        .expect("DELETE");
+
+    // Act
+    broker.commit(1, 8, writer, route).expect("COMMIT");
+    let notified = broker
+        .receive_within(1, 7, Duration::from_secs(5))
+        .expect("NOTIFY");
+
+    // Assert
+    let (_, notified_route, mutation_count) = decode_kv_watch_delivery(&notified);
+    assert_eq!((notified_route.as_str(), mutation_count), (route, 1));
+}

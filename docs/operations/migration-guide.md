@@ -2,6 +2,44 @@
 
 This guide covers safe upgrades between Fitz releases.
 
+## KV transactions expire, and some KV error codes changed
+
+Review KV clients and dashboards before upgrading:
+
+- **Idle transactions end by themselves.** The broker rolls back a transaction,
+  read-only ones included, that gets no request for 20 seconds. Until now, only
+  another writer or the session's own next request ended it. A client that
+  pauses longer within a transaction gets `1050` and must repeat it. Raise
+  `FITZ_KV_IDLE_TRANSACTION_TTL_SECS` if your clients need longer pauses.
+- **Malformed KV requests answer `1008` instead of `1002`.** Examples are a
+  reserved SCAN option bit, an unknown COMMIT persistence value and trailing
+  bytes. A bad route still answers `1002`, and a malformed BEGIN still closes the
+  connection. A malformed DROP used to close it as well. It now answers `1008`,
+  or `1002` when only its pattern is wrong.
+- **A COMMIT that storage had no memory for answers `1057` instead of `1006`.**
+  Nothing was applied, so the client can safely repeat the transaction. The
+  broker now answers other requests while such a COMMIT waits.
+- **Large COMMITs in parallel are refused more often.** The broker used to stop
+  its whole route family until storage had taken each of them. Now those that do
+  not fit answer `1057`. Clients that commit tens of MiB from several sessions at
+  once must repeat such transactions after a backoff, or commit less at a time.
+- **A write BEGIN or DROP can answer `1005`** while the outcome of an earlier
+  write to the resource is unknown. Try again after a backoff.
+- **DROP answers `1005` after half a second** without storage memory. It used to
+  wait 30 seconds and answer `1006`.
+- **SCAN pages can be larger than 64 KiB**, up to the negotiated message size.
+- **`fitz_kv_commits_failed_total` no longer counts a COMMIT for an unknown
+  transaction**, so dashboards show lower values. Those requests are counted by
+  `fitz_kv_invalid_transaction_rejects_total` only.
+- **`fitz_kv_transactions_active` now includes read-only transactions**, and so
+  does `transactions_active` in admin statistics, lists and details. They used to
+  count read-write transactions only, so expect higher values and adjust alerts.
+  Contention diagnostics still count read-write transactions only.
+- **KV admin lists answer 503** when the stored resources cannot be read. They
+  used to be empty.
+
+See [KV](../clients/spec/kv.md) for the full contract.
+
 ## Lease routes must start with `lease://`
 
 The broker now refuses every Lease `route` or `pattern` that does not start with

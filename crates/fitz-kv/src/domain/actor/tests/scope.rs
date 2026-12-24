@@ -40,7 +40,7 @@ fn should_reject_kv_put_given_realm_mismatch_without_mutation() {
             error: KvError::RealmMismatch
         }
     ));
-    assert_eq!(actor.mutation_count_for_tx(tx_id), Some(0));
+    assert_eq!(actor.transactions[&tx_id].mutation_count, 0);
 }
 
 #[test]
@@ -65,7 +65,7 @@ fn should_reject_operation_with_area_mismatching_transaction_without_mutation() 
             error: KvError::TxScopeViolation { .. }
         }
     ));
-    assert_eq!(actor.mutation_count_for_tx(tx_id), Some(0));
+    assert_eq!(actor.transactions[&tx_id].mutation_count, 0);
 }
 
 #[test]

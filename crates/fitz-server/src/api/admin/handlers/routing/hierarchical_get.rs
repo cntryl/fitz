@@ -623,13 +623,18 @@ fn handle_resource_compare(
     };
 
     let comparison = match crate::runtime::DomainKind::from_scheme(scheme) {
-        Some(crate::runtime::DomainKind::Kv) => list::kv_compare_detail(
-            runtime.as_ref(),
-            path,
-            family,
-            &against_path,
-            against_family,
-        ),
+        Some(crate::runtime::DomainKind::Kv) => {
+            match list::kv_compare_detail(
+                runtime.as_ref(),
+                path,
+                family,
+                &against_path,
+                against_family,
+            ) {
+                Ok(comparison) => comparison,
+                Err(error) => return error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
+            }
+        }
         Some(crate::runtime::DomainKind::Queue) => list::queue_compare_detail(
             runtime.as_ref(),
             path,
