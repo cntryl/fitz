@@ -240,8 +240,9 @@ its own connection, even if the family is full as well: too many open requests, 
 too many bytes or messages that wait.
 
 `fitz_rpc_worker_queue_full_total` counts how often a worker had free credit but no
-room for a call in its outbound queue. The call goes to another worker or waits, so
-one call can count several times. It also counts when the
+room for a call in its outbound queue. The call can go to another worker, wait
+or get 6005 if the family has no room. One call can count several times.
+It also counts when the
 [transport buffers](resource-limits.md#transport-byte-admission) of the route family
 or the broker are full because of other clients. If it grows steadily and they are
 not, workers read too slowly for their `max_concurrent`.

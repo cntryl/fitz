@@ -343,9 +343,9 @@ impl RpcFamilyRuntime<'_> {
     /// Lets a call wait whose worker has a full outgoing queue. Returns `false` if
     /// no caller waits for it any more or the family has no space for it.
     fn hold_refused_call(&mut self, req: &RpcRequest, worker_session_id: u64) -> bool {
+        self.counter_inc(crate::domain::metrics::METRIC_WORKER_QUEUE_FULL_TOTAL);
         let held = self.core.state.hold_refused_call(req, worker_session_id);
         if held {
-            self.counter_inc(crate::domain::metrics::METRIC_WORKER_QUEUE_FULL_TOTAL);
             tracing::debug!(
                 domain = "rpc",
                 correlation_id = %req.correlation_id,

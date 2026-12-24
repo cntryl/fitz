@@ -121,8 +121,8 @@ the worker's connection holds as much as its family has free, when it would hold
 than half of its 8 MiB with the call, or when half of its message slots are in use.
 All messages that the worker has not read count for this, not only calls. The other
 half stays free for replies and cancellations. Such a call goes to another worker or
-waits if the family has room. `fitz_rpc_worker_queue_full_total` counts calls that
-had to wait because a worker had no room.
+waits if the family has room. `fitz_rpc_worker_queue_full_total` counts each time a
+worker had no room.
 
 **Waiting RPC calls share 64 MiB per route family** in addition to the transport
 limits above. Each call counts the bytes of its body, route and trace context.

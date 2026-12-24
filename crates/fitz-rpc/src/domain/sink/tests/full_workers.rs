@@ -500,7 +500,11 @@ fn should_return_waiting_bytes_on_disconnect() {
 #[test]
 fn should_release_worker_credit_when_a_refused_call_cannot_fit() {
     // Arrange
-    let broker = Broker::new(|sink| sink.with_global_pending_capacity_for_tests(1));
+    let metrics = fitz_core::observability::metrics::MetricsCollector::new();
+    let broker = Broker::new(|sink| {
+        sink.with_global_pending_capacity_for_tests(1)
+            .with_metrics(metrics.clone())
+    });
     broker.sink.inspect_primary_state_for_tests(|state| {
         state
             .pending
@@ -514,6 +518,7 @@ fn should_release_worker_credit_when_a_refused_call_cannot_fit() {
 
     // Assert
     assert_eq!(*broker.caller.answers.lock(), [6005]);
+    assert_eq!(metrics.counter_get("fitz_rpc_worker_queue_full_total"), 1);
     assert_eq!(broker.first.offered(), 1);
     assert_eq!(*broker.second.calls.lock(), [next]);
     assert_eq!(broker.sink.pending_request_count(), 1);
