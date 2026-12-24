@@ -20,6 +20,7 @@ impl TestServer {
             16_777_216,
             retention,
             None,
+            None,
         )
         .await
     }
