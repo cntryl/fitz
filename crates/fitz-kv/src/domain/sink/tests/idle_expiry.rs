@@ -130,10 +130,13 @@ fn should_not_expire_a_transaction_whose_next_request_left_its_connection_after_
 
 #[test]
 fn should_not_end_a_transaction_whose_next_request_left_its_connection_after_a_competing_begin() {
-    let put = put_after_other_frame(|broker| {
-        broker.send(1, 8, 100, encode_kv_begin(ROUTE, 1));
-    });
+    // Arrange
+    let competing_begin = encode_kv_begin(ROUTE, 1);
 
+    // Act
+    let put = put_after_other_frame(|broker| broker.send(1, 8, 100, competing_begin));
+
+    // Assert
     assert!(put.is_ok(), "{put:?}");
 }
 
