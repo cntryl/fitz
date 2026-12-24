@@ -10,6 +10,8 @@ mod admin_api {
     mod family_troubleshooting;
     mod fixed_page_names;
     mod metrics_primary;
+    mod openapi;
+    mod openapi_answers;
     mod openapi_errors;
     mod queue_resource_actions;
     mod schedule_run_now_contract;

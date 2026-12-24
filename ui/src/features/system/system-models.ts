@@ -46,7 +46,6 @@ export interface SystemDomainStatsSummary {
     operationsPerSecond: number;
   };
   rpc: {
-    acksRejectedWrongWorkerTotal: number;
     backpressureRejectsTotal: number;
     duplicateCorrelationRejectsTotal: number;
     failureTotal: number;
