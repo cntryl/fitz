@@ -53,10 +53,13 @@ pub(in crate::domain::sink) enum RpcDomainCommand {
         Envelope,
         crossbeam_channel::Sender<Result<(), DeliveryError>>,
     ),
-    ExpireTimedOutRequestsAt(Instant, Option<crossbeam_channel::Sender<()>>),
+    /// Timer sweep. At most one per family is queued or running.
+    ExpireTimedOutRequests(fitz_core::runtime::PeriodicPermit),
+    #[cfg(test)]
+    ExpireTimedOutRequestsAt(Instant, crossbeam_channel::Sender<()>),
     #[cfg(test)]
     SyncAdminSnapshot(Option<crossbeam_channel::Sender<()>>),
-    RefreshAdminSnapshotIfDirty(Option<crossbeam_channel::Sender<()>>),
+    RefreshAdminSnapshotIfDirty(fitz_core::runtime::RefreshTicket),
     #[cfg(test)]
     ApplySessionCleanupForTests(u64, crossbeam_channel::Sender<RpcSessionCleanupResult>),
     #[cfg(test)]
@@ -99,4 +102,6 @@ pub struct RpcDomain {
     pub(in crate::domain::sink) active: Arc<AtomicBool>,
     pub(in crate::domain::sink) family_runtime: FamilyActorPoolRuntime<RpcDomainCommand>,
     pub(in crate::domain::sink) family_families: Vec<fitz_core::runtime::routing::RouteFamily>,
+    /// Whether each of `family_families` has a timeout sweep queued or running.
+    pub(in crate::domain::sink) sweeps_taken: Vec<Arc<AtomicBool>>,
 }

@@ -50,7 +50,7 @@ impl ScheduleDomainRuntime<'_> {
                 let _ = reply.send(self.live_counts());
             }
             ScheduleDomainCommand::ReadPendingClaims(route_family, reply) => {
-                let _ = reply.send(self.admin_pending_claims(route_family));
+                reply.send(self.admin_pending_claims(route_family));
             }
             ScheduleDomainCommand::RefreshAdminSnapshotIfDirty(reply) => {
                 self.refresh_admin_snapshot_if_dirty();

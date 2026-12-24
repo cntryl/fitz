@@ -310,16 +310,16 @@ pub(super) enum StreamDomainCommand {
     ReadLiveCounts(crossbeam_channel::Sender<StreamLiveCounts>),
     ReadResourceActivity(
         Vec<StreamResourceScope>,
-        crossbeam_channel::Sender<Vec<super::inventory::ResourceActivity>>,
+        fitz_core::runtime::ReadReply<Vec<super::inventory::ResourceActivity>>,
     ),
     ReadInventoryGroups {
         realm: Option<String>,
-        reply: crossbeam_channel::Sender<std::collections::BTreeSet<String>>,
+        reply: fitz_core::runtime::ReadReply<std::collections::BTreeSet<String>>,
     },
     ReadInventoryActivity {
         realm: String,
         area: String,
-        reply: crossbeam_channel::Sender<super::compatibility_inventory::InventoryActivity>,
+        reply: fitz_core::runtime::ReadReply<super::compatibility_inventory::InventoryActivity>,
     },
     RestoreSnapshotBatch {
         route: String,
@@ -328,9 +328,11 @@ pub(super) enum StreamDomainCommand {
         events: Vec<crate::domain::store::EventPayload>,
         reply: crossbeam_channel::Sender<Result<u64, String>>,
     },
-    RefreshAdminSnapshotIfDirty(crossbeam_channel::Sender<()>),
+    RefreshAdminSnapshotIfDirty(fitz_core::runtime::RefreshTicket),
+    /// Maintenance tick. At most one per family is queued or running.
     RunMaintenance {
         family: u64,
+        permit: fitz_core::runtime::PeriodicPermit,
         reply: Option<crossbeam_channel::Sender<()>>,
     },
     /// Read the first part of the family's event count before clients arrive.
@@ -364,6 +366,8 @@ pub struct StreamDomain {
     pub(super) active: Arc<AtomicBool>,
     pub(super) family_runtime: fitz_core::runtime::FamilyActorPoolRuntime<StreamDomainCommand>,
     pub(super) family_families: Vec<RouteFamily>,
+    /// Whether each of `family_families` has a maintenance tick queued or running.
+    pub(super) maintenance_taken: Vec<Arc<AtomicBool>>,
 }
 
 #[derive(Clone, Copy)]
