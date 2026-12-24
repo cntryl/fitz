@@ -235,7 +235,8 @@ pub(super) struct QueueDomainConfig {
     pub(super) fast_flush_interval: Option<Duration>,
     pub(super) fast_flush_client: Option<super::fast_flush::FastFlushClient>,
     pub(super) published_counts: Arc<fitz_core::runtime::FamilyCounts<QueueLiveCounts>>,
-    pub(super) stored_queues: Arc<StoredQueues>,
+    /// `None` once the families have taken it over.
+    pub(super) stored_queues: Option<Arc<StoredQueues>>,
     pub(super) inventory_error: Option<String>,
     pub(super) delivery_service_us: Arc<std::collections::BTreeMap<u32, ServiceEstimateUs>>,
     pub(super) runtime_sweep_pending: Arc<std::collections::BTreeMap<u32, Arc<AtomicBool>>>,
