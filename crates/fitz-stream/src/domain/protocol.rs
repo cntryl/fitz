@@ -599,7 +599,7 @@ pub const ERR_STREAM_TIMEOUT: &str = "ERR_STREAM_TIMEOUT:";
 pub const ERR_EMPTY_BATCH: &str = "empty batch";
 /// An APPEND that would take its session over the batch limits.
 pub const ERR_BATCH_TOO_LARGE: &str = "batch too large";
-/// BEGIN and LAST name one resource.
+/// BEGIN names one resource. LAST has no answer for `*/{area}/{resource}`.
 pub const ERR_CONCRETE_ROUTE: &str = "stream append routes require concrete realm/area/resource";
 /// Ends the message for a route that uses one of the broker's own names.
 pub const ERR_RESERVED_NAME_SUFFIX: &str = " is reserved for internal broker use";
@@ -697,12 +697,13 @@ fn classify_stream_error_message(message: &str) -> StreamClientErrorKind {
         "session not found" => Kind::SessionNotFound,
         "concurrency conflict" => Kind::ConcurrencyConflict,
         "resource not found" => Kind::ResourceNotFound,
-        "route family mismatch"
-        | ERR_METADATA_ROUTE_SHAPE
-        | ERR_CONCRETE_ROUTE
-        | super::route_grammar::STREAM_ROUTE_SHAPE_ERROR => Kind::InvalidRoute,
+        "route family mismatch" | ERR_METADATA_ROUTE_SHAPE | ERR_CONCRETE_ROUTE => {
+            Kind::InvalidRoute
+        }
         message if message.ends_with(ERR_RESERVED_NAME_SUFFIX) => Kind::InvalidRoute,
-        "empty pattern" => Kind::InvalidSubscriptionPattern,
+        "empty pattern" | super::route_grammar::STREAM_ROUTE_SHAPE_ERROR => {
+            Kind::InvalidSubscriptionPattern
+        }
         "event too large" | ERR_EMPTY_BATCH | ERR_BATCH_TOO_LARGE => Kind::BadRequest,
         message if message.starts_with("invalid read ") || message.starts_with("read bound ") => {
             Kind::InvalidReadBound
@@ -845,7 +846,7 @@ mod tests {
             (ERR_CONCRETE_ROUTE, Kind::InvalidRoute),
             (
                 crate::domain::route_grammar::STREAM_ROUTE_SHAPE_ERROR,
-                Kind::InvalidRoute,
+                Kind::InvalidSubscriptionPattern,
             ),
             (
                 "area '$fitz' is reserved for internal broker use",

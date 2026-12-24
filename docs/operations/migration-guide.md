@@ -25,9 +25,9 @@ contract](../clients/spec/notice-stream.md#client-replay-and-follow-contract).
 
 ## Stream writes need a three-segment route
 
-BEGIN and LAST now accept only `stream://realm/area/resource`, as READ already
-does, and answer `2002` for a longer route or one without `stream://`. They used
-to drop further segments, so `stream://acme/orders/2026/east` was stored in
+BEGIN now accepts only `stream://realm/area/resource` and answers `2002` for a
+longer route or one without `stream://`. LAST answers `2003` for them, like READ.
+Both used to drop further segments, so `stream://acme/orders/2026/east` was stored in
 `stream://acme/orders/2026`. That history stays where it is. Before upgrading,
 change producers that send a longer route, such as one that ends in `/append`,
 to the three segments that hold their events.
@@ -35,9 +35,11 @@ to the three segments that hold their events.
 ## Stream request errors that used to answer `2006`
 
 A COMMIT without events, a COMMIT with an invalid mode, and an APPEND over the
-batch limit now answer `2008`. A route that an operation cannot use answers
-`2002`. Nothing was applied in these cases. Clients that match on `2006` for
-them need an update. Storage failures still answer `2006`.
+batch limit now answer `2008`. So does an APPEND, COMMIT, or ROLLBACK that cannot
+be decoded. BEGIN on a selector answers `2002`, and READ on a malformed route
+answers `2003`. GET_METADATA also answers `2003` for a malformed route, where it
+used to answer `2002`. Nothing was applied in these cases. Clients that match on
+the old codes need an update. Storage failures still answer `2006`.
 
 ## Midge 0.11.0 to 0.11.2
 

@@ -450,9 +450,9 @@ Every Stream request error, READ included, uses the common envelope
 Codes are stable; messages are diagnostic. Unclassified backend failures use
 `2006` BACKEND with effect INDETERMINATE, never an inferred concurrency
 conflict. A request that the broker refuses before storage answers
-NOT_APPLIED: `2002` INVALID_ROUTE when its route does not name what the
-operation needs, and `2008` BAD_REQUEST for a COMMIT without events, a batch
-over the size limit, or a field with an invalid value.
+NOT_APPLIED: `2002` INVALID_ROUTE or `2003` INVALID_PATTERN for its route, and
+`2008` BAD_REQUEST for a payload that cannot be decoded, a COMMIT without
+events, a batch over the size limit, or a field with an invalid value.
 
 #### BEGIN Request
 
@@ -750,9 +750,10 @@ surface broker errors; automatic iterator disposal is best effort.
 Response: status byte + data
 ```
 
-`route` has the same three-segment form as in BEGIN, and a longer route answers
-`2002` INVALID_ROUTE. A selector with `*` as its area or resource answers
-success without data.
+`route` names one resource. A selector with `*` as its area or resource, or an
+alias of one such as `stream://{realm}/**`, answers success without data.
+`stream://*/{area}/{resource}` answers `2002` INVALID_ROUTE. A malformed route,
+such as one with a fourth segment, answers `2003` INVALID_PATTERN.
 
 #### GET_METADATA Request
 
@@ -874,12 +875,12 @@ code from message wording.
 - 2055 = ERR_STREAM_FILTER_UNSUPPORTED_VERSION (read filter marker/version is not supported by this broker)
 - 2056 = ERR_STREAM_FILTER_INVALID_PAYLOAD (read filter payload malformed)
 - 2001 = ERR_UNAUTHORIZED
-- 2003 = ERR_INVALID_PATTERN
+- 2002 = ERR_INVALID_ROUTE (BEGIN or DROP names a route the operation does not accept, or GET_METADATA a selector it does not support)
+- 2003 = ERR_INVALID_PATTERN (malformed selector in READ, LAST, GET_METADATA, SUBSCRIBE or UNSUBSCRIBE)
+- 2008 = ERR_BAD_REQUEST (undecodable payload)
 - 2004 = ERR_SUBSCRIPTION_LIMIT
-- 2002 = ERR_INVALID_ROUTE (the route does not name what the operation needs)
 - 2006 = ERR_BACKEND_ERROR
 - 2007 = ERR_TIMEOUT (accepted, outcome indeterminate)
-- 2008 = ERR_BAD_REQUEST (empty batch, batch over the size limit, or an invalid field)
 - 2057 = ERR_READ_RESPONSE_TOO_LARGE (a single record's wire-encoded size alone exceeds `max_message_bytes` from HELLO and can never be returned by any READ call at that offset; this is distinct from `max_bytes` pagination, which stops a page early instead of failing)
 - 2005 = ERR_BUSY (retryable)
 

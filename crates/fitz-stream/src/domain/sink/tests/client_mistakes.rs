@@ -53,21 +53,34 @@ fn should_report_an_append_over_the_batch_limit_as_not_applied() {
 }
 
 #[test]
-fn should_report_unusable_routes_as_invalid_routes() {
+fn should_report_undecodable_writes_as_not_applied() {
     // Arrange
     let context = setup_test_context();
-    let frames = [
-        build_stream_begin("stream://acme/events/*"),
-        build_stream_begin("stream://acme/__realm__/orders"),
-        build_stream_read("stream://acme/events/a/b", 0),
+    let session = begin_stream(&context, ROUTE);
+    let writes = [
+        build_stream_append(session, 0, b"event"),
+        build_stream_commit(session, 1),
+        crate::testkit::build_stream_rollback(session),
     ];
 
     // Act
-    let answers = frames.map(|frame| answer(&context, &frame));
+    let mut answers = Vec::new();
+    for frame in &writes {
+        let (msg_type, payload) = extract_single_tlv_field(frame);
+        // One extra byte could be the presence byte of a discriminator.
+        let trailing = [&payload[..], &[0, 0]].concat();
+        let truncated = (0..payload.len()).map(|length| payload.slice(..length));
+        for payload in truncated.chain([Bytes::from(trailing)]) {
+            let length = payload.len();
+            let response = request(&context, ROUTE, msg_type, payload);
+            let error = decode_wire_error(&response).expect("an error envelope");
+            answers.push((msg_type, length, error.code, error.effect));
+        }
+    }
 
     // Assert
-    assert_eq!(
-        answers,
-        [(stream::ERR_INVALID_ROUTE, Effect::NotApplied); 3]
-    );
+    answers.retain(|(.., code, effect)| {
+        (*code, *effect) != (stream::ERR_BAD_REQUEST, Effect::NotApplied)
+    });
+    assert_eq!(answers, []);
 }

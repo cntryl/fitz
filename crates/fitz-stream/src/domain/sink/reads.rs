@@ -5,7 +5,7 @@ use super::model::{StreamFamilyState, StreamReadExecution, StreamResourceScope};
 use crate::domain::protocol::{ReadResponse, ERR_CONCRETE_ROUTE, ERR_RESERVED_NAME_SUFFIX};
 use crate::domain::route_grammar::{classify_stream_route_shape, StreamRouteShape};
 use crate::domain::StreamActor;
-use fitz_core::runtime::routing::{route_triplet, Route, RouteFamily};
+use fitz_core::runtime::routing::{Route, RouteFamily};
 
 mod read_finalization;
 mod wire_encoding;
@@ -372,11 +372,11 @@ impl StreamFamilyState {
         family_id: RouteFamily,
         route: &Route,
     ) -> Result<Vec<u8>, String> {
-        classify_stream_route_shape(route.as_str())?;
-        if route_triplet(route.as_str())
-            .is_some_and(|parts| parts.area == "*" || parts.resource == "*")
-        {
-            return Ok(Vec::new());
+        match classify_stream_route_shape(route.as_str())? {
+            // `actor_key_for_route` refuses the second one.
+            StreamRouteShape::Resource { .. }
+            | StreamRouteShape::GlobalFilterAreaResource { .. } => {}
+            _ => return Ok(Vec::new()),
         }
         let key = Self::actor_key_for_route(family_id, route)?;
         self.with_read_actor(&key, |actor| {
@@ -394,13 +394,13 @@ impl StreamFamilyState {
         route: &Route,
     ) -> Result<Vec<u8>, String> {
         let family = family_id.as_u64();
-        let head = match classify_stream_route_shape(route.as_str()) {
-            Ok(StreamRouteShape::Resource { .. }) => None,
-            Ok(StreamRouteShape::Area { realm, area }) => Some((
+        let head = match classify_stream_route_shape(route.as_str())? {
+            StreamRouteShape::Resource { .. } => None,
+            StreamRouteShape::Area { realm, area } => Some((
                 PATTERN_HEAD_AREA,
                 self.stream_store.area_visible_end(family, realm, area)?,
             )),
-            Ok(StreamRouteShape::Realm { realm }) => Some((
+            StreamRouteShape::Realm { realm } => Some((
                 PATTERN_HEAD_REALM,
                 self.stream_store.realm_visible_end(family, realm)?,
             )),
