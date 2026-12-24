@@ -2,9 +2,41 @@ use super::state_model::{
     rpc_admin_snapshot_due, rpc_timeout_sweep_interval, RpcFamilyRuntime, RpcLiveCounts,
     RpcPendingErrorDelivery, RpcState, RPC_FAMILY_FAILED_ERROR, RPC_TIMEOUT_ERROR,
 };
+use crate::domain::protocol::{RpcClientRequest, RpcClientRequestIngress, RpcMessage};
+use fitz_core::runtime::envelope::ReplyClaim;
+use fitz_core::runtime::Envelope;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
+
+/// The call that a message asks for, and the claim to its terminal answer.
+pub(super) struct HandledCall {
+    caller_session_id: u64,
+    correlation_id: uuid::Uuid,
+    reply_claim: ReplyClaim,
+}
+
+impl HandledCall {
+    pub(super) fn from_envelope(envelope: &Envelope) -> Option<Self> {
+        let request = envelope
+            .payload::<RpcClientRequestIngress>()
+            .map(|ingress| &ingress.request)
+            .or_else(|| envelope.payload::<RpcClientRequest>())?;
+        let Ok(RpcMessage::Request(call)) = &request.message else {
+            return None;
+        };
+        Some(Self {
+            caller_session_id: request.meta.session_id,
+            correlation_id: call.correlation_id,
+            reply_claim: envelope.reply_claim(),
+        })
+    }
+
+    fn is_from(&self, caller: &RpcPendingErrorDelivery) -> bool {
+        self.caller_session_id == caller.caller_session_id
+            && self.correlation_id == caller.correlation_id
+    }
+}
 
 impl RpcFamilyRuntime<'_> {
     fn u64_to_usize_saturating(value: u64) -> usize {
@@ -33,7 +65,10 @@ impl RpcFamilyRuntime<'_> {
     /// Nothing remains that could time these calls out later, so this is their
     /// last chance of an answer. The state may be damaged: only plain fields are
     /// read from it, and a second panic must not prevent the reset.
-    pub(super) fn reclaim_failed_family_state(&mut self) {
+    ///
+    /// Ingress answers `handled`, the call the handler was working on, when it
+    /// learns of the failure. Whichever claims the reply first does so.
+    pub(super) fn reclaim_failed_family_state(&mut self, handled: Option<&HandledCall>) {
         let abandoned = catch_unwind(AssertUnwindSafe(|| self.core.state.waiting_callers()))
             .unwrap_or_default();
         let reserved = self.core.state.global_capacity_reservations;
@@ -42,6 +77,9 @@ impl RpcFamilyRuntime<'_> {
         self.refresh_metrics_gauges();
         self.sync_admin_snapshot();
         for caller in abandoned {
+            if handled.is_some_and(|call| call.is_from(&caller) && !call.reply_claim.try_claim()) {
+                continue;
+            }
             let _ = catch_unwind(AssertUnwindSafe(|| {
                 self.answer_failed_family_caller(caller);
             }));

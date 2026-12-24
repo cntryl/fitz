@@ -56,6 +56,16 @@ fn submit_request(
     route: &Route,
     caller_session_id: u64,
 ) -> uuid::Uuid {
+    let (correlation_id, envelope) = request_envelope(family, route, caller_session_id);
+    sink.deliver(envelope).expect("deliver RPC request");
+    correlation_id
+}
+
+fn request_envelope(
+    family: RouteFamily,
+    route: &Route,
+    caller_session_id: u64,
+) -> (uuid::Uuid, Envelope) {
     let correlation_id = uuid::Uuid::new_v4();
     let request = crate::domain::RpcClientRequest::new(
         fitz_core::runtime::ClientFrameMeta::new(
@@ -73,13 +83,47 @@ fn submit_request(
             ),
         )),
     );
-    sink.deliver(Envelope::from_route(
+    let envelope = Envelope::from_route(
         session_inbox_address(family, caller_session_id),
         RouteAddress::new(family, Route::new("rpc://inbound")),
         request,
-    ))
-    .expect("deliver RPC request");
-    correlation_id
+    );
+    (correlation_id, envelope)
+}
+
+/// Ingress answers the call whose handler failed, unless its reply is claimed.
+#[test]
+fn should_answer_a_call_once_when_its_handler_panics() {
+    // Arrange
+    let router = Arc::new(Router::new());
+    let sink = RpcDomain::new(router.clone(), crate::control::admin::AdminReadModel::new());
+    let family = RouteFamily::new(1);
+    let route = Route::new("rpc://acme/work/jobs/run");
+    let caller = Arc::new(Mailbox::new(4));
+    router.register(session_inbox_address(family, 7), caller.clone());
+    sink.register_registration_for_tests(test_rpc_worker(family, &route, 42));
+    let (_, envelope) = request_envelope(family, &route, 7);
+    let ingress_claim = envelope.reply_claim();
+    // A queue entry without its call makes the handler panic once the new call
+    // waits behind it.
+    sink.inspect_primary_state_for_tests(move |state| {
+        state
+            .ensure_route_state_for_family(family, &route)
+            .enqueue_request(uuid::Uuid::new_v4());
+    });
+
+    // Act
+    let delivered = sink.deliver(envelope);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while sink.family_health_snapshot().failed_families.is_empty() && Instant::now() < deadline {
+        std::thread::yield_now();
+    }
+    let answers_by_domain = caller.receiver().try_iter().count();
+    let answers_by_ingress = usize::from(ingress_claim.try_claim());
+
+    // Assert
+    assert!(delivered.is_err(), "the handler must panic");
+    assert_eq!(answers_by_domain + answers_by_ingress, 1);
 }
 
 #[test]

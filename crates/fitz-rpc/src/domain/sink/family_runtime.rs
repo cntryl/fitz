@@ -1,3 +1,4 @@
+use super::observability::HandledCall;
 use super::state_model::{
     RpcDomain, RpcDomainCommand, RpcDomainConfig, RpcFamilyRuntime, RpcFamilyState, RpcState,
     RPC_DEFAULT_CANCELLATION_GRACE, RPC_DEFAULT_REQUEST_TIMEOUT,
@@ -111,6 +112,12 @@ impl RpcDomain {
                         core: state,
                         active: active.as_ref(),
                     };
+                    let handled = match &command {
+                        RpcDomainCommand::Deliver(envelope, _) => {
+                            HandledCall::from_envelope(envelope)
+                        }
+                        _ => None,
+                    };
                     let result =
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match command {
                             RpcDomainCommand::Deliver(envelope, reply) => {
@@ -177,7 +184,7 @@ impl RpcDomain {
                             }
                         }));
                     if let Err(panic) = result {
-                        runtime.reclaim_failed_family_state();
+                        runtime.reclaim_failed_family_state(handled.as_ref());
                         std::panic::resume_unwind(panic);
                     }
                 },
