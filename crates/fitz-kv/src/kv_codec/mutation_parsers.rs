@@ -1,7 +1,7 @@
 use bytes::Bytes;
 
 use crate::domain::protocol::{
-    KvGetBatchRequestItem, KvMessage, KvNotification, KvResourceScope, ScanQuery,
+    KvError, KvGetBatchRequestItem, KvMessage, KvNotification, KvResourceScope, ScanQuery,
 };
 use crate::wire::kv_codec::frame_and_routes::parse_scope;
 use crate::wire::payload_codec::PayloadDecoder;
@@ -14,7 +14,7 @@ fn usize_to_u32_saturating(value: usize) -> u32 {
 fn read_scope(
     decoder: &mut PayloadDecoder<'_>,
     route_family: RouteFamily,
-) -> Result<KvResourceScope, String> {
+) -> Result<KvResourceScope, KvError> {
     parse_scope(route_family, decoder.get_string_ref()?)
 }
 
@@ -52,7 +52,7 @@ pub fn encode_notify(subscription_id: u64, route: &Route, notification: KvNotifi
     buf
 }
 
-pub(super) fn parse_get(route_family: RouteFamily, payload: &[u8]) -> Result<KvMessage, String> {
+pub(super) fn parse_get(route_family: RouteFamily, payload: &[u8]) -> Result<KvMessage, KvError> {
     let mut decoder = PayloadDecoder::new(payload);
     let tx_id = decoder.get_u64()?;
     let scope = read_scope(&mut decoder, route_family)?;
@@ -64,12 +64,14 @@ pub(super) fn parse_get(route_family: RouteFamily, payload: &[u8]) -> Result<KvM
 pub(super) fn parse_get_batch(
     route_family: RouteFamily,
     payload: &[u8],
-) -> Result<KvMessage, String> {
+) -> Result<KvMessage, KvError> {
     let mut decoder = PayloadDecoder::new(payload);
     let count = usize::try_from(decoder.get_u32()?)
         .map_err(|_| "KV_GET_BATCH count exceeds platform capacity".to_string())?;
     if count == 0 || count > crate::domain::protocol::MAX_GET_BATCH_ITEMS {
-        return Err("KV_GET_BATCH item count must be between 1 and 1024".to_string());
+        return Err(KvError::InvalidRequest(
+            "KV_GET_BATCH item count must be between 1 and 1024".to_string(),
+        ));
     }
     let mut items = Vec::with_capacity(count);
     for _ in 0..count {
@@ -85,7 +87,7 @@ pub(super) fn parse_get_batch(
     })
 }
 
-pub(super) fn parse_put(route_family: RouteFamily, payload: &[u8]) -> Result<KvMessage, String> {
+pub(super) fn parse_put(route_family: RouteFamily, payload: &[u8]) -> Result<KvMessage, KvError> {
     let mut decoder = PayloadDecoder::new(payload);
     let tx_id = decoder.get_u64()?;
     let scope = read_scope(&mut decoder, route_family)?;
@@ -100,7 +102,10 @@ pub(super) fn parse_put(route_family: RouteFamily, payload: &[u8]) -> Result<KvM
     })
 }
 
-pub(super) fn parse_insert(route_family: RouteFamily, payload: &[u8]) -> Result<KvMessage, String> {
+pub(super) fn parse_insert(
+    route_family: RouteFamily,
+    payload: &[u8],
+) -> Result<KvMessage, KvError> {
     let mut decoder = PayloadDecoder::new(payload);
     let tx_id = decoder.get_u64()?;
     let scope = read_scope(&mut decoder, route_family)?;
@@ -115,7 +120,10 @@ pub(super) fn parse_insert(route_family: RouteFamily, payload: &[u8]) -> Result<
     })
 }
 
-pub(super) fn parse_delete(route_family: RouteFamily, payload: &[u8]) -> Result<KvMessage, String> {
+pub(super) fn parse_delete(
+    route_family: RouteFamily,
+    payload: &[u8],
+) -> Result<KvMessage, KvError> {
     let mut decoder = PayloadDecoder::new(payload);
     let tx_id = decoder.get_u64()?;
     let scope = read_scope(&mut decoder, route_family)?;
@@ -127,7 +135,7 @@ pub(super) fn parse_delete(route_family: RouteFamily, payload: &[u8]) -> Result<
 pub(super) fn parse_delete_range(
     route_family: RouteFamily,
     payload: &[u8],
-) -> Result<KvMessage, String> {
+) -> Result<KvMessage, KvError> {
     let mut decoder = PayloadDecoder::new(payload);
     let tx_id = decoder.get_u64()?;
     let scope = read_scope(&mut decoder, route_family)?;
@@ -142,7 +150,7 @@ pub(super) fn parse_delete_range(
     })
 }
 
-pub(super) fn parse_scan(route_family: RouteFamily, payload: &[u8]) -> Result<KvMessage, String> {
+pub(super) fn parse_scan(route_family: RouteFamily, payload: &[u8]) -> Result<KvMessage, KvError> {
     let mut decoder = PayloadDecoder::new(payload);
     let tx_id = decoder.get_u64()?;
     let scope = read_scope(&mut decoder, route_family)?;
@@ -151,9 +159,9 @@ pub(super) fn parse_scan(route_family: RouteFamily, payload: &[u8]) -> Result<Kv
     let limit = read_optional_limit(&mut decoder)?;
     let options = decoder.get_u8()?;
     if options & !(SCAN_OPTION_REVERSE | SCAN_OPTION_START_EXCLUSIVE) != 0 {
-        return Err(format!(
+        return Err(KvError::InvalidRequest(format!(
             "SCAN options has reserved bits set: {options:#04x}"
-        ));
+        )));
     }
     ensure_complete(&decoder, "SCAN")?;
     Ok(KvMessage::Scan {

@@ -1,3 +1,5 @@
+use super::read_model::KvTransactionKey;
+use crate::domain::TxMode;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,6 +38,36 @@ pub struct KvResourceInventoryEntry {
 }
 
 impl KvTransaction {
+    /// The row of a transaction that has just begun. The mode names the owning
+    /// session, which is how admin views link a transaction to its client.
+    pub(crate) fn begun(key: &KvTransactionKey, mode: TxMode) -> Self {
+        let (route_family, realm, area, resource) = key.resource.clone();
+        let access = match mode {
+            TxMode::ReadOnly => "readonly",
+            TxMode::ReadWrite => "readwrite",
+        };
+        Self {
+            route_family,
+            tx_id: key.tx_id,
+            realm,
+            area,
+            resource,
+            mode: format!("session:{}:{access}", key.session_id),
+            started_at: chrono::Utc::now().to_rfc3339(),
+            operations_count: 0,
+            idle_seconds: 0,
+        }
+    }
+
+    /// Whether the transaction can write, and so holds its resource against
+    /// other writers and DROP. Read-only transactions block nobody.
+    #[must_use]
+    pub fn is_read_write(&self) -> bool {
+        self.mode.rsplit(':').next() == Some("readwrite")
+    }
+
+    /// A read-write transaction with fixed figures, for fixtures.
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn snapshot(
         route_family: u64,
@@ -46,26 +78,19 @@ impl KvTransaction {
         resource: &str,
         started_at: &str,
     ) -> Self {
-        Self {
-            route_family,
+        let key = KvTransactionKey {
+            resource: (
+                route_family,
+                realm.to_string(),
+                area.to_string(),
+                resource.to_string(),
+            ),
+            session_id,
             tx_id,
-            realm: realm.to_string(),
-            area: area.to_string(),
-            resource: resource.to_string(),
-            mode: format!("session:{session_id}:readwrite"),
+        };
+        Self {
             started_at: started_at.to_string(),
-            operations_count: 0,
-            idle_seconds: 0,
+            ..Self::begun(&key, TxMode::ReadWrite)
         }
     }
 }
-
-use fitz_core::projection::{FamilyRow, ResourceIdentity};
-
-macro_rules! resource_row {
-    ($field:ident; $($ty:ty),+) => { $(impl FamilyRow for $ty {
-        fn family(&self) -> u64 { self.$field }
-        fn inventory_identity(&self) -> Option<ResourceIdentity> { Some((self.$field, self.realm.clone(), self.area.clone(), self.resource.clone())) }
-    })+ };
-}
-resource_row!(route_family; KvTransaction);

@@ -116,8 +116,8 @@ before a request reaches a domain.
 | 1054 | WRITE_IN_READONLY | 8 | NOT_APPLIED | 1005 | |
 | 1055 | KEY_EXISTS | 0 | NOT_APPLIED | 1006 | INSERT on an existing key |
 | 1056 | REALM_MISMATCH | 2 | NOT_APPLIED | 1008 | Operation targets a realm other than the transaction's |
-| 1057 | TRANSACTION_ABORTED | 0 | NOT_APPLIED | 1010 | Transaction was rolled back by the broker |
-| 1058 | READ_RESPONSE_TOO_LARGE | 8 | NOT_APPLIED | new | The first GET_BATCH item cannot fit within the response budget |
+| 1057 | TRANSACTION_ABORTED | 0 | NOT_APPLIED | 1010 | COMMIT applied nothing and the transaction is gone; repeat all of it |
+| 1058 | READ_RESPONSE_TOO_LARGE | 8 | NOT_APPLIED | new | The first GET_BATCH item or SCAN pair cannot fit within the response budget |
 
 ## Stream (2xxx)
 

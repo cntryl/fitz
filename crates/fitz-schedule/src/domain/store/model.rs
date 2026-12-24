@@ -98,6 +98,9 @@ pub struct PersistedPendingFireClaim {
     pub fire_ms: u64,
 }
 
+#[cfg(test)]
+pub(super) type DelayedCommit = Box<dyn FnOnce() -> cntryl_midge::MidgeResult<()> + Send>;
+
 #[derive(Clone)]
 pub struct ScheduleStore {
     pub(super) db: fitz_storage::storage::FitzStorageEngine,
@@ -113,8 +116,7 @@ pub struct ScheduleStore {
     #[cfg(test)]
     pub(super) commits_to_delay: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(test)]
-    pub(super) delayed_commits:
-        std::sync::Arc<std::sync::Mutex<Vec<(cntryl_midge::Transaction, WritePolicy)>>>,
+    pub(super) delayed_commits: std::sync::Arc<std::sync::Mutex<Vec<DelayedCommit>>>,
 }
 
 #[derive(Debug)]
