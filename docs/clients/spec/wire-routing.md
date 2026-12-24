@@ -35,6 +35,11 @@ answers deferred arbitrarily long (a parked Queue `RESERVE`, a contended Lease
 `ACQUIRE` granted when the holder releases). Clients match responses by
 correlation, never by arrival order or by message type.
 
+If a route family fails while the session stays open, an unanswered request
+can receive a final BACKEND error (KV 1006, Queue 4006, Lease 5006 or
+Schedule 7006). This includes a waiting RESERVE and an ACQUIRE that already
+received `Queued`. The outcome is unknown.
+
 **Client requirements**
 
 1. Correlation MUST be unique among the requests a connection currently has in

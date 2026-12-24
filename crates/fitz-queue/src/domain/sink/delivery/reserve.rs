@@ -168,7 +168,7 @@ impl QueueFamilyState {
         let number = self.reservation_book.next_number();
         self.reservation_book.enqueue(PendingQueueReserve {
             number,
-            envelope: envelope.clone_for_deferred_reply(),
+            envelope: self.last_answer.hold(envelope, meta),
             meta,
             request_started,
             request,

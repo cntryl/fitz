@@ -241,26 +241,22 @@ impl KvFamilyRuntime<'_> {
         let session_id = reply.meta.session_id;
         let resource = self.forget_transaction(session_id, tx_id);
         self.repair_inventory_after_operation(session_id);
-        if let Err(error) = result.map_err(KvError::aborted) {
+        let response = if let Err(error) = result.map_err(KvError::aborted) {
             self.counter_inc("fitz_kv_commits_failed_total");
             self.close_scope_if_unsettled(&error, KvDropScope::of_resource(&commit.scope));
-            return self.route_kv_response(
-                envelope,
-                reply.meta,
-                &KvResponse::Error { error },
-                reply.request_started,
-            );
+            KvResponse::Error { error }
+        } else {
+            if let Some(resource) = resource.filter(|_| commit.mutation_count > 0) {
+                self.record_write_latency(&resource, reply.operation_started);
+                self.route_kv_notification(&resource, commit.mutation_count);
+            }
+            KvResponse::CommitOk
+        };
+        // The session may end before its cleanup command reaches the family.
+        if envelope.is_closed_session_work(session_id) {
+            return Ok(());
         }
-        if let Some(resource) = resource.filter(|_| commit.mutation_count > 0) {
-            self.record_write_latency(&resource, reply.operation_started);
-            self.route_kv_notification(&resource, commit.mutation_count);
-        }
-        self.route_kv_response(
-            envelope,
-            reply.meta,
-            &KvResponse::CommitOk,
-            reply.request_started,
-        )
+        self.route_kv_response(envelope, reply.meta, &response, reply.request_started)
     }
 }
 

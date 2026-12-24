@@ -3,9 +3,49 @@
 use super::model::QueueFamilyState;
 #[cfg(test)]
 use crate::wire::frame_context::FrameContext;
-use fitz_core::runtime::Envelope;
+use fitz_core::runtime::{ClientFrameMeta, Envelope, LastAnswer, Router};
+use std::sync::Arc;
 #[cfg(feature = "benchkit")]
 use std::time::Instant;
+
+pub(super) fn last_answer(router: Arc<Router>) -> Arc<LastAnswer> {
+    // Only held RESERVEs use this guard. They already carry their frame metadata.
+    LastAnswer::new(
+        router,
+        |_| None,
+        |envelope, meta| {
+            let response = crate::domain::QueueResponse::Error {
+                message: fitz_core::runtime::FAMILY_FAILED.to_string(),
+            };
+            response_to(envelope, meta, &response, None)
+        },
+    )
+}
+
+fn response_to(
+    request_envelope: &Envelope,
+    meta: ClientFrameMeta,
+    response: &crate::domain::QueueResponse,
+    trace_contexts: Option<&bytes::Bytes>,
+) -> Option<Envelope> {
+    #[cfg(test)]
+    let response_ctx = {
+        let response_bytes = crate::wire::queue_codec::encode_response(meta.message_type, response);
+        let response_bytes = test_payload(meta.message_type, &response_bytes, trace_contexts);
+        FrameContext::new(
+            meta.session_id,
+            crate::wire::test_support::channel_id_from_client(meta.channel),
+            crate::wire::message::MessageType::new(meta.message_type),
+            bytes::Bytes::from(response_bytes),
+            meta.route_family,
+        )
+        .with_correlation(meta.correlation)
+    };
+    #[cfg(not(test))]
+    let response_ctx = crate::domain::QueueClientResponse::new(meta, response.clone())
+        .with_trace_contexts(trace_contexts.cloned());
+    request_envelope.try_reply_to(response_ctx)
+}
 
 impl QueueFamilyState {
     /// Count a response the actor produced but the transport could not carry.
@@ -42,60 +82,24 @@ impl QueueFamilyState {
             );
             return false;
         }
-        let delivered;
-        #[cfg(test)]
+        let delivered = if let Some(response_envelope) =
+            response_to(request_envelope, meta, response, trace_contexts)
         {
-            let response_bytes =
-                crate::wire::queue_codec::encode_response(meta.message_type, response);
-            let response_bytes = test_payload(meta.message_type, &response_bytes, trace_contexts);
-            let response_ctx = FrameContext::new(
-                meta.session_id,
-                crate::wire::test_support::channel_id_from_client(meta.channel),
-                crate::wire::message::MessageType::new(meta.message_type),
-                bytes::Bytes::from(response_bytes),
-                meta.route_family,
-            )
-            .with_correlation(meta.correlation);
-            delivered = if let Some(response_envelope) = request_envelope.try_reply_to(response_ctx)
-            {
-                if let Err(error) = self.router.route(response_envelope) {
-                    self.record_response_route_failure();
-                    tracing::warn!(
-                        domain = "queue",
-                        session = meta.session_id,
-                        error = ?error,
-                        "Failed to route queue response"
-                    );
-                    false
-                } else {
-                    true
-                }
-            } else {
+            if let Err(error) = self.router.route(response_envelope) {
+                self.record_response_route_failure();
+                tracing::warn!(
+                    domain = "queue",
+                    session = meta.session_id,
+                    error = ?error,
+                    "Failed to route queue response"
+                );
                 false
-            };
-        }
-
-        #[cfg(not(test))]
-        {
-            let response = crate::domain::QueueClientResponse::new(meta, response.clone())
-                .with_trace_contexts(trace_contexts.cloned());
-            delivered = if let Some(response_envelope) = request_envelope.try_reply_to(response) {
-                if let Err(error) = self.router.route(response_envelope) {
-                    self.record_response_route_failure();
-                    tracing::warn!(
-                        domain = "queue",
-                        session = meta.session_id,
-                        error = ?error,
-                        "Failed to route queue response"
-                    );
-                    false
-                } else {
-                    true
-                }
             } else {
-                false
-            };
-        }
+                true
+            }
+        } else {
+            false
+        };
         #[cfg(feature = "benchkit")]
         {
             use crate::domain::actor::ack_timing::{observe, Phase};
