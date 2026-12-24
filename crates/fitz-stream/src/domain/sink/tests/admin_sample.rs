@@ -32,8 +32,12 @@ fn store_streams_before_restart(context: &TestContext, family: u64, count: usize
     }
 }
 
-/// Publish every family but the second, whose actor is busy.
-fn publish_while_the_second_family_is_busy(context: &TestContext) {
+/// Publish every family but the second, whose actor is busy, and return what
+/// `read` finds. Once its actor is free, the second family publishes as well.
+fn publish_while_the_second_family_is_busy<T>(
+    context: &TestContext,
+    read: impl FnOnce(&TestContext) -> T,
+) -> T {
     let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
     let (release_tx, release_rx) = crossbeam_channel::bounded(1);
     context
@@ -43,7 +47,9 @@ fn publish_while_the_second_family_is_busy(context: &TestContext) {
         .recv_timeout(Duration::from_secs(5))
         .expect("block the second family");
     context.sink.refresh_admin_snapshot_if_dirty();
+    let found = read(context);
     release_tx.send(()).expect("release the second family");
+    found
 }
 
 fn rows_of(context: &TestContext, family: u64) -> usize {
@@ -62,10 +68,10 @@ fn should_keep_the_sampled_rows_of_a_family_that_has_not_published() {
     context.sink.initialize_admin_snapshot();
 
     // Act
-    publish_while_the_second_family_is_busy(&context);
+    let rows = publish_while_the_second_family_is_busy(&context, |context| rows_of(context, 2));
 
     // Assert
-    assert_eq!(rows_of(&context, 2), 1);
+    assert_eq!(rows, 1);
 }
 
 #[test]
@@ -76,10 +82,12 @@ fn should_keep_the_partial_mark_of_a_family_that_has_not_published() {
     context.sink.initialize_admin_snapshot();
 
     // Act
-    publish_while_the_second_family_is_busy(&context);
+    let partial = publish_while_the_second_family_is_busy(&context, |context| {
+        context.admin_read_model.streams_partial_for(Some(2))
+    });
 
     // Assert
-    assert!(context.admin_read_model.streams_partial_for(Some(2)));
+    assert!(partial);
 }
 
 #[test]
@@ -90,9 +98,12 @@ fn should_replace_the_sample_of_a_family_that_publishes() {
     context.sink.initialize_admin_snapshot();
 
     // Act
-    publish_while_the_second_family_is_busy(&context);
+    let (rows, partial) = publish_while_the_second_family_is_busy(&context, |context| {
+        let partial = context.admin_read_model.streams_partial_for(Some(1));
+        (rows_of(context, 1), partial)
+    });
 
     // Assert
-    assert_eq!(rows_of(&context, 1), MORE_THAN_SAMPLED);
-    assert!(!context.admin_read_model.streams_partial_for(Some(1)));
+    assert_eq!(rows, MORE_THAN_SAMPLED);
+    assert!(!partial);
 }
