@@ -44,6 +44,32 @@ pub(super) struct NoticeDeliveryTarget {
     pub(super) subscription_id: u64,
     pub(super) subscriber: Arc<NoticeSubscriber>,
     pub(super) record: Arc<SubscriptionRecord>,
+    has_ended: AtomicBool,
+}
+
+impl NoticeDeliveryTarget {
+    pub(super) fn new(
+        subscription_id: u64,
+        subscriber: Arc<NoticeSubscriber>,
+        record: Arc<SubscriptionRecord>,
+    ) -> Self {
+        Self {
+            subscription_id,
+            subscriber,
+            record,
+            has_ended: AtomicBool::new(false),
+        }
+    }
+
+    /// Whether the subscription ended, so publishes that still wait for it must
+    /// not be delivered.
+    pub(super) fn has_ended(&self) -> bool {
+        self.has_ended.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn end(&self) {
+        self.has_ended.store(true, Ordering::Relaxed);
+    }
 }
 
 pub(super) struct NoticeSubscription {

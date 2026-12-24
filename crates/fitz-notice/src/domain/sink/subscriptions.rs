@@ -154,11 +154,11 @@ impl NoticeFamilyState {
         let subscription = NoticeSubscription {
             pattern: compiled,
             pattern_route: Arc::from(pattern),
-            target: Arc::new(NoticeDeliveryTarget {
-                subscription_id: new_id,
-                subscriber: self.subscriber(sub_msg),
-                record: Arc::new(record),
-            }),
+            target: Arc::new(NoticeDeliveryTarget::new(
+                new_id,
+                self.subscriber(sub_msg),
+                Arc::new(record),
+            )),
         };
         self.insert_subscription(sub_msg.family_id, subscription);
 

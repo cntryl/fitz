@@ -42,7 +42,8 @@ On a broker that requires authentication, a PUBLISH payload that cannot be decod
 **Design Notes:**
 
 - No delivery confirmation (best-effort)
-- A subscriber that reads too slowly loses messages. The messages it does receive keep their publish order, and other subscribers are not affected
+- A subscriber that reads too slowly loses messages. The messages it does receive keep their publish order
+- One such subscriber does not cost the others messages. Several of them can fill the memory that all sessions share for frames, and then any subscriber can lose messages
 - No error for missing subscribers; a PUBLISH with no match is still accepted
 - Transport errors (connection closed, frame too large) remain transport-level
 - This matches the Notice domain's non-durable, best-effort semantics
@@ -79,6 +80,7 @@ The success response uses the "optional u64" encoding pattern: a 1-byte flag fol
 - `session_id` is implicit from connection (not sent by client)
 - Duplicate SUBSCRIBE to same pattern is idempotent (returns same `subscription_id`)
 - Client handles local multiplexing (multiple handlers per `subscription_id`)
+- The permission to read is checked when the server handles SUBSCRIBE. When the session's token expires later, the subscription stays: waiting and new messages are delivered until the session disconnects
 
 #### UNSUBSCRIBE Request
 
@@ -100,6 +102,7 @@ Response (status=1):
 - Client sends `subscription_id` returned from SUBSCRIBE
 - Server removes subscription for calling session
 - Idempotent: unsubscribing non-existent subscription_id returns success
+- Messages that still wait for delivery in the broker are discarded, also when the client subscribes to the same pattern again. Messages that were already queued for the connection can arrive after the response, so clients MUST ignore a NOTIFY for a `subscription_id` that they gave up
 
 #### UNSUBSCRIBE_ALL Request
 
@@ -120,6 +123,7 @@ Response (status=1):
 
 - Removes all subscriptions for calling session
 - Idempotent: safe to call even if no subscriptions exist
+- Waiting messages are discarded as for UNSUBSCRIBE
 
 #### NOTIFY (Server Delivery)
 
@@ -408,9 +412,9 @@ CLIENT → SERVER (second unsubscribe, last handler removed):
 - **idempotent subscribe**: second SUBSCRIBE to same pattern returns same `subscription_id`
 - publish with no subscribers returns ok
 - an `ACK_REQUESTED` publish that the broker refuses for every subscriber answers `BUSY`; one that only some subscribers miss returns ok
-- a subscriber that stops reading does not cost another subscriber messages
+- one subscriber that stops reading does not cost another subscriber messages
 - a request that cannot be decoded answers `BAD_REQUEST`
-- unsubscribe stops delivery
+- unsubscribe stops delivery, except for messages that were already queued for the connection
 - wildcard patterns match correctly (`*` single segment, `**` multi-segment)
 - exact routes work without wildcards
 

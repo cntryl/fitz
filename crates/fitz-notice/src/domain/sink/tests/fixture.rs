@@ -120,11 +120,11 @@ pub(super) fn job_for(
     deliveries: usize,
     payload: &Bytes,
 ) -> NoticeDeliveryJob {
-    let target = Arc::new(NoticeDeliveryTarget {
-        subscription_id: 1,
-        subscriber: Arc::new(NoticeSubscriber::new(7, address.clone())),
-        record: Arc::new(SubscriptionRecord::new(1, 1, 7, ROUTE)),
-    });
+    let target = Arc::new(NoticeDeliveryTarget::new(
+        1,
+        Arc::new(NoticeSubscriber::new(7, address.clone())),
+        Arc::new(SubscriptionRecord::new(1, 1, 7, ROUTE)),
+    ));
     let targets = vec![target; deliveries];
     NoticeDeliveryJob::new(targets, Route::new(ROUTE), payload.clone())
 }

@@ -17,6 +17,7 @@ use std::time::Duration;
 mod admin_rows;
 mod cleanup;
 mod correctness;
+mod ended_subscriptions;
 mod fan_out;
 mod fixture;
 mod publish;

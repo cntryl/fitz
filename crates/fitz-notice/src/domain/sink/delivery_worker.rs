@@ -129,7 +129,8 @@ pub(super) fn record_delivery_drops(metrics: Option<&NoticeMetrics>, count: usiz
 }
 
 enum Attempt {
-    Accepted,
+    /// The session accepted it, or no longer wants it.
+    Done,
     Full,
     Failed,
 }
@@ -142,6 +143,9 @@ enum Attempt {
 /// read slowly can cause many waits, so a wait also ends when `can_wait` says
 /// that too much is queued behind it. Each full subscriber that is not known to
 /// be stalled still gets a second attempt.
+///
+/// A subscription that has ended by now gets nothing, which is not a drop. Only
+/// what its session already accepted can still reach the client.
 pub(super) fn deliver_job(
     router: &Router,
     job: &NoticeDeliveryJob,
@@ -153,7 +157,7 @@ pub(super) fn deliver_job(
     let mut full = Vec::new();
     for target in &job.targets {
         match attempt(router, job, target) {
-            Attempt::Accepted => {}
+            Attempt::Done => {}
             Attempt::Full if !target.subscriber.is_stalled() => full.push(target),
             Attempt::Full | Attempt::Failed => dropped += 1,
         }
@@ -165,7 +169,7 @@ pub(super) fn deliver_job(
         is_second_attempt = false;
         std::thread::yield_now();
         full.retain(|target| match attempt(router, job, target) {
-            Attempt::Accepted => false,
+            Attempt::Done => false,
             Attempt::Full => true,
             Attempt::Failed => {
                 dropped += 1;
@@ -184,6 +188,9 @@ pub(super) fn deliver_job(
 }
 
 fn attempt(router: &Router, job: &NoticeDeliveryJob, target: &NoticeDeliveryTarget) -> Attempt {
+    if target.has_ended() {
+        return Attempt::Done;
+    }
     let envelope = build_notify_envelope(target, job);
     // Resolved every time, because the session's route can change between attempts.
     let result = match router.resolve_sink(&target.subscriber.address) {
@@ -194,7 +201,7 @@ fn attempt(router: &Router, job: &NoticeDeliveryJob, target: &NoticeDeliveryTarg
         Ok(()) => {
             target.subscriber.set_stalled(false);
             target.record.count_received();
-            Attempt::Accepted
+            Attempt::Done
         }
         Err(RouteError::DeliveryFailed(_, DeliveryError::MailboxFull { .. })) => Attempt::Full,
         Err(_) => Attempt::Failed,

@@ -2,7 +2,7 @@
 
 use super::fixture::{job_for, wait_until, Fixture};
 use super::*;
-use crate::domain::sink::delivery_worker::deliver_job;
+use crate::domain::sink::delivery_worker::{deliver_job, NoticeDeliveryWorker};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const STALLED: &str = "notice://acme/stalled/events";
@@ -181,6 +181,40 @@ fn should_stop_waiting_after_a_second_attempt_when_publishes_queue_up() {
 
     // Assert
     assert_eq!(session.attempts(), 2);
+}
+
+/// 100 publishes wait, each for a full session that was not known to be
+/// stalled, so none of the first ones may keep the others waiting.
+#[test]
+fn should_give_each_full_session_two_attempts_when_many_publishes_wait() {
+    // Arrange
+    let family = RouteFamily::new(1);
+    let router = Arc::new(Router::new());
+    let address = |session| RouteAddress::new(family, Route::new(format!("inbox://{session}")));
+    let (entered, blocked) = crossbeam_channel::unbounded();
+    let (hold, release) = crossbeam_channel::unbounded();
+    router.register(address(0), Arc::new(BlockingSink { entered, release }));
+    let sessions = (1..=100).map(|number| {
+        let session = Session::new(|_| false);
+        router.register(address(number), session.clone());
+        session
+    });
+    let sessions = sessions.collect::<Vec<_>>();
+    let worker = NoticeDeliveryWorker::spawn(router, family, None).expect("worker");
+    let publish = |number| worker.accept(job_for(&address(number), 1, &Bytes::new()));
+    assert!(publish(0));
+    let in_progress = blocked.recv_timeout(Duration::from_secs(10));
+    in_progress.expect("the first delivery blocks");
+
+    // Act
+    let accepted = (1..=100).all(publish);
+    drop(hold);
+    wait_until("the last publish", || sessions[99].attempts() > 0);
+
+    // Assert
+    assert!(accepted);
+    let attempts = sessions.iter().map(|session| session.attempts());
+    assert_eq!(attempts.take(30).collect::<Vec<_>>(), [2; 30]);
 }
 
 /// Every third message meets a full mailbox and is delivered late.

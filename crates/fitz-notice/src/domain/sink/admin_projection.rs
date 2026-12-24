@@ -1,4 +1,4 @@
-//! Keeps the family's rows in the admin read model.
+//! Starts and ends subscriptions, and keeps their rows in the admin read model.
 //!
 //! Every way a subscription starts or ends goes through here, so a change costs
 //! its own row and a publish costs none.
@@ -36,6 +36,7 @@ impl NoticeFamilyState {
     }
 
     /// Ends the session's subscriptions that `ends` selects. Returns how many.
+    /// Publishes that wait for them are not delivered any more.
     pub(super) fn remove_subscriptions(
         &mut self,
         session_id: u64,
@@ -65,6 +66,7 @@ impl NoticeFamilyState {
         }
         self.families.retain(|_, state| !state.is_empty());
         for (pattern, target) in &ended {
+            target.end();
             self.admin_read_model.withdraw_subscription(&target.record);
             self.release_route(pattern);
         }

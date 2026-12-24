@@ -277,21 +277,25 @@ registrations plus delivery cost, and does not depend on other subscriptions.
 
 The family actor hands each publish, with all its targets, to the family's
 delivery thread and never waits for a subscriber. The backlog in front of that
-thread is bounded: a publish is refused while the waiting publishes hold 64 MiB,
-with their messages and target lists. It is accepted or refused for all its
+thread is bounded: a publish is refused while the waiting publishes hold about
+64 MiB, with their messages and target lists. The frames they came in also count
+against the [transport budgets](../operations/resource-limits.md#transport-byte-admission),
+which are usually reached first. A publish is accepted or refused for all its
 targets, whatever their number, so the backlog exceeds the bound by one publish
-at most and an idle broker offers a publish to its whole audience. A refused publish adds one to
-`fitz_notice_delivery_drops_total` for each target, and answers `BUSY` when the
-publisher asked for an acknowledgement.
+at most and an idle broker offers a publish to its whole audience. A refused
+publish adds one to `fitz_notice_delivery_drops_total` for each target, and
+answers `BUSY` when the publisher asked for an acknowledgement.
 
 The delivery thread finishes one publish before it starts the next, which keeps
 the publish order for each subscriber. It offers the publish to every target
 first. Then it retries the sessions whose mailbox was full, for at most 5 ms per
 publish, or once if 64 publishes are queued behind it. A session that stays full
 loses the message, counts one drop, and is offered later messages without any
-wait until it accepts one again. A session that stops reading therefore loses
-only its own messages. Delivery remains best-effort. No catalog, cursor,
-watermark, or replay state is created.
+wait until it accepts one again. One session that stops reading therefore loses
+only its own messages. Several of them can use up the shared transport budget,
+and then other sessions lose messages too. A subscription that ended is skipped,
+which counts no drop, so waiting publishes do not reach it. Delivery remains
+best-effort. No catalog, cursor, watermark, or replay state is created.
 
 ### 7.4 RPC
 

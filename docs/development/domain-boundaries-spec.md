@@ -310,7 +310,9 @@ Notice guarantees:
 - subscription isolation by RouteFamily and live subscription identity
 - current-process fanout
 - publish order for each subscriber, among the messages it receives
-- a subscriber that stops reading does not cost other subscribers messages
+- one subscriber that stops reading does not cost other subscribers messages
+- a publish that still waits for delivery when a subscription ends is not
+  delivered to it
 - duplicate subscribe registration does not create duplicate logical deliveries
 
 A family whose delivery backlog is full refuses a publish for all its
@@ -320,6 +322,9 @@ subscribers, so a refused publish can be sent again without duplicates. See
 Notice does NOT guarantee:
 
 - delivery to a subscriber whose mailbox stays full
+- delivery while the byte budget that all sessions share is used up, for example
+  by several subscribers that stopped reading (see
+  [resource limits](../operations/resource-limits.md#transport-byte-admission))
 - delivery after disconnect
 - durable delivery
 - replay or backfill
