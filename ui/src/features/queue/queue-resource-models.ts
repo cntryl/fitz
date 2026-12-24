@@ -1,4 +1,5 @@
 import type { QueueResourceRef, QueueStatus } from "./queue-models";
+import type { Unanswered } from "@/shared/unanswered";
 
 export interface QueueResourceComparisonScope {
   readonly area: string;
@@ -58,6 +59,7 @@ export interface QueueResourceTimelineEvent {
 }
 
 export interface QueueResourceTimeline {
+  readonly unanswered?: Unanswered;
   readonly area: string;
   readonly derived: boolean;
   readonly events: readonly QueueResourceTimelineEvent[];
@@ -67,6 +69,7 @@ export interface QueueResourceTimeline {
 }
 
 export interface QueueResourceDetail {
+  readonly unanswered?: Unanswered;
   readonly area: string;
   readonly realm: string;
   readonly resource: string;
@@ -95,6 +98,11 @@ export interface QueueInflightMessage {
   readonly realm: string;
   readonly resource: string;
   readonly sessionId: string;
+}
+
+export interface QueueInflightList {
+  readonly messages: readonly QueueInflightMessage[];
+  readonly unanswered?: Unanswered;
 }
 
 export type { QueueResourceRef };

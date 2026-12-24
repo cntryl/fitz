@@ -195,6 +195,27 @@ The current router does not implement admin commands for forcing KV rollback,
 Notice subscription cancellation, RPC request cancellation, Lease release, or
 Session close.
 
+### Families that do not answer
+
+Queue and RPC families publish their admin rows on request, and an answer waits
+a bounded time for them. A family that is running but slow or stuck keeps the
+rows it published earlier. A JSON answer that read them has an `unanswered`
+object, by domain:
+
+```json
+{ "unanswered": { "queue": "Route families 3, 7 did not answer in time, so recent changes may be missing" } }
+```
+
+This holds for Queue and RPC lists, details, events and comparisons, for stats,
+structured metrics, topology and troubleshooting guidance. Admin search says the
+same in each domain's `unavailable`. An answer for one domain names that domain
+only. The field is absent when every asked family answered.
+
+A silent family is not a failed one. A failed family is not asked, is never
+listed here, and stays failed until the broker restarts. MCP tools read the
+cached rows without asking the families, so they do not have this field. The
+Prometheus metrics listener does not have it either.
+
 ### Fault-Injection Routes
 These routes rehearse fail-closed behavior in tests. They are compiled into the
 broker but answer 404 unless the process starts with

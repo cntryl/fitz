@@ -1,3 +1,5 @@
+import type { Unanswered } from "@/shared/unanswered";
+
 export interface QueueResourceRef {
   readonly realm: string;
   readonly area: string;
@@ -75,6 +77,7 @@ export interface DeadLetterFilters {
 }
 
 export interface DeadLetterList {
+  readonly unanswered?: Unanswered;
   readonly messages: readonly DeadLetterMessage[];
   /** The queue counts more dead letters than are listed. */
   readonly truncated: boolean;
@@ -103,6 +106,7 @@ export interface QueueInventoryRealm {
 }
 
 export interface QueueInventory {
+  readonly unanswered?: Unanswered;
   readonly domain: "queue";
   readonly nextAfter?: string;
   readonly refusedCursor?: string;

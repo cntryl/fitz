@@ -17,6 +17,7 @@ import {
 } from "@/features/queue/queue-resource-panels";
 import { createQueueResourceInflightQuery } from "@/features/queue/queue-resource-query";
 import type { DeepReadonly } from "@/shared/types";
+import { renderUnansweredNote } from "@/components/shared/unanswered-note";
 
 export interface QueueResourceMessagesProps {
   readonly resourceRef: QueueResourceRef;
@@ -84,7 +85,7 @@ function renderInflightSection(
         />
       </Show>
       <Show when={query.data}>
-        {(messages) => <QueueResourceInflightPanel messages={messages} />}
+        {(list) => <QueueResourceInflightPanel messages={list.messages} />}
       </Show>
     </Block>
   );
@@ -131,6 +132,8 @@ export default function QueueResourceMessages({
           Refresh messages
         </Button>
       </Block>
+
+      {renderUnansweredNote(deadLettersQuery.data?.unanswered, inflightQuery.data?.unanswered)}
 
       {renderDeadLetterSection(deadLettersQuery, pending, (next) => {
         confirmation.set(next);

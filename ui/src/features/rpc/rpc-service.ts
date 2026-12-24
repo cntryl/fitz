@@ -129,6 +129,7 @@ async function getResourceOperations(
     resource,
     totalPendingRequests: operations.requests_pending,
     totalWorkers: operations.workers_registered,
+    unanswered: operations.unanswered,
   };
 }
 

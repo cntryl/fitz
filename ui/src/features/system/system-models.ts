@@ -1,5 +1,6 @@
 import type { GlobalTroubleshootingDiagnostics } from "@/adapters";
 import type { DeepReadonly } from "@/shared/types";
+import type { Unanswered } from "@/shared/unanswered";
 
 export interface BrokerStatsSummary {
   readonly connections: number;
@@ -96,6 +97,7 @@ export interface MetricsPreview {
 }
 
 export interface SystemOverview {
+  readonly unanswered?: Unanswered;
   readonly broker: BrokerStatsSummary;
   readonly diagnostics: DeepReadonly<GlobalTroubleshootingDiagnostics>;
   readonly domains: SystemDomainStatsSummary;

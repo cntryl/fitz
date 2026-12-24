@@ -30,6 +30,7 @@ import { createMetricsOverviewQuery } from "@/features/metrics/metrics-query";
 import { formatNumber } from "@/shared/format";
 import { inputValue } from "@/shared/form-events";
 import type { DeepReadonly } from "@/shared/types";
+import { renderUnansweredNote } from "@/components/shared/unanswered-note";
 
 type MetricsHeaderTone = "default" | "info" | "success" | "warning" | "danger";
 
@@ -581,6 +582,8 @@ export default function MetricsPage() {
             onRetry={() => void metrics.refresh()}
           />
         </Show>
+
+        {renderUnansweredNote(data?.unanswered)}
 
         <Show when={data}>
           {(loaded) => (

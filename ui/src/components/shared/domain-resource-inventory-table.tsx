@@ -10,6 +10,7 @@ import {
   type DomainSegment,
 } from "@/shared/navigation/domains";
 import { routeNames } from "@/shared/navigation/route-names";
+import type { Unanswered } from "@/shared/unanswered";
 
 export interface DomainResourceInventoryArea {
   readonly area: string;
@@ -23,6 +24,7 @@ export interface DomainResourceInventoryRealm {
 }
 
 export interface DomainResourceInventory {
+  readonly unanswered?: Unanswered;
   readonly nextAfter?: string;
   /** The cursor that the broker refused; these rows are the first page. */
   readonly refusedCursor?: string;

@@ -127,6 +127,7 @@ export function mapSystemOverview(
     },
     diagnostics: stats.diagnostics,
     unavailableFields: stats.unavailable_fields ?? [],
+    unanswered: stats.unanswered,
     domains: mapSystemDomains(stats.domains),
     fetchedAt: new Date().toISOString(),
     metrics: {

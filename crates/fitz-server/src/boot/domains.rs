@@ -245,6 +245,17 @@ impl BrokerDomains {
     }
 
     #[cfg(test)]
+    pub(crate) fn block_queue_family_for_tests(
+        &self,
+        family: RouteFamily,
+        entered: crossbeam_channel::Sender<()>,
+        release: crossbeam_channel::Receiver<()>,
+    ) {
+        self.queue
+            .block_family_actor_for_tests(family, entered, release);
+    }
+
+    #[cfg(test)]
     pub(crate) fn block_rpc_family_for_tests(
         &self,
         family: RouteFamily,

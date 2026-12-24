@@ -17,6 +17,7 @@ use super::collections_and_details::{
 use super::{error_response, json_response, not_found};
 use crate::api::admin::auth;
 use crate::api::http::Response;
+use crate::boot::stats::admin_unanswered;
 use crate::boot::Runtime;
 use hyper::{Method, StatusCode};
 use serde::Serialize;
@@ -60,7 +61,7 @@ async fn run_bounded_admin_observation(
     };
     match tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        operation(runtime)
+        admin_unanswered::collecting(|| operation(runtime))
     })
     .await
     {

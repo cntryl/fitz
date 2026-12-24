@@ -4,7 +4,7 @@ import { currentRouteFamilySegment } from "@/shared/navigation/domains";
 import type {
   QueueResourceComparison,
   QueueResourceComparisonSide,
-  QueueInflightMessage,
+  QueueInflightList,
   QueueResourceDetail,
   QueueResourceRef,
   QueueResourceTimeline,
@@ -89,7 +89,7 @@ const queueResourceQuery = defineQuery<QueueResourceQueryInput, QueueResourceDet
     queueResourceService.getResource(resourceRef, { routeFamily: family, signal }),
 });
 
-const queueResourceInflightQuery = defineQuery<QueueResourceQueryInput, QueueInflightMessage[]>({
+const queueResourceInflightQuery = defineQuery<QueueResourceQueryInput, QueueInflightList>({
   key: ({ family, resourceRef }) => queueResourceInflightQueryKey(resourceRef, family),
   fetch: ({ family, resourceRef }, { signal }) =>
     queueResourceService.getInflight(resourceRef, { routeFamily: family, signal }),

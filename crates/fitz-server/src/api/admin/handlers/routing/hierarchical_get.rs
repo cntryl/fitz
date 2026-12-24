@@ -12,6 +12,7 @@ use super::{
 use crate::api::admin::auth::AdminPrincipal;
 use crate::api::admin::{list, stats};
 use crate::api::http::Response;
+use crate::boot::stats::admin_unanswered;
 use crate::boot::Runtime;
 use hyper::StatusCode;
 use std::convert::Infallible;
@@ -34,7 +35,9 @@ pub(super) async fn handle_hierarchical_get(
     let principal = principal.clone();
     match tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        handle_hierarchical_get_blocking(&uri, &runtime, &principal)
+        admin_unanswered::collecting(|| {
+            handle_hierarchical_get_blocking(&uri, &runtime, &principal)
+        })
     })
     .await
     {
@@ -59,6 +62,7 @@ fn handle_hierarchical_get_blocking(
     };
     let tail: Vec<&str> = tail.iter().map(AsRef::as_ref).collect();
     let tail = tail.as_slice();
+    admin_unanswered::show_only(crate::runtime::DomainKind::from_scheme(scheme));
 
     if let Some(response) =
         handle_domain_collection_routes(uri, runtime, principal, scope, scheme, tail)

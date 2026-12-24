@@ -22,6 +22,7 @@ import { routeNames } from "@/shared/navigation/route-names";
 import { hasText, isPresent } from "@/shared/present";
 import type { DeepReadonly } from "@/shared/types";
 import type { RpcOperationDetail } from "@/adapters";
+import { renderUnansweredNote } from "@/components/shared/unanswered-note";
 
 function parseLimit(value: string | null) {
   const parsed = Number(value ?? 50);
@@ -204,6 +205,7 @@ export default function RpcOperationPage() {
             onRetry={() => void query.refresh()}
           />
         </Show>
+        {renderUnansweredNote(detail?.unanswered, data?.calls.unanswered)}
         <Show when={detail}>
           {(loaded) => renderRouteEvidence(loaded, data?.calls.limit, rows, query.refreshing)}
         </Show>

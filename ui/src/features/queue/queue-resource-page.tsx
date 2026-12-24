@@ -27,6 +27,7 @@ import {
   ROWS_REQUEST_PARAM,
 } from "@/shared/navigation/rows-request";
 import { routeNames } from "@/shared/navigation/route-names";
+import { renderUnansweredNote } from "@/components/shared/unanswered-note";
 
 function QueueResourceTimelineView({ resourceRef }: { readonly resourceRef: QueueResourceRef }) {
   const timelineQuery = createQueueResourceTimelineQuery(resourceRef);
@@ -46,6 +47,7 @@ function QueueResourceTimelineView({ resourceRef }: { readonly resourceRef: Queu
           onRetry={() => void timelineQuery.refresh()}
         />
       </Show>
+      {renderUnansweredNote(timelineQuery.data?.unanswered)}
       <Show when={timelineQuery.data}>
         {(timeline) => <QueueResourceTimelinePanel timeline={timeline} />}
       </Show>
@@ -117,6 +119,7 @@ export default function QueueResourcePage() {
               onRetry={() => void resourceQuery.refresh()}
             />
           </Show>
+          {renderUnansweredNote(detail?.unanswered)}
           <Show when={detail}>{(value) => <QueueResourceCurrentValuesPanel detail={value} />}</Show>
         </Block>
 

@@ -2,6 +2,7 @@
 
 use super::model::{AdminSearchDomain, SearchOptions};
 use crate::boot::domains::{ADMIN_REFRESH_BUDGET, PUBLISHED_DOMAINS};
+use crate::boot::stats::admin_unanswered::notes_by_domain;
 use crate::boot::Runtime;
 use crate::runtime::routing::RouteFamily;
 use crate::runtime::DomainKind;
@@ -35,23 +36,11 @@ pub(super) fn refresh(
 
     let deadline = Instant::now() + ADMIN_REFRESH_BUDGET;
     let unanswered = runtime.refresh_admin_rows(&kinds, &families, deadline);
-    let mut behind: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
-    for (kind, family) in unanswered {
-        behind
-            .entry(kind.as_str())
-            .or_default()
-            .push(family.as_u64().to_string());
-    }
-    behind
-        .into_iter()
-        .map(|(domain, families)| {
-            let families = families.join(", ");
-            let note = format!(
-                "Route families {families} did not answer in time, so recent changes may be missing"
-            );
-            (domain, note)
-        })
-        .collect()
+    notes_by_domain(
+        unanswered
+            .into_iter()
+            .map(|(kind, family)| (kind.as_str(), family.as_u64())),
+    )
 }
 
 pub(super) fn mark(domains: &mut [AdminSearchDomain], behind: &BTreeMap<&'static str, String>) {

@@ -25,6 +25,7 @@ import {
 } from "@/shared/navigation/domains";
 import { routeNames } from "@/shared/navigation/route-names";
 import { hasText, isPresent } from "@/shared/present";
+import { renderUnansweredNote } from "./unanswered-note";
 
 export interface DomainInventoryQuery<TInventory extends DomainResourceInventory> {
   readonly data?: TInventory | null;
@@ -42,7 +43,10 @@ export interface DomainInventoryPageProps<TInventory extends DomainResourceInven
   readonly eyebrow: string;
   readonly inventory: DomainInventoryQuery<TInventory>;
   readonly loadingDescription: string;
-  readonly metricColumns?: readonly DomainResourceMetricColumn[];
+  /** Columns that depend on the rows are made from the page that is shown. */
+  readonly metricColumns?:
+    | readonly DomainResourceMetricColumn[]
+    | ((shown: DomainResourceInventory) => readonly DomainResourceMetricColumn[]);
   readonly refreshing?: boolean;
   readonly refreshLabel: string;
   readonly refreshingDescription: string;
@@ -159,6 +163,14 @@ function renderRefreshFailure(error: unknown, onRefresh: () => void) {
   );
 }
 
+function columnsFor(
+  columns: NonNullable<DomainInventoryPageProps<DomainResourceInventory>["metricColumns"]>,
+  shown: DomainResourceInventory | undefined,
+) {
+  if (typeof columns !== "function") return columns;
+  return shown ? columns(shown) : [];
+}
+
 /** A realm or area page is named after its scope. */
 function inventoryHeading(
   domain: DomainSegment,
@@ -221,6 +233,7 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
         />
 
         {renderFirstLoad(inventory, Boolean(shown), loadingDescription, errorTitle, onRefresh)}
+        {renderUnansweredNote(shown?.unanswered)}
 
         <Show when={shown}>
           <Block direction="column" gap="sm">
@@ -232,7 +245,7 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
               domain,
               emptyDescription: emptyText,
               inventory: shown,
-              metricColumns,
+              metricColumns: columnsFor(metricColumns, shown),
               paged,
               realm,
               area,

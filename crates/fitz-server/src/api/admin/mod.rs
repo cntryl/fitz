@@ -16,6 +16,8 @@ mod search;
 mod stats;
 mod topology;
 pub(crate) mod troubleshooting;
+#[cfg(test)]
+mod unanswered_tests;
 
 pub(crate) use stats::build_bounded_global_stats;
 pub(crate) use stats::GlobalStats;
@@ -62,6 +64,7 @@ pub use list::{
 pub use probes::{HealthStatus, ReadyStatus, StartupStatus, TargetStatus};
 
 use crate::api::http::{Body, Response};
+use crate::boot::stats::admin_unanswered;
 use hyper::header::HeaderValue;
 use hyper::StatusCode;
 use serde::Serialize;
@@ -98,7 +101,13 @@ pub(crate) fn json_response<T: Serialize>(data: T) -> Response {
 }
 
 pub(crate) fn json_response_with_status<T: Serialize>(status: StatusCode, data: T) -> Response {
-    match serde_json::to_string(&data) {
+    let unanswered = admin_unanswered::notes();
+    let json = if unanswered.is_empty() {
+        serde_json::to_string(&data)
+    } else {
+        serde_json::to_string(&Unanswered { data, unanswered })
+    };
+    match json {
         Ok(json) => hyper::http::Response::builder()
             .status(status)
             .header("Content-Type", "application/json")
@@ -109,6 +118,14 @@ pub(crate) fn json_response_with_status<T: Serialize>(status: StatusCode, data: 
             .body(Body::from("Failed to serialize response"))
             .unwrap(),
     }
+}
+
+/// An answer that read the rows of families which did not answer.
+#[derive(Serialize)]
+struct Unanswered<T> {
+    #[serde(flatten)]
+    data: T,
+    unanswered: std::collections::BTreeMap<&'static str, String>,
 }
 
 pub(crate) fn error_response(status: StatusCode, message: &str) -> Response {

@@ -86,7 +86,11 @@ async function listDeadLetters(
   );
 
   const dto = unwrapResponse(response, "Unable to load queue dead-letter messages");
-  return { messages: dto.messages.map(mapQueueDeadLetter), truncated: dto.truncated };
+  return {
+    messages: dto.messages.map(mapQueueDeadLetter),
+    truncated: dto.truncated,
+    unanswered: dto.unanswered,
+  };
 }
 
 async function listInventory(
@@ -95,34 +99,40 @@ async function listInventory(
   const { realm, area, after, ...request } = options;
   const { family, requestOptions } = routeFamilyRequest(request);
   if (!hasText(realm)) {
-    const { realms, next_cursor, refusedCursor } = await loadNamePage(after, async (cursor) =>
-      unwrapResponse(
-        await apiv1.listQueueRealms(
-          apiParamsQuery({ family }, namePageQuery(cursor), requestOptions),
+    const { realms, next_cursor, refusedCursor, unanswered } = await loadNamePage(
+      after,
+      async (cursor) =>
+        unwrapResponse(
+          await apiv1.listQueueRealms(
+            apiParamsQuery({ family }, namePageQuery(cursor), requestOptions),
+          ),
+          "Unable to load queue realms for inventory",
         ),
-        "Unable to load queue realms for inventory",
-      ),
     );
     return {
       domain: "queue",
       nextAfter: next_cursor,
       refusedCursor,
+      unanswered,
       realms: realms.map((entry) => ({ realm: entry.realm, areas: [] })),
     };
   }
   if (!hasText(area)) {
-    const { areas, next_cursor, refusedCursor } = await loadNamePage(after, async (cursor) =>
-      unwrapResponse(
-        await apiv1.listQueueAreas(
-          apiParamsQuery({ family, realm }, namePageQuery(cursor), requestOptions),
+    const { areas, next_cursor, refusedCursor, unanswered } = await loadNamePage(
+      after,
+      async (cursor) =>
+        unwrapResponse(
+          await apiv1.listQueueAreas(
+            apiParamsQuery({ family, realm }, namePageQuery(cursor), requestOptions),
+          ),
+          `Unable to load queue areas for ${realm}`,
         ),
-        `Unable to load queue areas for ${realm}`,
-      ),
     );
     return {
       domain: "queue",
       nextAfter: next_cursor,
       refusedCursor,
+      unanswered,
       realms: [
         {
           realm,
@@ -131,19 +141,22 @@ async function listInventory(
       ],
     };
   }
-  const { resources, next_cursor, refusedCursor } = await loadNamePage(after, async (cursor) =>
-    unwrapResponse(
-      await apiv1.listQueueResources(
-        apiParamsQuery({ area, family, realm }, namePageQuery(cursor), requestOptions),
+  const { resources, next_cursor, refusedCursor, unanswered } = await loadNamePage(
+    after,
+    async (cursor) =>
+      unwrapResponse(
+        await apiv1.listQueueResources(
+          apiParamsQuery({ area, family, realm }, namePageQuery(cursor), requestOptions),
+        ),
+        `Unable to load queue resources for ${realm}/${area}`,
       ),
-      `Unable to load queue resources for ${realm}/${area}`,
-    ),
   );
   const resourceEntries = resources.map((dto) => mapQueueResource(dto));
   return {
     domain: "queue",
     nextAfter: next_cursor,
     refusedCursor,
+    unanswered,
     realms: [
       {
         realm,

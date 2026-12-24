@@ -2,6 +2,7 @@ import { currentInventoryScope } from "@/features/resource/resource-scope";
 import DomainInventoryPage from "@/components/shared/domain-inventory-page";
 import {
   domainResourceInventoryRows,
+  type DomainResourceInventory,
   type DomainResourceMetricColumn,
 } from "@/components/shared/domain-resource-inventory-table";
 import { createResourceInventoryQuery } from "@/features/resource/resource-query";
@@ -32,9 +33,9 @@ function formatLatency(value: number | undefined) {
   return value === undefined ? "--" : value.toFixed(1);
 }
 
-export default function KvPage() {
-  const inventory = createResourceInventoryQuery("kv", currentInventoryScope());
-  const inventoryRows = domainResourceInventoryRows(inventory.data);
+/** The columns for which the rows have a value. */
+function kvMetricColumns(shown: DomainResourceInventory) {
+  const inventoryRows = domainResourceInventoryRows(shown);
   const metricCandidates: readonly AvailableMetricColumn[] = [
     {
       id: "records",
@@ -82,9 +83,13 @@ export default function KvPage() {
       available: inventoryRows.some((row) => row.writeLatencyP95Ms !== undefined),
     },
   ];
-  const metricColumns = metricCandidates
+  return metricCandidates
     .filter((column) => column.available)
     .map(({ available: _available, ...column }) => column);
+}
+
+export default function KvPage() {
+  const inventory = createResourceInventoryQuery("kv", currentInventoryScope());
 
   return (
     <DomainInventoryPage
@@ -98,7 +103,7 @@ export default function KvPage() {
       refreshingDescription="Refreshing KV tables..."
       emptyDescription="No KV tables are currently visible. Check the selected Route Family or broaden scope."
       tableTitle="Resource inventory"
-      metricColumns={metricColumns}
+      metricColumns={kvMetricColumns}
       status={inventory.data ? { label: "Health unavailable", tone: "info" } : undefined}
     />
   );
