@@ -25,8 +25,11 @@ const PATTERN_HEAD_AREA: u8 = 1;
 const PATTERN_HEAD_REALM: u8 = 2;
 
 impl StreamFamilyState {
-    pub(in crate::domain::sink) fn run_maintenance_slice(&mut self, family: u64) {
-        if self.stream_store.has_pending_maintenance(family) {
+    /// Run one slice. Returns whether another one can make progress. After a
+    /// failure the next tick retries, so a bad bucket costs one attempt a tick.
+    pub(in crate::domain::sink) fn run_maintenance_slice(&mut self, family: u64) -> bool {
+        let mut more = self.stream_store.has_pending_maintenance(family);
+        if more {
             match self.stream_store.run_maintenance_classified(family) {
                 Ok((result, crate::domain::store::StreamMaintenanceKind::Regular))
                     if result.buckets_compacted > 0 =>
@@ -35,6 +38,7 @@ impl StreamFamilyState {
                 }
                 Ok(_) => {}
                 Err(error) => {
+                    more = false;
                     tracing::warn!(
                         domain = "stream",
                         family,
@@ -60,6 +64,7 @@ impl StreamFamilyState {
                 );
             }
         }
+        more && self.stream_store.has_pending_maintenance(family)
     }
 
     fn cursor_integrity_token(

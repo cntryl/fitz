@@ -479,6 +479,7 @@ mod fault_injection;
 mod global_reads;
 mod group_commit;
 mod live_gauges;
+mod maintenance_turns;
 mod metadata_heads;
 mod realm_reads;
 mod sink_dispatch;

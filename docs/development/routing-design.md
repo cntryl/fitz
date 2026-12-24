@@ -494,11 +494,23 @@ Posting indexes preserve the order of their parent scope:
   contending on a mutable tail page.
 - Background compaction may merge adjacent fragments into larger pages after
   they are below the governing watermark. Readers accept both representations.
-- One synchronous maintenance slice examines at most one bucket or 4 MiB so
-  strict storage commits yield to client commands between buckets.
-  Successful commits enqueue only their touched bucket prefixes. The first
-  maintenance slice after restart rebuilds pending work with one lazy family
-  scan; later slices consume the queue without rescanning the family history.
+- One synchronous maintenance slice compacts at most one bucket and examines at
+  most 4 MiB. A tick runs once per second and family. It goes on with further
+  slices until the work is done or they have taken 200 ms. Each further slice
+  waits in the same queue as client commands, behind those already queued.
+  Maintenance commits are buffered: their sources are already committed, so a
+  power loss undoes a replacement as a whole and loses no event.
+- A commit queues a bucket of the resource, area, realm, or global scope only
+  when it can hold more than 8 fragments: when the commit crosses a multiple of
+  8 offsets after the first 8, or fills the bucket. Compacting a realm or global
+  page queues those of its posting buckets that index more than 8 of its
+  records. Work therefore grows with the events written, not with the number of
+  resources, and the last bucket of a scope can hold up to 16 fragments until
+  the next step.
+- The queue holds at most 4,096 bucket names per family. A bucket that does not
+  fit stays readable, and discovery finds it again. Discovery reads the family
+  after a restart, and after the queue overflowed, in parts of at most 1,024
+  rows or 1 MiB per slice. It pauses while 2,048 buckets are queued.
   `fitz_stream_maintenance_attempts_total`, `_failures_total`,
   `_retries_total`, and `_buckets_compacted_total` expose process-local
   maintenance progress. A retry is counted only when this process previously

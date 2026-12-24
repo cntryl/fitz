@@ -43,7 +43,7 @@ pub(super) struct PromotionFrontierBatchWritePlan {
     created_at: u64,
     expires_at: Option<u64>,
     batch_size: usize,
-    last_resource_offset: u64,
+    pub(super) last_resource_offset: u64,
     pub(super) last_area_offset: u64,
     pub(super) last_realm_offset: u64,
     pub(super) last_global_offset: u64,
@@ -51,63 +51,6 @@ pub(super) struct PromotionFrontierBatchWritePlan {
 }
 
 impl StreamStore {
-    pub(super) fn queue_committed_maintenance_buckets(
-        &self,
-        params: &CommitPromotionFrontierBatchParams<'_>,
-        plan: &PromotionFrontierBatchWritePlan,
-    ) {
-        let queue_range = |first: u64, last: u64, build_key: &dyn Fn(u64) -> Vec<u8>| {
-            let mut offset = first;
-            loop {
-                self.queue_maintenance_key(params.family, &build_key(offset));
-                if offset / GLOBAL_PAGE_RECORD_LIMIT == last / GLOBAL_PAGE_RECORD_LIMIT {
-                    break;
-                }
-                offset = (offset / GLOBAL_PAGE_RECORD_LIMIT + 1) * GLOBAL_PAGE_RECORD_LIMIT;
-            }
-        };
-        queue_range(
-            params.first_resource_offset,
-            plan.last_resource_offset,
-            &|offset| {
-                encode_compact_resource_page_key(params.realm, params.area, params.resource, offset)
-            },
-        );
-        queue_range(params.first_area_offset, plan.last_area_offset, &|offset| {
-            encode_compact_area_page_key(params.realm, params.area, offset)
-        });
-        queue_range(
-            params.first_realm_offset,
-            plan.last_realm_offset,
-            &|offset| encode_compressed_compact_realm_page_key(params.realm, offset),
-        );
-        queue_range(
-            params.global.first_offset,
-            plan.last_global_offset,
-            &|offset| encode_compact_global_page_key(offset),
-        );
-        queue_range(
-            params.first_realm_offset,
-            plan.last_realm_offset,
-            &|offset| encode_realm_resource_posting_key(params.realm, params.resource, offset),
-        );
-        queue_range(
-            params.global.first_offset,
-            plan.last_global_offset,
-            &|offset| encode_global_area_posting_key(params.area, offset),
-        );
-        queue_range(
-            params.global.first_offset,
-            plan.last_global_offset,
-            &|offset| encode_global_resource_posting_key(params.resource, offset),
-        );
-        queue_range(
-            params.global.first_offset,
-            plan.last_global_offset,
-            &|offset| encode_global_area_resource_posting_key(params.area, params.resource, offset),
-        );
-    }
-
     fn verify_current_writer_epoch(
         &self,
         family: u64,

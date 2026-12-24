@@ -56,6 +56,7 @@ mod batch_sync;
 mod bounded_replay;
 mod commit_persistence;
 mod compacted_locator_cache;
+mod compaction_backlog;
 mod drop_deadlines;
 mod drop_reads;
 mod drop_scope;

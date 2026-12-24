@@ -2,7 +2,7 @@
 
 use bytes::Bytes;
 use parking_lot::Mutex;
-use std::collections::{hash_map::Entry, BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{hash_map::Entry, BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use super::protocol::{
@@ -418,7 +418,7 @@ pub struct StreamStore {
     global_completion_states: Arc<Mutex<HashMap<u64, GlobalCompletionStateHandle>>>,
     recovered_global_families: Arc<Mutex<HashSet<u64>>>,
     pending_global_reservations: PendingGlobalReservations,
-    maintenance_queues: Mutex<HashMap<u64, MaintenanceQueueState>>,
+    maintenance_queues: Mutex<HashMap<u64, maintenance_queue::MaintenanceQueueState>>,
     maintenance_metrics: fitz_core::observability::metrics::MetricsCollector,
     #[cfg(test)]
     fail_next_promotion_frontier_commit: std::sync::atomic::AtomicBool,
@@ -480,15 +480,6 @@ impl From<fitz_storage::storage::FitzStorageEngine> for StreamDomainStorage {
     fn from(engine: fitz_storage::storage::FitzStorageEngine) -> Self {
         Self { engine }
     }
-}
-
-#[derive(Default)]
-struct MaintenanceQueueState {
-    initialized: bool,
-    prefer_regular: bool,
-    last_group: Option<Vec<u8>>,
-    buckets: BTreeSet<Vec<u8>>,
-    retry_buckets: BTreeSet<Vec<u8>>,
 }
 
 #[allow(clippy::struct_field_names)]
@@ -821,6 +812,7 @@ pub use inventory::{
     StreamInventoryScope,
 };
 mod maintenance;
+mod maintenance_queue;
 mod write_admission;
 #[cfg(test)]
 pub(super) use maintenance::MaintenanceFailureStage;

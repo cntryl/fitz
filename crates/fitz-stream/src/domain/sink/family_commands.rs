@@ -1,6 +1,41 @@
 use super::model::{StreamDomainCommand, StreamFamilyRuntime};
 use fitz_core::runtime::routing::RouteFamily;
 use fitz_core::runtime::{DeliveryError, FamilyActorIngress, FamilyActorLane};
+use std::time::{Duration, Instant};
+
+/// Maintenance time one family may use per tick, so at most a fifth of its time.
+const MAINTENANCE_TIME_PER_TICK: Duration = Duration::from_millis(200);
+
+/// Progress of the current maintenance tick. Each further slice is a command
+/// behind the client commands that already wait, and at most one is queued.
+pub(super) struct MaintenanceTurn {
+    budget: Duration,
+    spent: Duration,
+    more: bool,
+    queued: bool,
+}
+
+impl Default for MaintenanceTurn {
+    fn default() -> Self {
+        Self {
+            budget: MAINTENANCE_TIME_PER_TICK,
+            spent: Duration::ZERO,
+            more: false,
+            queued: false,
+        }
+    }
+}
+
+#[cfg(test)]
+impl MaintenanceTurn {
+    pub(super) const fn is_queued(&self) -> bool {
+        self.queued
+    }
+
+    pub(super) const fn set_budget_for_tests(&mut self, budget: Duration) {
+        self.budget = budget;
+    }
+}
 
 impl StreamFamilyRuntime {
     pub(super) fn run_command(&mut self, family: RouteFamily, command: StreamDomainCommand) {
@@ -70,12 +105,17 @@ impl StreamFamilyRuntime {
                 self.core.refresh_admin_snapshot_if_dirty();
                 let _ = reply.send(());
             }
+            StreamDomainCommand::ContinueMaintenance => {
+                self.maintenance_turn.queued = false;
+                self.run_maintenance_slice();
+            }
             StreamDomainCommand::RunMaintenance {
                 family: requested_family,
                 reply,
             } => {
                 if requested_family == family.as_u64() {
-                    self.core.run_maintenance_slice(requested_family);
+                    self.maintenance_turn.spent = Duration::ZERO;
+                    self.run_maintenance_slice();
                     self.core.recheck_parked_slice();
                     self.service_watermark_timers();
                 }
@@ -107,7 +147,24 @@ impl StreamFamilyRuntime {
         }
     }
 
+    fn run_maintenance_slice(&mut self) {
+        let started = Instant::now();
+        self.maintenance_turn.more = self.core.run_maintenance_slice(self.core.family.as_u64());
+        self.maintenance_turn.spent += started.elapsed();
+    }
+
     pub(super) fn offer_continuation(&mut self, ingress: &FamilyActorIngress<StreamDomainCommand>) {
+        let turn = &mut self.maintenance_turn;
+        if turn.more && !turn.queued && turn.spent < turn.budget {
+            turn.more = false;
+            turn.queued = ingress
+                .try_enqueue(
+                    self.core.family,
+                    FamilyActorLane::Normal,
+                    StreamDomainCommand::ContinueMaintenance,
+                )
+                .is_ok();
+        }
         if !self.continuation_queued && self.core.delivery.has_ready() {
             self.continuation_queued = ingress
                 .try_enqueue(
