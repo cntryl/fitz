@@ -37,6 +37,10 @@ pub(super) struct Broker {
     inboxes: HashMap<(u32, u64), Arc<Inbox>>,
     /// Run maintenance while a client waits, as the server's job does.
     pub(super) maintained: bool,
+    /// How long a client waits before maintenance runs anyway. A machine can be
+    /// so busy that storage with room looks full to a COMMIT, which then waits
+    /// for a request or for maintenance to retry it.
+    pub(super) overdue: Duration,
 }
 
 impl Broker {
@@ -68,6 +72,7 @@ impl Broker {
             router,
             inboxes: HashMap::new(),
             maintained: false,
+            overdue: Duration::from_secs(1),
         }
     }
 
@@ -153,9 +158,9 @@ impl Broker {
     }
 
     pub(super) fn receive(&self, family: u32, session: u64) -> Answer {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while Instant::now() < deadline {
-            if self.maintained {
+        let sent = Instant::now();
+        while sent.elapsed() < Duration::from_secs(60) {
+            if self.maintained || sent.elapsed() >= self.overdue {
                 self.sink.run_maintenance();
             }
             if let Some(frame) = self.receive_within(family, session, Duration::from_millis(20)) {

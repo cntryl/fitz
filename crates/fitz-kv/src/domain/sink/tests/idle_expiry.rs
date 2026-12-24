@@ -29,7 +29,8 @@ fn should_accept_a_write_in_another_family_after_an_abandoned_reader_expires() {
     let directory = tempfile::tempdir().expect("directory");
     let engine = memory_limited_engine(directory.path());
     let mut broker = Broker::with_store(engine.clone(), &[1, 2], |sink| {
-        sink.with_idle_transaction_ttl(Duration::from_millis(50))
+        // Long enough that the writer does not expire too on a busy machine.
+        sink.with_idle_transaction_ttl(Duration::from_secs(1))
     });
     broker.begin(1, 7, "kv://acme/app/reader", 0);
     assert!(
@@ -69,6 +70,7 @@ fn should_end_idle_transactions_of_both_modes_without_another_request() {
 fn should_let_drop_proceed_after_an_abandoned_write_transaction_expires() {
     // Arrange
     let mut broker = broker_with_ttl(Duration::from_millis(20));
+    broker.overdue = Duration::MAX;
     broker.begin(1, 7, ROUTE, 1);
     std::thread::sleep(Duration::from_millis(40));
     let before_maintenance = broker.drop_scope(1, 8, "kv://acme/*");

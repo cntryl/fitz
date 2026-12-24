@@ -331,3 +331,31 @@ fn should_store_the_rows_of_a_direct_commit_whichever_write_is_refused() {
     // Assert
     assert_eq!(refused, vec![[1, 1]; operations.len()]);
 }
+
+/// Requests of a run that failed once: one COMMIT saw three requests refused
+/// and the other four.
+#[test]
+fn should_refuse_as_often_for_both_commits_in_a_recorded_run() {
+    // Arrange
+    let step = |operation, is_full| Step { operation, is_full };
+    let steps = [
+        step(Operation::DeleteRange(b"\x00", END), true),
+        step(Operation::Get(b"\x00"), false),
+        step(Operation::DeleteRange(b"ab", b"\x00"), false),
+        step(Operation::Get(b"b"), false),
+        step(Operation::Insert(b"ba", b"NN".to_vec()), false),
+        step(Operation::DeleteRange(b"ab", b"b"), false),
+        step(Operation::DeleteRange(b"c", END), true),
+        step(Operation::Insert(b"c", vec![121; 14]), false),
+        step(Operation::Put(b"\x00", vec![164; 15]), true),
+        step(Operation::Put(b"c", vec![83; 19]), false),
+        step(Operation::Insert(b"c", vec![128; 3]), false),
+        step(Operation::DeleteRange(b"ab", b"b"), true),
+    ];
+
+    // Act
+    let refused = check(&Storage::memory(), &steps);
+
+    // Assert: `check` compares the rows and the refusals of both commits.
+    assert_eq!(refused, 4);
+}
