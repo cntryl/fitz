@@ -250,3 +250,67 @@ fn should_close_a_worker_that_takes_no_call_for_a_whole_timeout() {
     assert!(started.elapsed() >= timeout);
     assert_eq!(broker.healthy.closes.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn should_drop_a_refused_call_from_the_admin_view() {
+    // Arrange
+    let broker = Broker::with_two_workers(LONG);
+    broker.stuck.full.store(true, Ordering::SeqCst);
+    broker.healthy.full.store(true, Ordering::SeqCst);
+    // The view is due for a refresh, so the call is copied before it is offered.
+    std::thread::sleep(Duration::from_micros(RPC_ADMIN_SNAPSHOT_INTERVAL_US * 2));
+
+    // Act
+    broker.call();
+    broker.sink.refresh_admin_snapshot_if_dirty();
+
+    // Assert
+    assert_eq!(broker.caller.answers.lock().len(), 1);
+    assert_eq!(broker.admin.rpc_pending(None).len(), 0);
+}
+
+#[test]
+fn should_forget_a_route_whose_worker_unsubscribed_before_it_disconnected() {
+    // Arrange
+    let broker = Broker::with_two_workers(LONG);
+    let worker = 44;
+    let route = "rpc://acme/work/other/run";
+    let addr = RouteAddress::new(family(), Route::new(route));
+    broker.sink.register_registration_for_tests(
+        RpcWorker::new(
+            addr.clone(),
+            session_inbox_address(family(), worker),
+            worker,
+            1,
+        )
+        .with_cancellation_support(true),
+    );
+    let ended = test_pending_request(
+        family(),
+        &Route::new(route),
+        CALLER,
+        worker,
+        Instant::now() + LONG,
+    );
+    let routes = broker.sink.inspect_primary_state_for_tests(move |state| {
+        state.ensure_route_state_for_family(family(), addr.route());
+        let call = uuid::Uuid::new_v4();
+        state
+            .pending
+            .track_pending_for_family(family(), call, ended);
+        let key = RpcCorrelationKey {
+            family: family(),
+            correlation_id: call,
+        };
+        state.pending.begin_cancellation(key, Instant::now() + LONG);
+        state.unregister_registration(&addr, worker);
+        let before = state.routes.len();
+
+        // Act
+        state.cleanup_session(worker);
+        (before, state.routes.len())
+    });
+
+    // Assert
+    assert_eq!(routes, (1, 0));
+}

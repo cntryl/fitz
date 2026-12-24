@@ -723,8 +723,10 @@ impl RpcPendingTable {
             .filter_map(|(key, pending)| selected(pending).then_some(*key))
             .collect();
         let mut disconnect_deliveries = Vec::new();
+        let mut routes = Vec::new();
         for key in &keys {
             let pending = self.remove(key).expect("selected pending request");
+            routes.push((key.family, pending.dispatch_info.route.clone()));
             if let Some(caller_inbox_addr) = pending.dispatch_info.caller_inbox_addr {
                 disconnect_deliveries.push(RpcPendingErrorDelivery {
                     correlation_id: key.correlation_id,
@@ -734,6 +736,7 @@ impl RpcPendingTable {
             }
         }
         RpcPendingCleanupResult {
+            routes,
             removed_pending: keys.len(),
             disconnect_deliveries,
         }

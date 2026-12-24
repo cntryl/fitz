@@ -462,6 +462,11 @@ impl RpcState {
             self.refresh_ready_routes_for_family(family);
             self.prune_unused_routes_for_family(family);
         }
+        // A worker that unsubscribed before it disconnected has no family left
+        // above, but may still have held calls.
+        for (family, route) in &worker_cleanup.routes {
+            self.prune_route_if_unused(*family, route);
+        }
 
         RpcSessionCleanupResult {
             removed_registrations: removed_registration_ids.len(),

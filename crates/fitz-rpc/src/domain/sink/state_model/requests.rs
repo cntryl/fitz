@@ -203,6 +203,8 @@ pub(in crate::domain::sink) struct RpcPendingErrorDelivery {
 }
 
 pub(in crate::domain::sink) struct RpcPendingCleanupResult {
+    /// Routes of the removed calls.
+    pub(in crate::domain::sink) routes: Vec<(fitz_core::runtime::routing::RouteFamily, Route)>,
     pub(in crate::domain::sink) removed_pending: usize,
     pub(in crate::domain::sink) disconnect_deliveries: Vec<RpcPendingErrorDelivery>,
 }

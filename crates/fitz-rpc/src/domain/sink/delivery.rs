@@ -728,6 +728,7 @@ impl RpcFamilyRuntime<'_> {
         self.gauge_set("rpc_pending_requests", pending_count as u64);
         if removed.is_some() {
             self.release_global_pending(1);
+            self.schedule_admin_snapshot(false);
         }
         removed
     }
