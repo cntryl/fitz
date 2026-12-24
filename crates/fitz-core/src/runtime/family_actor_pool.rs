@@ -128,11 +128,21 @@ impl<M: Send + 'static> FamilyActorIngress<M> {
         lane: FamilyActorLane,
         message: M,
     ) -> Result<(), FamilyActorEnqueueError> {
+        self.offer(family, lane, message)
+            .map_err(|(error, _)| error)
+    }
+
+    fn offer(
+        &self,
+        family: RouteFamily,
+        lane: FamilyActorLane,
+        message: M,
+    ) -> Result<(), (FamilyActorEnqueueError, M)> {
         let Some(sender) = self.senders.get(&family.id()) else {
-            return Err(FamilyActorEnqueueError::UnknownFamily);
+            return Err((FamilyActorEnqueueError::UnknownFamily, message));
         };
         if sender.receivers.is_closed() {
-            return Err(FamilyActorEnqueueError::ActorStopped);
+            return Err((FamilyActorEnqueueError::ActorStopped, message));
         }
         sender.push(lane, message)
     }
@@ -606,11 +616,12 @@ impl<M: Send + 'static> FamilyActorPoolRuntime<M> {
                         .get(&work.family.id())
                         .is_some_and(|flag| flag.load(Ordering::Acquire))
                     {
-                        // Drop messages for a previously failed family without invoking
-                        // the handler again -- the reply sender embedded in
-                        // `work.message` is dropped here, which callers
-                        // observe as `ActorStopped` via `reply_wait`, not a
-                        // hang. Sibling families keep being drained below.
+                        // Drop the message without invoking the handler again. A
+                        // caller that waits for its reply sees `ActorStopped`,
+                        // because the reply sender in the message is dropped too.
+                        // KV, Lease and Schedule callers do not wait: their
+                        // `GuardedRequest` answers the client. Sibling families
+                        // keep being drained below.
                         tracing::warn!(
                             family = work.family.id(),
                             "dropping work for a family that already failed closed"
@@ -670,10 +681,29 @@ impl<M: Send + 'static> FamilyActorPoolRuntime<M> {
         lane: FamilyActorLane,
         message: M,
     ) -> Result<(), FamilyActorEnqueueError> {
+        self.offer(family, lane, message)
+            .map_err(|(error, _)| error)
+    }
+
+    /// Like [`Self::try_enqueue`], but gives refused work back.
+    ///
+    /// Work that is accepted and then not run is dropped, also when the family
+    /// ends at this moment. A message that acts when it is dropped, such as a
+    /// [`GuardedRequest`](super::GuardedRequest), can thereby tell the two apart.
+    ///
+    /// # Errors
+    ///
+    /// Returns the work with the same errors as [`Self::try_enqueue`].
+    pub fn offer(
+        &self,
+        family: RouteFamily,
+        lane: FamilyActorLane,
+        message: M,
+    ) -> Result<(), (FamilyActorEnqueueError, M)> {
         if !self.is_family_running(family) {
-            return Err(FamilyActorEnqueueError::ActorStopped);
+            return Err((FamilyActorEnqueueError::ActorStopped, message));
         }
-        self.ingress.try_enqueue(family, lane, message)
+        self.ingress.offer(family, lane, message)
     }
 
     /// Pool-wide liveness. A single family's handler panic never flips this

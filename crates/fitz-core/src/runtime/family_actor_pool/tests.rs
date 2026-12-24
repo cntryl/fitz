@@ -651,3 +651,25 @@ mod cleanup_ordering;
 mod jobs;
 mod refresh;
 mod worker_end;
+
+#[test]
+fn should_give_refused_work_back() {
+    // Arrange
+    let pool = FamilyActorPool::<u64>::new(&[family(1)]).expect("pool");
+    let ingress = pool.ingress();
+    let offer = |id, lane, work| ingress.offer(family(id), lane, work);
+    for _ in 0..FAMILY_ACTOR_CONTROL_LANE_CAPACITY {
+        assert_eq!(offer(1, FamilyActorLane::Control, 0), Ok(()));
+    }
+
+    // Act
+    let full = offer(1, FamilyActorLane::Control, 1);
+    let unknown = offer(2, FamilyActorLane::Normal, 2);
+    ingress.close_all();
+    let stopped = offer(1, FamilyActorLane::Normal, 3);
+
+    // Assert
+    assert_eq!(full, Err((FamilyActorEnqueueError::ControlLaneFull, 1)));
+    assert_eq!(unknown, Err((FamilyActorEnqueueError::UnknownFamily, 2)));
+    assert_eq!(stopped, Err((FamilyActorEnqueueError::ActorStopped, 3)));
+}
