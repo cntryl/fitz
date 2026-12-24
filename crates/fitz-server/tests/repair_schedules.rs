@@ -33,7 +33,7 @@ fn should_print_the_repair_report_instead_of_starting_a_broker() {
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         report,
-        "route family 1: 0 healthy definitions, 0 without a body\nNo damaged definitions.\n"
+        "route family 1: 0 definitions with a body, 0 without\nNo definition lacks its body.\n"
     );
 }
 

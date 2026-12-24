@@ -64,7 +64,7 @@ Remove it and create it again.
 
    This lists the damaged definitions of every configured route family with
    their last fire and number of executions. It changes no schedule. Check that
-   the number of healthy definitions is what you expect, which shows that the
+   the number of definitions with a body is what you expect, which shows that the
    command opened the right store.
 3. Keep the list, then remove the definitions:
 
@@ -74,8 +74,13 @@ Remove it and create it again.
 
    This prints the same list and a `removed:` line for each definition once its
    removal is durable. It checks again that the body is missing before it
-   removes a definition, and does not touch healthy ones. If it fails partway,
-   run it again.
+   removes a definition, and does not touch any that has one. If it fails
+   partway, run it again.
+
+   `outcome unknown:` means that storage did not confirm the removal of that
+   route, so it may or may not have happened. The command stops there with an
+   error. Run it again: if it no longer lists the route, the definition was
+   removed. Keep the route on your list of schedules to create again.
 4. Start the broker, and have the owners of the listed routes create their
    schedules again.
 
@@ -84,7 +89,9 @@ command waits and logs a warning; it never takes the lease over, even when a
 writer generation is configured. An occurrence of a removed definition that was
 already due when the broker stopped is still delivered once after the start.
 Rows that cannot be decoded are not repaired: the command stops with an error
-that names the problem, and the store has to be restored from a backup.
+that names the problem, and the store has to be restored from a backup. The
+command looks for missing bodies only. The broker checks the rest when it starts,
+for example that it can parse every stored cron expression.
 
 ## Planned Maintenance
 

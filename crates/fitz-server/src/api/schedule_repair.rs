@@ -5,8 +5,7 @@ use super::broker_shutdown::ShutdownCoordinator;
 use super::storage_runtime::{self, StorageInitOutcome};
 use crate::boot::runtime::StorageMode;
 use crate::boot::{BootConfig, BootResult};
-use crate::domains::schedule::{DamagedDefinition, DefinitionReport, ScheduleRepair};
-use crate::domains::WritePolicy;
+use crate::domains::schedule::{DamagedDefinition, DefinitionReport, Removal, ScheduleRepair};
 use crate::runtime::routing::RouteFamily;
 use std::io::Write;
 use std::sync::Arc;
@@ -38,12 +37,16 @@ pub fn repair_schedules(
     // With a handoff configured, opening would take the lease from a running broker.
     config.storage_writer_handoff = Ok(None);
     let store = runtime.block_on(open_storage(&config))?;
+    let schedules = ScheduleRepair::new(store.clone());
+    let write_policy = config.request_sync_write_policy();
     let repaired = repair_families(
-        &ScheduleRepair::new(store.clone()),
         &config.route_families,
-        apply.then(|| config.request_sync_write_policy()),
+        |family| schedules.inspect(family),
+        apply
+            .then_some(|family, route: &str| schedules.remove_damaged(family, route, write_policy)),
         report,
     );
+    drop(schedules);
     let closed = runtime.block_on(storage_runtime::shutdown_store(store));
     repaired.and(closed)
 }
@@ -61,20 +64,20 @@ async fn open_storage(config: &BootConfig) -> BootResult<Arc<cntryl_midge::Engin
 }
 
 /// Report every family before changing it, and every removal once it is stored.
-/// `remove_with` is `None` when nothing may be changed.
+/// `remove` is `None` when nothing may be changed.
 fn repair_families(
-    schedules: &ScheduleRepair,
     families: &[u32],
-    remove_with: Option<WritePolicy>,
+    inspect: impl Fn(RouteFamily) -> Result<DefinitionReport, String>,
+    remove: Option<impl Fn(RouteFamily, &str) -> Result<Removal, String>>,
     report: &mut impl Write,
 ) -> BootResult<()> {
     let mut found = 0;
     for family in families {
         let family = RouteFamily::new(*family);
-        let DefinitionReport { healthy, damaged } = schedules.inspect(family)?;
+        let DefinitionReport { complete, damaged } = inspect(family)?;
         writeln!(
             report,
-            "route family {}: {healthy} healthy definitions, {} without a body",
+            "route family {}: {complete} definitions with a body, {} without",
             family.id(),
             damaged.len()
         )?;
@@ -82,17 +85,27 @@ fn repair_families(
             writeln!(report, "  damaged: {}", describe(definition))?;
         }
         found += damaged.len();
-        let Some(write_policy) = remove_with else {
+        let Some(remove) = &remove else {
             continue;
         };
         for DamagedDefinition { route, .. } in &damaged {
-            if schedules.remove_damaged(family, route, write_policy)? {
-                writeln!(report, "  removed: {route}")?;
+            match remove(family, route).map_err(|error| format!("{route} not removed: {error}"))? {
+                Removal::Removed => writeln!(report, "  removed: {route}")?,
+                Removal::NotDamaged => {}
+                Removal::Unknown(error) => {
+                    writeln!(report, "  outcome unknown: {route}")?;
+                    return Err(format!(
+                        "storage did not confirm the removal of {route}: {error}. Run `fitz \
+                         repair-schedules` again: if it no longer lists this route, the \
+                         definition was removed"
+                    )
+                    .into());
+                }
             }
         }
     }
-    match (found, remove_with) {
-        (0, _) => writeln!(report, "No damaged definitions."),
+    match (found, remove) {
+        (0, _) => writeln!(report, "No definition lacks its body."),
         (_, None) => writeln!(
             report,
             "Nothing was changed. The cron expression and payload of these definitions are lost. \
@@ -101,7 +114,8 @@ fn repair_families(
         ),
         (_, Some(_)) => writeln!(
             report,
-            "The broker can start now. Create the removed schedules again if they are still needed."
+            "Every remaining definition has its body; nothing else was checked. Start the broker, \
+             and create the removed schedules again if they are still needed."
         ),
     }?;
     report.flush()?;

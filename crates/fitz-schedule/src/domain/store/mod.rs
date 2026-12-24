@@ -7,7 +7,7 @@ mod writes_and_claims;
 #[cfg(test)]
 mod tests;
 
-pub use repair::{DefinitionReport, ScheduleRepair};
+pub use repair::{DefinitionReport, Removal, ScheduleRepair};
 
 pub use model::{
     DamagedDefinition, LoadedSchedules, PersistedPendingFireClaim, PersistedSchedule,

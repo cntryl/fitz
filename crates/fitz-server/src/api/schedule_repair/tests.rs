@@ -1,5 +1,6 @@
 use super::*;
 use crate::domains::schedule::ScheduleDeliveryMode;
+use crate::domains::WritePolicy;
 use crate::testkit::domain_internals::schedule::{ScheduleActor, ScheduleInsert, ScheduleStore};
 use bytes::Bytes;
 
@@ -129,7 +130,7 @@ fn should_let_the_broker_start_with_its_healthy_schedules_after_apply() {
     }
     assert!(!report.contains(HEALTHY), "{report}");
     assert_eq!(start(&config), Ok(vec!["healthy".to_string()]));
-    assert!(repair(&config, true).contains("No damaged definitions."));
+    assert!(repair(&config, true).contains("No definition lacks its body."));
 }
 
 #[test]
@@ -143,4 +144,47 @@ fn should_refuse_to_repair_memory_storage() {
     // Assert
     let error = result.expect_err("nothing to repair").to_string();
     assert!(error.contains("FITZ_STORAGE_MODE"), "{error}");
+}
+
+/// Rerunning the command cannot tell: the definition is gone if the removal
+/// happened, like one that was never damaged.
+#[test]
+fn should_name_the_definition_whose_removal_storage_did_not_confirm() {
+    // Arrange
+    let damaged: Vec<_> = DAMAGED
+        .map(|route| DamagedDefinition {
+            route: route.to_string(),
+            next_fire_ms: 0,
+            last_fire_ms: None,
+            executions_total: 0,
+        })
+        .into();
+    let inspect = |_| {
+        Ok(DefinitionReport {
+            complete: 0,
+            damaged: damaged.clone(),
+        })
+    };
+    let remove = |_, route: &str| {
+        Ok(if route == DAMAGED[0] {
+            Removal::Removed
+        } else {
+            Removal::Unknown("commit timed out".to_string())
+        })
+    };
+    let mut report = Vec::new();
+
+    // Act
+    let result = repair_families(&[1], inspect, Some(remove), &mut report);
+
+    // Assert
+    let report = String::from_utf8(report).expect("report is UTF-8");
+    let ending = format!(
+        "  removed: {}\n  outcome unknown: {}\n",
+        DAMAGED[0], DAMAGED[1]
+    );
+    assert!(report.ends_with(&ending), "{report}");
+    let error = result.expect_err("the command must fail").to_string();
+    assert!(error.contains(DAMAGED[1]), "{error}");
+    assert!(error.contains("commit timed out"), "{error}");
 }
