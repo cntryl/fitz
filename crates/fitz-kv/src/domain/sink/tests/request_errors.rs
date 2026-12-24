@@ -1,4 +1,9 @@
 //! Error codes and counters for requests that KV refuses.
+//!
+//! These requests go straight to the KV domain. In the broker, ingress reads the
+//! route of a BEGIN or DROP first. It closes the connection of a client that sent
+//! a malformed BEGIN, so for BEGIN these tests show what the domain answers, not
+//! what a client sees.
 
 use super::broker::{encode_kv_fields, Broker};
 use super::*;
@@ -34,7 +39,7 @@ fn should_answer_bad_request_when_a_body_is_malformed() {
         wildcard_batch.put_slice(field);
     }
     let malformed = [
-        ("BEGIN mode", 100, encode_kv_begin(ROUTE, 9)),
+        ("BEGIN mode, domain only", 100, encode_kv_begin(ROUTE, 9)),
         ("COMMIT persistence", 101, encode_kv_commit(tx, ROUTE, 9)),
         ("GET trailing byte", 103, with_byte(get.clone(), 0)),
         (
@@ -42,7 +47,11 @@ fn should_answer_bad_request_when_a_body_is_malformed() {
             103,
             encode_kv_fields(tx, &[ROUTE.as_bytes()]),
         ),
-        ("DROP persistence", 112, encode_kv_begin(ROUTE, 9)),
+        (
+            "DROP persistence, domain only",
+            112,
+            encode_kv_begin(ROUTE, 9),
+        ),
         (
             "DELETE_RANGE order",
             107,
@@ -69,7 +78,11 @@ fn should_answer_invalid_route_when_the_route_is_wrong() {
     let mut broker = Broker::new(&[1], |sink| sink);
     let tx = broker.begin(1, 7, ROUTE, 1);
     let bad_routes = [
-        ("BEGIN", 100, encode_kv_begin("kv://acme/app", 1)),
+        (
+            "BEGIN, domain only",
+            100,
+            encode_kv_begin("kv://acme/app", 1),
+        ),
         (
             "GET",
             103,
@@ -80,7 +93,11 @@ fn should_answer_invalid_route_when_the_route_is_wrong() {
             103,
             encode_kv_fields(tx, &[b"kv://acme/app/x", b"key"]),
         ),
-        ("DROP", 112, encode_kv_begin("kv://acme/*/users", 1)),
+        (
+            "DROP, domain only",
+            112,
+            encode_kv_begin("kv://acme/*/users", 1),
+        ),
     ];
 
     // Act

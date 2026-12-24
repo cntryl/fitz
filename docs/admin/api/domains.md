@@ -30,7 +30,9 @@ reported as `503`. Neither result changes committed data.
 GET /api/v1/kv/realms/{realm}/areas/{area}/resources/{resource}
 ```
 `transactions_active` counts only live session-scoped transactions for the
-current broker process. It resets on disconnect cleanup or broker restart.
+current broker process, read-only ones included. It resets on disconnect cleanup
+or broker restart. `diagnostics` counts read-write transactions only, because a
+read-only transaction blocks nobody.
 
 **Response**:
 ```json

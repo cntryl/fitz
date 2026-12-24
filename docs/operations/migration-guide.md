@@ -12,8 +12,10 @@ Review KV clients and dashboards before upgrading:
   pauses longer within a transaction gets `1050` and must repeat it. Raise
   `FITZ_KV_IDLE_TRANSACTION_TTL_SECS` if your clients need longer pauses.
 - **Malformed KV requests answer `1008` instead of `1002`.** Examples are a
-  reserved SCAN option bit, an unknown persistence value and trailing bytes. A
-  bad route still answers `1002`.
+  reserved SCAN option bit, an unknown COMMIT persistence value and trailing
+  bytes. A bad route still answers `1002`, and a malformed BEGIN still closes the
+  connection. A malformed DROP used to close it as well. It now answers `1008`,
+  or `1002` when only its pattern is wrong.
 - **A COMMIT that storage had no memory for answers `1057` instead of `1006`.**
   Nothing was applied, so the client can safely repeat the transaction. The
   broker now answers other requests while such a COMMIT waits.
@@ -25,6 +27,10 @@ Review KV clients and dashboards before upgrading:
 - **`fitz_kv_commits_failed_total` no longer counts a COMMIT for an unknown
   transaction**, so dashboards show lower values. Those requests are counted by
   `fitz_kv_invalid_transaction_rejects_total` only.
+- **`fitz_kv_transactions_active` now includes read-only transactions**, and so
+  does `transactions_active` in admin statistics, lists and details. They used to
+  count read-write transactions only, so expect higher values and adjust alerts.
+  Contention diagnostics still count read-write transactions only.
 - **KV admin lists answer 503** when the stored resources cannot be read. They
   used to be empty.
 

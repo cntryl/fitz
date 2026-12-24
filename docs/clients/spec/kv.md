@@ -97,7 +97,7 @@ DROP accepts exactly these scope shapes (the `kv://` scheme may be omitted):
 
 The realm and any named area or resource must be concrete. Other wildcard
 forms, including `**`, wildcard realms, partial-segment wildcards, and
-`{realm}/*/*`, are rejected. DROP always acts within the caller's assigned
+`{realm}/*/*`, are rejected with 1002 `INVALID_ROUTE`. DROP always acts within the caller's assigned
 RouteFamily; the realm remains a separate application-defined namespace.
 
 DROP requires write permission covering the complete selected scope. A grant
@@ -110,7 +110,7 @@ The broker atomically deletes committed user rows and matching inventory
 metadata in one storage transaction, using prefix range tombstones without
 enumerating stored keys. Buffered and Sync select the same local/cloud commit
 boundaries as COMMIT. Missing persistence, values other than 0/1, and trailing
-payload bytes are rejected. A success ACK follows the selected commit boundary.
+payload bytes are rejected with 1008 `BAD_REQUEST`. A success ACK follows the selected commit boundary.
 Physical disk-space reclamation occurs later through storage compaction.
 
 DROP coordinates with inventory refreshes only within its RouteFamily, so a
@@ -569,6 +569,7 @@ still maintains live session-scoped transaction state keyed by `tx_id`.
 - 1054 = ERR_WRITE_IN_READONLY
 - 1055 = ERR_KEY_EXISTS (INSERT on existing key)
 - 1002 = ERR_INVALID_ROUTE
+- 1008 = ERR_BAD_REQUEST
 - 1056 = ERR_REALM_MISMATCH
 - 1006 = ERR_BACKEND_ERROR
 - 1057 = ERR_TRANSACTION_ABORTED (COMMIT applied nothing; repeat the transaction)
@@ -577,8 +578,9 @@ still maintains live session-scoped transaction state keyed by `tx_id`.
 - 1004 = ERR_SUBSCRIPTION_LIMIT
 - 1005 = ERR_BUSY (retryable)
 - 1007 = ERR_TIMEOUT (accepted, outcome indeterminate)
-- 1008 = ERR_BAD_REQUEST (malformed body, such as an unknown mode or trailing bytes)
 - 1058 = ERR_READ_RESPONSE_TOO_LARGE
+
+`ERR_BAD_REQUEST` answers a malformed body, such as one with trailing bytes, an unknown persistence value, or a reserved SCAN option bit. A malformed [BEGIN](#begin-request) receives no error code, whatever is wrong with it: the broker closes the connection.
 
 `ERR_BUSY` means that the broker cannot take the request yet: the domain mailbox is full, storage has no memory for a DROP, or an earlier write to the resource is not settled. Nothing applied, so re-sending after a backoff is safe. `ERR_BACKEND_ERROR` (1006) and `ERR_TIMEOUT` (1007) both have an indeterminate effect: retry only when the operation is idempotent or after verifying its outcome. A timeout preserves the deadline failure class; it does not prove that a write was not applied.
 
