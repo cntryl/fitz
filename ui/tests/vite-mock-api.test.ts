@@ -155,6 +155,18 @@ describe("Vite mock API", () => {
     expect(scopedRouteParts(noticeDeliveries.observations[0].route)).toHaveLength(4);
   });
 
+  it.each([1, 2])("sends a null bottleneck for Route Family %i without problems", (family) => {
+    // Act
+    const stats = jsonBody(mockFitzResponse("GET", `/api/v1/${family}/stats`));
+    const topology = jsonBody(mockFitzResponse("GET", `/api/v1/${family}/topology`));
+    const guidance = jsonBody(mockFitzResponse("GET", `/api/v1/${family}/troubleshooting`));
+
+    // Assert
+    expect(stats.diagnostics).toHaveProperty("top_bottleneck", null);
+    expect(topology.diagnostics).toHaveProperty("top_bottleneck", null);
+    expect(guidance).toHaveProperty("top_bottleneck", null);
+  });
+
   it("makes Route Family 1 completely idle", () => {
     const stats = jsonBody(mockFitzResponse("GET", "/api/v1/1/stats"));
     const topology = jsonBody(mockFitzResponse("GET", "/api/v1/1/topology"));
