@@ -413,7 +413,7 @@ pub struct StreamStore {
     clock: Arc<dyn fitz_core::runtime::clock::Clock>,
     #[cfg(test)]
     next_session_id: std::sync::atomic::AtomicU64,
-    sequencing_guards: Arc<Mutex<HashMap<SequenceGuardKey, SequenceGuard>>>,
+    sequencing_guards: resource_guards::ResourceGuards,
     family_sequence_guards: Arc<Mutex<HashMap<u64, SequenceGuard>>>,
     global_completion_states: Arc<Mutex<HashMap<u64, GlobalCompletionStateHandle>>>,
     recovered_global_families: Arc<Mutex<HashSet<u64>>>,
@@ -821,6 +821,7 @@ pub use maintenance::StreamMaintenanceResult;
 mod ordered_reads;
 mod read_support;
 mod reads;
+mod resource_guards;
 mod sequence_and_filters;
 mod watermarks_and_metadata;
 

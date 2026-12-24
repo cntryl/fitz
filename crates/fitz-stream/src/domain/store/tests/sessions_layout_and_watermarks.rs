@@ -477,7 +477,7 @@ pub(super) fn should_reuse_sequence_guard_given_same_resource() {
     let second = store.resource_sequence_guard(1, "test", "events", "orders");
 
     // Assert
-    assert!(Arc::ptr_eq(&first, &second));
+    assert!(first.is_same_lock(&second));
 }
 
 #[test]
@@ -490,7 +490,7 @@ pub(super) fn should_create_distinct_sequence_guards_given_different_resources()
     let right = store.resource_sequence_guard(1, "test", "events", "audits");
 
     // Assert
-    assert!(!Arc::ptr_eq(&left, &right));
+    assert!(!left.is_same_lock(&right));
 }
 
 #[test]

@@ -207,7 +207,7 @@ impl StreamStore {
             clock: Arc::new(fitz_core::runtime::clock::SystemClock),
             #[cfg(test)]
             next_session_id: std::sync::atomic::AtomicU64::new(1),
-            sequencing_guards: Arc::new(Mutex::new(HashMap::new())),
+            sequencing_guards: super::resource_guards::ResourceGuards::default(),
             family_sequence_guards: Arc::new(Mutex::new(HashMap::new())),
             global_completion_states: Arc::new(Mutex::new(HashMap::new())),
             recovered_global_families: Arc::new(Mutex::new(std::collections::HashSet::new())),

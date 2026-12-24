@@ -54,6 +54,7 @@ mod sessions_layout_and_watermarks;
 use sessions_layout_and_watermarks::*;
 mod batch_sync;
 mod bounded_replay;
+mod commit_lock_map;
 mod commit_persistence;
 mod compacted_locator_cache;
 mod compaction_backlog;
