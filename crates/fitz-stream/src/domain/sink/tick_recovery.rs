@@ -26,6 +26,10 @@ const SLOW_COMPACTION: Duration = Duration::from_millis(50);
 pub(super) struct TickRecovery {
     not_before: Option<Instant>,
     compaction_not_before: Option<Instant>,
+    /// What every failed compaction counts as having taken, so that tests do
+    /// not depend on the speed of the machine.
+    #[cfg(test)]
+    pub(super) compaction_took_for_tests: Option<Duration>,
 }
 
 impl TickRecovery {
@@ -44,6 +48,8 @@ impl TickRecovery {
     /// Returns the pause.
     pub(super) fn pause_compaction_after(&mut self, started: Instant) -> Duration {
         let took = started.elapsed();
+        #[cfg(test)]
+        let took = self.compaction_took_for_tests.unwrap_or(took);
         let pause = if took < SLOW_COMPACTION {
             Duration::ZERO
         } else {

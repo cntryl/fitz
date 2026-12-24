@@ -72,6 +72,13 @@ fn set_tick_budget(context: &TestContext, budget: std::time::Duration) {
     });
 }
 
+/// Let every failed compaction count as one that took `took`.
+fn set_compaction_try_time(context: &TestContext, took: Duration) {
+    inspect(context, move |runtime| {
+        runtime.core.tick_recovery.compaction_took_for_tests = Some(took);
+    });
+}
+
 /// A family that restarts with several slices of work.
 fn context_with_history(resources: u64) -> TestContext {
     let context = setup_test_context();
@@ -150,6 +157,7 @@ fn should_wait_for_the_next_tick_after_a_failed_slice() {
     // Arrange
     let context = setup_test_context();
     set_tick_budget(&context, std::time::Duration::MAX);
+    set_compaction_try_time(&context, Duration::ZERO);
     let store = &context.sink.config.stream_store;
     tick(&context);
     for offset in 0..9 {
@@ -230,8 +238,9 @@ fn should_rarely_wait_in_a_tick_while_a_compaction_is_stuck() {
 
 #[test]
 fn should_try_a_compaction_that_fails_at_once_on_every_tick() {
-    // Arrange: every commit fails without a wait.
+    // Arrange: every commit fails, each counted as just short of slow.
     let context = context_with_history(8);
+    set_compaction_try_time(&context, Duration::from_millis(49));
     on_actor(&context, || late_writes::get_stuck_after(0));
 
     // Act
@@ -245,11 +254,10 @@ fn should_try_a_compaction_that_fails_at_once_on_every_tick() {
 
 #[test]
 fn should_work_off_the_backlog_after_a_stuck_compaction_works_again() {
-    // Arrange
+    // Arrange: a pause of 1.2 seconds.
     let context = context_with_history(8);
-    on_actor(&context, || {
-        late_writes::get_stuck_for(Duration::from_millis(60));
-    });
+    set_compaction_try_time(&context, Duration::from_millis(60));
+    on_actor(&context, || late_writes::get_stuck_after(0));
     let while_stuck = tick(&context);
     on_actor(&context, || {
         late_writes::reject_queued();
@@ -274,9 +282,9 @@ fn should_work_off_the_backlog_after_a_stuck_compaction_works_again() {
 /// again. Returns the buckets left.
 fn context_with_paused_compaction() -> (TestContext, usize) {
     let context = context_with_history(8);
-    on_actor(&context, || {
-        late_writes::get_stuck_for(Duration::from_millis(200));
-    });
+    // A pause of hours, however slow the machine is.
+    set_compaction_try_time(&context, Duration::from_secs(3600));
+    on_actor(&context, || late_writes::get_stuck_after(0));
     let left = tick(&context);
     on_actor(&context, || {
         late_writes::reject_queued();
@@ -287,7 +295,7 @@ fn context_with_paused_compaction() -> (TestContext, usize) {
 
 #[test]
 fn should_compact_in_the_next_tick_after_a_confirmed_commit() {
-    // Arrange: the pause would last several seconds.
+    // Arrange
     let (context, while_stuck) = context_with_paused_compaction();
     let session = staged_session(&context, 0, 1);
     commit_session(&context, session, 1).expect("COMMIT");
