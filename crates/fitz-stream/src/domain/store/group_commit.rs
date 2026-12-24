@@ -314,7 +314,9 @@ impl StreamStore {
                 },
             )),
             Err(
-                PromotionTransactionFailure::WriteConflict | PromotionTransactionFailure::Other(_),
+                PromotionTransactionFailure::TooLarge(_)
+                | PromotionTransactionFailure::WriteConflict
+                | PromotionTransactionFailure::Other(_),
             ) => Some(GroupAttempt::Fallback),
         }
     }

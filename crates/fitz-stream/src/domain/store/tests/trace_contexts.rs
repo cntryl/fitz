@@ -1,8 +1,10 @@
 //! The optional trace context row of an event.
 
+use super::super::write_admission::inject_commit_outcomes;
 use super::*;
 use crate::domain::StreamDropScope;
 use fitz_core::runtime::routing::RouteFamily;
+use fitz_storage::domains::WritePolicy;
 use fitz_storage::utils::storage_key::{domain_marker_encoder, DomainKeyspace};
 
 /// `[string traceparent][string tracestate]`, opaque to the store.
@@ -313,6 +315,99 @@ fn should_store_the_trace_contexts_of_every_commit_in_a_group() {
     assert!(results.iter().all(Result::is_ok));
     assert_eq!(listed(&store, &read(&store, "created")), Some(field(&[0])));
     assert_eq!(listed(&store, &read(&store, "paid")), Some(field(&[1])));
+}
+
+#[test]
+fn should_keep_trace_contexts_when_only_the_group_is_too_large() {
+    // Arrange
+    let store = Fixture::new().store();
+    let events = events(1);
+    let trace_contexts = traced(&[0]);
+    let items = ["created", "paid"].map(|resource| GroupCommitItem {
+        params: params(resource, 0, &events),
+        trace_contexts: &trace_contexts,
+        drop_fence: fence(&store, resource),
+    });
+    let refusal = "transaction needs 9 WAL replay bytes; recovery replays at most 8 bytes";
+    let refusal = cntryl_midge::MidgeError::ResourceLimit(refusal.to_string());
+    let _outcomes = inject_commit_outcomes([Some(refusal)]);
+
+    // Act
+    let results = store.commit_records_group(&items);
+
+    // Assert
+    assert!(results.iter().all(Result::is_ok));
+    assert_eq!(listed(&store, &read(&store, "created")), Some(field(&[0])));
+    assert_eq!(listed(&store, &read(&store, "paid")), Some(field(&[0])));
+}
+
+/// Commit 500 small events in cloud mode with a memory budget that allows 1 MiB
+/// for a transaction. The first `traced` ones have a trace context of 1,000
+/// bytes. Returns the numbers of stored events and trace contexts.
+fn commit_within_one_mib(traced: usize) -> (usize, u64) {
+    let directory = tempfile::tempdir().unwrap();
+    let options = cntryl_midge::OpenOptions::cloud_simulated(directory.path(), "stream", "size")
+        .memory_budget(cntryl_midge::MemoryBudget::Bytes(16 * 1024 * 1024))
+        .build()
+        .unwrap();
+    let shutdown_budget = options.runtime_response_timeout();
+    let engine = Arc::new(cntryl_midge::Engine::open(options).unwrap());
+    engine.create_column_family("tenant_default").unwrap();
+    let store = StreamDomainStorage::from(engine.clone()).into_store(
+        StreamStorageLayout::PromotionFrontier,
+        WritePolicy::CloudAsync,
+        WritePolicy::CloudAsync,
+        fitz_core::protocol::wire2::DEFAULT_MAX_MESSAGE_BYTES as usize,
+    );
+    store
+        .ensure_layout_activation_for_existing_families()
+        .unwrap();
+    let events = vec![single_event(b"ten bytes.").remove(0); 500];
+    let trace_contexts: Vec<_> = (0..traced)
+        .map(|index| EventTraceContext {
+            index,
+            value: Bytes::from(vec![7; 1_000]),
+        })
+        .collect();
+
+    store
+        .commit_records_fenced(
+            params("created", 0, &events),
+            &trace_contexts,
+            fence(&store, "created"),
+        )
+        .unwrap();
+
+    let stored_events = event_records(read(&store, "created")).len();
+    let prefix = domain_marker_encoder(
+        "north",
+        DomainKeyspace::Stream,
+        KeyPrefix::EventTraceContext as u8,
+        0,
+    );
+    let query = cntryl_midge::Query::new().prefix(Bytes::from(prefix.into_vec()));
+    let stored_trace_contexts = engine.read_tx(1).count_scan(&query).unwrap();
+    drop(store);
+    fitz_storage::testkit::midge::shutdown_test_engine_with_timeout(engine, shutdown_budget);
+    (stored_events, stored_trace_contexts)
+}
+
+#[test]
+fn should_commit_events_whose_trace_contexts_are_too_large_for_storage() {
+    // Act
+    let stored = commit_within_one_mib(500);
+
+    // Assert
+    assert_eq!(stored, (500, 0));
+}
+
+#[test]
+fn should_keep_trace_contexts_that_are_small_enough_for_storage() {
+    // Act
+    let stored = commit_within_one_mib(10);
+
+    // Assert
+    assert_eq!(stored, (500, 10));
 }
 
 #[test]

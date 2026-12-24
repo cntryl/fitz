@@ -111,6 +111,9 @@ Messages and events always come first:
   the append batch byte limit. If it does not fit, the event is stored without
   it. When a later event needs the room in the batch, the newest values are left
   out first.
+- In cloud mode, storage refuses a transaction above a sixteenth of its memory
+  budget. The broker then stores the events of a COMMIT without their values, if
+  storage accepts that.
 - A Queue message is stored without the value if no RESERVE could return both.
 
 **Consumers link, they do not join.** A message or event can be handled long

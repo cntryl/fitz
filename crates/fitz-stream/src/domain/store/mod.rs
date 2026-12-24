@@ -189,6 +189,8 @@ impl From<String> for PromotionWriteFailure {
 
 enum PromotionTransactionFailure {
     AdmissionRejected,
+    /// Storage never accepts a transaction of this size.
+    TooLarge(String),
     WriteConflict,
     Ambiguous(String),
     Other(String),

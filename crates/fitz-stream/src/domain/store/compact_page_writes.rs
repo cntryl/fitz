@@ -424,7 +424,7 @@ impl StreamStore {
 
     pub(super) fn commit_promotion_frontier_batch(
         &self,
-        params: CommitPromotionFrontierBatchParams<'_>,
+        mut params: CommitPromotionFrontierBatchParams<'_>,
     ) -> Result<(CommitResponse, ResourceMetaValue), PromotionCommitFailure> {
         let plan = match self.derive_promotion_frontier_batch_write_plan(&params) {
             Ok(plan) => plan,
@@ -443,23 +443,8 @@ impl StreamStore {
         let resource_meta_after = loop {
             let mut txn = match self.write_promotion_frontier_batch_rows(&params, &plan) {
                 Ok(txn) => txn,
-                Err(
-                    error @ (PromotionWriteFailure::WriterFenced | PromotionWriteFailure::Dropped),
-                ) => {
-                    self.skip_failed_allocation(&params, end_global_offset)
-                        .map_err(PromotionCommitFailure::Resolved)?;
-                    let code = if matches!(error, PromotionWriteFailure::Dropped) {
-                        super::StreamStoreError::Dropped.store_code()
-                    } else {
-                        "ERR_STREAM_WRITER_FENCED"
-                    };
-                    return Err(PromotionCommitFailure::Resolved(code.to_string()));
-                }
-                Err(PromotionWriteFailure::ScopeConflict) => {
-                    return Err(PromotionCommitFailure::ScopeConflict);
-                }
-                Err(PromotionWriteFailure::Other(error)) => {
-                    return Err(PromotionCommitFailure::Retryable(error));
+                Err(failure) => {
+                    return Err(self.fail_batch_rows(&params, end_global_offset, failure));
                 }
             };
             let resource_meta_after =
@@ -497,7 +482,16 @@ impl StreamStore {
                 Err(PromotionTransactionFailure::Ambiguous(error)) => {
                     return Err(PromotionCommitFailure::Ambiguous(error));
                 }
-                Err(PromotionTransactionFailure::Other(error)) => {
+                Err(PromotionTransactionFailure::TooLarge(_))
+                    if !params.trace_contexts.is_empty() =>
+                {
+                    // They are optional, and the events may fit without them.
+                    params.trace_contexts = &[];
+                }
+                Err(
+                    PromotionTransactionFailure::TooLarge(error)
+                    | PromotionTransactionFailure::Other(error),
+                ) => {
                     return Err(PromotionCommitFailure::Retryable(error));
                 }
             }
@@ -517,6 +511,27 @@ impl StreamStore {
             Self::build_promotion_frontier_commit_response(params, &plan),
             resource_meta_after,
         ))
+    }
+
+    /// The outcome of a batch whose rows could not be staged.
+    fn fail_batch_rows(
+        &self,
+        params: &CommitPromotionFrontierBatchParams<'_>,
+        end_global_offset: u64,
+        failure: PromotionWriteFailure,
+    ) -> PromotionCommitFailure {
+        let code = match failure {
+            PromotionWriteFailure::Dropped => super::StreamStoreError::Dropped.store_code(),
+            PromotionWriteFailure::WriterFenced => "ERR_STREAM_WRITER_FENCED",
+            PromotionWriteFailure::ScopeConflict => return PromotionCommitFailure::ScopeConflict,
+            PromotionWriteFailure::Other(error) => {
+                return PromotionCommitFailure::Retryable(error);
+            }
+        };
+        match self.skip_failed_allocation(params, end_global_offset) {
+            Ok(()) => PromotionCommitFailure::Resolved(code.to_string()),
+            Err(error) => PromotionCommitFailure::Resolved(error),
+        }
     }
 
     pub(super) fn derive_promotion_frontier_batch_write_plan(
