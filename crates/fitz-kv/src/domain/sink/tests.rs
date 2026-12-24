@@ -26,6 +26,7 @@ mod late_commit;
 mod lifecycle;
 mod metadata_inventory;
 mod metadata_inventory_pages;
+mod refused_writes;
 mod request_errors;
 mod snapshot;
 mod storage_pressure;

@@ -88,7 +88,8 @@ fn broker_with_unsettled_write() -> Broker {
         .sink
         .run_on_family_for_tests(RouteFamily::new(1), |runtime| {
             let scope = KvDropScope::parse(RouteFamily::new(1), ROUTE).unwrap();
-            runtime.close_scope_if_unsettled(&KvError::Timeout("late".to_string()), scope);
+            let late = KvError::Timeout("late".to_string());
+            runtime.close_scope_if_unsettled(&KvError::OutcomeUnknown(Box::new(late)), scope);
         });
     broker
 }

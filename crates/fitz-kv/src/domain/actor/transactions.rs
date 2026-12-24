@@ -140,8 +140,9 @@ impl KvActor {
     ///
     /// # Errors
     ///
-    /// Returns [`KvError::Busy`] or [`KvError::Aborted`] when nothing was
-    /// submitted, and the storage error otherwise.
+    /// Returns [`KvError::Busy`] or [`KvError::Aborted`] when the client can
+    /// repeat the transaction, [`KvError::OutcomeUnknown`] when it may still be
+    /// applied, and otherwise the reason why storage refused it.
     pub(crate) fn finish_commit(
         &mut self,
         commit: &KvCommit,

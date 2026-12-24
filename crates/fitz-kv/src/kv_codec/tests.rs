@@ -643,6 +643,25 @@ fn should_encode_timeout_with_indeterminate_effect() {
 }
 
 #[test]
+fn should_keep_the_error_code_of_a_write_whose_outcome_is_unknown() {
+    // Arrange
+    let late = KvError::Timeout("commit response deadline elapsed".to_string());
+    let failed = KvError::BackendError("sync failed".to_string());
+
+    // Act
+    let codes = [late, failed].map(|error| {
+        let error = KvError::OutcomeUnknown(Box::new(error));
+        let encoded = encode_response(&KvResponse::Error { error });
+        crate::wire::error_codes::decode_error_body(&encoded)
+            .expect("error envelope")
+            .0
+    });
+
+    // Assert
+    assert_eq!(codes, [1007, 1006]);
+}
+
+#[test]
 fn should_preserve_kv_wire_golden_vectors() {
     // Arrange
     let request = [

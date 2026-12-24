@@ -32,6 +32,41 @@ fn should_preserve_storage_timeout_as_a_distinct_error() {
     assert!(matches!(mapped, KvError::Timeout(message) if message == error.to_string()));
 }
 
+#[test]
+fn should_know_the_outcome_of_a_commit_only_when_storage_refused_it() {
+    // Arrange
+    let message = String::new;
+    let refused = [
+        cntryl_midge::MidgeError::InvalidArgument(message()),
+        cntryl_midge::MidgeError::ResourceLimit(message()),
+        cntryl_midge::MidgeError::NoSpace(message()),
+        cntryl_midge::MidgeError::WriteStall(message()),
+        cntryl_midge::MidgeError::Busy(message()),
+        cntryl_midge::MidgeError::Fenced(message()),
+        cntryl_midge::MidgeError::WriteConflict(message()),
+    ];
+    let unknown = [
+        cntryl_midge::MidgeError::OutcomeUnknown(message()),
+        cntryl_midge::MidgeError::Timeout(message()),
+        cntryl_midge::MidgeError::Io(std::io::Error::other("disk")),
+        cntryl_midge::MidgeError::Internal(message()),
+        cntryl_midge::MidgeError::Corruption(message()),
+        cntryl_midge::MidgeError::RecoveryFailed(message()),
+    ];
+    let is_unknown = |error: &cntryl_midge::MidgeError| {
+        let mapped = write_admission::submission_error(error, 1);
+        matches!(mapped, KvError::OutcomeUnknown(_))
+    };
+
+    // Act
+    let wrongly_unknown: Vec<_> = refused.iter().filter(|error| is_unknown(error)).collect();
+    let all_unknown = unknown.iter().all(is_unknown);
+
+    // Assert
+    assert!(wrongly_unknown.is_empty(), "{wrongly_unknown:?}");
+    assert!(all_unknown);
+}
+
 fn local_store() -> (Arc<cntryl_midge::Engine>, KvStore, tempfile::TempDir) {
     let directory = tempfile::tempdir().unwrap();
     let engine = Arc::new(

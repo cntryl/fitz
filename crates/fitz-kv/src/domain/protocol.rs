@@ -447,6 +447,10 @@ pub enum KvError {
     /// Backend storage error
     BackendError(String),
 
+    /// A write reached storage and then failed like this. It may have been
+    /// applied, or may still be applied later.
+    OutcomeUnknown(Box<KvError>),
+
     /// One stored row alone cannot fit the negotiated message size.
     ReadResponseTooLarge,
 }
@@ -483,6 +487,7 @@ impl std::fmt::Display for KvError {
             KvError::BackendUnavailable(msg) => write!(f, "Backend unavailable: {msg}"),
             KvError::Timeout(msg) => write!(f, "Backend operation timed out: {msg}"),
             KvError::BackendError(msg) => write!(f, "Backend error: {msg}"),
+            KvError::OutcomeUnknown(error) => error.fmt(f),
             KvError::ReadResponseTooLarge => {
                 write!(f, "KV row does not fit the negotiated message size")
             }
@@ -501,15 +506,6 @@ impl KvError {
             Self::Busy(reason) => Self::Aborted(reason),
             other => other,
         }
-    }
-
-    /// Whether a write that failed like this can still be applied later.
-    #[must_use]
-    pub(crate) const fn leaves_outcome_unknown(&self) -> bool {
-        matches!(
-            self,
-            Self::BackendUnavailable(_) | Self::Timeout(_) | Self::BackendError(_)
-        )
     }
 }
 

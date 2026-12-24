@@ -66,8 +66,8 @@ impl KvTransaction {
     ///
     /// # Errors
     ///
-    /// Returns [`KvError::Busy`] when nothing was submitted for lack of memory,
-    /// or the error of the submitted commit.
+    /// Returns [`KvError::Busy`] when storage has no memory for it. Only
+    /// [`KvError::OutcomeUnknown`] means that the commit may still be applied.
     pub(crate) fn commit(self, policy: WritePolicy) -> Result<(), KvError> {
         self.commit_within(policy, ADMISSION_PROBE)
     }
@@ -109,14 +109,34 @@ impl KvTransaction {
             .late_writes
             .submit(self.inner, options)
             .and_then(|inner| inner.commit(options));
-        committed.map_err(|error| {
-            if is_l0_admission_rejection(&error, self.family)
-                || is_memory_admission_rejection(&error, self.family)
-            {
-                KvError::Busy(error.to_string())
-            } else {
-                KvStore::map_error(&error)
-            }
-        })
+        committed.map_err(|error| submission_error(&error, self.family))
+    }
+}
+
+/// What the failure of a submitted commit says about its writes.
+///
+/// Midge reports every failure after a commit may have reached its log as
+/// `OutcomeUnknown`. The other errors listed here are its refusals, which leave
+/// nothing behind. Any further one counts as unknown too: closing a resource
+/// for a moment is harmless, but reopening it too early loses writes.
+pub(super) fn submission_error(error: &cntryl_midge::MidgeError, family: u32) -> KvError {
+    use cntryl_midge::MidgeError;
+
+    match error {
+        error
+            if is_l0_admission_rejection(error, family)
+                || is_memory_admission_rejection(error, family) =>
+        {
+            KvError::Busy(error.to_string())
+        }
+        MidgeError::WriteConflict(_)
+        | MidgeError::Aborted(_)
+        | MidgeError::InvalidArgument(_)
+        | MidgeError::ResourceLimit(_)
+        | MidgeError::NoSpace(_)
+        | MidgeError::WriteStall(_)
+        | MidgeError::Busy(_)
+        | MidgeError::Fenced(_) => KvStore::map_error(error),
+        _ => KvError::OutcomeUnknown(Box::new(KvStore::map_error(error))),
     }
 }

@@ -39,7 +39,7 @@ impl KvUnsettledWrites {
 impl KvFamilyRuntime<'_> {
     /// Keep writers out of `scope` if the outcome of a write to it is unknown.
     pub(super) fn close_scope_if_unsettled(&self, error: &KvError, scope: KvDropScope) {
-        if error.leaves_outcome_unknown() {
+        if matches!(error, KvError::OutcomeUnknown(_)) {
             tracing::warn!(
                 domain = "kv",
                 route_family = scope.route_family.id(),
