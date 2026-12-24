@@ -84,6 +84,30 @@ fn should_not_detach_writes_that_need_more_memory_than_allowed() {
 }
 
 #[test]
+fn should_count_only_the_values_that_a_transaction_still_holds() {
+    // Arrange
+    let (engine, store, _directory) = local_store();
+    let mebibyte = 1024 * 1024;
+    let mut tx = store.begin(1, TxMode::ReadWrite).unwrap();
+    for name in ["deleted", "in-a-range", "kept", "kept", "kept"] {
+        tx.put(row(name), vec![7; mebibyte]).unwrap();
+    }
+    tx.delete(row("deleted")).unwrap();
+    tx.delete_range(row("i"), row("j")).unwrap();
+
+    // Act
+    let bytes = tx.detach(MAX_DETACHED_BYTES).unwrap().unwrap().bytes();
+
+    // Assert
+    assert!(
+        (mebibyte..mebibyte + 1024).contains(&bytes),
+        "{bytes} bytes for one value of 1 MiB"
+    );
+    drop(store);
+    crate::testkit::midge::shutdown_test_engine(engine);
+}
+
+#[test]
 fn should_stop_remembering_the_keys_of_a_transaction_that_writes_very_many() {
     // Arrange
     let (engine, store, _directory) = local_store();

@@ -339,6 +339,29 @@ fn should_refuse_to_wait_when_waiting_commits_use_all_memory_set_aside_for_them(
 }
 
 #[test]
+fn should_let_a_commit_wait_that_wrote_one_large_key_many_times() {
+    // Arrange
+    let mut waiting = Waiting::new();
+    let route = "kv://acme/app/overwritten";
+    let tx = waiting.broker.begin(1, 9, route, 1);
+    let value = vec![7; 8 * 1024 * 1024];
+    for _ in 0..9 {
+        waiting
+            .broker
+            .put(1, 9, tx, route, (b"key", &value))
+            .expect("PUT");
+    }
+
+    // Act
+    waiting
+        .broker
+        .send(1, 9, 101, encode_kv_commit(tx, route, 0));
+
+    // Assert
+    assert_eq!(waiting.parked(), 2);
+}
+
+#[test]
 fn should_abort_a_waiting_commit_when_its_family_fails() {
     // Arrange
     let waiting = Waiting::new();

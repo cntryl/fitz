@@ -4,7 +4,8 @@
 //! that waits for memory could be waiting for its own.
 
 use super::{KvError, KvStore, KvTransaction, TxMode};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
+use std::ops::Bound;
 
 /// Most bytes that detached writes may keep in the broker's own memory. The
 /// engine moves larger transactions to disk, and those must not come back.
@@ -20,7 +21,8 @@ const KEY_OVERHEAD: usize = 64;
 /// Which keys and ranges a transaction has written. Values stay in the engine.
 #[derive(Default)]
 pub(super) struct WrittenKeys {
-    keys: BTreeSet<Vec<u8>>,
+    /// Each key with the size of its last value.
+    keys: BTreeMap<Vec<u8>, usize>,
     ranges: Vec<(Vec<u8>, Vec<u8>)>,
     remembered_bytes: usize,
     value_bytes: usize,
@@ -28,17 +30,37 @@ pub(super) struct WrittenKeys {
 
 impl WrittenKeys {
     pub(super) fn add_key(&mut self, key: &[u8], value_len: usize) {
-        self.value_bytes = self.value_bytes.saturating_add(value_len);
-        if self.are_remembered() && !self.keys.contains(key) {
-            self.keys.insert(key.to_vec());
+        if !self.are_remembered() {
+            return;
+        }
+        self.value_bytes += value_len;
+        if let Some(last_len) = self.keys.get_mut(key) {
+            self.value_bytes -= std::mem::replace(last_len, value_len);
+        } else {
+            self.keys.insert(key.to_vec(), value_len);
             self.add_remembered(key.len());
         }
     }
 
     pub(super) fn add_range(&mut self, start: &[u8], end: &[u8]) {
         if self.are_remembered() {
+            self.forget_covered_keys(start, end);
             self.ranges.push((start.to_vec(), end.to_vec()));
             self.add_remembered(start.len().saturating_add(end.len()));
+        }
+    }
+
+    /// Forget the keys in a range that is deleted. The range covers them.
+    fn forget_covered_keys(&mut self, start: &[u8], end: &[u8]) {
+        if start >= end {
+            return;
+        }
+        let range = (Bound::Included(start), Bound::Excluded(end));
+        let covered = self.keys.range::<[u8], _>(range);
+        let covered: Vec<_> = covered.map(|(key, _)| key.clone()).collect();
+        for key in covered {
+            self.value_bytes -= self.keys.remove(&key).unwrap_or_default();
+            self.remembered_bytes -= key.len() + KEY_OVERHEAD;
         }
     }
 
@@ -49,7 +71,7 @@ impl WrittenKeys {
     fn add_remembered(&mut self, bytes: usize) {
         self.remembered_bytes = self.remembered_bytes.saturating_add(bytes + KEY_OVERHEAD);
         if !self.are_remembered() {
-            self.keys = BTreeSet::new();
+            self.keys = BTreeMap::new();
             self.ranges = Vec::new();
         }
     }
@@ -109,7 +131,7 @@ impl KvTransaction {
         let rows = self
             .written
             .keys
-            .iter()
+            .keys()
             .map(|key| Ok((key.clone(), self.get(key)?.map(|value| value.to_vec()))))
             .collect::<Result<_, KvError>>()?;
         Ok(Some(DetachedWrites {
