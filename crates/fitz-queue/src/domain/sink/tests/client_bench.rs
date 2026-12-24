@@ -101,6 +101,27 @@ impl Bench {
     pub(super) fn sweep(&self, times: usize) {
         for _ in 0..times {
             self.sink.sweep_runtime_state_at(Instant::now());
+            // On a slow machine the call above can return before the sweep ends.
+            self.sink.inspect_family_for_tests(self.family, |_| ());
+        }
+    }
+
+    pub(super) fn closed_count(&self) -> usize {
+        self.sink.inspect_family_for_tests(self.family, |state| {
+            state.actor_registry.availability.closed.keys().count()
+        })
+    }
+
+    /// Let storage finish, and give the family time to notice it. A sweep opens
+    /// all of its queues, unless the machine is slow.
+    pub(super) fn settle(&self) {
+        self.sink.settle_unknown_writes();
+        loop {
+            let closed = self.closed_count();
+            self.sweep(1);
+            if !(1..closed).contains(&self.closed_count()) {
+                break;
+            }
         }
     }
 

@@ -8,13 +8,17 @@ use crate::api::admin::topology::types::{
     TopologyConnectionBuilder, TopologyConnectionKind, TopologyLane, TopologyScopedResource,
     TopologyState,
 };
+use crate::api::admin::troubleshooting::PressureTotals;
 
 pub(in crate::api::admin::topology) fn stream_lane(
     stats: &stats::StreamStats,
+    recent: &PressureTotals,
     streams: &[StreamInfo],
     connections: &mut TopologyConnectionBuilder,
 ) -> TopologyLane {
-    let pressure = stats.notify_drops_total + stats.append_conflicts_total + stats.failure_total;
+    let pressure = recent.lanes.stream_notify_drops
+        + recent.lanes.stream_append_conflicts
+        + recent.lanes.stream_failures;
     let activity = stats.operations_per_second > 0.0
         || stats.events_total > 0
         || stats.subscriptions_active > 0

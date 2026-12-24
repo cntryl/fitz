@@ -80,9 +80,7 @@ owns the transaction and ends in `readonly` or `readwrite`. A `tx_id` is only
 unique within its session. `operations_count` counts the accepted reads and
 writes, and `idle_seconds` is the time since the broker's last answer for the
 transaction. The broker ends idle transactions after
-[`FITZ_KV_IDLE_TRANSACTION_TTL_SECS`](../../user-guides/vars.md), and search
-labels a transaction `stale` once it has been idle for more than 300 seconds.
-With a lower limit, no transaction gets that old.
+[`FITZ_KV_IDLE_TRANSACTION_TTL_SECS`](../../user-guides/vars.md).
 
 When the stored KV resources cannot be read, the KV realm, area, resource and
 comparison endpoints answer 503 instead of an empty result.
@@ -161,7 +159,13 @@ one whose first segment is the realm, `*` or `**`. It never widens the Route
 Family selection. The resource list names only resources that a pattern spells
 out.
 
-A Notice family that fails closed serves nobody until the broker restarts, and its subscriptions leave all views. For that family, the resource list, the resource detail and the subscription, delivery and event views answer `503` with a message that names the failed family. The MCP tools `inspect_resource_detail` and `inspect_resource_timeline` refuse that family with the same message. The views under `/all/` keep showing the healthy families. Of these, the resource detail and the events have `diagnostics`, which then report `worker_starvation` with severity `critical` and name each failed family. The `/all/` resource and subscription lists only leave out the rows of a failed family and do not say so.
+A Notice family that fails closed serves nobody until the broker restarts, and its subscriptions leave all views. For that family, the resource list, the resource detail and the subscription, delivery and event views answer `503` with a message that names the failed family. The MCP tools `inspect_resource_detail` and `inspect_resource_timeline` refuse that family with the same message. The views under `/all/` keep showing the healthy families. Of these, the resource detail and the events have `diagnostics`, which then report `worker_starvation` with severity `critical` and name each failed family. The `/all/` resource and subscription lists leave out the rows of a failed family and then carry the same `diagnostics`. The realm lists, area lists and `notice/stats` of that family answer `503` too. Broker-wide and family stats report the failure in the Notice `diagnostics`, and a search that covers that family sets `truncated` and names the family in that domain's `unavailable`. The `/all/` realm and area lists still leave the rows out without saying so.
+
+### Busy families
+
+Broker-wide and family stats report a failed family of any domain in that domain's `diagnostics`, as `worker_starvation` with severity `critical`. A diagnosis names at most 10 failed families and then says how many more there are, here and in the `/all/` views; `failure_count` counts them all. The `/all/` timeline of a Schedule resource shows the claims of the other families and says in its `diagnostics` that those of a failed family are unknown; a family that is only busy still makes it answer `503`.
+
+Counts in stats and metrics are those that each route family last published. A busy family keeps its last counts; it does not read as empty, and counters do not go down when a family fails. Each family publishes once when it has started or loaded its data; until then its values are unknown, and family stats list them in `unavailable_fields`. Family stats also list the live values of a failed family there, because nobody knows them any more; its counters keep what they had reached. Views that have to ask a family, namely pending Schedule claims and Lease waiters, answer `503` when it does not reply within one second. Broker-wide stats name a running Schedule family that has not published yet in the Schedule `diagnostics`, and the broker logs a warning when the number of families that the totals leave out changes, because `/metrics` cannot say it.
 
 The Notice resource list includes `subscriptions_active`,
 `notifications_received`, and `publishes_per_minute`. These are current-process
@@ -253,7 +257,7 @@ the last minute, divided by 60.
 `diagnostics` is abridged above.
 
 ### Queue Domain
-Queue admin responses reflect only the current broker's warm in-memory actor state unless otherwise noted. Queue persistence is always best effort, so accepted mutations can be lost on a crash, but warm resource counts and live lease rows can disappear after disconnect cleanup, idle actor eviction, or broker restart until traffic rehydrates that queue.
+Queue admin responses reflect only the current broker's warm in-memory actor state unless otherwise noted. Queue persistence is always best effort, so accepted mutations can be lost on a crash, but warm resource counts and live lease rows can disappear after disconnect cleanup, idle actor eviction, or broker restart until traffic rehydrates that queue. A RESERVE on a name without messages does not do that, so a queue that workers only poll is not listed before its first message.
 
 The broker-wide metrics `fitz_queue_messages_pending`, `fitz_queue_oldest_message_age_seconds`, and `fitz_queue_oldest_backlog_age_seconds` also cover queues that are only stored. The age buckets, and metrics that are filtered to one route family, cover queues in memory only.
 
@@ -503,6 +507,10 @@ and is zero for a single family.
 worker registration, not an average over all calls. `worker_latency_buckets`
 counts the workers by their average latency.
 
+Every call counts in `requests_total`, and when it ends in one of `success_total`,
+`failure_total` and `cancelled_total`. `failure_total` contains the timeouts. See
+[RPC call outcomes](../../operations/observability.md#rpc-call-outcomes).
+
 **Response** (`all`):
 ```json
 {
@@ -518,8 +526,9 @@ counts the workers by their average latency.
     "over_100ms": 2
   },
   "requests_total": 185102,
-  "success_total": 184739,
+  "success_total": 184705,
   "failure_total": 363,
+  "cancelled_total": 22,
   "request_timeouts_total": 42,
   "backpressure_rejects_total": 7,
   "duplicate_correlation_rejects_total": 0,

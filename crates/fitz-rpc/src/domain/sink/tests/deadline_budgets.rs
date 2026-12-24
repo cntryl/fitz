@@ -31,6 +31,7 @@ fn admit_with_deadline(
 ) -> RpcRequestDispatch {
     state.dispatch_or_queue_request_with_deadline(
         request,
+        Instant::now(),
         deadline,
         7,
         session_inbox_address(RouteFamily::new(1), 7),
@@ -266,6 +267,7 @@ fn should_release_queued_dispatch_credit_on_timeout() {
         global_pending_count: Arc::new(AtomicUsize::new(1)),
         snapshot_epoch: Instant::now(),
         metrics: None,
+        published_counts: Arc::default(),
     };
     let mut core = RpcDomain::new_family_state(&config, family);
     let request = request(uuid::Uuid::new_v4());
@@ -292,6 +294,7 @@ fn should_release_queued_dispatch_credit_on_timeout() {
     let mut runtime = RpcFamilyRuntime {
         core: &mut core,
         active: &active,
+        undecided_call: None,
     };
 
     // Act
@@ -332,6 +335,7 @@ fn should_keep_worker_credit_until_deadline_cancellation_grace_expires() {
     let request = request(correlation_id);
     let dispatch = state.dispatch_or_queue_request_with_deadline(
         request,
+        Instant::now(),
         Some(deadline),
         7,
         session_inbox_address(family, 7),

@@ -10,11 +10,15 @@ use super::unreadable_requests::{
     unreadable_request_answer, unreadable_request_message, UnreadableRequestAnswer,
 };
 use super::{DispatchDomain, DomainDispatchRequest, IngressDecision};
+use crate::api::buffer_budget::Full;
 use crate::api::request_telemetry;
 use crate::observability as obs;
 use bytes::Bytes;
 use std::time::Instant;
 use tracing::{debug, error, warn};
+
+/// Counts the calls that are refused because the broker or a family is full.
+const BACKPRESSURE_REJECTS: &str = "rpc_backpressure_rejects_total";
 
 /// Addressing for one ingress-synthesized error frame.
 ///
@@ -32,6 +36,7 @@ pub(super) struct DomainErrorFrame<'a> {
     pub(super) correlation: Option<std::num::NonZeroU64>,
     /// Present only when an RPC REQUEST carries a complete 16-byte UUID.
     pub(super) rpc_request_id: Option<uuid::Uuid>,
+    pub(super) received_at: Instant,
 }
 
 impl<'a> DomainErrorFrame<'a> {
@@ -54,8 +59,45 @@ impl<'a> DomainErrorFrame<'a> {
             } else {
                 None
             },
+            received_at: dispatch.received_at,
         }
     }
+
+    /// Count the RPC call, if this is one, that ingress ends with an error.
+    ///
+    /// `cause` is the counter that the RPC domain raises when it ends a call for
+    /// the same reason. The admin pages judge the domain by it.
+    fn count_ended_call(&self, cause: Option<&'static str>) {
+        if super::types_and_helpers::ingress_descriptor(self.domain)
+            .answers_with_terminal_reply(self.msg_type.as_u16())
+        {
+            count_call_ended_by_ingress(self.received_at, cause);
+        }
+    }
+}
+
+/// Count an RPC call that ingress ends with an error.
+///
+/// Whoever claims the reply to a call counts it: ingress here, or the RPC domain
+/// once it accepts or refuses the call. A call that never gets to the domain has
+/// no other claimant.
+fn count_call_ended_by_ingress(received_at: Instant, cause: Option<&'static str>) {
+    if let Ok(collector) = std::panic::catch_unwind(obs::metrics) {
+        crate::domains::rpc::RpcMetrics::new((*collector).clone())
+            .record_refused_request(received_at);
+    }
+    if let Some(counter) = cause {
+        obs::counter_inc(counter);
+    }
+}
+
+/// Count an RPC call that the transport answers with BUSY.
+///
+/// One connection at its own limit says nothing about the state of the broker, so
+/// it is not counted as backpressure.
+pub(in crate::api) fn count_call_refused_by_transport(received_at: Instant, full: Full) {
+    let cause = (full == Full::Shared).then_some(BACKPRESSURE_REJECTS);
+    count_call_ended_by_ingress(received_at, cause);
 }
 
 impl DomainFrameDispatcher {
@@ -136,6 +178,7 @@ impl DomainFrameDispatcher {
         &self,
         dispatch: &DomainDispatchRequest<'_>,
     ) -> Result<(), IngressDecision> {
+        DomainErrorFrame::for_dispatch(dispatch).count_ended_call(None);
         self.send_domain_error_response(
             dispatch,
             Self::unauthorized_error_code(dispatch.domain),
@@ -180,6 +223,7 @@ impl DomainFrameDispatcher {
             router,
             correlation,
             rpc_request_id,
+            received_at: _,
         } = frame;
         if let Some(operation) = request_telemetry::current()
             .as_ref()
@@ -259,6 +303,8 @@ impl DomainFrameDispatcher {
         // The session may stay open, so a client can repeat this at will. The
         // counter shows it without filling the log.
         obs::counter_inc(obs::METRIC_INGRESS_MALFORMED_REQUESTS);
+        let frame = DomainErrorFrame::for_dispatch(dispatch);
+        frame.count_ended_call(None);
         debug!(
             session_id = dispatch.session_id,
             domain = dispatch.domain.as_str(),
@@ -287,7 +333,7 @@ impl DomainFrameDispatcher {
             code,
             error,
         );
-        self.send_domain_error_frame(DomainErrorFrame::for_dispatch(dispatch), code, &message)
+        self.send_domain_error_frame(frame, code, &message)
     }
 
     /// Refuse a `PUBLISH` that is too large to be delivered to a subscriber.
@@ -335,6 +381,7 @@ impl DomainFrameDispatcher {
             );
             return IngressDecision::Accept;
         }
+        frame.count_ended_call(Some("rpc_request_timeouts_total"));
         warn!(
             session_id = frame.session_id,
             domain = frame.domain.as_str(),
@@ -364,6 +411,7 @@ impl DomainFrameDispatcher {
         backpressure_started_at: Instant,
     ) -> IngressDecision {
         Self::record_backpressure_exhausted(backpressure_started_at);
+        frame.count_ended_call(Some(BACKPRESSURE_REJECTS));
         warn!(
             session_id = frame.session_id,
             domain = frame.domain.as_str(),
@@ -447,6 +495,7 @@ impl DomainFrameDispatcher {
             );
             return IngressDecision::Accept;
         }
+        frame.count_ended_call(None);
         self.send_domain_error_frame(
             frame,
             Self::unavailable_error_code(frame.domain),

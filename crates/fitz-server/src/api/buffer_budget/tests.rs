@@ -94,7 +94,7 @@ fn should_keep_the_room_for_replies_when_requests_fill_theirs() {
     let reply = session.outgoing(frame(SESSION), |_| true);
 
     // Assert
-    assert_eq!(request.unwrap_err(), SESSION_FULL);
+    assert_eq!(request.unwrap_err(), Full::Session);
     assert!(reply.is_ok());
 }
 
@@ -191,7 +191,7 @@ fn should_accept_a_message_of_any_size_from_a_session_below_its_share() {
 
     // Assert
     assert!(first.is_ok());
-    assert_eq!(second.unwrap_err(), SHARED_FULL);
+    assert_eq!(second.unwrap_err(), Full::Shared);
     assert_eq!(broker.held(), 112 * KIB + SESSION);
 }
 
@@ -260,7 +260,7 @@ fn should_give_back_the_family_room_of_a_frame_that_the_broker_refuses() {
     let refused = quiet.incoming(frame(16 * KIB));
 
     // Assert
-    assert_eq!(refused.unwrap_err(), SHARED_FULL);
+    assert_eq!(refused.unwrap_err(), Full::Shared);
     assert_eq!(family_bytes(&broker, 9), 0);
     assert_eq!(quiet.0.incoming.load(Relaxed), 0);
 }

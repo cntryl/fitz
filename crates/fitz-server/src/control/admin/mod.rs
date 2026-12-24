@@ -11,7 +11,7 @@ pub use fitz_queue::control::admin::{
 };
 pub use fitz_rpc::control::admin::{RpcLatencyBuckets, RpcPendingRequest, RpcWorker};
 pub use fitz_schedule::control::admin::{
-    ScheduleInfo, ScheduleLatencyBuckets, SchedulePendingClaimInfo,
+    ScheduleFamilyCounts, ScheduleInfo, ScheduleLatencyBuckets, SchedulePendingClaimInfo,
 };
 pub use fitz_stream::control::admin::{
     StreamAreaWatermark, StreamAreaWatermarkDetail, StreamInfo, StreamLagBuckets,

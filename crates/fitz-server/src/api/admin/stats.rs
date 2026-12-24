@@ -9,6 +9,9 @@
 //! - GET /api/v1/rpc/stats - RPC domain statistics
 //! - GET /api/v1/lease/stats - Lease domain statistics
 
+mod family;
+use family::{family_domain_response, measure_family_values, report_failed_families};
+
 use super::troubleshooting;
 use crate::api::http::Response;
 use crate::boot::Runtime;
@@ -20,6 +23,10 @@ pub struct GlobalStats {
     pub broker: BrokerStats,
     pub domains: DomainStats,
     pub diagnostics: troubleshooting::GlobalTroubleshootingDiagnostics,
+    /// JSON pointers to values in this answer that were not measured. Their
+    /// zeros mean unknown. Empty for broker-wide stats.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unavailable_fields: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -125,6 +132,7 @@ pub struct RpcStats {
     pub requests_total: u64,
     pub success_total: u64,
     pub failure_total: u64,
+    pub cancelled_total: u64,
     pub request_timeouts_total: u64,
     pub backpressure_rejects_total: u64,
     pub duplicate_correlation_rejects_total: u64,
@@ -185,7 +193,7 @@ pub(crate) fn build_global_stats(runtime: &Runtime) -> GlobalStats {
         schedule,
     } = troubleshooting::build_troubleshooting_snapshot(runtime);
 
-    GlobalStats {
+    let mut stats = GlobalStats {
         broker: build_broker_stats(runtime),
         domains: DomainStats {
             kv: build_kv_stats(runtime, kv),
@@ -197,7 +205,34 @@ pub(crate) fn build_global_stats(runtime: &Runtime) -> GlobalStats {
             schedule: build_schedule_stats(runtime, schedule),
         },
         diagnostics: global,
-    }
+        unavailable_fields: Vec::new(),
+    };
+    report_failed_families(runtime, None, &mut stats.domains);
+    stats
+}
+
+/// The statistics of a view of one family that has its own `snapshot`, with
+/// every value and diagnosis taken from that family. See
+/// [`troubleshooting::family_view_diagnostics`] for `read_claims`.
+pub(crate) fn build_family_view_stats(
+    runtime: &Runtime,
+    snapshot: &crate::control::admin::read_model::AdminSnapshot,
+    family: u64,
+    read_claims: bool,
+) -> GlobalStats {
+    let mut stats = build_snapshot_stats(snapshot);
+    measure_family_values(runtime, family, snapshot, &mut stats);
+    let own = troubleshooting::family_view_diagnostics(runtime, snapshot, family, read_claims);
+    stats.diagnostics = own.global;
+    stats.domains.kv.diagnostics = own.kv;
+    stats.domains.stream.diagnostics = own.stream;
+    stats.domains.notice.diagnostics = own.notice;
+    stats.domains.queue.diagnostics = own.queue;
+    stats.domains.rpc.diagnostics = own.rpc;
+    stats.domains.lease.diagnostics = own.lease;
+    stats.domains.schedule.diagnostics = own.schedule;
+    report_failed_families(runtime, Some(family), &mut stats.domains);
+    stats
 }
 
 pub(crate) fn build_bounded_global_stats(
@@ -320,6 +355,7 @@ fn apply_fixed_global_metrics(runtime: &Runtime, domains: &mut DomainStats) {
     rpc.requests_total = runtime.rpc_requests_total();
     rpc.success_total = runtime.rpc_success_total();
     rpc.failure_total = runtime.rpc_failure_total();
+    rpc.cancelled_total = runtime.rpc_cancelled_total();
     rpc.request_timeouts_total = runtime.rpc_request_timeouts_total();
     rpc.backpressure_rejects_total = runtime.rpc_backpressure_rejects_total();
     rpc.duplicate_correlation_rejects_total = runtime.rpc_duplicate_correlation_rejects_total();
@@ -343,6 +379,11 @@ fn apply_fixed_global_metrics(runtime: &Runtime, domains: &mut DomainStats) {
     lease.operations_per_second = runtime.lease_operations_per_second();
     let schedule = &mut domains.schedule;
     schedule.request_latency_buckets = runtime.schedule_request_latency_buckets();
+    schedule.subscriptions_active = runtime.schedule_subscriptions_active();
+    schedule.executions_per_minute = runtime.schedule_executions_per_minute();
+    schedule.pending_ack_retries = runtime.schedule_pending_ack_retries();
+    schedule.notify_failures_total = runtime.schedule_notify_failures();
+    schedule.ack_failures_total = runtime.schedule_ack_failures();
     schedule.create_persistence_failures_total =
         runtime.schedule_create_persistence_failures_total();
     schedule.upsert_persistence_failures_total =
@@ -457,6 +498,7 @@ fn build_rpc_stats(runtime: &Runtime, diagnostics: troubleshooting::DomainDiagno
         requests_total: runtime.rpc_requests_total(),
         success_total: runtime.rpc_success_total(),
         failure_total: runtime.rpc_failure_total(),
+        cancelled_total: runtime.rpc_cancelled_total(),
         request_timeouts_total: runtime.rpc_request_timeouts_total(),
         backpressure_rejects_total: runtime.rpc_backpressure_rejects_total(),
         duplicate_correlation_rejects_total: runtime.rpc_duplicate_correlation_rejects_total(),
@@ -537,14 +579,8 @@ pub(crate) fn build_family_stats(runtime: &Runtime, family: u64) -> GlobalStats 
         crate::api::admin::list::MAX_ADMIN_RECORD_LIMIT,
     );
     let mut stats = build_snapshot_stats(&snapshot);
-    // The projection holds a bounded sample of resources. These come from the
-    // same per-family observations as the metrics endpoint.
-    if let Some(observed) =
-        runtime.stream_durable_metrics_snapshot(crate::api::admin::list::MAX_ADMIN_RECORD_LIMIT)
-    {
-        stats.domains.stream.events_total = observed.family_events_total(family);
-        stats.domains.stream.watermark_lag_buckets = observed.family_watermark_lag_buckets(family);
-    }
+    report_failed_families(runtime, Some(family), &mut stats.domains);
+    measure_family_values(runtime, family, &snapshot, &mut stats);
     stats
 }
 
@@ -691,6 +727,7 @@ pub(crate) fn build_snapshot_stats(
                 requests_total: 0,
                 success_total: 0,
                 failure_total: 0,
+                cancelled_total: 0,
                 request_timeouts_total: 0,
                 backpressure_rejects_total: 0,
                 duplicate_correlation_rejects_total: 0,
@@ -735,6 +772,7 @@ pub(crate) fn build_snapshot_stats(
             },
         },
         diagnostics: troubleshooting::build_projection_troubleshooting(snapshot),
+        unavailable_fields: Vec::new(),
     }
 }
 
@@ -758,28 +796,36 @@ pub fn handle_family_troubleshooting(runtime: &Runtime, family: u64) -> Response
 /// Handle domain-specific stats endpoints
 pub fn handle_domain_stats(runtime: &Runtime, domain: &str, family: Option<u64>) -> Response {
     if let Some(family) = family {
+        if domain == "notice" {
+            let failed =
+                crate::api::admin::list::failed_notice_family_response(runtime, Some(family));
+            if let Some(response) = failed {
+                return response;
+            }
+        }
         let stats = build_family_stats(runtime, family);
+        let unmeasured = &stats.unavailable_fields;
         return match crate::runtime::DomainKind::from_scheme(domain) {
             Some(crate::runtime::DomainKind::Kv) => {
-                crate::api::admin::json_response(stats.domains.kv)
+                family_domain_response(stats.domains.kv, "kv", unmeasured)
             }
             Some(crate::runtime::DomainKind::Stream) => {
-                crate::api::admin::json_response(stats.domains.stream)
+                family_domain_response(stats.domains.stream, "stream", unmeasured)
             }
             Some(crate::runtime::DomainKind::Notice) => {
-                crate::api::admin::json_response(stats.domains.notice)
+                family_domain_response(stats.domains.notice, "notice", unmeasured)
             }
             Some(crate::runtime::DomainKind::Queue) => {
-                crate::api::admin::json_response(stats.domains.queue)
+                family_domain_response(stats.domains.queue, "queue", unmeasured)
             }
             Some(crate::runtime::DomainKind::Rpc) => {
-                crate::api::admin::json_response(stats.domains.rpc)
+                family_domain_response(stats.domains.rpc, "rpc", unmeasured)
             }
             Some(crate::runtime::DomainKind::Lease) => {
-                crate::api::admin::json_response(stats.domains.lease)
+                family_domain_response(stats.domains.lease, "lease", unmeasured)
             }
             Some(crate::runtime::DomainKind::Schedule) => {
-                crate::api::admin::json_response(stats.domains.schedule)
+                family_domain_response(stats.domains.schedule, "schedule", unmeasured)
             }
             None => crate::api::admin::not_found(),
         };

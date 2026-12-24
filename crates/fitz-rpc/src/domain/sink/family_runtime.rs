@@ -1,7 +1,7 @@
 use super::observability::HandledCall;
 use super::state_model::{
-    RpcDomain, RpcDomainCommand, RpcDomainConfig, RpcFamilyRuntime, RpcFamilyState, RpcState,
-    RPC_DEFAULT_CANCELLATION_GRACE, RPC_DEFAULT_REQUEST_TIMEOUT,
+    RpcDomain, RpcDomainCommand, RpcDomainConfig, RpcFamilyRuntime, RpcFamilyState, RpcLiveCounts,
+    RpcState, RPC_DEFAULT_CANCELLATION_GRACE, RPC_DEFAULT_REQUEST_TIMEOUT,
     RPC_DEFAULT_ROUTE_PENDING_CAPACITY, RPC_MIN_TIMEOUT_SWEEP_INTERVAL,
 };
 use fitz_core::runtime::routing::RouteFamily;
@@ -81,6 +81,7 @@ impl RpcDomain {
             global_pending_capacity: super::state_model::RPC_MAX_PENDING_REQUESTS,
             global_pending_count: Arc::new(AtomicUsize::new(0)),
             snapshot_epoch: Instant::now(),
+            published_counts: Arc::default(),
             metrics: None,
         };
         let active = Arc::new(AtomicBool::new(true));
@@ -111,6 +112,7 @@ impl RpcDomain {
                     let mut runtime = RpcFamilyRuntime {
                         core: state,
                         active: active.as_ref(),
+                        undecided_call: None,
                     };
                     let handled = match &command {
                         RpcDomainCommand::Deliver(envelope, _) => {
@@ -126,16 +128,15 @@ impl RpcDomain {
                                 } else {
                                     Err(DeliveryError::ActorStopped)
                                 };
+                                runtime.publish_live_counts();
                                 let _ = reply.send(result);
                             }
                             RpcDomainCommand::ExpireTimedOutRequestsAt(now, reply) => {
                                 runtime.expire_timed_out_requests_at(now);
+                                runtime.publish_live_counts();
                                 if let Some(reply) = reply {
                                     let _ = reply.send(());
                                 }
-                            }
-                            RpcDomainCommand::ReadLiveCounts(reply) => {
-                                let _ = reply.send(runtime.live_counts());
                             }
                             #[cfg(test)]
                             RpcDomainCommand::SyncAdminSnapshot(reply) => {
@@ -152,7 +153,9 @@ impl RpcDomain {
                             }
                             #[cfg(test)]
                             RpcDomainCommand::ApplySessionCleanupForTests(session_id, reply) => {
-                                let _ = reply.send(runtime.apply_session_cleanup(session_id));
+                                let cleaned = runtime.apply_session_cleanup(session_id);
+                                runtime.publish_live_counts();
+                                let _ = reply.send(cleaned);
                             }
                             #[cfg(test)]
                             RpcDomainCommand::ApplyWorkerUnsubscribeForTests(
@@ -160,14 +163,15 @@ impl RpcDomain {
                                 session_id,
                                 reply,
                             ) => {
-                                let _ = reply.send(
-                                    runtime.apply_worker_unsubscribe(&worker_addr, session_id),
-                                );
+                                let removed =
+                                    runtime.apply_worker_unsubscribe(&worker_addr, session_id);
+                                runtime.publish_live_counts();
+                                let _ = reply.send(removed);
                             }
                             RpcDomainCommand::PanicForFailpoint => {
                                 panic!("injected RPC family actor panic");
                             }
-                            #[cfg(test)]
+                            #[cfg(any(test, feature = "test-support"))]
                             RpcDomainCommand::BlockForTests(entered, release) => {
                                 let _ = entered.send(());
                                 let _ = release.recv();
@@ -175,11 +179,13 @@ impl RpcDomain {
                             #[cfg(test)]
                             RpcDomainCommand::InspectForTests(inspect, reply) => {
                                 inspect(runtime.core);
+                                runtime.publish_live_counts();
                                 let _ = reply.send(());
                             }
                             #[cfg(test)]
                             RpcDomainCommand::ForwardQueuedDispatchForTests(dispatch, reply) => {
                                 runtime.forward_queued_dispatch(&dispatch);
+                                runtime.publish_live_counts();
                                 let _ = reply.send(());
                             }
                         }));
@@ -187,6 +193,7 @@ impl RpcDomain {
                         runtime.reclaim_failed_family_state(handled.as_ref());
                         std::panic::resume_unwind(panic);
                     }
+                    runtime.publish_live_counts();
                 },
                 crate::domain::metrics::METRIC_FAMILY_FAILED_CLOSED_TOTAL,
             ),
@@ -197,6 +204,8 @@ impl RpcDomain {
         config: &RpcDomainConfig,
         family: RouteFamily,
     ) -> RpcFamilyState {
+        let published_counts = config.published_counts.register(family);
+        published_counts.publish(RpcLiveCounts::default());
         RpcFamilyState {
             family,
             state: RpcState::new(),
@@ -217,6 +226,8 @@ impl RpcDomain {
             last_inline_timeout_elapsed_us: AtomicU64::new(0),
             snapshot_epoch: config.snapshot_epoch,
             metrics: config.metrics.clone(),
+            published_counts,
+            last_published: RpcLiveCounts::default(),
         }
     }
 

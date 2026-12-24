@@ -45,8 +45,13 @@ impl StreamAdminProjection {
         }
     }
 
-    pub(super) fn seed_stream_sample(&self, streams: Vec<StreamInfo>, partial: bool) {
-        self.read_model.publish_stream_sample(streams, partial);
+    pub(super) fn seed_stream_sample(
+        &self,
+        streams: Vec<StreamInfo>,
+        partial_families: BTreeSet<u64>,
+    ) {
+        self.read_model
+            .publish_stream_sample(streams, partial_families);
     }
 
     pub(super) fn publish(&self, family: u64, snapshot: StreamFamilyAdminSnapshot) {

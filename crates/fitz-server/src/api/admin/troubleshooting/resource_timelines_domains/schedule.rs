@@ -6,10 +6,13 @@ use super::super::{
 use crate::api::admin::list::ScheduleInfo;
 use chrono::{DateTime, Utc};
 
-type ScheduleTimelineSummary = (
+/// The enabled schedule that is due first, which is the resource's next run.
+type NextRun<'a> = Option<(DateTime<Utc>, &'a ScheduleInfo)>;
+
+type ScheduleTimelineSummary<'a> = (
     bool,
     Option<DateTime<Utc>>,
-    Option<DateTime<Utc>>,
+    NextRun<'a>,
     Vec<TimelineCandidate>,
 );
 
@@ -51,14 +54,14 @@ pub(crate) fn schedule_resource_timeline(
         );
     }
 
-    let (enabled, latest_run_at, latest_next_run_at, mut candidates) =
+    let (enabled, latest_run_at, next_run, mut candidates) =
         summarize_schedule_timeline(path, now, &matching_schedules);
 
-    let latest_next_run = latest_next_run_at.map(rfc3339);
+    let earliest_next_run = next_run.map(|(at, _)| rfc3339(at));
     let latest_last_run = latest_run_at.map(rfc3339);
     let diagnostics = schedule_resource_diagnostics(
         enabled,
-        latest_next_run.as_deref(),
+        earliest_next_run.as_deref(),
         latest_last_run.as_deref(),
         matching_schedules
             .iter()
@@ -70,7 +73,7 @@ pub(crate) fn schedule_resource_timeline(
     if let Some(event) = build_schedule_summary_event(
         now,
         overdue,
-        latest_next_run_at,
+        next_run,
         pending_fire_claims,
         pending_ack_retries,
         oldest_pending_claim_age_seconds,
@@ -92,14 +95,14 @@ fn matches_schedule(path: &ResourcePath<'_>, schedule: &ScheduleInfo) -> bool {
     matches_resource_path(path, &schedule.realm, &schedule.area, &schedule.resource)
 }
 
-fn summarize_schedule_timeline(
+fn summarize_schedule_timeline<'a>(
     path: &ResourcePath<'_>,
     now: DateTime<Utc>,
-    matching_schedules: &[&ScheduleInfo],
-) -> ScheduleTimelineSummary {
+    matching_schedules: &[&'a ScheduleInfo],
+) -> ScheduleTimelineSummary<'a> {
     let mut enabled = false;
     let mut latest_run_at: Option<DateTime<Utc>> = None;
-    let mut latest_next_run_at: Option<DateTime<Utc>> = None;
+    let mut earliest: NextRun<'a> = None;
     let mut candidates = Vec::new();
     for schedule in matching_schedules {
         enabled |= schedule.enabled;
@@ -134,21 +137,20 @@ fn summarize_schedule_timeline(
                 ),
             ));
         }
-        if let Some(next_run) = next_run {
-            latest_next_run_at = Some(match latest_next_run_at {
-                Some(current) => current.max(next_run),
-                None => next_run,
-            });
+        if let Some(next_run) = next_run.filter(|_| schedule.enabled) {
+            if earliest.is_none_or(|(current, _)| next_run < current) {
+                earliest = Some((next_run, schedule));
+            }
         }
     }
-    (enabled, latest_run_at, latest_next_run_at, candidates)
+    (enabled, latest_run_at, earliest, candidates)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn build_schedule_summary_event(
     now: DateTime<Utc>,
     overdue: bool,
-    latest_next_run_at: Option<DateTime<Utc>>,
+    next_run: NextRun<'_>,
     pending_fire_claims: usize,
     pending_ack_retries: usize,
     oldest_pending_claim_age_seconds: u64,
@@ -164,13 +166,14 @@ fn build_schedule_summary_event(
         return None;
     }
 
-    let operation = matching_schedules
-        .first()
-        .map_or("schedule", |schedule| schedule.operation.as_str());
+    let named = next_run
+        .map(|(_, schedule)| schedule)
+        .or_else(|| matching_schedules.first().copied());
+    let operation = named.map_or("schedule", |schedule| schedule.operation.as_str());
     let mut summary = summarize_schedule_state(
         now,
         overdue,
-        latest_next_run_at,
+        next_run.map(|(at, _)| at),
         operation,
         matching_schedules,
     );
@@ -201,9 +204,7 @@ fn build_schedule_summary_event(
             summary,
             path,
             None,
-            matching_schedules
-                .first()
-                .map(|schedule| schedule.operation.clone()),
+            named.map(|schedule| schedule.operation.clone()),
             age_seconds,
             None,
             None,
@@ -217,12 +218,12 @@ fn build_schedule_summary_event(
 fn summarize_schedule_state(
     now: DateTime<Utc>,
     overdue: bool,
-    latest_next_run_at: Option<DateTime<Utc>>,
+    next_run_at: Option<DateTime<Utc>>,
     operation: &str,
     matching_schedules: &[&ScheduleInfo],
 ) -> String {
     if overdue {
-        return match latest_next_run_at {
+        return match next_run_at {
             Some(next_run) => format!(
                 "{operation} overdue by {}s",
                 (now - next_run).num_seconds().max(0)
@@ -231,7 +232,7 @@ fn summarize_schedule_state(
         };
     }
 
-    if let Some(next_run) = latest_next_run_at {
+    if let Some(next_run) = next_run_at {
         return format!("{operation} next runs at {}", rfc3339(next_run));
     }
 

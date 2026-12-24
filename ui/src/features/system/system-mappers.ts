@@ -37,6 +37,7 @@ export function mapSystemOverview(stats: GlobalStats, metricsValue: unknown): Sy
       uptimeSeconds: stats.broker.uptime_seconds,
     },
     diagnostics: stats.diagnostics,
+    unavailableFields: stats.unavailable_fields ?? [],
     domains: {
       kv: {
         commitsFailedTotal: stats.domains.kv.commits_failed_total,

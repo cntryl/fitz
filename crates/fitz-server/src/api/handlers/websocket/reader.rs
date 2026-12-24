@@ -1,7 +1,7 @@
 //! Keep WebSocket control traffic live while ordered domain dispatch waits.
 
 use super::{is_normal_websocket_disconnect, monotonic_elapsed_millis};
-use crate::api::buffer_budget::BufferBudget;
+use crate::api::buffer_budget::{BufferBudget, Full};
 use crate::api::ingress::IngressConfig;
 use bytes::Bytes;
 use futures_util::StreamExt;
@@ -41,11 +41,17 @@ where
                 if frame.len() > context.config.max_frame_size {
                     return Err("WebSocket frame exceeds configured message limit".to_owned());
                 }
-                let Ok(frame) = context.budget.incoming(frame.clone()) else {
-                    context
-                        .sink
-                        .reject_unqueued_frame(context.session_id, &frame)?;
-                    continue;
+                let reject = |frame: &[u8], full| {
+                    let session_id = context.session_id;
+                    let sink = context.sink;
+                    sink.reject_unqueued_frame(session_id, frame, received_at, full)
+                };
+                let frame = match context.budget.incoming(frame.clone()) {
+                    Ok(frame) => frame,
+                    Err(full) => {
+                        reject(&frame, full)?;
+                        continue;
+                    }
                 };
                 context.sink.frame_arrived(received_at);
                 // Never park the control reader behind a full data queue.
@@ -56,9 +62,7 @@ where
                     Ok(()) => {}
                     Err(mpsc::error::TrySendError::Full(frame)) => {
                         context.sink.last_frame_refused();
-                        context
-                            .sink
-                            .reject_unqueued_frame(context.session_id, &frame.frame)?;
+                        reject(&frame.frame, Full::Session)?;
                     }
                     Err(mpsc::error::TrySendError::Closed(_)) => {
                         return Err("WebSocket inbound frame queue closed".to_owned());

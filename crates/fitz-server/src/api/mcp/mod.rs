@@ -459,6 +459,7 @@ impl McpToolRegistry {
             }
         };
         attach_observation_metadata(&mut value, tool_name, invocation.route_family());
+        self.withhold_unoffered_suggestions(&mut value, policy);
         let encoded = serde_json::to_vec(&value).map_err(|error| McpToolError::Serialization {
             tool_name: tool.descriptor.name.clone(),
             reason: error.to_string(),
@@ -509,6 +510,28 @@ impl McpToolRegistry {
         );
 
         Ok(value)
+    }
+
+    /// Remove each suggested tool call that this server would refuse.
+    fn withhold_unoffered_suggestions(&self, value: &mut Value, policy: &McpCapabilityPolicy) {
+        for pointer in [
+            "/incident_summary/suggested_next_queries",
+            "/diagnostics/incident_summary/suggested_next_queries",
+        ] {
+            let Some(queries) = value.pointer_mut(pointer).and_then(Value::as_array_mut) else {
+                continue;
+            };
+            for query in queries {
+                let offered = query["mcp_tool"]["name"].as_str().is_some_and(|name| {
+                    self.tools.iter().any(|tool| {
+                        tool.descriptor.name == name && policy.allows(tool.descriptor.capability)
+                    })
+                });
+                if let (false, Some(fields)) = (offered, query.as_object_mut()) {
+                    fields.remove("mcp_tool");
+                }
+            }
+        }
     }
 
     fn find_tool(
@@ -792,6 +815,9 @@ use resources::{build_resource_detail_value, build_resource_timeline_value};
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod dead_letter_tests;
 
 #[cfg(test)]
 mod family_tests;

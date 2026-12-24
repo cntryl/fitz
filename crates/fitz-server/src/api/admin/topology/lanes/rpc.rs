@@ -9,20 +9,26 @@ use crate::api::admin::topology::types::{
     TopologyConnectionBuilder, TopologyConnectionKind, TopologyLane, TopologyScopedResource,
     TopologyState,
 };
+use crate::api::admin::troubleshooting::PressureTotals;
 use std::collections::BTreeMap;
 
 pub(in crate::api::admin::topology) fn rpc_lane(
     stats: &stats::RpcStats,
+    recent: &PressureTotals,
     workers: &[RpcWorker],
     pending: &[RpcPendingRequest],
     include_route_family: bool,
     connections: &mut TopologyConnectionBuilder,
 ) -> TopologyLane {
+    // The failure total is left out: a caller without permission or with broken
+    // requests raises it, and that says nothing about the broker or its workers.
     let pressure = stats.requests_pending
-        + saturating_usize(stats.request_timeouts_total)
-        + saturating_usize(stats.backpressure_rejects_total)
-        + saturating_usize(stats.failure_total)
-        + saturating_usize(stats.responses_missing_pending_total);
+        + saturating_usize(recent.rpc_request_timeouts)
+        + saturating_usize(recent.rpc_backpressure_rejects)
+        + saturating_usize(recent.lanes.rpc_calls_without_worker)
+        + saturating_usize(recent.lanes.rpc_lost_worker_calls)
+        + saturating_usize(recent.lanes.rpc_failed_families)
+        + saturating_usize(recent.rpc_responses_missing_pending);
     let activity = stats.operations_per_second > 0.0 || stats.workers_registered > 0;
     let lane_state = topology_state(&stats.diagnostics, pressure > 0, activity);
     let counters = vec![

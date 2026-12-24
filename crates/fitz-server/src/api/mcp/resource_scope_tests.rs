@@ -45,7 +45,15 @@ fn should_identify_unavailable_global_stat_fields() {
 
     // Assert
     let pointers = stats["_meta"]["unavailable_fields"].as_array().unwrap();
-    assert_eq!(pointers.len(), 9);
+    assert_eq!(
+        stats["_meta"]["unavailable_fields"],
+        serde_json::json!([
+            "/domains/kv/operations_per_second",
+            "/domains/stream/watermark_lag_buckets",
+            "/domains/schedule/oldest_pending_claim_age_seconds",
+            "/domains/schedule/overdue_normalizations_total"
+        ])
+    );
     assert!(pointers
         .iter()
         .all(|pointer| stats.pointer(pointer.as_str().unwrap()).is_some()));
@@ -55,6 +63,9 @@ fn should_identify_unavailable_global_stat_fields() {
 fn should_report_unknown_health_without_complete_runtime_evidence() {
     // Arrange
     let runtime = Runtime::with_admin_read_model(Arc::new(Router::new()), AdminReadModel::new());
+    // Broker counters are process-wide, and other tests raise them.
+    *runtime.pressure_history.lock() =
+        crate::api::admin::troubleshooting::PressureHistory::without_samples();
     let context = McpExecutionContext::authenticated(
         AdminPrincipal {
             username: "admin".into(),

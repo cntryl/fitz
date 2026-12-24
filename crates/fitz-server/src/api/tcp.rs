@@ -7,6 +7,7 @@
 //! 3. Forwards frames through the `Ingress` boundary trait
 //! 4. Handles session lifecycle and backpressure
 
+use crate::api::buffer_budget::Full;
 use crate::api::ingress::IngressConfig;
 use crate::api::runtime_ingress::Ingress;
 use crate::observability as obs;
@@ -96,11 +97,16 @@ impl TcpHandler {
         self
     }
 
-    fn reject_unqueued_frame(&self, frame: &[u8]) -> Result<(), String> {
+    fn reject_unqueued_frame(
+        &self,
+        frame: &[u8],
+        received_at: Instant,
+        full: Full,
+    ) -> Result<(), String> {
         self.outbound
             .as_ref()
             .ok_or_else(|| "TCP transport capacity exhausted".to_owned())?
-            .reject_unqueued_frame(self.session_id, frame)
+            .reject_unqueued_frame(self.session_id, frame, received_at, full)
     }
 
     /// Process incoming TCP frames
@@ -170,9 +176,12 @@ impl TcpHandler {
             // payload directly so the hot path does not clone frame bytes.
             let record = buffer.split_to(4 + len).freeze();
             let frame = record.slice(4..);
-            let Ok(frame) = self.buffer_budget.incoming(frame.clone()) else {
-                self.reject_unqueued_frame(&frame)?;
-                continue;
+            let frame = match self.buffer_budget.incoming(frame.clone()) {
+                Ok(frame) => frame,
+                Err(full) => {
+                    self.reject_unqueued_frame(&frame, received_at, full)?;
+                    continue;
+                }
             };
 
             if let Some(outbound) = &self.outbound {
@@ -263,7 +272,7 @@ impl TcpHandler {
                 if let Some(outbound) = &self.outbound {
                     outbound.last_frame_refused();
                 }
-                self.reject_unqueued_frame(&frame.frame)
+                self.reject_unqueued_frame(&frame.frame, frame.received_at, Full::Session)
             }
         }
     }

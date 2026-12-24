@@ -626,3 +626,61 @@ fn should_advance_pending_age_while_no_other_rpc_activity_occurs() {
     assert_eq!(first_age, 0);
     assert_eq!(later_age, 5);
 }
+
+/// Reads the pending count at the moment a frame reaches the caller.
+#[derive(Default)]
+struct CountsAtArrival {
+    sink: std::sync::OnceLock<std::sync::Weak<RpcDomain>>,
+    seen: parking_lot::Mutex<Vec<usize>>,
+}
+
+impl MailboxSink for CountsAtArrival {
+    fn deliver(&self, _envelope: Envelope) -> Result<(), DeliveryError> {
+        if let Some(sink) = self.sink.get().and_then(std::sync::Weak::upgrade) {
+            self.seen.lock().push(sink.pending_request_count());
+        }
+        Ok(())
+    }
+
+    fn deliver_high_priority(&self, envelope: Envelope) -> Result<(), DeliveryError> {
+        self.deliver(envelope)
+    }
+}
+
+#[test]
+fn should_publish_an_ended_call_before_its_answer_reaches_the_caller() {
+    // Arrange
+    let router = Arc::new(Router::new());
+    let sink = Arc::new(RpcDomain::new(
+        router.clone(),
+        crate::control::admin::AdminReadModel::new(),
+    ));
+    let family = RouteFamily::new(1);
+    let route = Route::new("rpc://bench/system/resource/answer");
+    let caller_source = session_inbox_address(family, 1);
+    let worker_source = session_inbox_address(family, 42);
+    let caller = Arc::new(CountsAtArrival::default());
+    caller
+        .sink
+        .set(Arc::downgrade(&sink))
+        .expect("set the sink once");
+    router.register(
+        caller_source.clone(),
+        caller.clone() as Arc<dyn MailboxSink>,
+    );
+    router.register(
+        worker_source.clone(),
+        Arc::new(CaptureRpcFrameSink {
+            frames: Arc::new(parking_lot::Mutex::new(Vec::new())),
+        }) as Arc<dyn MailboxSink>,
+    );
+    sink.register_registration_for_tests(test_rpc_worker(family, &route, 42));
+    let request = deliver_test_rpc_request(&sink, family, &route, caller_source);
+
+    // Act
+    deliver_test_rpc_chunk(&sink, &request, family, &worker_source, 0, true)
+        .expect("deliver the answer");
+
+    // Assert
+    assert_eq!(caller.seen.lock().last(), Some(&0));
+}

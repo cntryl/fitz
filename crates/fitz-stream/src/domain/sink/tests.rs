@@ -479,6 +479,7 @@ fn stream_read_response(
 mod active_subscriptions;
 mod actor_retention;
 mod adversarial_drop;
+mod busy_counts;
 mod capacity;
 mod client_mistakes;
 mod commit_deadline;

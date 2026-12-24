@@ -44,6 +44,8 @@ pub(super) struct QueueView {
     pub(super) passed_over: usize,
     /// It can still count expired messages that nobody has read.
     pub(super) may_hold_expired: bool,
+    /// It had a message since the start of the broker, so it can be in memory.
+    pub(super) may_be_loaded: bool,
 }
 
 /// A subscriber for all queues.
@@ -62,6 +64,8 @@ pub(super) struct World {
     bench: Option<Bench>,
     pub(super) queues: Vec<QueueView>,
     pub(super) keys: Arc<[QueueKey]>,
+    /// Queues of which storage can still have expired messages.
+    pub(super) had_expired: HashSet<usize>,
     pub(super) workers: Vec<Worker>,
     pub(super) watchers: VecDeque<Watcher>,
     /// Routes of the RESERVEs that found nothing in this operation.
@@ -116,6 +120,7 @@ impl World {
             bench: None,
             queues,
             keys,
+            had_expired: HashSet::new(),
             workers: Vec::new(),
             watchers: VecDeque::new(),
             empty_answers: Vec::new(),
@@ -242,6 +247,14 @@ impl World {
         // The late writes that did not land by now never do.
         self.bench = None;
         self.end_leases(|_| true);
+        for (index, queue) in self.queues.iter_mut().enumerate() {
+            queue.may_be_loaded = self.had_expired.contains(&index);
+        }
+        for message in self.messages.values_mut() {
+            message.may_count_more = self.plan.unconfirmed_commits;
+            self.queues[message.queue].may_be_loaded |=
+                message.uncertain || !matches!(message.state, State::Gone);
+        }
         self.start();
     }
 
@@ -428,6 +441,7 @@ impl World {
                 id: Some(reserved.id),
                 state: State::Leased(lease),
                 uncertain: false,
+                deliveries: message.deliveries + 1,
                 ..message
             },
         );

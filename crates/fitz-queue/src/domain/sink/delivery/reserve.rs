@@ -4,9 +4,11 @@ use super::{QueueFamilyState, QueueOpKind};
 use crate::domain::protocol::{
     RECEIVED_RESPONSE_HEADER_BYTES, RESERVED_MESSAGE_WIRE_OVERHEAD_BYTES,
 };
-use crate::domain::sink::model::{PendingQueueReserve, ReserveRequest, ReserveSelector};
+use crate::domain::sink::model::{
+    PendingQueueReserve, ReserveRequest, ReserveSelector, QUEUE_DUE_BATCH_SIZE,
+};
 use crate::domain::sink::wakeups::queue_route;
-use crate::domain::{QueueKey, QueueResponse};
+use crate::domain::{QueueActor, QueueKey, QueueResponse};
 use fitz_core::runtime::routing::{Route, RouteFamily};
 use fitz_core::runtime::{ClientFrameMeta, Envelope};
 use std::time::{Duration, Instant};
@@ -108,6 +110,11 @@ impl QueueFamilyState {
                 return;
             }
         };
+        if matches!(request.selector, ReserveSelector::Pattern(_)) {
+            // A delayed message or a lease can have come due since the last
+            // sweep. Requests that wait leave this to the sweeps.
+            self.run_due_queues(Instant::now(), QUEUE_DUE_BATCH_SIZE);
+        }
         let outcome = self.reserve(&request);
         if let (true, ReserveSelector::Queue(key)) = (outcome.is_empty(), &request.selector) {
             self.actor_registry.announce_next_arrival(key);
@@ -135,7 +142,9 @@ impl QueueFamilyState {
             return;
         }
         let now = Instant::now();
+        let number = self.reservation_book.next_number();
         self.reservation_book.enqueue(PendingQueueReserve {
+            number,
             envelope: envelope.clone_for_deferred_reply(),
             meta,
             request_started,
@@ -149,6 +158,10 @@ impl QueueFamilyState {
     /// Take messages for a request from any queue it names.
     pub(in crate::domain::sink) fn reserve(&mut self, request: &ReserveRequest) -> ReserveOutcome {
         match &request.selector {
+            ReserveSelector::Queue(key) if self.is_certainly_empty(key) => ReserveOutcome {
+                state_changed: false,
+                ..QueueActor::reserve_from_empty_queue(request.inflight_seconds).into()
+            },
             ReserveSelector::Queue(key) => self.reserve_from_queue(key, request).into(),
             ReserveSelector::Pattern(pattern) => self.reserve_from_pattern(pattern, request),
         }

@@ -118,7 +118,7 @@ async fn should_release_large_websocket_frames_while_a_fast_client_keeps_more_wa
             read_message(&mut client).await;
             let frame = budget
                 .outgoing(reply.clone(), |_| true)
-                .map_err(|reason| (message, reason))?;
+                .map_err(|_| (message, "no room"))?;
             tx.try_send(frame).expect("queue frame");
         }
         Ok::<(), (usize, &str)>(())

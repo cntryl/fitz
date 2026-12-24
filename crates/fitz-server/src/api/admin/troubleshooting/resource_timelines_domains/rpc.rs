@@ -45,8 +45,13 @@ pub(crate) fn rpc_resource_timeline(
 
     let workers_registered = matching_workers.len();
     let requests_pending = matching_pending.len();
+    let requests_waiting = matching_pending
+        .iter()
+        .filter(|request| request.worker_session_id.is_none())
+        .count();
     let latency_ms = resource_latency_ms(&matching_workers);
-    let diagnostics = rpc_operation_diagnostics(workers_registered, requests_pending, latency_ms);
+    // A call that a worker holds is not waiting for one.
+    let diagnostics = rpc_operation_diagnostics(workers_registered, requests_waiting, latency_ms);
     let mut oldest_pending_age = 0u64;
     let mut candidates = build_rpc_timeline_candidates(
         path,
@@ -56,7 +61,7 @@ pub(crate) fn rpc_resource_timeline(
         &mut oldest_pending_age,
     );
 
-    if workers_registered == 0 && requests_pending > 0 {
+    if workers_registered == 0 && requests_waiting > 0 {
         candidates.push(timeline_candidate(
             now,
             0,

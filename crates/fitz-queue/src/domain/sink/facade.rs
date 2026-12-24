@@ -59,6 +59,7 @@ impl QueueFamilyState {
             projection: config.projection.clone(),
             dead_letter_view: super::observability::DeadLetterView::default(),
             metrics: config.metrics.clone(),
+            published_counts: config.published_counts.register(family),
             active: config.active.clone(),
             runtime_sweep_pending: config.runtime_sweep_pending[&family.id()].clone(),
             #[cfg(test)]
@@ -233,6 +234,7 @@ impl QueueDomain {
             inventory_error,
             delivery_service_us,
             runtime_sweep_pending,
+            published_counts: Arc::default(),
         };
         let family_runtime = Self::spawn_family_runtime(&config, active.clone(), &route_families);
         Self {
@@ -266,6 +268,7 @@ impl QueueDomain {
                     actor.core.withdraw_failed_family();
                     resume_unwind(panic);
                 }
+                actor.core.publish_live_counts();
             },
             crate::domain::metrics::METRIC_FAMILY_FAILED_CLOSED_TOTAL,
         )
@@ -389,6 +392,12 @@ impl QueueDomain {
     /// Pool availability uses the existing aggregate flags without copying family health rows.
     pub fn has_usable_family(&self) -> bool {
         self.family_runtime.is_running()
+    }
+
+    /// Families that serve nothing until the broker restarts.
+    #[must_use]
+    pub fn failed_families(&self) -> Vec<fitz_core::runtime::routing::RouteFamily> {
+        self.family_runtime.health_snapshot().failed_families
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -672,6 +681,30 @@ impl QueueDomain {
             })
     }
 
+    /// Ask each of `families` that serves, or every one that serves without a
+    /// list, to publish its admin rows if they changed, and wait for none. A family that could not be asked has no
+    /// reply.
+    pub fn request_admin_snapshot_refresh(
+        &self,
+        families: Option<&[fitz_core::runtime::routing::RouteFamily]>,
+    ) -> Vec<(
+        fitz_core::runtime::routing::RouteFamily,
+        Option<crossbeam_channel::Receiver<()>>,
+    )> {
+        self.serving_families()
+            .filter(|family| families.is_none_or(|wanted| wanted.contains(family)))
+            .map(|&family| {
+                let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+                let sent = self.family_runtime.try_enqueue(
+                    family,
+                    fitz_core::runtime::FamilyActorLane::Control,
+                    QueueDomainCommand::RefreshAdminSnapshotIfDirty(reply_tx),
+                );
+                (family, sent.ok().map(|()| reply_rx))
+            })
+            .collect()
+    }
+
     pub fn refresh_admin_snapshot_if_dirty(&self) {
         // Best effort: the snapshot refreshes again on the next tick, so a
         // missed one is not worth surfacing.
@@ -684,22 +717,14 @@ impl QueueDomain {
         }
     }
 
+    /// What the families last published. Asks none of them.
     fn live_counts(&self) -> QueueLiveCounts {
-        let mut total = QueueLiveCounts::default();
-        for family in &self.route_families {
-            let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-            if self
-                .family_runtime
-                .try_enqueue(
-                    *family,
-                    fitz_core::runtime::FamilyActorLane::Control,
-                    QueueDomainCommand::ReadLiveCounts(reply_tx),
-                )
-                .is_err()
-            {
-                continue;
-            }
-            if let Ok(counts) = reply_rx.recv_timeout(QUEUE_ACTOR_REPLY_TIMEOUT) {
+        if self.family_runtime.is_stopped() {
+            return QueueLiveCounts::default();
+        }
+        self.config
+            .published_counts
+            .fold(QueueLiveCounts::default(), |mut total, counts| {
                 total.pending = total.pending.saturating_add(counts.pending);
                 total.ready = total.ready.saturating_add(counts.ready);
                 total.delayed = total.delayed.saturating_add(counts.delayed);
@@ -713,13 +738,25 @@ impl QueueDomain {
                     total.oldest_stored_waiting_at_ms,
                     counts.oldest_stored_waiting_at_ms,
                 );
-            }
-        }
-        total
+                total
+            })
+            .0
     }
 
     pub fn counts(&self) -> QueueCounts {
-        let counts = self.live_counts();
+        Self::counts_from(&self.live_counts())
+    }
+
+    /// The counts of one family, if it has published any. Asks it nothing.
+    pub fn family_counts(
+        &self,
+        family: fitz_core::runtime::routing::RouteFamily,
+    ) -> Option<QueueCounts> {
+        let counts = self.config.published_counts.get(family)?;
+        Some(Self::counts_from(&counts))
+    }
+
+    fn counts_from(counts: &QueueLiveCounts) -> QueueCounts {
         let now_ms =
             fitz_core::runtime::clock::Clock::now_epoch_ms(&fitz_core::runtime::clock::SystemClock);
         let age_seconds =

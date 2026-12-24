@@ -1,7 +1,8 @@
 //! Async transport-edge handoff for synchronously decoded session messages.
 
+use crate::api::buffer_budget::Full;
 use crate::api::request_telemetry;
-use crate::api::runtime_ingress::{Ingress, IngressDecision};
+use crate::api::runtime_ingress::{count_call_refused_by_transport, Ingress, IngressDecision};
 use crate::protocol::mux::ChannelMessage;
 use crate::session::{Session, SessionError};
 use bytes::Bytes;
@@ -142,13 +143,19 @@ fn refuse_busy(
     message: &ChannelMessage,
     outbound: &crate::api::outbound::SessionOutboundSink,
     operation: Option<&Operation>,
-    reason: &str,
+    full: Full,
+    received_at: Instant,
 ) -> Result<(), SessionError> {
     let code = crate::protocol::error_codes::protocol::ERR_BUSY;
     if let Some(operation) = operation {
         operation.finish(Outcome::Error(code));
     }
+    let reason = match full {
+        Full::Session => "connection max_in_flight reached; request was not accepted",
+        Full::Shared => "unread replies fill the transport buffer; request was not accepted",
+    };
     let (kind, correlation, body) = if message.msg_type.as_u16() == 302 {
+        count_call_refused_by_transport(received_at, full);
         let id = crate::protocol::rpc_codec::extract_request_correlation_id(&message.payload)
             .map_err(SessionError::IngressClose)?;
         (
@@ -209,9 +216,9 @@ async fn process_frame(
         let operation = telemetry
             .as_ref()
             .and_then(|context| context.operation.as_ref());
-        if let Err(reason) = admitted {
+        if let Err(full) = admitted {
             session.release_channel(channel);
-            return refuse_busy(session, &message, outbound, operation, reason);
+            return refuse_busy(session, &message, outbound, operation, full, received_at);
         }
         if let Some(operation) = operation {
             outbound.connection.trace(&message, operation);

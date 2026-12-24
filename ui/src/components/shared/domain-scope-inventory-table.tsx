@@ -1,3 +1,4 @@
+import type { JSXElement } from "@askrjs/askr/foundations/structures";
 import { navigate } from "@askrjs/askr/router";
 import DomainDrilldownTable from "./domain-drilldown-table";
 import { areaRollupRows, realmRollupRows, type DomainScopeRow } from "./domain-inventory-rollup";
@@ -17,6 +18,7 @@ export interface DomainScopeInventoryTableProps {
   realm?: string;
   rows: readonly DomainResourceInventoryRow[];
   searchValue: string;
+  serverSearch?: (text: string) => JSXElement;
 }
 
 export default function DomainScopeInventoryTable({
@@ -28,6 +30,7 @@ export default function DomainScopeInventoryTable({
   realm,
   rows,
   searchValue,
+  serverSearch,
 }: DomainScopeInventoryTableProps) {
   const showingAreas = realm !== undefined;
   const realmInventory = inventory?.realms.find((entry) => entry.realm === realm);
@@ -51,6 +54,7 @@ export default function DomainScopeInventoryTable({
       rows={scopeRows}
       searchLabel={showingAreas ? "Search areas" : "Search realms"}
       searchValue={searchValue}
+      serverSearch={serverSearch}
       title={showingAreas ? "Areas" : "Realms"}
     />
   );

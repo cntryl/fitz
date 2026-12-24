@@ -42,8 +42,10 @@ impl ScheduleDomainRuntime<'_> {
             }
             ScheduleDomainCommand::CleanupSession(session_id, reply) => {
                 self.cleanup_session(session_id);
+                self.publish_live_counts();
                 let _ = reply.send(());
             }
+            #[cfg(test)]
             ScheduleDomainCommand::ReadLiveCounts(reply) => {
                 let _ = reply.send(self.live_counts());
             }
@@ -65,27 +67,33 @@ impl ScheduleDomainRuntime<'_> {
                 self.scan_due_schedules();
             }
             ScheduleDomainCommand::PreloadPersistedFamilies(reply) => {
-                let _ = reply.send(self.preload_persisted_families());
+                let preloaded = self.preload_persisted_families();
+                self.publish_live_counts();
+                let _ = reply.send(preloaded);
             }
             ScheduleDomainCommand::BenchPublishEvent(event, reply) => {
                 self.bench_publish_event(&event);
+                self.publish_live_counts();
                 let _ = reply.send(());
             }
             ScheduleDomainCommand::ForceDueScanForTests(ready_count, reply) => {
                 self.force_due_scan_for_tests(ready_count);
+                self.publish_live_counts();
                 let _ = reply.send(());
             }
             ScheduleDomainCommand::RunNow(route, deadline, reply) => {
                 if std::time::Instant::now() >= deadline {
                     let _ = reply.send(Err(super::model::ScheduleRunNowError::CommandExpired));
                 } else {
-                    let _ = reply.send(self.run_now(&route));
+                    let outcome = self.run_now(&route);
+                    self.publish_live_counts();
+                    let _ = reply.send(outcome);
                 }
             }
             ScheduleDomainCommand::PanicForFailpoint => {
                 panic!("injected Schedule domain actor panic");
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             ScheduleDomainCommand::BlockForTests(entered, release) => {
                 let _ = entered.send(());
                 let _ = release.recv();
@@ -93,6 +101,7 @@ impl ScheduleDomainRuntime<'_> {
             #[cfg(test)]
             ScheduleDomainCommand::InspectForTests(inspect, reply) => {
                 inspect(self.core);
+                self.publish_live_counts();
                 let _ = reply.send(());
             }
         }

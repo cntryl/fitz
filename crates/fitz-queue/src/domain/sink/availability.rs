@@ -209,6 +209,10 @@ impl Availability {
         self.ready.next_turn
     }
 
+    pub(super) fn ready_count(&self) -> usize {
+        self.ready.order.len()
+    }
+
     /// Ready queues whose turn comes after `after`, up to `last`.
     pub(super) fn ready_in_turn(
         &self,

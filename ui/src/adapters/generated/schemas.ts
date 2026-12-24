@@ -6,6 +6,12 @@ export type AdminFeaturesResponse = {
   "route_families_wildcard": boolean;
 };
 
+export type AdminSearchDomain = {
+  "domain": string;
+  "next_cursor"?: string | null;
+  "unavailable"?: string | null;
+};
+
 export type AdminSearchResponse = {
   "query": string;
   "route_family"?: string | null;
@@ -14,6 +20,7 @@ export type AdminSearchResponse = {
   "total": number;
   "truncated": boolean;
   "results": Array<AdminSearchResult>;
+  "domains": Array<AdminSearchDomain>;
 };
 
 export type AdminSearchResult = {
@@ -122,6 +129,7 @@ export type Error = {
 };
 
 export type GlobalStats = {
+  "unavailable_fields"?: Array<string>;
   "broker": BrokerStats;
   "domains": DomainStats;
   "diagnostics": GlobalTroubleshootingDiagnostics;
@@ -208,6 +216,7 @@ export type KvRowsResponse = {
 };
 
 export type KvStats = {
+  "unavailable_fields"?: Array<string>;
   "transactions_active": number;
   "commits_failed_total": number;
   "invalid_transaction_rejects_total": number;
@@ -274,6 +283,7 @@ export type LeaseSearchResponse = {
 };
 
 export type LeaseStats = {
+  "unavailable_fields"?: Array<string>;
   "leases_active": number;
   "waiter_depth": number;
   "oldest_lease_age_seconds": number;
@@ -294,6 +304,7 @@ export type LoginRequest = {
 };
 
 export type MessagingTopology = {
+  "unavailable_fields"?: Array<string>;
   "generated_at": string;
   "broker": BrokerStats;
   "diagnostics": GlobalTroubleshootingDiagnostics;
@@ -326,6 +337,7 @@ export type NoticeResourceCollection = {
   "realm": string;
   "area": string;
   "resources": Array<NoticeResourceEntry>;
+  "diagnostics"?: DiagnosticSnapshot;
 };
 
 export type NoticeResourceDetail = {
@@ -344,6 +356,7 @@ export type NoticeResourceEntry = {
 };
 
 export type NoticeStats = {
+  "unavailable_fields"?: Array<string>;
   "subscriptions_active": number;
   "routes_active": number;
   "max_route_subscribers": number;
@@ -369,6 +382,7 @@ export type NoticeSubscription = {
 
 export type NoticeSubscriptionsList = {
   "subscriptions": Array<NoticeSubscription>;
+  "diagnostics"?: DiagnosticSnapshot;
 };
 
 export type OperationCollection = {
@@ -559,6 +573,7 @@ export type QueueResourceEntry = {
 };
 
 export type QueueStats = {
+  "unavailable_fields"?: Array<string>;
   "messages_ready": number;
   "messages_delayed": number;
   "messages_pending": number;
@@ -771,6 +786,7 @@ export type RpcResourceEntry = {
 };
 
 export type RpcStats = {
+  "unavailable_fields"?: Array<string>;
   "workers_registered": number;
   "requests_pending": number;
   "oldest_pending_request_age_seconds": number;
@@ -780,6 +796,7 @@ export type RpcStats = {
   "requests_total": number;
   "success_total": number;
   "failure_total": number;
+  "cancelled_total": number;
   "request_timeouts_total": number;
   "backpressure_rejects_total": number;
   "duplicate_correlation_rejects_total": number;
@@ -910,6 +927,7 @@ export type ScheduleRunNowResponse = {
 };
 
 export type ScheduleStats = {
+  "unavailable_fields"?: Array<string>;
   "schedules_active": number;
   "executions_per_minute": number;
   "subscriptions_active": number;
@@ -1062,6 +1080,7 @@ export type StreamResourceEntry = {
 };
 
 export type StreamStats = {
+  "unavailable_fields"?: Array<string>;
   "streams_active": number;
   "append_sessions_active": number;
   "events_total": number;
@@ -1100,8 +1119,22 @@ export type SuggestedQuery = {
   "priority": number;
   "title": string;
   "endpoint": string;
+  "mcp_tool"?: SuggestedToolCall;
   "rationale": string;
   "remediation": string;
+};
+
+export type SuggestedToolArguments = {
+  "scheme"?: string;
+  "realm"?: string;
+  "area"?: string;
+  "resource"?: string;
+  "route_family"?: number;
+};
+
+export type SuggestedToolCall = {
+  "name": string;
+  "arguments": SuggestedToolArguments;
 };
 
 export type TopologyConnection = {

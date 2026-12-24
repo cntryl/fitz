@@ -1,9 +1,9 @@
 use super::response_forwarder::RpcResponseForwarder;
 use super::state_model::{
-    RpcDeliveryOutcome as DeliveryOutcome, RpcEndedCall, RpcFamilyRuntime, RpcPendingDispatchInfo,
-    RpcPendingErrorDelivery, RpcPendingResponseDisposition, RpcResponseState,
-    RPC_CORRELATION_NOT_FOUND_ERROR, RPC_INVALID_SEQUENCE_ERROR, RPC_RESPONSE_UNDELIVERABLE_ERROR,
-    RPC_WRONG_WORKER_ERROR,
+    RpcCallEnd, RpcDeliveryOutcome as DeliveryOutcome, RpcEndedCall, RpcFamilyRuntime,
+    RpcPendingDispatchInfo, RpcPendingErrorDelivery, RpcPendingResponseDisposition,
+    RpcResponseState, RPC_CORRELATION_NOT_FOUND_ERROR, RPC_INVALID_SEQUENCE_ERROR,
+    RPC_RESPONSE_UNDELIVERABLE_ERROR, RPC_WRONG_WORKER_ERROR,
 };
 use crate::domain::protocol::RpcResponse;
 use fitz_core::runtime::routing::session_inbox_address;
@@ -144,6 +144,7 @@ impl RpcFamilyRuntime<'_> {
                 correlation_id: resp.correlation_id,
                 caller_session_id: meta.session_id,
                 caller_inbox_addr: worker_inbox_addr,
+                ends_call_from: None,
             }],
             crate::wire::error_codes::rpc::ERR_RPC_WRONG_WORKER,
             RPC_WRONG_WORKER_ERROR,
@@ -185,7 +186,13 @@ impl RpcFamilyRuntime<'_> {
         // Forward before touching the request's cursor. A stream whose cursor
         // moved past a chunk the caller never received would present every
         // later chunk as contiguous.
+        // The caller reads the counts as soon as it has the last chunk.
+        if stream_end {
+            self.publish_call_as_ended();
+        }
         if !self.forward_response_to_requester(meta, resp, caller_info) {
+            // The call is still there.
+            self.refresh_metrics_gauges();
             return self.handle_undeliverable_response(envelope, meta, resp, caller_info);
         }
 
@@ -206,12 +213,18 @@ impl RpcFamilyRuntime<'_> {
             );
             let _ = state;
             self.release_global_pending(1);
+            if let Some(received_at) = caller_info.uncounted_since() {
+                self.count_call_end(RpcCallEnd::Answered { received_at });
+            }
             self.histogram_observe_us("rpc_pending_route_remove_us", pending_route_lookup_us);
             self.histogram_observe_us("rpc_pending_untrack_us", pending_route_lookup_us);
             self.refresh_metrics_gauges();
             state_changed = true;
         } else {
             let _ = state;
+            if stream_end {
+                self.refresh_metrics_gauges();
+            }
         }
 
         tracing::debug!(
@@ -349,6 +362,7 @@ impl RpcFamilyRuntime<'_> {
                     correlation_id: resp.correlation_id,
                     caller_session_id: caller_info.caller_session_id,
                     caller_inbox_addr,
+                    ends_call_from: caller_info.uncounted_since(),
                 }],
                 crate::wire::error_codes::rpc::ERR_BACKEND_ERROR,
                 RPC_RESPONSE_UNDELIVERABLE_ERROR,
@@ -365,6 +379,7 @@ impl RpcFamilyRuntime<'_> {
                     correlation_id: caller_info.worker_correlation_id,
                     caller_session_id: meta.session_id,
                     caller_inbox_addr: worker_inbox_addr,
+                    ends_call_from: None,
                 }],
                 crate::wire::error_codes::rpc::ERR_BACKEND_ERROR,
                 RPC_RESPONSE_UNDELIVERABLE_ERROR,
@@ -412,6 +427,7 @@ impl RpcFamilyRuntime<'_> {
                     correlation_id: resp.correlation_id,
                     caller_session_id: caller_info.caller_session_id,
                     caller_inbox_addr,
+                    ends_call_from: caller_info.uncounted_since(),
                 }],
                 crate::wire::error_codes::rpc::ERR_RPC_INVALID_SEQUENCE,
                 RPC_INVALID_SEQUENCE_ERROR,
@@ -430,6 +446,7 @@ impl RpcFamilyRuntime<'_> {
                 correlation_id: caller_info.worker_correlation_id,
                 caller_session_id: meta.session_id,
                 caller_inbox_addr: worker_inbox_addr,
+                ends_call_from: None,
             }],
             crate::wire::error_codes::rpc::ERR_RPC_INVALID_SEQUENCE,
             RPC_INVALID_SEQUENCE_ERROR,
@@ -474,6 +491,7 @@ impl RpcFamilyRuntime<'_> {
                 correlation_id: resp.correlation_id,
                 caller_session_id: meta.session_id,
                 caller_inbox_addr: worker_inbox_addr,
+                ends_call_from: None,
             }],
             crate::wire::error_codes::rpc::ERR_CORRELATION_NOT_FOUND,
             RPC_CORRELATION_NOT_FOUND_ERROR,

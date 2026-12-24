@@ -27,8 +27,14 @@ use std::sync::{Arc, OnceLock};
 /// These bytes are not in the counts that sessions share.
 pub(crate) const FLOOR_BYTES: usize = 8 * 1024;
 
-const SESSION_FULL: &str = "session transport byte budget exhausted";
-const SHARED_FULL: &str = "shared transport byte budget exhausted";
+/// Whose limit refuses a frame or a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Full {
+    /// The session's own.
+    Session,
+    /// That of its family, of the broker, or of all that have not authenticated.
+    Shared,
+}
 
 /// How many bytes may be held, floors not included.
 ///
@@ -176,7 +182,7 @@ impl BufferBudget {
     }
 
     /// Takes room for a frame from the client.
-    pub(crate) fn incoming(&self, frame: Bytes) -> Result<Bytes, &'static str> {
+    pub(crate) fn incoming(&self, frame: Bytes) -> Result<Bytes, Full> {
         self.hold(Direction::Incoming, frame, finishes_work)
     }
 
@@ -186,7 +192,7 @@ impl BufferBudget {
         &self,
         frame: Bytes,
         required: impl FnOnce(&[u8]) -> bool,
-    ) -> Result<Bytes, &'static str> {
+    ) -> Result<Bytes, Full> {
         self.hold(Direction::Outgoing, frame, required)
     }
 
@@ -209,7 +215,7 @@ impl BufferBudget {
         direction: Direction,
         frame: Bytes,
         required: impl FnOnce(&[u8]) -> bool,
-    ) -> Result<Bytes, &'static str> {
+    ) -> Result<Bytes, Full> {
         let reservation = self.reserve(direction, frame.len(), || required(&frame))?;
         Ok(Bytes::from_owner(HeldFrame {
             bytes: frame,
@@ -233,7 +239,7 @@ impl BufferBudget {
         direction: Direction,
         bytes: usize,
         required: impl FnOnce() -> bool,
-    ) -> Result<Reservation, &'static str> {
+    ) -> Result<Reservation, Full> {
         let account = &*self.0;
         let limits = &account.limits;
         let held = account
@@ -242,7 +248,7 @@ impl BufferBudget {
                 held.checked_add(bytes)
                     .filter(|total| *total <= limits.direction)
             })
-            .map_err(|_| SESSION_FULL)?;
+            .map_err(|_| Full::Session)?;
         // From here on, dropping the reservation gives back what was taken.
         let mut reservation = Reservation {
             account: self.0.clone(),
@@ -266,7 +272,7 @@ impl BufferBudget {
             .try_update(Relaxed, Relaxed, |of_family| {
                 (required || held + of_family < family_limit).then_some(of_family + bytes)
             })
-            .map_err(|_| SHARED_FULL)?;
+            .map_err(|_| Full::Shared)?;
         account
             .broker
             .held
@@ -275,7 +281,7 @@ impl BufferBudget {
             })
             .map_err(|_| {
                 family.fetch_sub(bytes, Relaxed);
-                SHARED_FULL
+                Full::Shared
             })?;
         reservation.share = share;
         Ok(reservation)

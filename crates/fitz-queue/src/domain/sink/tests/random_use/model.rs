@@ -40,6 +40,9 @@ pub(super) struct Message {
     pub(super) state: State,
     /// Its ENQUEUE or COMPLETE was not confirmed, so it may or may not exist.
     pub(super) uncertain: bool,
+    pub(super) deliveries: u32,
+    /// The broker can count more attempts than there were deliveries.
+    pub(super) may_count_more: bool,
 }
 
 #[derive(Debug, Clone)]

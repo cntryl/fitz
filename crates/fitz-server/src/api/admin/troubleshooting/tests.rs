@@ -104,11 +104,13 @@ fn should_prioritize_current_snapshot_for_queue_backlog_growth() {
     assert_eq!(suggestions[0].title, "Inspect current resource snapshot");
     assert!(suggestions[0]
         .endpoint
-        .contains("/api/v1/queue/realms/prod/areas/jobs/resources/worker?family=1"));
+        .contains("/api/v1/1/queue/realms/prod/areas/jobs/resources/worker"));
     assert!(suggestions[0].remediation.contains("backlog"));
     assert_eq!(suggestions[1].priority, 2);
     assert_eq!(suggestions[1].title, "Inspect recent transitions");
-    assert!(suggestions[1].endpoint.contains("/events?family=1"));
+    assert!(suggestions[1]
+        .endpoint
+        .ends_with("/resources/worker/events"));
 }
 
 #[test]
@@ -527,7 +529,7 @@ fn should_classify_notice_route_concentration() {
 }
 
 #[test]
-fn should_rank_schedule_with_pending_ack_retry_pressure() {
+fn should_rank_schedule_with_pending_claim_pressure() {
     // Arrange
     let now = Utc::now();
     let schedules = vec![ScheduleInfo {
@@ -544,12 +546,18 @@ fn should_rank_schedule_with_pending_ack_retry_pressure() {
         enabled: true,
     }];
 
+    let claim = |fire_ms: u64| crate::control::admin::SchedulePendingClaimInfo {
+        route_family: 1,
+        route: "schedule://prod/jobs/billing/send".to_string(),
+        delivery_mode: crate::domains::schedule::ScheduleDeliveryMode::Broadcast,
+        fire_ms,
+        claimed_at_ms: u64::try_from(now.timestamp_millis()).expect("time") - 45_000,
+    };
+
     // Act
     let analysis = analyze_schedule(
         &schedules,
-        2,
-        1,
-        45,
+        &[claim(1), claim(2)],
         ScheduleLatencyBuckets::default(),
         0,
         1,
@@ -564,14 +572,14 @@ fn should_rank_schedule_with_pending_ack_retry_pressure() {
         hotspot.hotspot.snapshot.diagnosis_label(),
         DiagnosisLabel::StaleHandoff
     );
-    assert_eq!(hotspot.hotspot.backlog, Some(3));
+    assert_eq!(hotspot.hotspot.backlog, Some(2));
     assert_eq!(hotspot.hotspot.snapshot.age_seconds, Some(45));
     assert!(hotspot
         .hotspot
         .snapshot
         .explanation_hints
         .iter()
-        .any(|hint| hint.contains("pending ack retry")));
+        .any(|hint| hint.contains("pending fire claim")));
 }
 
 #[test]
@@ -598,7 +606,7 @@ fn should_classify_schedule_latency_pressure() {
     };
 
     // Act
-    let analysis = analyze_schedule(&schedules, 0, 0, 0, request_latency_buckets, 0, 0, 0, now);
+    let analysis = analyze_schedule(&schedules, &[], request_latency_buckets, 0, 0, 0, now);
     let hotspot = analysis.hotspots.first().expect("schedule hotspot");
 
     // Assert
@@ -647,7 +655,7 @@ fn should_summarize_incident_given_hotspot() {
     assert!(summary.explanation.contains("Backlog is growing"));
     assert_eq!(
         summary.recommended_next_query.as_deref(),
-        Some("inspect /api/v1/queue/realms/prod/areas/jobs/resources/worker?family=1")
+        Some("/api/v1/1/queue/realms/prod/areas/jobs/resources/worker")
     );
 }
 
@@ -699,12 +707,12 @@ fn should_summarize_incident_given_broker_hotspot() {
     );
     assert_eq!(
         summary.recommended_next_query.as_deref(),
-        Some("inspect /api/v1/stats")
+        Some("/api/v1/stats")
     );
     assert_eq!(summary.suggested_next_queries.len(), 2);
     assert_eq!(
         summary.suggested_next_queries[1].endpoint,
-        "inspect /api/v1/all/metrics"
+        "/api/v1/all/metrics"
     );
 }
 
@@ -915,7 +923,7 @@ fn should_percent_encode_names_in_an_inspection_hint() {
         area: Some("jobs+more".to_string()),
         resource: Some("100%".to_string()),
         operation: None,
-        family: None,
+        family: Some(1),
         backlog: None,
         inflight: None,
         ready: None,
@@ -936,7 +944,7 @@ fn should_percent_encode_names_in_an_inspection_hint() {
         .collect();
 
     // Assert
-    let resource = "inspect /api/v1/queue/realms/prod%20east/areas/jobs%2Bmore/resources/100%25";
+    let resource = "/api/v1/1/queue/realms/prod%20east/areas/jobs%2Bmore/resources/100%25";
     assert_eq!(
         endpoints,
         [resource.to_string(), format!("{resource}/events")]

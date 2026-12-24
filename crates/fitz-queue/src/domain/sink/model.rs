@@ -60,6 +60,8 @@ pub(super) struct ReserveRequest {
 }
 
 pub(super) struct PendingQueueReserve {
+    /// In the order of arrival.
+    pub(super) number: u64,
     pub(super) envelope: Envelope,
     pub(super) meta: fitz_core::runtime::ClientFrameMeta,
     pub(super) request_started: Option<Instant>,
@@ -79,6 +81,9 @@ pub(super) const QUEUE_IDLE_SWEEP_BATCH_SIZE: usize = 64;
 /// Queues with due work that one sweep or wildcard RESERVE visits.
 pub(super) const QUEUE_DUE_BATCH_SIZE: usize = 64;
 pub(super) const QUEUE_LOAD_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+/// A sweep starts to read no further queue after this time, so that requests
+/// are served in between.
+pub(super) const QUEUE_LOAD_STEP_TIME: Duration = Duration::from_millis(250);
 pub(super) const QUEUE_DEDUP_SWEEP_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Queue domain runtime core with per-queue `QueueActor` instances.
@@ -117,6 +122,8 @@ pub(super) struct QueueFamilyState {
     pub(super) projection: Arc<QueueAdminProjection>,
     pub(super) dead_letter_view: super::observability::DeadLetterView,
     pub(super) metrics: Option<QueueMetrics>,
+    /// Where this family publishes its live counts for admin reads.
+    pub(super) published_counts: Arc<fitz_core::runtime::FamilySlot<QueueLiveCounts>>,
     pub(super) active: Arc<AtomicBool>,
     pub(super) runtime_sweep_pending: Arc<AtomicBool>,
     #[cfg(test)]
@@ -137,7 +144,6 @@ pub(super) enum QueueDomainCommand {
         Option<QueueAdmissionSlot>,
     ),
     RefreshAdminSnapshotIfDirty(crossbeam_channel::Sender<()>),
-    ReadLiveCounts(crossbeam_channel::Sender<QueueLiveCounts>),
     SweepRuntimeStateAt(Instant, Option<crossbeam_channel::Sender<()>>),
     ReplayDeadLetter(
         QueueKey,
@@ -164,7 +170,7 @@ pub(super) enum QueueDomainCommand {
     ),
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct QueueLiveCounts {
     pub(super) pending: usize,
     pub(super) ready: usize,
@@ -219,6 +225,7 @@ pub(super) struct QueueDomainConfig {
     pub(super) active: Arc<AtomicBool>,
     pub(super) fast_flush_interval: Option<Duration>,
     pub(super) fast_flush_client: Option<super::fast_flush::FastFlushClient>,
+    pub(super) published_counts: Arc<fitz_core::runtime::FamilyCounts<QueueLiveCounts>>,
     pub(super) stored_queues: Arc<StoredQueues>,
     pub(super) inventory_error: Option<String>,
     pub(super) delivery_service_us: Arc<std::collections::BTreeMap<u32, ServiceEstimateUs>>,

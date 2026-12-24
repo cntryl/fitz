@@ -11,9 +11,14 @@ pub(super) fn handle_realms_collection(
     runtime: &Arc<Runtime>,
     family: Option<u64>,
 ) -> Response {
+    if scheme == "notice" {
+        if let Some(response) = list::failed_notice_family_response(runtime, family) {
+            return response;
+        }
+    }
     if scheme == "queue" {
         let queues = runtime
-            .queue_list_queues(None)
+            .queue_list_queues_for(family, None)
             .into_iter()
             .filter(|queue| family.is_none_or(|value| queue.family == value))
             .collect::<Vec<_>>();
@@ -35,9 +40,14 @@ pub(super) fn handle_areas_collection(
     realm: &str,
     family: Option<u64>,
 ) -> Response {
+    if scheme == "notice" {
+        if let Some(response) = list::failed_notice_family_response(runtime, family) {
+            return response;
+        }
+    }
     if scheme == "queue" {
         let queues = runtime
-            .queue_list_queues(Some(realm))
+            .queue_list_queues_for(family, Some(realm))
             .into_iter()
             .filter(|queue| family.is_none_or(|value| queue.family == value))
             .collect::<Vec<_>>();
@@ -107,7 +117,7 @@ pub(super) fn handle_resources_collection(
 ) -> Response {
     if scheme == "queue" {
         let queues = runtime
-            .queue_list_queues(Some(realm))
+            .queue_list_queues_for(family, Some(realm))
             .into_iter()
             .filter(|queue| family.is_none_or(|value| queue.family == value))
             .collect::<Vec<_>>();
@@ -129,9 +139,10 @@ pub(super) fn handle_resources_collection(
             };
         }
         "lease" => {
-            return super::json_response(list::collect_lease_resources(
-                runtime, realm, area, family,
-            ));
+            return match list::collect_lease_resources(runtime, realm, area, family) {
+                Ok(collection) => super::json_response(collection),
+                Err(error) => super::error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
+            };
         }
         "notice" => {
             return list::failed_notice_family_response(runtime, family).unwrap_or_else(|| {
@@ -142,9 +153,10 @@ pub(super) fn handle_resources_collection(
             return super::json_response(list::collect_rpc_resources(runtime, realm, area, family));
         }
         "schedule" => {
-            return super::json_response(list::collect_schedule_resources(
-                runtime, realm, area, family,
-            ));
+            return match list::collect_schedule_resources(runtime, realm, area, family) {
+                Ok(collection) => super::json_response(collection),
+                Err(error) => super::error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
+            };
         }
         _ => {}
     }

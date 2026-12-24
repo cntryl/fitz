@@ -45,6 +45,7 @@ impl LeaseFamilyRuntime<'_> {
                 runtime.cleanup_session(session_id);
                 let _ = reply.send(());
             }
+            #[cfg(any(test, feature = "test-support"))]
             LeaseDomainCommand::ReadLiveCounts(reply) => {
                 let _ = reply.send(runtime.live_counts());
             }

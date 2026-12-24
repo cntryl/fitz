@@ -225,6 +225,8 @@ function brokerVitals(
   system: SystemOverview | null | undefined,
 ): OverviewVital[] {
   const broker = topology?.broker ?? system?.broker;
+  const unavailable = topology ? topology.unavailableFields : system?.unavailableFields;
+  const unmeasured = (field: string) => Boolean(unavailable?.includes(`/broker/${field}`));
 
   return [
     {
@@ -240,7 +242,8 @@ function brokerVitals(
     {
       caption: "Broker message rate",
       label: "Messages/sec",
-      value: broker ? broker.messagesPerSecond.toFixed(2) : "--",
+      value:
+        broker && !unmeasured("messages_per_second") ? broker.messagesPerSecond.toFixed(2) : "--",
     },
     {
       caption: "Observed namespaces",
@@ -250,12 +253,15 @@ function brokerVitals(
     {
       caption: "Current process uptime",
       label: "Uptime",
-      value: broker ? humanizeSeconds(broker.uptimeSeconds) : "--",
+      value: broker && !unmeasured("uptime_seconds") ? humanizeSeconds(broker.uptimeSeconds) : "--",
     },
     {
       caption: "Router backpressure",
       label: "Router pressure",
-      value: topology ? formatNumber(topology.broker.routerBackpressureTotal) : "--",
+      value:
+        topology && !unmeasured("router_backpressure_total")
+          ? formatNumber(topology.broker.routerBackpressureTotal)
+          : "--",
     },
   ];
 }

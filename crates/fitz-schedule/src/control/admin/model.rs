@@ -185,3 +185,16 @@ impl ScheduleInfo {
         }
     }
 }
+
+/// What one Schedule route family last published about its live state.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ScheduleFamilyCounts {
+    pub subscriptions: usize,
+    pub executions_per_minute: f64,
+    pub pending_ack_retries: usize,
+    /// `None` until the family has loaded its stored claims.
+    pub oldest_pending_claim_age_seconds: Option<u64>,
+    pub notify_failures: u64,
+    pub ack_failures: u64,
+    pub overdue_normalizations: u64,
+}
