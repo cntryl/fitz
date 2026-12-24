@@ -501,6 +501,7 @@ mod route_depth;
 mod sink_dispatch;
 mod snapshot;
 mod snapshot_filters;
+mod stalled_family;
 mod tail_cursor;
 mod unknown_commits;
 mod watermark_wiring;

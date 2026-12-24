@@ -9,7 +9,6 @@ use super::{FamilyActorEnqueueError, FamilyActorLane, FamilyActorPoolRuntime};
 use crate::runtime::routing::RouteFamily;
 use crossbeam_channel::{bounded, Receiver, Sender};
 use parking_lot::Mutex;
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -17,13 +16,6 @@ use std::time::Instant;
 /// The refresh of one family that has not begun, if there is one.
 #[derive(Default)]
 pub(super) struct WaitingRefresh(Mutex<Option<RefreshReply>>);
-
-pub(super) fn none_waiting(families: &[RouteFamily]) -> HashMap<u32, Arc<WaitingRefresh>> {
-    families
-        .iter()
-        .map(|family| (family.id(), Arc::default()))
-        .collect()
-}
 
 /// The answer to one refresh, for everybody who shares it.
 #[derive(Clone)]

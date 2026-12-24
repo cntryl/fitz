@@ -59,7 +59,7 @@ impl QueueFamilyRuntime {
                 let _ = reply.send(replayed);
             }
             QueueDomainCommand::InspectDeadLetter(key, id, reply) => {
-                let _ = reply.send(self.core.inspect_dead_letter(&key, id));
+                reply.send(self.core.inspect_dead_letter(&key, id));
             }
             QueueDomainCommand::PurgeDeadLetter(key, id, reply) => {
                 let purged = self.core.purge_dead_letter(&key, id);

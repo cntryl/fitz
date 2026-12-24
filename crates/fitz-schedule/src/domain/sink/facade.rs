@@ -421,14 +421,13 @@ impl ScheduleDomain {
         };
         let mut asked = Vec::with_capacity(families.len());
         for &family in families {
-            let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-            self.try_send(
-                family,
-                fitz_core::runtime::FamilyActorLane::Control,
-                ScheduleDomainCommand::ReadPendingClaims(family, reply_tx),
-            )
-            .map_err(|error| unanswered(family, error.to_string()))?;
-            asked.push((family, reply_rx));
+            let reply = self
+                .family_runtime
+                .request_read(family, |reply| {
+                    ScheduleDomainCommand::ReadPendingClaims(family, reply)
+                })
+                .map_err(|error| unanswered(family, error.to_string()))?;
+            asked.push((family, reply));
         }
         let mut claims = Vec::new();
         for (family, reply) in asked {

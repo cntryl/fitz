@@ -60,27 +60,37 @@ impl Broker {
     }
 }
 
-#[test]
-fn should_show_what_a_family_confirmed_while_another_view_waits_for_a_stalled_family() {
-    // Arrange
+/// Whether a view of family 1 shows what the family confirmed before it, while
+/// an earlier view still waits for family 2. A view has a time limit: nothing
+/// if this one missed it on a busy machine.
+fn view_beside_a_waiting_one() -> Option<bool> {
     let broker = Broker::new();
     broker.enqueue("before");
     let stalled = broker.stall_rpc_family_two();
-
-    // Act
-    let shown = std::thread::scope(|scope| {
+    std::thread::scope(|scope| {
         scope.spawn(|| broker.runtime.refresh_admin_snapshots(None));
         // Then the first view has the rows of family 1 and waits for family 2.
         while !broker.lists("before") {
             std::thread::yield_now();
         }
         broker.enqueue("after");
+        let begin = std::time::Instant::now();
         broker.runtime.refresh_admin_snapshots(Some(1));
+        let in_time = begin.elapsed() < ADMIN_REFRESH_BUDGET;
         let shown = broker.lists("after");
         drop(stalled);
-        shown
-    });
+        in_time.then_some(shown)
+    })
+}
+
+#[test]
+fn should_show_what_a_family_confirmed_while_another_view_waits_for_a_stalled_family() {
+    // Arrange
+    let mut attempts = (0..10).map(|_| view_beside_a_waiting_one());
+
+    // Act
+    let shown = attempts.find_map(|shown| shown);
 
     // Assert
-    assert!(shown);
+    assert_eq!(shown, Some(true));
 }

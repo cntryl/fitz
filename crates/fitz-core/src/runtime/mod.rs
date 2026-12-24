@@ -62,8 +62,8 @@ pub use family_actor_pool::family_actor_enqueue_error_to_delivery_error;
 pub use family_actor_pool::{
     family_shard_affinity, shard_count_for_family_count, FamilyActorEnqueueError,
     FamilyActorIngress, FamilyActorLane, FamilyActorPool, FamilyActorPoolError,
-    FamilyActorPoolRuntime, FamilyActorShard, FamilyActorWork, RefreshReply, RefreshTicket,
-    FAMILY_ACTOR_CONTROL_LANE_CAPACITY, FAMILY_ACTOR_NORMAL_LANE_CAPACITY,
+    FamilyActorPoolRuntime, FamilyActorShard, FamilyActorWork, ReadReply, RefreshReply,
+    RefreshTicket, FAMILY_ACTOR_CONTROL_LANE_CAPACITY, FAMILY_ACTOR_NORMAL_LANE_CAPACITY,
 };
 pub use family_counts::{FamilyCounts, FamilySlot};
 pub use mailbox::Mailbox;

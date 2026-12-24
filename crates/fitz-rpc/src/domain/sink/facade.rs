@@ -17,16 +17,6 @@ impl RpcDomain {
         self.family_families.iter().copied().map(Some).collect()
     }
 
-    /// The targets that periodic work and admin reads still have to reach. A
-    /// failed family is logged once when it fails and serves nothing after that.
-    fn serving_targets(&self) -> impl Iterator<Item = Option<RouteFamily>> + '_ {
-        self.family_families
-            .iter()
-            .copied()
-            .filter(|family| !self.family_runtime.is_family_failed(*family))
-            .map(Some)
-    }
-
     #[cfg(test)]
     fn primary_control_target(&self) -> Option<RouteFamily> {
         self.family_families.first().copied()
@@ -60,15 +50,24 @@ impl RpcDomain {
         super::state_model::rpc_timeout_sweep_interval(self.config.request_timeout)
     }
 
+    /// Ask every family to expire its timed-out calls. A family still busy with
+    /// the previous request is skipped, so ticks cannot fill its control lane.
     pub fn expire_timed_out_requests(&self) {
-        for family in self.serving_targets() {
+        for (family, taken) in self.family_families.iter().zip(&self.sweeps_taken) {
+            // A failed family is logged once when it fails and serves nothing.
+            if self.family_runtime.is_family_failed(*family) {
+                continue;
+            }
+            let Some(permit) = fitz_core::runtime::PeriodicPermit::try_acquire(taken) else {
+                continue;
+            };
             if let Err(error) = self.try_send_control(
-                family,
-                RpcDomainCommand::ExpireTimedOutRequestsAt(Instant::now(), None),
+                Some(*family),
+                RpcDomainCommand::ExpireTimedOutRequests(permit),
             ) {
                 tracing::warn!(
                     domain = "rpc",
-                    family = family.map(|target| target.id()),
+                    family = family.id(),
                     error = %error,
                     "RPC timeout sweep enqueue failed"
                 );
@@ -82,7 +81,7 @@ impl RpcDomain {
             let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
             if let Err(error) = self.try_send_control(
                 family,
-                RpcDomainCommand::ExpireTimedOutRequestsAt(now, Some(reply_tx)),
+                RpcDomainCommand::ExpireTimedOutRequestsAt(now, reply_tx),
             ) {
                 tracing::warn!(
                     domain = "rpc",

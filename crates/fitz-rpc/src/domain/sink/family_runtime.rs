@@ -91,6 +91,7 @@ impl RpcDomain {
             config,
             active,
             family_runtime,
+            sweeps_taken: family_families.iter().map(|_| Arc::default()).collect(),
             family_families,
         }
     }
@@ -131,12 +132,15 @@ impl RpcDomain {
                                 runtime.publish_live_counts();
                                 let _ = reply.send(result);
                             }
+                            RpcDomainCommand::ExpireTimedOutRequests(_permit) => {
+                                runtime.expire_timed_out_requests_at(Instant::now());
+                                runtime.publish_live_counts();
+                            }
+                            #[cfg(test)]
                             RpcDomainCommand::ExpireTimedOutRequestsAt(now, reply) => {
                                 runtime.expire_timed_out_requests_at(now);
                                 runtime.publish_live_counts();
-                                if let Some(reply) = reply {
-                                    let _ = reply.send(());
-                                }
+                                let _ = reply.send(());
                             }
                             #[cfg(test)]
                             RpcDomainCommand::SyncAdminSnapshot(reply) => {

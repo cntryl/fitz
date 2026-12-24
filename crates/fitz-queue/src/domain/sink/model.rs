@@ -153,7 +153,7 @@ pub(super) enum QueueDomainCommand {
     InspectDeadLetter(
         QueueKey,
         MessageId,
-        crossbeam_channel::Sender<
+        fitz_core::runtime::ReadReply<
             Result<Option<crate::domain::projection::QueueDeadLetterSnapshot>, String>,
         >,
     ),

@@ -10,14 +10,16 @@ use crossbeam_channel::{bounded, Receiver, RecvTimeoutError};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::Duration;
 
 mod lanes;
+mod reads;
 mod refresh;
 use lanes::{FamilyActorReceivers, FamilyActorSender};
+pub use reads::ReadReply;
 pub use refresh::{RefreshReply, RefreshTicket};
 
 /// The normal data-plane capacity required by the domain contract.
@@ -50,6 +52,8 @@ pub enum FamilyActorEnqueueError {
     UnknownFamily,
     NormalLaneFull,
     ControlLaneFull,
+    /// The family has not answered its earlier admin reads.
+    TooManyReads,
     ActorStopped,
 }
 
@@ -59,6 +63,7 @@ impl fmt::Display for FamilyActorEnqueueError {
             Self::UnknownFamily => f.write_str("route family is not provisioned"),
             Self::NormalLaneFull => f.write_str("family actor normal lane is full"),
             Self::ControlLaneFull => f.write_str("family actor control lane is full"),
+            Self::TooManyReads => f.write_str("too many admin reads wait for the family actor"),
             Self::ActorStopped => f.write_str("family actor shard is stopped"),
         }
     }
@@ -78,6 +83,10 @@ pub fn family_actor_enqueue_error_to_delivery_error(
         FamilyActorEnqueueError::ControlLaneFull => crate::runtime::DeliveryError::HighLaneFull {
             capacity: FAMILY_ACTOR_CONTROL_LANE_CAPACITY,
             current_len: FAMILY_ACTOR_CONTROL_LANE_CAPACITY,
+        },
+        FamilyActorEnqueueError::TooManyReads => crate::runtime::DeliveryError::HighLaneFull {
+            capacity: reads::MAX_ADMIN_READS,
+            current_len: reads::MAX_ADMIN_READS,
         },
         FamilyActorEnqueueError::UnknownFamily | FamilyActorEnqueueError::ActorStopped => {
             crate::runtime::DeliveryError::ActorStopped
@@ -153,6 +162,12 @@ impl<M: Send + 'static> FamilyActorIngress<M> {
     #[must_use]
     pub fn families(&self) -> Vec<RouteFamily> {
         self.senders.keys().copied().map(RouteFamily::new).collect()
+    }
+
+    /// One default value for each family.
+    fn per_family<T: Default>(&self) -> HashMap<u32, Arc<T>> {
+        let families = self.senders.keys();
+        families.map(|family| (*family, Arc::default())).collect()
     }
 
     /// End all families: answer what waits and wake the workers.
@@ -320,6 +335,8 @@ pub struct FamilyActorPoolRuntime<M: Send + 'static> {
     panic_count: Arc<AtomicU64>,
     family_failed: Arc<HashMap<u32, AtomicBool>>,
     refreshes: HashMap<u32, Arc<refresh::WaitingRefresh>>,
+    /// How many admin reads wait or run.
+    reads: HashMap<u32, Arc<AtomicUsize>>,
     join_handles: parking_lot::Mutex<Vec<thread::JoinHandle<()>>>,
 }
 
@@ -618,7 +635,8 @@ impl<M: Send + 'static> FamilyActorPoolRuntime<M> {
         }
 
         Self {
-            refreshes: refresh::none_waiting(&ingress.families()),
+            refreshes: ingress.per_family(),
+            reads: ingress.per_family(),
             ingress,
             active,
             running,
@@ -795,26 +813,22 @@ impl<M: Send + 'static> FamilyActorShard<M> {
         }
 
         let lane_order = if self.consecutive_control_messages >= CONTROL_LANE_BURST_LIMIT {
-            [false, true]
+            [FamilyActorLane::Normal, FamilyActorLane::Control]
         } else {
-            [true, false]
+            [FamilyActorLane::Control, FamilyActorLane::Normal]
         };
-        for control in lane_order {
+        for lane in lane_order {
             for offset in 0..len {
                 let index = (self.cursor + offset) % len;
                 let receiver = &self.receivers[index];
-                let result = if control {
-                    receiver
-                        .control
-                        .try_recv()
-                        .map(|message| (FamilyActorLane::Control, message))
-                } else {
-                    receiver
-                        .normal
-                        .try_recv()
-                        .map(|message| (FamilyActorLane::Normal, message))
+                let messages = match lane {
+                    FamilyActorLane::Normal => &receiver.normal,
+                    FamilyActorLane::Control => &receiver.control,
                 };
-                if let Ok((lane, message)) = result {
+                if let Ok(message) = messages.try_recv() {
+                    if receiver.is_closed() {
+                        return None;
+                    }
                     self.cursor = (index + 1) % len;
                     let family = receiver.family;
                     self.record_dequeued_lane(lane);
@@ -875,6 +889,9 @@ impl<M: Send + 'static> FamilyActorShard<M> {
                     .map_err(|_| RecvTimeoutError::Disconnected),
                 default(timeout) => Err(RecvTimeoutError::Timeout),
             }?;
+            if receiver.is_closed() {
+                return Err(RecvTimeoutError::Disconnected);
+            }
             self.record_dequeued_lane(work.lane);
             return Ok(work);
         }

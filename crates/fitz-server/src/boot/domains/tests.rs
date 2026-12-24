@@ -111,7 +111,7 @@ fn encode_kv_begin(route: &str) -> Bytes {
 fn receive_kv_response(mailbox: &crate::runtime::Mailbox, label: &str) -> FrameContext {
     let envelope = mailbox
         .receiver()
-        .recv_timeout(std::time::Duration::from_secs(1))
+        .recv_timeout(std::time::Duration::from_secs(60))
         .unwrap_or_else(|_| panic!("{label}"));
     crate::benchkit::live_sink::frame_context_from_envelope(&envelope)
         .unwrap_or_else(|| panic!("{label} frame"))

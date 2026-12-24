@@ -154,37 +154,98 @@ fn fail_every_family(runtime: &FamilyActorPoolRuntime<Job>) {
     }
 }
 
+const ENDS: [fn(&FamilyActorPoolRuntime<Job>); 2] =
+    [FamilyActorPoolRuntime::stop, fail_every_family];
+
+/// What became of the requests in each lane of two families, in their order,
+/// when a sender for each lane races with `end`.
+fn race_with(end: fn(&FamilyActorPoolRuntime<Job>)) -> Vec<Vec<Result<(), RecvTimeoutError>>> {
+    let families = [family(1), family(2)];
+    let runtime = job_runtime(&families);
+    let start = Barrier::new(5);
+    let replies = thread::scope(|scope| {
+        let senders = [0, 1, 2, 3].map(|sender| {
+            let (runtime, start) = (&runtime, &start);
+            scope.spawn(move || {
+                start.wait();
+                send_until_stopped(runtime, families[sender % 2], LANES[sender / 2])
+            })
+        });
+        start.wait();
+        end(&runtime);
+        senders.map(|sender| sender.join().expect("sender"))
+    });
+    let deadline = Instant::now() + LOST;
+    let answers = |lane: Vec<Receiver<()>>| {
+        let answers = lane.iter().map(|reply| reply.recv_deadline(deadline));
+        answers.collect()
+    };
+    replies.into_iter().map(answers).collect()
+}
+
 #[test]
 fn should_answer_every_accepted_request_when_senders_race_with_the_end() {
     // Arrange
-    let families = [family(1), family(2)];
-    let ends = [FamilyActorPoolRuntime::stop, fail_every_family];
-    let mut lost = 0;
+    let ends = ENDS.into_iter().cycle().take(20);
 
     // Act
-    for end in ends.into_iter().cycle().take(20) {
-        let runtime = job_runtime(&families);
-        let start = Barrier::new(5);
-        let replies = thread::scope(|scope| {
-            let senders = [0, 1, 2, 3].map(|sender| {
-                let (runtime, start) = (&runtime, &start);
-                scope.spawn(move || {
-                    start.wait();
-                    send_until_stopped(runtime, families[sender % 2], LANES[sender / 2])
-                })
-            });
-            start.wait();
-            end(&runtime);
-            senders.map(|sender| sender.join().expect("sender"))
-        });
-        let deadline = Instant::now() + LOST;
-        lost += replies
-            .iter()
-            .flatten()
-            .filter(|reply| reply.recv_deadline(deadline) == Err(RecvTimeoutError::Timeout))
-            .count();
-    }
+    let lanes: Vec<_> = ends.flat_map(race_with).collect();
 
     // Assert
-    assert_eq!(lost, 0);
+    let lost = Err(RecvTimeoutError::Timeout);
+    assert!(lanes.iter().flatten().all(|answer| *answer != lost));
+}
+
+#[test]
+fn should_run_nothing_after_a_dropped_request_when_senders_race_with_the_end() {
+    // Arrange
+    let ends = ENDS.into_iter().cycle().take(20);
+
+    // Act
+    let lanes: Vec<_> = ends.flat_map(race_with).collect();
+
+    // Assert
+    let ran_in_order =
+        |lane: &Vec<_>| lane.is_sorted_by_key(|answer: &Result<_, _>| answer.is_err());
+    assert!(lanes.iter().all(ran_in_order));
+}
+
+/// Dropping it tells that this has begun, and waits until it may end.
+struct SlowDrop(Sender<()>, Receiver<()>);
+
+impl Drop for SlowDrop {
+    fn drop(&mut self) {
+        let _ = self.0.send(());
+        let _ = self.1.recv();
+    }
+}
+
+/// `stop` has dropped the first request of a lane and not yet the second, when
+/// a worker that looked whether the pool runs before `stop` takes the next.
+#[test]
+fn should_take_nothing_after_a_dropped_request_when_a_worker_is_late() {
+    // Arrange
+    let mut pool = FamilyActorPool::<Option<SlowDrop>>::new(&[family(1)]).expect("pool");
+    let ingress = pool.ingress();
+    let mut shard = pool.take_shard(0).expect("shard");
+    let (dropping_tx, dropping_rx) = bounded(1);
+    let (end_tx, end_rx) = bounded(1);
+    let first = Some(SlowDrop(dropping_tx, end_rx));
+    for message in [first, None] {
+        ingress
+            .try_enqueue(family(1), FamilyActorLane::Normal, message)
+            .expect("accepted");
+    }
+
+    // Act
+    let taken = thread::scope(|scope| {
+        scope.spawn(|| ingress.close_all());
+        dropping_rx.recv().expect("the first is dropped");
+        let taken = shard.recv_timeout(Duration::ZERO);
+        end_tx.send(()).expect("the drop waits");
+        taken
+    });
+
+    // Assert
+    assert!(taken.is_err());
 }

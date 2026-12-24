@@ -844,15 +844,11 @@ impl QueueDomain {
         key: &crate::domain::QueueKey,
         id: crate::domain::MessageId,
     ) -> Result<Option<crate::domain::projection::QueueDeadLetterSnapshot>, String> {
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         self.family_runtime
-            .try_enqueue(
-                key.family,
-                fitz_core::runtime::FamilyActorLane::Control,
-                QueueDomainCommand::InspectDeadLetter(key.clone(), id, reply_tx),
-            )
-            .map_err(|error| format!("Queue point inspection could not be admitted: {error}"))?;
-        reply_rx
+            .request_read(key.family, |reply| {
+                QueueDomainCommand::InspectDeadLetter(key.clone(), id, reply)
+            })
+            .map_err(|error| format!("Queue point inspection could not be admitted: {error}"))?
             .recv_timeout(QUEUE_ACTOR_REPLY_TIMEOUT)
             .map_err(|error| format!("Queue point inspection did not complete: {error}"))?
     }

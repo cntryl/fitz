@@ -93,6 +93,10 @@ impl<M> FamilyActorReceivers<M> {
         self.normal.len() + self.control.len()
     }
 
+    /// Whether the family has ended. A worker asks again when it has taken a
+    /// message, and then drops it: an earlier one of the lane may have been
+    /// dropped, and what runs must have no gap. It cannot miss that, because
+    /// `close` sets the flag before it drops anything.
     pub(super) fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
     }
