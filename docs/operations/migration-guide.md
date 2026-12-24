@@ -202,7 +202,7 @@ the same values in the RPC stats, now also count the calls that a stalled or ful
 route family did not take, so they can be higher. The second one also counts calls
 that find no room in the transport buffers of their route family or the broker. A
 call that is refused because its connection has too many open requests, or already
-holds all the bytes that it may, raises neither.
+holds all the bytes or messages that it may, raises neither.
 
 In the topology, a call without permission or one that cannot be read no longer
 marks the RPC lane as under pressure. Timeouts, missing capacity, calls without a

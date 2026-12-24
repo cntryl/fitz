@@ -133,6 +133,7 @@ async fn publish_until_refused(
                 break;
             }
             assert_eq!(code, notice::ERR_TIMEOUT);
+            assert!(Instant::now() < deadline, "Notice did not catch up");
             notices += 1;
         }
         renewals.push(parse_lease_response(&ask(&mut client, &renew).await).1);

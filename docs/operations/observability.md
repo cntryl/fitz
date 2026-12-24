@@ -194,8 +194,9 @@ higher, because a worker keeps the slot of a cancelled or timed-out call until i
 confirms its cleanup.
 
 `fitz_rpc_backpressure_rejects_total` also counts a refused call if its route
-family or the broker is full. It does not if only the connection is at one of its
-own limits: too many open requests, or too many bytes that wait.
+family or the broker is full. It does not if the call was refused for a limit of
+its own connection, even if the family is full as well: too many open requests, or
+too many bytes or messages that wait.
 
 The first final answer decides. A caller that waits for a second without its
 route family getting to the call is told that the call timed out, and the call is
