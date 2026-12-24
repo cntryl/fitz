@@ -48,11 +48,11 @@ pub(super) use pending_table::{RpcPendingResponseDisposition, RpcPendingTable};
 pub(super) use ready_queue::RouteReadyQueue;
 pub(super) use registration_table::RegistrationTable;
 pub(super) use requests::{
-    RpcCallPhase, RpcCancellationAckDisposition, RpcCancellationDisposition, RpcEndedCall,
-    RpcPendingCleanupResult, RpcPendingDispatchInfo, RpcPendingErrorDelivery, RpcPendingRequest,
-    RpcPendingRequestInit, RpcPendingTimeoutResult, RpcQueuedDispatch, RpcQueuedRequest,
-    RpcRequestDispatch, RpcRequestRejection, RpcSessionCleanupResult, RpcWorkerCancellation,
-    RpcWorkerCleanupResult,
+    RpcCallEnd, RpcCallPhase, RpcCancellationAckDisposition, RpcCancellationDisposition,
+    RpcEndedCall, RpcPendingCleanupResult, RpcPendingDispatchInfo, RpcPendingErrorDelivery,
+    RpcPendingRequest, RpcPendingRequestInit, RpcPendingTimeoutResult, RpcQueuedDispatch,
+    RpcQueuedRequest, RpcRequestDispatch, RpcRequestRejection, RpcSessionCleanupResult,
+    RpcWorkerCancellation, RpcWorkerCleanupResult,
 };
 pub(super) use route_state::RpcRouteState;
 pub use sink::RpcDomain;

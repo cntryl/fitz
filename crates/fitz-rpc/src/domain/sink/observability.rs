@@ -1,9 +1,12 @@
 use super::state_model::{
-    rpc_admin_snapshot_due, rpc_timeout_sweep_interval, RpcFamilyRuntime, RpcLiveCounts,
-    RpcPendingErrorDelivery, RpcState, RPC_FAMILY_FAILED_ERROR, RPC_TIMEOUT_ERROR,
+    rpc_admin_snapshot_due, rpc_timeout_sweep_interval, RpcCallEnd, RpcCorrelationKey,
+    RpcFamilyRuntime, RpcLiveCounts, RpcPendingErrorDelivery, RpcState, RPC_FAMILY_FAILED_ERROR,
+    RPC_TIMEOUT_ERROR,
 };
+use crate::domain::metrics::METRIC_CANCELLED_TOTAL;
 use crate::domain::protocol::{RpcClientRequest, RpcClientRequestIngress, RpcMessage};
 use fitz_core::runtime::envelope::ReplyClaim;
+use fitz_core::runtime::routing::RouteFamily;
 use fitz_core::runtime::Envelope;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::Ordering;
@@ -56,6 +59,71 @@ impl RpcFamilyRuntime<'_> {
         );
     }
 
+    /// Count the end of one call for its caller.
+    ///
+    /// Everything that ends a call goes through here exactly once. A worker can
+    /// hold the slot of an ended call for longer; freeing it counts nothing.
+    pub(super) fn count_call_end(&mut self, end: RpcCallEnd) {
+        let Some(metrics) = &self.core.metrics else {
+            return;
+        };
+        match end {
+            RpcCallEnd::Answered { received_at } => metrics.record_success(received_at),
+            RpcCallEnd::Failed { received_at } => metrics.record_failure(received_at),
+            RpcCallEnd::Cancelled => metrics.counter_inc(METRIC_CANCELLED_TOTAL),
+        }
+    }
+
+    /// Count the call that `error` ends, if it ends one.
+    pub(super) fn count_failed_call(&mut self, error: &RpcPendingErrorDelivery) {
+        if let Some(received_at) = error.ends_call_from {
+            self.count_call_end(RpcCallEnd::Failed { received_at });
+        }
+    }
+
+    /// Take over the answer to a call that was queued or given to a worker.
+    ///
+    /// Ingress answers a call itself when the family is late or fails. Whoever
+    /// claims the reply counts the call, so that it counts once, and by the
+    /// answer that its caller got first. The domain claims it when it accepts
+    /// or refuses the call.
+    pub(super) fn accept_call(
+        &mut self,
+        envelope: &Envelope,
+        family: RouteFamily,
+        correlation_id: uuid::Uuid,
+    ) {
+        if self.undecided_call.take().is_none() {
+            return;
+        }
+        if envelope.try_claim_reply() {
+            self.count_request();
+        } else {
+            let key = RpcCorrelationKey {
+                family,
+                correlation_id,
+            };
+            self.core.state.pending.mark_answered_by_ingress(&key);
+        }
+    }
+
+    /// Claim the direct answer to the current message. For a call it is a
+    /// refusal, and the claim decides who counts it, as in [`Self::accept_call`].
+    pub(super) fn claim_answer(&mut self, envelope: &Envelope) -> bool {
+        let claimed = envelope.try_claim_reply();
+        if let (Some(end), true) = (self.undecided_call.take(), claimed) {
+            self.count_request();
+            self.count_call_end(end);
+        }
+        claimed
+    }
+
+    fn count_request(&mut self) {
+        if let Some(metrics) = &self.core.metrics {
+            metrics.record_request();
+        }
+    }
+
     /// Discard the state of a family whose handler panicked and answer its callers.
     ///
     /// Nothing remains that could time these calls out later, so this is their
@@ -63,7 +131,8 @@ impl RpcFamilyRuntime<'_> {
     /// read from it, and a second panic must not prevent the reset.
     ///
     /// Ingress answers `handled`, the call the handler was working on, when it
-    /// learns of the failure. Whichever claims the reply first does so.
+    /// learns of the failure, unless the family had accepted that call. Whichever
+    /// claims the reply first does so.
     pub(super) fn reclaim_failed_family_state(&mut self, handled: Option<&HandledCall>) {
         let abandoned = catch_unwind(AssertUnwindSafe(|| self.core.state.waiting_callers()))
             .unwrap_or_default();
@@ -73,8 +142,13 @@ impl RpcFamilyRuntime<'_> {
         self.refresh_metrics_gauges();
         self.sync_admin_snapshot();
         for caller in abandoned {
-            if handled.is_some_and(|call| call.is_from(&caller) && !call.reply_claim.try_claim()) {
-                continue;
+            let undecided = handled.filter(|call| call.is_from(&caller));
+            if let (Some(call), Some(_)) = (undecided, self.undecided_call) {
+                self.undecided_call = None;
+                if !call.reply_claim.try_claim() {
+                    continue;
+                }
+                self.count_request();
             }
             let _ = catch_unwind(AssertUnwindSafe(|| {
                 self.answer_failed_family_caller(caller);

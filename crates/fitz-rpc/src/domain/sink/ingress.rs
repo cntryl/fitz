@@ -2,7 +2,7 @@
 //! message, and dispatch to the registration/delivery/response layers.
 
 use super::state_model::{
-    RpcDeliveryOutcome as DeliveryOutcome, RpcFamilyRuntime, RPC_MSG_TYPE_CANCELLATION,
+    RpcCallEnd, RpcDeliveryOutcome as DeliveryOutcome, RpcFamilyRuntime, RPC_MSG_TYPE_CANCELLATION,
     RPC_MSG_TYPE_REQUEST,
 };
 use crate::domain::protocol::{RpcClientResponseBody, RpcMessage};
@@ -24,9 +24,9 @@ impl RpcFamilyRuntime<'_> {
         let received_at = ingress_request.received_at;
         let meta = request.meta;
         // Registrations and response chunks belong to no request of their own.
-        let request_started = (meta.message_type == RPC_MSG_TYPE_REQUEST)
-            .then(|| self.record_request_start())
-            .flatten();
+        if meta.message_type == RPC_MSG_TYPE_REQUEST {
+            self.undecided_call = Some(RpcCallEnd::Failed { received_at });
+        }
 
         if !Self::valid_request_envelope(envelope, meta) {
             let response_meta = Self::response_meta_for_source(envelope, meta);
@@ -47,6 +47,9 @@ impl RpcFamilyRuntime<'_> {
             if meta.message_type == RPC_MSG_TYPE_CANCELLATION {
                 return Ok(());
             }
+            if let Some(end) = &mut self.undecided_call {
+                *end = RpcCallEnd::Cancelled;
+            }
             let response_meta = Self::response_meta_for_source(envelope, meta);
             self.route_rpc_client_response(
                 envelope,
@@ -63,13 +66,9 @@ impl RpcFamilyRuntime<'_> {
 
         Self::log_parse_start(meta);
 
-        let Some(rpc_msg) = self.parse_request_message(
-            envelope,
-            meta,
-            request.message,
-            &request.raw_payload,
-            request_started,
-        ) else {
+        let Some(rpc_msg) =
+            self.parse_request_message(envelope, meta, request.message, &request.raw_payload)
+        else {
             return Ok(());
         };
 
@@ -95,14 +94,7 @@ impl RpcFamilyRuntime<'_> {
         let (response, snapshot_policy, request_failed) =
             self.handle_rpc_message(envelope, &meta, rpc_msg, &request.raw_payload, received_at);
 
-        let response_delivered = self.complete_request(
-            envelope,
-            meta,
-            response,
-            snapshot_policy,
-            request_failed,
-            request_started,
-        );
+        let response_delivered = self.complete_request(envelope, meta, response, snapshot_policy);
         if let Some((worker_addr, existed)) = registration {
             if existed || (response_delivered && !request_failed) {
                 self.dispatch_queued_requests_for_family(*worker_addr.family());
@@ -175,13 +167,6 @@ impl RpcFamilyRuntime<'_> {
         })
     }
 
-    fn record_request_start(&mut self) -> Option<Instant> {
-        self.core
-            .metrics
-            .as_ref()
-            .map(crate::domain::RpcMetrics::record_request_start)
-    }
-
     fn log_parse_start(meta: fitz_core::runtime::ClientFrameMeta) {
         tracing::debug!(
             domain = "rpc",
@@ -200,16 +185,10 @@ impl RpcFamilyRuntime<'_> {
             crate::domain::protocol::RpcDecodeError,
         >,
         raw_payload: &[u8],
-        request_started: Option<Instant>,
     ) -> Option<crate::domain::protocol::RpcMessage> {
         match message {
             Ok(msg) => Some(msg),
             Err(e) => {
-                if let (Some(metrics), Some(started_at)) =
-                    (self.core.metrics.as_ref(), request_started)
-                {
-                    metrics.record_failure(started_at);
-                }
                 tracing::debug!(domain = "rpc", error = %e, "Failed to parse RPC message");
                 let (error_code, error_message) = match &e {
                     crate::domain::protocol::RpcDecodeError::InvalidCallRoute(_) => (
@@ -295,23 +274,11 @@ impl RpcFamilyRuntime<'_> {
         meta: fitz_core::runtime::ClientFrameMeta,
         response: Option<RpcClientResponseBody>,
         snapshot_policy: Option<bool>,
-        request_failed: bool,
-        request_started: Option<Instant>,
     ) -> bool {
         if let Some(force_snapshot) = snapshot_policy {
             self.schedule_admin_snapshot(force_snapshot);
         }
 
-        let response_delivered = response
-            .is_none_or(|response| self.route_rpc_client_response(envelope, meta, &response));
-
-        if let (Some(metrics), Some(started_at)) = (self.core.metrics.as_ref(), request_started) {
-            if request_failed {
-                metrics.record_failure(started_at);
-            } else {
-                metrics.record_success(started_at);
-            }
-        }
-        response_delivered
+        response.is_none_or(|response| self.route_rpc_client_response(envelope, meta, &response))
     }
 }

@@ -139,6 +139,7 @@ fn refuse_busy(
     message: &ChannelMessage,
     outbound: &crate::api::outbound::SessionOutboundSink,
     operation: Option<&Operation>,
+    received_at: Instant,
 ) -> Result<(), SessionError> {
     let code = crate::protocol::error_codes::protocol::ERR_BUSY;
     if let Some(operation) = operation {
@@ -146,6 +147,7 @@ fn refuse_busy(
     }
     let reason = "connection max_in_flight reached; request was not accepted";
     let (kind, correlation, body) = if message.msg_type.as_u16() == 302 {
+        crate::api::runtime_ingress::count_call_ended_by_ingress(received_at);
         let id = crate::protocol::rpc_codec::extract_request_correlation_id(&message.payload)
             .map_err(SessionError::IngressClose)?;
         (
@@ -208,7 +210,7 @@ async fn process_frame(
             .and_then(|context| context.operation.as_ref());
         if !admitted {
             session.release_channel(channel);
-            return refuse_busy(session, &message, outbound, operation);
+            return refuse_busy(session, &message, outbound, operation, received_at);
         }
         if let Some(operation) = operation {
             outbound.connection.trace(&message, operation);

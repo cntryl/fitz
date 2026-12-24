@@ -86,6 +86,7 @@ const FAMILY_UNMEASURED: &[(&str, &[&str])] = &[
             "requests_total",
             "success_total",
             "failure_total",
+            "cancelled_total",
             "request_timeouts_total",
             "backpressure_rejects_total",
             "duplicate_correlation_rejects_total",

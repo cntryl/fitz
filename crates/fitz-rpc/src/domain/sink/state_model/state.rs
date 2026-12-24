@@ -405,9 +405,19 @@ impl RpcState {
         let worker_cleanup = self.pending.cleanup_worker_session(session_id);
         let detached = self.pending.detach_caller(session_id);
         let detached_callers = detached.len();
+        let detached_uncounted = detached
+            .iter()
+            .filter_map(|key| {
+                self.pending
+                    .pending_for_key(key)?
+                    .dispatch_info
+                    .uncounted_since()
+            })
+            .count();
         let (ended_calls, cancellations) =
             self.end_detached_calls(detached, now + cancellation_grace);
-        let queued_removed = self.cleanup_queued_session(session_id);
+        let (queued_removed, queued_uncounted) = self.cleanup_queued_session(session_id);
+        let cancelled_calls = worker_cleanup.own_calls + detached_uncounted + queued_uncounted;
 
         for family in affected_families {
             self.refresh_ready_routes_for_family(family);
@@ -422,6 +432,7 @@ impl RpcState {
         RpcSessionCleanupResult {
             removed_registrations: removed_registration_ids.len(),
             detached_callers,
+            cancelled_calls,
             removed_pending: worker_cleanup.removed_pending + ended_calls + queued_removed,
             pending_len: self.live_request_count(),
             disconnect_deliveries: worker_cleanup.disconnect_deliveries,
@@ -470,23 +481,25 @@ impl RpcState {
         self.pending.live_len()
     }
 
-    /// Lists every caller that still waits for an answer.
+    /// Lists every caller that still waits for an answer. A caller that ingress
+    /// has answered does not.
     pub(in crate::domain::sink) fn waiting_callers(&self) -> Vec<RpcPendingErrorDelivery> {
         let dispatched = self.pending.iter_pending().filter_map(|(key, pending)| {
             Some(RpcPendingErrorDelivery {
                 correlation_id: key.correlation_id,
                 caller_session_id: pending.dispatch_info.caller_session_id,
                 caller_inbox_addr: pending.dispatch_info.caller_inbox_addr.clone()?,
+                ends_call_from: Some(pending.dispatch_info.uncounted_since()?),
             })
         });
-        let queued = self
-            .pending
-            .iter_queued()
-            .map(|(key, queued)| RpcPendingErrorDelivery {
+        let queued = self.pending.iter_queued().filter_map(|(key, queued)| {
+            Some(RpcPendingErrorDelivery {
                 correlation_id: key.correlation_id,
                 caller_session_id: queued.caller_session_id,
                 caller_inbox_addr: queued.caller_inbox_addr.clone(),
-            });
+                ends_call_from: Some(queued.uncounted_since()?),
+            })
+        });
         dispatched.chain(queued).collect()
     }
 
@@ -559,6 +572,7 @@ impl RpcState {
     ) -> RpcRequestDispatch {
         self.dispatch_or_queue_request_with_deadline(
             request,
+            Instant::now(),
             None,
             caller_session_id,
             caller_inbox_addr,
@@ -573,6 +587,7 @@ impl RpcState {
     pub(in crate::domain::sink) fn dispatch_or_queue_request_with_deadline(
         &mut self,
         request: crate::domain::protocol::RpcRequest,
+        received_at: Instant,
         deadline: Option<Instant>,
         caller_session_id: u64,
         caller_inbox_addr: RouteAddress,
@@ -641,12 +656,13 @@ impl RpcState {
         );
         match action {
             DispatchAction::Queue => {
-                let queued = RpcQueuedRequest::from_request(
+                let mut queued = RpcQueuedRequest::from_request(
                     request,
                     caller_session_id,
                     caller_inbox_addr,
                     expires_at,
                 );
+                queued.submitted_at_instant = received_at;
                 self.pending
                     .track_queued_for_family(family, correlation_id, queued);
                 self.mark_route_ready_if_eligible(family, &route);
@@ -660,17 +676,16 @@ impl RpcState {
                 }
             }
             DispatchAction::Dispatch(registration) => {
-                self.pending.track_pending_for_family(
-                    family,
-                    correlation_id,
-                    RpcPendingRequest::from_dispatch(
-                        &request,
-                        caller_session_id,
-                        caller_inbox_addr,
-                        &registration,
-                        expires_at,
-                    ),
+                let mut pending = RpcPendingRequest::from_dispatch(
+                    &request,
+                    caller_session_id,
+                    caller_inbox_addr,
+                    &registration,
+                    expires_at,
                 );
+                pending.dispatch_info.submitted_at_instant = received_at;
+                self.pending
+                    .track_pending_for_family(family, correlation_id, pending);
                 RpcRequestDispatch::Immediate {
                     request,
                     registration,
@@ -725,13 +740,18 @@ impl RpcState {
         self.prune_route_if_unused(pending.family, &pending.route);
     }
 
-    pub(in crate::domain::sink) fn cleanup_queued_session(&mut self, session_id: u64) -> usize {
+    /// Removes the queued calls of a session. Returns how many there were, and
+    /// how many of them ingress had not counted.
+    fn cleanup_queued_session(&mut self, session_id: u64) -> (usize, usize) {
         let queued_to_remove = self.pending.queued_keys_for_session(session_id);
-
-        for key in &queued_to_remove {
-            self.remove_queued_request_for_family(key.family, &key.correlation_id);
-        }
-        queued_to_remove.len()
+        let uncounted = queued_to_remove
+            .iter()
+            .filter_map(|key| {
+                self.remove_queued_request_for_family(key.family, &key.correlation_id)?
+                    .uncounted_since()
+            })
+            .count();
+        (queued_to_remove.len(), uncounted)
     }
 }
 

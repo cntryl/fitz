@@ -1,8 +1,8 @@
 //! Cooperative cancellation controls at the RPC family-actor boundary.
 
 use super::state_model::{
-    RpcCancellationAckDisposition, RpcCancellationDisposition, RpcEndedCall, RpcFamilyRuntime,
-    RpcWorkerCancellation, RPC_CANCELLATION_CLOSE_RETRY_INTERVAL,
+    RpcCallEnd, RpcCancellationAckDisposition, RpcCancellationDisposition, RpcCorrelationKey,
+    RpcEndedCall, RpcFamilyRuntime, RpcWorkerCancellation, RPC_CANCELLATION_CLOSE_RETRY_INTERVAL,
 };
 use crate::wire::rpc_codec::{
     RpcCancellationMessage, RpcCancellationReason, RpcCancellationResult,
@@ -49,6 +49,11 @@ impl RpcFamilyRuntime<'_> {
         reason: RpcCancellationReason,
     ) {
         self.counter_inc("rpc_cancellation_requested_total");
+        let key = RpcCorrelationKey {
+            family: meta.route_family,
+            correlation_id,
+        };
+        let waited = self.core.state.pending.caller_waits(&key);
         let disposition = self.core.state.cancel_request_for_caller(
             meta.route_family,
             &correlation_id,
@@ -56,6 +61,10 @@ impl RpcFamilyRuntime<'_> {
             std::time::Instant::now(),
             self.core.cancellation_grace_period,
         );
+        // A worker that cannot be told goes on with the call.
+        if waited && !self.core.state.pending.caller_waits(&key) {
+            self.count_call_end(RpcCallEnd::Cancelled);
+        }
         let result = match disposition {
             RpcCancellationDisposition::QueuedRemoved => {
                 self.release_global_pending(1);
@@ -135,8 +144,9 @@ impl RpcFamilyRuntime<'_> {
 
     /// Ends a call whose response stream cannot continue and settles its slot.
     ///
-    /// A worker that supports cancellation is told to stop. Returns `None` when
-    /// another path already ended the call.
+    /// A worker that supports cancellation is told to stop. The error that the
+    /// caller is owed counts the end of the call. Returns `None` when another
+    /// path already ended it.
     pub(super) fn end_broken_stream(
         &mut self,
         family: RouteFamily,
@@ -149,7 +159,6 @@ impl RpcFamilyRuntime<'_> {
             RpcCancellationReason::CallerDisconnected,
             grace_expires_at,
         )?;
-        self.counter_inc(crate::domain::metrics::METRIC_FAILURE_TOTAL);
         match &ended {
             RpcEndedCall::Released => {
                 self.counter_inc("rpc_cleanup_pending_removed_total");

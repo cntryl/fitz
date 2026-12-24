@@ -119,6 +119,7 @@ impl RpcFamilyRuntime<'_> {
         let deadline = received_at + std::time::Duration::from_millis(u64::from(budget_ms));
         let dispatch = state.dispatch_or_queue_request_with_deadline(
             req,
+            received_at,
             Some(deadline),
             meta.session_id,
             caller_inbox_addr,
@@ -150,6 +151,7 @@ impl RpcFamilyRuntime<'_> {
                 correlation_id,
                 live_request_count,
             } => self.accept_queued_request(
+                envelope,
                 &route,
                 meta.route_family,
                 correlation_id,
@@ -204,11 +206,13 @@ impl RpcFamilyRuntime<'_> {
 
     fn accept_queued_request(
         &mut self,
+        envelope: &Envelope,
         route: &fitz_core::runtime::routing::Route,
         family: fitz_core::runtime::routing::RouteFamily,
         correlation_id: uuid::Uuid,
         live_request_count: usize,
     ) -> DeliveryOutcome {
+        self.accept_call(envelope, family, correlation_id);
         self.histogram_observe_us("rpc_pending_track_us", 0);
         self.histogram_observe_us("rpc_pending_route_index_us", 0);
         self.refresh_metrics_gauges();
@@ -234,7 +238,10 @@ impl RpcFamilyRuntime<'_> {
         worker: &RpcWorkerDispatch,
         expires_at: Instant,
     ) -> DeliveryOutcome {
-        if self.finish_expired_undispatched_request(&req, expires_at) {
+        if expires_at <= Instant::now() {
+            // It ends like a call that was accepted and then timed out.
+            self.accept_call(envelope, req.family_id, req.correlation_id);
+            self.finish_expired_undispatched_request(&req, expires_at);
             self.dispatch_queued_requests_for_family(req.family_id);
             return (None, Some(false), true);
         }
@@ -252,6 +259,7 @@ impl RpcFamilyRuntime<'_> {
 
         match forward_result {
             Ok(()) => {
+                self.accept_call(envelope, req.family_id, req.correlation_id);
                 self.counter_inc("rpc_requests_dispatched_total");
                 tracing::debug!(
                     domain = "rpc",
@@ -299,16 +307,11 @@ impl RpcFamilyRuntime<'_> {
         worker_session_id: u64,
     ) -> DeliveryOutcome {
         self.counter_inc("rpc_request_forward_errors_total");
+        // This call is refused below, so it is not one that the worker leaves
+        // behind.
+        self.remove_pending_request_for_family(meta.route_family, &req.correlation_id);
         let cleanup_result = self.apply_session_cleanup(worker_session_id);
-        let disconnect_deliveries = cleanup_result
-            .disconnect_deliveries
-            .into_iter()
-            .filter(|delivery| {
-                delivery.correlation_id != req.correlation_id
-                    || *delivery.caller_inbox_addr.family() != meta.route_family
-            })
-            .collect();
-        self.forward_worker_disconnect_errors(disconnect_deliveries);
+        self.forward_worker_disconnect_errors(cleanup_result.disconnect_deliveries);
         self.dispatch_queued_requests_for_family(meta.route_family);
         tracing::warn!(
             domain = "rpc",
@@ -573,6 +576,7 @@ impl RpcFamilyRuntime<'_> {
         ) else {
             return;
         };
+        let ends_call_from = pending.dispatch_info.uncounted_since();
         let Some(caller_inbox_addr) = pending.dispatch_info.caller_inbox_addr else {
             self.counter_inc(dropped_counter);
             self.counter_inc("rpc_responses_dropped_closed_caller_total");
@@ -589,6 +593,7 @@ impl RpcFamilyRuntime<'_> {
                 correlation_id,
                 caller_session_id: pending.dispatch_info.caller_session_id,
                 caller_inbox_addr,
+                ends_call_from,
             }],
             error_code,
             error_message,

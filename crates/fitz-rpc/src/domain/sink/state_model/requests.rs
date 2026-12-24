@@ -50,9 +50,20 @@ pub(in crate::domain::sink) struct RpcPendingDispatchInfo {
     pub(in crate::domain::sink) caller_session_id: u64,
     pub(in crate::domain::sink) caller_inbox_addr: Option<RouteAddress>,
     pub(in crate::domain::sink) registration_id: RpcRegistrationId,
+    /// When the broker received the request.
     pub(in crate::domain::sink) submitted_at_instant: Instant,
+    /// Ingress told the caller that the call timed out, and counted it. The
+    /// call still runs, but its end counts nothing.
+    pub(in crate::domain::sink) answered_by_ingress: bool,
     /// The caller's `trace_context`, held until the request reaches a worker.
     pub(in crate::domain::sink) trace_context: Option<bytes::Bytes>,
+}
+
+impl RpcPendingDispatchInfo {
+    /// Arrival of the call, unless ingress has already counted its end.
+    pub(in crate::domain::sink) fn uncounted_since(&self) -> Option<Instant> {
+        (!self.answered_by_ingress).then_some(self.submitted_at_instant)
+    }
 }
 
 pub(in crate::domain::sink) struct RpcPendingRequestInit {
@@ -90,6 +101,7 @@ impl RpcPendingRequest {
                 caller_inbox_addr: Some(caller_inbox_addr),
                 registration_id,
                 submitted_at_instant,
+                answered_by_ingress: false,
                 trace_context: None,
             },
             worker_addr: registration_addr,
@@ -153,11 +165,18 @@ pub(in crate::domain::sink) struct RpcQueuedRequest {
     pub(in crate::domain::sink) caller_inbox_addr: RouteAddress,
     pub(in crate::domain::sink) submitted_at: DateTime<Utc>,
     pub(in crate::domain::sink) submitted_at_instant: Instant,
+    /// See [`RpcPendingDispatchInfo::answered_by_ingress`].
+    pub(in crate::domain::sink) answered_by_ingress: bool,
     pub(in crate::domain::sink) expires_at: Instant,
     pub(in crate::domain::sink) trace_context: Option<bytes::Bytes>,
 }
 
 impl RpcQueuedRequest {
+    /// Arrival of the call, unless ingress has already counted its end.
+    pub(in crate::domain::sink) fn uncounted_since(&self) -> Option<Instant> {
+        (!self.answered_by_ingress).then_some(self.submitted_at_instant)
+    }
+
     pub(in crate::domain::sink) fn from_request(
         request: crate::domain::protocol::RpcRequest,
         caller_session_id: u64,
@@ -170,6 +189,7 @@ impl RpcQueuedRequest {
             caller_inbox_addr,
             submitted_at: Utc::now(),
             submitted_at_instant: Instant::now(),
+            answered_by_ingress: false,
             expires_at,
             trace_context: None,
         }
@@ -192,6 +212,20 @@ pub(in crate::domain::sink) struct RpcPendingErrorDelivery {
     pub(in crate::domain::sink) correlation_id: uuid::Uuid,
     pub(in crate::domain::sink) caller_session_id: u64,
     pub(in crate::domain::sink) caller_inbox_addr: RouteAddress,
+    /// Arrival of the call whose end this error counts. `None` for an error
+    /// sent to a worker, and for a call that ingress has already counted.
+    pub(in crate::domain::sink) ends_call_from: Option<Instant>,
+}
+
+/// How a call ended for its caller.
+#[derive(Clone, Copy)]
+pub(in crate::domain::sink) enum RpcCallEnd {
+    /// The worker's final response was handed to the caller.
+    Answered { received_at: Instant },
+    /// The broker ended the call with an error.
+    Failed { received_at: Instant },
+    /// The caller cancelled the call or disconnected.
+    Cancelled,
 }
 
 pub(in crate::domain::sink) struct RpcPendingCleanupResult {
@@ -199,12 +233,16 @@ pub(in crate::domain::sink) struct RpcPendingCleanupResult {
     pub(in crate::domain::sink) routes: Vec<(fitz_core::runtime::routing::RouteFamily, Route)>,
     pub(in crate::domain::sink) removed_pending: usize,
     pub(in crate::domain::sink) disconnect_deliveries: Vec<RpcPendingErrorDelivery>,
+    /// Calls that the disconnected worker had made to itself.
+    pub(in crate::domain::sink) own_calls: usize,
 }
 
 #[derive(Default)]
 pub(in crate::domain::sink) struct RpcSessionCleanupResult {
     pub(in crate::domain::sink) removed_registrations: usize,
     pub(in crate::domain::sink) detached_callers: usize,
+    /// Calls that ended because the session was their caller.
+    pub(in crate::domain::sink) cancelled_calls: usize,
     pub(in crate::domain::sink) removed_pending: usize,
     pub(in crate::domain::sink) pending_len: usize,
     pub(in crate::domain::sink) disconnect_deliveries: Vec<RpcPendingErrorDelivery>,
@@ -224,6 +262,7 @@ pub(in crate::domain::sink) struct RpcPendingTimeoutResult {
     pub(in crate::domain::sink) pending_len: usize,
     pub(in crate::domain::sink) closed_caller_drops: usize,
     pub(in crate::domain::sink) timeout_deliveries: Vec<RpcPendingErrorDelivery>,
+    /// Calls that timed out here. Ingress counts the timeouts that it answers.
     pub(in crate::domain::sink) timed_out_requests: usize,
     pub(in crate::domain::sink) cancellations: Vec<RpcWorkerCancellation>,
     pub(in crate::domain::sink) close_worker_sessions:

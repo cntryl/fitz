@@ -5,8 +5,8 @@
 
 use super::response_forwarder::RpcResponseForwarder;
 use super::state_model::{
-    RpcFamilyRuntime, RpcPendingErrorDelivery, RpcSessionCleanupResult, RpcWorkerCancellation,
-    RpcWorkerCleanupResult, RPC_WORKER_NOT_FOUND_ERROR,
+    RpcCallEnd, RpcFamilyRuntime, RpcPendingErrorDelivery, RpcSessionCleanupResult,
+    RpcWorkerCancellation, RpcWorkerCleanupResult, RPC_WORKER_NOT_FOUND_ERROR,
 };
 use fitz_core::runtime::routing::RouteAddress;
 use fitz_core::runtime::{CleanedUpSessions, SessionScoped};
@@ -49,6 +49,9 @@ impl RpcFamilyRuntime<'_> {
 
         self.refresh_metrics_gauges();
         self.release_global_pending(cleanup_result.removed_pending);
+        for _ in 0..cleanup_result.cancelled_calls {
+            self.count_call_end(RpcCallEnd::Cancelled);
+        }
         if cleanup_result.removed_registrations > 0 {
             self.counter_add(
                 "rpc_cleanup_workers_removed_total",
@@ -143,6 +146,7 @@ impl RpcFamilyRuntime<'_> {
         }
 
         for delivery in error_deliveries {
+            self.count_failed_call(&delivery);
             let correlation_id = delivery.correlation_id;
             let response_envelope =
                 RpcResponseForwarder::terminal_error_envelope(delivery, error_code, error_message);

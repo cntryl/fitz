@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 mod state_metrics_and_timeouts;
 use state_metrics_and_timeouts::*;
 mod backpressure;
+mod call_outcomes;
 mod cancellation;
 mod cleanup_and_worker_errors;
 mod correctness;
