@@ -22,6 +22,7 @@ import type {
   LeaseOwnershipRowState,
   LeaseOwnershipSearchRow,
 } from "@/features/lease/lease-models";
+import { routeNames } from "@/shared/navigation/route-names";
 
 function parseLimit(value: string | null) {
   if (!value) {
@@ -132,7 +133,7 @@ function LeaseOwnershipTable(props: { limit: number; rows: LeaseOwnershipSearchR
 
 export default function LeaseResourcePage() {
   const route = currentRoute();
-  const { realm, area, resource } = route.params;
+  const { realm, area, resource } = routeNames(route.params);
 
   const limit = parseLimit(route.query.get("limit"));
   const hasScope = Boolean(realm && area && resource);

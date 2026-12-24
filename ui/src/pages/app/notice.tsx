@@ -20,6 +20,7 @@ import type { NoticeResourceOperationRow } from "@/features/notice/notice-models
 import { createResourceInventoryQuery } from "@/features/resource/resource-query";
 import { formatNumber } from "@/shared/format";
 import NoticeOperationPage from "./notice-operation";
+import { routeNames } from "@/shared/navigation/route-names";
 
 const noticeMetricColumns: readonly DomainResourceMetricColumn[] = [
   {
@@ -161,7 +162,7 @@ function NoticeResourcePage(props: { realm: string; area: string; resource: stri
 
 export default function NoticePage() {
   const route = currentRoute();
-  const { realm, area, resource, operation } = route.params;
+  const { realm, area, resource, operation } = routeNames(route.params);
 
   if (realm && area && resource && operation) {
     return <NoticeOperationPage />;

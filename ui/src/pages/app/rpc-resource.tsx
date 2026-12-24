@@ -15,6 +15,7 @@ import {
 import { createRpcResourceQuery } from "@/features/rpc/rpc-query";
 import type { RpcResourceOperationRows } from "@/features/rpc/rpc-models";
 import { formatNumber } from "@/shared/format";
+import { routeNames } from "@/shared/navigation/route-names";
 
 type RpcOperationRow = RpcResourceOperationRows["operations"][number];
 
@@ -53,7 +54,7 @@ const rpcOperationColumns: readonly DomainOperationMetricColumn<RpcOperationRow>
 
 export default function RpcResourcePage() {
   const route = currentRoute();
-  const { realm, area, resource } = route.params;
+  const { realm, area, resource } = routeNames(route.params);
   const query = createRpcResourceQuery(realm, area, resource);
   const data = query.data;
   const pendingRequests = data?.totalPendingRequests ?? 0;

@@ -9,6 +9,7 @@ import {
   formatFitzRoute,
   type DomainSegment,
 } from "@/shared/navigation/domains";
+import { routeNames } from "@/shared/navigation/route-names";
 
 export interface DomainResourceInventoryArea {
   area: string;
@@ -170,7 +171,7 @@ export default function DomainResourceInventoryTable({
 }: DomainResourceInventoryTableProps) {
   const route = currentRoute();
   const searchQuery = route.query.get(routeSearchParam) ?? "";
-  const routeScope = scope ?? route.params;
+  const routeScope = scope ?? routeNames(route.params);
   const rows = scopeDomainResourceInventoryRows(domainResourceInventoryRows(inventory), routeScope);
   const resourceHref = (row: DomainResourceInventoryRow) => domainResourceHref(domain, row);
 

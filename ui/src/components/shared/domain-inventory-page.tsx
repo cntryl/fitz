@@ -21,6 +21,7 @@ import {
   domainTitleForSegment,
   type DomainSegment,
 } from "@/shared/navigation/domains";
+import { routeNames } from "@/shared/navigation/route-names";
 
 export interface DomainInventoryQuery<TInventory extends DomainResourceInventory> {
   data?: TInventory | null;
@@ -63,7 +64,7 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
   title,
 }: DomainInventoryPageProps<TInventory>) {
   const route = currentRoute();
-  const { realm, area } = route.params;
+  const { realm, area } = routeNames(route.params);
   const searchValue = route.query.get(ROUTE_SEARCH_QUERY_PARAM) ?? "";
   const searchCursor = route.query.get(SEARCH_CURSOR_QUERY_PARAM) ?? undefined;
   const serverSearch = (text: string) => (

@@ -25,6 +25,7 @@ import {
 import { formatNumber } from "@/shared/format";
 import { createNoticeOperationRowsQuery } from "@/features/notice/notice-query";
 import type { NoticeDeliveryRow, NoticeDeliveryRows } from "@/features/notice/notice-models";
+import { routeNames } from "@/shared/navigation/route-names";
 
 function countObservedSubscribers(deliveries: NoticeDeliveryRow[]) {
   return new Set(
@@ -86,7 +87,7 @@ function NoticeDeliveryList(props: { rows: NoticeDeliveryRows["observations"] })
 
 export default function NoticeOperationPage() {
   const route = currentRoute();
-  const { realm, area, resource, operation: query } = route.params;
+  const { realm, area, resource, operation: query } = routeNames(route.params);
   const limit = parseLimit(route.query.get("limit"));
 
   const rowsQuery = createNoticeOperationRowsQuery({

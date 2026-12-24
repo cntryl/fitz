@@ -26,6 +26,7 @@ import {
   revealSectionHref,
   ROWS_REQUEST_PARAM,
 } from "@/shared/navigation/rows-request";
+import { routeNames } from "@/shared/navigation/route-names";
 
 function QueueResourceTimelineView({ resourceRef }: { resourceRef: QueueResourceRef }) {
   const timelineQuery = createQueueResourceTimelineQuery(resourceRef);
@@ -54,7 +55,7 @@ function QueueResourceTimelineView({ resourceRef }: { resourceRef: QueueResource
 
 export default function QueueResourcePage() {
   const route = currentRoute();
-  const { realm, area, resource } = route.params;
+  const { realm, area, resource } = routeNames(route.params);
   const resourceRef: QueueResourceRef = { realm, area, resource };
   // Message lists are data rows; they load only when the operator asks.
   const messagesRequested = hasRowsRequest(route.query);

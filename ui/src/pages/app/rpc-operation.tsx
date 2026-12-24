@@ -18,6 +18,7 @@ import TitledCell from "@/components/shared/titled-cell";
 import type { RpcCallObservation } from "@/adapters";
 import { createRpcOperationQuery } from "@/features/rpc/rpc-query";
 import { formatDisplayValue, formatNumber, formatTimestamp } from "@/shared/format";
+import { routeNames } from "@/shared/navigation/route-names";
 
 function parseLimit(value: string | null) {
   const parsed = Number(value ?? 50);
@@ -90,7 +91,7 @@ function RpcCallEvidenceList(props: { rows: RpcCallObservation[] }) {
 
 export default function RpcOperationPage() {
   const route = currentRoute();
-  const { realm, area, resource, operation } = route.params;
+  const { realm, area, resource, operation } = routeNames(route.params);
   const limit = parseLimit(route.query.get("limit"));
   const query = createRpcOperationQuery({ area, limit, operation, realm, resource });
   const data = query.data;
