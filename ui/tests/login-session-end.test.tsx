@@ -106,3 +106,34 @@ it("returns to the page when the session is still valid", async () => {
   });
   expect(opened).not.toHaveBeenCalled();
 });
+
+it("waits for the person when a valid session was refused", async () => {
+  session.load.mockResolvedValue(signedIn);
+  await openQueuePage();
+
+  navigate("/login?next=%2Fadmin%2F1%2Fqueue&refused=1");
+
+  const again = await vi.waitFor(() => {
+    const button = [...document.querySelectorAll("button")].find(
+      (candidate) => candidate.textContent === "Sign in again",
+    );
+    if (!button) throw new Error("Missing sign-in button");
+    return button;
+  });
+  expect(window.location.pathname).toBe("/login");
+  expect(opened).not.toHaveBeenCalled();
+  again.click();
+  expect(opened).toHaveBeenCalledWith("/api/v1/session/oidc/start?next=%2Fadmin%2F1%2Fqueue");
+});
+
+it("opens the provider when a refused session has ended", async () => {
+  session.load.mockResolvedValueOnce(signedIn);
+  session.load.mockResolvedValue(signedOut);
+  await openQueuePage();
+
+  navigate("/login?next=%2Fadmin%2F1%2Fqueue&refused=1");
+
+  await vi.waitFor(() => {
+    expect(opened).toHaveBeenCalledWith("/api/v1/session/oidc/start?next=%2Fadmin%2F1%2Fqueue");
+  });
+});

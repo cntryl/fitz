@@ -101,3 +101,35 @@ for (const { action, leave, next } of [
     expect(new URL(page.url()).searchParams.get("next")).toBe(next);
   });
 }
+
+test("should not go back and forth when a valid session is refused", async ({ page }) => {
+  await mockOidc(page);
+  let sessions = 0;
+  await page.route("**/api/v1/session", (route) => {
+    sessions += 1;
+    return route.fulfill({
+      json: {
+        authenticated: true,
+        auth_required: true,
+        username: "operator",
+        route_families: ["1"],
+        route_families_wildcard: false,
+      },
+    });
+  });
+  await page.route("**/api/v1/1/**", (route) => route.fulfill({ status: 401 }));
+  await page.route(providerStart, (route) =>
+    route.fulfill({ contentType: "text/html", body: "<h1>Provider sign-in</h1>" }),
+  );
+
+  await page.goto("/admin/1/queue");
+
+  await expect(page.getByRole("heading", { name: "Your session was refused" })).toBeVisible();
+  const asked = sessions;
+  // A page that goes back and forth asks for the session several times a second.
+  await page.waitForTimeout(2000);
+  expect(sessions).toBe(asked);
+  await page.getByRole("button", { name: "Sign in again" }).click();
+  await expect(page).toHaveURL(providerStart);
+  expect(new URL(page.url()).searchParams.get("next")).toBe("/admin/1/queue");
+});

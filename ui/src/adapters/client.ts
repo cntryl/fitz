@@ -2,7 +2,7 @@ import type { ClientOptions, Middleware } from "@askrjs/fetch";
 import { logging, retry } from "@askrjs/fetch/middleware";
 import { navigate } from "@askrjs/askr/router";
 import { appConfig } from "@/shared/config";
-import { loginHref } from "@/shared/navigation/login-href";
+import { refusedLoginHref } from "@/shared/navigation/login-href";
 
 function createTraceId() {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
@@ -34,7 +34,7 @@ const redirectUnauthenticated: Middleware = async (context, next) => {
     typeof window !== "undefined" &&
     !window.location.pathname.startsWith("/login")
   ) {
-    navigate(loginHref(), { history: "replace" });
+    navigate(refusedLoginHref(), { history: "replace" });
   }
 
   return result;
