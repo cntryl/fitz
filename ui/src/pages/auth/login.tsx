@@ -165,14 +165,17 @@ function renderOpenAccess(onContinue: () => void) {
  */
 function confirmSession(
   currentSession: DeepReadonly<ReturnType<typeof createCurrentSessionQuery>>,
-): () => boolean {
+): { readonly confirmed: () => boolean; readonly askAgain: () => Promise<void> } {
   const confirmed = state(currentSession.data?.oidcEnabled !== true);
-  task(async () => {
-    if (confirmed()) return;
+  async function askAgain() {
+    confirmed.set(false);
     await currentSession.refresh();
     confirmed.set(true);
+  }
+  task(async () => {
+    if (!confirmed()) await askAgain();
   });
-  return () => confirmed();
+  return { confirmed: () => confirmed(), askAgain };
 }
 
 export default function Login() {
@@ -189,7 +192,7 @@ export default function Login() {
   const stopped = callbackFailed || signedOut;
   const openAccess = currentSession.data?.authRequired === false;
 
-  const confirmed = confirmSession(currentSession);
+  const { confirmed, askAgain } = confirmSession(currentSession);
   const refused = () =>
     query.get("refused") === "1" && confirmed() && currentSession.data?.authenticated === true;
 
@@ -220,7 +223,7 @@ export default function Login() {
       callbackFailed,
       signedOut,
       refused: refused(),
-      retry: () => void currentSession.refresh(),
+      retry: () => void askAgain(),
       signInWithProvider: () => {
         openProvider(nextTarget);
       },

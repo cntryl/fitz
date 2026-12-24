@@ -126,6 +126,36 @@ it("waits for the person when a valid session was refused", async () => {
   expect(opened).toHaveBeenCalledWith("/api/v1/session/oidc/start?next=%2Fadmin%2F1%2Fqueue");
 });
 
+it("shows no refusal while a retry waits for the answer", async () => {
+  session.load.mockResolvedValueOnce(signedIn);
+  session.load.mockRejectedValueOnce(new Error("unavailable"));
+  await openQueuePage();
+  navigate("/login?next=%2Fadmin%2F1%2Fqueue&refused=1");
+  const retry = await vi.waitFor(() => {
+    const button = [...document.querySelectorAll("button")].find(
+      (candidate) => candidate.textContent === "Retry",
+    );
+    if (!button) throw new Error("Missing retry button");
+    return button;
+  });
+  session.load.mockImplementationOnce(async () => {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 300);
+    });
+    return signedOut;
+  });
+
+  retry.click();
+
+  await vi.waitFor(() => {
+    expect(session.load).toHaveBeenCalledTimes(3);
+  });
+  expect(document.body.textContent).not.toContain("Sign in again");
+  await vi.waitFor(() => {
+    expect(opened).toHaveBeenCalledWith("/api/v1/session/oidc/start?next=%2Fadmin%2F1%2Fqueue");
+  });
+});
+
 it("opens the provider when a refused session has ended", async () => {
   session.load.mockResolvedValueOnce(signedIn);
   session.load.mockResolvedValue(signedOut);
