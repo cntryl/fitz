@@ -1,10 +1,7 @@
 //! Calls that a worker's session did not take because its queue was full.
 
-use super::{
-    Instant, RouteFamily, RpcCorrelationKey, RpcQueuedRequest, RpcState, RpcWorkerDispatch,
-};
+use super::{RouteFamily, RpcCorrelationKey, RpcQueuedRequest, RpcState, RpcWorkerDispatch};
 use crate::domain::RpcRequest;
-use std::time::Duration;
 
 /// Where a refused call went.
 pub(in crate::domain::sink) enum RpcReassignment {
@@ -15,25 +12,19 @@ pub(in crate::domain::sink) enum RpcReassignment {
 }
 
 impl RpcState {
-    /// Notes that a session refused a call. Returns whether it has refused
-    /// every call for at least `limit`.
-    pub(in crate::domain::sink) fn record_refusal(
-        &mut self,
-        session_id: u64,
-        now: Instant,
-        limit: Duration,
-    ) -> bool {
-        self.registrations.record_refusal(session_id, now, limit)
+    /// Passes over a session that refused a call.
+    pub(in crate::domain::sink) fn pass_over(&mut self, session_id: u64) {
+        self.registrations.pass_over(session_id);
     }
 
     /// Offers waiting calls to a session again once it took or answered a call.
     /// Returns whether it was passed over.
-    pub(in crate::domain::sink) fn clear_refusals(
+    pub(in crate::domain::sink) fn offer_again(
         &mut self,
         family: RouteFamily,
         session_id: u64,
     ) -> bool {
-        let passed_over = self.registrations.clear_refusals(session_id);
+        let passed_over = self.registrations.offer_again(session_id);
         if passed_over {
             self.enqueue_eligible_routes_for_family(family);
         }
@@ -42,8 +33,8 @@ impl RpcState {
 
     /// Offers waiting calls to every session again. Returns whether any was
     /// passed over.
-    pub(in crate::domain::sink) fn stop_passing_over(&mut self, family: RouteFamily) -> bool {
-        let passed_over = self.registrations.stop_passing_over();
+    pub(in crate::domain::sink) fn offer_all_again(&mut self, family: RouteFamily) -> bool {
+        let passed_over = self.registrations.offer_all_again();
         if passed_over {
             self.enqueue_eligible_routes_for_family(family);
         }

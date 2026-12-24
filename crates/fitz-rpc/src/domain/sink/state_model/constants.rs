@@ -55,6 +55,14 @@ pub(in crate::domain::sink) const RPC_MAX_CANCELLATION_GRACE_DEFERRAL: Duration 
     Duration::from_secs(60);
 pub(in crate::domain::sink) const RPC_CANCELLATION_CLOSE_RETRY_INTERVAL: Duration =
     Duration::from_millis(250);
+/// How long a worker's connection may take no data although some waits, and the
+/// worker answer nothing, before the broker closes it.
+pub(in crate::domain::sink) const RPC_WORKER_STALL_LIMIT: Duration = Duration::from_secs(5);
+/// As [`RPC_WORKER_STALL_LIMIT`], while the memory that all connections share is
+/// short. The system lets several hundred kilobytes through at once, so a worker
+/// that reads slowly shows no progress for a part of a second.
+pub(in crate::domain::sink) const RPC_WORKER_STALL_LIMIT_WHEN_MEMORY_IS_SHORT: Duration =
+    Duration::from_secs(1);
 pub(in crate::domain::sink) const RPC_MIN_TIMEOUT_SWEEP_INTERVAL: Duration =
     Duration::from_millis(10);
 pub(in crate::domain::sink) const RPC_MAX_TIMEOUT_SWEEP_INTERVAL: Duration =

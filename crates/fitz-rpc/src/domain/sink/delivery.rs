@@ -448,7 +448,7 @@ impl RpcFamilyRuntime<'_> {
                 ))
             ) {
                 let recovered =
-                    result.is_ok() && self.core.state.clear_refusals(family, worker.session_id);
+                    result.is_ok() && self.core.state.offer_again(family, worker.session_id);
                 return CallOffer::Settled {
                     worker,
                     result,
@@ -456,7 +456,7 @@ impl RpcFamilyRuntime<'_> {
                 };
             }
             refused_by.push(worker.session_id);
-            self.note_refusal(family, worker.session_id);
+            self.core.state.pass_over(worker.session_id);
             match self
                 .core
                 .state
@@ -472,28 +472,6 @@ impl RpcFamilyRuntime<'_> {
                     }
                 }
             }
-        }
-    }
-
-    /// Passes over a session whose outbound queue is full. One that takes and
-    /// answers no call for a whole call timeout has stopped reading. It is
-    /// closed, because it would otherwise hold its queued bytes forever.
-    fn note_refusal(
-        &mut self,
-        family: fitz_core::runtime::routing::RouteFamily,
-        worker_session_id: u64,
-    ) {
-        let limit = self.core.request_timeout;
-        if self
-            .core
-            .state
-            .record_refusal(worker_session_id, Instant::now(), limit)
-        {
-            self.request_worker_session_close(
-                family,
-                worker_session_id,
-                "RPC worker took no call for a whole call timeout",
-            );
         }
     }
 

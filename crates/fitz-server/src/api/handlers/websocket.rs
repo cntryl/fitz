@@ -303,6 +303,23 @@ where
     Ok(())
 }
 
+/// Puts the sink's view of the connection under a stream that is still unused.
+async fn observe_websocket_writes<S>(
+    ws_stream: hyper_tungstenite::WebSocketStream<S>,
+    sink: &crate::api::outbound::SessionOutboundSink,
+) -> hyper_tungstenite::WebSocketStream<crate::api::outbound::ObservedWrites<S>>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let config = *ws_stream.get_config();
+    hyper_tungstenite::WebSocketStream::from_raw_socket(
+        sink.observe_writes(ws_stream.into_inner()),
+        hyper_tungstenite::tungstenite::protocol::Role::Server,
+        Some(config),
+    )
+    .await
+}
+
 async fn finish_websocket_writer(
     writer_handle: &mut tokio::task::JoinHandle<Result<(), String>>,
     writer_already_joined: bool,
@@ -370,7 +387,6 @@ where
         "WebSocket session accepted by ingress"
     );
 
-    let (ws_sender, mut ws_receiver) = ws_stream.split();
     let (outbound_tx, outbound_rx) = tokio::sync::mpsc::channel::<Bytes>(config.channel_capacity);
     let (control_tx, control_rx) = tokio::sync::mpsc::channel(8);
     let monotonic_origin = Arc::new(Instant::now());
@@ -384,6 +400,7 @@ where
         sink.with_max_message_bytes(config.max_frame_size)
             .with_buffer_budget(buffer_budget.clone()),
     );
+    let (ws_sender, mut ws_receiver) = observe_websocket_writes(ws_stream, &sink).await.split();
     let mut inbox_route =
         crate::runtime::routing::session_inbox_address(session.info().route_family, session_id);
     tracing::debug!(

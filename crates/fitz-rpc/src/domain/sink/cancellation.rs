@@ -2,7 +2,8 @@
 
 use super::state_model::{
     RpcCancellationAckDisposition, RpcCancellationDisposition, RpcEndedCall, RpcFamilyRuntime,
-    RpcWorkerCancellation, RPC_CANCELLATION_CLOSE_RETRY_INTERVAL,
+    RpcWorkerCancellation, RPC_CANCELLATION_CLOSE_RETRY_INTERVAL, RPC_WORKER_STALL_LIMIT,
+    RPC_WORKER_STALL_LIMIT_WHEN_MEMORY_IS_SHORT,
 };
 use crate::wire::rpc_codec::{
     RpcCancellationMessage, RpcCancellationReason, RpcCancellationResult,
@@ -165,11 +166,61 @@ impl RpcFamilyRuntime<'_> {
         Some(ended)
     }
 
-    /// A worker that answers reads its queue, so waiting calls may be offered to
-    /// it again.
+    /// A worker that answers is at work, and waiting calls may be offered to it
+    /// again.
     pub(super) fn note_worker_progress(&mut self, family: RouteFamily, worker_session_id: u64) {
-        if self.core.state.clear_refusals(family, worker_session_id) {
+        self.core
+            .state
+            .registrations
+            .record_answer(worker_session_id, std::time::Instant::now());
+        if self.core.state.offer_again(family, worker_session_id) {
             self.dispatch_queued_requests_for_family(family);
+        }
+    }
+
+    /// Closes workers whose connection has taken no data for too long although
+    /// some waits, and that answered nothing in that time. They stopped reading
+    /// and would hold their queued calls and the memory for them forever.
+    ///
+    /// When the memory that all connections share is short, those that hold the
+    /// most of it go sooner, until enough is free.
+    pub(super) fn close_workers_that_stopped_reading(&mut self, now: std::time::Instant) {
+        let family = self.core.family;
+        let mut stalled: Vec<_> = self
+            .core
+            .state
+            .registrations
+            .worker_sessions()
+            .filter_map(|(session_id, last_answer)| {
+                let inbox = session_inbox_address(family, session_id);
+                let stall = self.core.router.resolve_sink(&inbox)?.write_stall()?;
+                let since = last_answer.map_or(stall.since, |answer| answer.max(stall.since));
+                Some((session_id, stall, now.saturating_duration_since(since)))
+            })
+            .collect();
+        stalled.sort_unstable_by_key(|(_, stall, _)| std::cmp::Reverse(stall.held_bytes));
+        let mut shortfall = stalled
+            .first()
+            .map_or(0, |(_, stall, _)| stall.memory_shortfall);
+        for (session_id, stall, silent) in stalled {
+            let limit = if shortfall > 0 {
+                RPC_WORKER_STALL_LIMIT_WHEN_MEMORY_IS_SHORT
+            } else {
+                RPC_WORKER_STALL_LIMIT
+            };
+            if silent < limit {
+                continue;
+            }
+            shortfall = shortfall.saturating_sub(stall.held_bytes);
+            tracing::warn!(
+                domain = "rpc",
+                family = family.id(),
+                worker_session_id = session_id,
+                held_bytes = stall.held_bytes,
+                silent_ms = silent.as_millis(),
+                "RPC worker stopped reading"
+            );
+            self.request_worker_session_close(family, session_id, "RPC worker stopped reading");
         }
     }
 

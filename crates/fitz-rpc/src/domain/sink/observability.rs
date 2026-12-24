@@ -180,7 +180,8 @@ impl RpcFamilyRuntime<'_> {
     }
 
     pub(super) fn expire_timed_out_requests_at(&mut self, now: Instant) {
-        let offer_again = self.core.state.stop_passing_over(self.core.family);
+        self.close_workers_that_stopped_reading(now);
+        let offer_again = self.core.state.offer_all_again(self.core.family);
         let cancellation_grace_period = self.core.cancellation_grace_period;
         let router = &self.core.router;
         let timeout_result = self.core.state.expire_timed_out_with_grace(

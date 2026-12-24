@@ -82,6 +82,20 @@ used to be authorized by their first three only, so a grant for
 now needs a grant that covers all queues it matches, and answers 4001 without
 one.
 
+## RPC workers must keep reading
+
+The broker used to close an RPC worker as soon as one call did not fit the
+worker's outbound queue. It now gives that call to another worker, or refuses it
+with code 6005, and the worker stays connected.
+
+Instead, the broker closes a worker that stopped reading: its connection takes no
+data for 5 seconds although some waits for it, and the worker answers no call in
+that time. The limit is 1 second while the memory for buffered frames is short. A
+worker that reads slowly is not affected. A worker that reads its next call only
+after it has finished the one before can be closed if calls take longer than this
+and more waits than the network buffers hold. Read in a separate task, or lower
+`max_concurrent`.
+
 ## RPC statistics count calls, not messages
 
 `fitz_rpc_requests_total`, the RPC success total, and the RPC operation rate now

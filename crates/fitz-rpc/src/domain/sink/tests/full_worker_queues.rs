@@ -2,6 +2,7 @@
 
 use super::*;
 use bytes::Bytes;
+use fitz_core::runtime::WriteStall;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 const STUCK: u64 = 42;
@@ -15,9 +16,15 @@ struct Session {
     calls: parking_lot::Mutex<Vec<uuid::Uuid>>,
     answers: parking_lot::Mutex<Vec<u16>>,
     closes: AtomicUsize,
+    /// What the session's connection says about its writes.
+    stall: parking_lot::Mutex<Option<WriteStall>>,
 }
 
 impl MailboxSink for Session {
+    fn write_stall(&self) -> Option<WriteStall> {
+        *self.stall.lock()
+    }
+
     fn deliver(&self, envelope: Envelope) -> Result<(), DeliveryError> {
         if envelope
             .payload::<fitz_core::runtime::SessionCloseRequest>()
@@ -87,8 +94,8 @@ impl Broker {
             stuck,
             healthy,
         };
-        broker.register(STUCK);
-        broker.register(HEALTHY);
+        broker.register(STUCK, 1);
+        broker.register(HEALTHY, 1);
         // Sweeps run when a test asks for one, not when enough time has passed.
         broker.sink.inspect_family_for_tests(family(), |core| {
             core.last_inline_timeout_elapsed_us
@@ -97,12 +104,12 @@ impl Broker {
         broker
     }
 
-    fn register(&self, session: u64) {
+    fn register(&self, session: u64, slots: usize) {
         self.sink.register_registration_for_tests(RpcWorker::new(
             RouteAddress::new(family(), Route::new(ROUTE)),
             session_inbox_address(family(), session),
             session,
-            1,
+            slots,
         ));
     }
 
@@ -230,25 +237,143 @@ fn should_offer_calls_again_to_a_worker_that_answers() {
     assert_eq!(*broker.healthy.calls.lock(), [on_healthy]);
 }
 
+/// How long a connection may take no data.
+const LIMIT: Duration = Duration::from_secs(5);
+/// The same while the memory that all connections share is short.
+const SHORT_LIMIT: Duration = Duration::from_secs(1);
+const MOMENT: Duration = Duration::from_millis(1);
+
+impl Broker {
+    /// The connection of `session` takes no data from `since` on.
+    fn stall(&self, session: &Session, since: Instant, held_bytes: usize, shortfall: usize) {
+        *session.stall.lock() = Some(WriteStall {
+            since,
+            held_bytes,
+            memory_shortfall: shortfall,
+        });
+    }
+
+    /// Runs a sweep at `now`. Returns which workers were asked to close by then.
+    fn closed_at(&self, now: Instant) -> [bool; 2] {
+        self.sink.expire_timed_out_requests_at(now);
+        [&self.stuck, &self.healthy].map(|worker| worker.closes.load(Ordering::SeqCst) > 0)
+    }
+}
+
 #[test]
-fn should_close_a_worker_that_takes_no_call_for_a_whole_timeout() {
+fn should_close_a_worker_that_stopped_reading_although_it_takes_small_calls() {
     // Arrange
-    let timeout = Duration::from_millis(200);
-    let broker = Broker::with_two_workers(timeout);
-    broker.stuck.full.store(true, Ordering::SeqCst);
-    let started = Instant::now();
+    let broker = Broker::with_two_workers(LONG);
+    broker.register(STUCK, 20);
+    broker.register(HEALTHY, 20);
+    let start = Instant::now();
+    broker.stall(&broker.stuck, start, 1, 0);
+    let mut closed = Vec::new();
 
     // Act
-    while broker.stuck.closes.load(Ordering::SeqCst) == 0 {
-        assert!(started.elapsed() < Duration::from_secs(30), "never closed");
-        broker.sweep();
-        let call = broker.call();
-        broker.complete(HEALTHY, call);
+    for second in 1..=5 {
+        broker.stuck.full.store(false, Ordering::SeqCst);
+        let [_small, _other_small] = [broker.call(), broker.call()];
+        broker.stuck.full.store(true, Ordering::SeqCst);
+        let [_large, _other_large] = [broker.call(), broker.call()];
+        closed.push(broker.closed_at(start + Duration::from_secs(second)));
     }
 
     // Assert
-    assert!(started.elapsed() >= timeout);
-    assert_eq!(broker.healthy.closes.load(Ordering::SeqCst), 0);
+    let taken = broker.stuck.calls.lock().len();
+    let refused = broker.stuck.offered.load(Ordering::SeqCst) - taken;
+    assert_eq!([taken, refused], [5, 5]);
+    assert_eq!(closed[..4], [[false, false]; 4]);
+    assert_eq!(closed[4], [true, false]);
+}
+
+#[test]
+fn should_close_a_worker_that_stopped_reading_when_no_call_comes() {
+    // Arrange
+    let broker = Broker::with_two_workers(LONG);
+    let start = Instant::now();
+    broker.stall(&broker.stuck, start, 1, 0);
+
+    // Act
+    let before = broker.closed_at(start + LIMIT - MOMENT);
+    let after = broker.closed_at(start + LIMIT);
+
+    // Assert
+    assert_eq!([before, after], [[false, false], [true, false]]);
+}
+
+#[test]
+fn should_keep_a_slow_worker_whose_connection_takes_data_now_and_then() {
+    // Arrange
+    let broker = Broker::with_two_workers(LONG);
+    broker.stuck.full.store(true, Ordering::SeqCst);
+    let start = Instant::now();
+
+    // Act
+    let closed: Vec<_> = (1..20)
+        .map(|round| {
+            let call = broker.call();
+            broker.complete(HEALTHY, call);
+            let took_data = start + LIMIT * round;
+            broker.stall(&broker.stuck, took_data, usize::MAX, 0);
+            broker.closed_at(took_data + LIMIT - MOMENT)
+        })
+        .collect();
+
+    // Assert
+    assert_eq!(closed, [[false, false]; 19]);
+}
+
+#[test]
+fn should_count_an_answer_as_a_sign_that_the_worker_reads() {
+    // Arrange
+    let broker = Broker::with_two_workers(LONG);
+    let start = Instant::now();
+    broker.stall(&broker.stuck, start, 1, 0);
+    let call = broker.call();
+    std::thread::sleep(MOMENT);
+    broker.complete(STUCK, call);
+
+    // Act
+    let after_the_stall = broker.closed_at(start + LIMIT);
+    let after_the_answer = broker.closed_at(Instant::now() + LIMIT);
+
+    // Assert
+    assert_eq!(
+        [after_the_stall, after_the_answer],
+        [[false, false], [true, false]]
+    );
+}
+
+#[test]
+fn should_free_short_memory_sooner_by_closing_the_worker_that_holds_the_most() {
+    // Arrange
+    let broker = Broker::with_two_workers(LONG);
+    let start = Instant::now();
+    broker.stall(&broker.stuck, start, 5, 4);
+    broker.stall(&broker.healthy, start, 3, 4);
+
+    // Act
+    let before = broker.closed_at(start + SHORT_LIMIT - MOMENT);
+    let after = broker.closed_at(start + SHORT_LIMIT);
+
+    // Assert
+    assert_eq!([before, after], [[false, false], [true, false]]);
+}
+
+#[test]
+fn should_not_free_short_memory_by_closing_a_worker_that_reads() {
+    // Arrange
+    let broker = Broker::with_two_workers(LONG);
+    let start = Instant::now();
+    broker.stall(&broker.stuck, start, 3, 4);
+    broker.stall(&broker.healthy, start + MOMENT, 5, 4);
+
+    // Act
+    let closed = broker.closed_at(start + SHORT_LIMIT);
+
+    // Assert
+    assert_eq!(closed, [true, false]);
 }
 
 #[test]

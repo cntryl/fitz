@@ -2,13 +2,15 @@ mod connection;
 mod domain_deliveries;
 mod frame_loop;
 mod rejection;
+mod write_progress;
 pub(crate) use connection::MAX_IN_FLIGHT;
+pub(crate) use write_progress::ObservedWrites;
 
 use crate::observability as obs;
 use crate::protocol::frame_context::FrameContext;
 use crate::runtime::envelope::Envelope;
 use crate::runtime::router::DeliveryError;
-use crate::runtime::router::MailboxSink;
+use crate::runtime::router::{MailboxSink, WriteStall};
 use crate::runtime::EncodedClientFrame;
 
 use bytes::Bytes;
@@ -22,6 +24,7 @@ pub struct SessionOutboundSink {
     tx: mpsc::Sender<Bytes>,
     close_signal: Option<tokio::sync::watch::Sender<Option<&'static str>>>,
     frame_loop: frame_loop::FrameLoopClock,
+    write_progress: std::sync::Arc<write_progress::WriteProgress>,
     /// The largest message, header included, this sink will frame: the same
     /// limit HELLO advertised to the client.
     max_message_bytes: usize,
@@ -36,6 +39,7 @@ impl SessionOutboundSink {
             tx,
             close_signal: None,
             frame_loop: frame_loop::FrameLoopClock::default(),
+            write_progress: std::sync::Arc::default(),
             max_message_bytes: DEFAULT_MAX_MESSAGE_BYTES,
             buffer_budget: super::buffer_budget::BufferBudget::default(),
         }
@@ -51,6 +55,12 @@ impl SessionOutboundSink {
     pub(crate) fn with_buffer_budget(mut self, budget: super::buffer_budget::BufferBudget) -> Self {
         self.buffer_budget = budget;
         self
+    }
+
+    /// Wraps this session's connection, so that [`MailboxSink::write_stall`]
+    /// knows whether it takes what the broker writes.
+    pub(crate) fn observe_writes<S>(&self, connection: S) -> ObservedWrites<S> {
+        ObservedWrites::new(connection, self.write_progress.clone())
     }
 
     /// Counts a frame as waiting for this session's frame loop from now on.
@@ -83,6 +93,7 @@ impl SessionOutboundSink {
                 tx,
                 close_signal: Some(close_signal),
                 frame_loop: frame_loop::FrameLoopClock::default(),
+                write_progress: std::sync::Arc::default(),
                 max_message_bytes: DEFAULT_MAX_MESSAGE_BYTES,
                 buffer_budget: super::buffer_budget::BufferBudget::default(),
             },
@@ -220,6 +231,14 @@ impl MailboxSink for SessionOutboundSink {
 
     fn unfinished_frames_since(&self) -> Option<Instant> {
         self.frame_loop.unfinished_since()
+    }
+
+    fn write_stall(&self) -> Option<WriteStall> {
+        Some(WriteStall {
+            since: self.write_progress.stalled_since()?,
+            held_bytes: self.buffer_budget.held_bytes(),
+            memory_shortfall: self.buffer_budget.shared_shortfall(),
+        })
     }
 }
 
@@ -395,6 +414,13 @@ impl SessionOutboundSink {
         }
     }
 
+    fn full(&self) -> DeliveryError {
+        DeliveryError::MailboxFull {
+            capacity: self.tx.max_capacity(),
+            current_len: self.tx.max_capacity() - self.tx.capacity(),
+        }
+    }
+
     fn queue_frame(
         &self,
         session_id: u64,
@@ -405,10 +431,7 @@ impl SessionOutboundSink {
         let metrics_enabled = obs::hot_path_metrics_enabled();
         let bytes = self.buffer_budget.wrap(bytes.clone()).map_err(|reason| {
             warn!(session_id, reason, "Outbound byte admission refused frame");
-            DeliveryError::MailboxFull {
-                capacity: self.tx.max_capacity(),
-                current_len: self.tx.max_capacity() - self.tx.capacity(),
-            }
+            self.full()
         })?;
 
         trace!(

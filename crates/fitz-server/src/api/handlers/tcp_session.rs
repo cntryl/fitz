@@ -74,7 +74,7 @@ async fn write_tcp_frames<W: AsyncWrite + Unpin>(
 }
 
 fn spawn_tcp_writer_task(
-    mut write_half: tokio::net::tcp::OwnedWriteHalf,
+    write_half: tokio::net::tcp::OwnedWriteHalf,
     mut outbound_rx: tokio::sync::mpsc::Receiver<Bytes>,
     session_id: u64,
     runtime: Arc<crate::boot::Runtime>,
@@ -83,6 +83,7 @@ fn spawn_tcp_writer_task(
 ) -> tokio::task::JoinHandle<Result<(), String>> {
     tokio::spawn(async move {
         tracing::debug!(session_id, "TCP outbound writer task started");
+        let mut write_half = outbound_sink.observe_writes(write_half);
         let mut write_buf = Vec::with_capacity(WRITE_BUF_INIT_CAPACITY);
         while let Some(frame) = outbound_rx.recv().await {
             tracing::debug!(

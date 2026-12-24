@@ -148,25 +148,3 @@ proptest! {
         prop_assert_eq!(matched, checked_one_by_one);
     }
 }
-
-#[test]
-fn should_count_refusals_as_one_run_only_while_calls_keep_coming() {
-    // Arrange
-    let limit = std::time::Duration::from_secs(30);
-    let start = std::time::Instant::now();
-    let refusals = |seconds: &[u64]| {
-        let mut table = RegistrationTable::new();
-        seconds
-            .iter()
-            .map(|at| table.record_refusal(7, start + std::time::Duration::from_secs(*at), limit))
-            .collect::<Vec<_>>()
-    };
-
-    // Act
-    let steady = refusals(&[0, 20, 29, 30]);
-    let interrupted = refusals(&[0, 20, 51, 80, 81]);
-
-    // Assert
-    assert_eq!(steady, [false, false, false, true]);
-    assert_eq!(interrupted, [false, false, false, false, true]);
-}

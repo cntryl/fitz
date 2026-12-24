@@ -1,7 +1,9 @@
 use super::*;
 use crate::runtime::routing::{session_inbox_address, RouteFamily};
 use crate::runtime::SessionCloseRequest;
+use futures_util::FutureExt;
 use std::sync::Arc;
+use tokio::io::AsyncWriteExt;
 
 #[test]
 fn should_share_outbound_byte_limit_until_the_transport_releases_the_frame() {
@@ -198,4 +200,52 @@ fn should_close_the_worker_session_when_a_cancellation_cannot_be_delivered() {
     // Assert
     assert!(matches!(refused, Err(DeliveryError::MailboxFull { .. })));
     assert!(close.borrow().is_some());
+}
+
+fn rpc_call(body: usize) -> Envelope {
+    let family = RouteFamily::new(1);
+    let call = crate::domains::rpc::protocol::RpcRequest::new(
+        family,
+        uuid::Uuid::new_v4(),
+        crate::runtime::routing::Route::new("rpc://acme/work/jobs/run"),
+        Bytes::from(vec![7; body]),
+    );
+    Envelope::new(
+        session_inbox_address(family, 1),
+        crate::domains::rpc::RpcWorkerRequestDelivery::new(1, family, call, 1_000),
+    )
+}
+
+#[test]
+fn should_leave_memory_for_everyone_else_however_many_workers_stopped_reading() {
+    // Arrange
+    const CALL: usize = 256 * 1024;
+    let config = crate::api::ingress::IngressConfig::default();
+    let session = || {
+        let (tx, unread) = mpsc::channel(1_000);
+        let sink = SessionOutboundSink::new(tx).with_buffer_budget(config.session_buffer_budget());
+        (sink, unread)
+    };
+    let stuck: Vec<_> = (0..40)
+        .map(|_| {
+            let (worker, unread) = session();
+            let (connection, peer) = tokio::io::duplex(1);
+            let mut connection = worker.observe_writes(connection);
+            assert!(connection.write_all(&[0; 2]).now_or_never().is_none());
+            (worker, unread, peer)
+        })
+        .collect();
+
+    // Act
+    for (worker, ..) in &stuck {
+        while worker.deliver(rpc_call(CALL)).is_ok() {}
+    }
+    let (caller, _unread) = session();
+    let answer = caller.send_message(2, 303, None, &[0; CALL]);
+    let (worker, _unread) = session();
+    let call = worker.deliver(rpc_call(CALL));
+
+    // Assert
+    assert!(stuck[0].0.buffer_budget.held_bytes() > CALL);
+    assert_eq!([answer, call], [Ok(()), Ok(())]);
 }

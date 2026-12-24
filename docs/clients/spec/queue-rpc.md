@@ -545,9 +545,15 @@ A call that a worker's full outbound queue cannot take goes to the next worker
 with free credit. If the other workers of the route are only out of credit, the
 call waits for them. The worker keeps its session and its other calls. The
 broker gives its calls to other workers until it sends a RESPONSE or a cleanup
-acknowledgment, or until the next timeout sweep, at most 250 ms later. A worker
-that is offered calls for a whole RPC timeout and neither takes nor answers one
-has stopped reading, and the broker closes its connection.
+acknowledgment, or until the next timeout sweep, at most 250 ms later.
+
+A worker must keep reading while it works on calls. The broker closes a worker
+connection that takes no data for 5 seconds although some waits for it, if the
+worker sends no RESPONSE or cleanup acknowledgment in that time either. A worker
+that reads slowly stays connected. While the memory for buffered frames is
+short, the limit is 1 second, and the broker closes the workers that hold the
+most of it first. The calls of a closed worker end with code 6050. See
+[transport byte admission](../../operations/resource-limits.md#transport-byte-admission).
 
 A REQUEST with a readable UUID whose payload cannot be decoded receives
 terminal 303/code 6008. When the payload decodes and only its route is wrong
