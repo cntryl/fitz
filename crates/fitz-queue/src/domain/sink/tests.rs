@@ -11,6 +11,7 @@ mod actor_delivery;
 mod admin_observation;
 mod backlog_view;
 mod busy_family;
+mod dead_letter_answers;
 mod dead_letter_view;
 mod routing_watch_and_admin;
 use routing_watch_and_admin::*;

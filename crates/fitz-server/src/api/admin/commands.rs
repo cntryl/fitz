@@ -47,7 +47,9 @@ pub(crate) fn queue_dead_letter(
     operation: QueueDeadLetterOperation,
 ) -> Result<bool, QueueDeadLetterError> {
     let family = RouteFamily::try_from(family).map_err(|_| {
-        QueueDeadLetterError::Failed("Route family exceeds the supported u32 range".to_string())
+        QueueDeadLetterError::NothingChanged(
+            "Route family exceeds the supported u32 range".to_string(),
+        )
     })?;
     match operation {
         QueueDeadLetterOperation::Replay => {

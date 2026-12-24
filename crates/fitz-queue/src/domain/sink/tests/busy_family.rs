@@ -3,7 +3,39 @@
 
 use super::client_bench::*;
 use super::*;
+use crate::domain::sink::model::QueueDomainCommand;
 use crate::domain::{MessageId, QueueDeadLetterError};
+
+/// Keep the family busy until something is sent on the returned channel.
+fn occupy(bench: &Bench) -> crossbeam_channel::Sender<()> {
+    let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
+    let (leave_tx, leave_rx) = crossbeam_channel::bounded::<()>(1);
+    let (reply_tx, _reply_rx) = crossbeam_channel::bounded(1);
+    enqueue_control(
+        bench,
+        QueueDomainCommand::InspectForTests(
+            Box::new(move |_| {
+                entered_tx.send(()).expect("test waits");
+                let _ = leave_rx.recv();
+            }),
+            reply_tx,
+        ),
+    )
+    .expect("occupy the family");
+    entered_rx.recv().expect("family is busy");
+    leave_tx
+}
+
+fn enqueue_control(
+    bench: &Bench,
+    command: QueueDomainCommand,
+) -> Result<(), fitz_core::runtime::FamilyActorEnqueueError> {
+    bench.sink.family_runtime.try_enqueue(
+        bench.family,
+        fitz_core::runtime::FamilyActorLane::Control,
+        command,
+    )
+}
 
 #[test]
 fn should_admit_an_idle_family_while_another_family_has_a_request_in_flight() {
@@ -81,25 +113,7 @@ fn should_report_an_unknown_outcome_when_a_busy_family_purges_a_dead_letter_late
         actor.process_expired_timers();
         state.actor_registry.insert_for_tests(&seeded, actor);
     });
-    let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
-    let (leave_tx, leave_rx) = crossbeam_channel::bounded::<()>(1);
-    let (reply_tx, _reply_rx) = crossbeam_channel::bounded(1);
-    bench
-        .sink
-        .family_runtime
-        .try_enqueue(
-            family,
-            fitz_core::runtime::FamilyActorLane::Control,
-            crate::domain::sink::model::QueueDomainCommand::InspectForTests(
-                Box::new(move |_| {
-                    entered_tx.send(()).expect("test waits");
-                    let _ = leave_rx.recv();
-                }),
-                reply_tx,
-            ),
-        )
-        .expect("occupy the family");
-    entered_rx.recv().expect("family is busy");
+    let leave_tx = occupy(&bench);
 
     // Act
     let answer = bench.sink.purge_dead_letter(&key, MessageId::new(1));
@@ -127,4 +141,33 @@ fn should_report_that_nothing_changed_when_the_family_has_stopped() {
         matches!(answer, Err(QueueDeadLetterError::NotStarted(_))),
         "{answer:?}"
     );
+}
+
+#[test]
+fn should_report_that_nothing_changed_when_the_family_is_full() {
+    // Arrange
+    let bench = Bench::new();
+    let leave_tx = occupy(&bench);
+    let (reply_tx, _reply_rx) = crossbeam_channel::unbounded();
+    let fill = || {
+        enqueue_control(
+            &bench,
+            QueueDomainCommand::RefreshAdminSnapshotIfDirty(reply_tx.clone()),
+        )
+    };
+    let full = std::iter::repeat_with(fill).find_map(Result::err);
+
+    // Act
+    let answer = bench
+        .sink
+        .replay_dead_letter(&bench.key(ROUTE), MessageId::new(1));
+
+    // Assert
+    leave_tx.send(()).expect("family waits");
+    let message = answer.expect_err("family is full").to_string();
+    assert_eq!(
+        full,
+        Some(fitz_core::runtime::FamilyActorEnqueueError::ControlLaneFull)
+    );
+    assert!(message.contains("nothing changed"), "{message}");
 }

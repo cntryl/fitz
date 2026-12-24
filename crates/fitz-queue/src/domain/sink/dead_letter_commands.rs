@@ -5,33 +5,39 @@ use crate::domain::actor::QUEUE_ACTOR_REPLY_TIMEOUT;
 use crate::domain::{MessageId, QueueKey};
 use fitz_core::runtime::DeliveryError;
 
-/// Why a replay or purge has no result.
+/// Why a replay or purge has no result. The text of each error says whether
+/// the message can have changed.
 #[derive(Debug, PartialEq, Eq)]
 pub enum QueueDeadLetterError {
     DomainUnavailable,
     /// The family did not take the command, so nothing changed.
     NotStarted(DeliveryError),
-    /// The family took the command but did not answer in time. It may still
-    /// carry it out.
+    /// The family did not answer in time and may still carry out the command,
+    /// or storage did not confirm the change.
     OutcomeUnknown,
-    Failed(String),
+    /// The command failed before storage took the change, or storage refused
+    /// it.
+    NothingChanged(String),
 }
 
 impl std::fmt::Display for QueueDeadLetterError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::DomainUnavailable => formatter.write_str("Queue domain is not initialized"),
+            Self::DomainUnavailable => {
+                formatter.write_str("Queue domain is not initialized; nothing changed")
+            }
             Self::NotStarted(error) => write!(
                 formatter,
                 "Queue dead-letter command was not started; nothing changed: {error}"
             ),
-            Self::OutcomeUnknown => write!(
-                formatter,
-                "Queue dead-letter outcome is unknown: no answer within {}ms, and the command may \
-                 still be carried out; inspect the message before trying again",
-                QUEUE_ACTOR_REPLY_TIMEOUT.as_millis()
+            Self::OutcomeUnknown => formatter.write_str(
+                "Queue dead-letter outcome is unknown: the change was not confirmed and may still \
+                 take effect; inspect the message before trying again",
             ),
-            Self::Failed(message) => formatter.write_str(message),
+            Self::NothingChanged(reason) => write!(
+                formatter,
+                "Queue dead-letter command failed; nothing changed: {reason}"
+            ),
         }
     }
 }
@@ -75,7 +81,7 @@ impl QueueDomain {
         &self,
         key: &QueueKey,
         build_command: impl FnOnce(
-            crossbeam_channel::Sender<Result<bool, String>>,
+            crossbeam_channel::Sender<Result<bool, QueueDeadLetterError>>,
         ) -> QueueDomainCommand,
     ) -> Result<bool, QueueDeadLetterError> {
         let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
@@ -93,11 +99,10 @@ impl QueueDomain {
             .and_then(|()| {
                 reply_rx
                     .recv_timeout(QUEUE_ACTOR_REPLY_TIMEOUT)
-                    .map_err(|_| QueueDeadLetterError::OutcomeUnknown)
+                    .unwrap_or(Err(QueueDeadLetterError::OutcomeUnknown))
             })
             .inspect_err(|error| {
                 tracing::warn!(domain = "queue", queue = ?key, error = %error, "Queue dead-letter command has no result");
-            })?
-            .map_err(QueueDeadLetterError::Failed)
+            })
     }
 }

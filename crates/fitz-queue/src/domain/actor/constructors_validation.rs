@@ -47,6 +47,10 @@ impl QueueActor {
         max_attempts: Option<u32>,
         dedup_store: Arc<crate::utils::idempotency::DedupStore>,
     ) -> Result<Self, String> {
+        #[cfg(test)]
+        if super::FAIL_NEXT_QUEUE_LOAD.with(|cell| cell.replace(false)) {
+            return Err("Injected queue load failure".to_string());
+        }
         Self::try_with_clock(
             family,
             queue_key,
@@ -55,6 +59,11 @@ impl QueueActor {
             max_attempts,
             dedup_store,
         )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fail_next_queue_load_for_tests() {
+        super::FAIL_NEXT_QUEUE_LOAD.with(|cell| cell.set(true));
     }
 
     /// Construct a Queue actor with best-effort persistence.

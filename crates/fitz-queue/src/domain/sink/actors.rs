@@ -4,6 +4,7 @@ use super::model::{
     QueueFamilyState, StoredQueues, QUEUE_ACTOR_IDLE_TTL, QUEUE_DUE_BATCH_SIZE,
     QUEUE_IDLE_SWEEP_BATCH_SIZE,
 };
+use super::QueueDeadLetterError;
 use crate::domain::{MessageId, QueueActor, QueueKey};
 use std::sync::Arc;
 use std::time::Instant;
@@ -372,7 +373,7 @@ impl QueueFamilyState {
         &mut self,
         key: &QueueKey,
         id: MessageId,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, QueueDeadLetterError> {
         self.change_dead_letter(key, |actor| actor.replay_dead_letter(id))
     }
 
@@ -385,7 +386,7 @@ impl QueueFamilyState {
         &mut self,
         key: &QueueKey,
         id: MessageId,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, QueueDeadLetterError> {
         self.change_dead_letter(key, |actor| actor.purge_dead_letter(id))
     }
 
@@ -393,9 +394,35 @@ impl QueueFamilyState {
         &mut self,
         key: &QueueKey,
         change: impl FnOnce(&mut QueueActor) -> Result<bool, String>,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, QueueDeadLetterError> {
         let was_warm = self.actor_registry.is_warm(key);
-        let result = self.with_actor(key, change)?;
+        let mut result = None;
+        let access = self.with_actor(key, |actor| {
+            result = Some(change(actor).map_err(|error| {
+                if !actor.storage_outcome_is_unknown() {
+                    // Midge reports a commit that may have been applied as an
+                    // unknown outcome. Any other failure left no change.
+                    return QueueDeadLetterError::NothingChanged(error);
+                }
+                tracing::warn!(
+                    queue = ?key,
+                    error_reason = %error,
+                    "Storage did not confirm a dead-letter change"
+                );
+                QueueDeadLetterError::OutcomeUnknown
+            }));
+        });
+        let Some(result) = result else {
+            let error = access.err().unwrap_or_default();
+            return Err(QueueDeadLetterError::NothingChanged(error));
+        };
+        if let Err(error) = access {
+            tracing::error!(
+                queue = ?key,
+                error_reason = %error,
+                "Failed to reconstruct queue actor after unknown commit outcome"
+            );
+        }
         if matches!(result, Ok(true)) {
             self.mark_fast_flush_dirty(key.family);
         }

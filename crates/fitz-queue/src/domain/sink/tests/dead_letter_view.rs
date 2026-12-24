@@ -31,7 +31,7 @@ fn store_with_dead_letters(dead_letters: usize) -> Arc<cntryl_midge::Engine> {
 }
 
 /// A restarted broker that has loaded the queue and shown all dead letters.
-fn restarted_with_dead_letters(dead_letters: usize) -> (Bench, Client) {
+pub(super) fn restarted_with_dead_letters(dead_letters: usize) -> (Bench, Client) {
     let bench = Bench::on(store_with_dead_letters(dead_letters));
     let client = bench.client(3);
     bench.call(&client, RESERVE, encode_queue_reserve(ROUTE, 30, 1));
@@ -42,7 +42,7 @@ fn restarted_with_dead_letters(dead_letters: usize) -> (Bench, Client) {
     (bench, client)
 }
 
-fn shown_dead_letters(bench: &Bench) -> usize {
+pub(super) fn shown_dead_letters(bench: &Bench) -> usize {
     bench.sink.refresh_admin_snapshot_if_dirty();
     bench.read_model.queue_dead_letters(Some("acme")).len()
 }

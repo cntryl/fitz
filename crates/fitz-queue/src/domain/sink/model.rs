@@ -140,7 +140,7 @@ pub(super) enum QueueDomainCommand {
     ReplayDeadLetter(
         QueueKey,
         MessageId,
-        crossbeam_channel::Sender<Result<bool, String>>,
+        crossbeam_channel::Sender<Result<bool, super::QueueDeadLetterError>>,
     ),
     InspectDeadLetter(
         QueueKey,
@@ -152,7 +152,7 @@ pub(super) enum QueueDomainCommand {
     PurgeDeadLetter(
         QueueKey,
         MessageId,
-        crossbeam_channel::Sender<Result<bool, String>>,
+        crossbeam_channel::Sender<Result<bool, super::QueueDeadLetterError>>,
     ),
     PanicForFailpoint,
     #[cfg(test)]

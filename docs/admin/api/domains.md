@@ -298,7 +298,7 @@ POST /api/v1/queue/realms/{realm}/areas/{area}/resources/{resource}/dead-letters
 ```
 `family` is required for destructive queue actions because queue identity includes route family. On success the retained DLQ row is moved back to ready state, its attempts counter resets, and the endpoint returns `204 No Content`.
 
-Replay and purge return `503` when they have no result, and the message says which case it is. If the outcome is unknown, the queue did not answer in time and may still carry out the command: check the message before you repeat it, because a second replay can deliver it twice. If the command was not started, nothing changed.
+Replay and purge return `503` when they have no result, and the message says which case it is. If the outcome is unknown, the queue did not answer in time or storage did not confirm the change, so it may still take effect: check the message before you repeat the command, because a second replay can deliver it twice. If the command was not started, or failed before storage took the change, nothing changed.
 
 #### Purge Queue Dead Letter
 ```
