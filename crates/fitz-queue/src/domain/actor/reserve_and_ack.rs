@@ -176,9 +176,8 @@ impl QueueActor {
             ) {
                 ReserveWireBudgetDecision::Reserve(bytes) => bytes,
                 ReserveWireBudgetDecision::Skip => continue,
-                ReserveWireBudgetDecision::Failed => break,
-                ReserveWireBudgetDecision::Stop => {
-                    budget_exhausted = true;
+                decision => {
+                    budget_exhausted = decision == ReserveWireBudgetDecision::Stop;
                     break;
                 }
             };

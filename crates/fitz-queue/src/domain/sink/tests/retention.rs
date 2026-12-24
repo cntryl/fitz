@@ -184,13 +184,14 @@ impl fitz_core::runtime::clock::Clock for EarlierClock {
 /// messages expire.
 fn unloaded_backlog_that_expired() -> Bench {
     let left = Duration::from_secs(3);
+    let one_hour_without_left = Duration::from_secs(60 * 60 - 3);
     let store = crate::testkit::create_test_engine_with_cfs(vec![1]);
     let family = RouteFamily::new(1);
     let mut writer = QueueActor::with_clock(
         family,
         QueueKey::from_route(family, &Route::new(ROUTE)).expect("queue key"),
         store.clone(),
-        Box::new(EarlierClock(Duration::from_hours(1) - left)),
+        Box::new(EarlierClock(one_hour_without_left)),
         None,
         crate::utils::idempotency::default_dedup_store(),
     );

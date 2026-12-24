@@ -155,7 +155,7 @@ fn should_report_that_nothing_changed_when_the_family_is_full() {
             QueueDomainCommand::RefreshAdminSnapshotIfDirty(reply_tx.clone()),
         )
     };
-    let full = std::iter::repeat_with(fill).find_map(Result::err);
+    let refused = std::iter::repeat_with(fill).find_map(Result::err);
 
     // Act
     let answer = bench
@@ -166,7 +166,7 @@ fn should_report_that_nothing_changed_when_the_family_is_full() {
     leave_tx.send(()).expect("family waits");
     let message = answer.expect_err("family is full").to_string();
     assert_eq!(
-        full,
+        refused,
         Some(fitz_core::runtime::FamilyActorEnqueueError::ControlLaneFull)
     );
     assert!(message.contains("nothing changed"), "{message}");
