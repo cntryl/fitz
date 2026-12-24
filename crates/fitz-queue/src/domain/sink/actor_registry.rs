@@ -19,7 +19,8 @@ use std::time::{Duration, Instant};
 pub(super) struct QueueActorRegistry {
     max_attempts: Option<std::num::NonZeroU32>,
     retention: crate::domain::retention::QueueRetention,
-    actors: HashMap<Arc<QueueKey>, WarmQueueActor>,
+    /// Boxed, because a map keeps the room for the most entries it ever had.
+    actors: HashMap<Arc<QueueKey>, Box<WarmQueueActor>>,
     stored: HashMap<Arc<QueueKey>, StoredQueue>,
     stored_ages: StoredAges,
     pub(super) availability: Availability,
@@ -260,14 +261,14 @@ impl QueueActorRegistry {
         let place = self.join_rotation(key.clone());
         self.actors.insert(
             key.clone(),
-            WarmQueueActor {
+            Box::new(WarmQueueActor {
                 key,
                 actor,
                 last_used: Instant::now(),
                 place,
                 announced,
                 listing,
-            },
+            }),
         );
     }
 
@@ -371,7 +372,7 @@ impl QueueActorRegistry {
 
     #[cfg(test)]
     pub(super) fn get(&self, key: &QueueKey) -> Option<&WarmQueueActor> {
-        self.actors.get(key)
+        self.actors.get(key).map(|warm| &**warm)
     }
 
     pub(super) fn get_mut(&mut self, key: &QueueKey) -> Option<QueueActorMut<'_>> {
@@ -414,7 +415,7 @@ impl QueueActorRegistry {
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = (&QueueKey, &WarmQueueActor)> {
-        self.actors.iter().map(|(key, actor)| (&**key, actor))
+        self.actors.iter().map(|(key, actor)| (&**key, &**actor))
     }
 
     pub(super) fn for_each_mut(&mut self, mut update: impl FnMut(&mut WarmQueueActor)) {
@@ -442,6 +443,15 @@ impl QueueActorRegistry {
     #[cfg(test)]
     pub(super) fn is_empty(&self) -> bool {
         self.actors.is_empty()
+    }
+
+    /// Bytes that the lists of queues take, without what they point to.
+    #[cfg(test)]
+    pub(super) fn list_bytes_for_tests(&self) -> usize {
+        fn bytes<K, V>(map: &HashMap<K, V>) -> usize {
+            map.capacity() * std::mem::size_of::<(K, V)>()
+        }
+        bytes(&self.actors) + bytes(&self.stored)
     }
 
     /// Queues that a wildcard RESERVE or SUBSCRIBE can find.

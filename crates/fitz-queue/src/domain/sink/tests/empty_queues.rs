@@ -224,6 +224,32 @@ fn should_give_back_the_room_for_messages_that_are_gone() {
     assert!(room(&bench) < 50, "room for {} entries", room(&bench));
 }
 
+/// Many names can hold a message at the same time, for example while no worker
+/// runs. The list that they were in stays as long as it was.
+#[test]
+fn should_keep_little_room_for_queues_that_left_memory() {
+    // Arrange
+    const NAMES: usize = 500;
+    let (bench, client) = bench_with_limit(0);
+    let jobs: Vec<_> = (0..NAMES)
+        .map(|name| route(&name.to_string()))
+        .map(|route| (lease(&bench, &client, &route), route))
+        .collect();
+
+    // Act
+    for ((id, token), route) in jobs {
+        bench.call(&client, COMPLETE, encode_queue_ack(&route, id, token));
+    }
+
+    // Assert
+    let (left, bytes) = bench.sink.inspect_family_for_tests(bench.family, |state| {
+        let registry = &state.actor_registry;
+        (registry.known_count(), registry.list_bytes_for_tests())
+    });
+    assert_eq!(left, 0);
+    assert!(bytes < NAMES * 100, "{bytes} bytes for {NAMES} names");
+}
+
 /// Names that left memory and names that came back must not make the rotation
 /// of the idle sweep longer.
 #[test]
