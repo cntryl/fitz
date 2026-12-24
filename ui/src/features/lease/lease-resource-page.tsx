@@ -68,7 +68,13 @@ function formatStateDetail(row: LeaseOwnershipSearchRow) {
 
 function LeaseOwnershipTable(props: { limit: number; rows: LeaseOwnershipSearchRow[] }) {
   const now = state(Date.now());
-  timer(1000, () => now.set(Date.now()), { when: documentVisible() });
+  timer(
+    1000,
+    () => {
+      now.set(Date.now());
+    },
+    { when: documentVisible() },
+  );
 
   // Detail folds under each value so the table fits every width without scrolling.
   const columns: readonly DataTableColumn<LeaseOwnershipSearchRow>[] = [

@@ -44,7 +44,9 @@ function openProvider(next: string) {
 }
 
 export default function Login() {
-  task(() => manageRoutePageContext("Sign in"));
+  task(() => {
+    manageRoutePageContext("Sign in");
+  });
 
   const signIn = createSignInMutation();
   const currentSession = createCurrentSessionQuery();
@@ -95,7 +97,13 @@ export default function Login() {
         ) : !stopped ? (
           <Spinner label="Opening sign-in provider" />
         ) : (
-          <Button variant="primary" width="full" onPress={() => openProvider(nextTarget)}>
+          <Button
+            variant="primary"
+            width="full"
+            onPress={() => {
+              openProvider(nextTarget);
+            }}
+          >
             {callbackFailed ? "Try again" : "Sign in"}
           </Button>
         )}
@@ -141,13 +149,22 @@ export default function Login() {
             title="No credentials required"
             description="There is no browser account session to create while admin access is open."
             actions={
-              <Button onPress={() => navigate(nextTarget, { history: "replace" })}>
+              <Button
+                onPress={() => {
+                  navigate(nextTarget, { history: "replace" });
+                }}
+              >
                 Continue to Fitz Admin
               </Button>
             }
           />
         ) : (
-          <Block as="form" direction="column" gap="xl" onSubmit={(event: Event) => void onSubmit(event)}>
+          <Block
+            as="form"
+            direction="column"
+            gap="xl"
+            onSubmit={(event: Event) => void onSubmit(event)}
+          >
             <Field>
               <Label for="username-field">Username</Label>
               <Input

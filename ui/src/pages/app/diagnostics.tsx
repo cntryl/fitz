@@ -194,18 +194,18 @@ export default function DiagnosticsPage() {
                   name="diagnostics-query"
                   type="search"
                   value={() => searchDraft()}
-                  onInput={(event: Event) =>
-                    setSearchDraft((event.target as HTMLInputElement).value)
-                  }
+                  onInput={(event: Event) => {
+                    setSearchDraft((event.target as HTMLInputElement).value);
+                  }}
                 />
               </div>
               <label class="domain-muted">
                 <input
                   type="checkbox"
                   checked={() => idDraft()}
-                  onChange={(event: Event) =>
-                    setIdDraft((event.target as HTMLInputElement).checked)
-                  }
+                  onChange={(event: Event) => {
+                    setIdDraft((event.target as HTMLInputElement).checked);
+                  }}
                 />{" "}
                 Exact ID
               </label>

@@ -76,7 +76,9 @@ function RowFilters({
           <Input
             id="kv-starts-with"
             value={() => startsWithDraft()}
-            onInput={(event: Event) => setStartsWithDraft((event.target as HTMLInputElement).value)}
+            onInput={(event: Event) => {
+              setStartsWithDraft((event.target as HTMLInputElement).value);
+            }}
           />
         </Block>
         <Block direction="column" gap="xs" width={{ base: "full", sm: "auto" }}>
@@ -86,7 +88,9 @@ function RowFilters({
             min={1}
             type="number"
             value={() => limitDraft()}
-            onInput={(event: Event) => setLimitDraft((event.target as HTMLInputElement).value)}
+            onInput={(event: Event) => {
+              setLimitDraft((event.target as HTMLInputElement).value);
+            }}
           />
         </Block>
         <Button type="submit">Apply filters</Button>
@@ -229,9 +233,9 @@ export default function KvResourcePage() {
                       id="kv-exact-key"
                       required
                       value={() => lookupKeyDraft()}
-                      onInput={(event: Event) =>
-                        setLookupKeyDraft((event.target as HTMLInputElement).value)
-                      }
+                      onInput={(event: Event) => {
+                        setLookupKeyDraft((event.target as HTMLInputElement).value);
+                      }}
                     />
                   </Block>
                   <div class="kv-encoding-controls" role="group" aria-label="Key encoding">
@@ -239,7 +243,9 @@ export default function KvResourcePage() {
                       type="button"
                       variant={lookupEncoding() === "utf8" ? "secondary" : "outline"}
                       aria-pressed={lookupEncoding() === "utf8"}
-                      onPress={() => setLookupEncoding("utf8")}
+                      onPress={() => {
+                        setLookupEncoding("utf8");
+                      }}
                     >
                       UTF-8
                     </Button>
@@ -247,7 +253,9 @@ export default function KvResourcePage() {
                       type="button"
                       variant={lookupEncoding() === "base64" ? "secondary" : "outline"}
                       aria-pressed={lookupEncoding() === "base64"}
-                      onPress={() => setLookupEncoding("base64")}
+                      onPress={() => {
+                        setLookupEncoding("base64");
+                      }}
                     >
                       Base64
                     </Button>

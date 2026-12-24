@@ -138,8 +138,12 @@ export default function StreamPage() {
                   : "No stream resources are currently visible."
               }
               metricColumns={area ? metrics : []}
-              onRowOpen={(entry) => navigate(rowHref(entry))}
-              onSearchChange={(value) => setRouteSearchQuery(ROUTE_SEARCH_QUERY_PARAM, value)}
+              onRowOpen={(entry) => {
+                navigate(rowHref(entry));
+              }}
+              onSearchChange={(value) => {
+                setRouteSearchQuery(ROUTE_SEARCH_QUERY_PARAM, value);
+              }}
               primaryHeader="Route"
               primaryText={(entry) => formatFitzRoute("stream", rowScope(entry))}
               rowHref={rowHref}
@@ -152,12 +156,22 @@ export default function StreamPage() {
             />
             <Block direction="row" gap="sm">
               {after ? (
-                <Button variant="outline" onPress={() => openPage()}>
+                <Button
+                  variant="outline"
+                  onPress={() => {
+                    openPage();
+                  }}
+                >
                   First page
                 </Button>
               ) : null}
               {page.next_after ? (
-                <Button variant="outline" onPress={() => openPage(page.next_after ?? undefined)}>
+                <Button
+                  variant="outline"
+                  onPress={() => {
+                    openPage(page.next_after ?? undefined);
+                  }}
+                >
                   Next page
                 </Button>
               ) : null}

@@ -180,8 +180,12 @@ export default function DomainResourceInventoryTable({
       domain={domain}
       emptyDescription={emptyDescription}
       metricColumns={metricColumns}
-      onRowOpen={(row) => navigate(resourceHref(row))}
-      onSearchChange={(value) => setRouteSearchQuery(routeSearchParam, value)}
+      onRowOpen={(row) => {
+        navigate(resourceHref(row));
+      }}
+      onSearchChange={(value) => {
+        setRouteSearchQuery(routeSearchParam, value);
+      }}
       rowHref={resourceHref}
       rows={rows}
       searchValue={searchQuery}

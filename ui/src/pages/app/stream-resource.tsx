@@ -56,7 +56,9 @@ function RecordFilters({ scope, fromOffset, limit, discriminator }: StreamRecord
             min={0}
             type="number"
             value={() => fromOffsetDraft()}
-            onInput={(event: Event) => setFromOffsetDraft((event.target as HTMLInputElement).value)}
+            onInput={(event: Event) => {
+              setFromOffsetDraft((event.target as HTMLInputElement).value);
+            }}
           />
         </Block>
         <Block direction="column" gap="xs" width={{ base: "full", sm: "auto" }}>
@@ -64,9 +66,9 @@ function RecordFilters({ scope, fromOffset, limit, discriminator }: StreamRecord
           <Input
             id="stream-discriminator"
             value={() => discriminatorDraft()}
-            onInput={(event: Event) =>
-              setDiscriminatorDraft((event.target as HTMLInputElement).value)
-            }
+            onInput={(event: Event) => {
+              setDiscriminatorDraft((event.target as HTMLInputElement).value);
+            }}
           />
         </Block>
         <Block direction="column" gap="xs" width={{ base: "full", sm: "auto" }}>
@@ -76,7 +78,9 @@ function RecordFilters({ scope, fromOffset, limit, discriminator }: StreamRecord
             min={1}
             type="number"
             value={() => limitDraft()}
-            onInput={(event: Event) => setLimitDraft((event.target as HTMLInputElement).value)}
+            onInput={(event: Event) => {
+              setLimitDraft((event.target as HTMLInputElement).value);
+            }}
           />
         </Block>
         <Button type="submit">Apply filters</Button>

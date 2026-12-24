@@ -53,7 +53,9 @@ export default function QueueDeadLetterTable({
                     variant="secondary"
                     aria-busy={pendingAction === "replay" && pendingMessageId === row.messageId}
                     aria-label={`Replay message ${row.messageId}`}
-                    onPress={() => onReplay(row)}
+                    onPress={() => {
+                      onReplay(row);
+                    }}
                     disabled={pendingMessageId === row.messageId}
                   >
                     <RefreshCwIcon size={15} />
@@ -67,7 +69,9 @@ export default function QueueDeadLetterTable({
                     variant="destructive"
                     aria-busy={pendingAction === "purge" && pendingMessageId === row.messageId}
                     aria-label={`Purge message ${row.messageId}`}
-                    onPress={() => onPurge(row)}
+                    onPress={() => {
+                      onPurge(row);
+                    }}
                     disabled={pendingMessageId === row.messageId}
                   >
                     <Trash2Icon size={15} />

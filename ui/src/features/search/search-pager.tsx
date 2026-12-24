@@ -20,7 +20,14 @@ export default function SearchPager({
   return (
     <Block direction="row" gap="sm" wrap={true}>
       <Show when={cursor}>
-        <Button type="button" variant="outline" size="sm" onPress={() => onPage()}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onPress={() => {
+            onPage();
+          }}
+        >
           First page
         </Button>
       </Show>
@@ -30,7 +37,9 @@ export default function SearchPager({
             type="button"
             variant="outline"
             size="sm"
-            onPress={() => onPage(domain.domain as AdminSearchDomain, domain.nextCursor)}
+            onPress={() => {
+              onPage(domain.domain as AdminSearchDomain, domain.nextCursor);
+            }}
           >
             Next {searchDomainLabel(domain.domain)} results
           </Button>

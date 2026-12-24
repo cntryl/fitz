@@ -93,9 +93,9 @@ export default function InventorySearch({
       </ul>
       <SearchPager
         cursor={cursor}
-        onPage={(_domain, next) =>
-          updateRouteQuery({ [SEARCH_CURSOR_QUERY_PARAM]: next ?? null }, { history: "replace" })
-        }
+        onPage={(_domain, next) => {
+          updateRouteQuery({ [SEARCH_CURSOR_QUERY_PARAM]: next ?? null }, { history: "replace" });
+        }}
         search={answer}
       />
     </Block>

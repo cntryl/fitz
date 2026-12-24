@@ -114,7 +114,9 @@ export default function HealthTrends({
               variant="outline"
               data-attention={metric.key === "deadLetters" && count > 0 ? "true" : undefined}
               aria-pressed={isSelected(metric)}
-              onPress={() => selected.set(metric)}
+              onPress={() => {
+                selected.set(metric);
+              }}
             >
               <span>{metric.label}</span>
               <span class="overview-trend-value">

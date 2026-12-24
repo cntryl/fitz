@@ -83,7 +83,9 @@ export default function DataTable<Row>({
                   data-row-key={rowKey}
                   onClick={
                     onRowClick
-                      ? (event: MouseEvent) => onRowClick(row, index, rowKey, event)
+                      ? (event: MouseEvent) => {
+                          onRowClick(row, index, rowKey, event);
+                        }
                       : undefined
                   }
                 >

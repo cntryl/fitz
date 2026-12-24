@@ -9,7 +9,9 @@ import { formatUnknownError } from "@/shared/errors/format";
 export default function Logout() {
   const signOut = createSignOutMutation();
 
-  task(() => manageRoutePageContext("Sign out"));
+  task(() => {
+    manageRoutePageContext("Sign out");
+  });
   task(() => signOutAndRedirect());
 
   async function signOutAndRedirect() {

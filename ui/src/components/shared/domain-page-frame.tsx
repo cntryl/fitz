@@ -17,7 +17,9 @@ export function manageRoutePageContext(explicitTitle?: string) {
 }
 
 export default function DomainPageFrame({ children }: DomainPageFrameProps) {
-  task(() => manageRoutePageContext());
+  task(() => {
+    manageRoutePageContext();
+  });
 
   return (
     <Main

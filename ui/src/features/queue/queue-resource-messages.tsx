@@ -85,8 +85,12 @@ export default function QueueResourceMessages({
               truncated={list.truncated}
               onReload={() => void deadLettersQuery.refresh()}
               reloading={deadLettersQuery.refreshing}
-              onReplay={(message) => confirmation.set({ kind: "replay", message })}
-              onPurge={(message) => confirmation.set({ kind: "purge", message })}
+              onReplay={(message) => {
+                confirmation.set({ kind: "replay", message });
+              }}
+              onPurge={(message) => {
+                confirmation.set({ kind: "purge", message });
+              }}
               pendingAction={pending?.kind ?? null}
               pendingMessageId={pending?.message.messageId ?? null}
             />

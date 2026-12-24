@@ -104,7 +104,9 @@ export default function ScheduleOperationPage() {
             busy: runNow.pending,
             disabled: runNow.pending || !scheduleRow,
             label: runNow.pending ? "Running…" : "Run now",
-            onPress: () => setRunNowOpen(true),
+            onPress: () => {
+              setRunNowOpen(true);
+            },
           }}
           secondaryAction={{
             busy: query.refreshing,

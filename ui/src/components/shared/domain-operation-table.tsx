@@ -56,8 +56,12 @@ export default function DomainOperationTable<Row extends DomainOperationRow>({
       emptyDescription={emptyDescription}
       id={`${domain}-operations`}
       metricColumns={metricColumns}
-      onRowOpen={(row) => navigate(operationHref(row))}
-      onSearchChange={(value) => setRouteSearchQuery(ROUTE_SEARCH_QUERY_PARAM, value)}
+      onRowOpen={(row) => {
+        navigate(operationHref(row));
+      }}
+      onSearchChange={(value) => {
+        setRouteSearchQuery(ROUTE_SEARCH_QUERY_PARAM, value);
+      }}
       primaryHeader="Route"
       primaryText={routeText}
       rowHref={operationHref}

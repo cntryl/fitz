@@ -174,7 +174,9 @@ function OperatorNavigation({
         aria-controls="operator-sidebar-panel"
         aria-expanded={navigationOpen() ? "true" : "false"}
         aria-label="Navigation menu"
-        onPress={() => setNavigationOpen((open) => !open)}
+        onPress={() => {
+          setNavigationOpen((open) => !open);
+        }}
       >
         <MenuIcon size={16} />
         <span>Navigation</span>

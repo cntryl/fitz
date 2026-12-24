@@ -439,7 +439,9 @@ function MetricsShortcuts({
             class="metrics-shortcut"
             variant={filterValue === shortcut.query ? "outline" : "ghost"}
             aria-pressed={filterValue === shortcut.query}
-            onPress={() => setFilter(shortcut.query)}
+            onPress={() => {
+              setFilter(shortcut.query);
+            }}
           >
             {shortcut.label} ({formatNumber(shortcut.count)})
           </Button>
@@ -507,7 +509,9 @@ function sampleKey(row: MetricsSampleRow) {
 function MetricSamples({ families }: { families: MetricFamily[] }) {
   const filter = currentRoute().query.get("q") ?? "";
   const filterValue = filter.trim().toLowerCase();
-  const setFilter = (value: string) => updateRouteQuery({ q: value || null });
+  const setFilter = (value: string) => {
+    updateRouteQuery({ q: value || null });
+  };
   const sampleRows = buildRows(families, filterValue);
   const sampleCount = families.reduce((sum, family) => sum + family.samples.length, 0);
   const shortcutCards = buildSummaryShortcuts(families);
@@ -531,7 +535,9 @@ function MetricSamples({ families }: { families: MetricFamily[] }) {
               placeholder="Search metric families"
               type="search"
               value={filter}
-              onInput={(event: Event) => setFilter((event.target as HTMLInputElement).value)}
+              onInput={(event: Event) => {
+                setFilter((event.target as HTMLInputElement).value);
+              }}
             />
           </div>
 

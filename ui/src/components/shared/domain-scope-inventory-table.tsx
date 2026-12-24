@@ -45,7 +45,9 @@ export default function DomainScopeInventoryTable({
       emptyDescription={emptyDescription}
       id={`${domain}-inventory`}
       metricColumns={rows.length > 0 ? metricColumns : []}
-      onRowOpen={(row) => navigate(scopeHref(row))}
+      onRowOpen={(row) => {
+        navigate(scopeHref(row));
+      }}
       onSearchChange={onSearchChange}
       primaryHeader="Route"
       primaryText={(row) => formatFitzRoute(domain, { area: row.area, realm: row.realm })}

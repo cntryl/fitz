@@ -153,7 +153,9 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
                   emptyDescription={emptyDescription}
                   inventory={inventory.data}
                   metricColumns={metricColumns}
-                  onSearchChange={(value) => setRouteSearchQuery(ROUTE_SEARCH_QUERY_PARAM, value)}
+                  onSearchChange={(value) => {
+                    setRouteSearchQuery(ROUTE_SEARCH_QUERY_PARAM, value);
+                  }}
                   realm={realm}
                   rows={scopedRows}
                   searchValue={searchValue}

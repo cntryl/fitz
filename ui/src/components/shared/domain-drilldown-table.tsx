@@ -203,7 +203,9 @@ export default function DomainDrilldownTable<Row>({
         class="domain-sort-button"
         aria-label={`Sort by ${column.header}, ${directionLabel}`}
         title={`Sort by ${column.header}`}
-        onClick={() => setSortState({ columnId: column.id, direction: nextDirection })}
+        onClick={() => {
+          setSortState({ columnId: column.id, direction: nextDirection });
+        }}
       >
         <span>{column.header}</span>
         <SortIcon class="domain-sort-indicator" size={14} aria-hidden="true" />

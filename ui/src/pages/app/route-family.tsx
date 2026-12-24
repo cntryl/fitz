@@ -41,7 +41,9 @@ function RouteFamilyList({ routeFamilies }: { routeFamilies: RouteFamilyOption[]
 }
 
 export function RouteFamilyNotFoundPage() {
-  task(() => manageRoutePageContext("Route Family not found"));
+  task(() => {
+    manageRoutePageContext("Route Family not found");
+  });
 
   return (
     <Main
@@ -67,7 +69,9 @@ export function RouteFamilyNotFoundPage() {
 export default function RouteFamilySelectorPage() {
   const operator = useOperatorScope();
 
-  task(() => manageRoutePageContext("Select Route Family"));
+  task(() => {
+    manageRoutePageContext("Select Route Family");
+  });
 
   return (
     <Main
