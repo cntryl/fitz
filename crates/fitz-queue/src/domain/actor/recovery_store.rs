@@ -57,7 +57,7 @@ pub struct QueueStoreError {
 #[cfg(test)]
 std::thread_local! {
     static FAIL_NEXT_FLUSH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static NEXT_COMMIT_ERROR: std::cell::RefCell<Option<cntryl_midge::MidgeError>> = const { std::cell::RefCell::new(None) };
+    static NEXT_COMMIT_ERRORS: std::cell::RefCell<VecDeque<cntryl_midge::MidgeError>> = const { std::cell::RefCell::new(VecDeque::new()) };
     static UNREADABLE_KEY: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) };
     static NEXT_COMMIT_ERROR_AFTER_APPLY: std::cell::RefCell<Option<cntryl_midge::MidgeError>> = const { std::cell::RefCell::new(None) };
 }
@@ -237,14 +237,15 @@ impl QueueStore {
         FAIL_NEXT_FLUSH.with(|cell| cell.set(true));
     }
 
+    /// Called twice, it fails the next two commits in this order.
     #[cfg(test)]
     pub(crate) fn fail_next_commit_for_tests(error: cntryl_midge::MidgeError) {
-        NEXT_COMMIT_ERROR.with(|cell| *cell.borrow_mut() = Some(error));
+        NEXT_COMMIT_ERRORS.with_borrow_mut(|errors| errors.push_back(error));
     }
 
     #[cfg(test)]
     pub(crate) fn clear_commit_error_for_tests() {
-        NEXT_COMMIT_ERROR.with(|cell| *cell.borrow_mut() = None);
+        NEXT_COMMIT_ERRORS.with_borrow_mut(VecDeque::clear);
     }
 
     #[cfg(test)]

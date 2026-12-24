@@ -62,11 +62,19 @@ fn should_retry_ack_without_republishing_given_same_broker_ack_persist_failure()
     router.register(subscriber_address.clone(), subscriber_mailbox.clone());
     let admin_read_model = crate::control::admin::AdminReadModel::new();
     let sink = Arc::new(ScheduleDomain::new(
-        crate::domain::ScheduleStore::new(store),
+        crate::domain::ScheduleStore::new(store.clone()),
         router.clone(),
         admin_read_model,
     ));
     router.register_domain_pattern("schedule", sink.clone());
+    // The schedule is due again when a minute begins before the second scan.
+    let actor = crate::domain::ScheduleActor::new_with_clock(
+        family,
+        crate::domain::ScheduleStore::new(store),
+        fitz_storage::domains::WritePolicy::Buffered,
+        Arc::new(MockClock::new(1_700_000_010_000)),
+    );
+    sink.insert_actor_for_tests(family, actor);
 
     sink.deliver(Envelope::from_route(
         subscriber_address.clone(),

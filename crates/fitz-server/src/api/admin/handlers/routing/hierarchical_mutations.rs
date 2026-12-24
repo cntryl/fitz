@@ -171,7 +171,9 @@ mod run_now_error_tests {
     #[tokio::test]
     async fn should_report_run_now_enqueue_rejection_without_unknown_outcome_warning() {
         // Arrange
-        let error = ScheduleRunNowError::Enqueue(crate::runtime::DeliveryError::ActorStopped);
+        let error = ScheduleRunNowError::Enqueue(
+            crate::runtime::FamilyActorEnqueueError::TooManyAdminRequests,
+        );
 
         // Act
         let response = schedule_run_now_error_response(&error);
@@ -182,7 +184,8 @@ mod run_now_error_tests {
             .await
             .unwrap();
         let message = String::from_utf8(body.to_vec()).unwrap();
-        assert!(message.contains("enqueue failed"));
+        assert!(message.contains("no handoff was attempted"));
+        assert!(message.contains("too many admin requests"));
         assert!(!message.contains("outcome may be unknown"));
     }
 

@@ -220,8 +220,9 @@ impl Drop for SlowDrop {
     }
 }
 
-/// `stop` has dropped the first request of a lane and not yet the second, when
-/// a worker that looked whether the pool runs before `stop` takes the next.
+/// `stop` has dropped the first request of a lane and not yet the others, when
+/// a worker that looked whether the pool runs before `stop` takes the next. It
+/// meets one of them when it looks at the lanes, and one when it waits.
 #[test]
 fn should_take_nothing_after_a_dropped_request_when_a_worker_is_late() {
     // Arrange
@@ -231,7 +232,7 @@ fn should_take_nothing_after_a_dropped_request_when_a_worker_is_late() {
     let (dropping_tx, dropping_rx) = bounded(1);
     let (end_tx, end_rx) = bounded(1);
     let first = Some(SlowDrop(dropping_tx, end_rx));
-    for message in [first, None] {
+    for message in [first, None, None] {
         ingress
             .try_enqueue(family(1), FamilyActorLane::Normal, message)
             .expect("accepted");

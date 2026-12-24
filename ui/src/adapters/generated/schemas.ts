@@ -43,6 +43,7 @@ export type AdminSearchResult = {
 };
 
 export type AreaCollection = {
+  "next_cursor"?: string;
   "realm": string;
   "areas": Array<AreaEntry>;
 };
@@ -240,6 +241,7 @@ export type KvTransactionsList = {
 };
 
 export type LeaseResourceCollection = {
+  "next_cursor"?: string;
   "realm": string;
   "area": string;
   "resources": Array<LeaseResourceEntry>;
@@ -334,6 +336,7 @@ export type NoticeDeliveryObservationList = {
 };
 
 export type NoticeResourceCollection = {
+  "next_cursor"?: string;
   "realm": string;
   "area": string;
   "resources": Array<NoticeResourceEntry>;
@@ -410,6 +413,7 @@ export type QueueAgeBuckets = {
 };
 
 export type QueueAreaCollection = {
+  "next_cursor"?: string;
   "realm": string;
   "areas": Array<QueueAreaEntry>;
 };
@@ -484,6 +488,7 @@ export type QueueInflightList = {
 };
 
 export type QueueRealmCollection = {
+  "next_cursor"?: string;
   "realms": Array<QueueRealmEntry>;
 };
 
@@ -526,6 +531,7 @@ export type QueueRealmEntry = {
 };
 
 export type QueueResourceCollection = {
+  "next_cursor"?: string;
   "realm": string;
   "area": string;
   "resources": Array<QueueResourceEntry>;
@@ -600,6 +606,7 @@ export type QueueStats = {
 };
 
 export type RealmCollection = {
+  "next_cursor"?: string;
   "realms": Array<RealmEntry>;
 };
 
@@ -773,6 +780,7 @@ export type RpcPendingRequest = {
 };
 
 export type RpcResourceCollection = {
+  "next_cursor"?: string;
   "realm": string;
   "area": string;
   "resources": Array<RpcResourceEntry>;
@@ -892,6 +900,7 @@ export type ScheduleMissedObservationList = {
 };
 
 export type ScheduleResourceCollection = {
+  "next_cursor"?: string;
   "realm": string;
   "area": string;
   "resources": Array<ScheduleResourceEntry>;
