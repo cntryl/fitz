@@ -27,6 +27,14 @@ subscriber fails. A subscriber that misses a frame can therefore see a jump;
 other subscribers to the same selector can still see a contiguous sequence.
 Sequence gaps are hints of possible loss, not a durable delivery ledger.
 
+## Trace context
+
+A session that negotiated capability `5` gets the `trace_context` extension
+field if an APPEND of the commit had one. A notification announces a whole
+commit, so it carries the value of the first such event. READ returns the value
+of each event. See
+[stored trace contexts](extension-registry.md#stored-trace-contexts).
+
 ## SUBSCRIBE acknowledgment
 
 The request stays `[u32 BE pattern_len][bytes pattern]`. The successful

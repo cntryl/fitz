@@ -47,6 +47,9 @@ pub struct DomainPublishEvent {
     pub route: Route,
     /// Opaque payload bytes (domain-specific content, typically JSON)
     pub payload: Bytes,
+    /// Validated `trace_context` value of the request behind the event, for
+    /// the NOTIFY of a domain that delivers it
+    pub trace_context: Option<Bytes>,
 }
 
 impl DomainPublishEvent {
@@ -62,7 +65,15 @@ impl DomainPublishEvent {
             family_id,
             route,
             payload,
+            trace_context: None,
         }
+    }
+
+    /// Set the `trace_context` value to deliver with the event.
+    #[must_use]
+    pub fn with_trace_context(mut self, trace_context: Option<Bytes>) -> Self {
+        self.trace_context = trace_context;
+        self
     }
 }
 

@@ -70,6 +70,7 @@ pub(super) struct DeliveryJob {
     pub(super) cutoff: u64,
     pub(super) cursor: u64,
     pub(super) notify_payload: bytes::Bytes,
+    pub(super) trace_context: Option<bytes::Bytes>,
     parked_at: Option<(VisibilityScope, u64)>,
     immediate: bool,
     reservation: StageReservation,
@@ -133,8 +134,17 @@ impl DeliveryQueue {
         } else {
             &self.ready_budget
         };
-        let Some(reservation) = budget.reserve(targets, reserved_job_bytes(&event, &selector))
-        else {
+        let bytes = reserved_job_bytes(&event, &selector);
+        let mut trace_context = event.event.trace_context.clone();
+        let mut reservation = trace_context
+            .as_ref()
+            .and_then(|value| budget.reserve(targets, bytes + value.len()));
+        if reservation.is_none() {
+            // A full budget must not lose a notification for its trace context.
+            trace_context = None;
+            reservation = budget.reserve(targets, bytes);
+        }
+        let Some(reservation) = reservation else {
             return false;
         };
         let Some(id) = self.next_job.checked_add(1) else {
@@ -163,6 +173,7 @@ impl DeliveryQueue {
                 cutoff,
                 cursor: 0,
                 notify_payload,
+                trace_context,
                 parked_at,
                 immediate,
                 reservation,
@@ -496,6 +507,52 @@ mod tests {
         assert_eq!(first, Some(1));
         assert_eq!(second, Some(2));
         assert_eq!(parked_bytes_after_promotion, event_size);
+    }
+
+    fn traced_event() -> Arc<CommitEvent> {
+        let mut event = Arc::into_inner(event(1)).expect("sole owner");
+        event.event.trace_context = Some(bytes::Bytes::from_static(&[7; 100]));
+        Arc::new(event)
+    }
+
+    /// Enqueue an event with a trace context into a ready budget of `bytes`.
+    fn enqueue_traced(bytes: usize) -> (bool, Option<bytes::Bytes>) {
+        let budgets = SharedDeliveryBudgets {
+            ready: Budget::new(bytes),
+            parked: Budget::new(bytes),
+        };
+        let mut queue = DeliveryQueue::new(&budgets);
+        let accepted = queue.enqueue(traced_event(), Arc::from("a"), 1, 1, 1, None);
+        let trace_context = queue
+            .next_ready()
+            .and_then(|(_, _, job)| job.trace_context.clone());
+        (accepted, trace_context)
+    }
+
+    #[test]
+    fn should_count_the_trace_context_of_a_job_in_the_byte_budget() {
+        // Arrange
+        let bytes = reserved_job_bytes(&traced_event(), "a") + 100;
+
+        // Act
+        let (accepted, trace_context) = enqueue_traced(bytes);
+
+        // Assert
+        assert!(accepted);
+        assert_eq!(trace_context.map(|value| value.len()), Some(100));
+    }
+
+    #[test]
+    fn should_deliver_without_the_trace_context_when_the_byte_budget_is_full() {
+        // Arrange
+        let bytes = reserved_job_bytes(&traced_event(), "a") + 99;
+
+        // Act
+        let (accepted, trace_context) = enqueue_traced(bytes);
+
+        // Assert
+        assert!(accepted);
+        assert_eq!(trace_context, None);
     }
 
     #[test]

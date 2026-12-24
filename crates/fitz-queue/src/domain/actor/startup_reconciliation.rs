@@ -4,7 +4,7 @@ use super::{
     storage_key, DomainKeyspace, HashMap, HashSet, QueueActor, QUEUE_KEY_FAMILY_BODY,
     QUEUE_KEY_FAMILY_DELAYED_INDEX, QUEUE_KEY_FAMILY_DLQ_INDEX, QUEUE_KEY_FAMILY_HEADER,
     QUEUE_KEY_FAMILY_INDEX_META, QUEUE_KEY_FAMILY_INFLIGHT_INDEX, QUEUE_KEY_FAMILY_META,
-    QUEUE_KEY_FAMILY_READY_INDEX,
+    QUEUE_KEY_FAMILY_READY_INDEX, QUEUE_KEY_FAMILY_TRACE_CONTEXT,
 };
 
 struct QueueValidationRow {
@@ -19,6 +19,27 @@ struct QueueValidationScan {
     required_bodies: HashMap<Vec<u8>, QueueValidationRow>,
     body_rows: HashMap<Vec<u8>, QueueValidationRow>,
     index_keys: HashMap<Vec<u8>, Vec<Vec<u8>>>,
+    trace_contexts: Vec<TraceContextRow>,
+}
+
+struct TraceContextRow {
+    key: Vec<u8>,
+    body_key: Vec<u8>,
+}
+
+impl QueueValidationScan {
+    /// Trace contexts without a complete message. An older broker leaves them
+    /// behind when it deletes a message.
+    fn take_orphan_trace_contexts(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.trace_contexts)
+            .into_iter()
+            .filter(|row| {
+                !self.required_bodies.contains_key(&row.body_key)
+                    || !self.body_rows.contains_key(&row.body_key)
+            })
+            .map(|row| row.key)
+            .collect()
+    }
 }
 
 impl QueueActor {
@@ -180,6 +201,14 @@ impl QueueActor {
                         .or_default()
                         .push(key.to_vec());
                 }
+                QUEUE_KEY_FAMILY_TRACE_CONTEXT => scan.trace_contexts.push(TraceContextRow {
+                    key: key.to_vec(),
+                    body_key: Self::queue_storage_key(
+                        &queue_storage_prefix,
+                        QUEUE_KEY_FAMILY_BODY,
+                        suffix_tail,
+                    ),
+                }),
                 _ => {}
             }
             Ok(())
@@ -199,11 +228,14 @@ impl QueueActor {
                     "queue validation failed: family={family} key_category=transaction error={error:?}"
                 )
             })?;
+        let mut scan = Self::scan_persisted_state_for_family(&txn, family)?;
+        let orphan_trace_contexts = scan.take_orphan_trace_contexts();
         let QueueValidationScan {
             required_bodies,
             mut body_rows,
             index_keys,
-        } = Self::scan_persisted_state_for_family(&txn, family)?;
+            ..
+        } = scan;
         let mut incomplete_rows = Vec::new();
 
         for (body_key, header_row) in required_bodies {
@@ -213,8 +245,16 @@ impl QueueActor {
         }
         incomplete_rows.extend(body_rows.into_values());
 
-        if incomplete_rows.is_empty() {
+        if incomplete_rows.is_empty() && orphan_trace_contexts.is_empty() {
             return Ok(());
+        }
+        let discarded_trace_contexts = orphan_trace_contexts.len();
+        for key in orphan_trace_contexts {
+            txn.delete(key).map_err(|error| {
+                format!(
+                    "queue reconciliation failed: family={family} key_category=trace_context error={error:?}"
+                )
+            })?;
         }
         let mut affected_queues = HashSet::new();
         for row in &incomplete_rows {
@@ -242,6 +282,17 @@ impl QueueActor {
                 "queue reconciliation failed: family={family} key_category=commit error={error:?}"
             )
         })?;
+        if discarded_trace_contexts > 0 {
+            tracing::info!(
+                domain = "queue",
+                route_family = family,
+                discarded_rows = discarded_trace_contexts,
+                "Discarded trace contexts of deleted queue messages during startup"
+            );
+        }
+        if incomplete_rows.is_empty() {
+            return Ok(());
+        }
         for row in &incomplete_rows {
             tracing::warn!(
                 domain = "queue",

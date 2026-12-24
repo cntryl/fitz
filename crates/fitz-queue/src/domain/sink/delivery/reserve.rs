@@ -207,7 +207,12 @@ impl QueueFamilyState {
         request: &ReserveRequest,
         response: &QueueResponse,
     ) {
-        if !self.route_queue_response(envelope, meta, response) {
+        let trace_contexts = if envelope.accepts_trace_contexts() {
+            self.reserved_trace_contexts(request, response)
+        } else {
+            None
+        };
+        if !self.route_queue_answer(envelope, meta, response, trace_contexts) {
             self.rollback_undeliverable_receive(request, response);
         }
         self.record_operation_metrics(request_started, response, QueueOpKind::Receive);

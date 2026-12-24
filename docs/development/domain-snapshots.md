@@ -87,6 +87,9 @@ it, and they restore without discriminators: the values are not in the
 artifact. Fitz 0.5.4 and earlier reject an artifact in which any event has a
 discriminator. They still accept one without discriminators.
 
+An artifact does not contain the trace contexts of events, so restored events
+have none. An unknown record field would make older versions reject the artifact.
+
 KV and Stream captures are separate operations and do not form one consistent
 cross-domain cut. These APIs are domain data movement primitives, not a
 whole-platform backup, cloud-provider backup, or recovery orchestration system.

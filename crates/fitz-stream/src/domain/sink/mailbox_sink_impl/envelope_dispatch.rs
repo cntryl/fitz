@@ -206,6 +206,18 @@ impl StreamFamilyState {
         response: &StreamClientResponseBody,
         request_started: Option<std::time::Instant>,
     ) -> bool {
+        self.route_stream_answer(envelope, meta, response, None, request_started)
+    }
+
+    /// `trace_contexts` is the extension field of an answer to READ.
+    pub(in crate::domain::sink) fn route_stream_answer(
+        &mut self,
+        envelope: &Envelope,
+        meta: fitz_core::runtime::ClientFrameMeta,
+        response: &StreamClientResponseBody,
+        trace_contexts: Option<bytes::Bytes>,
+        request_started: Option<std::time::Instant>,
+    ) -> bool {
         // One request gets exactly one terminal frame. Stream `deliver` blocks
         // on the actor for the lane's reply timeout, so a stalled actor
         // lets ingress answer the request as indeterminate while this response
@@ -234,14 +246,20 @@ impl StreamFamilyState {
                 meta.session_id,
                 test_protocol_channel_from_client(meta.channel),
                 fitz_core::protocol::message::MessageType::new(meta.message_type),
-                bytes::Bytes::from(response_bytes),
+                bytes::Bytes::from(crate::domain::sink::test_payload(
+                    meta.message_type,
+                    &response_bytes,
+                    fitz_core::protocol::wire3::extensions::TRACE_CONTEXTS_FIELD_ID,
+                    trace_contexts.as_ref(),
+                )),
                 meta.route_family,
             )
             .with_correlation(meta.correlation)
         };
 
         #[cfg(not(test))]
-        let response_ctx = crate::domain::StreamClientResponse::new(meta, response.clone());
+        let response_ctx = crate::domain::StreamClientResponse::new(meta, response.clone())
+            .with_trace_contexts(trace_contexts);
 
         let delivered = if let Some(response_envelope) = envelope.try_reply_to(response_ctx) {
             if let Err(error) = self.router.route(response_envelope) {

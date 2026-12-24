@@ -691,6 +691,7 @@ impl StreamStore {
                 ttl_opt: self.ttl.ttl_seconds,
             },
         )?;
+        self.write_trace_context_rows(txn, params, plan.created_at)?;
         let global_records = Self::build_global_page_records(
             params,
             plan.created_at,

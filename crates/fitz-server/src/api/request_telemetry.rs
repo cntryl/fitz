@@ -50,9 +50,12 @@ pub(crate) fn hand_off(envelope: &mut Envelope) {
 }
 
 /// Start the telemetry of one decoded client request. A malformed or oversized
-/// trace context is ignored: the span starts a new trace and nothing is passed
-/// through.
-pub(crate) fn begin(message: &ChannelMessage) -> Option<Arc<RequestContext>> {
+/// trace context is ignored: the span starts a new trace, and nothing is passed
+/// through or stored. `trace_context_negotiated` is the session's capability.
+pub(crate) fn begin(
+    message: &ChannelMessage,
+    trace_context_negotiated: bool,
+) -> Option<Arc<RequestContext>> {
     let entry = crate::protocol::manifest::client_entry(message.msg_type).ok()?;
     if entry.domain == "control" {
         return None;
@@ -69,8 +72,15 @@ pub(crate) fn begin(message: &ChannelMessage) -> Option<Arc<RequestContext>> {
     let context = RequestContext {
         operation,
         trace_context,
+        accepts_trace_contexts: trace_context_negotiated
+            && answers_with_stored_records(message.msg_type.as_u16()),
     };
     (!context.is_empty()).then(|| Arc::new(context))
+}
+
+/// Queue RESERVE and Stream READ.
+fn answers_with_stored_records(message_type: u16) -> bool {
+    matches!(message_type, 202 | 604)
 }
 
 fn operation(

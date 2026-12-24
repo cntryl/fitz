@@ -22,6 +22,27 @@ bounds validation. See the [Wire 3 design](wire-format-3-design.md),
 For a wire-generation cutover, qualify all five SDKs, shared conformance,
 exact-candidate performance, and rollback.
 
+## Stored trace contexts
+
+A Queue message or Stream event that was sent with a `trace_context` has one
+additional row. No existing row changed, and a record without a trace context
+has no such row.
+
+| Domain | Key | Value |
+|---|---|---|
+| Queue | Marker `0x05`, then the message ID, like the header (`0x03`) and body (`0x04`) | `[u8 version = 1][u64 LE first_enqueued_at_ms][trace_context]` |
+| Stream | Kind `0x1B`, then area, resource and resource offset, like the resource discriminator | `[u8 version = 1][u64 LE created_at_ms][trace_context]` |
+
+`trace_context` is the unaltered field value. The time must equal that of the
+message or event; otherwise the row belongs to an earlier one with the same ID
+or offset and is ignored. A row that is missing, has another version, or cannot
+be read means that the record has no trace context. It is never an error. The row
+is written, deleted and expired together with its record.
+
+Fitz 0.5.4 ignores both kinds of rows, at startup as well, so rolling back needs
+no conversion. A new field in the Queue header or in the Stream pages would not
+allow that, because 0.5.4 rejects a header or page version that it does not know.
+
 ## KV inventory estimates
 
 The estimate row of a KV resource keeps its version and length. Its second byte

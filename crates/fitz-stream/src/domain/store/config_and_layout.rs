@@ -495,7 +495,9 @@ impl StreamStore {
             | KeyPrefix::ResourceDiscriminator
             | KeyPrefix::AreaDiscriminator
             | KeyPrefix::RealmDiscriminator
-            | KeyPrefix::GlobalDiscriminator => Ok(()),
+            | KeyPrefix::GlobalDiscriminator
+            // An event stays readable without its trace context.
+            | KeyPrefix::EventTraceContext => Ok(()),
         }
     }
 

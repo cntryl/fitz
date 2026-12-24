@@ -401,6 +401,14 @@ impl QueueTransaction {
         }))
     }
 
+    pub(super) fn has_rows(&self, prefix: &[u8]) -> Result<bool, QueueStoreError> {
+        let first = Query::new().prefix(Bytes::copy_from_slice(prefix)).limit(1);
+        self.inner
+            .count_scan(&first)
+            .map(|count| count != 0)
+            .map_err(QueueStoreError::from_midge)
+    }
+
     fn collect_prefix_keys(
         &self,
         prefix: Bytes,
@@ -419,6 +427,7 @@ pub(super) struct QueuePersistence {
     pub store: QueueStore,
     pub recovery: Arc<QueueRecoveryStore>,
     pub body_key_prefix: Vec<u8>,
+    pub trace_context_key_prefix: Vec<u8>,
 }
 
 impl QueuePersistence {
@@ -427,6 +436,7 @@ impl QueuePersistence {
         Self {
             recovery: Arc::new(QueueRecoveryStore::new(store.clone(), key.clone())),
             body_key_prefix: QueueActor::body_key_prefix(key),
+            trace_context_key_prefix: QueueActor::trace_context_key_prefix(key),
             store,
         }
     }

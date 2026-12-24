@@ -8,8 +8,9 @@
 use super::{
     encode_family_writer_epoch_key, encode_global_counter_key, encode_global_watermark_key,
     family_to_storage_partition, CommitPromotionFrontierBatchParams, CommitRecordsParams,
-    CommitResponse, DropFence, GlobalAllocation, GlobalReservation, PromotionTransactionFailure,
-    PromotionWriteFailure, RealmCounterValue, StreamStore, StreamWriteMode, WatermarkValue,
+    CommitResponse, DropFence, EventTraceContext, GlobalAllocation, GlobalReservation,
+    PromotionTransactionFailure, PromotionWriteFailure, RealmCounterValue, StreamStore,
+    StreamWriteMode, WatermarkValue,
 };
 use std::collections::HashMap;
 
@@ -17,6 +18,7 @@ use std::collections::HashMap;
 #[derive(Clone)]
 pub(crate) struct GroupCommitItem<'a> {
     pub(crate) params: CommitRecordsParams<'a>,
+    pub(crate) trace_contexts: &'a [EventTraceContext],
     pub(crate) drop_fence: DropFence,
 }
 
@@ -87,7 +89,11 @@ impl StreamStore {
         singles.sort_unstable();
         for index in singles {
             let item = &items[index];
-            results[index] = Some(self.commit_records_fenced(item.params.clone(), item.drop_fence));
+            results[index] = Some(self.commit_records_fenced(
+                item.params.clone(),
+                item.trace_contexts,
+                item.drop_fence,
+            ));
         }
         results
             .into_iter()
@@ -245,6 +251,7 @@ impl StreamStore {
                 },
                 expected_drop_fence: item.drop_fence,
                 events: params.events,
+                trace_contexts: item.trace_contexts,
                 committed_size_before,
                 ingest_metadata: params.ingest_metadata.clone(),
                 mode: StreamWriteMode::Sync,

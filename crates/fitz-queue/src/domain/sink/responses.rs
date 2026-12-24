@@ -21,6 +21,17 @@ impl QueueFamilyState {
         meta: fitz_core::runtime::ClientFrameMeta,
         response: &crate::domain::QueueResponse,
     ) -> bool {
+        self.route_queue_answer(request_envelope, meta, response, None)
+    }
+
+    /// Route a response with the `trace_contexts` field of the messages in it.
+    pub(super) fn route_queue_answer(
+        &mut self,
+        request_envelope: &Envelope,
+        meta: fitz_core::runtime::ClientFrameMeta,
+        response: &crate::domain::QueueResponse,
+        trace_contexts: Option<bytes::Bytes>,
+    ) -> bool {
         #[cfg(feature = "benchkit")]
         let started = Instant::now();
         if request_envelope.source().is_none() || !request_envelope.try_claim_reply() {
@@ -36,6 +47,8 @@ impl QueueFamilyState {
         {
             let response_bytes =
                 crate::wire::queue_codec::encode_response(meta.message_type, response);
+            let response_bytes =
+                test_payload(meta.message_type, &response_bytes, trace_contexts.as_ref());
             let response_ctx = FrameContext::new(
                 meta.session_id,
                 crate::wire::test_support::channel_id_from_client(meta.channel),
@@ -65,7 +78,8 @@ impl QueueFamilyState {
 
         #[cfg(not(test))]
         {
-            let response = crate::domain::QueueClientResponse::new(meta, response.clone());
+            let response = crate::domain::QueueClientResponse::new(meta, response.clone())
+                .with_trace_contexts(trace_contexts);
             delivered = if let Some(response_envelope) = request_envelope.try_reply_to(response) {
                 if let Err(error) = self.router.route(response_envelope) {
                     self.record_response_route_failure();
@@ -137,4 +151,29 @@ impl QueueFamilyState {
             | QueueResponse::Error { .. } => true,
         }
     }
+}
+
+/// A test frame has the payload that the transport edge would send.
+#[cfg(test)]
+fn test_payload(message_type: u16, core: &[u8], trace_contexts: Option<&bytes::Bytes>) -> Vec<u8> {
+    use fitz_core::protocol::wire3::extensions::{
+        encode_payload, ExtensionDirection, ExtensionField, TRACE_CONTEXTS_FIELD_ID,
+    };
+
+    let fields: Vec<_> = trace_contexts
+        .map(|value| ExtensionField {
+            field_id: TRACE_CONTEXTS_FIELD_ID,
+            value,
+        })
+        .into_iter()
+        .collect();
+    encode_payload(
+        core,
+        message_type,
+        ExtensionDirection::BrokerToClient,
+        &fields,
+    )
+    .expect("encode test payload")
+    .value
+    .into_owned()
 }

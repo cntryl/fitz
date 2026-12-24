@@ -2,10 +2,11 @@
 
 use super::{
     Envelope, IngestMetadata, Ordering, PayloadEncoder, Route, RouteFamily,
-    StreamClientResponseBody, StreamDiscriminator, StreamFamilyState, StreamReadExecution,
-    StreamSessionOwner, StreamStoreError,
+    StreamClientResponseBody, StreamFamilyState, StreamReadExecution, StreamSessionOwner,
+    StreamStoreError,
 };
 use crate::domain::sink::model::{StreamCommitOutcome, WatermarkCommit};
+use crate::domain::store::EventPayload;
 use crate::domain::StreamMessage;
 
 fn requested_family(message: &StreamMessage) -> Option<RouteFamily> {
@@ -18,6 +19,22 @@ fn requested_family(message: &StreamMessage) -> Option<RouteFamily> {
         | StreamMessage::Commit { .. }
         | StreamMessage::Rollback { .. } => None,
     }
+}
+
+#[cfg(feature = "benchkit")]
+fn start_commit_timing(envelope: &Envelope, family: u64) -> Option<std::time::Instant> {
+    crate::commit_timing::finish(envelope.queued_at(), "mailbox_wait", family);
+    crate::commit_timing::start()
+}
+
+#[cfg(feature = "benchkit")]
+fn finish_commit_timing(
+    reply_started: Option<std::time::Instant>,
+    handler_started: Option<std::time::Instant>,
+    family: u64,
+) {
+    crate::commit_timing::finish(reply_started, "reply_handoff", family);
+    crate::commit_timing::finish(handler_started, "actor_commit", family);
 }
 
 impl super::super::model::StreamFamilyRuntime {
@@ -38,15 +55,10 @@ impl super::super::model::StreamFamilyRuntime {
         let is_begin = matches!(&stream_msg, StreamMessage::Begin { .. });
         let is_commit = matches!(&stream_msg, StreamMessage::Commit { .. });
         #[cfg(feature = "benchkit")]
-        if is_commit {
-            crate::commit_timing::finish(
-                envelope.queued_at(),
-                "mailbox_wait",
-                meta.route_family.as_u64(),
-            );
-        }
-        #[cfg(feature = "benchkit")]
-        let handler_started = is_commit.then(crate::commit_timing::start).flatten();
+        let handler_started = is_commit
+            .then(|| start_commit_timing(envelope, meta.route_family.as_u64()))
+            .flatten();
+        let mut trace_contexts = None;
         let (response, admin_dirty) = match stream_msg {
             StreamMessage::Begin {
                 family_id,
@@ -65,9 +77,12 @@ impl super::super::model::StreamFamilyRuntime {
                 meta,
                 session_id,
                 expected_offset,
-                body,
-                metadata,
-                discriminator,
+                EventPayload {
+                    body,
+                    metadata,
+                    discriminator,
+                },
+                envelope.trace_context().cloned(),
             ),
             StreamMessage::Commit { session_id, mode } => {
                 if self.try_stage_commit(envelope, meta, request_started, session_id, mode) {
@@ -87,16 +102,21 @@ impl super::super::model::StreamFamilyRuntime {
                 filter,
                 cursor_fingerprint,
                 captured_watermark,
-            } => self.core.handle_read_operation(StreamReadExecution {
-                family_id,
-                route: &route,
-                from_offset,
-                limit,
-                max_bytes,
-                filter: filter.as_ref(),
-                cursor_fingerprint,
-                captured_watermark,
-            }),
+            } => {
+                let request = StreamReadExecution {
+                    family_id,
+                    route: &route,
+                    from_offset,
+                    limit,
+                    max_bytes,
+                    filter: filter.as_ref(),
+                    cursor_fingerprint,
+                    captured_watermark,
+                };
+                let (answer, listed) = self.core.handle_read_operation(envelope, request);
+                trace_contexts = listed;
+                (answer, false)
+            }
             StreamMessage::Last { family_id, route } => {
                 self.core.handle_last_operation(family_id, &route)
             }
@@ -115,21 +135,16 @@ impl super::super::model::StreamFamilyRuntime {
 
         #[cfg(feature = "benchkit")]
         let reply_started = is_commit.then(crate::commit_timing::start).flatten();
-        self.core
-            .route_operation_response(envelope, meta, request_started, is_begin, &response);
+        self.core.route_operation_response(
+            envelope,
+            meta,
+            request_started,
+            is_begin,
+            &response,
+            trace_contexts,
+        );
         #[cfg(feature = "benchkit")]
-        {
-            crate::commit_timing::finish(
-                reply_started,
-                "reply_handoff",
-                meta.route_family.as_u64(),
-            );
-            crate::commit_timing::finish(
-                handler_started,
-                "actor_commit",
-                meta.route_family.as_u64(),
-            );
-        }
+        finish_commit_timing(reply_started, handler_started, meta.route_family.as_u64());
     }
 
     fn handle_commit_operation(
@@ -164,6 +179,7 @@ impl StreamFamilyState {
         request_started: Option<std::time::Instant>,
         is_begin: bool,
         response: &StreamClientResponseBody,
+        trace_contexts: Option<bytes::Bytes>,
     ) {
         let begin_session = match (response, is_begin) {
             (
@@ -175,7 +191,7 @@ impl StreamFamilyState {
             ) => Some(*session_id),
             _ => None,
         };
-        if !self.route_stream_response(envelope, meta, response, request_started) {
+        if !self.route_stream_answer(envelope, meta, response, trace_contexts, request_started) {
             if let Some(session_id) = begin_session {
                 let (_, admin_dirty) = self.handle_rollback_operation(meta, session_id);
                 if admin_dirty {
@@ -267,9 +283,8 @@ impl StreamFamilyState {
         meta: fitz_core::runtime::ClientFrameMeta,
         session_id: u64,
         expected_offset: u64,
-        body: bytes::Bytes,
-        metadata: Option<bytes::Bytes>,
-        discriminator: Option<StreamDiscriminator>,
+        event: EventPayload,
+        trace_context: Option<bytes::Bytes>,
     ) -> (StreamClientResponseBody, bool) {
         let Some(owner) = self.session_owner_for(meta.session_id, meta.route_family, session_id)
         else {
@@ -288,12 +303,15 @@ impl StreamFamilyState {
             meta.session_id,
             session_id,
             expected_offset,
-            body,
-            metadata,
-            discriminator,
+            event.body,
+            event.metadata,
+            event.discriminator,
         );
         match append_result {
             Ok(assigned_offset) => {
+                if let Some(trace_context) = trace_context {
+                    actor.keep_trace_context(trace_context);
+                }
                 let mut encoder = PayloadEncoder::new();
                 encoder.put_u64(assigned_offset);
                 (
@@ -381,7 +399,8 @@ impl StreamFamilyState {
                     owner.key.family,
                     owner.key.resource_route(),
                     Self::encode_stream_commit_notify_payload(&commit),
-                );
+                )
+                .with_trace_context(commit.trace_context);
                 StreamCommitOutcome {
                     response: StreamClientResponseBody::Ok {
                         session_id: None,
@@ -473,11 +492,27 @@ impl StreamFamilyState {
         }
     }
 
+    /// The answer to a READ and its `trace_contexts` field.
     fn handle_read_operation(
         &mut self,
+        envelope: &Envelope,
         request: StreamReadExecution<'_>,
-    ) -> (StreamClientResponseBody, bool) {
-        Self::encode_operation_result(self.encode_read_response_data(request))
+    ) -> (StreamClientResponseBody, Option<bytes::Bytes>) {
+        let read = self.encode_read_response_data(request);
+        let trace_contexts = read
+            .as_ref()
+            .ok()
+            .filter(|_| envelope.accepts_trace_contexts())
+            .and_then(|read| {
+                self.stream_store.read_trace_contexts(
+                    request.family_id.as_u64(),
+                    &read.items,
+                    read.data.len(),
+                    request.max_bytes,
+                )
+            });
+        let (answer, _) = Self::encode_operation_result(read.map(|read| read.data));
+        (answer, trace_contexts)
     }
 
     fn handle_last_operation(

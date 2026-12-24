@@ -122,12 +122,8 @@ impl QueueActor {
             )
             .map_err(|e| format!("Failed to begin purge tx for message {id}: {e:?}"))?;
 
-        Self::delete_record(
-            &mut txn,
-            self.cached_header_key(id),
-            self.cached_body_key(id),
-        )
-        .map_err(|e| format!("Failed to delete message {id} in purge tx: {e:?}"))?;
+        self.delete_record(&mut txn, id)
+            .map_err(|e| format!("Failed to delete message {id} in purge tx: {e:?}"))?;
         txn.delete(self.dlq_index_key(dead_lettered_at_ms, id))
             .map_err(|e| format!("Failed to delete queue DLQ index for message {id}: {e:?}"))?;
         txn.put(
