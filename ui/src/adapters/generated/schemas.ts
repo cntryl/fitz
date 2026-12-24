@@ -451,6 +451,7 @@ export type QueueDeadLetter = {
 
 export type QueueDeadLettersList = {
   "messages": Array<QueueDeadLetter>;
+  "truncated": boolean;
 };
 
 export type QueueInflight = {

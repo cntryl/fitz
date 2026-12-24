@@ -1,239 +1,186 @@
-use super::{OperationOutcome, QueueFamilyState};
-use fitz_core::runtime::routing::RouteFamily;
+//! RESERVE with a wildcard route.
 
+use super::reserve::ReserveOutcome;
+use super::QueueFamilyState;
 use crate::domain::protocol::{
     RECEIVED_RESPONSE_HEADER_BYTES, RESERVED_MESSAGE_WIRE_OVERHEAD_BYTES,
     ROUTED_MESSAGE_WIRE_OVERHEAD_BYTES,
 };
+use crate::domain::sink::model::{ReserveRequest, QUEUE_DUE_BATCH_SIZE};
+use crate::domain::sink::wakeups::{queue_route, write_queue_route};
+use crate::domain::{QueueKey, QueueResponse, RoutedReservedMessage};
+use fitz_core::runtime::matcher::Pattern;
+use std::time::Instant;
 
-struct WildcardActorOutcome {
-    response: crate::domain::QueueResponse,
-    wire_budget_exhausted: bool,
-    counts: crate::domain::QueueActorLiveCounts,
-    changed: bool,
+/// Queues one request may visit without getting a message from them. A queue
+/// that only looks ready, because its messages expired, may have to be loaded,
+/// and the whole family waits for that.
+const MAX_FRUITLESS_VISITS: usize = 64;
+
+struct RoutedBatch {
+    messages: Vec<RoutedReservedMessage>,
+    response_bytes_remaining: usize,
 }
 
-fn receive_with_route_wire_budget(
-    actor: &mut crate::domain::QueueActor,
-    session_id: u64,
-    inflight_seconds: u64,
-    batch_size: usize,
-    response_bytes_remaining: &mut usize,
-    route: &fitz_core::runtime::routing::Route,
-) -> (crate::domain::QueueResponse, bool) {
-    let message_wire_overhead_bytes = RESERVED_MESSAGE_WIRE_OVERHEAD_BYTES
-        .saturating_add(ROUTED_MESSAGE_WIRE_OVERHEAD_BYTES)
-        .saturating_add(route.as_str().len());
-    actor.handle_receive_for_session_with_wire_budget(
-        session_id,
-        inflight_seconds,
-        Some(batch_size),
-        response_bytes_remaining,
-        message_wire_overhead_bytes,
-    )
-}
-
-fn empty_wildcard_receive_outcome() -> OperationOutcome {
-    OperationOutcome {
-        response: crate::domain::QueueResponse::ReceivedRouted {
-            messages: Vec::new(),
-        },
-        ready_notifications: Vec::new(),
-        mark_admin_snapshot_dirty: false,
-    }
-}
-
-fn route_reserved_messages(
-    route: fitz_core::runtime::routing::Route,
-    messages: Vec<crate::domain::ReservedMessage>,
-) -> impl Iterator<Item = crate::domain::RoutedReservedMessage> {
-    messages
-        .into_iter()
-        .map(move |message| crate::domain::RoutedReservedMessage {
-            route: route.clone(),
-            message,
-        })
+enum Visit {
+    Continue,
+    BatchIsFull,
+    Failed(QueueResponse),
 }
 
 impl QueueFamilyState {
-    const MAX_WILDCARD_RESERVE_MATCHES: usize = 4096;
-
-    fn wildcard_inventory_error(&mut self) -> Option<OperationOutcome> {
-        self.reservation_book
-            .inventory_error()
-            .map(|error| OperationOutcome {
-                response: crate::domain::QueueResponse::Error {
-                    message: format!("Queue inventory unavailable: {error}"),
-                },
-                ready_notifications: Vec::new(),
-                mark_admin_snapshot_dirty: false,
-            })
-    }
-
-    fn wildcard_reserve_preflight(
+    /// Take messages from the ready queues that match, starting with the one
+    /// that was served longest ago. Queues without ready messages cost nothing.
+    pub(super) fn reserve_from_pattern(
         &mut self,
-        family_id: RouteFamily,
-        pattern: &fitz_core::runtime::matcher::Pattern,
-    ) -> Option<OperationOutcome> {
-        if let Some(outcome) = self.wildcard_inventory_error() {
-            return Some(outcome);
+        pattern: &Pattern,
+        request: &ReserveRequest,
+    ) -> ReserveOutcome {
+        if let Some(error) = self.reservation_book.inventory_error() {
+            return QueueResponse::Error {
+                message: format!("Queue inventory unavailable: {error}"),
+            }
+            .into();
         }
-        if self.matching_queue_key_count(family_id, pattern) > Self::MAX_WILDCARD_RESERVE_MATCHES {
-            return Some(OperationOutcome {
-                response: crate::domain::QueueResponse::Error {
-                    message: "wildcard reserve matched too many queues".to_string(),
-                },
-                ready_notifications: Vec::new(),
-                mark_admin_snapshot_dirty: false,
-            });
+        if self.actor_registry.is_family_closed() {
+            return QueueResponse::Unsettled.into();
         }
-        None
-    }
+        // A delayed message or a lease can have come due since the last sweep.
+        self.run_due_queues(Instant::now(), QUEUE_DUE_BATCH_SIZE);
 
-    pub(super) fn handle_wildcard_receive(
-        &mut self,
-        family_id: RouteFamily,
-        pattern: &fitz_core::runtime::matcher::Pattern,
-        session_id: u64,
-        inflight_seconds: u64,
-        batch_size: Option<usize>,
-    ) -> OperationOutcome {
-        if let Some(outcome) = self.wildcard_reserve_preflight(family_id, pattern) {
-            return outcome;
-        }
-
-        let keys = self.matching_queue_keys(family_id, pattern);
-        let limit = batch_size.unwrap_or(1);
-        if keys.is_empty() || limit == 0 {
-            return empty_wildcard_receive_outcome();
-        }
-
-        let start = self.reservation_book.next_wildcard_start(keys.len());
-        let mut routed = Vec::with_capacity(limit);
-        let mut notifications = Vec::new();
-        let mut state_changed = false;
-        let mut response_bytes_remaining =
-            self.response_payload_limit - RECEIVED_RESPONSE_HEADER_BYTES;
-
-        for offset in 0..keys.len() {
-            if routed.len() == limit {
+        let mut batch = self.new_routed_batch();
+        let mut fruitless_visits = 0;
+        let mut route = String::new();
+        let mut turn = 0;
+        let last_turn = self.actor_registry.availability.last_turn();
+        while batch.messages.len() < request.batch_size {
+            if fruitless_visits == MAX_FRUITLESS_VISITS {
+                return ReserveOutcome {
+                    scan_unfinished: batch.messages.is_empty(),
+                    state_changed: true,
+                    response: batch.into_response(),
+                };
+            }
+            let next = self
+                .actor_registry
+                .availability
+                .ready_in_turn(turn, last_turn)
+                .find(|(_, key)| pattern.matches_str(write_queue_route(&mut route, key)))
+                .map(|(turn, key)| (turn, key.clone()));
+            let Some((next_turn, key)) = next else {
+                break;
+            };
+            turn = next_turn;
+            let taken_before = batch.messages.len();
+            let visit = self.visit_queue(&key, request, &mut batch);
+            let took_nothing = batch.messages.len() == taken_before;
+            if matches!(visit, Visit::BatchIsFull) && took_nothing && !batch.messages.is_empty() {
+                // The messages of other queues left no room, so this queue
+                // keeps its turn and comes first next time.
                 break;
             }
-            let key = &keys[(start + offset) % keys.len()];
-            let route = Self::queue_ready_route(key);
-            let (actor_outcome, _) = match self.receive_from_wildcard_actor(
-                key,
-                session_id,
-                inflight_seconds,
-                limit - routed.len(),
-                &mut response_bytes_remaining,
-                &route,
-            ) {
-                Ok(outcome) => outcome,
-                Err(message) if routed.is_empty() => {
-                    return OperationOutcome {
-                        response: crate::domain::QueueResponse::Error { message },
-                        ready_notifications: notifications,
-                        mark_admin_snapshot_dirty: state_changed,
-                    };
-                }
-                Err(error) => {
+            self.actor_registry.availability.end_turn(&key);
+            match visit {
+                Visit::Continue => {}
+                // Its next message only fits the answer to an exact route.
+                Visit::BatchIsFull if batch.messages.is_empty() => continue,
+                Visit::BatchIsFull => break,
+                Visit::Failed(error) if batch.messages.is_empty() => return error.into(),
+                Visit::Failed(error) => {
                     tracing::warn!(
                         domain = "queue",
-                        route = %route,
-                        error = %error,
-                        "Wildcard reserve returned a partial batch after queue recovery failed"
-                    );
-                    break;
-                }
-            };
-            state_changed |= actor_outcome.changed;
-            if actor_outcome.counts.total() > 0 {
-                self.reservation_book.insert_key(key.clone());
-            }
-            if let Some(notification) = self.record_ready_state(key, actor_outcome.counts) {
-                notifications.push((key.clone(), notification));
-            }
-            match actor_outcome.response {
-                crate::domain::QueueResponse::Received { messages } => {
-                    routed.extend(route_reserved_messages(route.clone(), messages));
-                    if actor_outcome.wire_budget_exhausted {
-                        break;
-                    }
-                }
-                error if routed.is_empty() => {
-                    return OperationOutcome {
-                        response: error,
-                        ready_notifications: notifications,
-                        mark_admin_snapshot_dirty: state_changed,
-                    };
-                }
-                error => {
-                    tracing::warn!(
-                        domain = "queue",
-                        route = %route,
+                        queue = ?key,
                         error = ?error,
                         "Wildcard reserve returned a partial batch after a queue error"
                     );
                     break;
                 }
             }
+            if took_nothing {
+                fruitless_visits += 1;
+                self.actor_registry.announce_next_arrival(&key);
+            }
         }
-
-        OperationOutcome {
-            mark_admin_snapshot_dirty: state_changed || !routed.is_empty(),
-            response: crate::domain::QueueResponse::ReceivedRouted { messages: routed },
-            ready_notifications: notifications,
+        let state_changed = fruitless_visits > 0 || !batch.messages.is_empty();
+        let response = if batch.messages.is_empty() {
+            self.empty_reserve_response(&request.selector)
+        } else {
+            batch.into_response()
+        };
+        ReserveOutcome {
+            scan_unfinished: false,
+            state_changed,
+            response,
         }
     }
 
-    fn receive_from_wildcard_actor(
+    /// Answer a waiting wildcard RESERVE from the queue that got a message.
+    pub(super) fn reserve_routed_from_queue(
         &mut self,
-        key: &crate::domain::QueueKey,
-        session_id: u64,
-        inflight_seconds: u64,
-        remaining: usize,
-        response_bytes_remaining: &mut usize,
-        route: &fitz_core::runtime::routing::Route,
-    ) -> Result<(WildcardActorOutcome, bool), String> {
-        let (mut outcome, created_actor, reconstructed) = self.with_actor(key, |actor| {
-            let counts_before = actor.live_counts();
-            let changed = actor.process_due_work();
-            let (response, wire_budget_exhausted) = receive_with_route_wire_budget(
-                actor,
-                session_id,
-                inflight_seconds,
-                remaining,
-                response_bytes_remaining,
-                route,
+        key: &QueueKey,
+        request: &ReserveRequest,
+    ) -> QueueResponse {
+        let mut batch = self.new_routed_batch();
+        match self.visit_queue(key, request, &mut batch) {
+            Visit::Continue | Visit::BatchIsFull => batch.into_response(),
+            Visit::Failed(error) => error,
+        }
+    }
+
+    fn new_routed_batch(&self) -> RoutedBatch {
+        RoutedBatch {
+            messages: Vec::new(),
+            response_bytes_remaining: self.response_payload_limit - RECEIVED_RESPONSE_HEADER_BYTES,
+        }
+    }
+
+    fn visit_queue(
+        &mut self,
+        key: &QueueKey,
+        request: &ReserveRequest,
+        batch: &mut RoutedBatch,
+    ) -> Visit {
+        let route = queue_route(key);
+        let message_wire_overhead_bytes = RESERVED_MESSAGE_WIRE_OVERHEAD_BYTES
+            .saturating_add(ROUTED_MESSAGE_WIRE_OVERHEAD_BYTES)
+            .saturating_add(route.as_str().len());
+        let wanted = request.batch_size - batch.messages.len();
+        let mut wire_budget_exhausted = false;
+        let response = self.with_actor_for_operation(key, |actor| {
+            let (response, exhausted) = actor.handle_receive_for_session_with_wire_budget(
+                request.session_id,
+                request.inflight_seconds,
+                Some(wanted),
+                &mut batch.response_bytes_remaining,
+                message_wire_overhead_bytes,
             );
-            let counts = actor.live_counts();
-            WildcardActorOutcome {
-                response,
-                wire_budget_exhausted,
-                counts,
-                changed: changed || counts != counts_before,
-            }
-        })?;
-        if reconstructed {
-            if let Some(warm_actor) = self.actor_registry.get(key) {
-                outcome.counts = warm_actor.actor.live_counts();
-                outcome.changed = true;
-            }
+            wire_budget_exhausted = exhausted;
+            response
+        });
+        let messages = match response {
+            QueueResponse::Received { messages } => messages,
+            // It was closed just now. The other queues can still be served.
+            QueueResponse::Unsettled => return Visit::Continue,
+            error => return Visit::Failed(error),
+        };
+        batch
+            .messages
+            .extend(messages.into_iter().map(|message| RoutedReservedMessage {
+                route: route.clone(),
+                message,
+            }));
+        if wire_budget_exhausted {
+            Visit::BatchIsFull
+        } else {
+            Visit::Continue
         }
-        Ok((outcome, created_actor))
     }
+}
 
-    #[cfg(test)]
-    pub(in crate::domain::sink) fn handle_wildcard_receive_for_tests(
-        &mut self,
-        family_id: RouteFamily,
-        pattern: &fitz_core::runtime::matcher::Pattern,
-        session_id: u64,
-        inflight_seconds: u64,
-        batch_size: Option<usize>,
-    ) -> crate::domain::QueueResponse {
-        self.handle_wildcard_receive(family_id, pattern, session_id, inflight_seconds, batch_size)
-            .response
+impl RoutedBatch {
+    fn into_response(self) -> QueueResponse {
+        QueueResponse::ReceivedRouted {
+            messages: self.messages,
+        }
     }
 }

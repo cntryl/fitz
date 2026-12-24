@@ -58,11 +58,13 @@ impl QueueActor {
         &mut self,
         prepared: Vec<PreparedReservation>,
     ) -> Result<Vec<ReservedMessage>, QueueResponse> {
+        if self.storage_outcome_is_unknown() {
+            // Moving an earlier message to the dead letters was not confirmed.
+            self.restore_prepared_reservations(prepared.into_iter(), false);
+            return Err(QueueResponse::Unsettled);
+        }
         if prepared.is_empty() {
             return Ok(Vec::new());
-        }
-        if self.storage_outcome_is_unknown() {
-            return Err(Self::unknown_outcome_response());
         }
         if let Err(error) = self.persist_reservation_counters(&prepared) {
             self.restore_prepared_reservations(prepared.into_iter(), false);

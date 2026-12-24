@@ -28,6 +28,16 @@ report broker-wide totals for each domain. They are not per-session values.
 the first time the broker-wide high-water mark reaches each value. These
 counters only observe; they do not enforce any limit.
 
+## Queue Limits
+
+| Limit | Value | Over the limit |
+|---|---|---|
+| Waiting RESERVE requests per route family | 128 | `4005` |
+| Waiting RESERVE requests per session | 16 | `4005` |
+| Remembered COMPLETE and NACK answers per route family | 65,536, for five minutes | The oldest are forgotten |
+
+The number of queues that a wildcard RESERVE matches is not limited.
+
 ## Transport byte admission
 
 TCP and WebSocket share one frame-byte budget across their listeners. Each

@@ -273,7 +273,7 @@ pub(super) fn handle_queue_dead_letter_replay(
     ) {
         Ok(true) => no_content_response(),
         Ok(false) => super::not_found(),
-        Err(message) => super::error_response(StatusCode::INTERNAL_SERVER_ERROR, &message),
+        Err(error) => queue_dead_letter_error_response(&error),
     }
 }
 
@@ -313,8 +313,15 @@ pub(super) fn handle_queue_dead_letter_purge(
     ) {
         Ok(true) => no_content_response(),
         Ok(false) => super::not_found(),
-        Err(message) => super::error_response(StatusCode::INTERNAL_SERVER_ERROR, &message),
+        Err(error) => queue_dead_letter_error_response(&error),
     }
+}
+
+/// The message tells whether the command can still take effect.
+fn queue_dead_letter_error_response(
+    error: &crate::domains::queue::QueueDeadLetterError,
+) -> Response {
+    super::error_response(StatusCode::SERVICE_UNAVAILABLE, &error.to_string())
 }
 
 pub(super) fn no_content_response() -> Response {
@@ -322,4 +329,85 @@ pub(super) fn no_content_response() -> Response {
         .status(StatusCode::NO_CONTENT)
         .body(Body::default())
         .unwrap()
+}
+
+#[cfg(test)]
+mod queue_dead_letter_error_tests {
+    use super::*;
+    use crate::domains::queue::QueueDeadLetterError;
+
+    async fn read(response: Response) -> (StatusCode, String) {
+        let status = response.status();
+        let body = crate::testkit::to_bytes(response.into_body())
+            .await
+            .expect("body");
+        (status, String::from_utf8(body.to_vec()).expect("text"))
+    }
+
+    /// A broker whose domains take no more commands.
+    fn stopped_runtime() -> Arc<Runtime> {
+        let runtime = crate::testkit::create_domain_runtime_fixture().runtime();
+        runtime.domains.read().as_ref().expect("domains").stop();
+        runtime
+    }
+
+    #[tokio::test]
+    async fn should_answer_a_replay_with_503_given_a_stopped_family() {
+        // Arrange
+        let runtime = stopped_runtime();
+        let uri = hyper::Uri::from_static("/");
+
+        // Act
+        let response = handle_queue_dead_letter_replay(
+            &uri,
+            &runtime,
+            AdminFamilyScope::Family(1),
+            "acme",
+            "jobs",
+            "emails",
+            "1",
+        );
+
+        // Assert
+        let (status, body) = read(response).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(body.contains("nothing changed"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn should_answer_a_purge_with_503_given_a_stopped_family() {
+        // Arrange
+        let runtime = stopped_runtime();
+        let uri = hyper::Uri::from_static("/");
+
+        // Act
+        let response = handle_queue_dead_letter_purge(
+            &uri,
+            &runtime,
+            AdminFamilyScope::Family(1),
+            "acme",
+            "jobs",
+            "emails",
+            "1",
+        );
+
+        // Assert
+        let (status, body) = read(response).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(body.contains("nothing changed"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn should_say_that_the_outcome_is_unknown_given_a_reply_timeout() {
+        // Arrange
+        let error = QueueDeadLetterError::OutcomeUnknown;
+
+        // Act
+        let response = queue_dead_letter_error_response(&error);
+
+        // Assert
+        let (status, body) = read(response).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(body.contains("outcome is unknown"), "{body}");
+    }
 }

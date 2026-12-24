@@ -81,14 +81,14 @@ proptest! {
                 Operation::Ack(caller, valid) => {
                     if let State::Reserved { owner, token, .. } = state {
                         let actual = actor.handle_ack_for_session(caller, id.expect("model id"), if valid { token } else { 0 });
-                        let expected = if caller != owner { QueueResponse::NotFound } else if !valid { QueueResponse::InvalidToken } else { state = State::Absent; QueueResponse::Acked };
+                        let expected = if caller != owner { QueueResponse::InflightExpired } else if !valid { QueueResponse::InvalidToken } else { state = State::Absent; QueueResponse::Acked };
                         prop_assert_eq!(actual, expected);
                     }
                 }
                 Operation::Extend(caller, valid) => {
                     if let State::Reserved { owner, token, .. } = state {
                         let actual = actor.handle_extend_for_session(caller, id.expect("model id"), if valid { token } else { 0 }, 5);
-                        let expected = if caller != owner { QueueResponse::NotFound } else if !valid { QueueResponse::InvalidToken } else { state = State::Reserved { owner, token, expires: now + 5 }; QueueResponse::Extended };
+                        let expected = if caller != owner { QueueResponse::InflightExpired } else if !valid { QueueResponse::InvalidToken } else { state = State::Reserved { owner, token, expires: now + 5 }; QueueResponse::Extended };
                         prop_assert_eq!(actual, expected);
                     }
                 }

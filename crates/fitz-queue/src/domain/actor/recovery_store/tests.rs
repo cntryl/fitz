@@ -256,6 +256,7 @@ fn should_fail_reservation_recovery_when_persisted_row_cannot_be_read() {
         message: "injected reservation read failure".to_string(),
         midge_error: None,
         admission_stalled: false,
+        unsettled: false,
     };
 
     // Act
@@ -498,6 +499,7 @@ fn should_not_infer_admission_pressure_from_unstructured_error_text() {
         message: "Queue storage admission remained stalled for 20ms".to_string(),
         midge_error: None,
         admission_stalled: false,
+        unsettled: false,
     };
 
     // Act

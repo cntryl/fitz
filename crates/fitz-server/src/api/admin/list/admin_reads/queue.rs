@@ -35,7 +35,7 @@ pub fn queue_dead_letters_for_resource(
     path: &ResourcePath<'_>,
     family: Option<u64>,
 ) -> Response {
-    let messages = runtime
+    let messages: Vec<_> = runtime
         .queue_list_dead_letters(Some(path.realm))
         .into_iter()
         .filter(|message| {
@@ -43,7 +43,21 @@ pub fn queue_dead_letters_for_resource(
                 && family.is_none_or(|value| message.family == value)
         })
         .collect();
-    crate::api::admin::json_response(QueueDeadLettersList { messages })
+    let counted: usize = runtime
+        .admin_read_model()
+        .queues(Some(path.realm))
+        .iter()
+        .filter(|queue| {
+            path.matches(&queue.realm, &queue.area, &queue.resource)
+                && family.is_none_or(|value| queue.family == value)
+        })
+        .map(|queue| queue.messages_dead_lettered)
+        .sum();
+    let truncated = counted > messages.len();
+    crate::api::admin::json_response(QueueDeadLettersList {
+        messages,
+        truncated,
+    })
 }
 
 /// Returns recent queue timeline events for the given resource.

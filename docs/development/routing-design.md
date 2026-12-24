@@ -254,15 +254,19 @@ wildcard reservation returns its concrete queue route and remains scoped to
 that queue for token validation, extension, and acknowledgement.
 
 Reserve batch size is capped at 1,024. Exact reserve is a direct actor lookup.
-A wildcard pass inspects a selected queue at most once, asks it for up to the
-remaining batch capacity, skips queues found empty for the rest of the pass,
-and rotates the starting queue to avoid lexical starvation.
+A wildcard pass inspects only queues listed with ready messages, in memory or
+only stored. It inspects a selected queue at most once, asks it for up to the
+remaining batch capacity, and starts with the queue that was served longest
+ago to avoid lexical starvation.
 
-Catalog work is bounded separately from the message batch. Because reserve
-mutates state and its response has no selector continuation, a selector that
-exceeds the matched-queue or inventory work cap is rejected before reserving
-anything. Delayed promotion and inflight expiration run before an inspected
-queue is declared empty. Watches are readiness hints, not delivery or replay.
+Catalog work is bounded separately from the message batch. The number of
+matching queues is not limited, because queues without ready messages cost a
+pass nothing. A pass stops after 64 inspected queues that had only expired
+messages. The request then stays pending and later sweeps go on with it, so an
+empty answer means that every listed queue was tried. If the time of the
+request ends first, the answer is BUSY. Delayed promotion and inflight
+expiration of due queues run before a pass. Watches are readiness hints, not
+delivery or replay.
 
 ### 7.3 Notice
 

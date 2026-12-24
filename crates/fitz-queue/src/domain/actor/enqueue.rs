@@ -73,7 +73,7 @@ impl QueueActor {
         ttl_hours: Option<std::num::NonZeroU32>,
     ) -> QueueResponse {
         if self.storage_outcome_is_unknown() {
-            return Self::unknown_outcome_response();
+            return QueueResponse::Unsettled;
         }
         if let Err(reason) = self.validate_deliverable_body(body.len()) {
             return QueueResponse::BadRequest { reason };
@@ -97,9 +97,6 @@ impl QueueActor {
                 message: "queue message id space exhausted".to_string(),
             };
         }
-
-        // Track empty state before send for notification
-        let was_empty = self.ready_count == 0;
 
         let now_instant = self.clock.now_instant();
         let now_epoch_ms = self.clock.now_epoch_ms();
@@ -191,12 +188,6 @@ impl QueueActor {
             is_ready,
         );
 
-        // Mark queue-local waiters for wakeup if the queue transitioned from empty to non-empty
-        // (only for immediately visible messages, not delayed ones).
-        if was_empty && is_ready && self.ready_count > 0 {
-            self.needs_wake_waiters = true;
-        }
-
         self.enqueue_success_window.record(now_epoch_ms, 1);
 
         QueueResponse::Sent { id }
@@ -207,7 +198,7 @@ impl QueueActor {
     #[cfg(any(test, feature = "test-support", feature = "benchkit"))]
     pub fn handle_send_batch(&mut self, items: &[(Bytes, Option<u64>)]) -> QueueResponse {
         if self.storage_outcome_is_unknown() {
-            return Self::unknown_outcome_response();
+            return QueueResponse::Unsettled;
         }
         if items.is_empty() {
             return QueueResponse::SentBatch { ids: vec![] };
@@ -225,7 +216,6 @@ impl QueueActor {
             };
         }
 
-        let was_empty = self.ready_count == 0;
         let now_instant = self.clock.now_instant();
         let now_epoch_ms = self.clock.now_epoch_ms();
         let mut txn = match self.begin_enqueue_tx() {
@@ -302,9 +292,6 @@ impl QueueActor {
         if !self.index_meta_written {
             self.index_meta_written = true;
         }
-        if was_empty && plan.staged_ready_add > 0 && self.ready_count > 0 {
-            self.needs_wake_waiters = true;
-        }
 
         self.enqueue_success_window
             .record(now_epoch_ms, Self::usize_to_u64(plan.ids.len()));
@@ -333,6 +320,9 @@ impl QueueActor {
         error: &super::recovery_store::QueueStoreError,
         context: &str,
     ) -> QueueResponse {
+        if error.is_unsettled() {
+            return QueueResponse::Unsettled;
+        }
         let timed_out = error.is_timeout();
         let message = format!("{context}: {error:?}");
         if timed_out {
