@@ -111,6 +111,20 @@ fn payload_filling_a_response(route: &str) -> usize {
     MAX_RESPONSE_BYTES - page(0)
 }
 
+/// The Schedule specification gives clients this formula.
+#[test]
+fn should_accept_a_definition_that_fits_a_page_with_its_route_named_twice() {
+    // Arrange
+    let mut actor = make_actor();
+    let route = format!("schedule://acme/jobs/{}/run", "x".repeat(3_000));
+
+    // Act
+    let accepted = largest_payload(&mut actor, &route);
+
+    // Assert
+    assert_eq!(accepted, 65_535 - 51 - CRON.len() - 2 * route.len());
+}
+
 #[test]
 fn should_list_every_definition_of_the_largest_accepted_size() {
     // Arrange
