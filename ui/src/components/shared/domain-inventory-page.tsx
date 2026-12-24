@@ -49,6 +49,76 @@ export interface DomainInventoryPageProps<TInventory extends DomainResourceInven
   readonly title: string;
 }
 
+/** The header badge, only when the list is not simply live. */
+function inventoryFreshness(
+  inventory: Readonly<DomainInventoryQuery<DomainResourceInventory>>,
+  refreshing: boolean,
+) {
+  const freshness = refreshing
+    ? "Refreshing"
+    : !inventory.data && inventory.loading === true
+      ? "Loading"
+      : !inventory.data && isPresent(inventory.error)
+        ? "Unavailable"
+        : inventory.data && isPresent(inventory.error)
+          ? "Refresh failed"
+          : inventory.data && inventory.stale === true
+            ? "Stale"
+            : inventory.data
+              ? "Live"
+              : undefined;
+  return freshness && freshness !== "Live"
+    ? {
+        label: freshness,
+        tone:
+          freshness === "Refreshing" || freshness === "Loading"
+            ? ("info" as const)
+            : ("warning" as const),
+      }
+    : undefined;
+}
+
+function renderNextPage(nextAfter: string | null | undefined, searchValue: string, href: string) {
+  return hasText(nextAfter) && !searchValue.trim() ? (
+    <Button
+      variant="outline"
+      onPress={() => {
+        navigate(`${href}?${new URLSearchParams({ after: nextAfter })}`);
+      }}
+    >
+      Next page
+    </Button>
+  ) : null;
+}
+
+function renderRefreshFailure(error: unknown, onRefresh: () => void) {
+  return (
+    <Show when={error}>
+      <Alert
+        variant="warning"
+        title="Refresh failed"
+        description={`Showing the last available snapshot. ${formatUnknownError(error)}`}
+        actions={
+          <Button variant="outline" onPress={onRefresh}>
+            Retry
+          </Button>
+        }
+      />
+    </Show>
+  );
+}
+
+/** A realm or area page is named after its scope. */
+function inventoryHeading(
+  domain: DomainSegment,
+  { realm, area }: { readonly realm?: string; readonly area?: string },
+  whole: { readonly eyebrow: string; readonly title: string },
+) {
+  if (hasText(area)) return { eyebrow: `${domainTitleForSegment(domain)} area`, title: area };
+  if (hasText(realm)) return { eyebrow: `${domainTitleForSegment(domain)} realm`, title: realm };
+  return whole;
+}
+
 export default function DomainInventoryPage<TInventory extends DomainResourceInventory>({
   domain,
   emptyDescription,
@@ -71,47 +141,22 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
   const serverSearch = (text: string) => (
     <InventorySearch area={area} cursor={searchCursor} domain={domain} realm={realm} text={text} />
   );
-  const domainTitle = domainTitleForSegment(domain);
   const scopedRows = area
     ? []
     : scopeDomainResourceInventoryRows(domainResourceInventoryRows(inventory.data), { realm });
-  const pageTitle = area ?? realm ?? title;
-  const pageEyebrow = area ? `${domainTitle} area` : realm ? `${domainTitle} realm` : eyebrow;
+  const heading = inventoryHeading(domain, { realm, area }, { eyebrow, title });
   const onRefresh = () => void inventory.refresh();
   const isRefreshing = refreshing ?? inventory.refreshing;
   const hasScopedInventory = Boolean(realm || area);
-  const freshness =
-    isRefreshing === true
-      ? "Refreshing"
-      : !inventory.data && inventory.loading === true
-        ? "Loading"
-        : !inventory.data && isPresent(inventory.error)
-          ? "Unavailable"
-          : inventory.data && isPresent(inventory.error)
-            ? "Refresh failed"
-            : inventory.data && inventory.stale === true
-              ? "Stale"
-              : inventory.data
-                ? "Live"
-                : undefined;
-  const freshnessBadge =
-    freshness && freshness !== "Live"
-      ? {
-          label: freshness,
-          tone:
-            freshness === "Refreshing" || freshness === "Loading"
-              ? ("info" as const)
-              : ("warning" as const),
-        }
-      : undefined;
+  const freshnessBadge = inventoryFreshness(inventory, isRefreshing === true);
 
   return (
     <DomainPageFrame>
       <Block direction="column" gap="sm">
         <DomainHeader
           compact={true}
-          eyebrow={pageEyebrow}
-          title={pageTitle}
+          eyebrow={heading.eyebrow}
+          title={heading.title}
           freshness={freshnessBadge}
           primaryAction={{
             busy: isRefreshing,
@@ -135,18 +180,7 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
             <Show when={isRefreshing}>
               <QueryRefreshingState description={refreshingDescription} />
             </Show>
-            <Show when={inventory.error}>
-              <Alert
-                variant="warning"
-                title="Refresh failed"
-                description={`Showing the last available snapshot. ${formatUnknownError(inventory.error)}`}
-                actions={
-                  <Button variant="outline" onPress={onRefresh}>
-                    Retry
-                  </Button>
-                }
-              />
-            </Show>
+            {renderRefreshFailure(inventory.error, onRefresh)}
             <Show
               when={area}
               fallback={
@@ -174,19 +208,11 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
                 title={tableTitle}
               />
             </Show>
-            {hasText(inventory.data?.nextAfter) && !searchValue.trim() ? (
-              <Button
-                variant="outline"
-                onPress={() => {
-                  const href = domainScopeHref(domain, { realm, area });
-                  navigate(
-                    `${href}?${new URLSearchParams({ after: inventory.data?.nextAfter ?? "" })}`,
-                  );
-                }}
-              >
-                Next page
-              </Button>
-            ) : null}
+            {renderNextPage(
+              inventory.data?.nextAfter,
+              searchValue,
+              domainScopeHref(domain, { realm, area }),
+            )}
           </Block>
         </Show>
       </Block>

@@ -137,6 +137,74 @@ function ScopedSidebarMenuItem({
   );
 }
 
+interface RouteFamilyGroup {
+  readonly operator: ReturnType<typeof createOperatorScopeSnapshot>;
+  readonly familyHref: (family: string) => string;
+  readonly open: boolean;
+  readonly setOpen: (open: boolean) => void;
+  readonly onNavigate: () => void;
+}
+
+function renderRouteFamilyGroup({
+  operator,
+  familyHref,
+  open,
+  setOpen,
+  onNavigate,
+}: DeepReadonly<RouteFamilyGroup>) {
+  const { selectedRouteFamily } = operator;
+
+  return (
+    <SidebarGroup>
+      <SidebarGroupLabel>Route Family</SidebarGroupLabel>
+      <SidebarGroupContent>
+        <DropdownMenu open={open} onOpenChange={setOpen}>
+          <DropdownMenuTrigger
+            class="operator-route-family-trigger"
+            aria-label="Route Family selector"
+          >
+            <NetworkIcon
+              class="route-family-icon"
+              data-route-family-identity={routeFamilyIconSlot(selectedRouteFamily.id)}
+              size={16}
+              aria-hidden="true"
+            />
+            <Text as="span" size="sm" weight="medium">
+              {selectedRouteFamily.label}
+            </Text>
+            <ChevronDownIcon size={14} aria-hidden="true" />
+          </DropdownMenuTrigger>
+          <DropdownMenuPortal>
+            <DropdownMenuContent align="start" sideOffset={8}>
+              <DropdownMenuLabel>Route Family</DropdownMenuLabel>
+              <For each={operator.routeFamilies} by={(family) => family.id}>
+                {(family) => (
+                  <RouteFamilyMenuItem
+                    family={family}
+                    href={familyHref(family.id)}
+                    onNavigate={onNavigate}
+                  />
+                )}
+              </For>
+              {operator.routeFamilyState === "loading" ? (
+                <DropdownMenuItem disabled>Loading Route Families…</DropdownMenuItem>
+              ) : null}
+              {operator.routeFamilyState === "error" ? (
+                <DropdownMenuItem onSelect={operator.retryRouteFamilies}>
+                  Retry Route Families
+                </DropdownMenuItem>
+              ) : null}
+              {operator.routeFamilyState === "empty" ? (
+                <DropdownMenuItem disabled>No Route Families available</DropdownMenuItem>
+              ) : null}
+            </DropdownMenuContent>
+          </DropdownMenuPortal>
+        </DropdownMenu>
+      </SidebarGroupContent>
+    </SidebarGroup>
+  );
+}
+
 function OperatorNavigation({
   operator,
 }: {
@@ -145,7 +213,6 @@ function OperatorNavigation({
   const [navigationOpen, setNavigationOpen] = state(false);
   const [routeFamilyMenuOpen, setRouteFamilyMenuOpen] = state(false);
   const familyHref = routeFamilyLinks(currentRoute());
-  const { selectedRouteFamily } = operator;
 
   function closeMobileNavigation() {
     setNavigationOpen(false);
@@ -191,53 +258,13 @@ function OperatorNavigation({
         data-open={navigationOpen() ? "true" : undefined}
       >
         <SidebarContent>
-          <SidebarGroup>
-            <SidebarGroupLabel>Route Family</SidebarGroupLabel>
-            <SidebarGroupContent>
-              <DropdownMenu open={routeFamilyMenuOpen()} onOpenChange={setRouteFamilyMenuOpen}>
-                <DropdownMenuTrigger
-                  class="operator-route-family-trigger"
-                  aria-label="Route Family selector"
-                >
-                  <NetworkIcon
-                    class="route-family-icon"
-                    data-route-family-identity={routeFamilyIconSlot(selectedRouteFamily.id)}
-                    size={16}
-                    aria-hidden="true"
-                  />
-                  <Text as="span" size="sm" weight="medium">
-                    {selectedRouteFamily.label}
-                  </Text>
-                  <ChevronDownIcon size={14} aria-hidden="true" />
-                </DropdownMenuTrigger>
-                <DropdownMenuPortal>
-                  <DropdownMenuContent align="start" sideOffset={8}>
-                    <DropdownMenuLabel>Route Family</DropdownMenuLabel>
-                    <For each={operator.routeFamilies} by={(family) => family.id}>
-                      {(family) => (
-                        <RouteFamilyMenuItem
-                          family={family}
-                          href={familyHref(family.id)}
-                          onNavigate={selectRouteFamily}
-                        />
-                      )}
-                    </For>
-                    {operator.routeFamilyState === "loading" ? (
-                      <DropdownMenuItem disabled>Loading Route Families…</DropdownMenuItem>
-                    ) : null}
-                    {operator.routeFamilyState === "error" ? (
-                      <DropdownMenuItem onSelect={operator.retryRouteFamilies}>
-                        Retry Route Families
-                      </DropdownMenuItem>
-                    ) : null}
-                    {operator.routeFamilyState === "empty" ? (
-                      <DropdownMenuItem disabled>No Route Families available</DropdownMenuItem>
-                    ) : null}
-                  </DropdownMenuContent>
-                </DropdownMenuPortal>
-              </DropdownMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
+          {renderRouteFamilyGroup({
+            operator,
+            familyHref,
+            open: routeFamilyMenuOpen(),
+            setOpen: setRouteFamilyMenuOpen,
+            onNavigate: selectRouteFamily,
+          })}
 
           <SidebarGroup>
             <SidebarGroupLabel>Workspace</SidebarGroupLabel>

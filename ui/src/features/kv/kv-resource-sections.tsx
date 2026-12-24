@@ -109,6 +109,51 @@ export interface KvRowsSectionProps {
  * Committed rows are data rows, so the page renders this section only after the
  * operator asks; creating it is what starts the read.
  */
+function renderRowsPager(
+  { cursor, cursorTrail, limit, scope, startsWith, transactions }: Readonly<KvRowsSectionProps>,
+  { hasMore, nextCursor }: { readonly hasMore: boolean; readonly nextCursor: string | null },
+) {
+  const previousCursor = cursorTrail.length > 0 ? lastOf(cursorTrail) : null;
+  const previousCursorTrail = cursorTrail.slice(0, -1);
+
+  return (
+    <Block direction="row" gap="xs" wrap={true}>
+      <Show when={cursor !== null}>
+        <Link class="page-action-link" href={rowsHref(scope, { limit, startsWith, transactions })}>
+          First page
+        </Link>
+        <Link
+          class="page-action-link"
+          href={rowsHref(scope, {
+            cursor: previousCursor,
+            cursorTrail: previousCursorTrail,
+            limit,
+            startsWith,
+            transactions,
+          })}
+        >
+          Previous page
+        </Link>
+      </Show>
+      <Show when={hasMore && nextCursor}>
+        <Button asChild>
+          <Link
+            href={rowsHref(scope, {
+              cursor: nextCursor,
+              cursorTrail: [...cursorTrail, cursor ?? ""],
+              limit,
+              startsWith,
+              transactions,
+            })}
+          >
+            Next page
+          </Link>
+        </Button>
+      </Show>
+    </Block>
+  );
+}
+
 export function KvRowsSection({
   cursor,
   cursorTrail,
@@ -120,8 +165,6 @@ export function KvRowsSection({
   const rowsQuery = createKvRowsQuery(scope, { cursor, limit, startsWith });
   const rows = rowsQuery.data?.items ?? [];
   const nextCursor = rowsQuery.data?.nextCursor ?? null;
-  const previousCursor = cursorTrail.length > 0 ? lastOf(cursorTrail) : null;
-  const previousCursorTrail = cursorTrail.slice(0, -1);
 
   return (
     <Block direction="column" gap="sm">
@@ -174,43 +217,10 @@ export function KvRowsSection({
         </DomainDataSection>
       </Show>
 
-      <Block direction="row" gap="xs" wrap={true}>
-        <Show when={cursor !== null}>
-          <Link
-            class="page-action-link"
-            href={rowsHref(scope, { limit, startsWith, transactions })}
-          >
-            First page
-          </Link>
-          <Link
-            class="page-action-link"
-            href={rowsHref(scope, {
-              cursor: previousCursor,
-              cursorTrail: previousCursorTrail,
-              limit,
-              startsWith,
-              transactions,
-            })}
-          >
-            Previous page
-          </Link>
-        </Show>
-        <Show when={rowsQuery.data?.hasMore === true && nextCursor}>
-          <Button asChild>
-            <Link
-              href={rowsHref(scope, {
-                cursor: nextCursor,
-                cursorTrail: [...cursorTrail, cursor ?? ""],
-                limit,
-                startsWith,
-                transactions,
-              })}
-            >
-              Next page
-            </Link>
-          </Button>
-        </Show>
-      </Block>
+      {renderRowsPager(
+        { cursor, cursorTrail, limit, scope, startsWith, transactions },
+        { hasMore: rowsQuery.data?.hasMore === true, nextCursor },
+      )}
     </Block>
   );
 }

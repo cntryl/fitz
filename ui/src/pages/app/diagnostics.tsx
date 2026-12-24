@@ -24,6 +24,7 @@ import { formatRelativeTime } from "@/shared/format";
 import { useOperatorScope } from "@/shared/operator-scope";
 import { isPresent } from "@/shared/present";
 import { inputValue, inputChecked } from "@/shared/form-events";
+import type { DeepReadonly } from "@/shared/types";
 
 function DiagnosticsSearchResults({
   byId,
@@ -74,25 +75,194 @@ function openSearchPage(domain?: AdminSearchDomain, cursor?: string) {
   );
 }
 
+function diagnosticsStatus({
+  fetchedAt,
+  family,
+  refreshing,
+  partial,
+  stale,
+  failed,
+}: {
+  readonly fetchedAt: string | undefined;
+  readonly family: string;
+  readonly refreshing: boolean;
+  readonly partial: boolean;
+  readonly stale: boolean;
+  readonly failed: boolean;
+}) {
+  const loaded = fetchedAt !== undefined;
+  const detail = loaded
+    ? `Snapshot ${formatRelativeTime(fetchedAt)} for ${family}.`
+    : `Loading diagnostics for ${family}.`;
+
+  if (refreshing) return { detail, label: "Refreshing", tone: "info" as const };
+  if (partial) return { detail, label: "Partial", tone: "warning" as const };
+  // A failed read also counts as stale: only data that is there can be old.
+  if (loaded && stale) return { detail, label: "Stale", tone: "warning" as const };
+  if (loaded) return { detail, label: "Live", tone: "success" as const };
+  if (failed) return { detail, label: "Unavailable", tone: "danger" as const };
+  return { detail, label: "Loading", tone: "info" as const };
+}
+
+interface DiagnosticsSearchForm {
+  readonly draft: () => string;
+  readonly setDraft: (value: string) => void;
+  readonly byId: () => boolean;
+  readonly setById: (value: boolean) => void;
+  readonly canClear: boolean;
+  readonly submit: (event: Readonly<Event>) => void;
+  readonly clear: () => void;
+}
+
+function renderSearchForm(form: DiagnosticsSearchForm) {
+  return (
+    <section class="domain-section" aria-label="Search diagnostics">
+      <div class="domain-section-header">
+        <div>
+          <h2>Search admin state</h2>
+          <p>
+            Find names in the selected Route Family by the start of realm/area/resource, and
+            sessions by the start of their id.
+          </p>
+        </div>
+      </div>
+      <form role="search" onSubmit={form.submit}>
+        <Block direction="row" align="end" gap="xs" wrap={true}>
+          <div class="auth-field">
+            <Label for="diagnostics-query">Search</Label>
+            <Input
+              id="diagnostics-query"
+              aria-label="Search diagnostics"
+              name="diagnostics-query"
+              type="search"
+              value={form.draft}
+              onInput={(event: Readonly<Event>) => {
+                form.setDraft(inputValue(event));
+              }}
+            />
+          </div>
+          <label class="domain-muted">
+            <input
+              type="checkbox"
+              checked={form.byId}
+              onChange={(event: Readonly<Event>) => {
+                form.setById(inputChecked(event));
+              }}
+            />{" "}
+            Exact ID
+          </label>
+          <Button type="submit">Search</Button>
+          <Show when={form.canClear}>
+            <Button type="button" variant="ghost" onPress={form.clear}>
+              Clear search
+            </Button>
+          </Show>
+        </Block>
+      </form>
+    </section>
+  );
+}
+
+function renderSystemConsole(
+  system: DeepReadonly<ReturnType<typeof createSystemOverviewQuery>>,
+  metrics: DeepReadonly<ReturnType<typeof createMetricsOverviewQuery>>,
+  topology: DeepReadonly<ReturnType<typeof createMessagingTopologyQuery>>,
+  operatorLabel: string,
+) {
+  const data = system.data;
+
+  return (
+    <>
+      <Show when={!data && system.loading}>
+        <QueryLoadingState layout="summary" description="Loading broker diagnostics..." />
+      </Show>
+
+      <Show when={!data && system.error}>
+        <QueryErrorState
+          title="Unable to load diagnostics"
+          error={system.error}
+          onRetry={() => void system.refresh()}
+        />
+      </Show>
+
+      <Show when={data}>
+        {(loaded) => (
+          <Block direction="column" gap="sm">
+            <DiagnosticsConsole
+              metrics={metrics.data}
+              metricsError={metrics.error}
+              metricsLoading={metrics.loading}
+              onRetryMetrics={() => void metrics.refresh()}
+              onRetryTopology={() => void topology.refresh()}
+              operatorLabel={operatorLabel}
+              system={loaded}
+              topology={topology.data}
+              topologyError={topology.error}
+              topologyLoading={topology.loading}
+            />
+          </Block>
+        )}
+      </Show>
+    </>
+  );
+}
+
+/** The search that the URL asks for. */
+function readSearch(query: ReturnType<typeof currentRoute>["query"], selectedFamily: string) {
+  return {
+    query: query.get("q")?.trim() ?? "",
+    routeFamily: query.get("route_family") ?? query.get("routeFamily") ?? selectedFamily,
+    byId: query.get("match") === "id",
+    cursor: query.get("searchCursor") ?? undefined,
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the broker refuses a domain it does not know and the page shows that.
+    domain: (query.get("searchDomain") ?? undefined) as AdminSearchDomain | undefined,
+  };
+}
+
+/** A new search starts at the first page of every domain. */
+function pushSearch(query: string, byId: boolean) {
+  updateRouteQuery(
+    {
+      match: query && byId ? "id" : null,
+      q: query || null,
+      searchCursor: null,
+      searchDomain: null,
+    },
+    { history: "push" },
+  );
+}
+
+function renderSearchResults(
+  search: Readonly<ReturnType<typeof readSearch>>,
+  operator: DeepReadonly<ReturnType<typeof useOperatorScope>>,
+) {
+  return (
+    <Show when={search.query}>
+      <DiagnosticsSearchResults
+        byId={search.byId}
+        cursor={search.cursor}
+        domain={search.domain}
+        onPage={openSearchPage}
+        query={search.query}
+        routeFamilyId={search.routeFamily}
+        routeFamilyLabel={
+          operator.routeFamilies.find((family) => family.id === search.routeFamily)?.label ??
+          operator.selectedRouteFamily.label
+        }
+      />
+    </Show>
+  );
+}
+
 export default function DiagnosticsPage() {
   const route = currentRoute();
   const system = createSystemOverviewQuery();
   const metrics = createMetricsOverviewQuery();
   const topology = createMessagingTopologyQuery();
   const operator = useOperatorScope();
-  const searchQuery = route.query.get("q")?.trim() ?? "";
-  const searchRouteFamily =
-    route.query.get("route_family") ??
-    route.query.get("routeFamily") ??
-    operator.selectedRouteFamilyId;
-  const searchById = route.query.get("match") === "id";
-  const searchCursor = route.query.get("searchCursor") ?? undefined;
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the broker refuses a domain it does not know and the page shows that.
-  const searchDomain = (route.query.get("searchDomain") ?? undefined) as
-    | AdminSearchDomain
-    | undefined;
-  const [searchDraft, setSearchDraft] = state(searchQuery);
-  const [idDraft, setIdDraft] = state(searchById);
+  const search = readSearch(route.query, operator.selectedRouteFamilyId);
+  const [searchDraft, setSearchDraft] = state(search.query);
+  const [idDraft, setIdDraft] = state(search.byId);
   const data = system.data;
   const refreshing = system.refreshing || metrics.refreshing || topology.refreshing;
   const stale = system.stale || metrics.stale || topology.stale;
@@ -116,26 +286,13 @@ export default function DiagnosticsPage() {
 
   function submitSearch(event: Readonly<Event>) {
     event.preventDefault();
-    const query = searchDraft().trim();
-
-    updateRouteQuery(
-      {
-        match: query && idDraft() ? "id" : null,
-        q: query || null,
-        searchCursor: null,
-        searchDomain: null,
-      },
-      { history: "push" },
-    );
+    pushSearch(searchDraft().trim(), idDraft());
   }
 
   function clearSearch() {
     setSearchDraft("");
     setIdDraft(false);
-    updateRouteQuery(
-      { match: null, q: null, searchCursor: null, searchDomain: null },
-      { history: "push" },
-    );
+    pushSearch("", false);
   }
 
   return (
@@ -151,127 +308,33 @@ export default function DiagnosticsPage() {
             label: "Refresh diagnostics",
             onPress: refreshDiagnostics,
           }}
-          status={{
-            detail: data
-              ? `Snapshot ${formatRelativeTime(data.fetchedAt)} for ${operator.selectedRouteFamily.label}.`
-              : `Loading diagnostics for ${operator.selectedRouteFamily.label}.`,
-            label: refreshing
-              ? "Refreshing"
-              : partial
-                ? "Partial"
-                : data
-                  ? stale
-                    ? "Stale"
-                    : "Live"
-                  : isPresent(system.error)
-                    ? "Unavailable"
-                    : "Loading",
-            tone: refreshing
-              ? "info"
-              : partial || (data !== null && stale)
-                ? "warning"
-                : data
-                  ? "success"
-                  : isPresent(system.error)
-                    ? "danger"
-                    : "info",
-          }}
+          status={diagnosticsStatus({
+            fetchedAt: data?.fetchedAt,
+            family: operator.selectedRouteFamily.label,
+            refreshing,
+            partial,
+            stale,
+            failed: isPresent(system.error),
+          })}
         />
 
-        <section class="domain-section" aria-label="Search diagnostics">
-          <div class="domain-section-header">
-            <div>
-              <h2>Search admin state</h2>
-              <p>
-                Find names in the selected Route Family by the start of realm/area/resource, and
-                sessions by the start of their id.
-              </p>
-            </div>
-          </div>
-          <form role="search" onSubmit={submitSearch}>
-            <Block direction="row" align="end" gap="xs" wrap={true}>
-              <div class="auth-field">
-                <Label for="diagnostics-query">Search</Label>
-                <Input
-                  id="diagnostics-query"
-                  aria-label="Search diagnostics"
-                  name="diagnostics-query"
-                  type="search"
-                  value={() => searchDraft()}
-                  onInput={(event: Readonly<Event>) => {
-                    setSearchDraft(inputValue(event));
-                  }}
-                />
-              </div>
-              <label class="domain-muted">
-                <input
-                  type="checkbox"
-                  checked={() => idDraft()}
-                  onChange={(event: Readonly<Event>) => {
-                    setIdDraft(inputChecked(event));
-                  }}
-                />{" "}
-                Exact ID
-              </label>
-              <Button type="submit">Search</Button>
-              <Show when={searchQuery}>
-                <Button type="button" variant="ghost" onPress={clearSearch}>
-                  Clear search
-                </Button>
-              </Show>
-            </Block>
-          </form>
-        </section>
+        {renderSearchForm({
+          draft: () => searchDraft(),
+          setDraft: setSearchDraft,
+          byId: () => idDraft(),
+          setById: setIdDraft,
+          canClear: search.query !== "",
+          submit: submitSearch,
+          clear: clearSearch,
+        })}
 
-        <Show when={searchQuery}>
-          <DiagnosticsSearchResults
-            byId={searchById}
-            cursor={searchCursor}
-            domain={searchDomain}
-            onPage={openSearchPage}
-            query={searchQuery}
-            routeFamilyId={searchRouteFamily}
-            routeFamilyLabel={
-              operator.routeFamilies.find((family) => family.id === searchRouteFamily)?.label ??
-              operator.selectedRouteFamily.label
-            }
-          />
-        </Show>
+        {renderSearchResults(search, operator)}
 
         <Show when={operator.routeFamiliesWildcard}>
           <BrokerIncident />
         </Show>
 
-        <Show when={!data && system.loading}>
-          <QueryLoadingState layout="summary" description="Loading broker diagnostics..." />
-        </Show>
-
-        <Show when={!data && system.error}>
-          <QueryErrorState
-            title="Unable to load diagnostics"
-            error={system.error}
-            onRetry={() => void system.refresh()}
-          />
-        </Show>
-
-        <Show when={data}>
-          {(loaded) => (
-            <Block direction="column" gap="sm">
-              <DiagnosticsConsole
-                metrics={metrics.data}
-                metricsError={metrics.error}
-                metricsLoading={metrics.loading}
-                onRetryMetrics={() => void metrics.refresh()}
-                onRetryTopology={() => void topology.refresh()}
-                operatorLabel={operator.selectedRouteFamily.label}
-                system={loaded}
-                topology={topology.data}
-                topologyError={topology.error}
-                topologyLoading={topology.loading}
-              />
-            </Block>
-          )}
-        </Show>
+        {renderSystemConsole(system, metrics, topology, operator.selectedRouteFamily.label)}
       </Block>
     </DomainPageFrame>
   );

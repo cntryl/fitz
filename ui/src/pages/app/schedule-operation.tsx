@@ -25,6 +25,7 @@ import { currentRouteFamilySegment } from "@/shared/navigation/domains";
 import { formatDurationSeconds, formatTimestamp } from "@/shared/format";
 import { routeNames } from "@/shared/navigation/route-names";
 import type { DeepReadonly } from "@/shared/types";
+import type { ScheduleExecutionObservation } from "@/adapters";
 
 const RESOURCE_SCHEDULE_LIMIT = 100;
 
@@ -68,6 +69,55 @@ function MissedRows(props: DeepReadonly<{ readonly rows: readonly ScheduleMissed
   );
 }
 
+function renderTiming(
+  scheduleRow: Readonly<ScheduleExecutionObservation> | undefined,
+  pendingCount: number,
+  missedTruncated: boolean,
+) {
+  const timingMetric = scheduleTimingMetric(scheduleRow?.next_run);
+
+  return (
+    <DomainFacts
+      id="schedule-operation-timing"
+      title="Schedule timing"
+      items={[
+        { label: "Cron", value: scheduleRow?.cron ?? "unset" },
+        {
+          label: timingMetric.label,
+          value: timingMetric.value,
+          title: timingMetric.caption,
+        },
+        { label: "Delivery mode", value: scheduleRow?.delivery_mode ?? "--" },
+        { label: "Last handoff", value: formatScheduleTimestamp(scheduleRow?.last_run) },
+        {
+          label: "Pending handoffs",
+          value: missedTruncated ? `${pendingCount}+` : pendingCount,
+          title: missedTruncated ? "Observation list reached the API cap" : undefined,
+        },
+      ]}
+    />
+  );
+}
+
+function renderMissedHandoffs(
+  missedRows: DeepReadonly<ScheduleMissedObservation[]>,
+  missedTruncated: boolean,
+) {
+  return (
+    <DomainDataSection
+      id="schedule-missed-handoffs-section"
+      title="Pending and missed handoffs"
+      actions={
+        missedTruncated ? (
+          <Badge variant="warning">Observation sample reached {RESOURCE_SCHEDULE_LIMIT}</Badge>
+        ) : undefined
+      }
+    >
+      <MissedRows rows={missedRows} />
+    </DomainDataSection>
+  );
+}
+
 export default function ScheduleOperationPage() {
   const route = currentRoute();
   const { area, realm, resource, operation } = routeNames(route);
@@ -80,7 +130,6 @@ export default function ScheduleOperationPage() {
   const scheduleRow = data?.executionObservations.observations[0];
   const missedRows = data?.missedHandoffs.observations ?? [];
   const missedTruncated = missedRows.length >= RESOURCE_SCHEDULE_LIMIT;
-  const timingMetric = scheduleTimingMetric(scheduleRow?.next_run);
   const [runNowOpen, setRunNowOpen] = state(false);
   const runNow = createRunScheduleNowMutation({ ...ref, routeFamily: currentRouteFamilySegment() });
 
@@ -141,43 +190,13 @@ export default function ScheduleOperationPage() {
               <QueryRefreshingState description="Refreshing schedule..." />
             </Show>
 
-            <DomainFacts
-              id="schedule-operation-timing"
-              title="Schedule timing"
-              items={[
-                { label: "Cron", value: scheduleRow?.cron ?? "unset" },
-                {
-                  label: timingMetric.label,
-                  value: timingMetric.value,
-                  title: timingMetric.caption,
-                },
-                { label: "Delivery mode", value: scheduleRow?.delivery_mode ?? "--" },
-                { label: "Last handoff", value: formatScheduleTimestamp(scheduleRow?.last_run) },
-                {
-                  label: "Pending handoffs",
-                  value: missedTruncated ? `${missedRows.length}+` : missedRows.length,
-                  title: missedTruncated ? "Observation list reached the API cap" : undefined,
-                },
-              ]}
-            />
+            {renderTiming(scheduleRow, missedRows.length, missedTruncated)}
 
             <Block direction="row" gap="sm">
               <ScheduleRunNowResult result={runNow.result} />
             </Block>
 
-            <DomainDataSection
-              id="schedule-missed-handoffs-section"
-              title="Pending and missed handoffs"
-              actions={
-                missedTruncated ? (
-                  <Badge variant="warning">
-                    Observation sample reached {RESOURCE_SCHEDULE_LIMIT}
-                  </Badge>
-                ) : undefined
-              }
-            >
-              <MissedRows rows={missedRows} />
-            </DomainDataSection>
+            {renderMissedHandoffs(missedRows, missedTruncated)}
           </Block>
         </Show>
         <ScheduleRunNowDialog

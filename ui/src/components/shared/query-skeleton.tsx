@@ -64,6 +64,29 @@ function SummaryCards() {
   );
 }
 
+function Sessions() {
+  return (
+    <Block direction="column" gap="md">
+      <SummaryCards />
+      <Skeleton width="10rem" height="1.75rem" />
+      <Skeleton width="32rem" />
+      <div class="session-list">
+        <For each={["10rem", "15rem"]} by={(width) => width} rowDeps={[]}>
+          {(width) => (
+            <div class="session-list-item">
+              <Block direction="column" gap="lg">
+                <Skeleton width={width} height="1.75rem" />
+                <Skeleton width="8rem" />
+                <Skeleton width="60%" height="0.875rem" />
+              </Block>
+            </div>
+          )}
+        </For>
+      </div>
+    </Block>
+  );
+}
+
 export type QuerySkeletonProps =
   | {
       readonly layout?:
@@ -105,26 +128,7 @@ export default function QuerySkeleton(props: QuerySkeletonProps) {
     case "list":
       return <Rows list />;
     case "sessions":
-      return (
-        <Block direction="column" gap="md">
-          <SummaryCards />
-          <Skeleton width="10rem" height="1.75rem" />
-          <Skeleton width="32rem" />
-          <div class="session-list">
-            <For each={["10rem", "15rem"]} by={(width) => width} rowDeps={[]}>
-              {(width) => (
-                <div class="session-list-item">
-                  <Block direction="column" gap="lg">
-                    <Skeleton width={width} height="1.75rem" />
-                    <Skeleton width="8rem" />
-                    <Skeleton width="60%" height="0.875rem" />
-                  </Block>
-                </div>
-              )}
-            </For>
-          </div>
-        </Block>
-      );
+      return <Sessions />;
     case "summary":
       return (
         <Block direction="column" gap="md">

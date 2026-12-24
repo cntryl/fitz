@@ -617,6 +617,216 @@ const metricColumns: readonly DataTableColumn<MetricFamilyRow>[] = [
   },
 ];
 
+function renderIncidentSummary(
+  operatorLabel: string,
+  incident: DeepReadonly<SystemOverview["diagnostics"]["incident_summary"]>,
+  nextQuery: string | null | undefined,
+  generatedAt: string,
+) {
+  return (
+    <Card padding="sm" variant="default">
+      <CardHeader>
+        <Block direction="row" justify="between" align="start" gap="sm" wrap={true}>
+          <Block direction="column" gap="xs">
+            <CardTitle titleAs="h2">Diagnostics console</CardTitle>
+            <CardDescription>
+              Infrastructure internals for {operatorLabel}: topology pressure, suggested follow-up
+              queries, metrics families, and exposed diagnostics.
+            </CardDescription>
+          </Block>
+          <Badge variant={badgeVariantForTone(severityTone(incident.severity))}>
+            {incident.severity}
+          </Badge>
+        </Block>
+      </CardHeader>
+      <CardContent>
+        <div class="diagnostics-summary-grid">
+          <div class="diagnostics-summary-card">
+            <span class="domain-header-kicker">Incident</span>
+            <strong>{incident.title}</strong>
+            <span>{incident.explanation}</span>
+          </div>
+          <div class="diagnostics-summary-card">
+            <span class="domain-header-kicker">Status</span>
+            <strong>{incident.status}</strong>
+            <span>Confidence {(incident.confidence * 100).toFixed(0)}%</span>
+          </div>
+          <div class="diagnostics-summary-card">
+            <span class="domain-header-kicker">Next query</span>
+            <strong>{nextQuery ?? "No follow-up needed"}</strong>
+            <span>Generated {formatTimestamp(generatedAt)}</span>
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function renderHotspots(
+  hotspots: readonly DeepReadonly<DiagnosticHotspot>[],
+  loading: boolean,
+  error: unknown,
+  onRetry: (() => void) | undefined,
+) {
+  return (
+    <Card id="diagnostic-hotspots" padding="sm" variant="default">
+      <CardHeader>
+        <CardTitle titleAs="h2">Hotspots</CardTitle>
+        <CardDescription>
+          Broker-generated diagnostic hotspots from the current topology or global stats snapshot.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <Show when={loading}>
+          <QueryLoadingState description="Loading topology hotspots..." />
+        </Show>
+        <Show when={error}>
+          <QueryErrorState
+            title="Unable to load topology diagnostics"
+            error={error}
+            onRetry={onRetry}
+          />
+        </Show>
+        <Show when={!loading && !isPresent(error)}>
+          <Show
+            when={hotspots.length === 0}
+            fallback={
+              <DataTable<DeepReadonly<DiagnosticHotspot>>
+                ariaLabel="Diagnostic hotspots"
+                class="diagnostics-data-table"
+                columns={hotspotColumns}
+                getKey={hotspotKey}
+                rows={hotspots}
+              />
+            }
+          >
+            <QueryEmptyState
+              title="No diagnostic hotspots"
+              description="The broker did not report pressure hotspots in this snapshot."
+            />
+          </Show>
+        </Show>
+      </CardContent>
+    </Card>
+  );
+}
+
+function renderSuggestedQueries(suggestedQueries: DeepReadonly<SuggestedQuery[]>) {
+  return (
+    <Card padding="sm" variant="default">
+      <CardHeader>
+        <CardTitle titleAs="h2">Suggested queries</CardTitle>
+        <CardDescription>
+          Backend-provided follow-up queries and remediation hints. These are diagnostics pointers,
+          not domain workflow replacements.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <Show
+          when={suggestedQueries.length === 0}
+          fallback={
+            <DataTable<SuggestedQuery>
+              ariaLabel="Suggested diagnostic queries"
+              class="diagnostics-data-table"
+              columns={suggestedColumns}
+              getKey={suggestedQueryKey}
+              rows={suggestedQueries}
+            />
+          }
+        >
+          <QueryCompactEmptyState
+            title="No suggested queries"
+            description="The broker did not recommend a follow-up query for this snapshot."
+          />
+        </Show>
+      </CardContent>
+    </Card>
+  );
+}
+
+function renderMetricFamilies(
+  familyRows: DeepReadonly<ReturnType<typeof metricFamilyRows>>,
+  loading: boolean,
+  error: unknown,
+  onRetry: (() => void) | undefined,
+) {
+  return (
+    <Card padding="sm" variant="default">
+      <CardHeader>
+        <Block direction="row" justify="between" align="start" gap="sm" wrap={true}>
+          <Block direction="column" gap="xs">
+            <CardTitle titleAs="h2">Metric families</CardTitle>
+            <CardDescription>
+              Structured metric families for storage-adjacent, routing, pressure, and failure
+              diagnostics.
+            </CardDescription>
+          </Block>
+          <Button asChild size="sm" variant="outline">
+            <Link href={adminChildHref("metrics")}>Open metrics explorer</Link>
+          </Button>
+        </Block>
+      </CardHeader>
+      <CardContent>
+        <Show when={loading}>
+          <QueryLoadingState description="Loading metric families..." />
+        </Show>
+        <Show when={error}>
+          <QueryErrorState title="Unable to load metric families" error={error} onRetry={onRetry} />
+        </Show>
+        <Show when={!loading && !isPresent(error)}>
+          <Show
+            when={familyRows.length === 0}
+            fallback={
+              <DataTable<MetricFamilyRow>
+                ariaLabel="Diagnostic metric families"
+                class="diagnostics-data-table"
+                columns={metricColumns}
+                getKey={(row) => row.name}
+                rows={familyRows}
+              />
+            }
+          >
+            <QueryEmptyState
+              title="No metric families"
+              description="The metrics endpoint did not return parseable metric families."
+            />
+          </Show>
+        </Show>
+      </CardContent>
+    </Card>
+  );
+}
+
+function renderCapabilities() {
+  return (
+    <section class="domain-section">
+      <div class="domain-section-header">
+        <div>
+          <h2>Advanced operational views</h2>
+          <p>What Diagnostics can inspect today and what is not exposed by the admin API.</p>
+        </div>
+      </div>
+
+      <div class="diagnostics-contract-grid">
+        <For each={capabilityRows} by={(row) => row.capability}>
+          {(row) => (
+            <div class="diagnostics-contract-card">
+              <Block direction="row" justify="between" align="start" gap="xs">
+                <strong>{row.capability}</strong>
+                <Badge variant={row.status === "Existing API" ? "success" : "outline"}>
+                  {row.status}
+                </Badge>
+              </Block>
+              <p class="domain-muted">{row.owner}</p>
+              <p>{row.why}</p>
+            </div>
+          )}
+        </For>
+      </div>
+    </section>
+  );
+}
+
 export default function DiagnosticsConsole({
   metrics,
   metricsError,
@@ -630,7 +840,6 @@ export default function DiagnosticsConsole({
   topologyLoading = false,
 }: DeepReadonly<DiagnosticsConsoleProps>) {
   const incident = topology?.diagnostics.incident_summary ?? system.diagnostics.incident_summary;
-  const incidentTone = severityTone(incident.severity);
   const recommendedNextQuery =
     incident.status === "healthy" || incident.severity === "informational"
       ? null
@@ -643,39 +852,12 @@ export default function DiagnosticsConsole({
 
   return (
     <Block direction="column" gap="sm">
-      <Card padding="sm" variant="default">
-        <CardHeader>
-          <Block direction="row" justify="between" align="start" gap="sm" wrap={true}>
-            <Block direction="column" gap="xs">
-              <CardTitle titleAs="h2">Diagnostics console</CardTitle>
-              <CardDescription>
-                Infrastructure internals for {operatorLabel}: topology pressure, suggested follow-up
-                queries, metrics families, and exposed diagnostics.
-              </CardDescription>
-            </Block>
-            <Badge variant={badgeVariantForTone(incidentTone)}>{incident.severity}</Badge>
-          </Block>
-        </CardHeader>
-        <CardContent>
-          <div class="diagnostics-summary-grid">
-            <div class="diagnostics-summary-card">
-              <span class="domain-header-kicker">Incident</span>
-              <strong>{incident.title}</strong>
-              <span>{incident.explanation}</span>
-            </div>
-            <div class="diagnostics-summary-card">
-              <span class="domain-header-kicker">Status</span>
-              <strong>{incident.status}</strong>
-              <span>Confidence {(incident.confidence * 100).toFixed(0)}%</span>
-            </div>
-            <div class="diagnostics-summary-card">
-              <span class="domain-header-kicker">Next query</span>
-              <strong>{recommendedNextQuery ?? "No follow-up needed"}</strong>
-              <span>Generated {formatTimestamp(topology?.generatedAt ?? system.fetchedAt)}</span>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+      {renderIncidentSummary(
+        operatorLabel,
+        incident,
+        recommendedNextQuery,
+        topology?.generatedAt ?? system.fetchedAt,
+      )}
 
       <Card padding="sm" variant="default">
         <CardHeader>
@@ -715,148 +897,13 @@ export default function DiagnosticsConsole({
         </CardContent>
       </Card>
 
-      <section class="domain-section">
-        <div class="domain-section-header">
-          <div>
-            <h2>Advanced operational views</h2>
-            <p>What Diagnostics can inspect today and what is not exposed by the admin API.</p>
-          </div>
-        </div>
+      {renderCapabilities()}
 
-        <div class="diagnostics-contract-grid">
-          <For each={capabilityRows} by={(row) => row.capability}>
-            {(row) => (
-              <div class="diagnostics-contract-card">
-                <Block direction="row" justify="between" align="start" gap="xs">
-                  <strong>{row.capability}</strong>
-                  <Badge variant={row.status === "Existing API" ? "success" : "outline"}>
-                    {row.status}
-                  </Badge>
-                </Block>
-                <p class="domain-muted">{row.owner}</p>
-                <p>{row.why}</p>
-              </div>
-            )}
-          </For>
-        </div>
-      </section>
+      {renderHotspots(hotspots, topologyLoading, topologyError, onRetryTopology)}
 
-      <Card id="diagnostic-hotspots" padding="sm" variant="default">
-        <CardHeader>
-          <CardTitle titleAs="h2">Hotspots</CardTitle>
-          <CardDescription>
-            Broker-generated diagnostic hotspots from the current topology or global stats snapshot.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Show when={topologyLoading}>
-            <QueryLoadingState description="Loading topology hotspots..." />
-          </Show>
-          <Show when={topologyError}>
-            <QueryErrorState
-              title="Unable to load topology diagnostics"
-              error={topologyError}
-              onRetry={onRetryTopology}
-            />
-          </Show>
-          <Show when={!topologyLoading && !isPresent(topologyError)}>
-            <Show
-              when={hotspots.length === 0}
-              fallback={
-                <DataTable<DeepReadonly<DiagnosticHotspot>>
-                  ariaLabel="Diagnostic hotspots"
-                  class="diagnostics-data-table"
-                  columns={hotspotColumns}
-                  getKey={hotspotKey}
-                  rows={hotspots}
-                />
-              }
-            >
-              <QueryEmptyState
-                title="No diagnostic hotspots"
-                description="The broker did not report pressure hotspots in this snapshot."
-              />
-            </Show>
-          </Show>
-        </CardContent>
-      </Card>
+      {renderSuggestedQueries(suggestedQueries)}
 
-      <Card padding="sm" variant="default">
-        <CardHeader>
-          <CardTitle titleAs="h2">Suggested queries</CardTitle>
-          <CardDescription>
-            Backend-provided follow-up queries and remediation hints. These are diagnostics
-            pointers, not domain workflow replacements.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Show
-            when={suggestedQueries.length === 0}
-            fallback={
-              <DataTable<SuggestedQuery>
-                ariaLabel="Suggested diagnostic queries"
-                class="diagnostics-data-table"
-                columns={suggestedColumns}
-                getKey={suggestedQueryKey}
-                rows={suggestedQueries}
-              />
-            }
-          >
-            <QueryCompactEmptyState
-              title="No suggested queries"
-              description="The broker did not recommend a follow-up query for this snapshot."
-            />
-          </Show>
-        </CardContent>
-      </Card>
-
-      <Card padding="sm" variant="default">
-        <CardHeader>
-          <Block direction="row" justify="between" align="start" gap="sm" wrap={true}>
-            <Block direction="column" gap="xs">
-              <CardTitle titleAs="h2">Metric families</CardTitle>
-              <CardDescription>
-                Structured metric families for storage-adjacent, routing, pressure, and failure
-                diagnostics.
-              </CardDescription>
-            </Block>
-            <Button asChild size="sm" variant="outline">
-              <Link href={adminChildHref("metrics")}>Open metrics explorer</Link>
-            </Button>
-          </Block>
-        </CardHeader>
-        <CardContent>
-          <Show when={metricsLoading}>
-            <QueryLoadingState description="Loading metric families..." />
-          </Show>
-          <Show when={metricsError}>
-            <QueryErrorState
-              title="Unable to load metric families"
-              error={metricsError}
-              onRetry={onRetryMetrics}
-            />
-          </Show>
-          <Show when={!metricsLoading && !isPresent(metricsError)}>
-            <Show
-              when={familyRows.length === 0}
-              fallback={
-                <DataTable<MetricFamilyRow>
-                  ariaLabel="Diagnostic metric families"
-                  class="diagnostics-data-table"
-                  columns={metricColumns}
-                  getKey={(row) => row.name}
-                  rows={familyRows}
-                />
-              }
-            >
-              <QueryEmptyState
-                title="No metric families"
-                description="The metrics endpoint did not return parseable metric families."
-              />
-            </Show>
-          </Show>
-        </CardContent>
-      </Card>
+      {renderMetricFamilies(familyRows, metricsLoading, metricsError, onRetryMetrics)}
     </Block>
   );
 }

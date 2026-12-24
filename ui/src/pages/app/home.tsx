@@ -127,6 +127,24 @@ function BrokerVitals({ overview }: { readonly overview: OverviewStatus }) {
   );
 }
 
+function overviewFreshness({
+  refreshing,
+  stale,
+  sourceUnavailable,
+  hasOperationalData,
+}: {
+  readonly refreshing: boolean;
+  readonly stale: boolean;
+  readonly sourceUnavailable: boolean;
+  readonly hasOperationalData: boolean;
+}) {
+  if (refreshing) return "Refreshing";
+  // A failed read also counts as stale, so what is missing has to be asked for first.
+  if (sourceUnavailable) return hasOperationalData ? "Partial" : "Unavailable";
+  if (stale) return "Stale";
+  return hasOperationalData ? "Live" : "Loading";
+}
+
 export default function Home() {
   const session = createCurrentSessionQuery();
   const family = currentRouteFamilySegment();
@@ -139,18 +157,12 @@ export default function Home() {
   const hasOperationalData = isPresent(topology) || isPresent(system);
   const sourceUnavailable =
     (!topology && isPresent(topologyQuery.error)) || (!system && isPresent(systemQuery.error));
-  const refreshState =
-    topologyQuery.refreshing || systemQuery.refreshing
-      ? "Refreshing"
-      : sourceUnavailable
-        ? hasOperationalData
-          ? "Partial"
-          : "Unavailable"
-        : topologyQuery.stale || systemQuery.stale
-          ? "Stale"
-          : hasOperationalData
-            ? "Live"
-            : "Loading";
+  const refreshState = overviewFreshness({
+    refreshing: topologyQuery.refreshing || systemQuery.refreshing,
+    stale: topologyQuery.stale || systemQuery.stale,
+    sourceUnavailable,
+    hasOperationalData,
+  });
   const operationalLoading = !topology && !system && (topologyQuery.loading || systemQuery.loading);
   const operationalFailure =
     !topology && !system && isPresent(topologyQuery.error) && isPresent(systemQuery.error);

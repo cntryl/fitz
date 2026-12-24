@@ -161,229 +161,87 @@ function summarizeSnapshot(index: ReadonlyMap<string, MetricFamily>): MetricsPos
   };
 }
 
+/** Label, metric family and caption of every summary row. */
+type CardRead = (index: Parameters<typeof familyValue>[0], name: string) => number | string;
+type CardRow = readonly [label: string, metric: string, caption: string, read?: CardRead];
+
+const SUMMARY_ROWS: Readonly<
+  Record<"broker" | "delivery" | "coordination" | "state" | "failures", readonly CardRow[]>
+> = {
+  broker: [
+    ["Uptime", "fitz_uptime_seconds", "seconds"],
+    ["Connections", "fitz_connections_total", "open"],
+    ["Sessions", "fitz_sessions_total", "active"],
+    ["Messages received", "fitz_messages_received_total", "lifetime total"],
+    ["Messages sent", "fitz_messages_sent_total", "lifetime total"],
+    ["Router backpressure", "fitz_router_backpressure_total", "drops"],
+    ["High-lane backpressure", "fitz_router_high_lane_backpressure_total", "drops"],
+  ],
+  delivery: [
+    ["Queue ready", "fitz_queue_ready_gauge", "messages"],
+    ["Queue delayed", "fitz_queue_delayed_gauge", "messages"],
+    ["Queue oldest message age", "fitz_queue_oldest_message_age_seconds", "seconds"],
+    ["Queue backlog age", "fitz_queue_oldest_backlog_age_seconds", "seconds"],
+    ["RPC workers", "fitz_rpc_workers_registered", "registered"],
+    ["RPC pending", "fitz_rpc_requests_pending", "requests"],
+    ["RPC oldest pending age", "fitz_rpc_oldest_pending_request_age_seconds", "seconds"],
+  ],
+  coordination: [
+    ["Lease active", "fitz_lease_active", "claims"],
+    ["Lease waiters", "fitz_lease_waiter_depth", "waiters"],
+    ["Lease oldest age", "fitz_lease_oldest_lease_age_seconds", "seconds"],
+    ["Schedule active", "fitz_schedule_active", "jobs"],
+    ["Schedule pending claims", "fitz_schedule_pending_fire_claims", "claims"],
+    ["Schedule ack retries", "fitz_schedule_pending_ack_retries", "retries"],
+    ["Stream append sessions", "fitz_stream_append_sessions_active", "sessions"],
+    ["Stream subscriptions", "fitz_stream_subscriptions_active", "subscriptions"],
+  ],
+  state: [
+    ["KV transactions", "fitz_kv_transactions_active", "active"],
+    ["Notice subscriptions", "fitz_notice_subscriptions_active", "subscriptions"],
+    ["Notice routes", "fitz_notice_routes_active", "routes"],
+    ["Notice peak subscribers", "fitz_notice_max_route_subscribers", "peak"],
+    ["Stream active", "fitz_stream_active", "streams"],
+    ["Stream events", "fitz_stream_events_total", "committed"],
+    [
+      "Schedule executions / min",
+      "fitz_schedule_executions_per_minute",
+      "per minute",
+      fixedFamilyValue,
+    ],
+  ],
+  failures: [
+    ["Queue redeliveries", "fitz_queue_redeliveries_total", "events"],
+    ["Queue notify drops", "fitz_queue_notify_drops_total", "drops"],
+    ["RPC backpressure rejects", "fitz_rpc_backpressure_rejects_total", "drops"],
+    ["RPC request timeouts", "fitz_rpc_request_timeouts_total", "timeouts"],
+    ["RPC missing pending", "fitz_rpc_responses_missing_pending_total", "responses"],
+    ["Lease acquire timeouts", "fitz_lease_acquire_timeouts_total", "timeouts"],
+    ["Lease forced releases", "fitz_lease_forced_releases_total", "releases"],
+    ["Lease invalid tokens", "fitz_lease_invalid_token_rejects_total", "rejects"],
+    ["Notice delivery drops", "fitz_notice_delivery_drops_total", "drops"],
+    ["Notice wildcard rejects", "fitz_notice_wildcard_limit_rejects_total", "rejects"],
+    ["Schedule notify failures", "fitz_schedule_notify_failures_total", "failures"],
+    ["Schedule ack failures", "fitz_schedule_ack_failures_total", "failures"],
+    ["Stream notify drops", "fitz_stream_notify_drops_total", "drops"],
+    ["KV commit failures", "fitz_kv_commits_failed_total", "failures"],
+  ],
+};
+
 function familyCardMetrics(index: ReadonlyMap<string, MetricFamily>) {
+  const rows = (cards: readonly CardRow[]) =>
+    cards.map(([label, metric, caption, read = familyValue]) => ({
+      label,
+      value: read(index, metric),
+      caption,
+    }));
+
   return {
-    broker: [
-      { label: "Uptime", value: familyValue(index, "fitz_uptime_seconds"), caption: "seconds" },
-      {
-        label: "Connections",
-        value: familyValue(index, "fitz_connections_total"),
-        caption: "open",
-      },
-      {
-        label: "Sessions",
-        value: familyValue(index, "fitz_sessions_total"),
-        caption: "active",
-      },
-      {
-        label: "Messages received",
-        value: familyValue(index, "fitz_messages_received_total"),
-        caption: "lifetime total",
-      },
-      {
-        label: "Messages sent",
-        value: familyValue(index, "fitz_messages_sent_total"),
-        caption: "lifetime total",
-      },
-      {
-        label: "Router backpressure",
-        value: familyValue(index, "fitz_router_backpressure_total"),
-        caption: "drops",
-      },
-      {
-        label: "High-lane backpressure",
-        value: familyValue(index, "fitz_router_high_lane_backpressure_total"),
-        caption: "drops",
-      },
-    ],
-    delivery: [
-      {
-        label: "Queue ready",
-        value: familyValue(index, "fitz_queue_ready_gauge"),
-        caption: "messages",
-      },
-      {
-        label: "Queue delayed",
-        value: familyValue(index, "fitz_queue_delayed_gauge"),
-        caption: "messages",
-      },
-      {
-        label: "Queue oldest message age",
-        value: familyValue(index, "fitz_queue_oldest_message_age_seconds"),
-        caption: "seconds",
-      },
-      {
-        label: "Queue backlog age",
-        value: familyValue(index, "fitz_queue_oldest_backlog_age_seconds"),
-        caption: "seconds",
-      },
-      {
-        label: "RPC workers",
-        value: familyValue(index, "fitz_rpc_workers_registered"),
-        caption: "registered",
-      },
-      {
-        label: "RPC pending",
-        value: familyValue(index, "fitz_rpc_requests_pending"),
-        caption: "requests",
-      },
-      {
-        label: "RPC oldest pending age",
-        value: familyValue(index, "fitz_rpc_oldest_pending_request_age_seconds"),
-        caption: "seconds",
-      },
-    ],
-    coordination: [
-      {
-        label: "Lease active",
-        value: familyValue(index, "fitz_lease_active"),
-        caption: "claims",
-      },
-      {
-        label: "Lease waiters",
-        value: familyValue(index, "fitz_lease_waiter_depth"),
-        caption: "waiters",
-      },
-      {
-        label: "Lease oldest age",
-        value: familyValue(index, "fitz_lease_oldest_lease_age_seconds"),
-        caption: "seconds",
-      },
-      {
-        label: "Schedule active",
-        value: familyValue(index, "fitz_schedule_active"),
-        caption: "jobs",
-      },
-      {
-        label: "Schedule pending claims",
-        value: familyValue(index, "fitz_schedule_pending_fire_claims"),
-        caption: "claims",
-      },
-      {
-        label: "Schedule ack retries",
-        value: familyValue(index, "fitz_schedule_pending_ack_retries"),
-        caption: "retries",
-      },
-      {
-        label: "Stream append sessions",
-        value: familyValue(index, "fitz_stream_append_sessions_active"),
-        caption: "sessions",
-      },
-      {
-        label: "Stream subscriptions",
-        value: familyValue(index, "fitz_stream_subscriptions_active"),
-        caption: "subscriptions",
-      },
-    ],
-    state: [
-      {
-        label: "KV transactions",
-        value: familyValue(index, "fitz_kv_transactions_active"),
-        caption: "active",
-      },
-      {
-        label: "Notice subscriptions",
-        value: familyValue(index, "fitz_notice_subscriptions_active"),
-        caption: "subscriptions",
-      },
-      {
-        label: "Notice routes",
-        value: familyValue(index, "fitz_notice_routes_active"),
-        caption: "routes",
-      },
-      {
-        label: "Notice peak subscribers",
-        value: familyValue(index, "fitz_notice_max_route_subscribers"),
-        caption: "peak",
-      },
-      {
-        label: "Stream active",
-        value: familyValue(index, "fitz_stream_active"),
-        caption: "streams",
-      },
-      {
-        label: "Stream events",
-        value: familyValue(index, "fitz_stream_events_total"),
-        caption: "committed",
-      },
-      {
-        label: "Schedule executions / min",
-        value: fixedFamilyValue(index, "fitz_schedule_executions_per_minute"),
-        caption: "per minute",
-      },
-    ],
-    failures: [
-      {
-        label: "Queue redeliveries",
-        value: familyValue(index, "fitz_queue_redeliveries_total"),
-        caption: "events",
-      },
-      {
-        label: "Queue notify drops",
-        value: familyValue(index, "fitz_queue_notify_drops_total"),
-        caption: "drops",
-      },
-      {
-        label: "RPC backpressure rejects",
-        value: familyValue(index, "fitz_rpc_backpressure_rejects_total"),
-        caption: "drops",
-      },
-      {
-        label: "RPC request timeouts",
-        value: familyValue(index, "fitz_rpc_request_timeouts_total"),
-        caption: "timeouts",
-      },
-      {
-        label: "RPC missing pending",
-        value: familyValue(index, "fitz_rpc_responses_missing_pending_total"),
-        caption: "responses",
-      },
-      {
-        label: "Lease acquire timeouts",
-        value: familyValue(index, "fitz_lease_acquire_timeouts_total"),
-        caption: "timeouts",
-      },
-      {
-        label: "Lease forced releases",
-        value: familyValue(index, "fitz_lease_forced_releases_total"),
-        caption: "releases",
-      },
-      {
-        label: "Lease invalid tokens",
-        value: familyValue(index, "fitz_lease_invalid_token_rejects_total"),
-        caption: "rejects",
-      },
-      {
-        label: "Notice delivery drops",
-        value: familyValue(index, "fitz_notice_delivery_drops_total"),
-        caption: "drops",
-      },
-      {
-        label: "Notice wildcard rejects",
-        value: familyValue(index, "fitz_notice_wildcard_limit_rejects_total"),
-        caption: "rejects",
-      },
-      {
-        label: "Schedule notify failures",
-        value: familyValue(index, "fitz_schedule_notify_failures_total"),
-        caption: "failures",
-      },
-      {
-        label: "Schedule ack failures",
-        value: familyValue(index, "fitz_schedule_ack_failures_total"),
-        caption: "failures",
-      },
-      {
-        label: "Stream notify drops",
-        value: familyValue(index, "fitz_stream_notify_drops_total"),
-        caption: "drops",
-      },
-      {
-        label: "KV commit failures",
-        value: familyValue(index, "fitz_kv_commits_failed_total"),
-        caption: "failures",
-      },
-    ],
+    broker: rows(SUMMARY_ROWS.broker),
+    delivery: rows(SUMMARY_ROWS.delivery),
+    coordination: rows(SUMMARY_ROWS.coordination),
+    state: rows(SUMMARY_ROWS.state),
+    failures: rows(SUMMARY_ROWS.failures),
   };
 }
 
@@ -596,6 +454,74 @@ function MetricsPayload({ raw }: { readonly raw: string }) {
   );
 }
 
+function renderLiveState(
+  queueCounts: DeepReadonly<ReturnType<typeof queueMessageCounts>>,
+  summaryCards: DeepReadonly<ReturnType<typeof familyCardMetrics>>,
+  summaryMetricCount: number,
+) {
+  return (
+    <section class="domain-section">
+      <div class="domain-section-header">
+        <div>
+          <h2>Live state</h2>
+        </div>
+      </div>
+      <div class="chart-grid">
+        {queueCounts.length > 0 ? (
+          <Card padding="sm" variant="default">
+            <CardContent>
+              <CountChart
+                title="Queue messages"
+                description="Pending includes ready and delayed messages. The snapshot may cover only some queues."
+                headingLevel={3}
+                unit="message"
+                rows={queueCounts}
+              />
+            </CardContent>
+          </Card>
+        ) : null}
+        {summaryCards.broker.length > 0 ? (
+          <DomainMetricTable title="Broker snapshot" titleAs="h3" metrics={summaryCards.broker} />
+        ) : null}
+
+        {summaryCards.delivery.length > 0 ? (
+          <DomainMetricTable
+            title="Delivery activity"
+            titleAs="h3"
+            metrics={summaryCards.delivery}
+          />
+        ) : null}
+
+        {summaryCards.coordination.length > 0 ? (
+          <DomainMetricTable
+            title="Coordination state"
+            titleAs="h3"
+            metrics={summaryCards.coordination}
+          />
+        ) : null}
+
+        {summaryCards.state.length > 0 ? (
+          <DomainMetricTable title="Durable surfaces" titleAs="h3" metrics={summaryCards.state} />
+        ) : null}
+
+        {summaryCards.failures.length > 0 ? (
+          <DomainMetricTable
+            title="Failure counters"
+            titleAs="h3"
+            metrics={summaryCards.failures}
+          />
+        ) : null}
+      </div>
+      {summaryMetricCount === 0 && queueCounts.length === 0 ? (
+        <QueryCompactEmptyState
+          title="No known summary metrics"
+          description="The snapshot has samples, but none match the summary gauges on this page. Use the sample filter below."
+        />
+      ) : null}
+    </section>
+  );
+}
+
 export default function MetricsPage() {
   const metrics = createMetricsOverviewQuery();
   const data = metrics.data;
@@ -660,73 +586,7 @@ export default function MetricsPage() {
         <Show when={data}>
           {(loaded) => (
             <Block direction="column" gap="sm">
-              <section class="domain-section">
-                <div class="domain-section-header">
-                  <div>
-                    <h2>Live state</h2>
-                  </div>
-                </div>
-                <div class="chart-grid">
-                  {queueCounts.length > 0 ? (
-                    <Card padding="sm" variant="default">
-                      <CardContent>
-                        <CountChart
-                          title="Queue messages"
-                          description="Pending includes ready and delayed messages. The snapshot may cover only some queues."
-                          headingLevel={3}
-                          unit="message"
-                          rows={queueCounts}
-                        />
-                      </CardContent>
-                    </Card>
-                  ) : null}
-                  {summaryCards.broker.length > 0 ? (
-                    <DomainMetricTable
-                      title="Broker snapshot"
-                      titleAs="h3"
-                      metrics={summaryCards.broker}
-                    />
-                  ) : null}
-
-                  {summaryCards.delivery.length > 0 ? (
-                    <DomainMetricTable
-                      title="Delivery activity"
-                      titleAs="h3"
-                      metrics={summaryCards.delivery}
-                    />
-                  ) : null}
-
-                  {summaryCards.coordination.length > 0 ? (
-                    <DomainMetricTable
-                      title="Coordination state"
-                      titleAs="h3"
-                      metrics={summaryCards.coordination}
-                    />
-                  ) : null}
-
-                  {summaryCards.state.length > 0 ? (
-                    <DomainMetricTable
-                      title="Durable surfaces"
-                      titleAs="h3"
-                      metrics={summaryCards.state}
-                    />
-                  ) : null}
-
-                  {summaryCards.failures.length > 0 ? (
-                    <DomainMetricTable
-                      title="Failure counters"
-                      titleAs="h3"
-                      metrics={summaryCards.failures}
-                    />
-                  ) : null}
-                </div>
-                {summaryMetricCount === 0 && queueCounts.length === 0 ? (
-                  <QueryCompactEmptyState
-                    title="No known summary metrics"
-                    description="The snapshot has samples, but none match the summary gauges on this page. Use the sample filter below."
-                  />
-                ) : null}
-              </section>
+              {renderLiveState(queueCounts, summaryCards, summaryMetricCount)}
 
               <MetricSamples families={loaded.families} />
 

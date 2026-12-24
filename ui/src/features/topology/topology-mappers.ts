@@ -383,116 +383,133 @@ function selectionDescriptionForState(state: TopologyState) {
   return "No current broker-visible activity or pressure.";
 }
 
+function brokerSelection(topology: DeepReadonly<MessagingTopologyOverview>): TopologySelection {
+  return {
+    counters: [
+      { key: "sessions", label: "Sessions", value: topology.broker.sessions },
+      { key: "connections", label: "Connections", value: topology.broker.connections },
+      {
+        key: "messages_per_second",
+        label: "Messages/sec",
+        value: topology.broker.messagesPerSecond,
+      },
+      { key: "realms", label: "Realms", value: topology.broker.realms.length },
+      {
+        key: "router_backpressure",
+        label: "Router backpressure",
+        value: topology.broker.routerBackpressureTotal,
+      },
+    ],
+    description: topology.diagnostics.incident_summary?.explanation ?? "Broker snapshot.",
+    id: "broker",
+    kind: "broker",
+    state:
+      topology.diagnostics.incident_summary?.severity === "informational" ? "flowing" : "pressure",
+    title: "Fitz broker",
+  };
+}
+
+function sessionGroupSelection(
+  topology: DeepReadonly<MessagingTopologyOverview>,
+  selectionId: string,
+): TopologySelection | null {
+  const routeFamily = Number(selectionId.slice(selectionPrefix.sessionGroup.length));
+  const group = topology.sessionGroups.find((entry) => entry.routeFamily === routeFamily);
+
+  if (!group) return null;
+
+  return {
+    counters: [
+      { key: "sessions", label: "Sessions", value: group.sessions },
+      { key: "messages_received", label: "Received", value: group.messagesReceived },
+      { key: "messages_sent", label: "Sent", value: group.messagesSent },
+      { key: "max_idle_seconds", label: "Max idle", value: group.maxIdleSeconds },
+    ],
+    description: `${group.transports.join(", ") || "No transports reported"} in route family ${group.routeFamily}.`,
+    id: selectionId,
+    kind: "session_group",
+    state: group.sessions > 0 ? "flowing" : "quiet",
+    title: `Route Family ${group.routeFamily}`,
+  };
+}
+
+function laneSelection(
+  topology: DeepReadonly<MessagingTopologyOverview>,
+  selectionId: string,
+): TopologySelection | null {
+  const laneId = topologyLaneIdFromSelectionId(selectionId);
+  const lane = laneId ? topology.lanes.find((entry) => entry.id === laneId) : undefined;
+
+  if (!lane) return null;
+
+  return {
+    counters: lane.counters,
+    description:
+      lane.diagnostics.explanation_hints?.[0] ?? selectionDescriptionForState(lane.state),
+    href: lane.href,
+    id: selectionId,
+    kind: "lane",
+    state: lane.state,
+    title: lane.title,
+  };
+}
+
+function resourceSelection(
+  topology: DeepReadonly<MessagingTopologyOverview>,
+  selectionId: string,
+): TopologySelection | null {
+  const resourceId = selectionId.slice(selectionPrefix.resource.length);
+  const resource = topology.lanes
+    .flatMap((lane) => lane.resources)
+    .find((entry) => entry.id === resourceId);
+
+  if (!resource) return null;
+
+  return {
+    counters: resource.counters,
+    description: selectionDescriptionForState(resource.state),
+    href: resource.href,
+    id: selectionId,
+    kind: "resource",
+    scope: resource.scope,
+    state: resource.state,
+    title: resource.label,
+  };
+}
+
+function connectionSelection(
+  topology: DeepReadonly<MessagingTopologyOverview>,
+  selectionId: string,
+): TopologySelection | null {
+  const connectionId = selectionId.slice(selectionPrefix.connection.length);
+  const connection = topology.connections.items.find((entry) => entry.id === connectionId);
+
+  if (!connection) return null;
+
+  return {
+    counters: connection.counters,
+    description: topologyConnectionKindLabel(connection.kind),
+    href: connection.href,
+    id: selectionId,
+    kind: "connection",
+    scope: connection.scope,
+    state: connection.state,
+    title: connection.label,
+  };
+}
+
 export function resolveTopologySelection(
   topology: DeepReadonly<MessagingTopologyOverview>,
   requestedId: string | null | undefined,
 ): TopologySelection {
   const selectionId = requestedId ?? defaultTopologySelectionId(topology);
+  const kinds = [
+    [selectionPrefix.sessionGroup, sessionGroupSelection],
+    [selectionPrefix.lane, laneSelection],
+    [selectionPrefix.resource, resourceSelection],
+    [selectionPrefix.connection, connectionSelection],
+  ] as const;
+  const kind = kinds.find(([prefix]) => selectionId.startsWith(prefix));
 
-  if (selectionId === "broker") {
-    return {
-      counters: [
-        { key: "sessions", label: "Sessions", value: topology.broker.sessions },
-        { key: "connections", label: "Connections", value: topology.broker.connections },
-        {
-          key: "messages_per_second",
-          label: "Messages/sec",
-          value: topology.broker.messagesPerSecond,
-        },
-        { key: "realms", label: "Realms", value: topology.broker.realms.length },
-        {
-          key: "router_backpressure",
-          label: "Router backpressure",
-          value: topology.broker.routerBackpressureTotal,
-        },
-      ],
-      description: topology.diagnostics.incident_summary?.explanation ?? "Broker snapshot.",
-      id: "broker",
-      kind: "broker",
-      state:
-        topology.diagnostics.incident_summary?.severity === "informational"
-          ? "flowing"
-          : "pressure",
-      title: "Fitz broker",
-    };
-  }
-
-  if (selectionId.startsWith(selectionPrefix.sessionGroup)) {
-    const routeFamily = Number(selectionId.slice(selectionPrefix.sessionGroup.length));
-    const group = topology.sessionGroups.find((entry) => entry.routeFamily === routeFamily);
-
-    if (group) {
-      return {
-        counters: [
-          { key: "sessions", label: "Sessions", value: group.sessions },
-          { key: "messages_received", label: "Received", value: group.messagesReceived },
-          { key: "messages_sent", label: "Sent", value: group.messagesSent },
-          { key: "max_idle_seconds", label: "Max idle", value: group.maxIdleSeconds },
-        ],
-        description: `${group.transports.join(", ") || "No transports reported"} in route family ${group.routeFamily}.`,
-        id: selectionId,
-        kind: "session_group",
-        state: group.sessions > 0 ? "flowing" : "quiet",
-        title: `Route Family ${group.routeFamily}`,
-      };
-    }
-  }
-
-  if (selectionId.startsWith(selectionPrefix.lane)) {
-    const laneId = topologyLaneIdFromSelectionId(selectionId);
-    const lane = laneId ? topology.lanes.find((entry) => entry.id === laneId) : undefined;
-
-    if (lane) {
-      return {
-        counters: lane.counters,
-        description:
-          lane.diagnostics.explanation_hints?.[0] ?? selectionDescriptionForState(lane.state),
-        href: lane.href,
-        id: selectionId,
-        kind: "lane",
-        state: lane.state,
-        title: lane.title,
-      };
-    }
-  }
-
-  if (selectionId.startsWith(selectionPrefix.resource)) {
-    const resourceId = selectionId.slice(selectionPrefix.resource.length);
-    const resource = topology.lanes
-      .flatMap((lane) => lane.resources)
-      .find((entry) => entry.id === resourceId);
-
-    if (resource) {
-      return {
-        counters: resource.counters,
-        description: selectionDescriptionForState(resource.state),
-        href: resource.href,
-        id: selectionId,
-        kind: "resource",
-        scope: resource.scope,
-        state: resource.state,
-        title: resource.label,
-      };
-    }
-  }
-
-  if (selectionId.startsWith(selectionPrefix.connection)) {
-    const connectionId = selectionId.slice(selectionPrefix.connection.length);
-    const connection = topology.connections.items.find((entry) => entry.id === connectionId);
-
-    if (connection) {
-      return {
-        counters: connection.counters,
-        description: topologyConnectionKindLabel(connection.kind),
-        href: connection.href,
-        id: selectionId,
-        kind: "connection",
-        scope: connection.scope,
-        state: connection.state,
-        title: connection.label,
-      };
-    }
-  }
-
-  return resolveTopologySelection(topology, "broker");
+  return kind?.[1](topology, selectionId) ?? brokerSelection(topology);
 }

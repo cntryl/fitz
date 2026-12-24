@@ -20,6 +20,8 @@ import StreamRecordsSection, {
 import { formatBytes, formatNumber } from "@/shared/format";
 import { routeNames } from "@/shared/navigation/route-names";
 import { inputValue } from "@/shared/form-events";
+import type { StreamResourceDetail } from "@/adapters";
+import type { DeepReadonly } from "@/shared/types";
 
 function parsePositiveInt(value: string | null, fallback: number) {
   const parsed = Number(value ?? fallback);
@@ -90,6 +92,40 @@ function RecordFilters({ scope, fromOffset, limit, discriminator }: StreamRecord
   );
 }
 
+function renderStreamState(detail: DeepReadonly<StreamResourceDetail>) {
+  return (
+    <DomainFacts
+      id="stream-current-state"
+      title="Stream state"
+      items={[
+        {
+          label: "Latest committed offset",
+          value: formatNumber(detail.offset),
+          title:
+            "Latest committed offset available for replay; this does not report a subscriber cursor.",
+        },
+        {
+          label: "Committed watermark",
+          value: formatNumber(detail.watermark),
+          title: "Durable committed boundary; this does not report subscriber progress.",
+        },
+        {
+          label: "Storage",
+          value: formatBytes(detail.size_bytes),
+        },
+        {
+          label: "Live append sessions",
+          value: formatNumber(detail.sessions_active),
+        },
+        {
+          label: "Active subscriptions",
+          value: formatNumber(detail.subscriptions_active),
+        },
+      ]}
+    />
+  );
+}
+
 export default function StreamResourcePage() {
   const route = currentRoute();
   const { area, realm, resource } = routeNames(route);
@@ -128,37 +164,7 @@ export default function StreamResourcePage() {
             onRetry={() => void detailQuery.refresh()}
           />
         </Show>
-        {detail ? (
-          <DomainFacts
-            id="stream-current-state"
-            title="Stream state"
-            items={[
-              {
-                label: "Latest committed offset",
-                value: formatNumber(detail.offset),
-                title:
-                  "Latest committed offset available for replay; this does not report a subscriber cursor.",
-              },
-              {
-                label: "Committed watermark",
-                value: formatNumber(detail.watermark),
-                title: "Durable committed boundary; this does not report subscriber progress.",
-              },
-              {
-                label: "Storage",
-                value: formatBytes(detail.size_bytes),
-              },
-              {
-                label: "Live append sessions",
-                value: formatNumber(detail.sessions_active),
-              },
-              {
-                label: "Active subscriptions",
-                value: formatNumber(detail.subscriptions_active),
-              },
-            ]}
-          />
-        ) : null}
+        {detail ? renderStreamState(detail) : null}
         <DomainDataSection
           id="stream-record-filters"
           title="Record filters"

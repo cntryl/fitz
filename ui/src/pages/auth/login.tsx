@@ -17,6 +17,7 @@ import { createCurrentSessionQuery } from "@/features/session/session-query";
 import { manageRoutePageContext } from "@/components/shared/domain-page-frame";
 import { formatUnknownError } from "@/shared/errors/format";
 import { formFields } from "@/shared/form-events";
+import { isPresent } from "@/shared/present";
 
 function resolveNextTarget(next: string | null) {
   if (next?.startsWith("/") !== true || next.startsWith("//") || next.includes("\\")) {
@@ -42,6 +43,113 @@ function resolveNextTarget(next: string | null) {
 
 function openProvider(next: string) {
   window.location.replace(`/api/v1/session/oidc/start?${new URLSearchParams({ next })}`);
+}
+
+function renderCredentialsForm(
+  pending: boolean,
+  error: unknown,
+  onSubmit: (event: Readonly<Event>) => void,
+) {
+  return (
+    <Block as="form" direction="column" gap="xl" onSubmit={onSubmit}>
+      <Field>
+        <Label for="username-field">Username</Label>
+        <Input
+          id="username-field"
+          name="username"
+          autocomplete="username"
+          required
+          placeholder="root"
+        />
+      </Field>
+
+      <Field>
+        <Label for="password-field">Password</Label>
+        <Input
+          id="password-field"
+          type="password"
+          name="password"
+          autocomplete="current-password"
+          required
+          placeholder="Enter your password"
+        />
+      </Field>
+
+      <Button type="submit" variant="primary" width="full" aria-busy={pending} disabled={pending}>
+        {pending ? "Signing in..." : "Sign in"}
+      </Button>
+
+      <div class="auth-status-shell" aria-live="assertive" aria-atomic="true">
+        {isPresent(error) ? (
+          <Alert variant="danger" title="Sign in failed" description={formatUnknownError(error)} />
+        ) : null}
+      </div>
+    </Block>
+  );
+}
+
+interface ProviderSignInView {
+  readonly failed: boolean;
+  readonly checking: boolean;
+  readonly stopped: boolean;
+  readonly callbackFailed: boolean;
+  readonly signedOut: boolean;
+  readonly retry: () => void;
+  readonly signInWithProvider: () => void;
+}
+
+function renderProviderSignIn({
+  failed,
+  checking,
+  stopped,
+  callbackFailed,
+  signedOut,
+  retry,
+  signInWithProvider,
+}: ProviderSignInView) {
+  const title = failed
+    ? "Could not verify your session"
+    : callbackFailed
+      ? "Sign in failed"
+      : signedOut
+        ? "Signed out"
+        : "Sign in to Fitz Admin";
+  return (
+    <Block direction="column" gap="xl">
+      <Block direction="column" gap="md">
+        <AuthBrand />
+        <PageHeader title={title} />
+      </Block>
+      {failed ? (
+        <Button onPress={retry}>Retry</Button>
+      ) : checking ? (
+        <QueryLoadingState layout="form" description="Checking sign-in options" />
+      ) : stopped ? (
+        <Button
+          variant="primary"
+          width="full"
+          onPress={() => {
+            signInWithProvider();
+          }}
+        >
+          {callbackFailed ? "Try again" : "Sign in"}
+        </Button>
+      ) : (
+        <Spinner label="Opening sign-in provider" />
+      )}
+    </Block>
+  );
+}
+
+function renderOpenAccess(onContinue: () => void) {
+  return (
+    <Alert
+      variant="info"
+      title="No credentials required"
+      description="There is no browser account session to create while admin access is open."
+      actions={<Button onPress={onContinue}>Continue to Fitz Admin</Button>}
+    />
+  );
 }
 
 export default function Login() {
@@ -78,38 +186,17 @@ export default function Login() {
 
   const checkingOptions = currentSession.loading;
   if (checkingOptions || currentSession.error || currentSession.data?.oidcEnabled === true) {
-    const title = currentSession.error
-      ? "Could not verify your session"
-      : callbackFailed
-        ? "Sign in failed"
-        : signedOut
-          ? "Signed out"
-          : "Sign in to Fitz Admin";
-    return (
-      <Block direction="column" gap="xl">
-        <Block direction="column" gap="md">
-          <AuthBrand />
-          <PageHeader title={title} />
-        </Block>
-        {currentSession.error ? (
-          <Button onPress={() => void currentSession.refresh()}>Retry</Button>
-        ) : checkingOptions ? (
-          <QueryLoadingState layout="form" description="Checking sign-in options" />
-        ) : stopped ? (
-          <Button
-            variant="primary"
-            width="full"
-            onPress={() => {
-              openProvider(nextTarget);
-            }}
-          >
-            {callbackFailed ? "Try again" : "Sign in"}
-          </Button>
-        ) : (
-          <Spinner label="Opening sign-in provider" />
-        )}
-      </Block>
-    );
+    return renderProviderSignIn({
+      failed: Boolean(currentSession.error),
+      checking: checkingOptions,
+      stopped,
+      callbackFailed,
+      signedOut,
+      retry: () => void currentSession.refresh(),
+      signInWithProvider: () => {
+        openProvider(nextTarget);
+      },
+    });
   }
 
   async function onSubmit(event: Readonly<Event>) {
@@ -144,72 +231,11 @@ export default function Login() {
       </Block>
 
       <div>
-        {openAccess ? (
-          <Alert
-            variant="info"
-            title="No credentials required"
-            description="There is no browser account session to create while admin access is open."
-            actions={
-              <Button
-                onPress={() => {
-                  navigate(nextTarget, { history: "replace" });
-                }}
-              >
-                Continue to Fitz Admin
-              </Button>
-            }
-          />
-        ) : (
-          <Block
-            as="form"
-            direction="column"
-            gap="xl"
-            onSubmit={(event: Readonly<Event>) => void onSubmit(event)}
-          >
-            <Field>
-              <Label for="username-field">Username</Label>
-              <Input
-                id="username-field"
-                name="username"
-                autocomplete="username"
-                required
-                placeholder="root"
-              />
-            </Field>
-
-            <Field>
-              <Label for="password-field">Password</Label>
-              <Input
-                id="password-field"
-                type="password"
-                name="password"
-                autocomplete="current-password"
-                required
-                placeholder="Enter your password"
-              />
-            </Field>
-
-            <Button
-              type="submit"
-              variant="primary"
-              width="full"
-              aria-busy={signIn.pending}
-              disabled={signIn.pending}
-            >
-              {signIn.pending ? "Signing in..." : "Sign in"}
-            </Button>
-
-            <div class="auth-status-shell" aria-live="assertive" aria-atomic="true">
-              {signIn.error ? (
-                <Alert
-                  variant="danger"
-                  title="Sign in failed"
-                  description={formatUnknownError(signIn.error)}
-                />
-              ) : null}
-            </div>
-          </Block>
-        )}
+        {openAccess
+          ? renderOpenAccess(() => {
+              navigate(nextTarget, { history: "replace" });
+            })
+          : renderCredentialsForm(signIn.pending, signIn.error, (event) => void onSubmit(event))}
       </div>
     </Block>
   );

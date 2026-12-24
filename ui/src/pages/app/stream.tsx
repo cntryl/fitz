@@ -54,6 +54,53 @@ const metrics: readonly DomainDrilldownMetricColumn<StreamInventoryEntry>[] = [
   },
 ];
 
+function renderOpenStream(onSubmit: (event: Readonly<Event>) => void) {
+  return (
+    <Form onSubmit={onSubmit}>
+      <Block direction="row" align="end" gap="sm" wrap={true}>
+        <Block direction="column" gap="xs">
+          <Label for="stream-resource-name">Exact stream name</Label>
+          <Input id="stream-resource-name" name="resource" required={true} />
+        </Block>
+        <Button type="submit" variant="outline">
+          Open stream
+        </Button>
+      </Block>
+    </Form>
+  );
+}
+
+function renderPager(
+  hasPrevious: boolean,
+  nextAfter: string | null | undefined,
+  onOpen: (cursor?: string) => void,
+) {
+  return (
+    <Block direction="row" gap="sm">
+      {hasPrevious ? (
+        <Button
+          variant="outline"
+          onPress={() => {
+            onOpen();
+          }}
+        >
+          First page
+        </Button>
+      ) : null}
+      {hasText(nextAfter) ? (
+        <Button
+          variant="outline"
+          onPress={() => {
+            onOpen(nextAfter ?? undefined);
+          }}
+        >
+          Next page
+        </Button>
+      ) : null}
+    </Block>
+  );
+}
+
 export default function StreamPage() {
   const route = currentRoute();
   const { realm, area } = routeNames(route);
@@ -120,19 +167,7 @@ export default function StreamPage() {
         ) : null}
         {page ? (
           <>
-            {area ? (
-              <Form onSubmit={openResource}>
-                <Block direction="row" align="end" gap="sm" wrap={true}>
-                  <Block direction="column" gap="xs">
-                    <Label for="stream-resource-name">Exact stream name</Label>
-                    <Input id="stream-resource-name" name="resource" required={true} />
-                  </Block>
-                  <Button type="submit" variant="outline">
-                    Open stream
-                  </Button>
-                </Block>
-              </Form>
-            ) : null}
+            {area ? renderOpenStream(openResource) : null}
             <DomainDrilldownTable<StreamInventoryEntry>
               id="stream-inventory"
               title={title}
@@ -158,28 +193,7 @@ export default function StreamPage() {
               searchValue={route.query.get(ROUTE_SEARCH_QUERY_PARAM) ?? ""}
               serverSearch={serverSearch}
             />
-            <Block direction="row" gap="sm">
-              {hasText(after) ? (
-                <Button
-                  variant="outline"
-                  onPress={() => {
-                    openPage();
-                  }}
-                >
-                  First page
-                </Button>
-              ) : null}
-              {hasText(page.next_after) ? (
-                <Button
-                  variant="outline"
-                  onPress={() => {
-                    openPage(page.next_after ?? undefined);
-                  }}
-                >
-                  Next page
-                </Button>
-              ) : null}
-            </Block>
+            {renderPager(hasText(after), page.next_after, openPage)}
           </>
         ) : null}
       </Block>
