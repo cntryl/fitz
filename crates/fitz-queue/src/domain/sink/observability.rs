@@ -48,7 +48,9 @@ impl QueueFamilyState {
     }
 
     pub(super) fn refresh_admin_snapshot_if_dirty(&mut self) {
-        if self.dead_letter_view.retry_is_due() {
+        // Loading a queue changes the list too, although it changes no queue.
+        let changed = self.actor_registry.availability.has_changed_dead_letters();
+        if changed || self.dead_letter_view.retry_is_due() {
             self.projection.mark_dirty(self.route_family);
         }
         let projection = self.projection.clone();

@@ -84,6 +84,22 @@ fn should_refresh_the_admin_snapshot_without_rereading_every_dead_letter() {
 }
 
 #[test]
+fn should_list_the_dead_letters_of_a_queue_that_an_inspection_loaded() {
+    // Arrange
+    let bench = Bench::on(store_with_dead_letters(3));
+    let before = shown_dead_letters(&bench);
+
+    // Act
+    let inspected = bench
+        .sink
+        .inspect_dead_letter(&bench.key(ROUTE), MessageId::new(1));
+
+    // Assert
+    assert!(matches!(inspected, Ok(Some(_))), "{inspected:?}");
+    assert_eq!((before, shown_dead_letters(&bench)), (0, 3));
+}
+
+#[test]
 fn should_show_the_change_when_a_dead_letter_is_purged() {
     // Arrange
     let (bench, _client) = restarted_with_dead_letters(3);

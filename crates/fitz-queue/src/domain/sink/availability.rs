@@ -145,6 +145,10 @@ impl Availability {
         self.dead_letters_changed = true;
     }
 
+    pub(super) fn has_changed_dead_letters(&self) -> bool {
+        self.dead_letters_changed
+    }
+
     pub(super) fn take_dead_letters_changed(&mut self) -> bool {
         std::mem::take(&mut self.dead_letters_changed)
     }
