@@ -6,6 +6,7 @@ use crate::domain::metrics::{
 };
 use fitz_core::runtime::routing::{Route, RouteFamily};
 use fitz_core::runtime::Actor;
+use std::collections::HashSet;
 
 impl StreamFamilyRuntime {
     pub(in crate::domain::sink) fn enqueue_watermark_commit(
@@ -37,51 +38,69 @@ impl StreamFamilyRuntime {
         area: &str,
         commit: &crate::domain::protocol::BatchCommitted,
     ) {
-        self.notify_batch_committed(WatermarkCommit {
+        self.notify_batches_committed(vec![WatermarkCommit {
             family,
             realm: realm.to_owned(),
             area: area.to_owned(),
             batch: commit.clone(),
             targets: WatermarkTargets::both(),
-        });
+        }]);
     }
 
-    /// Deliver a commit to its area and realm coordinators. A target that
-    /// cannot be reached because every coordinator slot at the cap is busy is
-    /// re-queued, so the range is folded in on a later sweep instead of being
-    /// lost and wedging the watermark.
-    fn notify_batch_committed(&mut self, commit: WatermarkCommit) {
-        let remaining = WatermarkTargets {
-            area: commit.targets.area
-                && !self.notify_area_coordinator(
-                    commit.family,
-                    &commit.realm,
-                    &commit.area,
-                    &commit.batch,
-                ),
-            realm: commit.targets.realm
-                && !self.notify_realm_coordinator(commit.family, &commit.realm, &commit.batch),
-        };
-        self.core.recheck_commit_scopes(&commit.realm, &commit.area);
-        if !remaining.is_empty() {
-            self.enqueue_watermark_commit(WatermarkCommit {
-                targets: remaining,
-                ..commit
-            });
+    /// Deliver commits to their area and realm coordinators, then let each of
+    /// those write its checkpoint once. A target that cannot be reached because
+    /// every coordinator slot at the cap is busy is re-queued, so the range is
+    /// folded in on a later sweep instead of being lost and wedging the
+    /// watermark.
+    fn notify_batches_committed(&mut self, commits: Vec<WatermarkCommit>) {
+        let mut areas = HashSet::new();
+        let mut realms = HashSet::new();
+        let mut delivered = Vec::with_capacity(commits.len());
+        for commit in commits {
+            let mut remaining = commit.targets;
+            if remaining.area {
+                if let Some(scope) = self.record_in_area_coordinator(&commit) {
+                    areas.insert(scope);
+                    remaining.area = false;
+                }
+            }
+            if remaining.realm {
+                if let Some(scope) = self.record_in_realm_coordinator(&commit) {
+                    realms.insert(scope);
+                    remaining.realm = false;
+                }
+            }
+            delivered.push((commit, remaining));
+        }
+        for scope in areas {
+            if let Some((actor, context)) = self.watermark_coordinators.area.get_mut(&scope) {
+                actor.persist_checkpoint(context);
+            }
+        }
+        for scope in realms {
+            if let Some((actor, context)) = self.watermark_coordinators.realm.get_mut(&scope) {
+                actor.persist_checkpoint(context);
+            }
+        }
+        for (commit, remaining) in delivered {
+            self.core.recheck_commit_scopes(&commit.realm, &commit.area);
+            if !remaining.is_empty() {
+                self.enqueue_watermark_commit(WatermarkCommit {
+                    targets: remaining,
+                    ..commit
+                });
+            }
         }
     }
 
-    fn notify_area_coordinator(
-        &mut self,
-        family: RouteFamily,
-        realm: &str,
-        area: &str,
-        commit: &crate::domain::protocol::BatchCommitted,
-    ) -> bool {
+    /// Returns the scope whose coordinator now holds the commit's area range.
+    fn record_in_area_coordinator(&mut self, commit: &WatermarkCommit) -> Option<StreamAreaScope> {
+        let family = commit.family;
+        let (realm, area, batch) = (&commit.realm, &commit.area, &commit.batch);
         let scope = StreamAreaScope {
             family,
-            realm: realm.to_owned(),
-            area: area.to_owned(),
+            realm: realm.clone(),
+            area: area.clone(),
         };
         if !self.watermark_coordinators.area.contains_key(&scope)
             && self.watermark_coordinators.area.len() >= crate::domain::MAX_WATERMARK_COORDINATORS
@@ -90,7 +109,7 @@ impl StreamFamilyRuntime {
             })
         {
             self.record_capacity_deferral(family, realm, Some(area), "area");
-            return false;
+            return None;
         }
         let router = self.watermark_router.clone();
         let store = self.core.stream_store.clone();
@@ -98,7 +117,7 @@ impl StreamFamilyRuntime {
         let coordinator = self
             .watermark_coordinators
             .area
-            .entry(scope)
+            .entry(scope.clone())
             .or_insert_with(|| {
                 let address = fitz_core::runtime::routing::RouteAddress::new(
                     family,
@@ -110,30 +129,32 @@ impl StreamFamilyRuntime {
                 (
                     crate::domain::area_actor::AreaActor::new(
                         family,
-                        realm.to_owned(),
-                        area.to_owned(),
+                        realm.clone(),
+                        area.clone(),
                         store,
                         metrics,
                     ),
                     fitz_core::runtime::actor::Context::new(address, router),
                 )
             });
-        coordinator.0.receive(
-            crate::domain::protocol::StreamCoordinationMessage::BatchCommitted(commit.clone()),
-            &mut coordinator.1,
+        coordinator.0.record_batch_committed(
+            batch.first_area_offset,
+            batch.last_area_offset,
+            batch.last_global_offset,
         );
-        true
+        Some(scope)
     }
 
-    fn notify_realm_coordinator(
+    /// Returns the scope whose coordinator now holds the commit's realm range.
+    fn record_in_realm_coordinator(
         &mut self,
-        family: RouteFamily,
-        realm: &str,
-        commit: &crate::domain::protocol::BatchCommitted,
-    ) -> bool {
+        commit: &WatermarkCommit,
+    ) -> Option<StreamRealmScope> {
+        let family = commit.family;
+        let (realm, batch) = (&commit.realm, &commit.batch);
         let scope = StreamRealmScope {
             family,
-            realm: realm.to_owned(),
+            realm: realm.clone(),
         };
         if !self.watermark_coordinators.realm.contains_key(&scope)
             && self.watermark_coordinators.realm.len() >= crate::domain::MAX_WATERMARK_COORDINATORS
@@ -142,7 +163,7 @@ impl StreamFamilyRuntime {
             })
         {
             self.record_capacity_deferral(family, realm, None, "realm");
-            return false;
+            return None;
         }
         let router = self.watermark_router.clone();
         let store = self.core.stream_store.clone();
@@ -150,7 +171,7 @@ impl StreamFamilyRuntime {
         let coordinator = self
             .watermark_coordinators
             .realm
-            .entry(scope)
+            .entry(scope.clone())
             .or_insert_with(|| {
                 let address = fitz_core::runtime::routing::RouteAddress::new(
                     family,
@@ -162,18 +183,19 @@ impl StreamFamilyRuntime {
                 (
                     crate::domain::realm_actor::RealmActor::new(
                         family,
-                        realm.to_owned(),
+                        realm.clone(),
                         store,
                         metrics,
                     ),
                     fitz_core::runtime::actor::Context::new(address, router),
                 )
             });
-        coordinator.0.receive(
-            crate::domain::protocol::StreamCoordinationMessage::BatchCommitted(commit.clone()),
-            &mut coordinator.1,
+        coordinator.0.record_batch_committed(
+            batch.first_realm_offset,
+            batch.last_realm_offset,
+            batch.last_global_offset,
         );
-        true
+        Some(scope)
     }
 
     fn record_capacity_deferral(
@@ -201,9 +223,7 @@ impl StreamFamilyRuntime {
         let started = (!commits.is_empty())
             .then(crate::commit_timing::start)
             .flatten();
-        for commit in commits {
-            self.notify_batch_committed(commit);
-        }
+        self.notify_batches_committed(commits);
         #[cfg(feature = "benchkit")]
         crate::commit_timing::finish(started, "scope_checkpoints", self.core.family.as_u64());
         // This runs after every delivered envelope, so read the clock once
