@@ -33,8 +33,10 @@ Only these selectors are accepted; the `stream://` prefix may be omitted:
 
 Realm, area, and resource components are literal. Other wildcard combinations,
 `**`, partial wildcards, operation suffixes, reserved Stream components, empty
-segments, foreign schemes, and control characters are rejected. The expanded
-authorization route must fit the normal route byte limit.
+segments, foreign schemes, and control characters are rejected with
+`2002 INVALID_ROUTE`. The expanded authorization route must fit the normal route
+byte limit. A missing or unknown persistence value and trailing bytes are
+rejected with `2008 BAD_REQUEST`. Both leave the session open.
 
 One granted write-permission pattern must contain the complete selected set.
 A narrower resource permission cannot authorize area deletion, and a narrower

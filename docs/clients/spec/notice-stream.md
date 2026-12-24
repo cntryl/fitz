@@ -452,7 +452,8 @@ Codes are stable; messages are diagnostic. Unclassified backend failures use
 conflict. A request that the broker refuses before storage answers
 NOT_APPLIED: `2002` INVALID_ROUTE or `2003` INVALID_PATTERN for its route, and
 `2008` BAD_REQUEST for a payload that cannot be decoded, a COMMIT without
-events, a batch over the size limit, or a field with an invalid value.
+events, a batch over the size limit, or a field with an invalid value. The
+connection stays open.
 
 #### BEGIN Request
 
@@ -912,9 +913,9 @@ unchanged. Full ACK and notification details are in
 
 Subscriptions are session-scoped. Reconnect creates a fresh registration;
 SUBSCRIBE is not a replay cursor. A well-formed selector unsupported by
-GET_METADATA returns `2002 INVALID_ROUTE`; malformed selectors may be rejected
-at ingress before a domain response is available. SUBSCRIBE/UNSUBSCRIBE domain
-validation returns `2003 INVALID_PATTERN` when the request reaches the domain.
+GET_METADATA returns `2002 INVALID_ROUTE`. A malformed selector returns
+`2003 INVALID_PATTERN` from SUBSCRIBE, UNSUBSCRIBE, READ, LAST, and
+GET_METADATA. None of these closes the session.
 See [Stream notifications](stream-notifications.md) for selector examples and
 sequence recovery limits.
 

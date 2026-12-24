@@ -45,11 +45,11 @@ to the three segments that hold their events.
 A COMMIT without events, a COMMIT with an invalid mode, and an APPEND over the
 batch limit now answer `2008`. So does an APPEND, COMMIT, or ROLLBACK that cannot
 be decoded, and a global READ whose continuation fields belong to another read or
-to a broker that has restarted. BEGIN on a selector answers `2002`, and READ on a
-malformed route answers `2003`. GET_METADATA also answers `2003` for a malformed
-route, where it used to answer `2002`. Nothing was applied in these cases.
-Clients that match on the old codes need an update. Storage failures still
-answer `2006`.
+to a broker that has restarted. BEGIN on a selector answers `2002`. READ on a
+route with more than three segments or without `stream://` answers `2003`.
+GET_METADATA also answers `2003` for these routes, where it used to answer
+`2002`. Nothing was applied in these cases. Clients that match on the old codes
+need an update. Storage failures still answer `2006`.
 
 ## Midge 0.11.0 to 0.11.2
 

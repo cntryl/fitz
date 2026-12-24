@@ -74,8 +74,7 @@ Selector syntax and operation support are distinct. `stream://*/orders/created`
 is a valid selector for READ and SUBSCRIBE, but unsupported by GET_METADATA;
 GET_METADATA returns `2002 INVALID_ROUTE` for that well-formed selector.
 Malformed syntax includes empty segments, partial-segment wildcards such as
-`ord*ers`, and disallowed `**` placement. Malformed selectors may be rejected
-at ingress before a domain response is available. SUBSCRIBE and UNSUBSCRIBE
-return `2003 INVALID_PATTERN` for malformed selectors when validation reaches
-the Stream domain. See the
+`ord*ers`, and disallowed `**` placement. SUBSCRIBE and UNSUBSCRIBE return
+`2003 INVALID_PATTERN` for a malformed selector and leave the session open.
+See the
 [Stream selector contract](../../development/routing-design.md#8-stream-selector-contract).
