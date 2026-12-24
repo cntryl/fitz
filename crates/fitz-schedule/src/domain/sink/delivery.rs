@@ -27,7 +27,7 @@ type LivePublishCandidate = (
 struct DueScanPlan {
     live_publish_candidates: Vec<LivePublishCandidate>,
     ack_retry_candidates: PendingAckRetryMap,
-    /// The claim filled its batch, so more occurrences may be due.
+    /// The scan claimed as much as it may, so more occurrences may be due.
     due_backlog: bool,
     /// Nothing is due any more. Not so after a failed claim.
     burst_ended: bool,

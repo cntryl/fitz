@@ -242,8 +242,14 @@ impl ScheduleStore {
 
     #[cfg(test)]
     pub fn fail_next_commit_for_tests(&self) {
-        self.fail_next_commit
-            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.fail_commit_after_for_tests(0);
+    }
+
+    /// Let `successes` commits pass, and fail the one after them.
+    #[cfg(test)]
+    pub fn fail_commit_after_for_tests(&self, successes: usize) {
+        self.commits_until_failure
+            .store(successes + 1, std::sync::atomic::Ordering::SeqCst);
     }
 
     #[cfg(test)]
@@ -287,10 +293,12 @@ impl ScheduleStore {
         txn: cntryl_midge::Transaction,
         write_policy: WritePolicy,
     ) -> Result<(), SchedulePersistenceError> {
-        if self
-            .fail_next_commit
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
-        {
+        let commits_left = self.commits_until_failure.try_update(
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+            |count| count.checked_sub(1),
+        );
+        if commits_left == Ok(1) {
             return Err("injected schedule store commit failure".to_string().into());
         }
         if self

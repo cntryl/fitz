@@ -248,14 +248,14 @@ impl ScheduleActor {
             .collect()
     }
 
-    /// Take up to one batch of due occurrences off the heap, and tell whether the
-    /// batch is full. Entries left behind by a cancelled or changed schedule do not
-    /// count toward it, so they can neither shrink it nor end a burst early. The
-    /// first occurrence always fits, whatever its size.
-    fn pop_due_from_heap(&mut self, now_ms: u64) -> (Vec<(u64, Arc<str>)>, bool) {
-        let mut popped: Vec<(u64, Arc<str>)> = Vec::with_capacity(super::MAX_DUE_CLAIMS_PER_SCAN);
+    /// Take the due occurrences for one transaction off the heap, at most `limit`,
+    /// and tell whether more may be due. Entries left behind by a cancelled or
+    /// changed schedule do not count, so they can neither shrink a transaction nor
+    /// end a burst early. The first occurrence always fits, whatever its size.
+    fn pop_due_from_heap(&mut self, now_ms: u64, limit: usize) -> (Vec<(u64, Arc<str>)>, bool) {
+        let mut popped: Vec<(u64, Arc<str>)> = Vec::with_capacity(limit);
         let mut commit_bytes = 0;
-        while popped.len() < super::MAX_DUE_CLAIMS_PER_SCAN {
+        while popped.len() < limit {
             let Some(next) = self.ready_heap.peek_mut() else {
                 return (popped, false);
             };
@@ -375,16 +375,25 @@ impl ScheduleActor {
         claimed
     }
 
+    /// Claim up to `MAX_DUE_CLAIMS_PER_SCAN` occurrences, in as many transactions
+    /// as their size needs. A transaction that fails ends the scan.
     fn claim_due_fires_at(&mut self, now_ms: u64) -> Vec<PersistedPendingFireClaim> {
-        let (popped, batch_filled) = self.pop_due_from_heap(now_ms);
-        let to_reschedule = self.recompute_next_fires(popped, now_ms);
-        if to_reschedule.is_empty() || !self.persist_claims(&to_reschedule, now_ms) {
-            return Vec::new();
+        let mut claimed = Vec::new();
+        loop {
+            let limit = super::MAX_DUE_CLAIMS_PER_SCAN - claimed.len();
+            let (popped, more_due) = self.pop_due_from_heap(now_ms, limit);
+            let to_reschedule = self.recompute_next_fires(popped, now_ms);
+            // Schedules whose next fire cannot be computed stay due, and must not
+            // keep a burst going.
+            let stored = !to_reschedule.is_empty() && self.persist_claims(&to_reschedule, now_ms);
+            self.due_backlog = stored && more_due;
+            if stored {
+                claimed.extend(self.apply_claims_to_state(to_reschedule, now_ms));
+            }
+            if !self.due_backlog || claimed.len() >= super::MAX_DUE_CLAIMS_PER_SCAN {
+                return claimed;
+            }
         }
-        // Set only once a batch has made progress: schedules whose next fire
-        // cannot be computed stay due, and must not keep a burst going.
-        self.due_backlog = batch_filled;
-        self.apply_claims_to_state(to_reschedule, now_ms)
     }
 
     pub(crate) fn claim_due_fires(&mut self) -> Vec<PersistedPendingFireClaim> {
@@ -400,7 +409,7 @@ impl ScheduleActor {
         self.claim_due_fires_at(self.clock.now_epoch_ms())
     }
 
-    /// Whether the last scan stopped at its batch limit with work possibly left.
+    /// Whether the last scan stopped at its limit with work possibly left.
     pub(crate) fn has_due_backlog(&self) -> bool {
         self.due_backlog
     }

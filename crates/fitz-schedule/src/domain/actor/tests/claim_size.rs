@@ -73,7 +73,7 @@ fn should_fire_many_large_schedules_that_are_due_at_once() {
 
 #[test]
 fn should_fire_small_schedules_that_are_due_with_many_large_ones() {
-    // Arrange: schedules due at the same time fire in the order of their routes.
+    // Arrange: a scan would claim the small ones together with many large ones.
     let mut schedules = large_schedules();
     schedules.extend((0..3).map(|index| (format!("schedule://acme/jobs/small-{index}/run"), 10)));
 
@@ -100,45 +100,25 @@ fn should_fire_a_schedule_of_the_largest_accepted_size() {
 }
 
 #[test]
-fn should_claim_full_batches_of_schedules_with_payloads_of_four_kibibytes() {
-    // Arrange
-    let mut actor = make_actor();
-    for index in 0..40 {
-        actor
-            .create_schedule(
-                format!("schedule://acme/jobs/job-{index}/run"),
-                "* * * * *".to_string(),
-                Bytes::from(vec![7; 4096]),
-            )
-            .expect("create");
+fn should_claim_as_many_large_schedules_as_small_ones_in_a_scan() {
+    for payload_len in [0, 4096, LARGE] {
+        // Arrange
+        let mut actor = make_actor();
+        for index in 0..40 {
+            actor
+                .create_schedule(
+                    format!("schedule://acme/jobs/job-{index}/run"),
+                    "* * * * *".to_string(),
+                    Bytes::from(vec![7; payload_len]),
+                )
+                .expect("create");
+        }
+        actor.bench_prepare_scan(40);
+
+        // Act
+        let scans = [(); 2].map(|()| (actor.claim_due_fires().len(), actor.has_due_backlog()));
+
+        // Assert
+        assert_eq!(scans, [(32, true), (8, false)], "with {payload_len} bytes");
     }
-    actor.bench_prepare_scan(40);
-
-    // Act
-    let batches = [(); 2].map(|()| actor.claim_due_fires().len());
-
-    // Assert
-    assert_eq!(batches, [32, 8]);
-}
-
-#[test]
-fn should_continue_the_burst_after_a_batch_that_was_full_by_size() {
-    // Arrange
-    let mut actor = make_actor();
-    for (route, payload_len) in large_schedules().into_iter().take(5) {
-        actor
-            .create_schedule(
-                route,
-                "* * * * *".to_string(),
-                Bytes::from(vec![7; payload_len]),
-            )
-            .expect("create");
-    }
-    actor.bench_prepare_scan(5);
-
-    // Act
-    let batches = [(); 2].map(|()| (actor.claim_due_fires().len(), actor.has_due_backlog()));
-
-    // Assert
-    assert_eq!(batches, [(3, true), (2, false)]);
 }

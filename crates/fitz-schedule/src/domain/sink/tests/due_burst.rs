@@ -51,6 +51,14 @@ impl Harness {
     }
 
     fn with_clients(delivery_mode: ScheduleDeliveryMode, inbox_capacities: &[usize]) -> Self {
+        Self::with_payloads(delivery_mode, inbox_capacities, 0)
+    }
+
+    fn with_payloads(
+        delivery_mode: ScheduleDeliveryMode,
+        inbox_capacities: &[usize],
+        payload_len: usize,
+    ) -> Self {
         let clock = Arc::new(MockClock::new(1_700_000_010_000));
         let store = ScheduleStore::new(crate::testkit::create_in_memory_test_engine_with_cfs(&[1]));
         let mut actor = ScheduleActor::new_with_clock(
@@ -59,15 +67,19 @@ impl Harness {
             fitz_storage::domains::WritePolicy::Buffered,
             clock.clone(),
         );
-        let entries = (0..BURST)
+        let entries: Vec<_> = (0..BURST)
             .map(|index| ScheduleCreateEntry {
                 route: format!("schedule://acme/jobs/job-{index}/run"),
                 cron: "* * * * *".to_string(),
                 delivery_mode,
-                payload: Bytes::new(),
+                payload: Bytes::from(vec![7; payload_len]),
             })
             .collect();
-        actor.create_schedules(entries).expect("create schedules");
+        for batch in entries.chunks(MAX_DUE_CLAIMS_PER_SCAN) {
+            actor
+                .create_schedules(batch.to_vec())
+                .expect("create schedules");
+        }
         clock.advance(Duration::from_mins(1));
 
         let router = Arc::new(Router::new());
@@ -476,4 +488,49 @@ fn should_keep_a_constant_burst_at_the_timer_pace_while_a_recipient_stays_full()
 
     // Assert
     assert_eq!(per_tick, [MAX_DUE_CLAIMS_PER_SCAN; 100]);
+}
+
+/// A payload of which four claims fit one transaction, so a scan needs eight.
+const LARGE: usize = 60_000;
+const LARGE_CLAIMS_PER_COMMIT: usize = 4;
+
+#[test]
+fn should_keep_the_timer_pace_for_large_payloads() {
+    // Arrange: the second session never reads its inbox.
+    let harness = Harness::with_payloads(ScheduleDeliveryMode::Broadcast, &[BURST, 1], LARGE);
+
+    // Act
+    let per_tick =
+        [(); 3].map(|()| harness.tick_after(Duration::from_millis(250), &harness.clients[..1]));
+
+    // Assert
+    assert_eq!(per_tick, [MAX_DUE_CLAIMS_PER_SCAN; 3]);
+}
+
+#[test]
+fn should_end_a_paced_tick_when_a_later_claim_cannot_be_stored() {
+    // Arrange: the second session never reads its inbox.
+    let harness = Harness::with_payloads(ScheduleDeliveryMode::Broadcast, &[BURST, 1], LARGE);
+    let tick = || harness.tick_after(Duration::from_millis(250), &harness.clients[..1]);
+    tick();
+    harness.store.fail_commit_after_for_tests(1);
+
+    // Act
+    let per_tick = [tick(), tick()];
+
+    // Assert: what was stored is delivered, and the next tick goes on.
+    assert_eq!(per_tick, [LARGE_CLAIMS_PER_COMMIT, MAX_DUE_CLAIMS_PER_SCAN]);
+}
+
+#[test]
+fn should_leave_a_burst_to_the_timer_when_a_later_claim_cannot_be_stored() {
+    // Arrange
+    let harness = Harness::with_payloads(ScheduleDeliveryMode::Broadcast, &[BURST], LARGE);
+    harness.store.fail_commit_after_for_tests(1);
+
+    // Act
+    let fired = harness.tick();
+
+    // Assert
+    assert_eq!(fired, LARGE_CLAIMS_PER_COMMIT);
 }

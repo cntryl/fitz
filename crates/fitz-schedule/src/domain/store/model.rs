@@ -103,7 +103,7 @@ pub struct ScheduleStore {
     pub(super) db: fitz_storage::storage::FitzStorageEngine,
     pub(super) unknown_commit_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     #[cfg(test)]
-    pub(super) fail_next_commit: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(super) commits_until_failure: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(test)]
     pub(super) stall_next_commit: std::sync::Arc<std::sync::atomic::AtomicBool>,
     #[cfg(test)]

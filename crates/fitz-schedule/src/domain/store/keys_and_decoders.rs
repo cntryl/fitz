@@ -24,7 +24,7 @@ impl ScheduleStore {
             db,
             unknown_commit_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             #[cfg(test)]
-            fail_next_commit: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            commits_until_failure: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             #[cfg(test)]
             stall_next_commit: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             #[cfg(test)]
