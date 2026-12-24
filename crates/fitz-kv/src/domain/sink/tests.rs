@@ -23,6 +23,7 @@ mod fault_injection;
 mod idle_expiry;
 mod inventory_estimates;
 mod late_commit;
+mod late_engine_commit;
 mod lifecycle;
 mod metadata_inventory;
 mod metadata_inventory_pages;

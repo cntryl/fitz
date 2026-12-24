@@ -31,6 +31,7 @@ tempfile.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+cntryl-midge = { workspace = true, features = ["internal-testing"] }
 fitz-core = { workspace = true, features = ["bench-support"] }
 fitz-kv = { workspace = true, features = ["test-support"] }
 cntryl-stress.workspace = true
