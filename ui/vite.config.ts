@@ -1,7 +1,7 @@
 import { askr } from "@askrjs/vite";
 import { askrLint } from "@askrjs/lint";
 import autoprefixer from "autoprefixer";
-import { defineConfig } from "vite-plus";
+import { defineConfig, type UserConfig } from "vite-plus";
 import { fitzMockApiPlugin } from "./dev/mock-api.ts";
 
 function fileUrlPath(path: string) {
@@ -21,6 +21,24 @@ const config = {
   },
   lint: {
     ...askrLint,
+    // As strict as clippy::all with clippy::pedantic in the Rust workspace.
+    categories: {
+      correctness: "error",
+      suspicious: "error",
+      perf: "error",
+      pedantic: "error",
+    },
+    rules: {
+      ...askrLint.rules,
+      // The limits of the repository: 1,000 lines a file, 100 lines a function.
+      "max-lines": ["error", { max: 1000 }],
+      "max-lines-per-function": ["error", { max: 100 }],
+      // DOM events and most library types cannot be declared readonly.
+      "typescript/prefer-readonly-parameter-types": [
+        "error",
+        { ignoreInferredTypes: true, treatMethodsAsReadonly: true },
+      ],
+    },
     ignorePatterns: ["dist/**", "coverage/**", "src/adapters/generated/**"],
     options: {
       typeAware: true,
@@ -75,6 +93,6 @@ const config = {
       reporter: ["text", "json", "html"],
     },
   },
-};
+} satisfies UserConfig;
 
 export default defineConfig(config);
