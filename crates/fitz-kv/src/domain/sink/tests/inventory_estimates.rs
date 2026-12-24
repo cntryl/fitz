@@ -24,6 +24,20 @@ fn listed(broker: &Broker) -> (u64, bool) {
     (entry.estimated_record_count, entry.estimate_complete)
 }
 
+/// List again until the count is complete. A list waits only a short time for
+/// storage to save a new count and marks it incomplete when that takes longer.
+/// A count that is never saved is still returned as incomplete.
+fn until_complete<T>(mut list: impl FnMut() -> T, is_complete: impl Fn(&T) -> bool) -> T {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let listed = list();
+        if is_complete(&listed) || Instant::now() >= deadline {
+            return listed;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// The admin list of the area that [`ROUTE`] is in.
 fn list_app(
     broker: &Broker,
@@ -114,7 +128,8 @@ fn should_count_a_large_resource_again_after_a_client_write() {
     broker.commit(1, 7, tx, ROUTE).expect("COMMIT");
 
     // Assert
-    assert_eq!((before, listed(&broker)), ((10_000, false), (1, true)));
+    let after = until_complete(|| listed(&broker), |(_, complete)| *complete);
+    assert_eq!((before, after), ((10_000, false), (1, true)));
 }
 
 #[test]
@@ -126,7 +141,10 @@ fn should_count_the_rows_again_when_an_estimate_row_is_unreadable() {
     damage_estimate(&engine);
 
     // Act
-    let resources = list_app(&broker).expect("list");
+    let resources = until_complete(
+        || list_app(&broker).expect("list"),
+        |resources| resources.iter().all(|entry| entry.estimate_complete),
+    );
 
     // Assert
     assert_eq!(resources.len(), 1);
