@@ -7,7 +7,6 @@ import type { SystemOverview } from "@/features/system/system-models";
 import { appConfig } from "@/shared/config";
 import { formatCount, formatNumber } from "@/shared/format";
 import { recordHealth, type HealthSample } from "./health-history";
-import { lastOf } from "@/shared/arrays";
 import type { DeepReadonly } from "@/shared/types";
 
 const metrics = [
@@ -39,7 +38,7 @@ function TrendPlot({
   }));
   const counts = rows.map((row) => row.count);
   const maximum = Math.max(...counts);
-  const movement = signedChange(lastOf(counts) - counts[0]) || "No net change";
+  const movement = signedChange((counts.at(-1) ?? 0) - counts[0]) || "No net change";
   const hasDeadLetters = metric.key === "deadLetters" && maximum > 0;
 
   return (
@@ -87,8 +86,8 @@ export default function HealthTrends({
   });
 
   const samples = history();
-  const latest = lastOf(samples);
-  if (samples.length === 0 || latest.family !== family) return null;
+  const latest = samples.at(-1);
+  if (latest === undefined || latest.family !== family) return null;
   const readings = metrics.map((metric) => ({
     metric,
     count: latest[metric.key],

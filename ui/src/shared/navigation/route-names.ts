@@ -1,6 +1,5 @@
 import type { RouteSnapshot } from "@askrjs/askr/router";
 import { hasText } from "@/shared/present";
-import { lastOf } from "@/shared/arrays";
 import type { DeepReadonly } from "@/shared/types";
 
 function decodeOnce(segment: string) {
@@ -21,7 +20,7 @@ export function routeNames(
   route: DeepReadonly<Pick<RouteSnapshot, "matches" | "params" | "path">>,
 ): RouteSnapshot["params"] {
   const segments = route.path.split("/");
-  const pattern = route.matches.length > 0 ? lastOf(route.matches).path.split("/") : [];
+  const pattern = route.matches.at(-1)?.path.split("/") ?? [];
   const names: Record<string, string> = { ...route.params };
 
   pattern.forEach((part, index) => {

@@ -53,7 +53,6 @@ import {
 } from "@/shared/operator-scope";
 import { routeFamilyIconSlot } from "@/shared/route-family-appearance";
 import RouteFamilySelectorPage, { RouteFamilyNotFoundPage } from "./route-family";
-import { sorted } from "@/shared/arrays";
 import type { DeepReadonly } from "@/shared/types";
 
 const workspaceLinks = shellLinks.filter(
@@ -63,7 +62,7 @@ const workspaceLinks = shellLinks.filter(
     link.title === "Diagnostics" ||
     link.title === "Metrics",
 );
-const sidebarDomainLinks = sorted(domainLinks, (first, second) =>
+const sidebarDomainLinks = domainLinks.toSorted((first, second) =>
   first.title.localeCompare(second.title),
 );
 

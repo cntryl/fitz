@@ -1,6 +1,5 @@
 import type { StructuredMetricsResponse } from "@/adapters";
 import type { MetricFamily, MetricsOverview } from "./metrics-models";
-import { sorted } from "@/shared/arrays";
 import type { Mutable } from "@/shared/types";
 import type { DeepReadonly } from "@/shared/types";
 
@@ -45,7 +44,9 @@ export function mapStructuredMetrics(
 
   const raw = JSON.stringify(data, null, 2);
   return {
-    families: sorted(families.values(), (left, right) => left.name.localeCompare(right.name)),
+    families: Array.from(families.values()).toSorted((left, right) =>
+      left.name.localeCompare(right.name),
+    ),
     generatedAt: data.generated_at,
     raw,
     scope: data.scope,

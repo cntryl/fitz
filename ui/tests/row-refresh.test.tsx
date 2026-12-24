@@ -26,7 +26,7 @@ const session = (idleSeconds: number): ActiveSession => ({
 describe("table rows after a refresh", () => {
   it("hands the refreshed dead letter to the replay action", async () => {
     // Arrange
-    const onReplay = vi.fn();
+    const onReplay = vi.fn<(replayed: Readonly<DeadLetterMessage>) => void>();
     let refresh: ReturnType<typeof state<DeadLetterMessage[]>>[1] | undefined;
     const root = await mountRoute("/rows", "/rows", () => {
       const [rows, setRows] = state([message(1)]);

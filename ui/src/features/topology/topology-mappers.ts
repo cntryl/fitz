@@ -24,8 +24,6 @@ import {
   domainResourceHref,
 } from "@/shared/navigation/domains";
 import { hasText } from "@/shared/present";
-import { lastOf } from "@/shared/arrays";
-import { sorted } from "@/shared/arrays";
 import type { DeepReadonly } from "@/shared/types";
 
 const LANE_ORDER: TopologyDomain[] = [
@@ -296,7 +294,7 @@ function compareTopologyPressure(
 export function topTopologyResources(topology: DeepReadonly<MessagingTopologyOverview>, limit = 6) {
   const resources = topology.lanes.flatMap((lane) => lane.resources);
 
-  return sorted(resources, compareTopologyPressure).slice(0, limit);
+  return resources.toSorted(compareTopologyPressure).slice(0, limit);
 }
 
 export function topologyConnectionKindLabel(kind: string) {
@@ -321,7 +319,7 @@ export function appendTopologyTrendPoint(
   topology: DeepReadonly<MessagingTopologyOverview>,
 ): readonly TopologyTrendPoint[] {
   const point = topologyTrendPoint(topology);
-  const last = history.length > 0 ? lastOf(history) : undefined;
+  const last = history.at(-1);
 
   if (last?.generatedAt === point.generatedAt) {
     return history;
@@ -343,7 +341,7 @@ export function topologyTrendDirection(
 ): TrendDirection {
   if (history.length < 2) return "stable";
 
-  return trendFromValues(history[0][metric], lastOf(history)[metric]);
+  return trendFromValues(history[0][metric], history.at(-1)?.[metric] ?? history[0][metric]);
 }
 
 export function laneTrendDirection(
@@ -354,12 +352,12 @@ export function laneTrendDirection(
 
   return trendFromValues(
     history[0].lanePressure[laneId] ?? 0,
-    lastOf(history).lanePressure[laneId] ?? 0,
+    history.at(-1)?.lanePressure[laneId] ?? 0,
   );
 }
 
 function strongestLane(topology: DeepReadonly<MessagingTopologyOverview>) {
-  return topology.lanes.length > 0 ? sorted(topology.lanes, compareTopologyPressure)[0] : undefined;
+  return topology.lanes.toSorted(compareTopologyPressure).at(0);
 }
 
 export function defaultTopologySelectionId(topology: DeepReadonly<MessagingTopologyOverview>) {

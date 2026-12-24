@@ -37,7 +37,6 @@ import { formatNumber, formatTimestamp } from "@/shared/format";
 import { domainResourceHref } from "@/shared/navigation/domains";
 import { rowsRequestQuery } from "@/shared/navigation/rows-request";
 import { hasText } from "@/shared/present";
-import { lastOf } from "@/shared/arrays";
 
 export const DEFAULT_ROWS_LIMIT = 50;
 
@@ -113,7 +112,7 @@ function renderRowsPager(
   { cursor, cursorTrail, limit, scope, startsWith, transactions }: Readonly<KvRowsSectionProps>,
   { hasMore, nextCursor }: { readonly hasMore: boolean; readonly nextCursor: string | null },
 ) {
-  const previousCursor = cursorTrail.length > 0 ? lastOf(cursorTrail) : null;
+  const previousCursor = cursorTrail.at(-1) ?? null;
   const previousCursorTrail = cursorTrail.slice(0, -1);
 
   return (

@@ -8,7 +8,6 @@ import DataTable, { type DataTableColumn } from "./data-table";
 import { QueryCompactEmptyState } from "./query-state";
 import { formatNumber } from "@/shared/format";
 import { inputValue } from "@/shared/form-events";
-import { sorted } from "@/shared/arrays";
 import type { RowClickEvent } from "./data-table";
 
 export type DomainDrilldownSortDirection = "asc" | "desc";
@@ -111,22 +110,24 @@ export function sortDrilldownRows<Row>(
 
   const entries = rows.map((row, index) => ({ index, row, value: metricSortValue(column, row) }));
 
-  return sorted(entries, (first, second) => {
-    if (first.value === null && second.value === null) {
-      return first.index - second.index;
-    }
+  return entries
+    .toSorted((first, second) => {
+      if (first.value === null && second.value === null) {
+        return first.index - second.index;
+      }
 
-    if (first.value === null) {
-      return 1;
-    }
+      if (first.value === null) {
+        return 1;
+      }
 
-    if (second.value === null) {
-      return -1;
-    }
+      if (second.value === null) {
+        return -1;
+      }
 
-    const comparison = first.value - second.value;
-    return sort.direction === "asc" ? comparison : -comparison;
-  }).map((entry) => entry.row);
+      const comparison = first.value - second.value;
+      return sort.direction === "asc" ? comparison : -comparison;
+    })
+    .map((entry) => entry.row);
 }
 
 /** Offers a line break after each `/` so routes wrap between segments, not mid-word. */

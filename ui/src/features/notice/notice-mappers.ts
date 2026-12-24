@@ -16,7 +16,6 @@ import type {
   NoticeAreaResourceRows,
   NoticeResourceOperationRow,
 } from "./notice-models";
-import { sorted } from "@/shared/arrays";
 import type { Mutable } from "@/shared/types";
 import type { DeepReadonly } from "@/shared/types";
 
@@ -178,16 +177,15 @@ export function mapNoticeResourceOperationRows(
     }
   }
 
-  const operations = sorted(
-    Array.from(aggregation.values()).map((row) => ({
+  const operations = Array.from(aggregation.values())
+    .map((row) => ({
       operation: row.operation,
       route: row.route,
       activeSubscribers: row.subscribers.size,
       rollingMessageCount: row.rollingMessageCount,
       latencyMs: row.latencyMs,
-    })),
-    (left, right) => left.operation.localeCompare(right.operation),
-  );
+    }))
+    .toSorted((left, right) => left.operation.localeCompare(right.operation));
 
   return {
     area: scope.area,

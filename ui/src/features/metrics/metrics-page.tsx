@@ -28,7 +28,6 @@ import {
 import type { MetricFamily } from "@/features/metrics/metrics-models";
 import { createMetricsOverviewQuery } from "@/features/metrics/metrics-query";
 import { formatNumber } from "@/shared/format";
-import { sorted } from "@/shared/arrays";
 import { inputValue } from "@/shared/form-events";
 import type { DeepReadonly } from "@/shared/types";
 
@@ -250,7 +249,7 @@ function familyNameMatches(familyName: string, query: string) {
 }
 
 function formatLabels(labels: Readonly<Record<string, string>>) {
-  const entries = sorted(Object.entries(labels), ([left], [right]) => left.localeCompare(right));
+  const entries = Object.entries(labels).toSorted(([left], [right]) => left.localeCompare(right));
 
   if (entries.length === 0) {
     return "Unknown";

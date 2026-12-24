@@ -36,8 +36,7 @@ export default function DomainSummaryStrip({
   items,
   title,
 }: DomainSummaryStripProps) {
-  // oxlint-disable-next-line unicorn/prefer-string-replace-all -- replaceAll needs lib ES2021.
-  const slug = title?.toLowerCase().replace(/[^a-z0-9]+/gu, "-");
+  const slug = title?.toLowerCase().replaceAll(/[^a-z0-9]+/gu, "-");
   const titleId = hasText(title) ? (id ?? `${slug}-title`) : undefined;
 
   return (

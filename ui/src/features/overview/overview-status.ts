@@ -5,7 +5,6 @@ import { hotspotHref, humanizeSeconds, scopeText } from "@/features/topology/top
 import { overviewDomainIssueDescriptors } from "@/features/overview/overview-domain-rules";
 import { formatNumber } from "@/shared/format";
 import { adminChildHref, domainLinks, type DomainSegment } from "@/shared/navigation/domains";
-import { sorted } from "@/shared/arrays";
 import type { DeepReadonly } from "@/shared/types";
 
 export type OverviewTone = "danger" | "info" | "success" | "warning";
@@ -292,7 +291,7 @@ export function buildOverviewStatus({
     addIssue(issueMap, laneIssue(lane));
   }
 
-  const issues = sorted(withoutRedundantLaneIssues(Array.from(issueMap.values())), issueSort);
+  const issues = withoutRedundantLaneIssues(Array.from(issueMap.values())).toSorted(issueSort);
   const topIssue = issues[0];
   const complete = Boolean(system && topology);
   const overall =
