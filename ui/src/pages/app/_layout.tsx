@@ -47,6 +47,7 @@ import {
   type ShellLink,
   shellLinks,
 } from "@/shared/navigation/domains";
+import { loginHref } from "@/shared/navigation/login-href";
 import {
   createOperatorScopeSnapshot,
   OperatorScope,
@@ -318,12 +319,6 @@ function WorkspaceShell({
       <div class="route-transition-surface">{children}</div>
     </Grid>
   );
-}
-
-/** The login page, which returns to the current page afterwards. */
-function loginHref() {
-  const { hash, pathname, search } = window.location;
-  return `/login?${new URLSearchParams({ next: `${pathname}${search}${hash}` })}`;
 }
 
 export default function Layout({ children }: { readonly children?: unknown }) {

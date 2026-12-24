@@ -1,3 +1,4 @@
+import { state } from "@askrjs/askr";
 import { task, watch } from "@askrjs/askr/resources";
 import { currentRoute, navigate } from "@askrjs/askr/router";
 import {
@@ -18,6 +19,7 @@ import { manageRoutePageContext } from "@/components/shared/domain-page-frame";
 import { formatUnknownError } from "@/shared/errors/format";
 import { formFields } from "@/shared/form-events";
 import { isPresent } from "@/shared/present";
+import type { DeepReadonly } from "@/shared/types";
 
 function resolveNextTarget(next: string | null) {
   if (next?.startsWith("/") !== true || next.startsWith("//") || next.includes("\\")) {
@@ -94,6 +96,7 @@ interface ProviderSignInView {
   readonly stopped: boolean;
   readonly callbackFailed: boolean;
   readonly signedOut: boolean;
+  readonly refused: boolean;
   readonly retry: () => void;
   readonly signInWithProvider: () => void;
 }
@@ -104,6 +107,7 @@ function renderProviderSignIn({
   stopped,
   callbackFailed,
   signedOut,
+  refused,
   retry,
   signInWithProvider,
 }: ProviderSignInView) {
@@ -113,7 +117,9 @@ function renderProviderSignIn({
       ? "Sign in failed"
       : signedOut
         ? "Signed out"
-        : "Sign in to Fitz Admin";
+        : refused
+          ? "Your session was refused"
+          : "Sign in to Fitz Admin";
   return (
     <Block direction="column" gap="xl">
       <Block direction="column" gap="md">
@@ -124,7 +130,7 @@ function renderProviderSignIn({
         <Button onPress={retry}>Retry</Button>
       ) : checking ? (
         <QueryLoadingState layout="form" description="Checking sign-in options" />
-      ) : stopped ? (
+      ) : stopped || refused ? (
         <Button
           variant="primary"
           width="full"
@@ -132,7 +138,7 @@ function renderProviderSignIn({
             signInWithProvider();
           }}
         >
-          {callbackFailed ? "Try again" : "Sign in"}
+          {callbackFailed ? "Try again" : refused ? "Sign in again" : "Sign in"}
         </Button>
       ) : (
         <Spinner label="Opening sign-in provider" />
@@ -152,6 +158,26 @@ function renderOpenAccess(onContinue: () => void) {
   );
 }
 
+/**
+ * Whether the login page may act on the session. An answer that is already there comes
+ * from the page before this one, when the session may still have been valid, so it asks
+ * again. The password form acts on no answer.
+ */
+function confirmSession(
+  currentSession: DeepReadonly<ReturnType<typeof createCurrentSessionQuery>>,
+): { readonly confirmed: () => boolean; readonly askAgain: () => Promise<void> } {
+  const confirmed = state(currentSession.data?.oidcEnabled !== true);
+  async function askAgain() {
+    confirmed.set(false);
+    await currentSession.refresh();
+    confirmed.set(true);
+  }
+  task(async () => {
+    if (!confirmed()) await askAgain();
+  });
+  return { confirmed: () => confirmed(), askAgain };
+}
+
 export default function Login() {
   task(() => {
     manageRoutePageContext("Sign in");
@@ -166,12 +192,16 @@ export default function Login() {
   const stopped = callbackFailed || signedOut;
   const openAccess = currentSession.data?.authRequired === false;
 
+  const { confirmed, askAgain } = confirmSession(currentSession);
+  const refused = () =>
+    query.get("refused") === "1" && confirmed() && currentSession.data?.authenticated === true;
+
   watch(
     [
-      () => currentSession.data?.oidcEnabled === true,
+      () => confirmed() && currentSession.data?.oidcEnabled === true,
       () => currentSession.data?.authenticated === true,
       () => Boolean(currentSession.error),
-      () => stopped,
+      () => stopped || refused(),
       () => nextTarget,
     ] as const,
     ([enabled, authenticated, failed, paused, next]) => {
@@ -192,7 +222,8 @@ export default function Login() {
       stopped,
       callbackFailed,
       signedOut,
-      retry: () => void currentSession.refresh(),
+      refused: refused(),
+      retry: () => void askAgain(),
       signInWithProvider: () => {
         openProvider(nextTarget);
       },
