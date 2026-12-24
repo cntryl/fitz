@@ -458,17 +458,14 @@ impl ScheduleDomain {
         timeout: std::time::Duration,
     ) -> Result<Option<super::model::ScheduleRunNowResult>, super::model::ScheduleRunNowError> {
         super::validate_run_now_route(&route)?;
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         let deadline = Instant::now()
             .checked_add(timeout)
             .unwrap_or_else(Instant::now);
-        self.try_send(
-            family,
-            fitz_core::runtime::FamilyActorLane::Control,
-            ScheduleDomainCommand::RunNow(route, deadline, reply_tx),
-        )
-        .map_err(super::model::ScheduleRunNowError::Enqueue)?;
-        reply_rx
+        self.family_runtime
+            .request_change(family, |reply| {
+                ScheduleDomainCommand::RunNow(route, deadline, reply)
+            })
+            .map_err(super::model::ScheduleRunNowError::Enqueue)?
             .recv_timeout(timeout)
             .map_err(|error| super::model::ScheduleRunNowError::from_reply_wait(error, timeout))?
     }

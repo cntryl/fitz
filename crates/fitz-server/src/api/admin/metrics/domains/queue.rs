@@ -152,7 +152,7 @@ fn append_counter_metrics(output: &mut String, runtime: &Runtime) {
     );
     output.push('\n');
 
-    output.push_str("# HELP fitz_queue_l0_admission_retries_total Total Queue ENQUEUE/ACK commits restaged after Midge rejected them for a missing L0 slot\n");
+    output.push_str("# HELP fitz_queue_l0_admission_retries_total Total Queue commits of client requests restaged after Midge rejected them for a missing L0 slot\n");
     output.push_str("# TYPE fitz_queue_l0_admission_retries_total counter\n");
     let _ = writeln!(
         output,
@@ -161,7 +161,7 @@ fn append_counter_metrics(output: &mut String, runtime: &Runtime) {
     );
     output.push('\n');
 
-    output.push_str("# HELP fitz_queue_admission_budget_exhausted_total Total Queue ENQUEUE/ACK commits that failed after the 30-second storage admission budget ran out\n");
+    output.push_str("# HELP fitz_queue_admission_budget_exhausted_total Total Queue commits of client requests that failed after the 30-second storage admission budget ran out\n");
     output.push_str("# TYPE fitz_queue_admission_budget_exhausted_total counter\n");
     let _ = writeln!(
         output,

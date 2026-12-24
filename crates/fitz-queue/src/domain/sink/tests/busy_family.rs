@@ -248,3 +248,29 @@ fn should_accept_cleanup_when_a_thousand_dead_letter_reads_ask_a_stalled_family(
     assert_eq!(cleanup, Ok(()));
     assert!(recovered);
 }
+
+#[test]
+fn should_accept_cleanup_when_thousands_of_dead_letter_commands_reach_a_stalled_family() {
+    // Arrange
+    let bench = Bench::new();
+    let client = bench.client(7);
+    let key = bench.key(ROUTE);
+    let purge = || bench.sink.purge_dead_letter(&key, MessageId::new(1));
+    let replay = || bench.sink.replay_dead_letter(&key, MessageId::new(1));
+    let leave_tx = occupy(&bench);
+
+    // Act
+    let commands = a_thousand_calls(|| [purge(), replay()]);
+    let cleanup = clean_up(&bench, &client, &leave_tx);
+    let recovered =
+        answers_again(|| purge() == Ok(false)) && answers_again(|| replay() == Ok(false));
+
+    // Assert
+    let unknown = Err(QueueDeadLetterError::OutcomeUnknown);
+    let not_started = |answer: &&_| matches!(answer, Err(QueueDeadLetterError::NotStarted(_)));
+    let commands: Vec<_> = commands.into_iter().flatten().collect();
+    assert_eq!(commands.iter().filter(not_started).count(), 2_000 - 16);
+    assert_eq!(commands.iter().filter(|it| **it == unknown).count(), 16);
+    assert_eq!(cleanup, Ok(()));
+    assert!(recovered);
+}

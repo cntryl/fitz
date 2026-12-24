@@ -46,10 +46,15 @@ pub(super) fn restarted_with_dead_letters(dead_letters: usize) -> (Bench, Client
     (bench, client)
 }
 
-pub(super) fn shown_dead_letters(bench: &Bench) -> usize {
+/// Ask for one refresh and wait until the family has published it.
+fn refresh(bench: &Bench) {
     bench.sink.refresh_admin_snapshot_if_dirty();
     // That waits for a second at most. The family may need longer.
     bench.sink.inspect_family_for_tests(bench.family, |_| ());
+}
+
+pub(super) fn shown_dead_letters(bench: &Bench) -> usize {
+    refresh(bench);
     bench.read_model.queue_dead_letters(Some("acme")).len()
 }
 
@@ -158,7 +163,7 @@ fn should_hide_a_purged_dead_letter_while_others_are_unread() {
 
     // Act
     let purged = bench.sink.purge_dead_letter(&key, MessageId::new(1));
-    bench.sink.refresh_admin_snapshot_if_dirty();
+    refresh(&bench);
 
     // Assert
     assert_eq!(purged, Ok(true));

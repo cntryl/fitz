@@ -1,7 +1,7 @@
 //! Inflight-expiration and redelivery timer processing.
 
 use super::{
-    dlq::{decide_redelivery, RedeliveryOutcome},
+    dlq::{decide_redelivery, DeadLetterCause, RedeliveryOutcome},
     Inflight, InflightExpiry, Instant, MessageId, QueueActor, QueueCommit, QueueRecord, Reverse,
     QUEUE_IDLE_HORIZON, QUEUE_STORAGE_RETRY_BACKOFF,
 };
@@ -62,7 +62,25 @@ impl QueueActor {
             return false;
         };
         if outcome == RedeliveryOutcome::DeadLetter {
-            return self.persist_dlq_transition(id, &inflight, &mut record, txn, now_epoch_ms);
+            let moved = self.persist_dlq_transition(
+                id,
+                &inflight,
+                &mut record,
+                txn,
+                now_epoch_ms,
+                DeadLetterCause::LeaseExpired,
+            );
+            if let Err(error) = &moved {
+                tracing::warn!(
+                    queue = ?self.queue_key,
+                    route_family = self.queue_key.family.as_u64(),
+                    message_id = id.as_u64(),
+                    error = %error,
+                    "Failed to move an expired queue message to the dead letters"
+                );
+                self.schedule_inflight_retry(id, &inflight);
+            }
+            return moved.is_ok();
         }
 
         if !self.persist_redelivery_attempt(id, &inflight, &record, txn) {

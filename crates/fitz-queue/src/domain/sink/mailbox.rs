@@ -56,7 +56,7 @@ impl QueueFamilyRuntime {
             QueueDomainCommand::ReplayDeadLetter(key, id, reply) => {
                 let replayed = self.core.replay_dead_letter(&key, id);
                 self.core.publish_live_counts();
-                let _ = reply.send(replayed);
+                reply.send(replayed);
             }
             QueueDomainCommand::InspectDeadLetter(key, id, reply) => {
                 reply.send(self.core.inspect_dead_letter(&key, id));
@@ -64,7 +64,7 @@ impl QueueFamilyRuntime {
             QueueDomainCommand::PurgeDeadLetter(key, id, reply) => {
                 let purged = self.core.purge_dead_letter(&key, id);
                 self.core.publish_live_counts();
-                let _ = reply.send(purged);
+                reply.send(purged);
             }
             QueueDomainCommand::PanicForFailpoint => {
                 panic!("injected Queue domain actor panic");

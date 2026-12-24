@@ -191,7 +191,7 @@ pub(super) enum LeaseDomainCommand {
     CleanupSession(u64, crossbeam_channel::Sender<()>),
     #[cfg(any(test, feature = "test-support"))]
     ReadLiveCounts(crossbeam_channel::Sender<LeaseLiveCounts>),
-    ReadWaiters(fitz_core::runtime::ReadReply<Vec<crate::control::admin::LeaseWaiterInfo>>),
+    ReadWaiters(fitz_core::runtime::AdminReply<Vec<crate::control::admin::LeaseWaiterInfo>>),
     /// Timer sweep. At most one per family is queued or running.
     SweepExpiredState(fitz_core::runtime::PeriodicPermit),
     #[cfg(any(test, feature = "benchkit"))]

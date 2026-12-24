@@ -251,7 +251,7 @@ impl StreamDomain {
     fn read_compatibility_activity<T>(
         &self,
         families: &[u64],
-        build: impl Fn(fitz_core::runtime::ReadReply<T>) -> StreamDomainCommand,
+        build: impl Fn(fitz_core::runtime::AdminReply<T>) -> StreamDomainCommand,
     ) -> Result<HashMap<u64, T>, String> {
         let deadline = Instant::now() + Duration::from_secs(1);
         let mut pending = Vec::new();

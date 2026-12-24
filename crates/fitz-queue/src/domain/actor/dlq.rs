@@ -1,5 +1,7 @@
 //! Dead-letter transition policy and persistence orchestration.
 
+use super::mutation_storage::QueueMutationError;
+use super::recovery_store::QueueTransaction;
 use super::{
     obs, DlqReason, Inflight, Instant, MessageId, QueueActor, QueueCommit, QueueRecord, QueueState,
 };
@@ -22,53 +24,47 @@ pub(super) fn decide_redelivery(
     }
 }
 
+/// Who moves a message to the dead letters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DeadLetterCause {
+    /// A NACK, whose client waits until storage has room for the write.
+    Nack,
+    /// Due work, which comes back to the lease later instead of holding up the
+    /// family.
+    LeaseExpired,
+}
+
 impl QueueActor {
+    /// When this fails, the message keeps its lease.
     pub(super) fn persist_dlq_transition(
         &mut self,
         id: MessageId,
         inflight: &Inflight,
         record: &mut QueueRecord,
-        mut txn: super::recovery_store::QueueTransaction,
+        mut txn: QueueTransaction,
         now_epoch_ms: u64,
-    ) -> bool {
+        cause: DeadLetterCause,
+    ) -> Result<(), QueueMutationError> {
         let index_plan = self.plan_index_mutation_for_unavailable_message(id);
         Self::transition_record_to_dlq(record, now_epoch_ms);
         self.cap_dead_letter_deadline(record, now_epoch_ms);
-
-        if !self.persist_dlq_record(id, inflight, record, &mut txn) {
-            return false;
-        }
-
-        if let Err(error) = self.write_index_mutation_plan(&mut txn, id, index_plan, Some(record)) {
-            tracing::warn!(
-                queue = ?self.queue_key,
-                route_family = self.queue_key.family.as_u64(),
-                message_id = id.as_u64(),
-                error_reason = %error,
-                "Failed to update queue indexes during DLQ transition"
-            );
-            self.schedule_inflight_retry(id, inflight);
-            return false;
-        }
+        let record = &*record;
+        let prepare = |txn: &mut QueueTransaction| {
+            self.write_dead_letter_record(txn, id, record)?;
+            self.write_index_mutation_plan(txn, id, index_plan, Some(record))
+        };
+        prepare(&mut txn)?;
 
         let update_start = Instant::now();
         let commit = QueueCommit::Redelivery;
-        let committed = Self::commit_transaction(txn, commit).or_else(|error| {
-            self.retry_without_trace_contexts(&error, commit, |txn| {
-                self.write_dead_letter_record(txn, id, record)?;
-                self.write_index_mutation_plan(txn, id, index_plan, Some(record))
-            })
-        });
-        if let Err(error) = committed {
-            tracing::warn!(
-                queue = ?self.queue_key,
-                route_family = self.queue_key.family.as_u64(),
-                message_id = id.as_u64(),
-                error = %error,
-                "Failed to commit queue DLQ transition"
-            );
-            self.schedule_inflight_retry(id, inflight);
-            return false;
+        match cause {
+            DeadLetterCause::Nack => {
+                self.commit_prepared_with_admission_retry(txn, commit, prepare)?;
+            }
+            DeadLetterCause::LeaseExpired => {
+                Self::commit_transaction(txn, commit)
+                    .or_else(|error| self.retry_without_trace_contexts(&error, commit, prepare))?;
+            }
         }
 
         Self::observe_elapsed_us(obs::METRIC_QUEUE_REDELIVERY_UPDATE_LATENCY, update_start);
@@ -92,7 +88,7 @@ impl QueueActor {
             "Message moved to queue dead letter state"
         );
         Self::increment_counter(obs::METRIC_QUEUE_DLQ_TRANSITIONS);
-        true
+        Ok(())
     }
 
     fn transition_record_to_dlq(record: &mut QueueRecord, dead_lettered_at_ms: u64) {
@@ -103,30 +99,6 @@ impl QueueActor {
         record.inflight_expires_at_ms = None;
         record.dead_lettered_at_ms = Some(dead_lettered_at_ms);
         record.dlq_reason = Some(DlqReason::MaxAttemptsExceeded);
-    }
-
-    fn persist_dlq_record(
-        &mut self,
-        id: MessageId,
-        inflight: &Inflight,
-        record: &QueueRecord,
-        txn: &mut super::recovery_store::QueueTransaction,
-    ) -> bool {
-        let write_result = self.write_dead_letter_record(txn, id, record);
-
-        if let Err(error) = write_result {
-            tracing::warn!(
-                queue = ?self.queue_key,
-                route_family = self.queue_key.family.as_u64(),
-                message_id = id.as_u64(),
-                error = ?error,
-                "Failed to persist queue DLQ record"
-            );
-            self.schedule_inflight_retry(id, inflight);
-            return false;
-        }
-
-        true
     }
 }
 

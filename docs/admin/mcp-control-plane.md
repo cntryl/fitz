@@ -123,7 +123,9 @@ everything that the family confirmed before the request.
 Reads of Lease waiters, Schedule pending claims, live Stream activity, and the
 detail of one Queue dead letter ask the family itself. When a family of a domain
 has 16 of them unanswered, a further one is refused at once and reported like a
-timeout.
+timeout. Dead-letter replay and purge and Schedule run now have 16 places of
+their own in each family. A further one is refused at once, and the answer says
+that it was not started.
 Domains refresh separately, so the result has no atomic observation point
 across domains and does not guarantee that a concurrent mutation is included.
 Queue projection refresh observes actor state; it does not expire reservations,

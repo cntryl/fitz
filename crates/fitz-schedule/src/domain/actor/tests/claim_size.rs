@@ -182,8 +182,9 @@ fn should_claim_as_many_large_schedules_as_small_ones_in_a_scan() {
         (LARGE, usize::MAX),
         (LARGE, super::super::MAX_BYTES_PER_COMMIT),
     ] {
-        // Arrange
-        let mut actor = make_actor();
+        // Arrange: when a minute begins between the scans, all are due again.
+        let clock = MockClock::new(epoch_ms(2026, 6, 1, 8, 59, 30));
+        let mut actor = make_actor_with_clock(Arc::new(clock));
         actor.max_bytes_per_claim_commit = max_bytes;
         for index in 0..40 {
             actor

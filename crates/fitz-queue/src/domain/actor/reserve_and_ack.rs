@@ -336,10 +336,7 @@ impl QueueActor {
             self.write_index_mutation_plan(txn, id, index_plan, Some(&record))
         };
         prepare(&mut txn)?;
-        txn.commit()
-            .or_else(|error| {
-                self.retry_without_trace_contexts(&error, QueueCommit::Reserve, prepare)
-            })
+        self.commit_prepared_with_admission_retry(txn, QueueCommit::Reserve, prepare)
             .map_err(|error| format!("Failed to commit ready diversion for {id}: {error}"))?;
 
         let popped = self.pop_ready();
