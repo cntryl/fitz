@@ -177,7 +177,8 @@ export default function QuerySkeleton(props: QuerySkeletonProps) {
           <Skeleton height="2.5rem" />
         </Block>
       );
-    default:
+    case "table":
+    case undefined:
       return <Rows />;
   }
 }

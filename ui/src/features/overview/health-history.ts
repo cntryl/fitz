@@ -1,5 +1,6 @@
 import { appendPlotRows, trimPlotRows } from "@askrjs/charts";
 import type { SystemOverview } from "@/features/system/system-models";
+import { lastOf } from "@/shared/arrays";
 
 export interface HealthSample {
   family: string;
@@ -17,7 +18,7 @@ export function recordHealth(
   intervalMs: number,
 ): readonly HealthSample[] {
   const time = Date.parse(system.fetchedAt);
-  const last = history[history.length - 1];
+  const last = history.length > 0 ? lastOf(history) : undefined;
   const sameFamily = last?.family === family;
   if (!Number.isFinite(time)) return sameFamily ? history : [];
   if (sameFamily && time <= last.time) return history;

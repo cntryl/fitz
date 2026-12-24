@@ -25,7 +25,7 @@ function normalizeMetricsValue(value: unknown) {
 export function mapSystemOverview(stats: GlobalStats, metricsValue: unknown): SystemOverview {
   const raw = normalizeMetricsValue(metricsValue);
   const lines = raw
-    .split(/\r?\n/)
+    .split(/\r?\n/u)
     .map((line) => line.trimEnd())
     .filter((line) => line.length > 0);
 

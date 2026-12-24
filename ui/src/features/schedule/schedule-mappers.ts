@@ -28,7 +28,7 @@ export function mapScheduleStats(dto: ScheduleStats): ScheduleStatsSummary {
 
 export function mapScheduleOverview(realms: RealmEntry[], stats: ScheduleStats): ScheduleOverview {
   return {
-    realms: realms.map(mapScheduleRealm),
+    realms: realms.map((dto) => mapScheduleRealm(dto)),
     stats: mapScheduleStats(stats),
   };
 }

@@ -37,7 +37,7 @@ export default function PageActionBar({
                   <Button
                     type="button"
                     variant={action.variant ?? "outline"}
-                    onPress={action.onPress ?? (() => undefined)}
+                    onPress={action.onPress ?? (() => {})}
                   >
                     {action.label}
                   </Button>

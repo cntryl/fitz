@@ -121,7 +121,7 @@ export default function OperatorBreadcrumbs() {
                     <Link href={crumb.href}>{crumb.label}</Link>
                   </BreadcrumbLink>
                 )}
-                {!isLast ? <BreadcrumbSeparator /> : null}
+                {isLast ? null : <BreadcrumbSeparator />}
               </BreadcrumbItem>
             );
           }}

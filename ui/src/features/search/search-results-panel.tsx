@@ -34,15 +34,15 @@ export interface SearchResultsPanelProps {
 
 function titleCase(value: string) {
   return value
-    .split(/[-_\s]+/)
+    .split(/[-_\s]+/u)
     .filter(Boolean)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
 }
 
 function routeText(result: AdminSearchResult) {
-  const hasDomainRoute = Boolean(
-    [result.realm, result.area, result.resource, result.operation].some((part) => hasText(part)),
+  const hasDomainRoute = [result.realm, result.area, result.resource, result.operation].some(
+    (part) => hasText(part),
   );
 
   if (hasDomainRoute) return formatFitzRoute(result.domain, result);

@@ -30,7 +30,7 @@ function BrokerFailure({
 }) {
   const reasons = errors
     .filter(Boolean)
-    .map(formatUnknownError)
+    .map((value) => formatUnknownError(value))
     .filter((reason, index, all) => all.indexOf(reason) === index)
     .join("; ");
 

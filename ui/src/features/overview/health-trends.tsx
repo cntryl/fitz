@@ -7,6 +7,7 @@ import type { SystemOverview } from "@/features/system/system-models";
 import { appConfig } from "@/shared/config";
 import { formatCount, formatNumber } from "@/shared/format";
 import { recordHealth, type HealthSample } from "./health-history";
+import { lastOf } from "@/shared/arrays";
 
 const metrics = [
   { key: "backlog", label: "Queue backlog", unit: "message" },
@@ -37,7 +38,7 @@ function TrendPlot({
   }));
   const counts = rows.map((row) => row.count);
   const maximum = Math.max(...counts);
-  const movement = signedChange(counts[counts.length - 1] - counts[0]) || "No net change";
+  const movement = signedChange(lastOf(counts) - counts[0]) || "No net change";
   const hasDeadLetters = metric.key === "deadLetters" && maximum > 0;
 
   return (
@@ -61,7 +62,7 @@ function TrendPlot({
         mode="x"
         channels={["time", "count"]}
         format={({ time, count }) =>
-          `${clock.format(time as Date)} · ${formatCount(Number(count), metric.unit)}`
+          `${clock.format(time instanceof Date ? time : Number(time))} · ${formatCount(Number(count), metric.unit)}`
         }
       />
     </Trend.Root>
@@ -85,7 +86,7 @@ export default function HealthTrends({
   });
 
   const samples = history();
-  const latest = samples[samples.length - 1];
+  const latest = lastOf(samples);
   if (samples.length === 0 || latest.family !== family) return null;
   const readings = metrics.map((metric) => ({
     metric,

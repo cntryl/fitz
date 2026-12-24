@@ -3,7 +3,7 @@ import type { SessionState } from "@/features/session/session-models";
 import { isPresent } from "@/shared/present";
 
 const unselectedRouteFamilyId = "";
-const routeFamilyPattern = /^\d+$/;
+const routeFamilyPattern = /^\d+$/u;
 
 export interface RouteFamilyOption {
   description: string;
@@ -89,7 +89,7 @@ export function createOperatorScopeSnapshot(
           : "empty";
 
   return {
-    retryRouteFamilies: load.retry ?? (() => undefined),
+    retryRouteFamilies: load.retry ?? (() => {}),
     routeFamilies,
     routeFamilyError: load.error ?? null,
     routeFamilyState,
@@ -100,7 +100,7 @@ export function createOperatorScopeSnapshot(
 }
 
 const defaultOperatorScope: OperatorScopeSnapshot = {
-  retryRouteFamilies: () => undefined,
+  retryRouteFamilies: () => {},
   routeFamilies: [],
   routeFamilyError: null,
   routeFamilyState: "empty",

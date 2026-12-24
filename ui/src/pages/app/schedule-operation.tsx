@@ -86,7 +86,7 @@ export default function ScheduleOperationPage() {
   async function confirmRun() {
     if (runNow.pending) return;
     try {
-      await runNow.execute(undefined);
+      await runNow.execute();
       setRunNowOpen(false);
     } catch {
       // Keep the confirmation open with the mutation error for retry.

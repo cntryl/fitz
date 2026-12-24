@@ -17,7 +17,7 @@ export default function Logout() {
   async function signOutAndRedirect() {
     if (signOut.pending) return;
     try {
-      const result = await signOut.execute(undefined);
+      const result = await signOut.execute();
       navigate(result?.oidcEnabled === true ? "/login?signed_out=1" : "/login", {
         history: "replace",
       });

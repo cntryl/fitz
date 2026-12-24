@@ -58,7 +58,7 @@ export interface ShellLink {
 export const DEFAULT_ROUTE_FAMILY_SEGMENT = "1";
 export const LEGACY_ALL_ROUTE_FAMILY_SEGMENT = "all";
 export const RESOURCE_ROUTE_SHAPE = "{realm}/{area}/{resource}";
-const routeFamilyPattern = /^\d+$/;
+const routeFamilyPattern = /^\d+$/u;
 const domainSegmentValues = [
   "stream",
   "kv",
@@ -123,7 +123,7 @@ export function adminHref(family = currentRouteFamilySegment()) {
 }
 
 export function adminChildHref(path: string, family = currentRouteFamilySegment()) {
-  const child = path.replace(/^\/+/, "");
+  const child = path.replace(/^\/+/u, "");
 
   return child ? `${adminHref(family)}/${child}` : adminHref(family);
 }

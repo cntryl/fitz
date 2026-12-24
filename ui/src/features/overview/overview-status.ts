@@ -5,6 +5,7 @@ import { hotspotHref, humanizeSeconds, scopeText } from "@/features/topology/top
 import { overviewDomainIssueDescriptors } from "@/features/overview/overview-domain-rules";
 import { formatNumber } from "@/shared/format";
 import { adminChildHref, domainLinks, type DomainSegment } from "@/shared/navigation/domains";
+import { sorted } from "@/shared/arrays";
 
 export type OverviewTone = "danger" | "info" | "success" | "warning";
 
@@ -286,7 +287,7 @@ export function buildOverviewStatus({
     addIssue(issueMap, laneIssue(lane));
   }
 
-  const issues = withoutRedundantLaneIssues(Array.from(issueMap.values())).sort(issueSort);
+  const issues = sorted(withoutRedundantLaneIssues(Array.from(issueMap.values())), issueSort);
   const topIssue = issues[0];
   const complete = Boolean(system && topology);
   const overall =
@@ -297,19 +298,19 @@ export function buildOverviewStatus({
           title: topIssue.title,
           tone: topIssue.tone,
         }
-      : !complete
+      : complete
         ? {
-            description: `${system ? "System counters are available" : "System counters are unavailable"}; ${topology ? "topology signals are available" : "topology signals are unavailable"}. Health cannot be confirmed from a partial snapshot.`,
-            label: "Partial",
-            title: "Incomplete snapshot",
-            tone: "warning" as const,
-          }
-        : {
             description:
               "No actionable pressure, failure, backlog, or contention signals are active in the current snapshot.",
             label: "Healthy",
             title: "No active issues",
             tone: "success" as const,
+          }
+        : {
+            description: `${system ? "System counters are available" : "System counters are unavailable"}; ${topology ? "topology signals are available" : "topology signals are unavailable"}. Health cannot be confirmed from a partial snapshot.`,
+            label: "Partial",
+            title: "Incomplete snapshot",
+            tone: "warning" as const,
           };
 
   return {

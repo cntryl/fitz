@@ -129,7 +129,7 @@ export default function RpcOperationPage() {
           />
         </Show>
         <Show when={detail}>
-          {(detail) => (
+          {(loaded) => (
             <Block direction="column" gap="sm">
               <Show when={query.refreshing}>
                 <QueryRefreshingState description="Refreshing RPC operation..." />
@@ -138,17 +138,17 @@ export default function RpcOperationPage() {
                 id="rpc-operation-facts"
                 title="Current route"
                 items={[
-                  { label: "Pending calls", value: formatNumber(detail.requests_pending) },
+                  { label: "Pending calls", value: formatNumber(loaded.requests_pending) },
                   {
                     label: "Matching worker registrations",
-                    value: formatNumber(detail.workers_registered),
+                    value: formatNumber(loaded.workers_registered),
                   },
                   {
                     label: "Slowest worker average",
                     value:
-                      detail.workers_registered === 0
+                      loaded.workers_registered === 0
                         ? "--"
-                        : formatLatency(detail.slowest_worker_average_latency_ms),
+                        : formatLatency(loaded.slowest_worker_average_latency_ms),
                   },
                 ]}
               />
@@ -160,12 +160,12 @@ export default function RpcOperationPage() {
                   headingLevel={2}
                   unit="worker"
                   rows={[
-                    { label: "Under 5 ms", count: detail.worker_latency_buckets.under_5ms },
-                    { label: "5 to <25 ms", count: detail.worker_latency_buckets.under_25ms },
-                    { label: "25 to <100 ms", count: detail.worker_latency_buckets.under_100ms },
+                    { label: "Under 5 ms", count: loaded.worker_latency_buckets.under_5ms },
+                    { label: "5 to <25 ms", count: loaded.worker_latency_buckets.under_25ms },
+                    { label: "25 to <100 ms", count: loaded.worker_latency_buckets.under_100ms },
                     {
                       label: "100 ms and over",
-                      count: detail.worker_latency_buckets.over_100ms,
+                      count: loaded.worker_latency_buckets.over_100ms,
                       tone: "warning",
                     },
                   ]}
@@ -173,7 +173,7 @@ export default function RpcOperationPage() {
                 <p title="Wildcard registrations prevent exact operation attribution.">
                   Handled by exact live workers{" "}
                   <strong>
-                    {formatDisplayValue(detail.requests_handled_by_live_workers ?? "--")}
+                    {formatDisplayValue(loaded.requests_handled_by_live_workers ?? "--")}
                   </strong>
                 </p>
               </details>

@@ -28,6 +28,8 @@ import {
 import type { MetricFamily } from "@/features/metrics/metrics-models";
 import { createMetricsOverviewQuery } from "@/features/metrics/metrics-query";
 import { formatNumber } from "@/shared/format";
+import { sorted } from "@/shared/arrays";
+import { inputValue } from "@/shared/form-events";
 
 type MetricsHeaderTone = "default" | "info" | "success" | "warning" | "danger";
 
@@ -60,7 +62,7 @@ const metricsShortcuts: MetricsShortcut[] = [
     label: "Failures",
     query: "fail",
     test(name: string) {
-      return /(fail|reject|drop|timeout|rollback|invalid|wrong|missing|error)/.test(name);
+      return /(fail|reject|drop|timeout|rollback|invalid|wrong|missing|error)/u.test(name);
     },
   },
   {
@@ -125,7 +127,7 @@ function summarizeSnapshot(index: Map<string, MetricFamily>): MetricsPostureSumm
     { label: "stream append sessions", name: "fitz_stream_append_sessions_active" },
     { label: "KV transactions", name: "fitz_kv_transactions_active" },
     { label: "notice subscriptions", name: "fitz_notice_subscriptions_active" },
-  ].map((signal) => ({ ...signal, value: observedFamilyValue(index, signal.name) }));
+  ].map((signal) => Object.assign(signal, { value: observedFamilyValue(index, signal.name) }));
 
   if (deadLetters !== null && deadLetters > 0) {
     return {
@@ -389,7 +391,7 @@ function familyNameMatches(familyName: string, query: string) {
 }
 
 function formatLabels(labels: Record<string, string>) {
-  const entries = Object.entries(labels).sort(([left], [right]) => left.localeCompare(right));
+  const entries = sorted(Object.entries(labels), ([left], [right]) => left.localeCompare(right));
 
   if (entries.length === 0) {
     return "Unknown";
@@ -455,7 +457,7 @@ function MetricsShortcuts({
           variant="ghost"
           onPress={() => {
             setFilter("");
-            queueMicrotask(() => document.getElementById("metrics-filter")?.focus());
+            queueMicrotask(() => document.querySelector<HTMLElement>("#metrics-filter")?.focus());
           }}
         >
           Clear filters
@@ -506,12 +508,13 @@ function sampleKey(row: MetricsSampleRow) {
   return JSON.stringify([row.family, row.labels]);
 }
 
+function updateFilter(value: string) {
+  updateRouteQuery({ q: value || null });
+}
+
 function MetricSamples({ families }: { families: MetricFamily[] }) {
   const filter = currentRoute().query.get("q") ?? "";
   const filterValue = filter.trim().toLowerCase();
-  const setFilter = (value: string) => {
-    updateRouteQuery({ q: value || null });
-  };
   const sampleRows = buildRows(families, filterValue);
   const sampleCount = families.reduce((sum, family) => sum + family.samples.length, 0);
   const shortcutCards = buildSummaryShortcuts(families);
@@ -536,14 +539,14 @@ function MetricSamples({ families }: { families: MetricFamily[] }) {
               type="search"
               value={filter}
               onInput={(event: Event) => {
-                setFilter((event.target as HTMLInputElement).value);
+                updateFilter(inputValue(event));
               }}
             />
           </div>
 
           <MetricsShortcuts
             filterValue={filterValue}
-            setFilter={setFilter}
+            setFilter={updateFilter}
             shortcutCards={shortcutCards}
           />
         </div>
@@ -654,7 +657,7 @@ export default function MetricsPage() {
         </Show>
 
         <Show when={data}>
-          {(data) => (
+          {(loaded) => (
             <Block direction="column" gap="sm">
               <section class="domain-section">
                 <div class="domain-section-header">
@@ -724,9 +727,9 @@ export default function MetricsPage() {
                 ) : null}
               </section>
 
-              <MetricSamples families={data.families} />
+              <MetricSamples families={loaded.families} />
 
-              <MetricsPayload raw={data.raw} />
+              <MetricsPayload raw={loaded.raw} />
             </Block>
           )}
         </Show>

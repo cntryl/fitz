@@ -99,7 +99,7 @@ export interface MessagingTopologyOverview {
 
 export interface TopologyTrendPoint {
   generatedAt: string;
-  lanePressure: Record<TopologyDomain, number>;
+  lanePressure: Partial<Record<TopologyDomain, number>>;
   messagesPerSecond: number;
   sessions: number;
 }

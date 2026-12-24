@@ -23,6 +23,7 @@ import { createMessagingTopologyQuery } from "@/features/topology/topology-query
 import { formatRelativeTime } from "@/shared/format";
 import { useOperatorScope } from "@/shared/operator-scope";
 import { isPresent } from "@/shared/present";
+import { inputValue, inputChecked } from "@/shared/form-events";
 
 function DiagnosticsSearchResults({
   byId,
@@ -66,6 +67,13 @@ function DiagnosticsSearchResults({
   );
 }
 
+function openSearchPage(domain?: AdminSearchDomain, cursor?: string) {
+  updateRouteQuery(
+    { searchCursor: cursor ?? null, searchDomain: domain ?? null },
+    { history: "push" },
+  );
+}
+
 export default function DiagnosticsPage() {
   const route = currentRoute();
   const system = createSystemOverviewQuery();
@@ -79,6 +87,7 @@ export default function DiagnosticsPage() {
     operator.selectedRouteFamilyId;
   const searchById = route.query.get("match") === "id";
   const searchCursor = route.query.get("searchCursor") ?? undefined;
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the broker refuses a domain it does not know and the page shows that.
   const searchDomain = (route.query.get("searchDomain") ?? undefined) as
     | AdminSearchDomain
     | undefined;
@@ -125,13 +134,6 @@ export default function DiagnosticsPage() {
     setIdDraft(false);
     updateRouteQuery(
       { match: null, q: null, searchCursor: null, searchDomain: null },
-      { history: "push" },
-    );
-  }
-
-  function openSearchPage(domain?: AdminSearchDomain, cursor?: string) {
-    updateRouteQuery(
-      { searchCursor: cursor ?? null, searchDomain: domain ?? null },
       { history: "push" },
     );
   }
@@ -197,7 +199,7 @@ export default function DiagnosticsPage() {
                   type="search"
                   value={() => searchDraft()}
                   onInput={(event: Event) => {
-                    setSearchDraft((event.target as HTMLInputElement).value);
+                    setSearchDraft(inputValue(event));
                   }}
                 />
               </div>
@@ -206,7 +208,7 @@ export default function DiagnosticsPage() {
                   type="checkbox"
                   checked={() => idDraft()}
                   onChange={(event: Event) => {
-                    setIdDraft((event.target as HTMLInputElement).checked);
+                    setIdDraft(inputChecked(event));
                   }}
                 />{" "}
                 Exact ID
@@ -253,7 +255,7 @@ export default function DiagnosticsPage() {
         </Show>
 
         <Show when={data}>
-          {(data) => (
+          {(loaded) => (
             <Block direction="column" gap="sm">
               <DiagnosticsConsole
                 metrics={metrics.data}
@@ -262,7 +264,7 @@ export default function DiagnosticsPage() {
                 onRetryMetrics={() => void metrics.refresh()}
                 onRetryTopology={() => void topology.refresh()}
                 operatorLabel={operator.selectedRouteFamily.label}
-                system={data}
+                system={loaded}
                 topology={topology.data}
                 topologyError={topology.error}
                 topologyLoading={topology.loading}

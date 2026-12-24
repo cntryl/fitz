@@ -98,7 +98,7 @@ async function listInventory(
       await apiv1.listQueueRealms(apiParams({ family }, requestOptions)),
       "Unable to load queue realms for inventory",
     );
-    return { domain: "queue", realms: realms.map(({ realm }) => ({ realm, areas: [] })) };
+    return { domain: "queue", realms: realms.map((entry) => ({ realm: entry.realm, areas: [] })) };
   }
   if (!hasText(area)) {
     const { areas } = unwrapResponse(
@@ -108,7 +108,10 @@ async function listInventory(
     return {
       domain: "queue",
       realms: [
-        { realm, areas: areas.map(({ area }) => ({ area, resources: [], resourceEntries: [] })) },
+        {
+          realm,
+          areas: areas.map((entry) => ({ area: entry.area, resources: [], resourceEntries: [] })),
+        },
       ],
     };
   }
@@ -116,7 +119,7 @@ async function listInventory(
     await apiv1.listQueueResources(apiParams({ area, family, realm }, requestOptions)),
     `Unable to load queue resources for ${realm}/${area}`,
   );
-  const resourceEntries = resources.map(mapQueueResource);
+  const resourceEntries = resources.map((dto) => mapQueueResource(dto));
   return {
     domain: "queue",
     realms: [

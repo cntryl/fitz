@@ -30,7 +30,7 @@ async function mapWithConcurrency<T, R>(
   worker: (item: T) => Promise<R>,
   concurrency = 4,
 ): Promise<R[]> {
-  const results = Array.from<R | undefined>({ length: items.length });
+  const results: R[] = [];
   let index = 0;
 
   async function run() {
@@ -46,7 +46,7 @@ async function mapWithConcurrency<T, R>(
 
   await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, () => run()));
 
-  return results as R[];
+  return results;
 }
 
 async function getOverview(options: RouteFamilyRequestOptions = {}): Promise<NoticeOverview> {

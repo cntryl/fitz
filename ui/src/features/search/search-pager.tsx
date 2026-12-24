@@ -39,6 +39,7 @@ export default function SearchPager({
             variant="outline"
             size="sm"
             onPress={() => {
+              // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the broker named this domain in its own answer.
               onPage(domain.domain as AdminSearchDomain, domain.nextCursor);
             }}
           >

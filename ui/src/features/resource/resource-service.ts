@@ -126,19 +126,22 @@ export async function getResourceInventory(
   const adapter = getResourceInventoryAdapter(domain);
   if (!hasText(realm)) {
     const realms = await adapter.listRealms(family, requestOptions);
-    return { domain, realms: realms.map(({ realm }) => ({ realm, areas: [] })) };
+    return { domain, realms: realms.map((entry) => ({ realm: entry.realm, areas: [] })) };
   }
   if (!hasText(area)) {
     const areas = await adapter.listAreas(realm, family, requestOptions);
     return {
       domain,
       realms: [
-        { realm, areas: areas.map(({ area }) => ({ area, resources: [], resourceEntries: [] })) },
+        {
+          realm,
+          areas: areas.map((entry) => ({ area: entry.area, resources: [], resourceEntries: [] })),
+        },
       ],
     };
   }
   const entries = await adapter.listResources({ area, realm }, family, requestOptions);
-  const resourceEntries = entries.map(mapInventoryResource);
+  const resourceEntries = entries.map((dto) => mapInventoryResource(dto));
   return {
     domain,
     realms: [

@@ -24,6 +24,8 @@ import {
   domainResourceHref,
 } from "@/shared/navigation/domains";
 import { hasText } from "@/shared/present";
+import { lastOf } from "@/shared/arrays";
+import { sorted } from "@/shared/arrays";
 
 const LANE_ORDER: TopologyDomain[] = [
   "queue",
@@ -276,10 +278,9 @@ function compareTopologyPressure(
 }
 
 export function topTopologyResources(topology: MessagingTopologyOverview, limit = 6) {
-  return topology.lanes
-    .flatMap((lane) => lane.resources)
-    .sort(compareTopologyPressure)
-    .slice(0, limit);
+  const resources = topology.lanes.flatMap((lane) => lane.resources);
+
+  return sorted(resources, compareTopologyPressure).slice(0, limit);
 }
 
 export function topologyConnectionKindLabel(kind: string) {
@@ -291,7 +292,7 @@ export function topologyTrendPoint(topology: MessagingTopologyOverview): Topolog
     generatedAt: topology.generatedAt,
     lanePressure: Object.fromEntries(
       topology.lanes.map((lane) => [lane.id, lanePressureScore(lane)]),
-    ) as Record<TopologyDomain, number>,
+    ),
     messagesPerSecond: topology.broker.messagesPerSecond,
     sessions: topology.broker.sessions,
   };
@@ -302,7 +303,7 @@ export function appendTopologyTrendPoint(
   topology: MessagingTopologyOverview,
 ): TopologyTrendPoint[] {
   const point = topologyTrendPoint(topology);
-  const last = history[history.length - 1];
+  const last = history.length > 0 ? lastOf(history) : undefined;
 
   if (last?.generatedAt === point.generatedAt) {
     return history;
@@ -324,7 +325,7 @@ export function topologyTrendDirection(
 ): TrendDirection {
   if (history.length < 2) return "stable";
 
-  return trendFromValues(history[0][metric], history[history.length - 1][metric]);
+  return trendFromValues(history[0][metric], lastOf(history)[metric]);
 }
 
 export function laneTrendDirection(
@@ -335,15 +336,12 @@ export function laneTrendDirection(
 
   return trendFromValues(
     history[0].lanePressure[laneId] ?? 0,
-    history[history.length - 1].lanePressure[laneId] ?? 0,
+    lastOf(history).lanePressure[laneId] ?? 0,
   );
 }
 
 function strongestLane(topology: MessagingTopologyOverview) {
-  return topology.lanes.reduce<TopologyLane | undefined>(
-    (best, lane) => (!best || compareTopologyPressure(lane, best) < 0 ? lane : best),
-    undefined,
-  );
+  return topology.lanes.length > 0 ? sorted(topology.lanes, compareTopologyPressure)[0] : undefined;
 }
 
 export function defaultTopologySelectionId(topology: MessagingTopologyOverview) {
@@ -357,7 +355,7 @@ export function defaultTopologySelectionId(topology: MessagingTopologyOverview) 
   }
 
   const lane = strongestLane(topology);
-  return lane && lane.state !== "quiet" ? topologyLaneSelectionId(lane.id) : "broker";
+  return lane !== undefined && lane.state !== "quiet" ? topologyLaneSelectionId(lane.id) : "broker";
 }
 
 function selectionDescriptionForState(state: TopologyState) {

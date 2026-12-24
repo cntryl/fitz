@@ -28,6 +28,7 @@ import { currentRouteFamilySegment, domainResourceHref } from "@/shared/navigati
 import { parseConcreteRouteFamilyId } from "@/shared/operator-scope";
 import { routeNames } from "@/shared/navigation/route-names";
 import { hasText } from "@/shared/present";
+import { inputValue } from "@/shared/form-events";
 
 function parseLimit(value: string | null) {
   if (!hasText(value)) return DEFAULT_ROWS_LIMIT;
@@ -78,7 +79,7 @@ function RowFilters({
             id="kv-starts-with"
             value={() => startsWithDraft()}
             onInput={(event: Event) => {
-              setStartsWithDraft((event.target as HTMLInputElement).value);
+              setStartsWithDraft(inputValue(event));
             }}
           />
         </Block>
@@ -90,7 +91,7 @@ function RowFilters({
             type="number"
             value={() => limitDraft()}
             onInput={(event: Event) => {
-              setLimitDraft((event.target as HTMLInputElement).value);
+              setLimitDraft(inputValue(event));
             }}
           />
         </Block>
@@ -235,7 +236,7 @@ export default function KvResourcePage() {
                       required
                       value={() => lookupKeyDraft()}
                       onInput={(event: Event) => {
-                        setLookupKeyDraft((event.target as HTMLInputElement).value);
+                        setLookupKeyDraft(inputValue(event));
                       }}
                     />
                   </Block>

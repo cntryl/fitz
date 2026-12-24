@@ -16,13 +16,14 @@ import { createSignInMutation } from "@/features/session/session-mutation";
 import { createCurrentSessionQuery } from "@/features/session/session-query";
 import { manageRoutePageContext } from "@/components/shared/domain-page-frame";
 import { formatUnknownError } from "@/shared/errors/format";
+import { formFields } from "@/shared/form-events";
 
 function resolveNextTarget(next: string | null) {
   if (next?.startsWith("/") !== true || next.startsWith("//") || next.includes("\\")) {
     return "/";
   }
   for (const character of next) {
-    const code = character.charCodeAt(0);
+    const code = character.codePointAt(0) ?? 0;
     if (code < 32 || code === 127) return "/";
   }
 
@@ -94,9 +95,7 @@ export default function Login() {
           <Button onPress={() => void currentSession.refresh()}>Retry</Button>
         ) : checkingOptions ? (
           <QueryLoadingState layout="form" description="Checking sign-in options" />
-        ) : !stopped ? (
-          <Spinner label="Opening sign-in provider" />
-        ) : (
+        ) : stopped ? (
           <Button
             variant="primary"
             width="full"
@@ -106,6 +105,8 @@ export default function Login() {
           >
             {callbackFailed ? "Try again" : "Sign in"}
           </Button>
+        ) : (
+          <Spinner label="Opening sign-in provider" />
         )}
       </Block>
     );
@@ -115,7 +116,7 @@ export default function Login() {
     event.preventDefault();
 
     if (signIn.pending) return;
-    const credentials = new FormData(event.currentTarget as HTMLFormElement);
+    const credentials = formFields(event);
     const username = credentials.get("username");
     const password = credentials.get("password");
     if (typeof username !== "string" || typeof password !== "string") return;
@@ -124,7 +125,7 @@ export default function Login() {
       await signIn.execute({ username, password });
       navigate(nextTarget, { history: "replace" });
     } catch {
-      return;
+      // The mutation keeps the error and the form shows it.
     }
   }
 

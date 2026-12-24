@@ -124,6 +124,8 @@ export function overviewDomainIssueDescriptors(
   domains: SystemDomainStatsSummary,
 ): OverviewDomainIssue[] {
   return domainSegments.flatMap((domain) =>
-    overviewDomainRules[domain].issues(domains).map((issue) => ({ ...issue, domain })),
+    overviewDomainRules[domain]
+      .issues(domains)
+      .map((issue) => Object.assign({}, issue, { domain })),
   );
 }

@@ -90,7 +90,7 @@ export function mapLeaseStats(dto: LeaseStats): LeaseStatsSummary {
 
 export function mapLeaseOverview(realms: RealmEntry[], stats: LeaseStats): LeaseOverview {
   return {
-    realms: realms.map(mapLeaseRealmSummary),
+    realms: realms.map((dto) => mapLeaseRealmSummary(dto)),
     stats: mapLeaseStats(stats),
   };
 }
@@ -145,6 +145,7 @@ export function mapLeaseOwnershipSearchRow(
     realm: dto.realm,
     resource: dto.resource,
     routeFamily: dto.route_family,
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the schema says string; the broker sends only these three states.
     state: dto.state as LeaseOwnershipRowState,
   };
 }

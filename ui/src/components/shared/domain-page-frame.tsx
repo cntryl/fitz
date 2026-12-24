@@ -13,7 +13,7 @@ export function setPageTitle(title: string) {
 
 export function manageRoutePageContext(explicitTitle?: string) {
   if (explicitTitle !== undefined) setPageTitle(explicitTitle);
-  document.getElementById("main-content")?.focus({ preventScroll: true });
+  document.querySelector<HTMLElement>("#main-content")?.focus({ preventScroll: true });
 }
 
 export default function DomainPageFrame({ children }: DomainPageFrameProps) {

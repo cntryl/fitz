@@ -19,6 +19,7 @@ import { formatBytes, formatNumber } from "@/shared/format";
 import { domainScopeHref, formatFitzRoute } from "@/shared/navigation/domains";
 import { routeNames } from "@/shared/navigation/route-names";
 import { hasText } from "@/shared/present";
+import { formFields } from "@/shared/form-events";
 
 const metrics: readonly DomainDrilldownMetricColumn<StreamInventoryEntry>[] = [
   {
@@ -82,8 +83,8 @@ export default function StreamPage() {
 
   function openResource(event: Event) {
     event.preventDefault();
-    const resource = new FormData(event.currentTarget as HTMLFormElement).get("resource");
-    if (typeof resource === "string" && resource.length > 0 && !/[/*]/.test(resource)) {
+    const resource = formFields(event).get("resource");
+    if (typeof resource === "string" && resource.length > 0 && !/[/*]/u.test(resource)) {
       navigate(domainScopeHref("stream", { realm, area, resource }));
     }
   }

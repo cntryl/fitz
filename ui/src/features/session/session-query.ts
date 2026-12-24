@@ -12,7 +12,7 @@ export function activeSessionsQueryKey(family = currentRouteFamilySegment()) {
   return sessionQueries.key("active", family);
 }
 
-async function fetchCurrentSession(_: Record<never, never>, { signal }: { signal: AbortSignal }) {
+async function fetchCurrentSession(_: Record<string, never>, { signal }: { signal: AbortSignal }) {
   return (
     (await sessionService.getCurrentSession({ signal })) ?? {
       authRequired: true,
@@ -24,7 +24,7 @@ async function fetchCurrentSession(_: Record<never, never>, { signal }: { signal
   );
 }
 
-const currentSessionQuery = defineQuery<Record<never, never>, SessionState>({
+const currentSessionQuery = defineQuery<Record<string, never>, SessionState>({
   key: () => CURRENT_SESSION_KEY,
   fetch: fetchCurrentSession,
 });

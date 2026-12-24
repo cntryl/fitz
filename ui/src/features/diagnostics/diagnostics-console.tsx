@@ -36,7 +36,7 @@ import { hasText, isPresent } from "@/shared/present";
 type DiagnosticsTone = "danger" | "warning" | "success" | "info";
 
 const RESOURCE_ENDPOINT =
-  /^\/api\/v1\/(\d+)\/([a-z]+)\/realms\/([^/]+)\/areas\/([^/]+)\/resources\/([^/]+?)(?:\/operations\/([^/]+?))?(?:\/events)?$/;
+  /^\/api\/v1\/(\d+)\/([a-z]+)\/realms\/([^/]+)\/areas\/([^/]+)\/resources\/([^/]+?)(?:\/operations\/([^/]+?))?(?:\/events)?$/u;
 
 type PageScope = {
   area?: string | null;
@@ -241,9 +241,8 @@ export function sumMeasured(
   );
 
   return {
-    cumulativeFailures: measured.length
-      ? measured.reduce((sum, [, value]) => sum + value, 0)
-      : null,
+    cumulativeFailures:
+      measured.length > 0 ? measured.reduce((sum, [, value]) => sum + value, 0) : null,
     cumulativeIncomplete: measured.length > 0 && measured.length < Object.keys(counters).length,
   };
 }

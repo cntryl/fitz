@@ -25,7 +25,7 @@ export function mapRpcStats(dto: RpcStats): RpcStatsSummary {
 
 export function mapRpcOverview(realms: RealmEntry[], stats: RpcStats): RpcOverview {
   return {
-    realms: realms.map(mapRpcRealm),
+    realms: realms.map((dto) => mapRpcRealm(dto)),
     stats: mapRpcStats(stats),
   };
 }

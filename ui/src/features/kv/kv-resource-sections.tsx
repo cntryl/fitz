@@ -37,6 +37,7 @@ import { formatNumber, formatTimestamp } from "@/shared/format";
 import { domainResourceHref } from "@/shared/navigation/domains";
 import { rowsRequestQuery } from "@/shared/navigation/rows-request";
 import { hasText } from "@/shared/present";
+import { lastOf } from "@/shared/arrays";
 
 export const DEFAULT_ROWS_LIMIT = 50;
 
@@ -119,7 +120,7 @@ export function KvRowsSection({
   const rowsQuery = createKvRowsQuery(scope, { cursor, limit, startsWith });
   const rows = rowsQuery.data?.items ?? [];
   const nextCursor = rowsQuery.data?.nextCursor ?? null;
-  const previousCursor = cursorTrail[cursorTrail.length - 1] ?? null;
+  const previousCursor = cursorTrail.length > 0 ? lastOf(cursorTrail) : null;
   const previousCursorTrail = cursorTrail.slice(0, -1);
 
   return (

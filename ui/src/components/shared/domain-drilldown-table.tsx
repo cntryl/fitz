@@ -7,6 +7,8 @@ import { Button, Text } from "@askrjs/themes/components";
 import DataTable, { type DataTableColumn } from "./data-table";
 import { QueryCompactEmptyState } from "./query-state";
 import { formatNumber } from "@/shared/format";
+import { inputValue } from "@/shared/form-events";
+import { sorted } from "@/shared/arrays";
 
 export type DomainDrilldownSortDirection = "asc" | "desc";
 
@@ -103,31 +105,30 @@ export function sortDrilldownRows<Row>(
     return rows;
   }
 
-  return rows
-    .map((row, index) => ({ index, row, value: metricSortValue(column, row) }))
-    .sort((first, second) => {
-      if (first.value === null && second.value === null) {
-        return first.index - second.index;
-      }
+  const entries = rows.map((row, index) => ({ index, row, value: metricSortValue(column, row) }));
 
-      if (first.value === null) {
-        return 1;
-      }
+  return sorted(entries, (first, second) => {
+    if (first.value === null && second.value === null) {
+      return first.index - second.index;
+    }
 
-      if (second.value === null) {
-        return -1;
-      }
+    if (first.value === null) {
+      return 1;
+    }
 
-      const comparison = first.value - second.value;
-      return sort.direction === "asc" ? comparison : -comparison;
-    })
-    .map((entry) => entry.row);
+    if (second.value === null) {
+      return -1;
+    }
+
+    const comparison = first.value - second.value;
+    return sort.direction === "asc" ? comparison : -comparison;
+  }).map((entry) => entry.row);
 }
 
 /** Offers a line break after each `/` so routes wrap between segments, not mid-word. */
 function routeWithBreaks(label: string) {
   return label
-    .split(/(?<=\/)/)
+    .split(/(?<=\/)/u)
     .flatMap((segment, index) => (index === 0 ? [segment] : [<wbr />, segment]));
 }
 
@@ -135,8 +136,9 @@ function routeWithBreaks(label: string) {
 function foldedMetricText<Row>(columns: readonly DomainDrilldownMetricColumn<Row>[], row: Row) {
   return columns
     .map((column) => ({ header: column.header, value: column.cell(row) }))
-    .filter(({ value }) => typeof value === "string" || typeof value === "number")
-    .map(({ header, value }) => `${header} ${value as string | number}`)
+    .flatMap(({ header, value }) =>
+      typeof value === "string" || typeof value === "number" ? [`${header} ${value}`] : [],
+    )
     .join(" · ");
 }
 
@@ -270,7 +272,7 @@ export default function DomainDrilldownTable<Row>({
               class="domain-inventory-search"
               type="search"
               value={searchValue}
-              onInput={(event: Event) => onSearchChange?.((event.target as HTMLInputElement).value)}
+              onInput={(event: Event) => onSearchChange?.(inputValue(event))}
               placeholder={serverSearch ? "Name starts with" : "Search routes"}
             />
           </div>
@@ -279,7 +281,9 @@ export default function DomainDrilldownTable<Row>({
               variant="ghost"
               onPress={() => {
                 onSearchChange?.("");
-                queueMicrotask(() => document.getElementById(searchInputId)?.focus());
+                queueMicrotask(() =>
+                  document.querySelector<HTMLElement>(`#${searchInputId}`)?.focus(),
+                );
               }}
             >
               <XIcon size={16} aria-hidden="true" />

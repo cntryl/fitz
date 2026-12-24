@@ -43,7 +43,7 @@ const destinations = [
 ] as const;
 
 export function navigationTarget(destination: WebMCPNavigationDestination, routeFamily = "1") {
-  if (!/^\d+$/.test(routeFamily)) {
+  if (!/^\d+$/u.test(routeFamily)) {
     throw new Error("routeFamily must contain only digits.");
   }
 
@@ -83,13 +83,13 @@ export function registerFitzWebMCP(targetDocument: Document = document) {
         required: ["destination"],
       },
       execute: (input) => {
-        const destination = input.destination;
-        if (typeof destination !== "string" || !destinations.includes(destination as never)) {
+        const destination = destinations.find((candidate) => candidate === input.destination);
+        if (destination === undefined) {
           throw new Error("destination must be a supported Fitz admin page.");
         }
 
         const routeFamily = typeof input.routeFamily === "string" ? input.routeFamily : "1";
-        const target = navigationTarget(destination as WebMCPNavigationDestination, routeFamily);
+        const target = navigationTarget(destination, routeFamily);
 
         navigate(target);
         return `Navigated to ${target}.`;

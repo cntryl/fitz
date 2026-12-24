@@ -46,16 +46,11 @@ function formatOwner(row: LeaseOwnershipSearchRow) {
   return row.ownerSessionId ?? row.ownerId ?? "--";
 }
 
-function formatState(state: LeaseOwnershipRowState) {
-  switch (state) {
-    case "owned":
-      return "Owned";
-    case "owned_with_waiters":
-      return "Owned with waiters";
-    case "waiting":
-      return "Waiting";
-  }
-}
+const STATE_LABELS: Record<LeaseOwnershipRowState, string> = {
+  owned: "Owned",
+  owned_with_waiters: "Owned with waiters",
+  waiting: "Waiting",
+};
 
 function formatTokenDetail(row: LeaseOwnershipSearchRow) {
   return `${row.state === "waiting" ? "Queued token" : "Fencing token"} ${row.queuedToken ?? "--"}`;
@@ -94,7 +89,7 @@ function LeaseOwnershipTable(props: { limit: number; rows: LeaseOwnershipSearchR
       header: "State",
       width: "27%",
       cellComponent: ({ row }) => (
-        <TitledCell subtitle={formatStateDetail(row)}>{formatState(row.state)}</TitledCell>
+        <TitledCell subtitle={formatStateDetail(row)}>{STATE_LABELS[row.state]}</TitledCell>
       ),
     },
     {

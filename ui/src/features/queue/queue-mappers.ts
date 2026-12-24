@@ -127,7 +127,7 @@ export function mapQueueStats(dto: QueueStats): QueueStatsSummary {
 
 export function mapQueueOverview(realms: QueueRealmEntry[], stats: QueueStats): QueueOverview {
   return {
-    realms: realms.map(mapQueueRealm),
+    realms: realms.map((dto) => mapQueueRealm(dto)),
     stats: mapQueueStats(stats),
   };
 }

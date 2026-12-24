@@ -138,7 +138,7 @@ export default function NoticeOperationPage() {
         </Show>
 
         <Show when={data}>
-          {(data) => (
+          {(loaded) => (
             <Block direction="column" gap="sm">
               <Show when={rowsQuery.refreshing}>
                 <QueryRefreshingState description="Refreshing notice operation deliveries..." />
@@ -155,7 +155,7 @@ export default function NoticeOperationPage() {
                   },
                   {
                     label: "Delivery rows",
-                    value: `${deliveries.length}${data.observationsReturned >= data.limit ? ` (limit ${data.limit})` : ""}`,
+                    value: `${deliveries.length}${loaded.observationsReturned >= loaded.limit ? ` (limit ${loaded.limit})` : ""}`,
                     title: "Bounded live observations, not delivery history.",
                   },
                 ]}
@@ -165,14 +165,14 @@ export default function NoticeOperationPage() {
                 id="notice-delivery-evidence"
                 title="Delivery evidence"
                 actions={
-                  data.observationsReturned >= data.limit ? (
-                    <Badge variant="warning">Observation sample reached {data.limit}</Badge>
+                  loaded.observationsReturned >= loaded.limit ? (
+                    <Badge variant="warning">Observation sample reached {loaded.limit}</Badge>
                   ) : undefined
                 }
               >
                 <Show
-                  when={data.observations.length === 0}
-                  fallback={<NoticeDeliveryList rows={data.observations} />}
+                  when={loaded.observations.length === 0}
+                  fallback={<NoticeDeliveryList rows={loaded.observations} />}
                 >
                   <QueryCompactEmptyState
                     title="No delivery evidence"

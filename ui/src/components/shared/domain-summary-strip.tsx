@@ -36,9 +36,9 @@ export default function DomainSummaryStrip({
   items,
   title,
 }: DomainSummaryStripProps) {
-  const titleId = hasText(title)
-    ? (id ?? `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-title`)
-    : undefined;
+  // oxlint-disable-next-line unicorn/prefer-string-replace-all -- replaceAll needs lib ES2021.
+  const slug = title?.toLowerCase().replace(/[^a-z0-9]+/gu, "-");
+  const titleId = hasText(title) ? (id ?? `${slug}-title`) : undefined;
 
   return (
     <Section

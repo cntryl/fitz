@@ -81,11 +81,9 @@ export function domainResourceInventoryRows(
             ? entries
             : area.resources.map((resource) => ({ resource }));
 
-        return resourceEntries.map((resource) => ({
-          area: area.area,
-          realm: realm.realm,
-          ...resource,
-        }));
+        return resourceEntries.map((resource) =>
+          Object.assign({ area: area.area, realm: realm.realm }, resource),
+        );
       }),
     ) ?? []
   );

@@ -152,8 +152,8 @@ function groupBy<Row>(rows: readonly Row[], key: (row: Row) => string) {
   return groups;
 }
 
-export function realmRollupRows<Row extends DomainMetricRow & { area: string; realm: string }>(
-  rows: readonly Row[],
+export function realmRollupRows(
+  rows: readonly (DomainMetricRow & { area: string; realm: string })[],
   realms?: readonly DomainRealmScope[],
 ): DomainScopeRow[] {
   const rowsByRealm = groupBy(rows, (row) => row.realm);
@@ -167,17 +167,16 @@ export function realmRollupRows<Row extends DomainMetricRow & { area: string; re
   return scopes.map(({ areas, realm }) => {
     const realmRows = rowsByRealm.get(realm) ?? [];
 
-    return {
-      ...aggregateDomainMetricRows(realmRows),
+    return Object.assign(aggregateDomainMetricRows(realmRows), {
       areaCount: areas.length,
       realm,
       resourceCount: realmRows.length,
-    };
+    });
   });
 }
 
-export function areaRollupRows<Row extends DomainMetricRow & { area: string; realm: string }>(
-  rows: readonly Row[],
+export function areaRollupRows(
+  rows: readonly (DomainMetricRow & { area: string; realm: string })[],
   areas?: readonly { area: string }[],
   realm?: string,
 ): DomainScopeRow[] {
@@ -187,11 +186,10 @@ export function areaRollupRows<Row extends DomainMetricRow & { area: string; rea
   return scopes.map(({ area }) => {
     const areaRows = rowsByArea.get(area) ?? [];
 
-    return {
-      ...aggregateDomainMetricRows(areaRows),
+    return Object.assign(aggregateDomainMetricRows(areaRows), {
       area,
       realm: realm ?? areaRows[0]?.realm ?? "",
       resourceCount: areaRows.length,
-    };
+    });
   });
 }

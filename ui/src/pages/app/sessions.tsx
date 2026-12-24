@@ -74,12 +74,12 @@ export default function SessionsPage() {
         </Show>
 
         <Show when={data}>
-          {(data) => (
+          {(loaded) => (
             <Block direction="column" gap="sm">
               <DomainSummaryStrip
                 ariaLabel="Session summary"
                 items={[
-                  { label: "Sessions", value: data.sessions.length },
+                  { label: "Sessions", value: loaded.sessions.length },
                   { label: "Transports", value: transportKinds },
                   {
                     label: "Longest idle",
@@ -88,7 +88,7 @@ export default function SessionsPage() {
                 ]}
               />
 
-              <SessionTable sessions={data.sessions} />
+              <SessionTable sessions={loaded.sessions} />
             </Block>
           )}
         </Show>

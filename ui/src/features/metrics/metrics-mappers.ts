@@ -1,5 +1,6 @@
 import type { StructuredMetricsResponse } from "@/adapters";
 import type { MetricFamily, MetricsOverview } from "./metrics-models";
+import { sorted } from "@/shared/arrays";
 
 function ensureFamily(
   families: Map<string, MetricFamily>,
@@ -7,7 +8,7 @@ function ensureFamily(
   help: string,
   type: string,
 ) {
-  const baseName = name.replace(/_(bucket|sum|count)$/, "");
+  const baseName = name.replace(/_(bucket|sum|count)$/u, "");
   const existing = families.get(baseName);
 
   if (existing) {
@@ -34,7 +35,7 @@ export function mapStructuredMetrics(data: StructuredMetricsResponse): MetricsOv
 
   const raw = JSON.stringify(data, null, 2);
   return {
-    families: [...families.values()].sort((left, right) => left.name.localeCompare(right.name)),
+    families: sorted(families.values(), (left, right) => left.name.localeCompare(right.name)),
     generatedAt: data.generated_at,
     raw,
     scope: data.scope,

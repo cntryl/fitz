@@ -16,6 +16,7 @@ import type {
   NoticeAreaResourceRows,
   NoticeResourceOperationRow,
 } from "./notice-models";
+import { sorted } from "@/shared/arrays";
 
 export function mapNoticeRealm(dto: RealmEntry): NoticeRealmSummary {
   return {
@@ -70,7 +71,7 @@ export function mapNoticeStats(dto: NoticeStats): NoticeStatsSummary {
 
 export function mapNoticeOverview(realms: RealmEntry[], stats: NoticeStats): NoticeOverview {
   return {
-    realms: realms.map(mapNoticeRealm),
+    realms: realms.map((dto) => mapNoticeRealm(dto)),
     stats: mapNoticeStats(stats),
   };
 }
@@ -110,7 +111,7 @@ export function mapNoticeDeliveryRows(
           observation.route.startsWith(prefix) &&
           observation.route.slice(prefix.length) === scope.operation,
       )
-      .map(mapNoticeDeliveryRow),
+      .map((observation) => mapNoticeDeliveryRow(observation)),
     realm: scope.realm,
     routeFamily: dto.route_family,
   };
@@ -164,15 +165,16 @@ export function mapNoticeResourceOperationRows(
     }
   }
 
-  const operations = Array.from(aggregation.values())
-    .map((row) => ({
+  const operations = sorted(
+    Array.from(aggregation.values()).map((row) => ({
       operation: row.operation,
       route: row.route,
       activeSubscribers: row.subscribers.size,
       rollingMessageCount: row.rollingMessageCount,
       latencyMs: row.latencyMs,
-    }))
-    .sort((left, right) => left.operation.localeCompare(right.operation));
+    })),
+    (left, right) => left.operation.localeCompare(right.operation),
+  );
 
   return {
     area: scope.area,

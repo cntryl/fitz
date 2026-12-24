@@ -24,7 +24,7 @@ export function mapStreamStats(dto: StreamStats): StreamStatsSummary {
 
 export function mapStreamOverview(realms: RealmEntry[], stats: StreamStats): StreamOverview {
   return {
-    realms: realms.map(mapStreamRealm),
+    realms: realms.map((dto) => mapStreamRealm(dto)),
     stats: mapStreamStats(stats),
   };
 }

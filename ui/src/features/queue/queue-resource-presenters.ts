@@ -20,17 +20,15 @@ export function formatRate(value: number) {
   return value.toFixed(2);
 }
 
+const STATUS_LABELS: Record<QueueResourceDetail["status"], string> = {
+  falling_behind: "Falling behind",
+  backlogged: "Backlogged",
+  draining: "Draining",
+  idle: "Idle",
+};
+
 export function formatStatus(status: QueueResourceDetail["status"]) {
-  switch (status) {
-    case "falling_behind":
-      return "Falling behind";
-    case "backlogged":
-      return "Backlogged";
-    case "draining":
-      return "Draining";
-    case "idle":
-      return "Idle";
-  }
+  return STATUS_LABELS[status];
 }
 
 export function formatTimelineKind(kind: string) {

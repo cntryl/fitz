@@ -40,7 +40,7 @@ export function mapKvStats(dto: KvStats): KvStatsSummary {
 
 export function mapKvOverview(realms: RealmEntry[], stats: KvStats): KvOverview {
   return {
-    realms: realms.map(mapKvRealm),
+    realms: realms.map((dto) => mapKvRealm(dto)),
     stats: mapKvStats(stats),
   };
 }

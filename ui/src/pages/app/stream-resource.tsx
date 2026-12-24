@@ -19,6 +19,7 @@ import StreamRecordsSection, {
 } from "@/features/stream/stream-records-section";
 import { formatBytes, formatNumber } from "@/shared/format";
 import { routeNames } from "@/shared/navigation/route-names";
+import { inputValue } from "@/shared/form-events";
 
 function parsePositiveInt(value: string | null, fallback: number) {
   const parsed = Number(value ?? fallback);
@@ -57,7 +58,7 @@ function RecordFilters({ scope, fromOffset, limit, discriminator }: StreamRecord
             type="number"
             value={() => fromOffsetDraft()}
             onInput={(event: Event) => {
-              setFromOffsetDraft((event.target as HTMLInputElement).value);
+              setFromOffsetDraft(inputValue(event));
             }}
           />
         </Block>
@@ -67,7 +68,7 @@ function RecordFilters({ scope, fromOffset, limit, discriminator }: StreamRecord
             id="stream-discriminator"
             value={() => discriminatorDraft()}
             onInput={(event: Event) => {
-              setDiscriminatorDraft((event.target as HTMLInputElement).value);
+              setDiscriminatorDraft(inputValue(event));
             }}
           />
         </Block>
@@ -79,7 +80,7 @@ function RecordFilters({ scope, fromOffset, limit, discriminator }: StreamRecord
             type="number"
             value={() => limitDraft()}
             onInput={(event: Event) => {
-              setLimitDraft((event.target as HTMLInputElement).value);
+              setLimitDraft(inputValue(event));
             }}
           />
         </Block>

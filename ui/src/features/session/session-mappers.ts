@@ -55,6 +55,6 @@ export function mapActiveSession(dto: SessionInfo): ActiveSession {
 
 export function mapActiveSessionsOverview(sessions: SessionInfo[]): ActiveSessionsOverview {
   return {
-    sessions: sessions.map(mapActiveSession),
+    sessions: sessions.map((dto) => mapActiveSession(dto)),
   };
 }
