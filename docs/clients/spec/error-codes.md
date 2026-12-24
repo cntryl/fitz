@@ -150,10 +150,10 @@ before a request reaches a domain.
 | 3002 | INVALID_ROUTE | 2 | NOT_APPLIED | 3001 | |
 | 3003 | INVALID_PATTERN | 3 | NOT_APPLIED | 3002 | Every pattern grammar error, including the malformed wildcard shapes that were 3005 |
 | 3004 | REGISTRATION_LIMIT | 4 | NOT_APPLIED | 3003 | |
-| 3005 | BUSY | 5 | NOT_APPLIED | 3006 | Also the answer to an `ACK_REQUESTED` PUBLISH the broker dropped |
+| 3005 | BUSY | 5 | NOT_APPLIED | 3006 | Also the answer to an `ACK_REQUESTED` PUBLISH that the broker refused for every subscriber. One that only some subscribers miss is a success |
 | 3006 | BACKEND | 6 | INDETERMINATE | 3005 | |
 | 3007 | TIMEOUT | 7 | INDETERMINATE | new | |
-| 3008 | BAD_REQUEST | 8 | NOT_APPLIED | new | |
+| 3008 | BAD_REQUEST | 8 | NOT_APPLIED | new | The payload cannot be decoded |
 | 3009 | NOT_FOUND | 9 | NOT_APPLIED | new | |
 | 3010 | UNSUPPORTED | 10 | NOT_APPLIED | new | |
 | 3050 | TRANSPORT_CLOSED | 0 | NOT_APPLIED | 3004 | The subscriber's transport closed before delivery |
@@ -192,9 +192,9 @@ before a request reaches a domain.
 | 5009 | NOT_FOUND | 9 | NOT_APPLIED | new | |
 | 5010 | UNSUPPORTED | 10 | NOT_APPLIED | new | |
 | 5050 | HELD | 0 | NOT_APPLIED | 5001 | Immediate rejection with `wait_seconds=0` |
-| 5051 | INVALID_FENCE | 8 | NOT_APPLIED | 5002 | Fencing token invalid or out of order |
+| 5051 | INVALID_FENCE | 8 | NOT_APPLIED | 5002 | Fencing token invalid or out of order; a former holder gets this once the lease is held again |
 | 5052 | EXPIRED | 0 | NOT_APPLIED | 5003 | Lease no longer valid |
-| 5053 | LEASE_NOT_FOUND | 9 | NOT_APPLIED | 5004 | |
+| 5053 | LEASE_NOT_FOUND | 9 | NOT_APPLIED | 5004 | The lease is free, or someone else holds it and the token is not older than theirs |
 | 5054 | INVALID_TOKEN | 8 | NOT_APPLIED | 5005 | |
 | 5055 | ACQUIRE_WAIT_EXPIRED | 0 | NOT_APPLIED | 5006 | The caller's `wait_seconds` elapsed without a grant |
 | 5056 | WAITERS_LIMIT | 5 | NOT_APPLIED | 5007 (waiters case) | Too many pending waiters on the key; back off |

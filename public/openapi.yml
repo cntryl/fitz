@@ -2319,6 +2319,8 @@ paths:
       responses:
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
         "200":
           description: Notice resources
           content:
@@ -2351,6 +2353,8 @@ paths:
       responses:
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
         "200":
           description: Notice resource
           content:
@@ -2389,6 +2393,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NoticeSubscriptionsList"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /api/v1/{family}/rpc/realms:
     get:

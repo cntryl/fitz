@@ -194,7 +194,7 @@ fn should_reject_previous_fencing_token_after_same_owner_reacquires_expired_leas
     assert_eq!(
         stale_release,
         LeaseResponse::Fenced {
-            current_token: new_token
+            current_token: Some(new_token)
         }
     );
     assert_eq!(current_leases.len(), 1);
@@ -229,7 +229,9 @@ fn should_reject_stale_lease_renewal_after_reacquire_domain_invariant() {
         );
         assert_eq!(
             responses[3].as_ref(),
-            encode(&LeaseResponse::Fenced { current_token: 2 })
+            encode(&LeaseResponse::Fenced {
+                current_token: Some(2)
+            })
         );
         assert_eq!(
             responses[4].as_ref(),
