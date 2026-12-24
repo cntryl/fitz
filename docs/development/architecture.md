@@ -287,6 +287,9 @@ shard. The transport/router edge only enqueues work:
   count is `available_parallelism` capped by the provisioned family count.
 - Shards drain ready families round-robin so one noisy family cannot monopolize
   a worker.
+- A worker ends when its pool stops or the last family has failed. Requests that
+  still wait in its mailboxes then fail at once as `ActorStopped`, because none
+  of them was started.
 #### Broker domain composition
 See [runtime and storage boundaries](runtime-storage-boundaries.md) for delivery error contracts, optional mailbox priority, KV write policy, and Queue recovery ownership.
 `BrokerDomains` is crate-private boot composition over the seven concrete domain endpoints. Boot extracts cloneable synchronous `MaintenanceJob` values for Queue, RPC, Lease, Schedule, and Stream before the API starts their edge-owned timers. Readiness consumes per-domain family-health snapshots and fails only when a domain has no usable family. Metrics and admin queries use narrow `Runtime::*` facades; concrete endpoints are not public integration surfaces.

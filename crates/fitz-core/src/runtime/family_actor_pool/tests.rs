@@ -647,3 +647,5 @@ fn should_fail_pool_closed_after_every_family_panics() {
 }
 
 mod cleanup_ordering;
+mod jobs;
+mod worker_end;
