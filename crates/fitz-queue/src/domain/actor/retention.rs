@@ -89,6 +89,8 @@ impl QueueActor {
                 txn.put(key, body.to_vec(), ttl)
                     .map_err(|error| format!("Failed to set DLQ body TTL: {error:?}"))?;
             }
+            self.retain_trace_context(txn, id, ttl)
+                .map_err(|error| format!("Failed to set DLQ trace context TTL: {error:?}"))?;
         }
         Ok(())
     }

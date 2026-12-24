@@ -110,6 +110,7 @@ impl QueueActor {
         let mut actor = Self {
             response_payload_limit: crate::domain::protocol::MAX_QUEUE_RESPONSE_PAYLOAD_BYTES,
             persistence: super::recovery_store::QueuePersistence::new(store, &queue_key),
+            may_have_trace_contexts: true,
             queue_key,
             next_id: 1,
             next_ready_seq: 1,
@@ -157,6 +158,7 @@ impl QueueActor {
 
         actor.recover_from_store()?;
         actor.learn_oldest_times();
+        actor.learn_trace_contexts();
         Ok(actor)
     }
 }

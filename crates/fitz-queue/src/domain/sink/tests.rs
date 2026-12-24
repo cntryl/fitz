@@ -31,6 +31,7 @@ mod random_use;
 mod reply_deadlines;
 mod retention;
 mod stored_ages;
+mod trace_contexts;
 mod unknown_names;
 mod unsettled_writes;
 mod wakeups;

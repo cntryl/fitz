@@ -11,11 +11,11 @@ use fitz::protocol::wire3::header::{decode_message, encode_message, HeaderFlags}
 use serial_test::serial;
 use std::num::NonZeroU64;
 
-const TRACE_ID: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
-const PARENT: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+pub const TRACE_ID: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
+pub const PARENT: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
 
-/// The `trace_context` value on a delivery, if it carries one.
-fn delivered_trace(frame: &[u8]) -> Option<Vec<u8>> {
+/// The value of field 1 on a delivery or an answer, if it carries one.
+pub fn delivered_trace(frame: &[u8]) -> Option<Vec<u8>> {
     let (header, payload) = decode_message(frame, u32::MAX).expect("delivery frame");
     if !header.flags.is_extensions_present() {
         return None;

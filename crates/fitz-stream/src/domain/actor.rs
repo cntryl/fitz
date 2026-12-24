@@ -11,7 +11,9 @@ use super::protocol::{
     MAX_EVENT_SIZE,
 };
 use super::store::write_admission::commit_outcome_is_unknown;
-use super::store::{CommitRecordsParams, DropFence, EventPayload, StreamStore, StreamStoreError};
+use super::store::{
+    CommitRecordsParams, DropFence, EventPayload, EventTraceContext, StreamStore, StreamStoreError,
+};
 
 #[derive(Debug, Clone)]
 struct ActiveAppendSession {
@@ -20,8 +22,27 @@ struct ActiveAppendSession {
     expected_offset: Option<u64>,
     staged_events: Vec<EventPayload>,
     total_bytes: usize,
+    /// In event order. Kept only in the room that the events leave free.
+    trace_contexts: Vec<EventTraceContext>,
+    trace_context_bytes: usize,
     ingest_metadata: Option<IngestMetadata>,
     drop_fence: DropFence,
+}
+
+impl ActiveAppendSession {
+    fn staged_bytes(&self) -> usize {
+        self.total_bytes.saturating_add(self.trace_context_bytes)
+    }
+
+    /// Give up trace contexts, the newest first, that the batch has no room for.
+    fn make_room(&mut self, max_batch_bytes: usize) {
+        while self.staged_bytes() > max_batch_bytes {
+            let Some(trace_context) = self.trace_contexts.pop() else {
+                return;
+            };
+            self.trace_context_bytes -= trace_context.value.len();
+        }
+    }
 }
 
 /// A session batch taken for a durable commit.
@@ -34,7 +55,13 @@ impl PendingSessionCommit {
     /// Payload bytes staged in the batch.
     #[must_use]
     pub(crate) fn staged_bytes(&self) -> usize {
-        self.session.total_bytes
+        self.session.staged_bytes()
+    }
+
+    /// The trace contexts of events in the batch.
+    #[must_use]
+    pub(crate) fn trace_contexts(&self) -> &[EventTraceContext] {
+        &self.session.trace_contexts
     }
 }
 
@@ -140,6 +167,8 @@ impl StreamActor {
             expected_offset: None,
             staged_events: Vec::new(),
             total_bytes: 0,
+            trace_contexts: Vec::new(),
+            trace_context_bytes: 0,
             ingest_metadata,
             drop_fence,
         });
@@ -247,7 +276,32 @@ impl StreamActor {
             metadata,
             discriminator,
         });
+        session.make_room(limits.max_batch_bytes);
         Ok(assigned_offset)
+    }
+
+    /// Keep the trace context of the event that the active session appended
+    /// last. It counts towards the size limits of an event and of a batch, but
+    /// never makes either fail: without room for it, the event has none.
+    pub(crate) fn keep_trace_context(&mut self, value: Bytes) {
+        let max_batch_bytes = self.store.batch_limits().max_batch_bytes;
+        let Some(session) = self.active_session.as_mut() else {
+            return;
+        };
+        let Some(event) = session.staged_events.last() else {
+            return;
+        };
+        let event_bytes = event.body.len() + event.metadata.as_ref().map_or(0, Bytes::len);
+        if event_bytes + value.len() > MAX_EVENT_SIZE
+            || session.staged_bytes() + value.len() > max_batch_bytes
+        {
+            return;
+        }
+        session.trace_context_bytes += value.len();
+        session.trace_contexts.push(EventTraceContext {
+            index: session.staged_events.len() - 1,
+            value,
+        });
     }
 
     /// # Errors
@@ -262,7 +316,9 @@ impl StreamActor {
     ) -> Result<CommitSessionResponse, String> {
         let pending = self.take_commit(owner_session_id, stream_session_id)?;
         let (params, drop_fence) = self.commit_params(&pending, mode);
-        let result = self.store.commit_records_fenced(params, drop_fence);
+        let result = self
+            .store
+            .commit_records_fenced(params, pending.trace_contexts(), drop_fence);
         self.finish_commit(pending, result)
     }
 
@@ -369,6 +425,12 @@ impl StreamActor {
             last_global_offset: response.last_global_offset,
             batch_size: response.batch_size,
             ingest_metadata: response.ingest_metadata,
+            trace_context: pending
+                .session
+                .trace_contexts
+                .into_iter()
+                .next()
+                .map(|trace_context| trace_context.value),
         })
     }
 
@@ -601,6 +663,7 @@ mod tests {
 
     mod invariants;
     mod state_model;
+    mod trace_context;
 
     #[test]
     fn should_preserve_active_session_given_store_commit_failure() {

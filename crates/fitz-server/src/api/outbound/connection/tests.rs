@@ -3,6 +3,7 @@ use crate::domains::lease::LeaseResponse;
 use crate::protocol::frame::ChannelId;
 use crate::protocol::message::MessageType;
 use crate::protocol::wire2::header::{encode_message, HeaderFlags};
+use crate::protocol::wire3::extensions::{encode_payload, ExtensionField};
 use bytes::Bytes;
 
 #[test]
@@ -490,4 +491,31 @@ fn should_not_read_an_error_from_an_opaque_rpc_response_body() {
 
     // Assert
     assert_eq!(outcomes, [Outcome::Ok; 2]);
+}
+
+#[test]
+fn should_classify_an_answer_with_extension_fields_by_its_core() {
+    // Arrange
+    let field = ExtensionField {
+        field_id: 1,
+        value: b"trace",
+    };
+    let payload = encode_payload(
+        &failure(0, 5),
+        202,
+        ExtensionDirection::BrokerToClient,
+        &[field],
+    )
+    .unwrap()
+    .value
+    .into_owned();
+    let flags = HeaderFlags::response_final().with_extensions_present();
+    let frame = encode_message(202, flags, NonZeroU64::new(1), &payload);
+    let (header, payload) = decode_message(&frame, u32::MAX).unwrap();
+
+    // Act
+    let outcome = response_outcome(202, answer_core(&header, payload));
+
+    // Assert
+    assert_eq!(outcome, Outcome::Error(5));
 }
