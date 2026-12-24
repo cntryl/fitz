@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 pub(super) struct StreamWriteAdmission {
     family: u32,
     deadline: Instant,
-    expired: fn() -> String,
+    expired: fn(u32) -> String,
 }
 
 /// Whether Midge rejected the write before WAL submission, so that rebuilding
@@ -32,8 +32,11 @@ impl StreamWriteAdmission {
         Self {
             family: family_to_storage_partition(family),
             deadline: Instant::now() + budget,
-            expired: || {
-                "Stream storage admission remained stalled for its 30-second budget".to_string()
+            expired: |family| {
+                format!(
+                    "Stream storage admission remained stalled for its 30-second budget \
+                     in route family {family}"
+                )
             },
         }
     }
@@ -44,7 +47,7 @@ impl StreamWriteAdmission {
         match drop_deadline {
             Some(deadline) => Self {
                 deadline: admission.deadline.min(deadline),
-                expired: super::drop_mutation::timeout,
+                expired: |_| super::drop_mutation::timeout(),
                 ..admission
             },
             None => admission,
@@ -74,7 +77,7 @@ impl StreamWriteAdmission {
                 .map_err(|error| format!("Stream storage admission failed: {error:?}"))?
             || Instant::now() >= self.deadline
         {
-            return Err((self.expired)());
+            return Err((self.expired)(self.family));
         }
         Ok(())
     }
