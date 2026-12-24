@@ -37,6 +37,10 @@ Review dashboards, alerts and admin API clients before upgrading:
   other resources beyond the listed page, so a backlog there now marks its lane.
   `unavailable_fields` lists what only the page tells, such as Stream counts and
   Notice subscriptions, and what a failed family leaves unknown.
+- **One slow request no longer marks Schedules.** Schedule and Stream count slow
+  requests (over 100 ms) as latency pressure when there are three of them, or a
+  quarter of at least five requests. The entry says that the latency is that of
+  the whole domain.
 
 ## KV transactions expire, and some KV error codes changed
 
