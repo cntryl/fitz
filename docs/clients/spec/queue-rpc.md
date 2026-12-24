@@ -7,6 +7,19 @@ can be lost in a crash; lost ACKs can cause redelivery and lost reservations can
 permit ID reuse. Only persisted backlog can recover. Producers must regenerate
 missing work, and consumers must tolerate duplicates.
 
+#### Queue names
+
+Use a fixed set of queue names, not one for each job or user. Put what differs
+into the message.
+
+Storage keeps two small rows for every name that ever had a message, also when
+the queue is empty: a counter, so that message IDs do not repeat, and an index
+row. They do not expire, and no command removes them. Their size is
+`2 x (realm + area + resource) + 56` bytes for each name, without the overhead
+of the storage (calculated). For 100,000 names of 40 bytes that is about 14 MB.
+The broker reads all these rows at each start, so the start gets slower with
+every name that was ever used.
+
 #### Retry limit and dead letters
 
 Set `FITZ_QUEUE_MAX_ATTEMPTS` to a positive `u32` integer to limit reservation
