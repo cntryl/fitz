@@ -1,3 +1,4 @@
+use crate::api::handlers::peer_progress::{is_write_timeout, PeerProgress, PeerSocket};
 use crate::api::handlers::{
     ConnectionLifecycle, SessionCloseFinalizer, MAX_WRITE_BATCH_BYTES, MAX_WRITE_BATCH_FRAMES,
 };
@@ -27,7 +28,9 @@ fn websocket_session_frame_error_reason(error: &crate::session::SessionError) ->
 fn websocket_close_reason(result: &Result<(), String>) -> CloseReason {
     match result {
         Ok(()) => CloseReason::ClientClose,
-        Err(reason) if reason.contains("pong timeout") => CloseReason::Timeout,
+        Err(reason) if reason.contains("pong timeout") || is_write_timeout(reason) => {
+            CloseReason::Timeout
+        }
         Err(reason) => CloseReason::Error(reason.clone()),
     }
 }
@@ -71,6 +74,7 @@ pub(super) async fn handle_websocket(
     ws_allowed_origins: Arc<Vec<crate::api::origin::ExactOrigin>>,
     connection_lifecycle: ConnectionLifecycle,
     accepted_at: tokio::time::Instant,
+    socket: PeerSocket,
 ) -> Result<Response, std::convert::Infallible> {
     let accepted_pending = connection_lifecycle.take_pending();
     // Note: increment_connections / decrement_connections are handled by the
@@ -134,6 +138,7 @@ pub(super) async fn handle_websocket(
                             router,
                             websocket_lifecycle,
                             (accepted_at, pending_connect),
+                            socket,
                         )
                         .await
                         {
@@ -246,6 +251,7 @@ async fn run_websocket_writer<S>(
     last_pong: Arc<AtomicU64>,
     monotonic_origin: Arc<Instant>,
     outbound_sink: Arc<crate::api::outbound::SessionOutboundSink>,
+    mut peer: PeerProgress,
 ) -> Result<(), String>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
@@ -268,12 +274,12 @@ where
                 match frame {
                     Some(frame) => {
                         tracing::debug!(session_id = ws_session_id, frame_len = frame.len(), "WS outbound: sending frame to wire");
-                        let frame_count = send_websocket_batch(
+                        let frame_count = peer.finish(send_websocket_batch(
                             &mut ws_sender,
                             frame,
                             &mut outbound_rx,
                             Some(&outbound_sink),
-                        ).await?;
+                        )).await?;
                         for _ in 0..frame_count {
                             runtime_for_writes.increment_messages_sent();
                             ingress_for_writes.record_frame_sent(ws_session_id);
@@ -284,20 +290,31 @@ where
             }
             control = control_rx.recv(), if control_open => {
                 match control {
-                    Some(control) => ws_sender.send(control).await.map_err(|error| format!("WebSocket control writer error: {error}"))?,
+                    Some(control) => peer.finish(async {
+                        ws_sender.send(control).await.map_err(|error| format!("WebSocket control writer error: {error}"))
+                    }).await?,
                     None => control_open = false,
                 }
             }
             _ = ping_interval.tick() => {
+                // No ping is due while a write waits: it could not be sent, and the
+                // write has a time limit of its own. A client that still works
+                // through what waited for it has not seen the latest ping.
+                let last_progress = peer.last_progress().map_or(0, |progress| {
+                    let elapsed = progress.into_std().saturating_duration_since(*monotonic_origin);
+                    elapsed.as_millis().try_into().unwrap_or(u64::MAX)
+                });
                 let now_ms = monotonic_elapsed_millis(*monotonic_origin);
                 if ping_sent && websocket_pong_timed_out(
-                    last_pong.load(Ordering::Acquire),
+                    last_pong.load(Ordering::Acquire).max(last_progress),
                     now_ms,
                     crate::api::ingress::WEBSOCKET_PONG_TIMEOUT,
                 ) {
                     return Err("websocket pong timeout".to_string());
                 }
-                ws_sender.send(Message::Ping(bytes::Bytes::new())).await.map_err(|error| format!("WebSocket ping error: {error}"))?;
+                peer.finish(async {
+                    ws_sender.send(Message::Ping(bytes::Bytes::new())).await.map_err(|error| format!("WebSocket ping error: {error}"))
+                }).await?;
                 ping_sent = true;
             }
             else => break,
@@ -338,7 +355,7 @@ async fn finish_websocket_writer(
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 async fn run_websocket_session<S>(
     ws_stream: hyper_tungstenite::WebSocketStream<S>,
     ingress: Arc<dyn Ingress>,
@@ -350,6 +367,7 @@ async fn run_websocket_session<S>(
         tokio::time::Instant,
         crate::api::ingress::PendingConnectPermit,
     ),
+    socket: PeerSocket,
 ) -> Result<(), String>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
@@ -417,6 +435,12 @@ where
     let writer_last_pong = last_pong.clone();
     let writer_monotonic_origin = monotonic_origin.clone();
     let writer_sink = sink.clone();
+    let peer = PeerProgress::new(
+        Some(socket),
+        config.write_timeout,
+        "fitz_write_timeouts_websocket_total",
+        session_id,
+    );
     let writer_handle = tokio::spawn(async move {
         run_websocket_writer(
             ws_sender,
@@ -428,6 +452,7 @@ where
             writer_last_pong,
             writer_monotonic_origin,
             writer_sink,
+            peer,
         )
         .await
     });
