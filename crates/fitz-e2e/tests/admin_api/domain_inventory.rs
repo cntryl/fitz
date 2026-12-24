@@ -4,7 +4,7 @@ use super::common::*;
 #[serial]
 async fn should_list_kv_realms_with_valid_cookie() {
     // Arrange
-    let runtime = test_runtime();
+    let (runtime, _store) = queue_runtime_with_domains();
     seed_snapshot_data(&runtime);
     let cookie = login_cookie(runtime.clone()).await;
 
@@ -59,7 +59,7 @@ async fn should_return_only_the_requested_stream_inventory_page() {
 #[serial]
 async fn should_return_area_collection_route() {
     // Arrange
-    let runtime = test_runtime();
+    let (runtime, _store) = queue_runtime_with_domains();
     let cookie = login_cookie(runtime.clone()).await;
 
     let req = hyper::http::Request::builder()

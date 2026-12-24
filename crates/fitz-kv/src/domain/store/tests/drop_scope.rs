@@ -23,7 +23,7 @@ fn should_preserve_scope_when_drop_admission_fails() {
     let result = store.drop_scope(&scope, WritePolicy::Sync);
 
     // Assert
-    assert!(matches!(result, Err(KvError::BackendUnavailable(_))));
+    assert!(matches!(result, Err(KvError::Busy(_))));
     let tx = store.begin(1, TxMode::ReadOnly).unwrap();
     assert_eq!(
         tx.get(&data_key).unwrap(),

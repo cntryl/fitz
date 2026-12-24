@@ -109,7 +109,7 @@ async fn should_scan_committed_kv_prefix_given_authorized_route_family() {
 #[serial]
 async fn should_scope_kv_inventory_given_route_family_path_segment() {
     // Arrange
-    let runtime = test_runtime();
+    let (runtime, _store) = queue_runtime_with_domains();
     runtime.admin_read_model().replace_kv_transactions(vec![
         KvTransaction {
             route_family: 1,

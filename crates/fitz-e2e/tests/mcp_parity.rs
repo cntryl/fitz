@@ -18,14 +18,30 @@ fn root_password() -> &'static str {
 }
 
 fn test_runtime() -> Arc<Runtime> {
+    configure_admin_auth();
+    let runtime = Arc::new(Runtime::new(Arc::new(Router::new())));
+    mark_ready(&runtime);
+    runtime
+}
+
+/// A runtime that can read stored resources.
+fn test_runtime_with_domains() -> Arc<Runtime> {
+    configure_admin_auth();
+    let runtime = fitz_e2e::testkit::create_domain_runtime_fixture().runtime();
+    mark_ready(&runtime);
+    runtime
+}
+
+fn configure_admin_auth() {
     std::env::set_var("FITZ_ROOT_PASSWORD", root_password());
     std::env::set_var("FITZ_ADMIN_SESSION_TTL_SECS", "3600");
-    let runtime = Runtime::new(Arc::new(Router::new()));
+}
+
+fn mark_ready(runtime: &Runtime) {
     runtime.mark_storage_ready();
     runtime.mark_domains_ready();
     runtime.mark_auth_config_ready();
     runtime.mark_startup_complete();
-    Arc::new(runtime)
 }
 
 fn authenticated_cookie(runtime: &Arc<Runtime>) -> String {
@@ -235,7 +251,7 @@ async fn should_mirror_rest_troubleshooting_via_mcp_tool() {
 #[serial]
 async fn should_mirror_rest_resource_detail_via_mcp_tool() {
     // Arrange
-    let runtime = test_runtime();
+    let runtime = test_runtime_with_domains();
     let registry = McpToolRegistry::read_only();
     let policy = McpCapabilityPolicy::read_only();
     let arguments = serde_json::json!({

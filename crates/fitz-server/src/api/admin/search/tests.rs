@@ -389,8 +389,56 @@ fn should_filter_kv_transaction_search_by_route_family() {
     assert_eq!(response.results[0].route_family.as_deref(), Some("2"));
     assert_eq!(
         response.results[0].id,
-        "kv:transaction:2:billing:payments:settlement:41"
+        "kv:transaction:2:billing:payments:settlement:session:11:readwrite:41"
     );
+}
+
+#[test]
+fn should_label_only_long_idle_kv_transactions_as_stale() {
+    // Arrange
+    let read_model = AdminReadModel::new();
+    let idle_for = |session_id: u64, idle_seconds: u64| KvTransaction {
+        mode: format!("session:{session_id}:readonly"),
+        idle_seconds,
+        ..KvTransaction::snapshot(
+            1,
+            1,
+            session_id,
+            "billing",
+            "payments",
+            "settlement",
+            "2026-06-23T00:00:00Z",
+        )
+    };
+    read_model.replace_kv_transactions(vec![idle_for(10, 300), idle_for(11, 301)]);
+    let runtime = runtime_with_read_model(read_model);
+    let options = SearchOptions {
+        query: String::new(),
+        route_family: None,
+        domain: Some("kv".to_string()),
+        realm: None,
+        area: None,
+        resource: None,
+        operation: None,
+        limit: 50,
+    };
+
+    // Act
+    let response = search_runtime(runtime.as_ref(), &options, &wildcard_access());
+
+    // Assert
+    let labels: std::collections::BTreeMap<_, _> = response
+        .results
+        .iter()
+        .filter(|result| result.kind == "transaction")
+        .map(|result| (result.id.as_str(), result.health.as_deref()))
+        .collect();
+    let id = |session: &str| {
+        format!("kv:transaction:1:billing:payments:settlement:session:{session}:readonly:1")
+    };
+    assert_eq!(labels.len(), 2, "each transaction has its own id");
+    assert_eq!(labels[id("10").as_str()], Some("live"));
+    assert_eq!(labels[id("11").as_str()], Some("stale"));
 }
 
 #[test]

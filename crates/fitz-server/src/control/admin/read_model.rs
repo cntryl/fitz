@@ -55,6 +55,7 @@ impl AdminReadModel {
         Arc::new(Self::default())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn replace_kv_transactions(&self, transactions: Vec<KvTransaction>) {
         self.kv.replace_kv_transactions(transactions);
     }

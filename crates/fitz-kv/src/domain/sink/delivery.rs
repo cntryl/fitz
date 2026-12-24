@@ -1,7 +1,8 @@
 //! Request delivery, lifecycle rejection, parsing, and dispatch selection.
 
+use super::parked_commits::KvReply;
 use super::state::KvFamilyRuntime;
-use crate::domain::{KvClientFrame, KvClientRequest};
+use crate::domain::{KvClientFrame, KvClientRequest, KvError, KvResponse};
 use fitz_core::runtime::SessionScoped as _;
 use fitz_core::runtime::{DeliveryError, Envelope};
 
@@ -17,7 +18,7 @@ impl KvFamilyRuntime<'_> {
         let meta = request.meta;
         let request_started = self.record_request_start();
         if !Self::valid_request_envelope(envelope, meta) {
-            let response = Self::error_response("route family mismatch");
+            let response = Self::family_mismatch_response();
             let response_meta = Self::response_meta_for_source(envelope, meta);
             self.route_kv_response(envelope, response_meta, &response, request_started)?;
             return Ok(());
@@ -30,7 +31,9 @@ impl KvFamilyRuntime<'_> {
         // lock -- for a session that is already gone and will never be
         // cleaned up again.
         if self.is_cleaned_up_request(meta.session_id, envelope) {
-            let response = Self::error_response("session already closed");
+            let response = KvResponse::Error {
+                error: KvError::InvalidRequest("session already closed".to_string()),
+            };
             let response_meta = Self::response_meta_for_source(envelope, meta);
             self.route_kv_response(envelope, response_meta, &response, request_started)?;
             return Ok(());
@@ -44,7 +47,7 @@ impl KvFamilyRuntime<'_> {
         };
 
         if parsed_frame.route_family() != meta.route_family {
-            let response = Self::error_response("route family mismatch");
+            let response = Self::family_mismatch_response();
             return self.route_kv_response(envelope, meta, &response, request_started);
         }
 
@@ -55,13 +58,14 @@ impl KvFamilyRuntime<'_> {
             KvClientFrame::Drop(request) => {
                 self.handle_drop_frame(envelope, meta, request_started, &request)
             }
-            KvClientFrame::Op(kv_message) => self.handle_actor_operation_frame(
-                envelope,
-                meta,
-                request_started,
-                operation_started,
-                kv_message,
-            ),
+            KvClientFrame::Op(kv_message) => {
+                let reply = KvReply {
+                    meta,
+                    request_started,
+                    operation_started,
+                };
+                self.handle_actor_operation_frame(envelope, reply, request.received_at, kv_message)
+            }
         }
     }
 
@@ -102,20 +106,20 @@ impl KvFamilyRuntime<'_> {
         &mut self,
         envelope: &Envelope,
         meta: fitz_core::runtime::ClientFrameMeta,
-        frame: Result<KvClientFrame, String>,
+        frame: Result<KvClientFrame, KvError>,
         request_started: std::time::Instant,
     ) -> Option<KvClientFrame> {
         let parsed_frame = match frame {
             Ok(msg) => msg,
-            Err(e) => {
+            Err(error) => {
                 tracing::warn!(
                     domain = "kv",
                     session = meta.session_id,
                     msg_type = meta.message_type,
-                    error = %e,
+                    error = %error,
                     "Failed to parse KV message"
                 );
-                let response = Self::error_response(&e);
+                let response = KvResponse::Error { error };
                 let response_meta = Self::response_meta_for_source(envelope, meta);
                 let _ = self.route_kv_response(envelope, response_meta, &response, request_started);
                 return None;

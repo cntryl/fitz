@@ -56,7 +56,7 @@ fn should_preserve_scope_when_drop_cannot_acquire_its_family_gate_before_deadlin
     drop(held);
 
     // Assert
-    assert!(matches!(result, Err(KvError::BackendUnavailable(_))));
+    assert!(matches!(result, Err(KvError::Busy(_))));
     assert!(observed.lock().is_empty());
     assert_scope_unchanged(&store, &data_key, &metadata_key);
     drop(gate);
@@ -80,7 +80,7 @@ fn should_preserve_scope_when_drop_deadline_has_already_expired() {
     let result = store.drop_scope_until(&scope, WritePolicy::Sync, Instant::now());
 
     // Assert
-    assert!(matches!(result, Err(KvError::BackendUnavailable(_))));
+    assert!(matches!(result, Err(KvError::Busy(_))));
     assert!(observed.lock().is_empty());
     assert_scope_unchanged(&store, &data_key, &metadata_key);
     drop(store);
@@ -131,7 +131,7 @@ fn should_reduce_drop_admission_budget_by_time_spent_waiting_for_its_family_gate
     assert!(waited_for_gate);
     assert!(remaining > Duration::ZERO);
     assert!(remaining <= budget.saturating_sub(gate_wait));
-    assert!(matches!(result, Err(KvError::BackendUnavailable(_))));
+    assert!(matches!(result, Err(KvError::Busy(_))));
     assert_scope_unchanged(&store, &data_key, &metadata_key);
     drop(gate);
     drop(store);
