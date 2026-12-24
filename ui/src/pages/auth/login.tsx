@@ -1,3 +1,4 @@
+import { state } from "@askrjs/askr";
 import { task, watch } from "@askrjs/askr/resources";
 import { currentRoute, navigate } from "@askrjs/askr/router";
 import {
@@ -166,9 +167,18 @@ export default function Login() {
   const stopped = callbackFailed || signedOut;
   const openAccess = currentSession.data?.authRequired === false;
 
+  // An answer that is already there comes from the page before this one, when the
+  // session may still have been valid. Ask again before acting on it.
+  const confirmed = state(currentSession.data === null);
+  task(async () => {
+    if (confirmed()) return;
+    await currentSession.refresh();
+    confirmed.set(true);
+  });
+
   watch(
     [
-      () => currentSession.data?.oidcEnabled === true,
+      () => confirmed() && currentSession.data?.oidcEnabled === true,
       () => currentSession.data?.authenticated === true,
       () => Boolean(currentSession.error),
       () => stopped,
