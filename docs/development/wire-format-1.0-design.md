@@ -37,5 +37,5 @@ an assigned identifier or introduce a capability dependency unless the broker
 advertises that capability. Update the wire specification, domain contract,
 golden vectors, and client conformance scenarios together.
 
-The [migration guide](../operations/migration-guide.md) describes compatibility
+The [migration guide](../operations/migration-guide-older.md) describes compatibility
 and coordinated-upgrade requirements.
