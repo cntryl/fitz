@@ -318,8 +318,9 @@ API-edge session management:
   request is refused as BUSY before it is enqueued. Waiting is asynchronous, and
   a session waits for one frame at a time, which keeps its frames in order.
   The limits cover threads, not memory: frames that sessions send behind a
-  stalled one stay buffered and count against the transport byte budget that all
-  sessions share.
+  stalled one stay buffered, up to the
+  [transport limit](../operations/resource-limits.md#transport-byte-admission) of
+  their family, which leaves room for the other families.
 - The domains hold at most 448 of Tokio's 512 blocking threads. Session cleanup
   and MCP may take 32 each, so when every domain is stalled, authentication and
   admin requests can have to wait for a thread.

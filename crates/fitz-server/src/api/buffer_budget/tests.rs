@@ -1,56 +1,417 @@
 use super::*;
+use std::sync::atomic::Ordering::SeqCst;
+
+const KIB: usize = 1024;
+/// A session may hold 64 KiB in each direction, a family 576 KiB, the broker
+/// 1152 KiB, or 1728 KiB with required frames.
+const SESSION: usize = 64 * KIB;
+const LIMITS: fn() -> TransportLimits = || TransportLimits::new(SESSION, 512 * KIB);
+
+fn broker() -> Arc<BrokerBudget> {
+    Arc::new(BrokerBudget::new(LIMITS()))
+}
+
+fn session(broker: &Arc<BrokerBudget>, family: u32) -> BufferBudget {
+    let session = BufferBudget::new(broker.clone());
+    session.join_family(family);
+    session
+}
+
+/// A request, which may be refused.
+fn frame(bytes: usize) -> Bytes {
+    Bytes::from(vec![0; bytes])
+}
+
+/// Takes frames of `size` bytes until one is refused.
+fn fill(session: &BufferBudget, size: usize) -> Vec<Bytes> {
+    std::iter::from_fn(|| session.incoming(frame(size)).ok()).collect()
+}
+
+fn family_bytes(broker: &BrokerBudget, family: u32) -> usize {
+    broker.families.lock()[&family].load(Relaxed)
+}
+
+fn assert_nothing_held(broker: &BrokerBudget, sessions: &[BufferBudget]) {
+    assert_eq!(broker.held(), 0);
+    assert_eq!(broker.strangers.load(Relaxed), 0);
+    for (family, held) in broker.families.lock().iter() {
+        assert_eq!(held.load(Relaxed), 0, "family {family}");
+    }
+    for session in sessions {
+        assert_eq!(session.0.incoming.load(Relaxed), 0);
+        assert_eq!(session.0.outgoing.load(Relaxed), 0);
+    }
+}
 
 #[test]
-fn should_retain_byte_reservation_until_last_frame_slice_is_dropped() {
+fn should_hold_the_room_until_the_last_slice_of_a_frame_is_dropped() {
     // Arrange
-    let shared = Arc::new(Semaphore::new(8));
-    let budget = BufferBudget::new(shared.clone(), 8);
-    let frame = budget.wrap(Bytes::from_static(b"12345678")).unwrap();
-    let slice = frame.slice(1..2);
+    let broker = broker();
+    let session = session(&broker, 1);
+    let held = session.incoming(frame(SESSION)).unwrap();
+    let slice = held.slice(1..2);
 
     // Act
-    drop(frame);
-    let while_retained = budget.wrap(Bytes::from_static(b"x"));
+    drop(held);
+    let while_retained = session.incoming(frame(1));
     drop(slice);
-    let after_release = budget.wrap(Bytes::from_static(b"12345678"));
 
     // Assert
     assert!(while_retained.is_err());
-    assert!(after_release.is_ok());
-    assert_eq!(shared.available_permits(), 0);
+    assert_nothing_held(&broker, &[session]);
 }
 
 #[test]
-fn should_share_byte_admission_across_connections() {
+fn should_keep_the_room_for_replies_when_requests_fill_theirs() {
     // Arrange
-    let shared = Arc::new(Semaphore::new(8));
-    let first = BufferBudget::new(shared.clone(), 8);
-    let second = BufferBudget::new(shared, 8);
-    let frame = first.wrap(Bytes::from_static(b"12345678")).unwrap();
+    let session = session(&broker(), 1);
+    let _waiting = session.incoming(frame(SESSION)).unwrap();
 
     // Act
-    let refused = second.wrap(Bytes::from_static(b"x"));
-    drop(frame);
-    let recovered = second.wrap(Bytes::from_static(b"12345678"));
+    let request = session.incoming(frame(1));
+    let reply = session.outgoing(frame(SESSION), |_| true);
 
     // Assert
-    assert!(refused.is_err());
-    assert!(recovered.is_ok());
+    assert_eq!(request.unwrap_err(), SESSION_FULL);
+    assert!(reply.is_ok());
 }
 
 #[test]
-fn should_release_session_reservation_when_shared_admission_refuses_frame() {
+fn should_accept_small_frames_when_everything_is_full() {
     // Arrange
-    let shared = Arc::new(Semaphore::new(8));
-    let first = BufferBudget::new(shared.clone(), 8);
-    let second = BufferBudget::new(shared, 8);
-    let frame = first.wrap(Bytes::from_static(b"12345678")).unwrap();
-    assert!(second.wrap(Bytes::from_static(b"12345678")).is_err());
+    let broker = broker();
+    let _held: Vec<_> = (1..=40)
+        .map(|number| {
+            let busy = session(&broker, number % 4);
+            (0..4)
+                .map(|_| busy.outgoing(frame(SESSION / 4), |_| true).ok())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let stranger = BufferBudget::new(broker.clone());
 
     // Act
-    drop(frame);
-    let recovered = second.wrap(Bytes::from_static(b"12345678"));
+    let connect = stranger.incoming(frame(FLOOR_BYTES));
+    let hello = stranger.outgoing(frame(FLOOR_BYTES), |_| true);
+    let larger = stranger.outgoing(frame(1), |_| true);
 
     // Assert
-    assert!(recovered.is_ok());
+    assert!(broker.held() >= broker.limits.ceiling);
+    assert!(connect.is_ok());
+    assert!(hello.is_ok());
+    assert!(larger.is_err());
+}
+
+#[test]
+fn should_leave_room_beside_eight_busy_sessions_that_hold_as_much_as_before() {
+    // Arrange
+    let broker = broker();
+    let busy: Vec<_> = (0..8).map(|_| session(&broker, 1)).collect();
+
+    // Act
+    let held: Vec<_> = busy
+        .iter()
+        .map(|session| fill(session, SESSION / 4))
+        .collect();
+    let quiet = session(&broker, 1).incoming(frame(SESSION / 2));
+
+    // Assert
+    assert!(held.iter().all(|frames| frames.len() == 4));
+    assert!(quiet.is_ok());
+}
+
+#[test]
+fn should_give_equal_parts_to_sessions_that_stay_busy() {
+    // Arrange
+    let broker = broker();
+    let busy: Vec<_> = (0..17).map(|_| session(&broker, 1)).collect();
+    let mut held = vec![Vec::new(); busy.len()];
+
+    // Act
+    for _ in 0..200 {
+        for (session, held) in busy.iter().zip(&mut held) {
+            held.extend(session.incoming(frame(KIB)));
+        }
+    }
+
+    // Assert: 17 parts are taken and one is free, less the floors.
+    let part = 576 / 18;
+    for frames in &held {
+        assert!(
+            (part - 1..=part + FLOOR_BYTES / KIB + 1).contains(&frames.len()),
+            "{}",
+            frames.len()
+        );
+    }
+    assert!(session(&broker, 1).incoming(frame(20 * KIB)).is_ok());
+}
+
+#[test]
+fn should_leave_room_for_other_families_when_one_is_full() {
+    // Arrange
+    let broker = broker();
+    let _busy: Vec<_> = (0..64)
+        .map(|_| fill(&session(&broker, 1), 16 * KIB))
+        .collect();
+    let of_family = family_bytes(&broker, 1);
+
+    // Act
+    let quiet = fill(&session(&broker, 2), 16 * KIB);
+
+    // Assert
+    assert!(of_family > 512 * KIB && of_family < 576 * KIB + 16 * KIB);
+    assert_eq!(quiet.len(), 4);
+}
+
+#[test]
+fn should_accept_a_message_of_any_size_from_a_session_below_its_share() {
+    // Arrange
+    let broker = Arc::new(BrokerBudget::new(TransportLimits::new(SESSION, SESSION)));
+    let _others: Vec<_> = (0..4)
+        .map(|_| session(&broker, 1).incoming(frame(28 * KIB)).unwrap())
+        .collect();
+
+    // Act: the family holds 112 of its 128 KiB.
+    let first = session(&broker, 1).incoming(frame(SESSION));
+    let second = session(&broker, 1).incoming(frame(SESSION));
+
+    // Assert
+    assert!(first.is_ok());
+    assert_eq!(second.unwrap_err(), SHARED_FULL);
+    assert_eq!(broker.held(), 112 * KIB + SESSION);
+}
+
+#[test]
+fn should_refuse_required_frames_only_at_the_ceiling() {
+    // Arrange
+    let broker = broker();
+    let _busy: Vec<_> = (0..64)
+        .map(|_| fill(&session(&broker, 1), 16 * KIB))
+        .collect();
+    let result_of_a_worker = {
+        let mut bytes = vec![0; 16 * KIB];
+        bytes[..2].copy_from_slice(&303_u16.to_be_bytes());
+        Bytes::from(bytes)
+    };
+    let mut held = Vec::new();
+
+    // Act
+    let request = session(&broker, 1).incoming(frame(16 * KIB));
+    let result = session(&broker, 1).incoming(result_of_a_worker);
+    let notice = session(&broker, 1).outgoing(frame(16 * KIB), |_| false);
+    while let Ok(reply) = session(&broker, 1).outgoing(frame(16 * KIB), |_| true) {
+        held.push(reply);
+    }
+
+    // Assert
+    assert!(request.is_err());
+    assert!(result.is_ok());
+    assert!(notice.is_err());
+    assert!(broker.held() >= 1728 * KIB && broker.held() < 1728 * KIB + 16 * KIB);
+}
+
+#[test]
+fn should_give_back_the_family_room_of_a_frame_that_the_broker_refuses() {
+    // Arrange
+    let broker = broker();
+    let _busy: Vec<_> = (0..64)
+        .map(|number| fill(&session(&broker, 1 + number % 8), 16 * KIB))
+        .collect();
+    let quiet = session(&broker, 9);
+    let mut held = Vec::new();
+    while let Ok(reply) = session(&broker, 1).outgoing(frame(16 * KIB), |_| true) {
+        held.push(reply);
+    }
+
+    // Act
+    let refused = quiet.incoming(frame(16 * KIB));
+
+    // Assert
+    assert_eq!(refused.unwrap_err(), SHARED_FULL);
+    assert_eq!(family_bytes(&broker, 9), 0);
+    assert_eq!(quiet.0.incoming.load(Relaxed), 0);
+}
+
+/// Strangers hold less than the 512 KiB they could fill together when sessions
+/// had one shared limit: half of it, one message, and their floors.
+#[test]
+fn should_bound_what_connections_hold_before_they_authenticate() {
+    // Arrange
+    let broker = broker();
+    let strangers: Vec<_> = (0..64).map(|_| BufferBudget::new(broker.clone())).collect();
+    let message = 16 * KIB;
+
+    // Act
+    let held: Vec<_> = strangers
+        .iter()
+        .flat_map(|stranger| [fill(stranger, FLOOR_BYTES), fill(stranger, message)])
+        .collect();
+    let joined = session(&broker, 1).incoming(frame(SESSION));
+
+    // Assert
+    assert!(broker.held() <= 256 * KIB + message);
+    assert!(joined.is_ok());
+    drop((held, joined));
+    assert_nothing_held(&broker, &strangers);
+}
+
+/// The frame counts among the strangers until it is dropped.
+#[test]
+fn should_release_a_frame_where_it_was_counted_when_the_session_joins_meanwhile() {
+    // Arrange
+    let broker = broker();
+    let session = BufferBudget::new(broker.clone());
+    let waiting = session.incoming(frame(SESSION / 2)).unwrap();
+
+    // Act
+    session.join_family(1);
+    let after = session.incoming(frame(SESSION / 2)).unwrap();
+    let of_family = family_bytes(&broker, 1);
+    drop((waiting, after));
+
+    // Assert
+    assert_eq!(of_family, SESSION / 2);
+    assert_nothing_held(&broker, &[session]);
+}
+
+#[test]
+fn should_start_no_request_for_a_session_with_unread_replies_while_its_family_is_full() {
+    // Arrange
+    let broker = broker();
+    let slow = session(&broker, 1);
+    let unread = slow.outgoing(frame(FLOOR_BYTES + 1), |_| true).unwrap();
+    let alone = slow.has_room_for_replies();
+    let busy: Vec<_> = (0..64)
+        .map(|_| fill(&session(&broker, 1), 16 * KIB))
+        .collect();
+
+    // Act
+    let while_full = slow.has_room_for_replies();
+    let quiet = session(&broker, 1).has_room_for_replies();
+    drop(unread);
+    let after_reading = slow.has_room_for_replies();
+
+    // Assert
+    assert!(alone);
+    assert!(!while_full);
+    assert!(quiet);
+    assert!(after_reading);
+    drop(busy);
+    assert_nothing_held(&broker, &[slow]);
+}
+
+/// How a thread that holds frames gets rid of them.
+fn end(frame: Bytes, random: u64, others: &crossbeam_channel::Sender<Bytes>) {
+    match random % 4 {
+        0 => drop(frame),
+        // The last owner is a slice in another thread.
+        1 => {
+            let _ = others.send(frame.slice(frame.len() / 2..));
+        }
+        // Unwinding drops it. This panic does not reach the hook that prints.
+        2 => {
+            let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                let _held = frame;
+                std::panic::resume_unwind(Box::new("unwinds"));
+            }));
+            assert!(unwound.is_err());
+        }
+        // The task that owns it is aborted before it ends.
+        _ => {
+            let runtime = tokio::runtime::Handle::current();
+            let task = runtime.spawn(async move {
+                let _held = frame;
+                std::future::pending::<()>().await;
+            });
+            task.abort();
+        }
+    }
+}
+
+/// Eight threads share sessions of three families and of nobody. Each count is
+/// checked after every step, so a sum that was too large for a moment fails.
+async fn use_from_many_threads(any_required: bool) {
+    const LARGEST: usize = 24 * KIB;
+    let broker = broker();
+    let sessions: Vec<_> = (0..24)
+        .map(|number| match number % 4 {
+            0 => BufferBudget::new(broker.clone()),
+            family => session(&broker, family),
+        })
+        .collect();
+    let (others, dropped_elsewhere) = crossbeam_channel::bounded::<Bytes>(64);
+    let refused = Arc::new(AtomicUsize::new(0));
+    let limit = if any_required {
+        broker.limits.ceiling
+    } else {
+        broker.limits.broker
+    };
+
+    let threads: Vec<_> = (0..8_u64)
+        .map(|thread| {
+            let (broker, sessions, others) = (broker.clone(), sessions.clone(), others.clone());
+            let (elsewhere, refused) = (dropped_elsewhere.clone(), refused.clone());
+            tokio::task::spawn_blocking(move || {
+                let mut random = 0x9E37_79B9_7F4A_7C15 ^ thread;
+                let mut held = std::collections::VecDeque::new();
+                for _ in 0..20_000 {
+                    // xorshift64
+                    random ^= random << 13;
+                    random ^= random >> 7;
+                    random ^= random << 17;
+                    let session = &sessions[usize::try_from(random % 24).unwrap()];
+                    let bytes = frame(usize::try_from(random >> 8).unwrap() % LARGEST);
+                    let required = any_required && random & (1 << 40) != 0;
+                    let taken = if random & (1 << 41) == 0 && !required {
+                        session.incoming(bytes)
+                    } else {
+                        session.outgoing(bytes, |_| required)
+                    };
+                    match taken {
+                        Ok(frame) => held.push_back(frame),
+                        Err(_) => drop(refused.fetch_add(1, SeqCst)),
+                    }
+                    assert!(broker.held() < limit + LARGEST);
+                    for held in broker.families.lock().values() {
+                        assert!(any_required || held.load(Relaxed) < 576 * KIB + LARGEST);
+                    }
+                    assert!(session.0.incoming.load(Relaxed) <= SESSION);
+                    assert!(session.0.outgoing.load(Relaxed) <= SESSION);
+                    while held.len() > 24 {
+                        end(held.pop_front().unwrap(), random >> 42, &others);
+                    }
+                    while elsewhere.len() > 32 {
+                        drop(elsewhere.try_recv());
+                    }
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.await.unwrap();
+    }
+    while dropped_elsewhere.try_recv().is_ok() {}
+    // Aborted tasks drop what they own soon after.
+    for _ in 0..1_000 {
+        let frames_left = |session: &BufferBudget| Arc::strong_count(&session.0) > 1;
+        if !sessions.iter().any(frames_left) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+
+    assert!(refused.load(SeqCst) > 0, "the limits were never reached");
+    assert_nothing_held(&broker, &sessions);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn should_give_back_every_byte_once_however_requests_end() {
+    // Arrange, Act, Assert
+    use_from_many_threads(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn should_give_back_every_byte_once_however_replies_end() {
+    // Arrange, Act, Assert
+    use_from_many_threads(true).await;
 }

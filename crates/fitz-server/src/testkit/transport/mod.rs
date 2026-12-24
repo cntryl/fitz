@@ -11,6 +11,8 @@ pub use clients_and_frames::{
     generate_test_jwt, generate_test_jwt_for_family, FrameBuilder, FrameParser, TestClient,
     TestWebSocketClient,
 };
+#[doc(hidden)]
+pub use server::StalledDomain;
 pub use server::TestServer;
 #[doc(hidden)]
 pub use stream_commit::BlockedStreamCommit;

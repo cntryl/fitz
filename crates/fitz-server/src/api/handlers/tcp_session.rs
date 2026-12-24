@@ -206,9 +206,10 @@ fn spawn_tcp_frame_task(
                 return Err(error.to_string());
             }
 
-            if context.ingress.get_session_info(context.session_id).is_some_and(|session| session.authenticated) {
+            if let Some(session) = context.ingress.get_session_info(context.session_id).filter(|session| session.authenticated) {
                 drop(pending_connect.take());
                 authenticated = true;
+                context.outbound_sink.join_family(session.route_family);
             }
 
             maybe_rebind_tcp_inbox(

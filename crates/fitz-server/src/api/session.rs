@@ -12,6 +12,9 @@ use tracing::{trace, warn};
 #[cfg(test)]
 #[path = "session_receive_timestamps.rs"]
 mod receive_timestamps;
+#[cfg(test)]
+#[path = "session_unread_replies.rs"]
+mod unread_replies;
 
 pub(super) fn is_stale_session_frame_error(error: &SessionError) -> bool {
     matches!(
@@ -133,18 +136,18 @@ fn decode_frame_or_reject(
     }
 }
 
-/// Answer a request that found no free in-flight slot.
+/// Answer a request that the session may not start now.
 fn refuse_busy(
     session: &Session,
     message: &ChannelMessage,
     outbound: &crate::api::outbound::SessionOutboundSink,
     operation: Option<&Operation>,
+    reason: &str,
 ) -> Result<(), SessionError> {
     let code = crate::protocol::error_codes::protocol::ERR_BUSY;
     if let Some(operation) = operation {
         operation.finish(Outcome::Error(code));
     }
-    let reason = "connection max_in_flight reached; request was not accepted";
     let (kind, correlation, body) = if message.msg_type.as_u16() == 302 {
         let id = crate::protocol::rpc_codec::extract_request_correlation_id(&message.payload)
             .map_err(SessionError::IngressClose)?;
@@ -201,14 +204,14 @@ async fn process_frame(
             session.release_channel(channel);
             return Err(SessionError::IngressClose(reason.to_owned()));
         }
-        let admitted = outbound.connection.admit(&message);
+        let admitted = outbound.admit(&message);
         telemetry = request_telemetry::begin(&message);
         let operation = telemetry
             .as_ref()
             .and_then(|context| context.operation.as_ref());
-        if !admitted {
+        if let Err(reason) = admitted {
             session.release_channel(channel);
-            return refuse_busy(session, &message, outbound, operation);
+            return refuse_busy(session, &message, outbound, operation, reason);
         }
         if let Some(operation) = operation {
             outbound.connection.trace(&message, operation);

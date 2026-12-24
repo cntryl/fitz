@@ -1,67 +1,338 @@
-//! Byte admission for transport-owned frames, shared across both listeners.
+//! Room for the frames that both listeners hold in memory: incoming ones that
+//! wait for their session, and outgoing ones that wait for their client.
 //!
-//! Reservations follow `Bytes` clones and slices until their final owner drops.
-//! This bounds queued/in-flight frame bytes, not storage or parser workspaces.
+//! [`TransportLimits`] has every limit, and docs/operations/resource-limits.md
+//! has them in a table.
+//!
+//! Everybody takes room by one rule: only while they hold less than what is
+//! still free. A single busy holder thus leaves room for a quiet one beside it,
+//! and holders that stay busy end up with equal parts, one of which stays free.
+//! Notice bounds its waiting publishes in the same way.
+//!
+//! A reservation follows the `Bytes` and is given back when the last clone or
+//! slice is dropped, so nothing that ends a session can forget it. This bounds
+//! frame bytes, not storage or parser workspaces.
 
 use bytes::Bytes;
-use std::sync::Arc;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use parking_lot::Mutex;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, OnceLock};
 
-pub(super) const SESSION_BUFFER_BYTES: usize = 8 * 1024 * 1024;
-pub(super) const TRANSPORT_BUFFER_BYTES: usize = 64 * 1024 * 1024;
+/// Each direction of a session may always hold this much, so CONNECT, small
+/// requests and their answers pass when everything else is full. It also holds
+/// the refusals of all requests that a session may have in flight.
+///
+/// These bytes are not in the counts that sessions share.
+pub(crate) const FLOOR_BYTES: usize = 8 * 1024;
 
-#[derive(Clone, Debug)]
-pub(crate) struct BufferBudget {
-    shared: Arc<Semaphore>,
-    session: Arc<Semaphore>,
+const SESSION_FULL: &str = "session transport byte budget exhausted";
+const SHARED_FULL: &str = "shared transport byte budget exhausted";
+
+/// How many bytes may be held, floors not included.
+///
+/// Room is taken for whole messages: whoever is below a limit may exceed it by
+/// one message. Only `direction` is never exceeded.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TransportLimits {
+    /// By one direction of one session. Requests that wait thus never take the
+    /// room of the session's own replies.
+    direction: usize,
+    /// By all connections together that have not authenticated yet.
+    strangers: usize,
+    /// By all sessions of one route family.
+    family: usize,
+    /// By the whole broker.
+    broker: usize,
+    /// By the whole broker, for frames that may exceed the limits of the family
+    /// and the broker because refusing them would cost a session its connection.
+    ceiling: usize,
 }
 
-impl BufferBudget {
-    pub(crate) fn new(shared: Arc<Semaphore>, session_bytes: usize) -> Self {
+impl TransportLimits {
+    pub(crate) fn for_message_limit(max_message_bytes: usize) -> Self {
+        let two_messages = max_message_bytes.saturating_mul(2);
+        Self::new(
+            two_messages.max(8 * 1024 * 1024),
+            two_messages.max(64 * 1024 * 1024),
+        )
+    }
+
+    /// `direction` for each direction of a session, and enough for one family to
+    /// fill `shared` and still leave the part of one more session free.
+    pub(crate) fn new(direction: usize, shared: usize) -> Self {
+        let family = shared.saturating_add(direction);
+        let broker = family.saturating_mul(2);
         Self {
-            shared,
-            session: Arc::new(Semaphore::new(session_bytes)),
+            direction,
+            strangers: shared / 2,
+            family,
+            broker,
+            ceiling: broker.saturating_add(family),
+        }
+    }
+}
+
+/// What all sessions of the broker hold together.
+#[derive(Debug)]
+pub(crate) struct BrokerBudget {
+    limits: TransportLimits,
+    held: AtomicUsize,
+    strangers: AtomicUsize,
+    families: Mutex<HashMap<u32, Arc<AtomicUsize>>>,
+}
+
+impl BrokerBudget {
+    pub(crate) fn new(limits: TransportLimits) -> Self {
+        Self {
+            limits,
+            held: AtomicUsize::new(0),
+            strangers: AtomicUsize::new(0),
+            families: Mutex::default(),
         }
     }
 
-    pub(crate) fn wrap(&self, bytes: Bytes) -> Result<Bytes, &'static str> {
-        let count = u32::try_from(bytes.len()).map_err(|_| "frame byte count exceeds u32")?;
-        let session = self
-            .session
-            .clone()
-            .try_acquire_many_owned(count)
-            .map_err(|_| "session transport byte budget exhausted")?;
-        let shared = self
-            .shared
-            .clone()
-            .try_acquire_many_owned(count)
-            .map_err(|_| "shared transport byte budget exhausted")?;
-        Ok(Bytes::from_owner(BudgetedFrame {
-            bytes,
-            _session: session,
-            _shared: shared,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn held(&self) -> usize {
+        self.held.load(Relaxed)
+    }
+}
+
+/// What one session holds. All clones count together.
+#[derive(Clone, Debug)]
+pub(crate) struct BufferBudget(Arc<SessionAccount>);
+
+#[derive(Debug)]
+struct SessionAccount {
+    /// A copy, so that small frames do not touch what all sessions share.
+    limits: TransportLimits,
+    broker: Arc<BrokerBudget>,
+    /// What the session's family holds. Empty until the session authenticates.
+    family: OnceLock<Arc<AtomicUsize>>,
+    incoming: AtomicUsize,
+    outgoing: AtomicUsize,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Direction {
+    Incoming,
+    Outgoing,
+}
+
+/// Where a frame counts besides its session.
+#[derive(Clone, Copy, Debug)]
+enum Share {
+    Floor,
+    Strangers,
+    Family,
+}
+
+impl SessionAccount {
+    fn held(&self, direction: Direction) -> &AtomicUsize {
+        match direction {
+            Direction::Incoming => &self.incoming,
+            Direction::Outgoing => &self.outgoing,
+        }
+    }
+
+    /// Where the session's frames count now, and the limit there.
+    fn share(&self) -> (Share, &AtomicUsize, usize) {
+        self.family.get().map_or(
+            (
+                Share::Strangers,
+                &self.broker.strangers,
+                self.limits.strangers,
+            ),
+            |family| (Share::Family, family, self.limits.family),
+        )
+    }
+}
+
+impl BufferBudget {
+    pub(crate) fn new(broker: Arc<BrokerBudget>) -> Self {
+        Self(Arc::new(SessionAccount {
+            limits: broker.limits,
+            broker,
+            family: OnceLock::new(),
+            incoming: AtomicUsize::new(0),
+            outgoing: AtomicUsize::new(0),
         }))
+    }
+
+    /// Counts the frames of a session that has authenticated in its family.
+    pub(crate) fn join_family(&self, family: u32) {
+        self.0.family.get_or_init(|| {
+            self.0
+                .broker
+                .families
+                .lock()
+                .entry(family)
+                .or_default()
+                .clone()
+        });
+    }
+
+    /// Takes room for a frame from the client.
+    pub(crate) fn incoming(&self, frame: Bytes) -> Result<Bytes, &'static str> {
+        self.hold(Direction::Incoming, frame, finishes_work)
+    }
+
+    /// Takes room for a frame to the client. If `required` says so, only the
+    /// session's own limit and the ceiling can refuse it.
+    pub(crate) fn outgoing(
+        &self,
+        frame: Bytes,
+        required: impl FnOnce(&[u8]) -> bool,
+    ) -> Result<Bytes, &'static str> {
+        self.hold(Direction::Outgoing, frame, required)
+    }
+
+    /// Whether the broker should start another request of this session. While
+    /// its family or the broker is full, a session that has not read the last
+    /// replies gets no more of them.
+    pub(crate) fn has_room_for_replies(&self) -> bool {
+        let held = self.0.outgoing.load(Relaxed);
+        if held <= FLOOR_BYTES {
+            return true;
+        }
+        let (_, family, limit) = self.0.share();
+        let of_family = family.load(Relaxed);
+        let of_broker = self.0.broker.held.load(Relaxed);
+        held + of_family < limit && of_family + of_broker < self.0.limits.broker
+    }
+
+    fn hold(
+        &self,
+        direction: Direction,
+        frame: Bytes,
+        required: impl FnOnce(&[u8]) -> bool,
+    ) -> Result<Bytes, &'static str> {
+        let reservation = self.reserve(direction, frame.len(), || required(&frame))?;
+        Ok(Bytes::from_owner(HeldFrame {
+            bytes: frame,
+            _reservation: reservation,
+        }))
+    }
+
+    /// Takes `bytes` from the session, its family and the broker.
+    ///
+    /// Each count is checked and raised in one step, so it exceeds its own limit
+    /// by at most one message, whatever other threads do. The three steps
+    /// together are not one. Between them, the counts taken from one level can
+    /// be out of date when the next one uses them. That can make a share a
+    /// little larger or smaller than an equal part, but not break a limit. A
+    /// frame that is refused by the broker also counts in its family for a
+    /// moment, which can refuse another one. Required frames ignore that count,
+    /// so it never costs a session its connection.
+    fn reserve(
+        &self,
+        direction: Direction,
+        bytes: usize,
+        required: impl FnOnce() -> bool,
+    ) -> Result<Reservation, &'static str> {
+        let account = &*self.0;
+        let limits = &account.limits;
+        let held = account
+            .held(direction)
+            .try_update(Relaxed, Relaxed, |held| {
+                held.checked_add(bytes)
+                    .filter(|total| *total <= limits.direction)
+            })
+            .map_err(|_| SESSION_FULL)?;
+        // From here on, dropping the reservation gives back what was taken.
+        let mut reservation = Reservation {
+            account: self.0.clone(),
+            direction,
+            bytes,
+            share: Share::Floor,
+        };
+        if held + bytes <= FLOOR_BYTES {
+            return Ok(reservation);
+        }
+
+        let required = required();
+        let (share, family, family_limit) = account.share();
+        let of_family = family
+            .try_update(Relaxed, Relaxed, |of_family| {
+                (required || held + of_family < family_limit).then_some(of_family + bytes)
+            })
+            .map_err(|_| SHARED_FULL)?;
+        account
+            .broker
+            .held
+            .try_update(Relaxed, Relaxed, |of_broker| {
+                let fits = if required {
+                    of_broker < limits.ceiling
+                } else {
+                    of_family + of_broker < limits.broker
+                };
+                fits.then_some(of_broker + bytes)
+            })
+            .map_err(|_| {
+                family.fetch_sub(bytes, Relaxed);
+                SHARED_FULL
+            })?;
+        reservation.share = share;
+        Ok(reservation)
     }
 }
 
 impl Default for BufferBudget {
     fn default() -> Self {
-        Self::new(
-            Arc::new(Semaphore::new(TRANSPORT_BUFFER_BYTES)),
-            SESSION_BUFFER_BYTES,
-        )
+        Self::new(Arc::new(BrokerBudget::new(
+            TransportLimits::for_message_limit(0),
+        )))
     }
 }
 
-struct BudgetedFrame {
-    bytes: Bytes,
-    _session: OwnedSemaphorePermit,
-    _shared: OwnedSemaphorePermit,
+/// Whether the frame reports work that the broker waits for: an RPC RESPONSE
+/// (303), or a cancellation or its acknowledgement (304). Refusing one would
+/// lose a result, and accepting it lets the broker free memory.
+fn finishes_work(frame: &[u8]) -> bool {
+    matches!(
+        frame.first_chunk().map(|kind| u16::from_be_bytes(*kind)),
+        Some(303 | 304)
+    )
 }
 
-impl AsRef<[u8]> for BudgetedFrame {
+struct HeldFrame {
+    bytes: Bytes,
+    _reservation: Reservation,
+}
+
+impl AsRef<[u8]> for HeldFrame {
     fn as_ref(&self) -> &[u8] {
         &self.bytes
+    }
+}
+
+/// Room that was taken. Dropping it gives the room back.
+struct Reservation {
+    account: Arc<SessionAccount>,
+    direction: Direction,
+    bytes: usize,
+    share: Share,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        let Self {
+            account,
+            direction,
+            bytes,
+            share,
+        } = self;
+        let shared = match share {
+            Share::Floor => None,
+            Share::Strangers => Some(&account.broker.strangers),
+            // A session stays in the family it joined.
+            Share::Family => account.family.get().map(|family| &**family),
+        };
+        if let Some(shared) = shared {
+            account.broker.held.fetch_sub(*bytes, Relaxed);
+            shared.fetch_sub(*bytes, Relaxed);
+        }
+        account.held(*direction).fetch_sub(*bytes, Relaxed);
     }
 }
 

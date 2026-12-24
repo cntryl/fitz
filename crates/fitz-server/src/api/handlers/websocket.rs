@@ -587,13 +587,14 @@ async fn process_websocket_frames(
             break Err(reason);
         }
 
-        if context
+        if let Some(session) = context
             .ingress
             .get_session_info(context.session_id)
-            .is_some_and(|session| session.authenticated)
+            .filter(|session| session.authenticated)
         {
             drop(context.pending_connect.take());
             authenticated = true;
+            context.sink.join_family(session.route_family);
         }
 
         if let Some(updated_route_family) = context.ingress.get_route_family(context.session_id) {

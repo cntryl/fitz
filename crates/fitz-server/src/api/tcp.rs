@@ -170,7 +170,7 @@ impl TcpHandler {
             // payload directly so the hot path does not clone frame bytes.
             let record = buffer.split_to(4 + len).freeze();
             let frame = record.slice(4..);
-            let Ok(frame) = self.buffer_budget.wrap(frame.clone()) else {
+            let Ok(frame) = self.buffer_budget.incoming(frame.clone()) else {
                 self.reject_unqueued_frame(&frame)?;
                 continue;
             };

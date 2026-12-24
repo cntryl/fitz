@@ -41,7 +41,7 @@ where
                 if frame.len() > context.config.max_frame_size {
                     return Err("WebSocket frame exceeds configured message limit".to_owned());
                 }
-                let Ok(frame) = context.budget.wrap(frame.clone()) else {
+                let Ok(frame) = context.budget.incoming(frame.clone()) else {
                     context
                         .sink
                         .reject_unqueued_frame(context.session_id, &frame)?;
