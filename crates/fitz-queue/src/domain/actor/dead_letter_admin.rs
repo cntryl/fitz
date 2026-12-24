@@ -1,7 +1,7 @@
 //! Dead-letter administration and delayed-message promotion.
 
 use super::{
-    DelayedMessage, MessageId, QueueActor, QueueState, Reverse, QUEUE_IDLE_HORIZON,
+    DelayedMessage, MessageId, QueueActor, QueueCommit, QueueState, Reverse, QUEUE_IDLE_HORIZON,
     QUEUE_STORAGE_RETRY_BACKOFF,
 };
 
@@ -56,28 +56,34 @@ impl QueueActor {
             )
             .map_err(|e| format!("Failed to begin replay tx for message {id}: {e:?}"))?;
 
-        self.write_record_as_split(&mut txn, id, &record)?;
-        txn.delete(self.dlq_index_key(dead_lettered_at_ms, id))
-            .map_err(|e| format!("Failed to delete queue DLQ index for message {id}: {e:?}"))?;
-        txn.put(
-            self.ready_range_key(ready_shard, ready_range.next),
-            Self::encode_ready_range_value(ready_range),
-            None,
-        )
-        .map_err(|e| format!("Failed to write queue ready index for message {id}: {e:?}"))?;
-        txn.put(
-            self.persistence.recovery.index_meta_key.clone(),
-            Self::encode_index_meta(
-                self.next_id_limit,
-                Self::usize_to_u64(self.persisted_ready_count.saturating_add(1)),
-                Self::usize_to_u64(self.persisted_delayed.len()),
-                self.min_persisted_delayed_visibility_ms(),
-            ),
-            None,
-        )
-        .map_err(|e| format!("Failed to update queue index meta for message {id}: {e:?}"))?;
+        let prepare = |txn: &mut super::recovery_store::QueueTransaction| {
+            self.write_record_as_split(txn, id, &record)?;
+            txn.delete(self.dlq_index_key(dead_lettered_at_ms, id))
+                .map_err(|e| format!("Failed to delete queue DLQ index for message {id}: {e:?}"))?;
+            txn.put(
+                self.ready_range_key(ready_shard, ready_range.next),
+                Self::encode_ready_range_value(ready_range),
+                None,
+            )
+            .map_err(|e| format!("Failed to write queue ready index for message {id}: {e:?}"))?;
+            txn.put(
+                self.persistence.recovery.index_meta_key.clone(),
+                Self::encode_index_meta(
+                    self.next_id_limit,
+                    Self::usize_to_u64(self.persisted_ready_count.saturating_add(1)),
+                    Self::usize_to_u64(self.persisted_delayed.len()),
+                    self.min_persisted_delayed_visibility_ms(),
+                ),
+                None,
+            )
+            .map_err(|e| format!("Failed to update queue index meta for message {id}: {e:?}"))
+        };
+        prepare(&mut txn)?;
         txn.commit()
-            .map_err(|e| format!("Failed to commit replay tx for message {id}: {e:?}"))?;
+            .or_else(|error| {
+                self.retry_without_trace_contexts(&error, QueueCommit::Reserve, prepare)
+            })
+            .map_err(|e| format!("Failed to commit replay tx for message {id}: {e}"))?;
 
         self.remove_persisted_dlq(id);
         self.cache_record_state(id, &record);

@@ -120,6 +120,7 @@ impl QueueActor {
         mut prepare: impl FnMut(&mut QueueTransaction) -> Result<(), String>,
     ) -> Result<(), QueueMutationError> {
         let deadline = Instant::now() + budget;
+        let mut with_trace_contexts = self.may_have_trace_contexts;
         loop {
             match Self::commit_transaction_with_pressure_wait(
                 txn,
@@ -127,6 +128,10 @@ impl QueueActor {
                 deadline.saturating_duration_since(Instant::now()),
             ) {
                 Ok(()) => return Ok(()),
+                // They are optional, and the message may fit without them.
+                Err(error) if error.is_too_large() && with_trace_contexts => {
+                    with_trace_contexts = false;
+                }
                 Err(error)
                     if error.is_l0_admission_rejection(self.queue_key.family.id())
                         && Instant::now() < deadline =>
@@ -137,15 +142,6 @@ impl QueueActor {
                     fitz_core::observability::counter_inc(
                         crate::domain::metrics::METRIC_L0_ADMISSION_RETRIES_TOTAL,
                     );
-                    txn = super::ack_timing::measure(
-                        matches!(commit, QueueCommit::Ack),
-                        super::ack_timing::Phase::Preparation,
-                        || {
-                            let mut txn = self.begin_mutation_transaction()?;
-                            prepare(&mut txn)?;
-                            Ok::<_, QueueMutationError>(txn)
-                        },
-                    )?;
                 }
                 Err(error) => {
                     if error.is_admission_pressure(self.queue_key.family.id())
@@ -158,6 +154,37 @@ impl QueueActor {
                     return Err(QueueMutationError::from(error));
                 }
             }
+            txn = super::ack_timing::measure(
+                matches!(commit, QueueCommit::Ack),
+                super::ack_timing::Phase::Preparation,
+                || {
+                    let mut txn = self.begin_mutation_transaction()?;
+                    if !with_trace_contexts {
+                        txn.leave_out_trace_contexts();
+                    }
+                    prepare(&mut txn)?;
+                    Ok::<_, QueueMutationError>(txn)
+                },
+            )?;
         }
+    }
+
+    /// Repeat a mutation without trace contexts, if storage found it too large.
+    /// Any other `error` stays.
+    pub(super) fn retry_without_trace_contexts(
+        &self,
+        error: &QueueStoreError,
+        commit: QueueCommit,
+        prepare: impl FnOnce(&mut QueueTransaction) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if !error.is_too_large() || !self.may_have_trace_contexts {
+            return Err(format!("{error:?}"));
+        }
+        let mut txn = self
+            .begin_mutation_transaction()
+            .map_err(|error| error.to_string())?;
+        txn.leave_out_trace_contexts();
+        prepare(&mut txn)?;
+        Self::commit_transaction(txn, commit).map_err(|error| format!("{error:?}"))
     }
 }

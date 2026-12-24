@@ -1,6 +1,7 @@
 //! The optional trace context row of a message.
 
 use super::*;
+use crate::domain::actor::recovery_store::QueueStore;
 use crate::domain::retention::QueueRetention;
 use fitz_core::protocol::wire3::extensions::TraceContextList;
 
@@ -291,6 +292,82 @@ fn should_keep_the_trace_context_of_a_replayed_dead_letter_past_the_dead_letter_
     assert_eq!(replayed, Ok(true));
     // Storage counts the TTL of a row in real time.
     std::thread::sleep(Duration::from_millis(2_100));
+    let messages = reserve(&mut actor);
+    assert_eq!(listed(&actor, &messages), Some(only(0)));
+}
+
+/// Storage refuses the next write for its size, as in cloud mode.
+fn refuse_next_write_for_its_size() {
+    let refusal = "transaction needs 9 WAL replay bytes; recovery replays at most 8 bytes";
+    let refusal = cntryl_midge::MidgeError::ResourceLimit(refusal.to_string());
+    QueueStore::fail_next_commit_for_tests(refusal);
+}
+
+#[test]
+fn should_accept_a_message_whose_trace_context_is_too_large_for_storage() {
+    // Arrange
+    let fixture = Fixture::new();
+    let mut actor = fixture.load();
+    refuse_next_write_for_its_size();
+
+    // Act
+    send(&mut actor, b"job", Some(TRACE));
+
+    // Assert
+    assert_eq!(fixture.rows(QUEUE_KEY_FAMILY_BODY).len(), 1);
+    assert_eq!(fixture.rows(QUEUE_KEY_FAMILY_TRACE_CONTEXT).len(), 0);
+}
+
+#[test]
+fn should_refuse_a_message_that_is_too_large_for_storage_without_a_trace_context() {
+    // Arrange
+    let fixture = Fixture::new();
+    let mut actor = fixture.load();
+    refuse_next_write_for_its_size();
+
+    // Act
+    let response = actor.handle_send_with_trace_context(Bytes::new(), None, None, None);
+
+    // Assert
+    assert!(matches!(response, QueueResponse::Error { .. }));
+    assert_eq!(fixture.rows(QUEUE_KEY_FAMILY_BODY).len(), 0);
+}
+
+#[test]
+fn should_dead_letter_a_message_whose_trace_context_is_too_large_for_storage() {
+    // Arrange
+    let mut fixture = Fixture::new();
+    fixture.retention.dlq_seconds = Some(3_600);
+    let mut actor = fixture.load();
+    send(&mut actor, b"job", Some(TRACE));
+    reserve(&mut actor);
+    fixture.clock.advance(Duration::from_secs(31));
+    refuse_next_write_for_its_size();
+
+    // Act
+    actor.process_expired_timers();
+
+    // Assert
+    assert_eq!(actor.live_counts().dead_letters, 1);
+}
+
+#[test]
+fn should_replay_a_dead_letter_whose_trace_context_is_too_large_for_storage() {
+    // Arrange
+    let fixture = Fixture::new();
+    let mut actor = fixture.load();
+    send(&mut actor, b"job", Some(TRACE));
+    let id = reserve(&mut actor)[0].id;
+    fixture.clock.advance(Duration::from_secs(31));
+    actor.process_expired_timers();
+    refuse_next_write_for_its_size();
+
+    // Act
+    let replayed = actor.replay_dead_letter(id);
+
+    // Assert
+    assert_eq!(replayed, Ok(true));
+    // The write that failed would have stored the same value again.
     let messages = reserve(&mut actor);
     assert_eq!(listed(&actor, &messages), Some(only(0)));
 }

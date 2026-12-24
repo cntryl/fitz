@@ -33,6 +33,7 @@ pub(crate) struct QueueTransaction {
     engine: fitz_storage::storage::FitzStorageEngine,
     family: u32,
     read_only: bool,
+    leaves_out_trace_contexts: bool,
     writes: unsettled_writes::WriteTracker,
     stall: StorageStall,
 }
@@ -117,6 +118,14 @@ impl QueueStoreError {
                 .is_some_and(|error| is_memory_admission_rejection(error, family))
     }
 
+    /// Whether storage never accepts a transaction of this size. It applied
+    /// nothing.
+    pub(super) fn is_too_large(&self) -> bool {
+        self.midge_error
+            .as_ref()
+            .is_some_and(fitz_storage::storage::write_admission::is_transaction_size_rejection)
+    }
+
     pub(super) fn is_timeout(&self) -> bool {
         matches!(
             self.midge_error.as_ref(),
@@ -182,6 +191,7 @@ impl QueueStore {
                 engine: self.engine.clone(),
                 family,
                 read_only,
+                leaves_out_trace_contexts: false,
                 writes: self.writes.clone(),
                 stall: self.stall.clone(),
             })
@@ -285,6 +295,15 @@ impl From<fitz_storage::storage::FitzStorageEngine> for QueueStore {
 }
 
 impl QueueTransaction {
+    /// Write no trace contexts, because storage found them too large.
+    pub(super) fn leave_out_trace_contexts(&mut self) {
+        self.leaves_out_trace_contexts = true;
+    }
+
+    pub(super) fn leaves_out_trace_contexts(&self) -> bool {
+        self.leaves_out_trace_contexts
+    }
+
     pub(super) fn get(&self, key: &[u8]) -> Result<Option<Bytes>, QueueStoreError> {
         self.inner.get(key).map_err(QueueStoreError::from_midge)
     }

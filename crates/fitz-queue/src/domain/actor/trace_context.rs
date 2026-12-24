@@ -57,7 +57,8 @@ impl QueueActor {
         stored
     }
 
-    /// Store the trace context of a new message, if it has one.
+    /// Store the trace context of a new message, if it has one and `txn` has
+    /// room for it.
     pub(super) fn write_trace_context(
         &self,
         txn: &mut QueueTransaction,
@@ -65,7 +66,7 @@ impl QueueActor {
         record: &QueueRecord,
         trace_context: Option<&Bytes>,
     ) -> Result<(), QueueStoreError> {
-        let Some(value) = trace_context else {
+        let Some(value) = trace_context.filter(|_| !txn.leaves_out_trace_contexts()) else {
             return Ok(());
         };
         txn.put(
@@ -76,14 +77,14 @@ impl QueueActor {
     }
 
     /// Give a stored trace context the retention of a message whose body gets
-    /// a new one.
+    /// a new one. If `txn` has no room for it, it keeps the one it has.
     pub(super) fn retain_trace_context(
         &self,
         txn: &mut QueueTransaction,
         id: MessageId,
         ttl: Option<u64>,
     ) -> Result<(), QueueStoreError> {
-        if !self.may_have_trace_contexts {
+        if !self.may_have_trace_contexts || txn.leaves_out_trace_contexts() {
             return Ok(());
         }
         let key = self.trace_context_key(id);

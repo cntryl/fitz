@@ -2,8 +2,8 @@
 
 use super::{
     decode_cached_response, encode_cached_response, obs, Clock, DlqReason, Duration, Inflight,
-    InflightExpiry, Instant, MessageId, PersistedIndexMutationPlan, QueueActor, QueueRecord,
-    QueueResponse, QueueState, Reverse,
+    InflightExpiry, Instant, MessageId, PersistedIndexMutationPlan, QueueActor, QueueCommit,
+    QueueRecord, QueueResponse, QueueState, Reverse,
 };
 #[cfg(any(test, feature = "test-support", feature = "benchkit"))]
 use super::{FxBuildHasher, HashMap, HashSet, PersistedReadyMutation, ReadyRange, VecDeque};
@@ -331,10 +331,16 @@ impl QueueActor {
                 super::recovery_store::QueueTransactionMode::ReadWrite,
             )
             .map_err(|error| format!("Failed to begin ready diversion for {id}: {error:?}"))?;
-        self.write_dead_letter_record(&mut txn, id, &record)?;
-        self.write_index_mutation_plan(&mut txn, id, index_plan, Some(&record))?;
+        let prepare = |txn: &mut super::recovery_store::QueueTransaction| {
+            self.write_dead_letter_record(txn, id, &record)?;
+            self.write_index_mutation_plan(txn, id, index_plan, Some(&record))
+        };
+        prepare(&mut txn)?;
         txn.commit()
-            .map_err(|error| format!("Failed to commit ready diversion for {id}: {error:?}"))?;
+            .or_else(|error| {
+                self.retry_without_trace_contexts(&error, QueueCommit::Reserve, prepare)
+            })
+            .map_err(|error| format!("Failed to commit ready diversion for {id}: {error}"))?;
 
         let popped = self.pop_ready();
         debug_assert_eq!(popped, Some(id));
