@@ -8,6 +8,7 @@ mod due_work_bounds;
 mod inflight_and_delivery;
 mod live_counts;
 mod recovery_and_storage;
+mod startup_cleanup;
 mod startup_reconciliation;
 mod storage_admission;
 

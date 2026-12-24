@@ -1,11 +1,20 @@
 //! Persisted queue validation and startup reconciliation.
 
+use super::recovery_store::{QueueStore, QueueStoreError, QueueTransactionMode, STORAGE_WAIT};
 use super::{
-    storage_key, DomainKeyspace, HashMap, HashSet, QueueActor, QUEUE_KEY_FAMILY_BODY,
-    QUEUE_KEY_FAMILY_DELAYED_INDEX, QUEUE_KEY_FAMILY_DLQ_INDEX, QUEUE_KEY_FAMILY_HEADER,
-    QUEUE_KEY_FAMILY_INDEX_META, QUEUE_KEY_FAMILY_INFLIGHT_INDEX, QUEUE_KEY_FAMILY_META,
-    QUEUE_KEY_FAMILY_READY_INDEX, QUEUE_KEY_FAMILY_TRACE_CONTEXT,
+    storage_key, DomainKeyspace, Duration, HashMap, HashSet, Instant, QueueActor,
+    QUEUE_KEY_FAMILY_BODY, QUEUE_KEY_FAMILY_DELAYED_INDEX, QUEUE_KEY_FAMILY_DLQ_INDEX,
+    QUEUE_KEY_FAMILY_HEADER, QUEUE_KEY_FAMILY_INDEX_META, QUEUE_KEY_FAMILY_INFLIGHT_INDEX,
+    QUEUE_KEY_FAMILY_META, QUEUE_KEY_FAMILY_READY_INDEX, QUEUE_KEY_FAMILY_TRACE_CONTEXT,
 };
+
+/// Cloud storage refuses a transaction above a sixteenth of its memory budget.
+/// A delete counts there with twice its key and about 430 bytes, so a cleanup
+/// transaction within these two limits needs 240 KiB.
+pub(super) const MAX_CLEANUP_ROWS: usize = 256;
+const MAX_CLEANUP_KEY_BYTES: usize = 64 * 1024;
+/// Pause before a cleanup transaction that storage had no room for runs again.
+const CLEANUP_RETRY_PAUSE: Duration = Duration::from_millis(10);
 
 struct QueueValidationRow {
     key: Vec<u8>,
@@ -56,11 +65,15 @@ impl QueueActor {
             .family_ids()
             .map_err(|error| format!("list queue column families failed: {error}"))?;
 
+        let mut storage_deletes = true;
         for family in families {
             if family == 0 {
                 continue;
             }
-            Self::reconcile_fast_persisted_state_for_family(&store, family)?;
+            let trace_contexts = Self::reconcile_fast_persisted_state_for_family(&store, family)?;
+            // After one failure the other families do not wait for storage too.
+            storage_deletes =
+                storage_deletes && discard_trace_contexts(&store, family, trace_contexts);
         }
 
         Ok(())
@@ -217,23 +230,25 @@ impl QueueActor {
         Ok(scan)
     }
 
+    /// Returns the trace contexts that belong to no message.
     fn reconcile_fast_persisted_state_for_family(
-        store: &super::recovery_store::QueueStore,
+        store: &QueueStore,
         family: u32,
-    ) -> Result<(), String> {
-        let mut txn = store
-            .begin(family, super::recovery_store::QueueTransactionMode::ReadWrite)
+    ) -> Result<Vec<Vec<u8>>, String> {
+        let txn = store
+            .begin(family, QueueTransactionMode::ReadOnly)
             .map_err(|error| {
                 format!(
                     "queue validation failed: family={family} key_category=transaction error={error:?}"
                 )
             })?;
         let mut scan = Self::scan_persisted_state_for_family(&txn, family)?;
+        drop(txn);
         let orphan_trace_contexts = scan.take_orphan_trace_contexts();
         let QueueValidationScan {
             required_bodies,
             mut body_rows,
-            index_keys,
+            mut index_keys,
             ..
         } = scan;
         let mut incomplete_rows = Vec::new();
@@ -245,54 +260,25 @@ impl QueueActor {
         }
         incomplete_rows.extend(body_rows.into_values());
 
-        if incomplete_rows.is_empty() && orphan_trace_contexts.is_empty() {
-            return Ok(());
+        if incomplete_rows.is_empty() {
+            return Ok(orphan_trace_contexts);
         }
-        let discarded_trace_contexts = orphan_trace_contexts.len();
-        for key in orphan_trace_contexts {
-            txn.delete(key).map_err(|error| {
-                format!(
-                    "queue reconciliation failed: family={family} key_category=trace_context error={error:?}"
-                )
-            })?;
-        }
-        let mut affected_queues = HashSet::new();
-        for row in &incomplete_rows {
-            txn.delete(row.key.clone()).map_err(|error| {
-                format!(
-                    "queue reconciliation failed: family={family} key_category={} error={error:?}",
-                    row.category
-                )
-            })?;
-            affected_queues.insert(row.queue_storage_prefix.clone());
-        }
-
-        for queue_storage_prefix in &affected_queues {
-            for key in index_keys.get(queue_storage_prefix).into_iter().flatten() {
-                txn.delete(key.clone()).map_err(|error| {
-                    format!(
-                        "queue reconciliation failed: family={family} key_category=index error={error:?}"
-                    )
-                })?;
-            }
-        }
-
-        txn.commit().map_err(|error| {
+        let affected_queues: HashSet<&Vec<u8>> = incomplete_rows
+            .iter()
+            .map(|row| &row.queue_storage_prefix)
+            .collect();
+        // The incomplete records go last: if this stops halfway, the next start
+        // finds the same queues by them and deletes the rest of their indexes.
+        let index_rows = affected_queues
+            .iter()
+            .filter_map(|queue| index_keys.remove(*queue))
+            .flatten();
+        let record_rows = incomplete_rows.iter().map(|row| row.key.clone());
+        delete_in_batches(store, family, index_rows.chain(record_rows)).map_err(|error| {
             format!(
-                "queue reconciliation failed: family={family} key_category=commit error={error:?}"
+                "queue reconciliation failed: family={family} key_category=incomplete_record error={error:?}"
             )
         })?;
-        if discarded_trace_contexts > 0 {
-            tracing::info!(
-                domain = "queue",
-                route_family = family,
-                discarded_rows = discarded_trace_contexts,
-                "Discarded trace contexts of deleted queue messages during startup"
-            );
-        }
-        if incomplete_rows.is_empty() {
-            return Ok(());
-        }
         for row in &incomplete_rows {
             tracing::warn!(
                 domain = "queue",
@@ -309,7 +295,7 @@ impl QueueActor {
             affected_queues = affected_queues.len(),
             "Reconciled incomplete fast-policy queue records and invalidated indexes"
         );
-        Ok(())
+        Ok(orphan_trace_contexts)
     }
 
     fn queue_storage_key(
@@ -330,5 +316,77 @@ impl QueueActor {
                 .try_into()
                 .expect("validated queue message id must contain eight bytes"),
         )
+    }
+}
+
+/// Delete trace contexts that belong to no message. No message needs this, so
+/// a failure does not stop the start: a later one deletes them. Returns whether
+/// storage deleted them.
+fn discard_trace_contexts(store: &QueueStore, family: u32, rows: Vec<Vec<u8>>) -> bool {
+    if rows.is_empty() {
+        return true;
+    }
+    let discarded_rows = rows.len();
+    // A write without an answer stops all later ones of its store.
+    let store = store.for_family();
+    match delete_in_batches(&store, family, rows.into_iter()) {
+        Ok(()) => {
+            tracing::info!(
+                domain = "queue",
+                route_family = family,
+                discarded_rows,
+                "Discarded trace contexts of deleted queue messages during startup"
+            );
+            true
+        }
+        Err(error) => {
+            tracing::warn!(
+                domain = "queue",
+                route_family = family,
+                error = %error,
+                "Failed to discard trace contexts of deleted queue messages; a later start tries again"
+            );
+            false
+        }
+    }
+}
+
+/// Delete `keys` in their order, in transactions that storage accepts.
+fn delete_in_batches(
+    store: &QueueStore,
+    family: u32,
+    keys: impl Iterator<Item = Vec<u8>>,
+) -> Result<(), QueueStoreError> {
+    let mut keys = keys.peekable();
+    while keys.peek().is_some() {
+        let mut batch: Vec<Vec<u8>> = Vec::new();
+        let mut key_bytes = 0;
+        while let Some(key) = keys.next_if(|key| {
+            batch.is_empty()
+                || (batch.len() < MAX_CLEANUP_ROWS
+                    && key_bytes + key.len() <= MAX_CLEANUP_KEY_BYTES)
+        }) {
+            key_bytes += key.len();
+            batch.push(key);
+        }
+        delete_batch(store, family, &batch)?;
+    }
+    Ok(())
+}
+
+fn delete_batch(store: &QueueStore, family: u32, batch: &[Vec<u8>]) -> Result<(), QueueStoreError> {
+    let deadline = Instant::now() + STORAGE_WAIT;
+    loop {
+        let mut txn = store.begin(family, QueueTransactionMode::ReadWrite)?;
+        for key in batch {
+            txn.delete(key.clone())?;
+        }
+        match txn.commit() {
+            // The batch before this one can leave storage without room for it.
+            Err(error) if error.is_out_of_room(family) && Instant::now() < deadline => {
+                std::thread::sleep(CLEANUP_RETRY_PAUSE);
+            }
+            result => return result,
+        }
     }
 }

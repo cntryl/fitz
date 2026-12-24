@@ -22,8 +22,10 @@ now the broker dropped the value that came with an ENQUEUE or a Stream APPEND.
   messages and events without them. When 0.5.4 deletes a message, or drops a
   stream resource or area, these rows stay behind and take space until their TTL
   ends, if they have one. After the next upgrade, the broker deletes leftover
-  Queue rows at startup. Leftover Stream rows stay until that resource, area or
-  realm is dropped again. They are never returned for another event.
+  Queue rows at startup. If storage refuses that, the broker logs a warning,
+  starts, and tries again at the next start. Leftover Stream rows stay until that
+  resource, area or realm is dropped again. They are never returned for another
+  event.
 
 See the [extension registry](../clients/spec/extension-registry.md#stored-trace-contexts)
 for the field and its limits.
