@@ -35,9 +35,15 @@ pub(super) struct Broker {
     pub(super) read_model: Arc<crate::control::admin::AdminReadModel>,
     router: Arc<Router>,
     inboxes: HashMap<(u32, u64), Arc<Inbox>>,
-    /// Run maintenance while a client waits, as the server's job does.
+    /// Run maintenance while a client waits, as the server's job does. Without
+    /// this it runs only once an answer is [`OVERDUE`].
     pub(super) maintained: bool,
 }
+
+/// How long a client waits before maintenance runs anyway. A machine can be so
+/// busy that storage with room looks full to a COMMIT, which then waits for a
+/// request or for maintenance to retry it.
+const OVERDUE: Duration = Duration::from_secs(1);
 
 impl Broker {
     pub(super) fn new(families: &[u32], configure: impl FnOnce(KvDomain) -> KvDomain) -> Self {
@@ -153,9 +159,9 @@ impl Broker {
     }
 
     pub(super) fn receive(&self, family: u32, session: u64) -> Answer {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while Instant::now() < deadline {
-            if self.maintained {
+        let sent = Instant::now();
+        while sent.elapsed() < Duration::from_secs(60) {
+            if self.maintained || sent.elapsed() >= OVERDUE {
                 self.sink.run_maintenance();
             }
             if let Some(frame) = self.receive_within(family, session, Duration::from_millis(20)) {

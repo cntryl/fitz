@@ -115,18 +115,7 @@ impl Storage {
         engine
     }
 
-    /// Wait until earlier commits hold no memory. Midge may answer a commit
-    /// before it releases that commit's memory, so the memory that looks full
-    /// could get room again before the request arrives. Its runtime releases it
-    /// before it takes the next message, such as this one.
-    fn release_finished_commits(&self) {
-        let limit = std::time::Duration::from_secs(60);
-        let reached = self.engine().wait_for_write_stall_clear(1, limit);
-        assert!(reached.expect("ask the storage runtime"), "no answer");
-    }
-
     fn while_full<T>(&self, request: impl FnOnce() -> T) -> T {
-        self.release_finished_commits();
         match self {
             Self::Memory(engine) => {
                 let mode = cntryl_midge::TransactionMode::ReadWrite;
