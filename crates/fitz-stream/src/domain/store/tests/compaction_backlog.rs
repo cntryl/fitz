@@ -263,31 +263,36 @@ fn should_read_a_bounded_number_of_bytes_per_slice_after_a_restart() {
     assert!(restarted.has_pending_maintenance(1));
 }
 
-#[test]
-fn should_find_a_bucket_whose_fragments_span_two_discovery_steps() {
-    // Arrange
+/// Compact a bucket of nine fragments that `earlier_rows` other rows precede.
+fn fragments_after_restart_behind(earlier_rows: usize) -> usize {
     let engine = create_test_engine_with_cfs(vec![1]);
     let before_restart = StreamStore::new(engine.clone());
     for offset in 0..9 {
         commit(&before_restart, "orders", "42", offset, &single_event(b"x"));
     }
-    let mut earlier_rows = engine
+    let mut rows = engine
         .begin_tx(1, cntryl_midge::TransactionMode::ReadWrite)
         .expect("begin earlier rows");
-    for index in 0..DISCOVERY_BUDGET.rows - 5 {
+    for index in 0..earlier_rows {
         let key = encode_compact_resource_page_key("acme", "earlier", &index.to_string(), 0);
-        earlier_rows
-            .put(key, vec![0], None)
-            .expect("put earlier row");
+        rows.put(key, vec![0], None).expect("put earlier row");
     }
-    earlier_rows
-        .commit(cntryl_midge::WriteOptions::buffered())
+    rows.commit(cntryl_midge::WriteOptions::buffered())
         .expect("commit earlier rows");
     let restarted = StreamStore::new(engine);
+    finish_maintenance(&restarted);
+    most_fragments_in_a_bucket(&restarted)
+}
+
+#[test]
+fn should_find_a_bucket_wherever_a_discovery_step_ends() {
+    // Arrange
+    // The first step ends before, inside and behind the nine fragments.
+    let earlier_rows = DISCOVERY_BUDGET.rows - 10..=DISCOVERY_BUDGET.rows;
 
     // Act
-    finish_maintenance(&restarted);
+    let fragments = earlier_rows.map(fragments_after_restart_behind);
 
     // Assert
-    assert_eq!(most_fragments_in_a_bucket(&restarted), 1);
+    assert_eq!(fragments.collect::<Vec<_>>(), [1; 11]);
 }
