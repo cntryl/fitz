@@ -927,5 +927,12 @@ and leaves the session open. There are four exceptions:
 - An RPC REQUEST without a complete UUID closes the connection.
 - A malformed RPC cancellation (304) is not answered. The session stays open.
 
+A client must keep reading. The broker closes a TCP or WebSocket connection when
+messages wait for the client and it has taken no byte of them for 60 seconds
+(counted in `fitz_write_timeouts_tcp_total` and
+`fitz_write_timeouts_websocket_total`). A slow reader stays connected, and so does a
+client that has nothing to read. The outcomes of requests in progress are unknown,
+like after any other connection loss.
+
 WebSocket PING/PONG reads run independently of ordered domain dispatch. A slow
 backend does not prevent a responsive client from satisfying the heartbeat.

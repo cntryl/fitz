@@ -173,6 +173,11 @@ distribution with a container log receiver.
   sockets rejected before HTTP headers identify whether they are upgrades.
   `fitz_handshake_timeouts_tcp_total` and
   `fitz_handshake_timeouts_websocket_total` count deadline expirations.
+- `fitz_write_timeouts_tcp_total` and `fitz_write_timeouts_websocket_total` count
+  connections that the broker closed because the client took nothing of what waited
+  for it for 60 seconds. If they rise, look for clients that hang or do not read
+  their connection. See
+  [clients that take nothing](resource-limits.md#clients-that-take-nothing).
 - `fitz_session_cleanup_pending` and `fitz_session_cleanup_oldest_age_ms`
   report cleanup retry backlog and age. A confirmed permanent cleanup delivery
   failure increments `fitz_session_cleanup_permanent_failures_total` and

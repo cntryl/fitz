@@ -45,13 +45,30 @@ sessions that had done nothing wrong and refused new ones. The limits are now:
   session with 8 MiB of unread replies, or one of a family that holds its whole
   part, which is 108 MiB if the other families hold little. Clients that stop
   reading and hold that much therefore still get healthy sessions of their own
-  family closed, until they read again or disconnect. The broker does not end such
-  connections by itself ([Fitz #773](https://github.com/cntryl/fitz/issues/773)).
-  One such family no longer causes this in another one, unless that holds 54 MiB or
-  more itself.
+  family closed, until they read again or their connections end. One such family no
+  longer causes this in another one, unless that holds 54 MiB or more itself.
 - **`fitz_transport_dropped_messages_total{domain="notice"}` is new.** It counts
   the publishes without an acknowledgement that did not fit. No metric counted
   them before.
+
+## Clients that stop reading are disconnected after a minute
+
+The broker used to keep the connection of a client that no longer read, with its
+unread messages, subscriptions and worker registrations, for as long as its machine
+answered. Now it closes a TCP or WebSocket connection when messages wait for the
+client and it has taken no byte of them for 60 seconds.
+
+- **Check clients that stop reading on purpose**, for example consumers that hold
+  back a stream by not reading from the socket for minutes. They have to keep
+  reading, or reconnect. Clients that read slowly, or that have nothing to read, are
+  not affected.
+- **Slow WebSocket clients stay connected longer.** The broker closed them when they
+  had not answered a ping within 10 seconds, even if the ping still waited behind
+  other messages. Now it does not expect an answer while the client still takes such
+  messages.
+- `fitz_write_timeouts_tcp_total` and `fitz_write_timeouts_websocket_total` are new
+  and count the closed connections. See
+  [clients that take nothing](resource-limits.md#clients-that-take-nothing).
 
 ## Queue messages and Stream events keep their trace context
 

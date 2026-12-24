@@ -143,13 +143,40 @@ When a limit is reached:
 While they hold the whole part of the family, any other session of it closes when
 its next reply or RPC delivery does not fit into the 8 KiB that are always free,
 together with what it has not read yet. A session that reads at once is closed too
-if that message alone is larger. This ends when the clients read again or
-disconnect. The broker does not end such connections by itself
-([Fitz #773](https://github.com/cntryl/fitz/issues/773)).
+if that message alone is larger. This ends when the clients read again, or when the
+broker closes their connections after 60 seconds, as the next section describes.
 
 One such family does the same to another one only if that holds 54 MiB or more
 itself. A family that holds next to nothing is safe until about eight others are
 full at once, or about five with messages of 16 MiB.
+
+### Clients that take nothing
+
+The broker closes a TCP or WebSocket connection when messages wait to be written
+and the client has taken no byte of them for 60 seconds. This also ends clients
+whose process is frozen and clients whose machine is gone. Their subscriptions,
+worker registrations, transactions and unread messages go with the session.
+
+- **A slow client stays connected** as long as it takes something. The broker asks
+  the kernel how many bytes the client's machine has acknowledged. That count stops
+  when the receive buffer of the client is full, and only rises again when the
+  client has emptied a part of it, usually a sixteenth. With a buffer of 6 MiB, a
+  client therefore has to read about 400 KiB a minute.
+- **An idle client is not affected.** The time only runs while a write waits. A
+  client that stops reading is therefore not noticed until the buffers of both
+  machines are full, typically after some MiB.
+- **A pause is allowed.** A worker that handles one call at a time and does not read
+  meanwhile is safe, because no call runs for more than 30 seconds.
+- **A WebSocket client also has to answer pings**, within 10 seconds. While a write
+  waits the broker sends none, and it does not expect an answer from a client that
+  still takes earlier messages.
+- `fitz_write_timeouts_tcp_total` and `fitz_write_timeouts_websocket_total` count
+  the closed connections. The broker also logs a warning for each of them.
+
+The 60 seconds cannot be configured. The broker counts bytes only on Linux. On other
+systems a whole write has to finish within that time.
+
+### Other limits
 
 Message-count and connection limits also apply. Actors never wait for a slow
 consumer to free byte capacity. Stream notifications include a

@@ -11,6 +11,7 @@ use tokio::task::{JoinHandle, JoinSet};
 
 mod http_listener;
 mod metrics_listener;
+mod peer_progress;
 mod tcp_listener;
 mod tcp_session;
 mod websocket;
