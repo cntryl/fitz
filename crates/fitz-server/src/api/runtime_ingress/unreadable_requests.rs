@@ -65,7 +65,7 @@ const UNREADABLE_REQUESTS: &[UnreadableRequest] = &[
     UnreadableRequest {
         message_ids: &[207, 208],
         route: Code(queue::ERR_INVALID_SUBSCRIPTION_PATTERN),
-        payload: Code(queue::ERR_BAD_REQUEST),
+        payload: Code(queue::ERR_INVALID_SUBSCRIPTION_PATTERN),
     },
     // RPC
     UnreadableRequest {

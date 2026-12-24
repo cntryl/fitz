@@ -382,7 +382,12 @@ async fn should_answer_malformed_queue_requests_with_their_documented_code() {
         (
             "SUBSCRIBE truncated",
             truncated(&build_queue_watch("queue://acme/jobs/*")),
-            bad_request,
+            bad_pattern,
+        ),
+        (
+            "SUBSCRIBE with a trailing byte",
+            trailing(&build_queue_watch("queue://acme/jobs/*")),
+            bad_pattern,
         ),
         (
             "UNSUBSCRIBE with a partial wildcard",
