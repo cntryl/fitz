@@ -41,7 +41,8 @@ A request is valid **only if**:
 - **Queue mutations:** ENQUEUE, EXTEND, and COMPLETE use concrete routes only
   (`queue://realm/area/resource`)
 - **Stream writes:** use concrete routes only (`stream://realm/area/resource`)
-- **RPC calls:** use concrete routes only (`rpc://realm/area/resource/operation`)
+- **RPC calls:** use concrete routes only, of any depth (commonly
+  `rpc://realm/area/resource/operation`)
 - **Schedule definitions:** `CREATE` and `CANCEL` use concrete routes only (`schedule://realm/area/resource/operation`)
 
 **Pattern matching semantics:**
