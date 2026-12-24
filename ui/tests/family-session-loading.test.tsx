@@ -160,3 +160,18 @@ it("stays on the page after signing in when the new session cannot be loaded", a
   expect(root.textContent).not.toContain("Route Family not found");
   expect(window.location.pathname).toBe("/admin/7/queue");
 });
+
+it("says that it is loading while the session is asked for again after signing in", async () => {
+  // Arrange
+  session.load.mockReturnValue(new Promise(() => {}));
+
+  // Act
+  const root = await signInForFamilyPage();
+
+  // Assert
+  await vi.waitFor(() => {
+    expect(root.textContent).toContain("Loading available Route Families");
+  });
+  expect(root.textContent).not.toContain("No Route Families available");
+  expect(root.textContent).not.toContain("Select Route Family");
+});

@@ -186,8 +186,6 @@ function renderSystemConsole(
         />
       </Show>
 
-      {renderUnansweredNote(data?.unanswered, metrics.data?.unanswered, topology.data?.unanswered)}
-
       <Show when={data}>
         {(loaded) => (
           <Block direction="column" gap="sm">
@@ -267,6 +265,12 @@ export default function DiagnosticsPage() {
   const [searchDraft, setSearchDraft] = state(search.query);
   const [idDraft, setIdDraft] = state(search.byId);
   const data = system.data;
+  // One note for what reads the selected family; the broker section reads all.
+  const unanswered = {
+    ...topology.data?.unanswered,
+    ...metrics.data?.unanswered,
+    ...data?.unanswered,
+  };
   const refreshing = system.refreshing || metrics.refreshing || topology.refreshing;
   const stale = system.stale || metrics.stale || topology.stale;
   const partial =
@@ -321,6 +325,12 @@ export default function DiagnosticsPage() {
           })}
         />
 
+        {renderUnansweredNote(
+          data?.unanswered,
+          metrics.data?.unanswered,
+          topology.data?.unanswered,
+        )}
+
         {renderSearchForm({
           draft: () => searchDraft(),
           setDraft: setSearchDraft,
@@ -334,7 +344,7 @@ export default function DiagnosticsPage() {
         {renderSearchResults(search, operator)}
 
         <Show when={operator.routeFamiliesWildcard}>
-          <BrokerIncident />
+          <BrokerIncident said={unanswered} />
         </Show>
 
         {renderSystemConsole(system, metrics, topology, operator.selectedRouteFamily.label)}

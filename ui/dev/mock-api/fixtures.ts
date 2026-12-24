@@ -352,6 +352,8 @@ export const globalStats = {
 };
 
 export const sessions = {
+  limit: 500,
+  truncated: false,
   sessions: [
     {
       connected_at: now,
@@ -663,11 +665,22 @@ export function resourceCollection(realm: string, area: string, domain?: Domain)
   };
 }
 
+/** What a realm of queues counts beyond the statistics of the domain. */
+const queueRollup = {
+  complete_success_total: 9120,
+  enqueue_success_total: 9157,
+  in_rate_per_second: 12.5,
+  messages_inflight: 11,
+  messages_total: 61,
+  out_rate_per_second: 11.8,
+};
+
 export function queueRealm(realm: string) {
   const queues = resourceEntries().map((entry) => Object.assign(entry, { realm }));
   return {
     ...domainStats.queue,
     area_count: areas.length,
+    ...queueRollup,
     areas: areas.map((area, index) =>
       Object.assign(resourceEntry(resources[index % resources.length], index), {
         area,
@@ -681,6 +694,18 @@ export function queueRealm(realm: string) {
     status: "falling_behind",
     subscriptions_active: 14,
   };
+}
+
+/** A row of the list of queue realms. */
+export function queueRealmEntry(realm: string) {
+  const { areas: _areas, queues: _queues, ...entry } = queueRealm(realm);
+  return entry;
+}
+
+/** A row of the list of the queue areas of a realm. */
+export function queueAreaEntry(realm: string, area: string) {
+  const { queues: _queues, ...entry } = queueArea(realm, area);
+  return entry;
 }
 
 export function queueArea(realm: string, area: string) {
@@ -740,6 +765,10 @@ export function resourceDetail(
     return {
       ...resourceEntry(resource, 0),
       area,
+      backlog_age_buckets: { under_1m: 9, under_5m: 6, under_15m: 3, over_15m: 1 },
+      delay_age_buckets: { under_1m: 3, under_5m: 2, under_15m: 0, over_15m: 0 },
+      diagnostics: diagnostic("medium", "queue_backlog"),
+      oldest_message_age_seconds: 420,
       realm,
       resource,
       route_family: family,
@@ -755,6 +784,7 @@ export function resourceDetail(
       resource,
       sessions_active: 5,
       size_bytes: 8421376,
+      subscriptions_active: 4,
       watermark: 92341,
     };
   }
