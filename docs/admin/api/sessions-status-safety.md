@@ -166,6 +166,31 @@ the handler answers 404.
 - `POST /api/v1/{family}/queue/realms/{realm}/areas/{area}/resources/{resource}/dead-letters/{message_id}/replay` - Replay a queue dead letter.
 - `DELETE /api/v1/{family}/queue/realms/{realm}/areas/{area}/resources/{resource}/dead-letters/{message_id}` - Purge a queue dead letter.
 
+#### Paging the name lists
+
+The realm, area and resource collections of `lease`, `schedule`, `notice`, `rpc`
+and `queue` accept `limit` and `cursor`. Without either, a collection holds every
+row, as before.
+
+- Rows are sorted by name, and a name is one row, also when several route
+  families hold it in an `all` view.
+- `limit` is at most 100 and defaults to 50 when only `cursor` is sent.
+- `next_cursor` is present while another page follows. Send it as `cursor` to
+  the same list. It is opaque. A damaged cursor, or one of another domain, route
+  family, realm, area or level, is refused with 400.
+- A cursor is a position in the name order, not an offset. A name that exists
+  while a client pages through the list is returned exactly once. Names that
+  appear or disappear in the meantime may or may not be returned.
+- The lists are live views. Each page is read on its own, and a page reports a
+  failed family as the unpaged list does.
+
+The KV and Stream collections take no paging parameters. Page their names with
+`/inventory`.
+
+The admin UI's Lease, Schedule, Notice, RPC and Queue pages load one page of 50
+names at a time, with **Next page** and **First page**. Sorting a column sorts
+the names of the page shown. The search box searches all names on the server.
+
 The current router does not implement admin commands for forcing KV rollback,
 Notice subscription cancellation, RPC request cancellation, Lease release, or
 Session close.

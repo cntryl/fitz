@@ -5,13 +5,14 @@ use super::collections_and_details::{
     handle_resources_collection,
 };
 use crate::api::admin::list::{
-    notice_delivery_observations, notice_detail, notice_events_for_resource,
+    name_paged, notice_delivery_observations, notice_detail, notice_events_for_resource,
     notice_subscriptions_for_resource, ResourcePath,
 };
 use crate::api::admin::troubleshooting::ResourceTimeline;
 use crate::api::http::Response;
 use crate::boot::Runtime;
 use crate::control::admin::read_model::AdminReadModel;
+use crate::control::admin::NoticeSubscription;
 use crate::domains::notice::NoticeDomain;
 use crate::runtime::routing::RouteFamily;
 use crate::runtime::Router;
@@ -53,7 +54,7 @@ fn view_statuses(runtime: &Arc<Runtime>, family: Option<u64>) -> Vec<(&'static s
     let mut views = vec![
         (
             "resource list",
-            handle_resources_collection("notice", runtime, realm, area, family),
+            handle_resources_collection("notice", runtime, realm, area, family, None),
         ),
         (
             "resource detail",
@@ -112,7 +113,7 @@ async fn should_name_the_failed_notice_family_in_the_answer() {
     fail_family_1(&runtime, &domains);
 
     // Act
-    let response = handle_resources_collection("notice", &runtime, "prod", "events", Some(1));
+    let response = handle_resources_collection("notice", &runtime, "prod", "events", Some(1), None);
     let message = body(response).await;
 
     // Assert
@@ -147,8 +148,8 @@ fn should_answer_unavailable_for_the_realms_of_a_failed_notice_family() {
 
     // Act
     let statuses = [
-        handle_realms_collection("notice", &runtime, Some(1)).status(),
-        handle_areas_collection("notice", &runtime, "prod", Some(1)).status(),
+        handle_realms_collection("notice", &runtime, Some(1), None).status(),
+        handle_areas_collection("notice", &runtime, "prod", Some(1), None).status(),
         crate::api::admin::stats::handle_domain_stats(&runtime, "notice", Some(1)).status(),
     ];
 
@@ -179,7 +180,7 @@ async fn should_say_in_the_list_of_all_families_that_one_has_failed() {
     // Act
     let lists = [
         body(handle_resources_collection(
-            "notice", &runtime, "prod", "events", None,
+            "notice", &runtime, "prod", "events", None, None,
         ))
         .await,
         body(notice_subscriptions_for_resource(&runtime, &ORDERS, None)).await,
@@ -189,5 +190,49 @@ async fn should_say_in_the_list_of_all_families_that_one_has_failed() {
     for list in lists {
         let list = String::from_utf8_lossy(&list).into_owned();
         assert!(list.contains("Notice family 1 has failed"), "{list}");
+    }
+}
+
+#[tokio::test]
+async fn should_say_on_every_page_that_one_notice_family_has_failed() {
+    // Arrange
+    let (runtime, domains) = notice_runtime();
+    fail_family_1(&runtime, &domains);
+    runtime.admin_read_model().replace_notice_subscriptions(
+        ["invoices", "orders"]
+            .into_iter()
+            .zip(1..)
+            .map(|(resource, id)| NoticeSubscription {
+                route_family: 2,
+                subscription_id: id,
+                session_id: id.to_string(),
+                realm: "prod".to_string(),
+                pattern: format!("notice://prod/events/{resource}"),
+                created_at: "2026-03-14T12:00:00Z".to_string(),
+                notifications_received: 0,
+            })
+            .collect(),
+    );
+    let page = |query: &str| {
+        let uri = format!("/?{query}").parse().expect("uri");
+        name_paged(&uri, "notice", None, Some("prod"), Some("events"), |page| {
+            handle_resources_collection("notice", &runtime, "prod", "events", None, page)
+        })
+    };
+
+    // Act
+    let first: serde_json::Value =
+        serde_json::from_slice(&body(page("limit=1")).await).expect("first page");
+    let cursor = first["next_cursor"].as_str().expect("a second page");
+    let second: serde_json::Value =
+        serde_json::from_slice(&body(page(&format!("cursor={cursor}"))).await)
+            .expect("second page");
+
+    // Assert
+    assert_eq!(second["resources"][0]["resource"], "orders");
+    for answer in [first, second] {
+        assert!(answer["diagnostics"]
+            .to_string()
+            .contains("Notice family 1 has failed"));
     }
 }
