@@ -1,6 +1,6 @@
 use super::{
     Arc, AtomicBool, AtomicU64, AtomicUsize, DeliveryError, Duration, Envelope,
-    FamilyActorPoolRuntime, Instant, Router, RpcState,
+    FamilyActorPoolRuntime, Instant, Router, RpcCallEnd, RpcState,
 };
 #[cfg(test)]
 use super::{RouteAddress, RpcSessionCleanupResult, RpcWorkerCleanupResult};

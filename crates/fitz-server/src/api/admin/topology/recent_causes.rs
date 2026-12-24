@@ -8,8 +8,26 @@ use crate::api::admin::troubleshooting::PressureTotals;
 /// The other counters count from the start of the broker, so they cannot say
 /// why a lane is under pressure now.
 pub(super) fn add_recent_causes(lanes: &mut [TopologyLane], recent: &PressureTotals) {
+    for (domain, key, label, count) in causes(recent) {
+        if count == 0 {
+            continue;
+        }
+        for lane in lanes.iter_mut().filter(|lane| lane.id == domain) {
+            lane.counters.push(count_u64(
+                &format!("recent_{key}"),
+                &format!("{label}, last 5 minutes"),
+                count,
+            ));
+        }
+    }
+}
+
+/// Lane, counter key, label and recent increase.
+type Cause = (&'static str, &'static str, &'static str, u64);
+
+fn causes(recent: &PressureTotals) -> [Cause; 19] {
     let own = &recent.lanes;
-    let causes: [(&str, &str, &str, u64); 19] = [
+    [
         ("queue", "failures", "Failures", own.queue_failures),
         (
             "queue",
@@ -99,17 +117,5 @@ pub(super) fn add_recent_causes(lanes: &mut [TopologyLane], recent: &PressureTot
             "Invalid rejects",
             own.kv_invalid_rejects,
         ),
-    ];
-    for (domain, key, label, count) in causes {
-        if count == 0 {
-            continue;
-        }
-        for lane in lanes.iter_mut().filter(|lane| lane.id == domain) {
-            lane.counters.push(count_u64(
-                &format!("recent_{key}"),
-                &format!("{label}, last 5 minutes"),
-                count,
-            ));
-        }
-    }
+    ]
 }
