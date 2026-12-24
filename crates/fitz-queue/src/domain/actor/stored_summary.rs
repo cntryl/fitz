@@ -10,7 +10,8 @@ pub(crate) struct StoredQueueSummary {
     pub(crate) oldest_ready_at_ms: Option<u64>,
     /// Oldest message that is ready or delayed.
     pub(crate) oldest_waiting_at_ms: Option<u64>,
-    /// When a delayed message becomes ready or a message expires.
+    /// When a delayed message becomes ready, a message expires, or the first
+    /// ready message has to be read.
     pub(crate) due_at_ms: Option<u64>,
 }
 
@@ -60,7 +61,7 @@ impl QueueActor {
             .filter(|(id, _)| !self.matured_delayed.contains(id))
             .map(|(_, visible_at_ms)| *visible_at_ms)
             .min();
-        let head_check_at_ms = self.ready_check_at.map(|at| {
+        let head_check_at_ms = self.ready_head_due_at().map(|at| {
             let wait = at.saturating_duration_since(self.clock.now_instant());
             let wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
             self.clock.now_epoch_ms().saturating_add(wait_ms)

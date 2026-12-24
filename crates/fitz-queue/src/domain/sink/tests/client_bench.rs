@@ -125,6 +125,20 @@ impl Bench {
     }
 }
 
+/// The system clock, but this much behind.
+pub(super) struct LateClock(pub(super) Duration);
+
+impl fitz_core::runtime::clock::Clock for LateClock {
+    fn now_instant(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn now_epoch_ms(&self) -> u64 {
+        let behind = u64::try_from(self.0.as_millis()).expect("milliseconds");
+        fitz_core::runtime::clock::SystemClock.now_epoch_ms() - behind
+    }
+}
+
 impl Client {
     /// Frames that arrived since the last look, oldest first.
     pub(super) fn frames(&self) -> Vec<FrameContext> {

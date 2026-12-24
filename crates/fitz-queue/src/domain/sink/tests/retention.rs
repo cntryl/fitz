@@ -166,20 +166,6 @@ fn should_wake_a_parked_reserve_behind_recovered_expired_heads() {
     assert_eq!(receive_response_first_message(&response).0, FIRST_LIVE_ID);
 }
 
-/// A clock that is behind the system clock.
-struct EarlierClock(Duration);
-
-impl fitz_core::runtime::clock::Clock for EarlierClock {
-    fn now_instant(&self) -> Instant {
-        Instant::now()
-    }
-
-    fn now_epoch_ms(&self) -> u64 {
-        let behind_ms = u64::try_from(self.0.as_millis()).expect("milliseconds");
-        fitz_core::runtime::clock::SystemClock.now_epoch_ms() - behind_ms
-    }
-}
-
 /// After a restart, a queue is loaded, left alone and unloaded before its ten
 /// messages expire.
 fn unloaded_backlog_that_expired() -> Bench {
@@ -191,7 +177,7 @@ fn unloaded_backlog_that_expired() -> Bench {
         family,
         QueueKey::from_route(family, &Route::new(ROUTE)).expect("queue key"),
         store.clone(),
-        Box::new(EarlierClock(one_hour_without_left)),
+        Box::new(LateClock(one_hour_without_left)),
         None,
         crate::utils::idempotency::default_dedup_store(),
     );
@@ -240,4 +226,40 @@ fn should_not_announce_a_queue_whose_messages_expired_after_it_left_memory() {
 
     // Assert
     assert_eq!(watcher.notified_routes(), Vec::<String>::new());
+}
+
+/// Loading a queue does not tell which of its ready messages have expired.
+#[test]
+fn should_finish_the_cleanup_of_expired_messages_when_the_queue_leaves_memory() {
+    // Arrange
+    let store = crate::testkit::create_test_engine_with_cfs(vec![1]);
+    let bench = Bench::on(store.clone());
+    let mut writer = QueueActor::with_clock(
+        bench.family,
+        bench.key(ROUTE),
+        store,
+        Box::new(LateClock(Duration::from_hours(2))),
+        None,
+        crate::utils::idempotency::default_dedup_store(),
+    );
+    for _ in 0..100 {
+        let one_hour = std::num::NonZeroU32::new(1);
+        writer.handle_send_with_ttl(Bytes::from_static(b"old"), None, one_hour);
+    }
+    drop(writer);
+    let client = bench.client(2);
+    // No message has this ID, so this only loads the queue.
+    bench.call(&client, COMPLETE, encode_queue_ack(ROUTE, 999_999, 1));
+    let loaded = bench.sink.counts().ready;
+    bench.sink.force_actor_idle_for_tests(bench.family, ROUTE);
+
+    // Act
+    bench.sweep(20);
+
+    // Assert
+    assert!(
+        loaded > 32,
+        "{loaded} messages are more than one pass removes"
+    );
+    assert_eq!(bench.sink.counts().ready, 0);
 }

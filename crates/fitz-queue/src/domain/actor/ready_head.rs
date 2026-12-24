@@ -5,7 +5,7 @@
 //! of the oldest message, and finds a live message behind expired ones.
 
 use super::{
-    Duration, MessageId, QueueActor, QueueRecord, MAX_DUE_ITEMS_PER_PASS,
+    Duration, Instant, MessageId, QueueActor, QueueRecord, MAX_DUE_ITEMS_PER_PASS,
     QUEUE_STORAGE_RETRY_BACKOFF,
 };
 
@@ -75,14 +75,21 @@ impl QueueActor {
             .is_some_and(|entry| entry.enqueued_at_ms.is_none())
     }
 
+    /// When the head has to be read. It stays due while it is unknown, also
+    /// after the queue has left memory.
+    pub(super) fn ready_head_due_at(&self) -> Option<Instant> {
+        self.ready_check_at.or_else(|| {
+            self.ready_head_is_unknown()
+                .then(|| self.clock.now_instant())
+        })
+    }
+
     /// Remove messages from the head that expired or are gone, up to a limit.
     /// Returns whether any was removed.
     pub(super) fn check_ready_head(&mut self) -> bool {
-        let now = self.clock.now_instant();
-        let due = match self.ready_check_at {
-            Some(check_at) => check_at <= now,
-            None => self.ready_head_is_unknown(),
-        };
+        let due = self
+            .ready_head_due_at()
+            .is_some_and(|due_at| due_at <= self.clock.now_instant());
         let mut removed = false;
         if !due || self.storage_outcome_is_unknown() || self.persistence.store.due_work_is_paused()
         {
@@ -133,9 +140,7 @@ impl QueueActor {
         let now = self.clock.now_instant();
         let lease = (!self.timers.is_empty()).then_some(self.next_expiration_deadline);
         let delayed = (!self.delayed.is_empty()).then_some(self.next_delayed_deadline);
-        let head = self
-            .ready_check_at
-            .or_else(|| self.ready_head_is_unknown().then_some(now));
+        let head = self.ready_head_due_at();
         let retention = self
             .retention_schedule
             .next_check_at_ms()
