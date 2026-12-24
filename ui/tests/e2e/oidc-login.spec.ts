@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-const providerStart = /\/api\/v1\/session\/oidc\/start\?/;
+const providerStart = /\/api\/v1\/session\/oidc\/start\?/u;
 
 async function mockOidc(page: Page) {
   await page.route("**/api/v1/features", (route) =>

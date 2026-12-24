@@ -47,7 +47,7 @@ function stubBroker() {
 function requestedNames(requests: Request[], method = "GET") {
   return requests
     .filter((request) => request.method === method)
-    .map((request) => /\/resources\/([^/]+)/.exec(new URL(request.url).pathname)?.[1])
+    .map((request) => /\/resources\/([^/]+)/u.exec(new URL(request.url).pathname)?.[1])
     .filter((segment) => segment !== undefined)
     .map((segment) => decodeURIComponent(segment));
 }

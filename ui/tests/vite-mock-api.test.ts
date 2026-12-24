@@ -11,7 +11,7 @@ function jsonBody(response: ReturnType<typeof mockFitzResponse>) {
 }
 
 function scopedRouteParts(route: string) {
-  return route.replace(/^[a-z]+:\/\//, "").split("/");
+  return route.replace(/^[a-z]+:\/\//u, "").split("/");
 }
 
 function laneStates(body: { lanes: { id: string; state: string }[] }) {

@@ -11,11 +11,11 @@ test("uses mobile below 48rem and desktop at 48rem", async ({ page }) => {
   await openDashboard(page);
 
   const primaryNav = page.getByRole("navigation", { name: "Primary navigation" });
-  await expect(primaryNav.getByRole("button", { name: /Menu|Navigation/ })).toBeVisible();
+  await expect(primaryNav.getByRole("button", { name: /Menu|Navigation/u })).toBeVisible();
 
   await page.setViewportSize({ width: 768, height: 900 });
   await expect(primaryNav.getByRole("link", { name: "Overview" })).toBeVisible();
-  await expect(primaryNav.getByRole("button", { name: /Menu|Navigation/ })).toBeHidden();
+  await expect(primaryNav.getByRole("button", { name: /Menu|Navigation/u })).toBeHidden();
 });
 
 test("keeps route-family actions as native keyboard links", async ({ page }) => {
@@ -32,7 +32,7 @@ test("keeps route-family actions as native keyboard links", async ({ page }) => 
   await openWorkspace.focus();
   await expect(openWorkspace).toBeFocused();
   await openWorkspace.press("Enter");
-  await expect(page).toHaveURL(/\/admin\/1$/);
+  await expect(page).toHaveURL(/\/admin\/1$/u);
 });
 
 test("lists every provisioned route family and opens a valid idle family", async ({ page }) => {
@@ -46,7 +46,7 @@ test("lists every provisioned route family and opens a valid idle family", async
   }
 
   await page.getByRole("link", { name: "Open workspace for Route Family 5" }).click();
-  await expect(page).toHaveURL(/\/admin\/5$/);
+  await expect(page).toHaveURL(/\/admin\/5$/u);
   await expect(page.getByRole("navigation", { name: "Primary navigation" })).toBeVisible();
 });
 
@@ -57,7 +57,7 @@ test("renders unavailable base and nested route families as SPA 404 pages", asyn
     await page.goto(path);
 
     await expect(page.getByRole("heading", { name: "Route Family not found" })).toBeVisible();
-    await expect(page.getByText(/404/)).toBeVisible();
+    await expect(page.getByText(/404/u)).toBeVisible();
     await expect(page.getByRole("link", { name: "Back to Route Families" })).toHaveAttribute(
       "href",
       "/admin",
@@ -167,7 +167,7 @@ test("captures desktop domain navigation", async ({ page }, testInfo) => {
 
   await mockDomainOverviewApis(page);
   await primaryNav.getByRole("link", { name: "Queue" }).click();
-  await expect(page).toHaveURL(/\/admin\/1\/queue$/);
+  await expect(page).toHaveURL(/\/admin\/1\/queue$/u);
   await expect(page.locator("main#main-content")).toHaveCount(1);
 });
 

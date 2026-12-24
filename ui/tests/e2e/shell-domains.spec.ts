@@ -42,7 +42,7 @@ test("captures a domain inventory page", async ({ page }, testInfo) => {
 
   await expect(page.locator("main#main-content")).toHaveCount(1);
   await expect(page.locator(".page-frame-sidebar")).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: /Queue inventory/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Queue inventory/u })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Realms" })).toBeVisible();
   await expect(page.getByRole("table", { name: "Realms" })).toBeVisible();
   // Every drilldown tier names its rows with the fully-qualified Fitz route.
@@ -51,7 +51,7 @@ test("captures a domain inventory page", async ({ page }, testInfo) => {
     "/admin/1/queue/default",
   );
   await expect(page.getByRole("columnheader", { name: "Areas" })).toHaveCount(0);
-  await expect(page.getByRole("columnheader", { name: /Dead-lettered/ })).toHaveCount(0);
+  await expect(page.getByRole("columnheader", { name: /Dead-lettered/u })).toHaveCount(0);
   await page.screenshot({
     fullPage: true,
     path: testInfo.outputPath("queue-inventory.png"),
@@ -158,7 +158,7 @@ test("captures lease overview empty state", async ({ page }, testInfo) => {
   });
 
   await page.goto("/admin/1/lease");
-  await expect(page.getByRole("heading", { name: /Lease inventory/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Lease inventory/u })).toBeVisible();
   await expect(page.getByText("No lease resources are currently visible.")).toBeVisible();
 
   await page.screenshot({
@@ -222,7 +222,7 @@ test("navigates notice scope drill-down links to operation detail", async ({ pag
   const operations = page.getByRole("table", { name: "Observed subscription patterns" });
   await expect(operations).toBeVisible();
   await expect(operations.getByRole("row")).toHaveCount(3);
-  await expect(page.getByRole("columnheader", { name: /Observed subscribers/ })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: /Observed subscribers/u })).toBeVisible();
   await page.locator('a[href="/admin/1/notice/default/default/primary/GetStatus"]').click();
   await expect(page).toHaveURL("/admin/1/notice/default/default/primary/GetStatus");
   await expect(page.getByRole("heading", { level: 1, name: "GetStatus" })).toBeVisible();
@@ -265,12 +265,12 @@ test("navigates schedule scope drill-down links to resource detail", async ({ pa
   await mockScheduleResourceApis(page, scheduleScope);
 
   await page.goto("/admin/1/schedule");
-  await expect(page.getByRole("heading", { name: /Schedule inventory/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Schedule inventory/u })).toBeVisible();
   await page.locator('a[href="/admin/1/schedule/default"]').click();
   await page.locator('a[href="/admin/1/schedule/default/default"]').click();
   // Upper tiers summarize counts; timing belongs to individual schedules.
-  await expect(page.getByRole("columnheader", { name: /Pending claims/ })).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: /next run/i })).toHaveCount(0);
+  await expect(page.getByRole("columnheader", { name: /Pending claims/u })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: /next run/iu })).toHaveCount(0);
   await page.locator('a[href="/admin/1/schedule/default/default/primary"]').click();
   await expect(page).toHaveURL("/admin/1/schedule/default/default/primary");
   await expect(page.getByRole("heading", { level: 1, name: "primary" })).toBeVisible();
@@ -278,8 +278,8 @@ test("navigates schedule scope drill-down links to resource detail", async ({ pa
   const schedules = page.getByRole("table", { name: "Individual schedules" });
   await expect(schedules).toBeVisible();
   await expect(schedules.getByRole("row")).toHaveCount(3);
-  await expect(page.getByRole("columnheader", { name: /next run/i })).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: /Pending/ })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: /next run/iu })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: /Pending/u })).toBeVisible();
   // Single-schedule detail and the run action stay on the operation tier.
   await expect(page.getByRole("heading", { name: "Schedule timing" })).not.toBeVisible();
   await expect(page.getByRole("button", { name: "Run now" })).not.toBeVisible();
@@ -306,7 +306,7 @@ test("captures kv overview empty state", async ({ page }, testInfo) => {
   });
 
   await page.goto("/admin/1/kv");
-  await expect(page.getByRole("heading", { name: /KV tables/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /KV tables/u })).toBeVisible();
   await expect(page.getByText("No KV tables are currently visible.")).toBeVisible();
 
   await page.screenshot({
@@ -333,7 +333,7 @@ test("captures notice overview empty state", async ({ page }, testInfo) => {
   });
 
   await page.goto("/admin/1/notice");
-  await expect(page.getByRole("heading", { name: /Notice inventory/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Notice inventory/u })).toBeVisible();
   await expect(page.getByText("No notice resources are currently visible.")).toBeVisible();
 
   await page.screenshot({
@@ -364,7 +364,7 @@ test("captures stream overview empty state", async ({ page }, testInfo) => {
   });
 
   await page.goto("/admin/1/stream");
-  await expect(page.getByRole("heading", { name: /Stream inventory/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Stream inventory/u })).toBeVisible();
   await expect(page.getByText("No stream resources are currently visible.")).toBeVisible();
 
   await page.screenshot({
@@ -415,7 +415,7 @@ test("loads Stream inventory only for the scope opened by the operator", async (
   expect(requests).toHaveLength(5);
   expect(requests[4]).toContain("/areas/default/resources/primary");
 
-  const recordRequest = page.waitForRequest(/\/resources\/primary\/records\?/);
+  const recordRequest = page.waitForRequest(/\/resources\/primary\/records\?/u);
   await page.getByRole("link", { name: "Load records" }).click();
   await recordRequest;
 });
@@ -442,7 +442,7 @@ test("captures rpc overview empty state", async ({ page }, testInfo) => {
   });
 
   await page.goto("/admin/1/rpc");
-  await expect(page.getByRole("heading", { name: /RPC inventory/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /RPC inventory/u })).toBeVisible();
   await expect(page.getByText("No RPC resources are currently visible.")).toBeVisible();
 
   await page.screenshot({
@@ -473,7 +473,7 @@ test("captures schedule overview empty state", async ({ page }, testInfo) => {
   });
 
   await page.goto("/admin/1/schedule");
-  await expect(page.getByRole("heading", { name: /Schedule inventory/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Schedule inventory/u })).toBeVisible();
   await expect(page.getByText("No schedule resources are currently visible.")).toBeVisible();
 
   await page.screenshot({
@@ -490,7 +490,8 @@ test.describe("captures domain overview templates", () => {
       await mockDomainOverviewApis(page);
       const detailRequests: string[] = [];
       page.on("request", (request) => {
-        if (/\/resources\/[^/?]+(?:\?.*)?$/.test(request.url())) detailRequests.push(request.url());
+        if (/\/resources\/[^/?]+(?:\?.*)?$/u.test(request.url()))
+          detailRequests.push(request.url());
       });
       await page.goto(overviewPage.path);
 
@@ -513,7 +514,8 @@ test.describe("captures domain overview templates", () => {
       await mockDomainOverviewApis(page);
       const detailRequests: string[] = [];
       page.on("request", (request) => {
-        if (/\/resources\/[^/?]+(?:\?.*)?$/.test(request.url())) detailRequests.push(request.url());
+        if (/\/resources\/[^/?]+(?:\?.*)?$/u.test(request.url()))
+          detailRequests.push(request.url());
       });
       await page.goto(overviewPage.path);
 
@@ -552,7 +554,7 @@ test.describe("progressive domain drilldown", () => {
         const base = `/api/v1/1/${overviewPage.domain}/`;
         if (
           url.pathname.startsWith(base) &&
-          /\/(inventory|realms|areas|resources)$/.test(url.pathname)
+          /\/(inventory|realms|areas|resources)$/u.test(url.pathname)
         ) {
           inventoryRequests.push(url.pathname + url.search);
         }

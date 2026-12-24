@@ -213,7 +213,7 @@ describe("admin page smoke tests", () => {
         }
         expect(text).toContain("Refresh");
         if (page.inventoryKey !== "streamInventory") {
-          expect(text).toMatch(/unavailable|Waiters present|Claims pending|Dead letters/i);
+          expect(text).toMatch(/unavailable|Waiters present|Claims pending|Dead letters/iu);
         }
         expect(root.querySelector('[data-slot="table"]')).toBeTruthy();
         expect(root.querySelector(`a[href="/admin/1${page.path}/default"]`)).toBeTruthy();

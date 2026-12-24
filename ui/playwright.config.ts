@@ -12,8 +12,8 @@ const baseURL = configuredBaseURL;
 export default defineConfig({
   testDir: "./tests/e2e",
   ...(shouldPreviewProduction
-    ? { testMatch: /production-preview\.spec\.ts/ }
-    : { testIgnore: /production-preview\.spec\.ts/ }),
+    ? { testMatch: /production-preview\.spec\.ts/u }
+    : { testIgnore: /production-preview\.spec\.ts/u }),
   fullyParallel: true,
   forbidOnly: isCI,
   retries: isCI ? 2 : 0,

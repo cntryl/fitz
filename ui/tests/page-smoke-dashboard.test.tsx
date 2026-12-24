@@ -119,7 +119,7 @@ describe("admin page smoke tests", () => {
     // Assert
     expect(snapshotTime?.getAttribute("datetime")).toBe("2026-05-21T13:10:00.000Z");
     expect(snapshotTime?.getAttribute("title")).toBeTruthy();
-    expect(snapshotTime?.textContent).toMatch(/ago|moments/);
+    expect(snapshotTime?.textContent).toMatch(/ago|moments/u);
   });
 
   it("does not promote caught-up Stream signals to issues", async () => {

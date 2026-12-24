@@ -44,7 +44,7 @@ export async function openDashboard(
   await expect(contextNav.locator('a[aria-label="Sign out"]')).toHaveCount(0);
 
   if ((viewport?.width ?? 0) < 768) {
-    await expect(primaryNav.getByRole("button", { name: /Menu|Navigation/ })).toBeVisible();
+    await expect(primaryNav.getByRole("button", { name: /Menu|Navigation/u })).toBeVisible();
     return;
   }
 
@@ -79,8 +79,8 @@ export function exactHeadingMatcher(title: string | RegExp): string | RegExp {
     return title;
   }
 
-  const escaped = title.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`^${escaped}(?:\\s.+)?$`);
+  const escaped = title.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  return new RegExp(`^${escaped}(?:\\s.+)?$`, "u");
 }
 
 export const viewportPresets: ViewportPreset[] = [
@@ -112,10 +112,10 @@ export function normalizeRoute(path: string) {
   }
 
   return path
-    .replace(/^\//, "")
-    .replaceAll(/[^a-zA-Z0-9]+/g, "-")
-    .replaceAll(/-+/g, "-")
-    .replaceAll(/^-|-$/g, "");
+    .replace(/^\//u, "")
+    .replaceAll(/[^a-zA-Z0-9]+/gu, "-")
+    .replaceAll(/-+/gu, "-")
+    .replaceAll(/^-|-$/gu, "");
 }
 
 export async function applyTheme(page: Page, theme: ThemeMode) {
@@ -237,7 +237,7 @@ export async function expectRouteChrome(page: Page, route: RouteScenario) {
     await expect(contextNav.locator('a[aria-label="Sign out"]')).toHaveCount(0);
 
     if (isMobile) {
-      const menu = primaryNav.getByRole("button", { name: /Menu|Navigation/ });
+      const menu = primaryNav.getByRole("button", { name: /Menu|Navigation/u });
       await expect(menu).toBeVisible();
       await menu.click();
 

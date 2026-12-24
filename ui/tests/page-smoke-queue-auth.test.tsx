@@ -38,7 +38,7 @@ describe("admin page smoke tests", () => {
     );
     const table = root.querySelector<HTMLTableElement>("#queue-inventory-table");
 
-    expect(root.textContent).toMatch(/Live subscriptions\s*3/);
+    expect(root.textContent).toMatch(/Live subscriptions\s*3/u);
     expect(table?.querySelector('th[data-column-id="subscriptions"]')).toBeTruthy();
     expect(
       Array.from(table?.querySelectorAll('tbody td[data-column-id="subscriptions"]') ?? []).map(
@@ -189,7 +189,7 @@ describe("admin page smoke tests", () => {
     ).toBe(false);
     expect(
       table?.querySelector('tbody td[data-column-id="route"] .domain-row-detail')?.textContent,
-    ).toMatch(/^Delayed \S+ · In flight \S+ · Live subscriptions \S+$/);
+    ).toMatch(/^Delayed \S+ · In flight \S+ · Live subscriptions \S+$/u);
 
     cleanupApp(root);
     document.body.innerHTML = "";
@@ -402,7 +402,7 @@ describe("admin page smoke tests", () => {
       ),
     ).map((header) => header.textContent?.trim());
     expect(queueHeaders).toEqual(["Message", "Attempts", "Actions", "Message", "Attempts"]);
-    expect(root.textContent).not.toMatch(/horizontally/i);
+    expect(root.textContent).not.toMatch(/horizontally/iu);
     expect(
       root.querySelector(
         'table[aria-label="Inflight queue messages"] td[data-column-id="message"] .titled-cell-subtitle',

@@ -55,9 +55,9 @@ export const familyScenarios: Record<number, FamilyScenario> = {
 };
 
 const issueKeyPattern =
-  /(backpressure|conflict|dead.?letter|delayed|drop|fail|invalid|oldest|overdue|pending|pressure|reject|retr(?:y|ies)|timeout|waiter|wrong)/i;
+  /(backpressure|conflict|dead.?letter|delayed|drop|fail|invalid|oldest|overdue|pending|pressure|reject|retr(?:y|ies)|timeout|waiter|wrong)/iu;
 const preservedNumberKeyPattern =
-  /(^family$|route_family|_id$|^id$|^limit$|offset|cursor|len_bytes|generated_at|_at_ms$|fire_ms|uptime|subscription_id|message_id|tx_id|token$)/i;
+  /(^family$|route_family|_id$|^id$|^limit$|offset|cursor|len_bytes|generated_at|_at_ms$|fire_ms|uptime|subscription_id|message_id|tx_id|token$)/iu;
 const emptyCollectionKeys = new Set([
   "areas",
   "events",
@@ -182,8 +182,8 @@ function looksLikeDiagnostic(value: Record<string, unknown>) {
 
 function transformString(value: string, key: string, family: number, state: MockDomainState) {
   const scoped = value
-    .replaceAll(/\/api\/v1\/\d+\//g, `/api/v1/${family}/`)
-    .replaceAll(/\/admin\/\d+\//g, `/admin/${family}/`);
+    .replaceAll(/\/api\/v1\/\d+\//gu, `/api/v1/${family}/`)
+    .replaceAll(/\/admin\/\d+\//gu, `/admin/${family}/`);
 
   if (key === "health") {
     return state === "healthy" ? "healthy" : state === "idle" ? "idle" : "pressure";

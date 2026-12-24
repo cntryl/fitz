@@ -558,7 +558,7 @@ export function search(url: URL) {
 
 export function apiResponse(method: string, url: URL, requestBody?: unknown): MockResponse | null {
   const runNowMatch = url.pathname.match(
-    /^\/api\/v1\/(\d+)\/schedule\/realms\/([^/]+)\/areas\/([^/]+)\/resources\/([^/]+)\/operations\/([^/]+)\/run$/,
+    /^\/api\/v1\/(\d+)\/schedule\/realms\/([^/]+)\/areas\/([^/]+)\/resources\/([^/]+)\/operations\/([^/]+)\/run$/u,
   );
   if (method === "POST" && runNowMatch) {
     const [, family, realm, area, resource, operation] = runNowMatch;
@@ -613,7 +613,7 @@ export function apiResponse(method: string, url: URL, requestBody?: unknown): Mo
     });
   }
   const familyScopedRoute = url.pathname.match(
-    /^\/api\/v1\/(\d+)\/(sessions|stats|topology|troubleshooting)$/,
+    /^\/api\/v1\/(\d+)\/(sessions|stats|topology|troubleshooting)$/u,
   );
   if (familyScopedRoute) {
     switch (familyScopedRoute[2]) {
@@ -662,12 +662,12 @@ export function mockFitzResponse(
   const url = new URL(requestUrl ?? "/", "http://fitz.mock");
 
   if (requestMethod === "OPTIONS") return text("", 204);
-  const concreteFamily = url.pathname.match(/^\/api\/v1\/(\d+)(?:\/|$)/)?.[1];
+  const concreteFamily = url.pathname.match(/^\/api\/v1\/(\d+)(?:\/|$)/u)?.[1];
   if (concreteFamily && !routeFamilies.includes(concreteFamily)) {
     return json({ error: "Route family is not provisioned" }, 404);
   }
   if (url.pathname === "/api/v1/all/metrics") return json(structuredMetrics);
-  const familyMetricsMatch = url.pathname.match(/^\/api\/v1\/(\d+)\/metrics$/);
+  const familyMetricsMatch = url.pathname.match(/^\/api\/v1\/(\d+)\/metrics$/u);
   if (familyMetricsMatch) {
     const family = routeFamilyFrom(familyMetricsMatch[1]);
     return applyFamilyScenario(json(familyMetrics(familyMetricsMatch[1])), family, url.pathname);
@@ -676,7 +676,7 @@ export function mockFitzResponse(
   const response = apiResponse(requestMethod, url, requestBody);
   if (response) {
     const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
-    const pathFamily = url.pathname.match(/^\/api\/v1\/(\d+)(?:\/|$)/)?.[1];
+    const pathFamily = url.pathname.match(/^\/api\/v1\/(\d+)(?:\/|$)/u)?.[1];
     const queryFamily =
       url.pathname === "/api/v1/search" ? url.searchParams.get("route_family") : null;
     const familyValue = pathFamily ?? queryFamily;

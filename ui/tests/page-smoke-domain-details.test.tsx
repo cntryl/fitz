@@ -528,7 +528,7 @@ describe("admin domain detail smoke tests", () => {
     expect(
       Array.from(
         table?.querySelectorAll('tbody td[data-column-id="route"] .domain-row-detail') ?? [],
-      ).map((cell) => cell.textContent?.replaceAll(/\s+/g, " ").trim()),
+      ).map((cell) => cell.textContent?.replaceAll(/\s+/gu, " ").trim()),
     ).toEqual(["Handled by live workers --", "Handled by live workers --"]);
     expect(root.querySelector(".domain-summary-strip")).toBeNull();
     expect(root.textContent).toContain("Matching registrations");
