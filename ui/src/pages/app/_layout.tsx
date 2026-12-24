@@ -345,9 +345,13 @@ export default function Layout({ children }: { readonly children?: unknown }) {
   const routeFamilyNotFound =
     activeRouteFamilyId !== "" && sessionDiscovered && !hasRouteFamilyScope;
 
-  // The route guard let this page open, so the session ended after that.
+  // The route guard let this page open, so the session ended after that. After a
+  // sign-in, the answer from before it stays until a refresh has succeeded.
   watch(
-    () => currentSession.data?.authenticated === false,
+    () =>
+      currentSession.data?.authenticated === false &&
+      !currentSession.refreshing &&
+      !currentSession.error,
     (expired) => {
       if (expired) navigate(loginHref(), { history: "replace" });
     },
