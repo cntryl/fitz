@@ -605,6 +605,9 @@ pub const ERR_CONCRETE_ROUTE: &str = "stream append routes require concrete real
 pub const ERR_RESERVED_NAME_SUFFIX: &str = " is reserved for internal broker use";
 /// Starts the error of a DROP whose route is not a deletion scope.
 pub(crate) const ERR_DROP_ROUTE: &str = "invalid DROP route: ";
+/// Starts every error of a READ continuation that this broker did not issue
+/// for the request.
+const ERR_CURSOR_PREFIX: &str = "ERR_CURSOR_";
 /// `GET_METADATA` accepts a concrete route or an area/realm pattern only.
 pub const ERR_METADATA_ROUTE_SHAPE: &str =
     "stream metadata route must be concrete, {realm}/{area}/*, or {realm}/*/* (or {realm}/**)";
@@ -708,6 +711,7 @@ fn classify_stream_error_message(message: &str) -> StreamClientErrorKind {
             Kind::InvalidSubscriptionPattern
         }
         "event too large" | ERR_EMPTY_BATCH | ERR_BATCH_TOO_LARGE => Kind::BadRequest,
+        message if message.starts_with(ERR_CURSOR_PREFIX) => Kind::BadRequest,
         message if message.starts_with("invalid read ") || message.starts_with("read bound ") => {
             Kind::InvalidReadBound
         }
@@ -845,6 +849,9 @@ mod tests {
             ("event too large", Kind::BadRequest),
             (ERR_EMPTY_BATCH, Kind::BadRequest),
             (ERR_BATCH_TOO_LARGE, Kind::BadRequest),
+            ("ERR_CURSOR_UNSUPPORTED: any detail", Kind::BadRequest),
+            ("ERR_CURSOR_WATERMARK_INVALID: any detail", Kind::BadRequest),
+            ("ERR_CURSOR_SELECTOR_MISMATCH: any detail", Kind::BadRequest),
             ("invalid DROP route: any detail", Kind::InvalidRoute),
             ("write stall while flushing batch too large", Kind::Backend),
             (ERR_CONCRETE_ROUTE, Kind::InvalidRoute),

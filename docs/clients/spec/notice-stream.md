@@ -733,10 +733,12 @@ area or realm page has no items, has `has_more=false`, and names exactly
 
 Continuation fingerprint and captured watermark fields are protocol-private.
 Clients carry them automatically between global READ pages and do not expose
-them as application resume tokens. Two consecutive `has_more=true` responses
-with the same applicable cursor position are a non-retryable stalled read even
-if private continuation values rotate. This permits one empty continuation page
-while bounding a malformed broker loop.
+them as application resume tokens. The broker answers `2008` BAD_REQUEST when
+they do not belong to the READ or were issued before the broker restarted. The
+client then omits both and starts a new read at its next offset. Two consecutive
+`has_more=true` responses with the same applicable cursor position are a
+non-retryable stalled read even if private continuation values rotate. This
+permits one empty continuation page while bounding a malformed broker loop.
 
 Cancellation, iterator return, reconnect failure, decode failure, and other
 terminal failures release a live subscription. Explicit unsubscribe operations
@@ -877,7 +879,7 @@ code from message wording.
 - 2001 = ERR_UNAUTHORIZED
 - 2002 = ERR_INVALID_ROUTE (BEGIN or DROP names a route the operation does not accept, or GET_METADATA a selector it does not support)
 - 2003 = ERR_INVALID_PATTERN (malformed selector in READ, LAST, GET_METADATA, SUBSCRIBE or UNSUBSCRIBE)
-- 2008 = ERR_BAD_REQUEST (undecodable payload)
+- 2008 = ERR_BAD_REQUEST (undecodable payload, a field with an invalid value, a COMMIT without events, or a batch over the size limit)
 - 2004 = ERR_SUBSCRIPTION_LIMIT
 - 2006 = ERR_BACKEND_ERROR
 - 2007 = ERR_TIMEOUT (accepted, outcome indeterminate)

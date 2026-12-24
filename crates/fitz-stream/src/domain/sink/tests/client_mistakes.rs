@@ -53,6 +53,36 @@ fn should_report_an_append_over_the_batch_limit_as_not_applied() {
 }
 
 #[test]
+fn should_report_an_unusable_read_continuation_as_not_applied() {
+    // Arrange
+    let context = setup_test_context();
+    seed_committed_stream_route(&context, ROUTE, 2, b"event");
+    let read = crate::testkit::build_stream_read_with_snapshot_cursor;
+    let global = "stream://**";
+    let reads = [
+        ("foreign token", read(global, 1, 10, Some(7), Some(2))),
+        (
+            "token without watermark",
+            read(global, 1, 10, Some(7), None),
+        ),
+        (
+            "watermark without token",
+            read(global, 1, 10, None, Some(2)),
+        ),
+        ("future watermark", read(global, 1, 10, Some(7), Some(9))),
+        ("token on a resource", read(ROUTE, 1, 10, Some(7), None)),
+        ("watermark on a resource", read(ROUTE, 1, 10, None, Some(2))),
+    ];
+
+    // Act
+    let answers = reads.map(|(name, frame)| (name, answer(&context, &frame)));
+
+    // Assert
+    let expected = (stream::ERR_BAD_REQUEST, Effect::NotApplied);
+    assert_eq!(answers, answers.map(|(name, _)| (name, expected)));
+}
+
+#[test]
 fn should_report_undecodable_writes_as_not_applied() {
     // Arrange
     let context = setup_test_context();
