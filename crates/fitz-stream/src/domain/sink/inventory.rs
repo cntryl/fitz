@@ -188,16 +188,14 @@ impl StreamDomain {
                 .collect();
             let mut activity = Vec::new();
             if observe_activity && !scopes.is_empty() {
-                let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-                if std::time::Instant::now() < deadline
-                    && self
-                        .dispatch_family_control(
-                            Some(family),
-                            StreamDomainCommand::ReadResourceActivity(scopes.clone(), reply_tx),
-                        )
-                        .is_ok()
-                {
-                    activity = reply_rx.recv_deadline(deadline).unwrap_or_default();
+                if std::time::Instant::now() < deadline {
+                    let read = self.family_runtime.request_read(family, |reply| {
+                        StreamDomainCommand::ReadResourceActivity(scopes.clone(), reply)
+                    });
+                    activity = read
+                        .ok()
+                        .and_then(|reply| reply.recv_deadline(deadline).ok())
+                        .unwrap_or_default();
                 }
                 if activity.len() < scopes.len() {
                     partial.insert(family.as_u64());
@@ -369,8 +367,12 @@ impl StreamDomain {
                 resource,
             })
             .collect();
-        self.dispatch_family_command(Some(family), "admin resource activity", |reply| {
-            StreamDomainCommand::ReadResourceActivity(scopes, reply)
-        })
+        self.family_runtime
+            .request_read(family, |reply| {
+                StreamDomainCommand::ReadResourceActivity(scopes, reply)
+            })
+            .map_err(|error| format!("enqueue Stream admin resource activity: {error}"))?
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .map_err(|error| format!("receive Stream admin resource activity: {error}"))
     }
 }

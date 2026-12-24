@@ -251,7 +251,7 @@ impl StreamDomain {
     fn read_compatibility_activity<T>(
         &self,
         families: &[u64],
-        build: impl Fn(crossbeam_channel::Sender<T>) -> StreamDomainCommand,
+        build: impl Fn(fitz_core::runtime::ReadReply<T>) -> StreamDomainCommand,
     ) -> Result<HashMap<u64, T>, String> {
         let deadline = Instant::now() + Duration::from_secs(1);
         let mut pending = Vec::new();
@@ -261,8 +261,9 @@ impl StreamDomain {
             .copied()
             .filter(|family| families.binary_search(&family.as_u64()).is_ok())
         {
-            let (reply, receiver) = crossbeam_channel::bounded(1);
-            self.dispatch_family_control(Some(family), build(reply))
+            let receiver = self
+                .family_runtime
+                .request_read(family, &build)
                 .map_err(|error| format!("Queue Stream inventory activity: {error}"))?;
             pending.push((family.as_u64(), receiver));
         }
