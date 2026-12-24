@@ -10,6 +10,10 @@ pub struct ConcreteScheduleRoute<'a> {
     pub operation: &'a str,
 }
 
+/// The rule for reading a route. It accepts `*` as part of a segment, because
+/// brokers used to store such routes: they have to load, list and cancel. A new
+/// definition takes [`validate_new_schedule_route`].
+///
 /// # Errors
 ///
 /// Returns an error when `route` is not a concrete `schedule://` route with
@@ -64,6 +68,19 @@ pub fn parse_concrete_schedule_route(route: &str) -> Result<ConcreteScheduleRout
 /// Returns an error when `route` is not a valid concrete `schedule://` route.
 pub fn validate_concrete_schedule_route(route: &str) -> Result<(), String> {
     parse_concrete_schedule_route(route).map(|_| ())
+}
+
+/// The rule for a route that CREATE is about to store: `*` is refused anywhere.
+///
+/// # Errors
+///
+/// Returns an error when `route` is not concrete or contains `*`.
+pub(crate) fn validate_new_schedule_route(route: &str) -> Result<(), String> {
+    parse_concrete_schedule_route(route)?;
+    if route.contains('*') {
+        return Err("schedule route must not contain wildcards".to_string());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
