@@ -114,6 +114,30 @@ fn should_answer_a_reserve_that_waited_with_the_stored_trace_context() {
     assert!(reply.payload.ends_with(&field(&[0])));
 }
 
+/// The queue is read again after a RESERVE that storage did not confirm. One
+/// attempt is allowed, and nobody got the message.
+#[test]
+fn should_deliver_a_traced_message_after_a_reserve_without_confirmation() {
+    // Arrange
+    let store = crate::testkit::create_test_engine_with_cfs(vec![1]);
+    let limit = std::num::NonZeroU32::new(1);
+    let bench = Bench::configured(store, |sink| sink.with_max_attempts(limit));
+    let client = bench.client(2);
+    enqueue_traced(&bench, &client, ROUTE, b"work");
+    let request = encode_queue_reserve(ROUTE, 30, 1);
+    bench.sink.config.store.late_writes().delay_next();
+    let unconfirmed = call_traced(&bench, &client, RESERVE, request.clone(), None);
+    bench.settle();
+
+    // Act
+    let reply = call_traced(&bench, &client, RESERVE, request, None);
+
+    // Assert
+    assert_eq!(unconfirmed.payload[0], 1);
+    assert_eq!(receive_response_message_count(&core(&reply)), 1);
+    assert!(reply.payload.ends_with(&field(&[0])));
+}
+
 #[test]
 fn should_answer_a_wildcard_reserve_with_the_trace_contexts_of_each_queue() {
     // Arrange
