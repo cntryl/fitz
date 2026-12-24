@@ -17,6 +17,10 @@ impl KvDomain {
     /// mailbox can still free the memory that those requests wait for.
     pub fn run_maintenance(&self) {
         for (family, taken) in self.route_families.iter().zip(&self.maintenance_taken) {
+            // A failed family is logged once when it fails and serves nothing.
+            if self.family_runtime.is_family_failed(*family) {
+                continue;
+            }
             let Some(permit) = PeriodicPermit::try_acquire(taken) else {
                 continue;
             };
