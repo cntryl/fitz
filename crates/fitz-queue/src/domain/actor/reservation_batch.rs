@@ -1,6 +1,7 @@
 //! Persist one batch of reservation counters before granting live tokens.
 
 use super::mutation_storage::QueueMutationError;
+use super::recovery_store::QueueTransaction;
 use super::{
     Bytes, Inflight, QueueActor, QueueCommit, QueueRecord, QueueState, ReadyEntry, ReservedMessage,
 };
@@ -136,18 +137,22 @@ impl QueueActor {
         &self,
         prepared: &[PreparedReservation],
     ) -> Result<(), QueueMutationError> {
+        let prepare = |txn: &mut QueueTransaction| -> Result<(), String> {
+            for item in prepared {
+                txn.put(
+                    self.cached_header_key(item.message.id),
+                    Self::encode_record_header(&item.record),
+                    self.record_ttl_seconds(&item.record),
+                )
+                .map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        };
         let mut txn = self.persistence.store.begin(
             self.queue_key.family.id(),
             super::recovery_store::QueueTransactionMode::ReadWrite,
         )?;
-        for item in prepared {
-            txn.put(
-                self.cached_header_key(item.message.id),
-                Self::encode_record_header(&item.record),
-                self.record_ttl_seconds(&item.record),
-            )?;
-        }
-        Self::commit_transaction(txn, QueueCommit::Reserve)?;
-        Ok(())
+        prepare(&mut txn)?;
+        self.commit_prepared_with_admission_retry(txn, QueueCommit::Reserve, prepare)
     }
 }

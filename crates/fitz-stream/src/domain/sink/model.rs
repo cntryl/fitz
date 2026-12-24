@@ -310,16 +310,16 @@ pub(super) enum StreamDomainCommand {
     ReadLiveCounts(crossbeam_channel::Sender<StreamLiveCounts>),
     ReadResourceActivity(
         Vec<StreamResourceScope>,
-        fitz_core::runtime::ReadReply<Vec<super::inventory::ResourceActivity>>,
+        fitz_core::runtime::AdminReply<Vec<super::inventory::ResourceActivity>>,
     ),
     ReadInventoryGroups {
         realm: Option<String>,
-        reply: fitz_core::runtime::ReadReply<std::collections::BTreeSet<String>>,
+        reply: fitz_core::runtime::AdminReply<std::collections::BTreeSet<String>>,
     },
     ReadInventoryActivity {
         realm: String,
         area: String,
-        reply: fitz_core::runtime::ReadReply<super::compatibility_inventory::InventoryActivity>,
+        reply: fitz_core::runtime::AdminReply<super::compatibility_inventory::InventoryActivity>,
     },
     RestoreSnapshotBatch {
         route: String,

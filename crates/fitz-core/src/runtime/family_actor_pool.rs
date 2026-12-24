@@ -10,16 +10,16 @@ use crossbeam_channel::{bounded, Receiver, RecvTimeoutError};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::Duration;
 
+mod admin_requests;
 mod lanes;
-mod reads;
 mod refresh;
+pub use admin_requests::AdminReply;
 use lanes::{FamilyActorReceivers, FamilyActorSender};
-pub use reads::ReadReply;
 pub use refresh::{RefreshReply, RefreshTicket};
 
 /// The normal data-plane capacity required by the domain contract.
@@ -52,8 +52,8 @@ pub enum FamilyActorEnqueueError {
     UnknownFamily,
     NormalLaneFull,
     ControlLaneFull,
-    /// The family has not answered its earlier admin reads.
-    TooManyReads,
+    /// The family has not answered its earlier admin requests.
+    TooManyAdminRequests,
     ActorStopped,
 }
 
@@ -63,7 +63,9 @@ impl fmt::Display for FamilyActorEnqueueError {
             Self::UnknownFamily => f.write_str("route family is not provisioned"),
             Self::NormalLaneFull => f.write_str("family actor normal lane is full"),
             Self::ControlLaneFull => f.write_str("family actor control lane is full"),
-            Self::TooManyReads => f.write_str("too many admin reads wait for the family actor"),
+            Self::TooManyAdminRequests => {
+                f.write_str("too many admin requests wait for the family actor")
+            }
             Self::ActorStopped => f.write_str("family actor shard is stopped"),
         }
     }
@@ -84,10 +86,12 @@ pub fn family_actor_enqueue_error_to_delivery_error(
             capacity: FAMILY_ACTOR_CONTROL_LANE_CAPACITY,
             current_len: FAMILY_ACTOR_CONTROL_LANE_CAPACITY,
         },
-        FamilyActorEnqueueError::TooManyReads => crate::runtime::DeliveryError::HighLaneFull {
-            capacity: reads::MAX_ADMIN_READS,
-            current_len: reads::MAX_ADMIN_READS,
-        },
+        FamilyActorEnqueueError::TooManyAdminRequests => {
+            crate::runtime::DeliveryError::HighLaneFull {
+                capacity: admin_requests::MAX_ADMIN_REQUESTS,
+                current_len: admin_requests::MAX_ADMIN_REQUESTS,
+            }
+        }
         FamilyActorEnqueueError::UnknownFamily | FamilyActorEnqueueError::ActorStopped => {
             crate::runtime::DeliveryError::ActorStopped
         }
@@ -335,8 +339,9 @@ pub struct FamilyActorPoolRuntime<M: Send + 'static> {
     panic_count: Arc<AtomicU64>,
     family_failed: Arc<HashMap<u32, AtomicBool>>,
     refreshes: HashMap<u32, Arc<refresh::WaitingRefresh>>,
-    /// How many admin reads wait or run.
-    reads: HashMap<u32, Arc<AtomicUsize>>,
+    /// The admin reads and the admin changes that wait or run.
+    reads: admin_requests::Counts,
+    changes: admin_requests::Counts,
     join_handles: parking_lot::Mutex<Vec<thread::JoinHandle<()>>>,
 }
 
@@ -637,6 +642,7 @@ impl<M: Send + 'static> FamilyActorPoolRuntime<M> {
         Self {
             refreshes: ingress.per_family(),
             reads: ingress.per_family(),
+            changes: ingress.per_family(),
             ingress,
             active,
             running,
