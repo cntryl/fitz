@@ -304,7 +304,7 @@ impl QueueActor {
     }
 
     #[cfg(test)]
-    pub(super) fn fail_next_record_load_for_tests() {
+    pub(crate) fn fail_next_record_load_for_tests() {
         FAIL_NEXT_RECORD_LOAD.with(|cell| cell.set(true));
     }
 }

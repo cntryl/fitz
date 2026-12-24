@@ -114,6 +114,7 @@ pub(super) struct QueueFamilyState {
     /// Router for routing response envelopes back
     pub(super) router: Arc<Router>,
     pub(super) projection: Arc<QueueAdminProjection>,
+    pub(super) dead_letter_view: super::observability::DeadLetterView,
     pub(super) metrics: Option<QueueMetrics>,
     pub(super) active: Arc<AtomicBool>,
     pub(super) runtime_sweep_pending: Arc<AtomicBool>,

@@ -56,6 +56,7 @@ impl QueueFamilyState {
             initial_notifications: VecDeque::new(),
             router: config.router.clone(),
             projection: config.projection.clone(),
+            dead_letter_view: super::observability::DeadLetterView::default(),
             metrics: config.metrics.clone(),
             active: config.active.clone(),
             runtime_sweep_pending: config.runtime_sweep_pending[&family.id()].clone(),

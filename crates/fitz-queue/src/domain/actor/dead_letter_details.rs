@@ -17,6 +17,8 @@ struct DeadLetterDetail {
 pub(super) struct DeadLetterDetails {
     known: FastMap<MessageId, DeadLetterDetail>,
     unread: Vec<MessageId>,
+    /// Could not be read. They wait here so that they do not block the others.
+    unreadable: Vec<MessageId>,
     changed: bool,
 }
 
@@ -47,11 +49,14 @@ impl QueueActor {
     }
 
     /// Read up to `budget` dead letters that were not read yet. Returns whether
-    /// some are left. One that cannot be read stays out of the admin view.
+    /// some are left. One that cannot be read is put aside until
+    /// `retry_unreadable_dead_letters`.
     pub(crate) fn read_dead_letter_details(&mut self, budget: &mut usize) -> bool {
+        let unreadable_before = self.dead_letter_details.unreadable.len();
+        let mut last_error = None;
         while *budget > 0 {
             let Some(id) = self.dead_letter_details.unread.pop() else {
-                return false;
+                break;
             };
             if !self.persisted_dlq.contains_key(&id) {
                 continue;
@@ -63,16 +68,35 @@ impl QueueActor {
                 }
                 Ok(None) => {}
                 Err(error) => {
-                    tracing::warn!(
-                        queue = ?self.queue_key,
-                        message_id = id.as_u64(),
-                        error_reason = %error,
-                        "Failed to read a dead letter for the admin view"
-                    );
+                    self.dead_letter_details.unreadable.push(id);
+                    last_error = Some(error);
                 }
             }
         }
+        if let Some(error) = last_error {
+            tracing::warn!(
+                queue = ?self.queue_key,
+                failed = self.dead_letter_details.unreadable.len() - unreadable_before,
+                error_reason = %error,
+                "Failed to read dead letters for the admin view; they are read again later"
+            );
+        }
         !self.dead_letter_details.unread.is_empty()
+    }
+
+    pub(crate) fn has_unreadable_dead_letters(&self) -> bool {
+        !self.dead_letter_details.unreadable.is_empty()
+    }
+
+    /// Queue the dead letters that could not be read behind all others.
+    pub(crate) fn retry_unreadable_dead_letters(&mut self) {
+        let details = &mut self.dead_letter_details;
+        details.unreadable.append(&mut details.unread);
+        std::mem::swap(&mut details.unreadable, &mut details.unread);
+    }
+
+    pub(crate) fn known_dead_letter_count(&self) -> usize {
+        self.dead_letter_details.known.len()
     }
 
     /// The dead letters read so far, oldest first.

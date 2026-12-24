@@ -6243,12 +6243,15 @@ components:
 
     QueueDeadLettersList:
       type: object
-      required: [messages]
+      required: [messages, truncated]
       properties:
         messages:
           type: array
           items:
             $ref: "#/components/schemas/QueueDeadLetter"
+        truncated:
+          type: boolean
+          description: Whether the queue counts more dead letters than are listed, because the details of some have not been read from storage yet.
 
     QueueDeadLetter:
       type: object

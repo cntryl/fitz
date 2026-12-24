@@ -288,9 +288,11 @@ GET /api/v1/queue/realms/{realm}/areas/{area}/resources/{resource}/dead-letters?
       "attempts": 3,
       "reason": "max_attempts_exceeded"
     }
-  ]
+  ],
+  "truncated": false
 }
 ```
+The broker reads the details of dead letters from storage in steps after it loads a queue, and reads one again later if that failed. Until all are read, `truncated` is `true`: the queue counts more dead letters than are listed.
 
 #### Replay Queue Dead Letter
 ```

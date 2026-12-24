@@ -1,11 +1,28 @@
 //! Admin snapshot and metrics upkeep for the queue domain core.
 
-use super::model::{QueueFamilyState, QueueLiveCounts};
+use super::model::{QueueFamilyState, QueueLiveCounts, QUEUE_LOAD_RETRY_INTERVAL};
 use crate::domain::projection::{QueueProjectionEntry, QueueProjectionState};
+use std::time::Instant;
 
 /// The family waits while dead letters are read, so a large number of them is
 /// read over several refreshes.
 const DEAD_LETTERS_READ_PER_REFRESH: usize = 2_048;
+
+/// How far the published dead letters are behind the stored ones.
+#[derive(Default)]
+pub(super) struct DeadLetterView {
+    /// Some were not read yet.
+    unfinished: bool,
+    /// When those that could not be read are tried again.
+    retry_at: Option<Instant>,
+    published: usize,
+}
+
+impl DeadLetterView {
+    fn retry_is_due(&self) -> bool {
+        self.retry_at.is_some_and(|at| at <= Instant::now())
+    }
+}
 
 impl QueueFamilyState {
     pub(super) fn mark_admin_snapshot_dirty(&mut self) {
@@ -31,6 +48,9 @@ impl QueueFamilyState {
     }
 
     pub(super) fn refresh_admin_snapshot_if_dirty(&mut self) {
+        if self.dead_letter_view.retry_is_due() {
+            self.projection.mark_dirty(self.route_family);
+        }
         let projection = self.projection.clone();
         projection.refresh_if_dirty(self.route_family, || self.collect_projection_state());
     }
@@ -38,19 +58,46 @@ impl QueueFamilyState {
     /// Bring the dead letters in memory up to date. Returns whether the
     /// published ones have to be replaced.
     fn update_dead_letter_details(&mut self) -> bool {
-        if !self.actor_registry.availability.take_dead_letters_changed() {
+        let view = &mut self.dead_letter_view;
+        let changed = self.actor_registry.availability.take_dead_letters_changed();
+        let retry = view.retry_is_due();
+        if !(changed || retry || view.unfinished) {
             return false;
         }
         let mut budget = DEAD_LETTERS_READ_PER_REFRESH;
-        let mut unfinished = false;
+        let mut unreadable = false;
+        let mut known = 0;
+        view.unfinished = false;
         self.actor_registry.for_each_mut(|warm_actor| {
-            unfinished |= warm_actor.actor.read_dead_letter_details(&mut budget);
+            let actor = &mut warm_actor.actor;
+            if retry {
+                actor.retry_unreadable_dead_letters();
+            }
+            view.unfinished |= actor.read_dead_letter_details(&mut budget);
+            unreadable |= actor.has_unreadable_dead_letters();
+            known += actor.known_dead_letter_count();
         });
-        if unfinished {
-            self.actor_registry.availability.dead_letters_changed();
+        if retry || !unreadable {
+            view.retry_at = None;
+        }
+        if unreadable && view.retry_at.is_none() {
+            view.retry_at = Some(Instant::now() + QUEUE_LOAD_RETRY_INTERVAL);
+        }
+        if view.unfinished {
             self.projection.mark_dirty(self.route_family);
         }
-        !unfinished
+        // Building all rows takes long. While many are read, a list that
+        // doubles each time keeps the total work proportional to their number.
+        let enough_read = if view.unfinished {
+            known >= view.published.saturating_mul(2)
+        } else {
+            known != view.published
+        };
+        let publish = changed || enough_read;
+        if publish {
+            view.published = known;
+        }
+        publish
     }
 
     pub(super) fn collect_projection_state(&mut self) -> QueueProjectionState {

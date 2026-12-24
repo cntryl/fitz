@@ -15,6 +15,7 @@ use bytes::Bytes;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod queue_dead_letters;
 mod rpc_metrics;
 mod schedule_detail;
 
