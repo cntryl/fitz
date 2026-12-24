@@ -115,8 +115,7 @@ fn should_withdraw_the_subscriptions_of_a_failed_family() {
     let ids = rows.iter().map(|row| row.subscription_id);
     assert_eq!(ids.collect::<Vec<_>>(), [healthy_id]);
     assert_eq!(fixture.admin.notice_routes(None).len(), 1);
-    assert!(fixture.admin.family_failed(1));
-    assert!(!fixture.admin.family_failed(2));
+    assert_eq!(fixture.admin.failed_families(), [1]);
     let gauge = crate::domain::metrics::METRIC_SUBSCRIPTIONS_GAUGE;
     assert_eq!(fixture.metrics.gauge_get(gauge), 1);
 }

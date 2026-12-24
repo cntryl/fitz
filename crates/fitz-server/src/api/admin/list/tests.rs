@@ -15,7 +15,6 @@ use bytes::Bytes;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-mod failed_notice_family;
 mod rpc_metrics;
 mod schedule_detail;
 

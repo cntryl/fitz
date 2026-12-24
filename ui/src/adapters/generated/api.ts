@@ -338,12 +338,12 @@ export const api = defineApi({
   listNoticeResources: get("/api/v1/{family}/notice/realms/{realm}/areas/{area}/resources")
     .params<ListNoticeResourcesPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<NoticeResourceCollection>({}, value => validateNoticeResourceCollection.safeParse(value)) as import("@askrjs/schema").Schema<NoticeResourceCollection>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getNoticeResource: get("/api/v1/{family}/notice/realms/{realm}/areas/{area}/resources/{resource}")
     .params<GetNoticeResourcePath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .returns(json(s.raw<NoticeResourceDetail>({}, value => validateNoticeResourceDetail.safeParse(value)) as import("@askrjs/schema").Schema<NoticeResourceDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   compareNoticeResourceSnapshots: get("/api/v1/{family}/notice/realms/{realm}/areas/{area}/resources/{resource}/compare")
     .params<CompareNoticeResourceSnapshotsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })

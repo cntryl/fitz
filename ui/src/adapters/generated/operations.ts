@@ -526,6 +526,8 @@ export type ListNoticeResourcesResponse200 = NoticeResourceCollection;
 
 export type ListNoticeResourcesError_404 = Error;
 
+export type ListNoticeResourcesError_503 = Error;
+
 export type GetNoticeResourcePath = {
   "area": string;
   "family": string;
@@ -536,6 +538,8 @@ export type GetNoticeResourcePath = {
 export type GetNoticeResourceResponse200 = NoticeResourceDetail;
 
 export type GetNoticeResourceError_404 = Error;
+
+export type GetNoticeResourceError_503 = Error;
 
 export type CompareNoticeResourceSnapshotsPath = {
   "area": string;

@@ -47,9 +47,10 @@ impl AdminReadModel {
         self.routes.write().remove_family(family);
     }
 
-    /// Whether `family` failed. Its empty lists say nothing about its clients.
-    pub fn family_failed(&self, family: u64) -> bool {
-        self.failed_families.read().contains(&family)
+    /// The families that failed. Their empty lists say nothing about their
+    /// clients.
+    pub fn failed_families(&self) -> Vec<u64> {
+        self.failed_families.read().iter().copied().collect()
     }
 
     pub fn subscription_count(&self) -> usize {

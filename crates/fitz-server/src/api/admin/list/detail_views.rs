@@ -390,7 +390,8 @@ pub fn notice_detail(
             matches_family(family, item.route_family) && matches_resource_route(&item.pattern, path)
         })
         .count();
-    NoticeResourceDetail::from_count(path, subscriptions_active)
+    let failed_families = runtime.admin_read_model().failed_notice_families(family);
+    NoticeResourceDetail::from_count(path, subscriptions_active, &failed_families)
 }
 
 #[must_use]

@@ -136,7 +136,7 @@ GET /api/v1/stream/realms/{realm}/areas/{area}/resources/{resource}
 ### Notice Domain
 All Notice admin responses reflect live in-memory broker state only. Notice subscriptions are session-scoped, disappear on disconnect, and are not restored after broker restart.
 
-A Notice family that fails closed serves nobody until the broker restarts, and its subscriptions leave all views. The subscription, delivery and event views of that family answer `503` with a message that names the failed family. Views across all families keep listing the healthy ones.
+A Notice family that fails closed serves nobody until the broker restarts, and its subscriptions leave all views. For that family, the resource list, the resource detail and the subscription, delivery and event views answer `503` with a message that names the failed family. The MCP tools `inspect_resource_detail` and `inspect_resource_timeline` refuse that family with the same message. Views across all families keep listing the healthy ones. Their `diagnostics` then report `worker_starvation` with severity `critical` and name each failed family.
 
 The Notice resource list includes `subscriptions_active`,
 `notifications_received`, and `publishes_per_minute`. These are current-process

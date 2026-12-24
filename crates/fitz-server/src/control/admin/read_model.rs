@@ -161,8 +161,12 @@ impl AdminReadModel {
         self.notice.notice_routes(realm)
     }
 
-    pub(crate) fn notice_family_failed(&self, family: u64) -> bool {
-        self.notice.family_failed(family)
+    /// The Notice families that failed, among those that a view of `family`, or
+    /// of all families, covers.
+    pub(crate) fn failed_notice_families(&self, family: Option<u64>) -> Vec<u64> {
+        let mut failed = self.notice.failed_families();
+        failed.retain(|failed| family.is_none_or(|family| family == *failed));
+        failed
     }
 
     pub fn replace_queues(&self, queues: Vec<QueueInfo>) {

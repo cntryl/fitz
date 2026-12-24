@@ -76,6 +76,7 @@ pub(crate) fn snapshot_detail(
                 .iter()
                 .filter(|item| detail_views::matches_resource_route(&item.pattern, path))
                 .count(),
+            &runtime.admin_read_model().failed_notice_families(family),
         )),
         DomainKind::Rpc => encode(resource_inventory::rpc_operations_from_rows(
             path,

@@ -40,9 +40,9 @@ pub use model::{
     RuntimeDiagnostics,
 };
 pub(crate) use resource_diagnostics::{
-    kv_resource_diagnostics, lease_resource_diagnostics, notice_resource_diagnostics,
-    queue_resource_diagnostics, rpc_operation_diagnostics, schedule_resource_diagnostics,
-    stream_resource_diagnostics,
+    kv_resource_diagnostics, lease_resource_diagnostics, notice_family_failure,
+    notice_resource_diagnostics, queue_resource_diagnostics, rpc_operation_diagnostics,
+    schedule_resource_diagnostics, stream_resource_diagnostics,
 };
 pub use resource_timeline_model::{ResourceTimeline, ResourceTimelineEvent, ResourceTimelineKind};
 pub(crate) use resource_timelines_core::{
