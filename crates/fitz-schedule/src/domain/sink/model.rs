@@ -265,7 +265,7 @@ pub enum ScheduleRunNowError {
     /// The family cannot reload its definitions, so it cannot say whether the
     /// schedule exists.
     StorageUnavailable(String),
-    Enqueue(fitz_core::runtime::DeliveryError),
+    Enqueue(fitz_core::runtime::FamilyActorEnqueueError),
     ReplyTimeout {
         timeout: std::time::Duration,
     },

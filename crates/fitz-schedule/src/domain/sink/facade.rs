@@ -465,11 +465,7 @@ impl ScheduleDomain {
             .request_change(family, |reply| {
                 ScheduleDomainCommand::RunNow(route, deadline, reply)
             })
-            .map_err(|error| {
-                super::model::ScheduleRunNowError::Enqueue(
-                    fitz_core::runtime::family_actor_enqueue_error_to_delivery_error(error),
-                )
-            })?
+            .map_err(super::model::ScheduleRunNowError::Enqueue)?
             .recv_timeout(timeout)
             .map_err(|error| super::model::ScheduleRunNowError::from_reply_wait(error, timeout))?
     }
