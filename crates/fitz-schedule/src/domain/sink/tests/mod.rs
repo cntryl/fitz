@@ -18,9 +18,10 @@ mod due_burst;
 mod fault_injection;
 mod lifecycle_and_admin;
 mod recovery_and_claims;
-mod route_wildcards;
 mod rotation;
+mod route_wildcards;
 mod run_now_errors;
+mod shared_turns;
 mod stale_state;
 
 fn u128_to_u64_saturating(value: u128) -> u64 {

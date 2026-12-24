@@ -1,10 +1,24 @@
 //! Whose turn it is among the subscribers of a single-delivery schedule.
+//!
+//! A schedule that at most [`MAX_OWN_PLACES`] registrations match keeps their
+//! places itself. Above that, one number per registration in [`SharedPlaces`]
+//! serves every schedule, and each schedule only remembers how far it has got.
+
+use std::collections::{BTreeMap, HashMap};
+
+/// The most registrations for which a schedule keeps a queue of its own. It
+/// bounds the memory that the turns of one schedule take.
+pub(super) const MAX_OWN_PLACES: usize = 16;
 
 /// How many places of subscribers that left are kept for others to take over:
 /// enough for the clients of one route to restart together.
 const MAX_VACATED_PLACES: usize = 64;
 
 /// The queue in which the subscribers of one route take their turns.
+///
+/// What follows holds while the route keeps its own queue. After more than
+/// [`MAX_OWN_PLACES`] registrations have matched it once, it takes them in the
+/// order of [`SharedPlaces`] instead, until no registration matches it.
 ///
 /// Every subscriber holds a place. The place at the front has the next turn, and
 /// then goes to the back. A client that reconnects gets a new, higher ID and
@@ -29,6 +43,10 @@ pub(super) struct RoundRobinCursor {
     places: Vec<Place>,
     /// The `last_turn` of vacated places, those vacated last at the end.
     vacated: Vec<u64>,
+    /// Set once the route takes its turns from [`SharedPlaces`]: the lowest
+    /// place that has not had its turn in this round. Nothing above is used
+    /// from then on.
+    shared_from: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +73,47 @@ impl RoundRobinCursor {
         let order = cursor.next_turns(present);
         cursor.move_to_back(&order[..hash % order.len().max(1)]);
         cursor
+    }
+
+    /// The subscribers `present`, given by ascending ID, in the order of their
+    /// turns, from whichever queue the route uses.
+    pub(super) fn turns(&mut self, shared: &mut SharedPlaces, present: &[u64]) -> Vec<u64> {
+        if self.shared_from.is_none() && present.len() <= MAX_OWN_PLACES {
+            return self.next_turns(present);
+        }
+        shared.seat_arrivals();
+        let from = match self.shared_from {
+            Some(from) => from,
+            None => {
+                // Whoever was next in the own queue stays next.
+                let next = self.next_turns(present)[0];
+                *self = Self::default();
+                *self.shared_from.insert(shared.place_of(next))
+            }
+        };
+        let mut order: Vec<_> = present
+            .iter()
+            .map(|id| {
+                let place = shared.place_of(*id);
+                (place < from, place, *id)
+            })
+            .collect();
+        order.sort_unstable();
+        order.into_iter().map(|(_, _, id)| id).collect()
+    }
+
+    /// Record that the first `tried` of [`Self::turns`] had their turns.
+    pub(super) fn take_turns(&mut self, shared: &SharedPlaces, tried: &[u64]) {
+        match (&mut self.shared_from, tried.last()) {
+            (Some(from), Some(last)) => *from = shared.place_of(*last).saturating_add(1),
+            _ => self.move_to_back(tried),
+        }
+    }
+
+    /// How many places this route remembers by itself.
+    #[cfg(test)]
+    pub(super) fn remembered_places(&self) -> usize {
+        self.places.len() + self.vacated.len()
     }
 
     /// The subscribers `present`, given by ascending ID, in the order of their
@@ -99,6 +158,71 @@ impl RoundRobinCursor {
                 self.places[index].last_turn = self.turns;
             }
         }
+    }
+}
+
+/// The order in which the registrations of a route family take turns on the
+/// routes that too many of them match to keep a queue each.
+///
+/// Every registration has a place, and a route goes round the places of those
+/// that match it. A registration that stays keeps its place, so it has its turn
+/// once in every round. A new one takes over a place that a registration of the
+/// same pattern vacated, the last one first, so that a client that reconnects
+/// normally gets its own back. Otherwise its place is after all others.
+///
+/// A vacated place is kept while a route may still go past it. Dropping it
+/// earlier would give a returning client a new place every time, and enough of
+/// those ahead of a registration that stays would take all its turns.
+#[derive(Debug, Default)]
+pub(super) struct SharedPlaces {
+    places: HashMap<u64, u64>,
+    next_place: u64,
+    /// Registrations without a place yet, with their patterns. They get one at
+    /// the next delivery, so that all that left until then have vacated theirs.
+    arrived: BTreeMap<u64, String>,
+    /// Vacated places by pattern, those vacated last at the end.
+    vacated: HashMap<String, Vec<u64>>,
+}
+
+impl SharedPlaces {
+    pub(super) fn join(&mut self, subscriber: u64, pattern: &str) {
+        self.arrived.insert(subscriber, pattern.to_string());
+    }
+
+    pub(super) fn leave(&mut self, subscriber: u64, pattern: &str) {
+        self.arrived.remove(&subscriber);
+        if let Some(place) = self.places.remove(&subscriber) {
+            self.vacated
+                .entry(pattern.to_string())
+                .or_default()
+                .push(place);
+        }
+    }
+
+    /// Drop the vacated places of a pattern that no route goes past any more.
+    pub(super) fn forget_pattern(&mut self, pattern: &str) {
+        self.vacated.remove(pattern);
+    }
+
+    fn seat_arrivals(&mut self) {
+        let mut without_one = Vec::new();
+        for (subscriber, pattern) in std::mem::take(&mut self.arrived).into_iter().rev() {
+            match self.vacated.get_mut(&pattern).and_then(Vec::pop) {
+                Some(place) => {
+                    self.places.insert(subscriber, place);
+                }
+                None => without_one.push(subscriber),
+            }
+        }
+        for subscriber in without_one.into_iter().rev() {
+            self.places.insert(subscriber, self.next_place);
+            self.next_place += 1;
+        }
+    }
+
+    fn place_of(&self, subscriber: u64) -> u64 {
+        // Every live registration has one after `seat_arrivals`.
+        self.places.get(&subscriber).copied().unwrap_or_default()
     }
 }
 

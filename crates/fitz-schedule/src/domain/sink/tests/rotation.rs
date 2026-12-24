@@ -230,3 +230,19 @@ fn should_share_turns_equally_during_rolling_restarts() {
         );
     }
 }
+
+#[test]
+fn should_give_every_one_of_many_subscribers_its_turn() {
+    // Arrange: more than a schedule keeps places for by itself.
+    let harness = Harness::new();
+    let clients: Vec<_> = (100..140).map(|id| harness.connect(id)).collect();
+
+    // Act
+    for _ in 0..80 {
+        harness.fire();
+    }
+    let received: Vec<_> = clients.iter().map(Client::notifications).collect();
+
+    // Assert
+    assert_eq!(received, vec![2; 40]);
+}
