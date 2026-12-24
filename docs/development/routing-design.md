@@ -277,14 +277,18 @@ registrations plus delivery cost, and does not depend on other subscriptions.
 
 The family actor hands each publish, with all its targets, to the family's
 delivery thread and never waits for a subscriber. The backlog in front of that
-thread is bounded: the waiting publishes of all families together, with their
-messages and target lists, may hold 64 MiB. Each family has an equal, fixed share
-and refuses a publish while its share is full. The message is copied out of its
-incoming frame once per publish, so a waiting publish does not count against the
+thread is bounded by the memory of the waiting publishes, with their messages and
+target lists. All families count it together without a lock. A family refuses a
+publish only when it has used its share, which is 64 MiB divided by the number of
+families, and all families together have used 64 MiB. A burst in one family can
+thus use the room that the others do not need, and a family still gets its share
+when the broker is full, so all of them hold about 128 MiB at most. The message
+is copied out of its incoming frame once per publish, so a waiting publish does
+not count against the
 [transport budgets](../operations/resource-limits.md#transport-byte-admission)
 that its publisher needs for other requests. A publish is accepted or refused
-for all its targets, whatever their number, so a family exceeds its share by one
-publish at most and an idle broker offers a publish to its whole audience. A
+for all its targets, whatever their number, so it can exceed a limit by its own
+size, and a family without waiting publishes offers one to its whole audience. A
 refused publish adds one to `fitz_notice_delivery_drops_total` for each target,
 and answers `BUSY` when the publisher asked for an acknowledgement.
 

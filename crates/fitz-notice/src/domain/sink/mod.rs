@@ -12,6 +12,7 @@ use std::time::Instant;
 
 mod actor_runtime;
 mod admin_projection;
+mod backlog;
 mod cleanup;
 mod delivery_worker;
 mod facade;

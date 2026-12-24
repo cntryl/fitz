@@ -4,12 +4,12 @@
 //! delivery thread takes the jobs in order and finishes one before it starts the
 //! next, so every subscriber gets notifications in publish order.
 
+use super::backlog::{NoticeBacklog, NoticeBacklogRoom};
 use super::model::{usize_to_u64, NoticeDeliveryTarget};
 use super::NoticeMetrics;
 use bytes::Bytes;
 use fitz_core::runtime::routing::{Route, RouteFamily};
 use fitz_core::runtime::{DeliveryError, Envelope, RouteError, Router};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -17,16 +17,6 @@ use std::time::{Duration, Instant};
 const NOTICE_MAILBOX_RETRY_TIMEOUT: Duration = Duration::from_millis(5);
 /// Publishes that may queue up behind such a wait before it ends early.
 const NOTICE_PATIENT_PUBLISHES: usize = 64;
-/// Memory that the waiting publishes of all families together may hold before
-/// another one is refused. The family threads are much faster than delivery, so
-/// a low bound would lose bursts to healthy subscribers.
-const NOTICE_BACKLOG_BYTES: usize = 64 * 1024 * 1024;
-
-/// The room of each family when a broker has this many. The shares are fixed, so
-/// a busy family cannot take the room of another one.
-pub(super) fn family_backlog_bytes(families: usize) -> usize {
-    NOTICE_BACKLOG_BYTES / families.max(1)
-}
 
 /// One publish and everybody who should get it.
 pub(super) struct NoticeDeliveryJob {
@@ -80,54 +70,42 @@ impl NoticeDeliveryJob {
 /// The family thread's side of its delivery thread, which ends after the
 /// backlog when this is dropped.
 pub(super) struct NoticeDeliveryWorker {
-    jobs: crossbeam_channel::Sender<NoticeDeliveryJob>,
-    /// How much memory the publishes that wait may hold.
-    backlog_bytes: usize,
-    /// The memory of all publishes that wait. Only the family thread adds to it,
-    /// so nothing else can fill the room that it just saw.
-    waiting_bytes: Arc<AtomicUsize>,
+    jobs: crossbeam_channel::Sender<(NoticeDeliveryJob, NoticeBacklogRoom)>,
+    backlog: Arc<NoticeBacklog>,
 }
 
 impl NoticeDeliveryWorker {
     pub(super) fn spawn(
         router: Arc<Router>,
         family: RouteFamily,
-        backlog_bytes: usize,
+        backlog: Arc<NoticeBacklog>,
         metrics: Option<NoticeMetrics>,
     ) -> std::io::Result<Self> {
         // The backlog bounds this channel, because every job holds some memory.
-        let (jobs, receiver) = crossbeam_channel::unbounded::<NoticeDeliveryJob>();
-        let waiting_bytes = Arc::new(AtomicUsize::new(0));
-        let waiting = waiting_bytes.clone();
+        let (jobs, receiver) =
+            crossbeam_channel::unbounded::<(NoticeDeliveryJob, NoticeBacklogRoom)>();
         std::thread::Builder::new()
             .name(format!("fitz-notice-delivery-{}", family.as_u64()))
             .spawn(move || {
-                while let Ok(job) = receiver.recv() {
-                    waiting.fetch_sub(job.bytes(), Ordering::Relaxed);
+                while let Ok((job, room)) = receiver.recv() {
+                    // It no longer waits.
+                    drop(room);
                     let can_wait = || receiver.len() < NOTICE_PATIENT_PUBLISHES;
                     let timeout = NOTICE_MAILBOX_RETRY_TIMEOUT;
                     deliver_job(&router, &job, timeout, can_wait, metrics.as_ref());
                 }
             })?;
-        Ok(Self {
-            jobs,
-            backlog_bytes,
-            waiting_bytes,
-        })
+        Ok(Self { jobs, backlog })
     }
 
     /// Hands over a publish for all its subscribers, or refuses it for all of
     /// them. Returns whether it was accepted.
-    ///
-    /// Its own size does not matter, so an audience larger than the whole backlog
-    /// is still served. The backlog exceeds its bound by one publish at most.
     pub(super) fn accept(&self, mut job: NoticeDeliveryJob) -> bool {
-        if self.waiting_bytes.load(Ordering::Relaxed) >= self.backlog_bytes {
+        let Some(room) = self.backlog.reserve(job.bytes()) else {
             return false;
-        }
+        };
         job.release_frame();
-        self.waiting_bytes.fetch_add(job.bytes(), Ordering::Relaxed);
-        self.jobs.send(job).is_ok()
+        self.jobs.send((job, room)).is_ok()
     }
 }
 

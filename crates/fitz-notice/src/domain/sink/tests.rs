@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod admin_rows;
+mod backlog;
 mod cleanup;
 mod correctness;
 mod ended_subscriptions;

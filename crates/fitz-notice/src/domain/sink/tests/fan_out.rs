@@ -2,7 +2,8 @@
 
 use super::fixture::{job_for, wait_until, Fixture, ROUTE};
 use super::*;
-use crate::domain::sink::delivery_worker::{family_backlog_bytes, NoticeDeliveryWorker};
+use crate::domain::sink::backlog::NoticeBacklog;
+use crate::domain::sink::delivery_worker::NoticeDeliveryWorker;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const BUSY: u16 = crate::wire::error_codes::notice::ERR_BUSY;
@@ -21,7 +22,7 @@ impl MailboxSink for CountingSink {
 }
 
 /// A session that accepts nothing until the returned sender is dropped.
-fn blocked_session() -> (
+pub(super) fn blocked_session() -> (
     Arc<BlockingSink>,
     crossbeam_channel::Receiver<()>,
     impl Drop,
@@ -170,7 +171,8 @@ fn should_refuse_a_publish_when_the_backlog_is_full() {
         let router = Arc::new(Router::new());
         let (blocked, entered, _release) = blocked_session();
         router.register(address.clone(), blocked);
-        let worker = NoticeDeliveryWorker::spawn(router, family, 64 * MIB, None).expect("worker");
+        let backlog = NoticeBacklog::new(Arc::default(), 1);
+        let worker = NoticeDeliveryWorker::spawn(router, family, backlog, None).expect("worker");
         assert!(worker.accept(job_for(&address, 1, &Bytes::new())));
         let in_progress = entered.recv_timeout(Duration::from_secs(10));
         in_progress.expect("the first delivery blocks");
@@ -197,10 +199,10 @@ fn should_refuse_a_publish_when_the_backlog_is_full() {
     assert_eq!(oversized, [true, false], "nothing waited before it");
 }
 
-/// The bound holds for the whole broker, and a busy family leaves the others
-/// their part of it.
+/// A busy family uses all the room that is free, but a quiet one still gets its
+/// share when nothing is left.
 #[test]
-fn should_give_each_family_an_equal_share_of_the_backlog() {
+fn should_accept_the_share_of_a_quiet_family_when_a_busy_one_fills_the_broker() {
     // Arrange
     let mut fixture = Fixture::new();
     let (blocked, entered, _release) = blocked_session();
@@ -221,8 +223,7 @@ fn should_give_each_family_an_equal_share_of_the_backlog() {
     let accepted = [1, 2].map(&mut accepted_while_blocked);
 
     // Assert
-    assert_eq!(accepted, [32, 32], "of 64 MiB");
-    assert!(family_backlog_bytes(0) > 0);
+    assert_eq!(accepted, [64, 32]);
 }
 
 /// The frame counts against the transport budget of its session until nothing
@@ -246,7 +247,8 @@ fn should_release_the_incoming_frame_while_a_publish_waits() {
     let router = Arc::new(Router::new());
     let (blocked, entered, _release) = blocked_session();
     router.register(address.clone(), blocked);
-    let worker = NoticeDeliveryWorker::spawn(router, family, 1024, None).expect("worker");
+    let backlog = NoticeBacklog::new(Arc::default(), 1);
+    let worker = NoticeDeliveryWorker::spawn(router, family, backlog, None).expect("worker");
     assert!(worker.accept(job_for(&address, 1, &Bytes::new())));
     let in_progress = entered.recv_timeout(Duration::from_secs(10));
     in_progress.expect("the first delivery blocks");

@@ -62,16 +62,20 @@ notices, not connections. A publish that its family has not looked at yet still
 counts, like any other request.
 
 The waiting publishes have a bound of their own, which also counts their lists
-of subscribers: 64 MiB for the whole broker. Every provisioned route family has
-an equal, fixed share, so a busy family does not take the room of another one.
-While the share of a family is full, a publish is refused for all its
-subscribers, adds one to `fitz_notice_delivery_drops_total` for each of them, and
-answers BUSY (3005) if it asked for an acknowledgement. Each family can exceed its
-share by one publish, and holds one more while it delivers it, so the most that
-all families hold is 64 MiB plus two publishes for each family. One publish holds
-its message and up to 16 bytes for each subscriber. The bound leaves out the
-overhead of memory allocation: with very small messages the process can use about
-1.7 times as much.
+of subscribers. All route families together may use 64 MiB, and a busy family can
+use whatever the others leave free. An equal share of 64 MiB is also reserved for
+each provisioned family, so a quiet family can still publish when a busy one has
+filled the broker. A publish is refused only when its family has used its share
+and the whole broker has used 64 MiB. It is then refused for all its subscribers,
+adds one to `fitz_notice_delivery_drops_total` for each of them, and answers BUSY
+(3005) if it asked for an acknowledgement.
+
+The most that all families hold is therefore about 128 MiB plus two publishes for
+each family: one that goes over the limit, and one that is being delivered. It
+takes a busy family that fills the broker while every other family fills its
+share. One publish holds its message and up to 16 bytes for each subscriber. The
+bound leaves out the overhead of memory allocation: with very small messages the
+process can use about 1.7 times as much.
 
 These bounds cover transport-owned frame bytes and waiting Notice publishes. They
 are not a process RSS limit: socket/parser buffers, encoding workspaces, storage,

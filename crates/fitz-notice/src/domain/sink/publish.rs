@@ -67,7 +67,7 @@ impl NoticeFamilyState {
             let spawned = NoticeDeliveryWorker::spawn(
                 self.router.clone(),
                 self.family,
-                self.backlog_bytes,
+                self.backlog.clone(),
                 self.metrics.clone(),
             );
             match spawned {

@@ -2,6 +2,7 @@
 
 use super::fixture::{job_for, wait_until, Fixture};
 use super::*;
+use crate::domain::sink::backlog::NoticeBacklog;
 use crate::domain::sink::delivery_worker::{deliver_job, NoticeDeliveryWorker};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -200,7 +201,8 @@ fn should_give_each_full_session_two_attempts_when_many_publishes_wait() {
         session
     });
     let sessions = sessions.collect::<Vec<_>>();
-    let worker = NoticeDeliveryWorker::spawn(router, family, 1 << 20, None).expect("worker");
+    let backlog = NoticeBacklog::new(Arc::default(), 1);
+    let worker = NoticeDeliveryWorker::spawn(router, family, backlog, None).expect("worker");
     let publish = |number| worker.accept(job_for(&address(number), 1, &Bytes::new()));
     assert!(publish(0));
     let in_progress = blocked.recv_timeout(Duration::from_secs(10));
