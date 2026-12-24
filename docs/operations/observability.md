@@ -181,6 +181,42 @@ under representative connection bursts, keeping `FITZ_MAX_CONNECTIONS`
 within the broker's file descriptor and memory budget. Sessions are ephemeral;
 reconnecting clients rebuild their session-owned state.
 
+### RPC call outcomes
+
+`fitz_rpc_requests_total` counts each call once, when the broker takes or
+refuses it. When the call ends for its caller, exactly one of these counts it:
+
+| Counter | Counts a call when |
+| --- | --- |
+| `fitz_rpc_success_total` | The worker's final response was handed to the caller's connection. The broker does not read response bodies, so an answer in which the worker reports an error of its own is a success. |
+| `fitz_rpc_failure_total` | The broker ended or refused the call with an error: a timeout, a lost worker, a broken stream, a failed route family, no worker, no permission, no capacity, too many open requests on the connection, or a request it cannot read or deliver. |
+| `fitz_rpc_cancelled_total` | The caller cancelled the call, or disconnected before the final answer. |
+
+The difference between `fitz_rpc_requests_total` and the sum of the three is the
+number of calls that still wait for an answer. `fitz_rpc_requests_pending` can be
+higher, because a worker keeps the slot of a cancelled or timed-out call until it
+confirms its cleanup.
+
+The first final answer decides. A caller that waits for a second without its
+route family getting to the call is told that the call timed out, and the call is
+a failure from then on, even if the family still runs it later and the worker
+answers. A call whose caller disconnects just before the answer arrives can count
+as a success or as a failure instead of as cancelled, because the broker cleans up
+the caller's session a moment later.
+
+A cancelled call says nothing about the health of the broker or its workers, so
+it is left out of both other counters. For an error rate, divide failures by the
+sum of successes and failures. A cancellation that the worker does not support
+ends nothing: the call goes on and counts by how it ends.
+
+When the broker shuts down it first closes all connections, so the calls that
+are open then count as cancelled or as failed, depending on whether the caller's
+or the worker's connection is cleaned up first.
+
+`fitz_rpc_latency_ms` covers successes and failures. It runs from the moment the
+broker received the request to its final answer, and so includes the time that
+the call waited for a worker.
+
 ## Health probes
 
 - `/livez` reports process liveness and is intended for restart decisions.

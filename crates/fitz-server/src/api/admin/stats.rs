@@ -132,6 +132,7 @@ pub struct RpcStats {
     pub requests_total: u64,
     pub success_total: u64,
     pub failure_total: u64,
+    pub cancelled_total: u64,
     pub request_timeouts_total: u64,
     pub backpressure_rejects_total: u64,
     pub duplicate_correlation_rejects_total: u64,
@@ -354,6 +355,7 @@ fn apply_fixed_global_metrics(runtime: &Runtime, domains: &mut DomainStats) {
     rpc.requests_total = runtime.rpc_requests_total();
     rpc.success_total = runtime.rpc_success_total();
     rpc.failure_total = runtime.rpc_failure_total();
+    rpc.cancelled_total = runtime.rpc_cancelled_total();
     rpc.request_timeouts_total = runtime.rpc_request_timeouts_total();
     rpc.backpressure_rejects_total = runtime.rpc_backpressure_rejects_total();
     rpc.duplicate_correlation_rejects_total = runtime.rpc_duplicate_correlation_rejects_total();
@@ -496,6 +498,7 @@ fn build_rpc_stats(runtime: &Runtime, diagnostics: troubleshooting::DomainDiagno
         requests_total: runtime.rpc_requests_total(),
         success_total: runtime.rpc_success_total(),
         failure_total: runtime.rpc_failure_total(),
+        cancelled_total: runtime.rpc_cancelled_total(),
         request_timeouts_total: runtime.rpc_request_timeouts_total(),
         backpressure_rejects_total: runtime.rpc_backpressure_rejects_total(),
         duplicate_correlation_rejects_total: runtime.rpc_duplicate_correlation_rejects_total(),
@@ -724,6 +727,7 @@ pub(crate) fn build_snapshot_stats(
                 requests_total: 0,
                 success_total: 0,
                 failure_total: 0,
+                cancelled_total: 0,
                 request_timeouts_total: 0,
                 backpressure_rejects_total: 0,
                 duplicate_correlation_rejects_total: 0,

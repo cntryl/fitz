@@ -623,7 +623,7 @@ reply and closes the session.
 If the caller session or inbox has already disappeared, the broker cannot
 deliver a terminal reply; the caller treats that connection loss as an
 indeterminate outcome, not as a retryable rejection.
-See the [wire-format migration guide](../../operations/migration-guide.md) for
+See the [wire-format migration guide](../../operations/migration-guide-older.md) for
 mixed-version and upgrade requirements.
 
 #### REQUEST Delivery (Server forwards to worker)
