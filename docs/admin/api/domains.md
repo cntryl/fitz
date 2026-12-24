@@ -257,7 +257,7 @@ the last minute, divided by 60.
 `diagnostics` is abridged above.
 
 ### Queue Domain
-Queue admin responses reflect only the current broker's warm in-memory actor state unless otherwise noted. Queue persistence is always best effort, so accepted mutations can be lost on a crash, but warm resource counts and live lease rows can disappear after disconnect cleanup, idle actor eviction, or broker restart until traffic rehydrates that queue.
+Queue admin responses reflect only the current broker's warm in-memory actor state unless otherwise noted. Queue persistence is always best effort, so accepted mutations can be lost on a crash, but warm resource counts and live lease rows can disappear after disconnect cleanup, idle actor eviction, or broker restart until traffic rehydrates that queue. A RESERVE on a name without messages does not do that, so a queue that workers only poll is not listed before its first message.
 
 The broker-wide metrics `fitz_queue_messages_pending`, `fitz_queue_oldest_message_age_seconds`, and `fitz_queue_oldest_backlog_age_seconds` also cover queues that are only stored. The age buckets, and metrics that are filtered to one route family, cover queues in memory only.
 
@@ -507,6 +507,10 @@ and is zero for a single family.
 worker registration, not an average over all calls. `worker_latency_buckets`
 counts the workers by their average latency.
 
+Every call counts in `requests_total`, and when it ends in one of `success_total`,
+`failure_total` and `cancelled_total`. `failure_total` contains the timeouts. See
+[RPC call outcomes](../../operations/observability.md#rpc-call-outcomes).
+
 **Response** (`all`):
 ```json
 {
@@ -522,8 +526,9 @@ counts the workers by their average latency.
     "over_100ms": 2
   },
   "requests_total": 185102,
-  "success_total": 184739,
+  "success_total": 184705,
   "failure_total": 363,
+  "cancelled_total": 22,
   "request_timeouts_total": 42,
   "backpressure_rejects_total": 7,
   "duplicate_correlation_rejects_total": 0,

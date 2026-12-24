@@ -8,6 +8,7 @@ mod delivery;
 mod facade;
 mod fast_flush;
 mod ingress;
+mod load_retries;
 mod mailbox;
 mod maintenance_clock;
 mod model;
@@ -19,6 +20,7 @@ mod subscriptions;
 mod wakeups;
 
 pub use dead_letter_commands::QueueDeadLetterError;
+pub use facade::QueueCounts;
 pub use model::QueueDomain;
 
 #[cfg(test)]

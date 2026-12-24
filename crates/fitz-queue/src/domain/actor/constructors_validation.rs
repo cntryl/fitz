@@ -48,6 +48,8 @@ impl QueueActor {
         dedup_store: Arc<crate::utils::idempotency::DedupStore>,
     ) -> Result<Self, String> {
         #[cfg(test)]
+        super::read_faults::on_load(&queue_key)?;
+        #[cfg(test)]
         if super::FAIL_NEXT_QUEUE_LOAD.with(|cell| cell.replace(false)) {
             return Err("Injected queue load failure".to_string());
         }
@@ -123,6 +125,7 @@ impl QueueActor {
             ready_check_at: None,
             next_ready_shard: 0,
             records: HashMap::with_capacity_and_hasher(128, FxBuildHasher),
+            undelivered_attempts: HashMap::default(),
             record_cache_fifo: VecDeque::with_capacity(128),
             body_cache: HashMap::with_capacity_and_hasher(128, FxBuildHasher),
             body_cache_fifo: VecDeque::with_capacity(Self::BODY_CACHE_LIMIT),
@@ -139,6 +142,7 @@ impl QueueActor {
             index_meta_written: false,
             recovery_path: RecoveryPath::Empty,
             ready_arrived: false,
+            refused_head: None,
             clock,
             max_attempts,
             retention: super::super::retention::QueueRetention::default(),

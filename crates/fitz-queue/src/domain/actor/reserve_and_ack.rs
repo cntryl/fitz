@@ -1,7 +1,7 @@
 //! Queue receive, lease extension, and acknowledgement processing.
 
 use super::{
-    decode_cached_response, encode_cached_response, obs, DlqReason, Duration, Inflight,
+    decode_cached_response, encode_cached_response, obs, Clock, DlqReason, Duration, Inflight,
     InflightExpiry, Instant, MessageId, PersistedIndexMutationPlan, QueueActor, QueueRecord,
     QueueResponse, QueueState, Reverse,
 };
@@ -269,6 +269,9 @@ impl QueueActor {
             crate::domain::protocol::RESERVED_MESSAGE_WIRE_OVERHEAD_BYTES
                 .saturating_add(body_bytes);
         if smallest_possible_message_wire_bytes <= empty_response_message_budget {
+            if message_wire_bytes > empty_response_message_budget {
+                self.refused_head = Some(id);
+            }
             return ReserveWireBudgetDecision::Stop;
         }
         if self.divert_ready_or_log(id, DlqReason::ReserveResponseTooLarge, now_epoch_ms) {
@@ -345,6 +348,18 @@ impl QueueActor {
             Self::increment_counter(obs::METRIC_QUEUE_HYDRATION_DLQ_TRANSITIONS);
         }
         Ok(())
+    }
+
+    /// What a queue without messages answers to RESERVE.
+    pub(crate) fn reserve_from_empty_queue(inflight_seconds: u64) -> QueueResponse {
+        let clock = fitz_core::runtime::clock::SystemClock;
+        let (now, now_epoch_ms) = (clock.now_instant(), clock.now_epoch_ms());
+        match Self::inflight_expiration(now, now_epoch_ms, inflight_seconds) {
+            Ok(_) => QueueResponse::Received {
+                messages: Vec::new(),
+            },
+            Err(response) => response,
+        }
     }
 
     fn inflight_expiration(

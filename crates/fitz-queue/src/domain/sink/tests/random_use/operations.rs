@@ -64,6 +64,7 @@ impl World {
                 self.note("restart");
                 self.restart();
             }
+            _ if self.random.percent(50) => self.use_unknown_name(worker),
             _ => self.lose_indexes(),
         }
         self.collect();
@@ -118,8 +119,7 @@ impl World {
 
     /// What the maintenance thread and the next sweep do.
     pub(super) fn settle(&self) {
-        self.bench().sink.settle_unknown_writes();
-        self.bench().sweep(1);
+        self.bench().settle();
     }
 
     /// Mostly small messages, some that fill much of an answer, and a few that
@@ -159,6 +159,7 @@ impl World {
             Answer::Busy => State::Gone,
             Answer::Refused(code) => self.fail(&format!("ENQUEUE was refused with {code}")),
         };
+        self.queues[queue].may_be_loaded |= answer != Answer::Busy;
         self.messages.insert(
             number,
             Message {
@@ -167,21 +168,26 @@ impl World {
                 id: None,
                 state,
                 uncertain: answer == Answer::Unknown,
+                deliveries: 0,
+                may_count_more: false,
             },
         );
     }
 
     fn reserve(&mut self, worker: usize, queue: usize) {
-        self.collect();
-        if self.workers[worker].one_at_a_time && self.workers[worker].unanswered > 0 {
-            return;
-        }
-        let wildcard = self.workers[worker].wildcard;
-        let selector = if wildcard {
+        let selector = if self.workers[worker].wildcard {
             PATTERNS[self.random.below(PATTERNS.len())].to_string()
         } else {
             self.queues[queue].route.clone()
         };
+        self.reserve_from(worker, &selector);
+    }
+
+    fn reserve_from(&mut self, worker: usize, selector: &str) {
+        self.collect();
+        if self.workers[worker].one_at_a_time && self.workers[worker].unanswered > 0 {
+            return;
+        }
         let batch = 1 + u32::try_from(self.random.below(8)).expect("batch");
         let wait = match self.random.below(10) {
             0..4 => 0,
@@ -192,11 +198,11 @@ impl World {
             "worker {worker} reserves up to {batch} from {selector}, waits {wait} s"
         ));
         let request = if wait > 0 {
-            encode_queue_reserve_wait(&selector, LEASE_SECONDS, batch, wait)
+            encode_queue_reserve_wait(selector, LEASE_SECONDS, batch, wait)
         } else {
-            encode_queue_reserve(&selector, LEASE_SECONDS, batch)
+            encode_queue_reserve(selector, LEASE_SECONDS, batch)
         };
-        self.workers[worker].selector.clone_from(&selector);
+        self.workers[worker].selector = selector.to_string();
         let first_request = self.workers[worker].unanswered == 0;
         self.workers[worker].unanswered += 1;
         self.bench()
@@ -204,8 +210,8 @@ impl World {
         let answers = self.workers[worker].client.frames();
         for answer in &answers {
             let served = self.receive(worker, answer);
-            if wildcard && first_request && !served.is_empty() {
-                self.count_passed_over(&selector);
+            if self.workers[worker].wildcard && first_request && !served.is_empty() {
+                self.count_passed_over(selector);
             }
         }
     }
@@ -348,6 +354,8 @@ impl World {
         let ends = Instant::now() + Duration::from_secs(1);
         let request = encode_queue_extend(&held.route, held.id, held.lease.token, 1);
         let answer = self.call(held.worker, EXTEND, request);
+        // The queue can have left memory then, and be closed without the others.
+        let has_ended = held.lease.ends <= Instant::now();
         self.check_refusal(&held, answer);
         let current = self.still_leased(&held);
         let family_is_closed = answer == Answer::Busy && self.family_is_closed();
@@ -358,7 +366,7 @@ impl World {
             }
             Answer::Accepted | Answer::Refused(_) => {}
             // An earlier COMPLETE without confirmation can have removed it.
-            Answer::Busy if message.uncertain || family_is_closed => {}
+            Answer::Busy if message.uncertain || family_is_closed || has_ended => {}
             Answer::Busy | Answer::Unknown => self.fail("a closed queue refused EXTEND"),
         }
     }
@@ -368,6 +376,9 @@ impl World {
         let mut keys = self.keys.to_vec();
         keys.retain(|_| self.random.percent(50));
         self.note(format!("{} queues are idle", keys.len()));
+        for message in self.messages.values_mut() {
+            message.may_count_more |= self.plan.unconfirmed_commits;
+        }
         let sweeps = 1 + self.queues.len() / 32;
         let bench = self.bench();
         bench
@@ -385,6 +396,33 @@ impl World {
                     state.sweep_idle_actors_at(Instant::now());
                 }
             });
+    }
+
+    /// Nobody ever sends a message to this name.
+    fn use_unknown_name(&mut self, worker: usize) {
+        let route = format!("queue://acme/a0/unknown{}", self.operation);
+        let session = self.workers[worker].client.session;
+        let kind = self.random.below(5);
+        self.note(format!("session {session} uses {route}, kind {kind}"));
+        let request = match kind {
+            0 => {
+                if !self.workers[worker].wildcard {
+                    self.reserve_from(worker, &route);
+                }
+                return;
+            }
+            1 => (COMPLETE, encode_queue_ack(&route, 1, 1)),
+            2 => (NACK, encode_queue_nack(&route, 1, 1, 0)),
+            3 => (EXTEND, encode_queue_extend(&route, 1, 1, 1)),
+            _ => {
+                let request = encode_queue_send_with_delay(&route, b"refused", u64::MAX);
+                (ENQUEUE, request)
+            }
+        };
+        let answer = self.call(worker, request.0, request.1);
+        if !matches!(answer, Answer::Refused(_) | Answer::Busy) {
+            self.fail(&format!("an unknown name got {answer:?}"));
+        }
     }
 
     /// Loading these queues has to write their index again.
@@ -430,6 +468,8 @@ impl World {
             return;
         }
         self.queues[queue].may_hold_expired = true;
+        self.had_expired.insert(queue);
+        self.queues[queue].may_be_loaded = true;
         if let Some((number, body)) = live {
             self.messages.insert(
                 number,
@@ -439,6 +479,8 @@ impl World {
                     id: None,
                     state: State::ready_at(Instant::now()),
                     uncertain: false,
+                    deliveries: 0,
+                    may_count_more: false,
                 },
             );
         }

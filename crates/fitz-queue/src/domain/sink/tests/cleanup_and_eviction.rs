@@ -509,7 +509,12 @@ fn should_bound_idle_actor_sweep_work_per_tick() {
         )
         .expect("queue key");
         sink.inspect_family_for_tests(family, move |state| {
-            state.with_actor(&key, |_| ()).expect("create queue actor");
+            // An empty queue would not stay in memory.
+            state
+                .with_actor(&key, |actor| {
+                    actor.handle_send(Bytes::from_static(b"x"), None)
+                })
+                .expect("create queue actor");
         });
     }
     let now = Instant::now();

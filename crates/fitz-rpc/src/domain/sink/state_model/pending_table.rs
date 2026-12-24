@@ -82,6 +82,30 @@ impl RpcPendingTable {
         }
     }
 
+    /// Remember that ingress answered and counted an admitted call.
+    pub(in crate::domain::sink) fn mark_answered_by_ingress(&mut self, key: &RpcCorrelationKey) {
+        if let Some(queued) = self.queued.get_mut(key) {
+            queued.answered_by_ingress = true;
+        } else if let Some(pending) = self.pending.get_mut(key) {
+            pending.dispatch_info.answered_by_ingress = true;
+        }
+    }
+
+    /// Whether the caller of `key` still waits for an answer.
+    pub(in crate::domain::sink) fn caller_waits(&self, key: &RpcCorrelationKey) -> bool {
+        self.pending.get(key).map_or_else(
+            || {
+                self.queued
+                    .get(key)
+                    .is_some_and(|queued| !queued.answered_by_ingress)
+            },
+            |pending| {
+                pending.dispatch_info.caller_inbox_addr.is_some()
+                    && !pending.dispatch_info.answered_by_ingress
+            },
+        )
+    }
+
     pub(in crate::domain::sink) fn remove_queued_for_family(
         &mut self,
         family: RouteFamily,
@@ -694,9 +718,13 @@ impl RpcPendingTable {
     ) -> RpcPendingCleanupResult {
         let mut cleanup = self.remove_matching(|pending| pending.worker_session_id == session_id);
         // A session that called itself is gone as a caller too.
-        cleanup
-            .disconnect_deliveries
-            .retain(|delivery| delivery.caller_session_id != session_id);
+        let mut own_calls = 0;
+        cleanup.disconnect_deliveries.retain(|delivery| {
+            let own = delivery.caller_session_id == session_id;
+            own_calls += usize::from(own && delivery.ends_call_from.is_some());
+            !own
+        });
+        cleanup.own_calls = own_calls;
         cleanup
     }
 
@@ -727,11 +755,13 @@ impl RpcPendingTable {
         for key in &keys {
             let pending = self.remove(key).expect("selected pending request");
             routes.push((key.family, pending.dispatch_info.route.clone()));
+            let ends_call_from = pending.dispatch_info.uncounted_since();
             if let Some(caller_inbox_addr) = pending.dispatch_info.caller_inbox_addr {
                 disconnect_deliveries.push(RpcPendingErrorDelivery {
                     correlation_id: key.correlation_id,
                     caller_session_id: pending.dispatch_info.caller_session_id,
                     caller_inbox_addr,
+                    ends_call_from,
                 });
             }
         }
@@ -739,6 +769,7 @@ impl RpcPendingTable {
             routes,
             removed_pending: keys.len(),
             disconnect_deliveries,
+            own_calls: 0,
         }
     }
 

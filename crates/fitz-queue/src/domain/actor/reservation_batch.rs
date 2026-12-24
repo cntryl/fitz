@@ -67,6 +67,9 @@ impl QueueActor {
             return Ok(Vec::new());
         }
         if let Err(error) = self.persist_reservation_counters(&prepared) {
+            if self.storage_outcome_is_unknown() {
+                self.remember_undelivered_attempts(&prepared);
+            }
             self.restore_prepared_reservations(prepared.into_iter(), false);
             return Err(error.into_response());
         }
@@ -90,6 +93,7 @@ impl QueueActor {
         let mut messages = Vec::with_capacity(live.len());
         for item in live {
             let id = item.message.id;
+            self.undelivered_attempts.remove(&id);
             self.cache_record(id, item.record);
             self.update_cached_inflight_metadata(
                 id,

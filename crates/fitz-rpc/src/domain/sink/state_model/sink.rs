@@ -1,6 +1,6 @@
 use super::{
     Arc, AtomicBool, AtomicU64, AtomicUsize, DeliveryError, Duration, Envelope,
-    FamilyActorPoolRuntime, Instant, Router, RpcState,
+    FamilyActorPoolRuntime, Instant, Router, RpcCallEnd, RpcState,
 };
 #[cfg(test)]
 use super::{RouteAddress, RpcSessionCleanupResult, RpcWorkerCleanupResult};
@@ -89,6 +89,9 @@ pub(in crate::domain::sink) struct RpcLiveCounts {
 pub(in crate::domain::sink) struct RpcFamilyRuntime<'a> {
     pub(in crate::domain::sink) core: &'a mut RpcFamilyState,
     pub(in crate::domain::sink) active: &'a AtomicBool,
+    /// How the call that the current message asks for ends, unless the family
+    /// accepts it. Taken once the call is accepted or refused.
+    pub(in crate::domain::sink) undecided_call: Option<RpcCallEnd>,
 }
 
 pub struct RpcDomain {

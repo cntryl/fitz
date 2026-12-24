@@ -17,6 +17,7 @@ import { QueryErrorState, QueryLoadingState } from "@/components/shared/query-st
 import { createStreamInventoryQuery } from "@/features/stream/stream-query";
 import { formatBytes, formatNumber } from "@/shared/format";
 import { domainScopeHref, formatFitzRoute } from "@/shared/navigation/domains";
+import { routeNames } from "@/shared/navigation/route-names";
 
 const metrics: readonly DomainDrilldownMetricColumn<StreamInventoryEntry>[] = [
   {
@@ -53,7 +54,7 @@ const metrics: readonly DomainDrilldownMetricColumn<StreamInventoryEntry>[] = [
 
 export default function StreamPage() {
   const route = currentRoute();
-  const { realm, area } = route.params;
+  const { realm, area } = routeNames(route);
   const after = route.query.get("after") || undefined;
   const inventory = createStreamInventoryQuery({ after, area, realm });
   const page = inventory.data;

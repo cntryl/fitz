@@ -83,8 +83,7 @@ impl Runtime {
                     .expect("admin route family is validated at the HTTP boundary")
             });
             let (streams, partial) = domains.stream_admin_summary(family, limit);
-            snapshot.streams = streams;
-            snapshot.truncated |= partial;
+            snapshot.replace_streams(streams, partial);
         }
         snapshot
     }
@@ -829,10 +828,13 @@ impl Runtime {
         })
     }
 
-    pub(crate) fn queue_family_stored_ages(&self, family: u64) -> Option<(u64, u64)> {
+    pub(crate) fn queue_family_counts(
+        &self,
+        family: u64,
+    ) -> Option<crate::domains::queue::QueueCounts> {
         let domains = self.domain_admins.read();
         let family = RouteFamily::try_from(family).ok()?;
-        domains.as_ref()?.queue_family_stored_ages(family)
+        domains.as_ref()?.queue_family_counts(family)
     }
 
     pub(crate) fn stream_family_subscription_count(&self, family: u64) -> Option<usize> {

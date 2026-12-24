@@ -4750,9 +4750,10 @@ components:
         unavailable_fields:
           type: array
           description: >-
-            JSON pointers into this answer to values that were not measured for the
-            route family. Their zeros mean unknown, not zero. Absent when every
-            value was measured.
+            JSON pointers into this answer to values that were not measured, or
+            that were counted over only a part of the rows. Such a value is
+            unknown or too low; a zero means unknown. Absent when every value
+            was measured.
           items: { type: string }
         broker:
           $ref: "#/components/schemas/BrokerStats"
@@ -4801,9 +4802,10 @@ components:
         unavailable_fields:
           type: array
           description: >-
-            JSON pointers into this answer to values that were not measured for the
-            route family. Their zeros mean unknown, not zero. Absent for the
-            topology of the whole broker.
+            JSON pointers into this answer to values that were not measured, or
+            that were counted over only a part of the rows. Such a value is
+            unknown or too low; a zero means unknown. Absent when every value
+            was measured.
           items: { type: string }
         generated_at:
           type: string
@@ -5386,6 +5388,7 @@ components:
           requests_total,
           success_total,
           failure_total,
+          cancelled_total,
           request_timeouts_total,
           backpressure_rejects_total,
           duplicate_correlation_rejects_total,
@@ -5430,6 +5433,10 @@ components:
         failure_total:
           type: integer
           x-format: int64
+        cancelled_total:
+          type: integer
+          x-format: int64
+          description: Calls whose caller cancelled them or disconnected before the final answer. They are neither successes nor failures.
         request_timeouts_total:
           type: integer
           x-format: int64

@@ -4,6 +4,7 @@ use super::{DomainStats, GlobalStats};
 use crate::api::admin::troubleshooting;
 use crate::api::http::Response;
 use crate::boot::Runtime;
+use crate::control::admin::read_model::CutPage;
 use crate::runtime::DomainKind;
 use serde::Serialize;
 
@@ -86,6 +87,7 @@ const FAMILY_UNMEASURED: &[(&str, &[&str])] = &[
             "requests_total",
             "success_total",
             "failure_total",
+            "cancelled_total",
             "request_timeouts_total",
             "backpressure_rejects_total",
             "duplicate_correlation_rejects_total",
@@ -199,16 +201,56 @@ fn unmeasured_family_fields() -> Vec<String> {
         .collect()
 }
 
-/// The statistics that are sums over the listed queues.
-const QUEUE_ROW_SUMS: [&str; 7] = [
+/// The Queue statistics that a family publishes, so that no page of rows is
+/// needed for them.
+const PUBLISHED_QUEUE_COUNTS: [&str; 5] = [
     "/domains/queue/messages_ready",
     "/domains/queue/messages_delayed",
     "/domains/queue/messages_pending",
     "/domains/queue/messages_dead_lettered",
     "/domains/queue/inflight_active",
-    "/domains/queue/backlog_age_buckets",
-    "/domains/queue/delay_age_buckets",
 ];
+
+/// The statistics that are computed from one page of rows. The Queue oldest
+/// ages are among them: what is published covers only queues that are not
+/// loaded.
+pub(super) fn page_values(page: CutPage) -> &'static [&'static str] {
+    match page {
+        CutPage::KvTransactions => &["/domains/kv/transactions_active"],
+        CutPage::Streams => &[
+            "/domains/stream/streams_active",
+            "/domains/stream/append_sessions_active",
+        ],
+        CutPage::NoticeSubscriptions => &["/domains/notice/subscriptions_active"],
+        CutPage::NoticeRoutes => &[
+            "/domains/notice/routes_active",
+            "/domains/notice/max_route_subscribers",
+        ],
+        CutPage::Queues => &[
+            "/domains/queue/messages_ready",
+            "/domains/queue/messages_delayed",
+            "/domains/queue/messages_pending",
+            "/domains/queue/messages_dead_lettered",
+            "/domains/queue/inflight_active",
+            "/domains/queue/backlog_age_buckets",
+            "/domains/queue/delay_age_buckets",
+            "/domains/queue/oldest_message_age_seconds",
+            "/domains/queue/oldest_backlog_age_seconds",
+        ],
+        CutPage::RpcWorkers => &[
+            "/domains/rpc/workers_registered",
+            "/domains/rpc/slowest_worker_average_latency_ms",
+            "/domains/rpc/worker_latency_buckets",
+        ],
+        CutPage::RpcPending => &[
+            "/domains/rpc/requests_pending",
+            "/domains/rpc/oldest_pending_request_age_seconds",
+            "/domains/rpc/pending_routes_active",
+        ],
+        CutPage::Leases => &["/domains/lease/leases_active"],
+        CutPage::Schedules => &["/domains/schedule/schedules_active"],
+    }
+}
 
 /// Fill in what the family itself, or its own rows, can tell.
 pub(super) fn measure_family_values(
@@ -235,9 +277,15 @@ pub(super) fn measure_family_values(
 
     let queue = &mut domains.queue;
     let mut unpublished = Vec::new();
-    if let Some((ready, waiting)) = runtime.queue_family_stored_ages(family) {
-        queue.oldest_message_age_seconds = ready;
-        queue.oldest_backlog_age_seconds = waiting;
+    let published = runtime.queue_family_counts(family);
+    if let Some(counts) = published {
+        queue.messages_ready = counts.ready;
+        queue.messages_delayed = counts.delayed;
+        queue.messages_pending = counts.pending;
+        queue.messages_dead_lettered = counts.dead_letters;
+        queue.inflight_active = counts.inflight;
+        queue.oldest_message_age_seconds = counts.oldest_stored_ready_age_seconds;
+        queue.oldest_backlog_age_seconds = counts.oldest_stored_waiting_age_seconds;
     } else {
         unpublished.extend([
             "/domains/queue/oldest_message_age_seconds",
@@ -294,22 +342,35 @@ pub(super) fn measure_family_values(
         ]);
     }
 
-    if snapshot.queues_truncated {
-        unpublished.extend(QUEUE_ROW_SUMS);
+    for page in &snapshot.cut_pages {
+        unpublished.extend_from_slice(page_values(*page));
+    }
+    if published.is_some() {
+        unpublished.retain(|value| !PUBLISHED_QUEUE_COUNTS.contains(value));
     }
 
     stats.unavailable_fields = unmeasured_family_fields();
     stats
         .unavailable_fields
         .extend(unpublished.into_iter().map(str::to_string));
+    list_failed_family_values(runtime, Some(family), &mut stats.unavailable_fields);
+}
+
+/// Add the values that nobody knows because a family that a view of `family`,
+/// or of all families, covers has failed.
+pub(super) fn list_failed_family_values(
+    runtime: &Runtime,
+    family: Option<u64>,
+    unavailable: &mut Vec<String>,
+) {
     for (kind, object, fields) in FAILED_FAMILY_UNKNOWN {
-        if runtime.failed_families(*kind, Some(family)).is_empty() {
+        if runtime.failed_families(*kind, family).is_empty() {
             continue;
         }
         for field in *fields {
             let pointer = format!("{object}/{field}");
-            if !stats.unavailable_fields.contains(&pointer) {
-                stats.unavailable_fields.push(pointer);
+            if !unavailable.contains(&pointer) {
+                unavailable.push(pointer);
             }
         }
     }
