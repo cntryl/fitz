@@ -54,7 +54,7 @@ const rpcOperationColumns: readonly DomainOperationMetricColumn<RpcOperationRow>
 
 export default function RpcResourcePage() {
   const route = currentRoute();
-  const { realm, area, resource } = routeNames(route.params);
+  const { realm, area, resource } = routeNames(route);
   const query = createRpcResourceQuery(realm, area, resource);
   const data = query.data;
   const pendingRequests = data?.totalPendingRequests ?? 0;

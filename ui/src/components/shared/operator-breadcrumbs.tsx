@@ -101,7 +101,7 @@ export default function OperatorBreadcrumbs() {
   const contentPath = contentPathFromRouteFamilyPath(route.path);
   const crumbs = [
     { href: adminHref(family), label: operator.selectedRouteFamily.label },
-    ...routeCrumbs(contentPath, routeNames(route.params), family),
+    ...routeCrumbs(contentPath, routeNames(route), family),
   ];
 
   return (

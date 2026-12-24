@@ -87,7 +87,7 @@ function RecordFilters({ scope, fromOffset, limit, discriminator }: StreamRecord
 
 export default function StreamResourcePage() {
   const route = currentRoute();
-  const { area, realm, resource } = routeNames(route.params);
+  const { area, realm, resource } = routeNames(route);
   const scope = { area, realm, resource };
   const fromOffset = parsePositiveInt(route.query.get("fromOffset"), 0);
   const limit = Math.min(parsePositiveInt(route.query.get("limit"), DEFAULT_RECORDS_LIMIT), 200);

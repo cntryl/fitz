@@ -55,7 +55,7 @@ function QueueResourceTimelineView({ resourceRef }: { resourceRef: QueueResource
 
 export default function QueueResourcePage() {
   const route = currentRoute();
-  const { realm, area, resource } = routeNames(route.params);
+  const { realm, area, resource } = routeNames(route);
   const resourceRef: QueueResourceRef = { realm, area, resource };
   // Message lists are data rows; they load only when the operator asks.
   const messagesRequested = hasRowsRequest(route.query);

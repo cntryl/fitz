@@ -171,7 +171,7 @@ export default function DomainResourceInventoryTable({
 }: DomainResourceInventoryTableProps) {
   const route = currentRoute();
   const searchQuery = route.query.get(routeSearchParam) ?? "";
-  const routeScope = scope ?? routeNames(route.params);
+  const routeScope = scope ?? routeNames(route);
   const rows = scopeDomainResourceInventoryRows(domainResourceInventoryRows(inventory), routeScope);
   const resourceHref = (row: DomainResourceInventoryRow) => domainResourceHref(domain, row);
 

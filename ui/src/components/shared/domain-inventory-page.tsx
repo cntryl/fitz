@@ -64,7 +64,7 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
   title,
 }: DomainInventoryPageProps<TInventory>) {
   const route = currentRoute();
-  const { realm, area } = routeNames(route.params);
+  const { realm, area } = routeNames(route);
   const searchValue = route.query.get(ROUTE_SEARCH_QUERY_PARAM) ?? "";
   const searchCursor = route.query.get(SEARCH_CURSOR_QUERY_PARAM) ?? undefined;
   const serverSearch = (text: string) => (

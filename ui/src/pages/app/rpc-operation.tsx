@@ -91,7 +91,7 @@ function RpcCallEvidenceList(props: { rows: RpcCallObservation[] }) {
 
 export default function RpcOperationPage() {
   const route = currentRoute();
-  const { realm, area, resource, operation } = routeNames(route.params);
+  const { realm, area, resource, operation } = routeNames(route);
   const limit = parseLimit(route.query.get("limit"));
   const query = createRpcOperationQuery({ area, limit, operation, realm, resource });
   const data = query.data;

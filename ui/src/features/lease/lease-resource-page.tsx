@@ -133,7 +133,7 @@ function LeaseOwnershipTable(props: { limit: number; rows: LeaseOwnershipSearchR
 
 export default function LeaseResourcePage() {
   const route = currentRoute();
-  const { realm, area, resource } = routeNames(route.params);
+  const { realm, area, resource } = routeNames(route);
 
   const limit = parseLimit(route.query.get("limit"));
   const hasScope = Boolean(realm && area && resource);

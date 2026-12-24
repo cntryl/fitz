@@ -1,20 +1,30 @@
-/**
- * The router leaves a doubly encoded separator as it stands in the URL, so a
- * name that holds the text "%2F" arrives as "%252F". Take that one level off.
- * A single "%2F" is a separator that the URL hid from the router and stays.
- */
-function routeName(value: string) {
-  return value.replace(/%25((?:25)*(?:2F|5C))/gi, "%$1");
+import type { RouteSnapshot } from "@askrjs/askr/router";
+
+function decodeOnce(segment: string) {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    // Only a hand-typed address gets here. The text as typed names nothing else.
+    return segment;
+  }
 }
 
-/** The realm, area, resource and operation names of the current route. */
-export function routeNames<Params extends Readonly<Record<string, string | undefined>>>(
-  params: Params,
-): Params {
-  return Object.fromEntries(
-    Object.entries(params).map(([key, value]) => [
-      key,
-      value === undefined ? value : routeName(value),
-    ]),
-  ) as Params;
+/**
+ * The names in the current route, each decoded once from its own segment of the
+ * path. `route.params` cannot give them: the router keeps an encoded separator
+ * encoded and writes it in upper case, so `%2f` and `%2F` arrive the same.
+ */
+export function routeNames(
+  route: Pick<RouteSnapshot, "matches" | "params" | "path">,
+): RouteSnapshot["params"] {
+  const segments = route.path.split("/");
+  const pattern = route.matches[route.matches.length - 1]?.path.split("/") ?? [];
+  const names: Record<string, string> = { ...route.params };
+
+  pattern.forEach((part, index) => {
+    const name = /^\{(.+)\}$/.exec(part)?.[1];
+    if (name && name in names) names[name] = decodeOnce(segments[index]!);
+  });
+
+  return names;
 }

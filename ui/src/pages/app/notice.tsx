@@ -162,7 +162,7 @@ function NoticeResourcePage(props: { realm: string; area: string; resource: stri
 
 export default function NoticePage() {
   const route = currentRoute();
-  const { realm, area, resource, operation } = routeNames(route.params);
+  const { realm, area, resource, operation } = routeNames(route);
 
   if (realm && area && resource && operation) {
     return <NoticeOperationPage />;

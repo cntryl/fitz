@@ -87,7 +87,7 @@ function NoticeDeliveryList(props: { rows: NoticeDeliveryRows["observations"] })
 
 export default function NoticeOperationPage() {
   const route = currentRoute();
-  const { realm, area, resource, operation: query } = routeNames(route.params);
+  const { realm, area, resource, operation: query } = routeNames(route);
   const limit = parseLimit(route.query.get("limit"));
 
   const rowsQuery = createNoticeOperationRowsQuery({

@@ -83,7 +83,7 @@ function schedulePageHref(
 
 export default function ScheduleResourcePage() {
   const route = currentRoute();
-  const { area, realm, resource } = routeNames(route.params);
+  const { area, realm, resource } = routeNames(route);
   const ref = { area, realm, resource };
   const offset = parseOffset(route.query.get("offset"));
   const query = createScheduleResourceQuery({

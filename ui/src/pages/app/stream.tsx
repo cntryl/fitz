@@ -54,7 +54,7 @@ const metrics: readonly DomainDrilldownMetricColumn<StreamInventoryEntry>[] = [
 
 export default function StreamPage() {
   const route = currentRoute();
-  const { realm, area } = routeNames(route.params);
+  const { realm, area } = routeNames(route);
   const after = route.query.get("after") || undefined;
   const inventory = createStreamInventoryQuery({ after, area, realm });
   const page = inventory.data;

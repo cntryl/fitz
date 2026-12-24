@@ -97,7 +97,7 @@ function RowFilters({
 
 export default function KvResourcePage() {
   const route = currentRoute();
-  const { area, realm, resource } = routeNames(route.params);
+  const { area, realm, resource } = routeNames(route);
   const scope = { area, realm, resource };
   const startsWith = route.query.get("startsWith") ?? "";
   const cursor = route.query.get("cursor");

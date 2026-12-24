@@ -69,7 +69,7 @@ function MissedRows(props: { rows: ScheduleMissedObservation[] }) {
 
 export default function ScheduleOperationPage() {
   const route = currentRoute();
-  const { area, realm, resource, operation } = routeNames(route.params);
+  const { area, realm, resource, operation } = routeNames(route);
   const ref = { area, realm, resource, operation };
   const query = createScheduleOperationQuery({
     ...ref,

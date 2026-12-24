@@ -4,7 +4,7 @@ import { routeNames } from "@/shared/navigation/route-names";
 
 export function currentInventoryScope(): InventoryScope {
   const route = currentRoute();
-  const params = routeNames(route.params);
+  const params = routeNames(route);
   return {
     realm: params.realm,
     area: params.area,
