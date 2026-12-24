@@ -271,7 +271,6 @@ pub(in crate::domain::sink) enum RpcEndedCall {
 pub(in crate::domain::sink) struct RpcQueuedDispatch {
     pub(in crate::domain::sink) request: crate::domain::protocol::RpcRequest,
     pub(in crate::domain::sink) registration: RpcWorkerDispatch,
-    pub(in crate::domain::sink) live_request_count: usize,
     pub(in crate::domain::sink) expires_at: Instant,
 }
 
@@ -299,7 +298,6 @@ pub(in crate::domain::sink) enum RpcRequestDispatch {
     Immediate {
         request: crate::domain::protocol::RpcRequest,
         registration: RpcWorkerDispatch,
-        live_request_count: usize,
         expires_at: Instant,
     },
 }

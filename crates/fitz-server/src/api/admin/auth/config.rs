@@ -2,7 +2,7 @@ use super::{AdminAuthMode, AdminRouteFamilyAccess};
 
 #[must_use]
 pub fn protected_admin_configured_from_env() -> bool {
-    let mode = match std::env::var("FITZ_ADMIN_AUTH_MODE") {
+    let mode = match crate::process_env::var("FITZ_ADMIN_AUTH_MODE") {
         Ok(value) if value.eq_ignore_ascii_case("open") => AdminAuthMode::Open,
         _ => AdminAuthMode::Protected,
     };
@@ -15,7 +15,7 @@ pub fn protected_admin_configured_from_env() -> bool {
 }
 
 pub(super) fn env_non_empty(key: &str) -> Option<String> {
-    std::env::var(key)
+    crate::process_env::var(key)
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())

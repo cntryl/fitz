@@ -324,12 +324,8 @@ async fn should_return_stream_and_notice_domain_stats_given_recorded_metrics() {
         notice_payload["diagnostics"]["likely_bottleneck"],
         "route concentration"
     );
-    assert!(
-        notice_payload["publishes_per_second"]
-            .as_f64()
-            .unwrap_or(0.0)
-            > 0.0
-    );
+    // Requests alone are not publishes, so they give no publish rate.
+    assert_eq!(notice_payload["publishes_per_second"], 0.0);
 }
 
 #[tokio::test]
@@ -417,7 +413,7 @@ async fn should_export_stream_counters_and_rates_given_recorded_stream_metrics()
     assert!(payload.contains("fitz_stream_append_sessions_ended_total"));
     assert!(payload.contains("fitz_stream_operations_per_second"));
     assert!(payload.contains("fitz_stream_subscriptions_active"));
-    assert!(payload.contains("fitz_stream_latency_ms{le=\"100ms\"}"));
+    assert!(payload.contains("fitz_stream_latency_ms_bucket{le=\"100\"}"));
     assert!(payload.contains("fitz_stream_latency_ms_count"));
     assert!(payload.contains("fitz_stream_watermark_lag_bucket_caught_up"));
     assert!(payload.contains("fitz_stream_watermark_lag_bucket_under_10"));

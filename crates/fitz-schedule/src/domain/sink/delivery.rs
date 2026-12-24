@@ -4,8 +4,8 @@
 use super::delivery_strategy::RoundRobinCursor;
 use super::model::{
     PendingFireKey, PendingFireState, PendingFireStates, ScheduleDomainCommand,
-    ScheduleDomainRuntime, ScheduleRunNowOutcome, ScheduleRunNowResult, EXECUTIONS_WINDOW_MS,
-    FULL_RECIPIENT_PACED_SCANS,
+    ScheduleDomainRuntime, ScheduleRunNowError, ScheduleRunNowOutcome, ScheduleRunNowResult,
+    EXECUTIONS_WINDOW_MS, FULL_RECIPIENT_PACED_SCANS,
 };
 #[cfg(test)]
 use crate::wire::frame_context::FrameContext;
@@ -442,21 +442,26 @@ impl ScheduleDomainRuntime<'_> {
         );
     }
 
+    /// `Ok(None)` means the family has no such definition. A family that cannot
+    /// reload after an unknown commit outcome cannot tell, so it is an error.
     #[allow(clippy::question_mark)]
-    pub(super) fn run_now(&mut self, route: &str) -> Option<ScheduleRunNowResult> {
+    pub(super) fn run_now(
+        &mut self,
+        route: &str,
+    ) -> Result<Option<ScheduleRunNowResult>, ScheduleRunNowError> {
         let Some(actor) = self.core.actor.as_mut() else {
-            return None;
+            return Ok(None);
         };
-        if actor.reconcile_unknown_commit().is_err() {
-            return None;
-        }
+        actor
+            .reconcile_unknown_commit()
+            .map_err(ScheduleRunNowError::StorageUnavailable)?;
         let Some((delivery_mode, payload)) = self
             .core
             .actor
             .as_ref()
             .and_then(|actor| actor.run_now_definition(route))
         else {
-            return None;
+            return Ok(None);
         };
         let result = self.handle_schedule_publish_with_counts(
             self.core.route_family,
@@ -477,6 +482,6 @@ impl ScheduleDomainRuntime<'_> {
                 crate::domain::metrics::METRIC_RUN_NOW_ZERO_ACCEPT_TOTAL,
             );
         }
-        Some(result)
+        Ok(Some(result))
     }
 }

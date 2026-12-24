@@ -33,7 +33,6 @@ export function mapKvStats(dto: KvStats): KvStatsSummary {
   return {
     commitsFailedTotal: dto.commits_failed_total,
     invalidTransactionRejectsTotal: dto.invalid_transaction_rejects_total,
-    keysTotal: dto.keys_total,
     operationsPerSecond: dto.operations_per_second,
     transactionsActive: dto.transactions_active,
   };

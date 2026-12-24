@@ -194,7 +194,7 @@ impl Row for RouteRecord {
     }
 }
 
-fn realm_of(pattern: &str) -> &str {
+pub(super) fn realm_of(pattern: &str) -> &str {
     let path = pattern.split_once("://").map_or(pattern, |(_, path)| path);
     path.split('/')
         .find(|segment| !segment.is_empty())

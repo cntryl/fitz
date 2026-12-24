@@ -283,8 +283,10 @@ pub(crate) fn domain_href(
     }
 }
 
+/// Encodes a name for one path segment, where `+` means itself and not a space.
 pub(crate) fn encode_path_segment(value: &str) -> String {
-    url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
+    // Form encoding writes a space as `+` and a literal plus as `%2B`.
+    encode_query_value(value).replace('+', "%20")
 }
 
 pub(crate) fn encode_query_value(value: &str) -> String {

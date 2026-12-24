@@ -242,9 +242,7 @@ function buildDomainRows(system: SystemOverview): DomainInternalRow[] {
       cumulativeFailures: domains.kv.commitsFailedTotal + domains.kv.invalidTransactionRejectsTotal,
       domain: "KV",
       href: domainHref("kv"),
-      internals: `${formatNumber(domains.kv.keysTotal)} keys / ${formatNumber(
-        domains.kv.transactionsActive,
-      )} tx`,
+      internals: `${formatNumber(domains.kv.transactionsActive)} tx`,
     },
   ];
 }

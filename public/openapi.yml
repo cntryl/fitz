@@ -612,6 +612,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -634,6 +636,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "503":
@@ -663,6 +667,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -690,6 +696,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "503":
@@ -725,6 +733,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "503":
@@ -942,6 +952,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -982,6 +994,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1004,6 +1018,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1031,6 +1047,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1058,6 +1076,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1091,6 +1111,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1124,6 +1146,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1158,6 +1182,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1316,6 +1342,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1338,6 +1366,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1365,6 +1395,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1393,6 +1425,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1426,6 +1460,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1608,6 +1644,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1640,6 +1678,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1684,6 +1724,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1706,6 +1748,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1733,6 +1777,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1760,6 +1806,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1793,6 +1841,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1828,6 +1878,7 @@ paths:
             type: string
         - name: owner
           in: query
+          description: Substring of the owner id or of the session id.
           required: false
           schema:
             type: string
@@ -1896,6 +1947,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1918,6 +1971,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1945,6 +2000,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -1972,6 +2029,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -2005,6 +2064,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -2241,6 +2302,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -2263,6 +2326,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -2290,6 +2355,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -2317,6 +2384,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "503":
@@ -2351,6 +2420,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "503":
@@ -2385,6 +2456,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -2427,6 +2500,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -2449,6 +2524,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -2476,6 +2553,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -2503,6 +2582,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -2535,6 +2616,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -2567,6 +2650,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -2604,6 +2689,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -2641,6 +2728,8 @@ paths:
           schema:
             type: string
       responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "200":
@@ -4437,7 +4526,6 @@ components:
       required:
         [
           transactions_active,
-          keys_total,
           commits_failed_total,
           invalid_transaction_rejects_total,
           operations_per_second,
@@ -4445,8 +4533,6 @@ components:
         ]
       properties:
         transactions_active:
-          type: integer
-        keys_total:
           type: integer
         commits_failed_total:
           type: integer
@@ -5801,8 +5887,10 @@ components:
         state: { type: string }
         owner_id:
           type: [string, "null"]
+          description: The owner id that the client sent with its acquire. Empty when it sent none.
         owner_session_id:
           type: [string, "null"]
+          description: The broker session that holds or waits for the lease, as the sessions list names it.
         queued_token:
           type: [integer, "null"]
           x-format: int64
@@ -6094,7 +6182,7 @@ components:
 
     ScheduleResourceDetail:
       type: object
-      description: Rollup across the durable, boot-loaded schedules a resource groups. `enabled` is true when any schedule is enabled and `next_run` is the earliest next run among enabled schedules. A schedule's cron belongs to that schedule (see ScheduleExecutionObservation), never to the resource. This describes persisted timing intent, not durable subscriber delivery or durable execution history. `executions_total` remains a non-authoritative placeholder until durable execution history exists.
+      description: Rollup across the durable, boot-loaded schedules a resource groups. `enabled` is true when any schedule is enabled and `next_run` is the earliest next run among enabled schedules. A schedule's cron belongs to that schedule (see ScheduleExecutionObservation), never to the resource. This describes persisted timing intent, not durable subscriber delivery or durable execution history. `executions_total` sums the stored per-schedule counts of acknowledged occurrences and survives a broker restart.
       required: [realm, area, resource, enabled, executions_total, diagnostics]
       properties:
         realm: { type: string }
@@ -6106,7 +6194,7 @@ components:
           description: Earliest next run across the resource's enabled schedules; null when none is enabled.
         executions_total:
           type: integer
-          description: Non-authoritative current broker counter. This is not durable execution history.
+          description: Stored count of occurrences that the broker acknowledged after attempting live handoff, including those no subscriber accepted. It survives a restart. It is not a consumer acknowledgement or an execution log.
         diagnostics:
           $ref: "#/components/schemas/DiagnosticSnapshot"
 

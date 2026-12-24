@@ -313,6 +313,7 @@ async fn should_return_rpc_and_lease_domain_stats_given_recorded_metrics() {
         realm: "prod".to_string(),
         area: "locks".to_string(),
         resource: "cache".to_string(),
+        owner_id: String::new(),
         owner_session_id: "session-1".to_string(),
         acquired_at: "2026-03-14T12:00:00Z".to_string(),
         expires_at: "2026-03-14T12:05:00Z".to_string(),

@@ -2,6 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::{is_recent, rfc3339, score_usize};
+use crate::api::admin::search::encode_path_segment;
 
 pub(crate) const RECENT_WINDOW_SECS: i64 = 300;
 
@@ -677,10 +678,10 @@ impl DiagnosticHotspot {
     }
 
     pub(super) fn events_query(&self) -> Option<String> {
-        let realm = self.realm.as_ref()?;
-        let area = self.area.as_ref()?;
-        let resource = self.resource.as_ref()?;
-        if let Some(operation) = &self.operation {
+        let realm = encode_path_segment(self.realm.as_ref()?);
+        let area = encode_path_segment(self.area.as_ref()?);
+        let resource = encode_path_segment(self.resource.as_ref()?);
+        if let Some(operation) = self.operation.as_deref().map(encode_path_segment) {
             Some(format!(
                 "inspect /api/v1/{}/realms/{}/areas/{}/resources/{}/operations/{}/events",
                 self.domain, realm, area, resource, operation
@@ -699,9 +700,9 @@ impl DiagnosticHotspot {
     }
 
     pub(super) fn resource_query(&self) -> Option<String> {
-        let realm = self.realm.as_ref()?;
-        let area = self.area.as_ref()?;
-        let resource = self.resource.as_ref()?;
+        let realm = encode_path_segment(self.realm.as_ref()?);
+        let area = encode_path_segment(self.area.as_ref()?);
+        let resource = encode_path_segment(self.resource.as_ref()?);
         if self.domain == "queue" {
             self.family
                 .map(|family| {

@@ -114,7 +114,7 @@ impl Default for StorageMode {
 impl StorageMode {
     /// Detect storage mode from environment variables.
     pub fn from_env() -> Self {
-        let mode = std::env::var("FITZ_STORAGE_MODE")
+        let mode = crate::process_env::var("FITZ_STORAGE_MODE")
             .unwrap_or_else(|_| "local".to_string())
             .to_lowercase();
 
@@ -218,8 +218,9 @@ mod storage_memtable;
 use env::{
     drain_close_reason_from_env, drain_grace_seconds_from_env, env_non_empty,
     kv_idle_transaction_ttl_seconds_from_env, max_connections_from_env, max_frame_size_from_env,
-    max_pending_connects_from_env, queue_loss_window_ms_from_env, queue_max_attempts_from_env,
-    required_env, schedule_preload_timeout_seconds_from_env, storage_lease_ttl_seconds_from_env,
+    max_pending_connects_from_env, parsed_env_or, queue_loss_window_ms_from_env,
+    queue_max_attempts_from_env, required_env, schedule_preload_timeout_seconds_from_env,
+    storage_lease_ttl_seconds_from_env,
 };
 pub use storage_memtable::StorageMemtableConfig;
 pub(crate) mod writer_handoff;
@@ -591,7 +592,7 @@ impl BootConfig {
 }
 
 fn storage_memory_budget_bytes_from_env() -> (Option<usize>, Option<String>) {
-    let Ok(raw) = std::env::var(ENV_STORAGE_MEMORY_BUDGET_BYTES) else {
+    let Ok(raw) = crate::process_env::var(ENV_STORAGE_MEMORY_BUDGET_BYTES) else {
         return (None, None);
     };
     if raw.trim().is_empty() {
@@ -616,7 +617,7 @@ fn storage_memory_budget_bytes_from_env() -> (Option<usize>, Option<String>) {
 }
 
 fn storage_cloud_wal_recovery_memory_bytes_from_env() -> (Option<usize>, Option<String>) {
-    let Ok(raw) = std::env::var(ENV_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES) else {
+    let Ok(raw) = crate::process_env::var(ENV_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES) else {
         return (None, None);
     };
     if raw.trim().is_empty() {
@@ -641,7 +642,7 @@ fn storage_cloud_wal_recovery_memory_bytes_from_env() -> (Option<usize>, Option<
 }
 
 fn storage_cpu_millicores_from_env() -> (Option<u32>, Option<String>) {
-    let Ok(raw) = std::env::var(ENV_STORAGE_CPU_MILLICORES) else {
+    let Ok(raw) = crate::process_env::var(ENV_STORAGE_CPU_MILLICORES) else {
         return (None, None);
     };
     if raw.trim().is_empty() {
@@ -666,9 +667,9 @@ fn storage_cpu_millicores_from_env() -> (Option<u32>, Option<String>) {
 }
 
 fn metrics_listener_from_env() -> (String, u16) {
-    let bind_addr = std::env::var("FITZ_METRICS_BIND_ADDR")
+    let bind_addr = crate::process_env::var("FITZ_METRICS_BIND_ADDR")
         .unwrap_or_else(|_| DEFAULT_METRICS_BIND_ADDR.to_string());
-    let port = std::env::var("FITZ_METRICS_PORT")
+    let port = crate::process_env::var("FITZ_METRICS_PORT")
         .ok()
         .and_then(|value| value.parse::<u16>().ok())
         .unwrap_or(DEFAULT_METRICS_PORT);
@@ -676,7 +677,7 @@ fn metrics_listener_from_env() -> (String, u16) {
 }
 
 fn route_families_from_env() -> Vec<u32> {
-    std::env::var("FITZ_ROUTE_FAMILIES")
+    crate::process_env::var("FITZ_ROUTE_FAMILIES")
         .unwrap_or_else(|_| "1".to_string())
         .split(',')
         .map(|value| value.trim().parse::<u32>().unwrap_or(0))
@@ -698,35 +699,18 @@ fn apply_storage_resource_tuning_from_env(config: &mut BootConfig) {
 
 impl Default for BootConfig {
     fn default() -> Self {
-        let auth_required = std::env::var("FITZ_AUTH_REQUIRED")
-            .ok()
-            .and_then(|value| value.parse::<bool>().ok())
-            .unwrap_or(true);
-        let http_port = std::env::var("FITZ_HTTP_PORT")
-            .ok()
-            .and_then(|value| value.parse::<u16>().ok())
-            .unwrap_or(crate::prelude::DEFAULT_HTTP_PORT);
-        let tcp_port = std::env::var("FITZ_TCP_PORT")
-            .ok()
-            .and_then(|value| value.parse::<u16>().ok())
-            .unwrap_or(crate::prelude::DEFAULT_TCP_PORT);
-        let tcp_enabled = std::env::var("FITZ_TCP_ENABLED")
-            .ok()
-            .and_then(|value| value.parse::<bool>().ok())
-            .unwrap_or(true);
+        let auth_required = parsed_env_or("FITZ_AUTH_REQUIRED", true);
+        let http_port = parsed_env_or("FITZ_HTTP_PORT", crate::prelude::DEFAULT_HTTP_PORT);
+        let tcp_port = parsed_env_or("FITZ_TCP_PORT", crate::prelude::DEFAULT_TCP_PORT);
+        let tcp_enabled = parsed_env_or("FITZ_TCP_ENABLED", true);
         let (max_connections, max_connections_error) = max_connections_from_env();
         let (max_pending_connects, max_pending_connects_error) =
             max_pending_connects_from_env(max_connections);
-        let bind_addr = std::env::var("FITZ_BIND_ADDR").unwrap_or_else(|_| "0.0.0.0".to_string());
+        let bind_addr =
+            crate::process_env::var("FITZ_BIND_ADDR").unwrap_or_else(|_| "0.0.0.0".to_string());
         let (metrics_bind_addr, metrics_port) = metrics_listener_from_env();
-        let assume_external_tls = std::env::var("FITZ_ASSUME_EXTERNAL_TLS")
-            .ok()
-            .and_then(|value| value.parse::<bool>().ok())
-            .unwrap_or(false);
-        let assume_local_loopback_edge = std::env::var("FITZ_ASSUME_LOCAL_LOOPBACK_EDGE")
-            .ok()
-            .and_then(|value| value.parse::<bool>().ok())
-            .unwrap_or(false);
+        let assume_external_tls = parsed_env_or("FITZ_ASSUME_EXTERNAL_TLS", false);
+        let assume_local_loopback_edge = parsed_env_or("FITZ_ASSUME_LOCAL_LOOPBACK_EDGE", false);
         let (ws_allowed_origins, ws_allowed_origins_error) =
             parse_ws_allowed_origins_from_env().unwrap_or_else(default_local_ws_allowed_origins);
         let (drain_grace_seconds, drain_config_error) = drain_grace_seconds_from_env();
@@ -749,9 +733,11 @@ impl Default for BootConfig {
             metrics_bind_addr,
             metrics_port,
             storage_mode: StorageMode::from_env(),
-            stream_storage_layout: StreamStorageLayout::from_env(),
-            stream_subscription_limits: crate::domains::stream::StreamSubscriptionLimits::from_env(
-            ),
+            stream_storage_layout: StreamStorageLayout::from_lookup(crate::process_env::var),
+            stream_subscription_limits:
+                crate::domains::stream::StreamSubscriptionLimits::from_lookup(
+                    crate::process_env::var,
+                ),
             auth_required,
             auth_config: crate::auth::AuthConfig::from_env(auth_required),
             workload_identity: crate::api::workload_identity::WorkloadIdentityTrust::from_env(),

@@ -299,7 +299,6 @@ test("captures kv overview empty state", async ({ page }, testInfo) => {
       stats: {
         commits_failed_total: 0,
         invalid_transaction_rejects_total: 0,
-        keys_total: 0,
         operations_per_second: 0,
         transactions_active: 0,
       },

@@ -21,6 +21,8 @@ impl DeliveryDropKind {
 impl LeaseFamilyRuntime<'_> {
     pub(super) fn clear_failed_family_projection(&mut self) {
         let family_id = self.core.route_family.as_u64();
+        // The pool keeps this state, so drop the watches to stop counting them.
+        self.core.families.clear();
         self.core
             .admin_read_model
             .withdraw_family(self.core.route_family);
@@ -36,8 +38,8 @@ impl LeaseFamilyRuntime<'_> {
             .retain(|_, snapshot| snapshot.family_id != self.core.route_family);
 
         if let Some(metrics) = &self.core.metrics {
-            metrics.set_active_leases(active_leases);
-            metrics.set_waiter_depth(waiter_count);
+            metrics.set_active_leases(0);
+            metrics.set_waiter_depth(0);
         } else {
             fitz_core::observability::gauge_set(
                 crate::domain::metrics::METRIC_ACTIVE_GAUGE,
@@ -97,9 +99,10 @@ impl LeaseFamilyRuntime<'_> {
             .admin_read_model
             .set_lease_family_waiter_count(self.core.route_family.as_u64(), own_counts.waiters);
 
-        if let Some(metrics) = &mut self.core.metrics {
-            metrics.set_active_leases(lease_count);
-            metrics.set_waiter_depth(waiter_count);
+        if let Some(metrics) = &self.core.metrics {
+            // This family's part only; the gauge adds up the families.
+            metrics.set_active_leases(own_counts.leases);
+            metrics.set_waiter_depth(own_counts.waiters);
         } else {
             fitz_core::observability::gauge_set(
                 crate::domain::metrics::METRIC_ACTIVE_GAUGE,
@@ -142,7 +145,7 @@ impl LeaseFamilyRuntime<'_> {
                 realm: key.realm().to_string(),
                 area: key.area().to_string(),
                 resource: key.resource().to_string(),
-                owner_id: waiter.owner_id.clone(),
+                owner_id: crate::domain::protocol::logical_owner_id(&waiter.owner_id).to_string(),
                 session_id: waiter.owner_session_id.to_string(),
                 queued_token: waiter.queued_token,
                 expires_at: calendar.rfc3339(waiter.expires_at),

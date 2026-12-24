@@ -182,12 +182,16 @@ impl LeaseDomain {
 
     pub fn panic_actor_for_failpoint(&self) {
         for family in &self.route_families {
-            let _ = self.enqueue(
-                *family,
-                FamilyActorLane::Control,
-                LeaseDomainCommand::PanicForFailpoint,
-            );
+            self.panic_family_actor_for_failpoint(*family);
         }
+    }
+
+    pub fn panic_family_actor_for_failpoint(&self, family: RouteFamily) {
+        let _ = self.enqueue(
+            family,
+            FamilyActorLane::Control,
+            LeaseDomainCommand::PanicForFailpoint,
+        );
     }
 
     #[cfg(test)]
@@ -264,20 +268,24 @@ impl LeaseDomain {
     pub fn sweep_expired_state(&self) {
         let mut first_error = None;
         for family in &self.route_families {
+            // Logged once when it failed; it holds nothing left to expire.
+            if self.family_runtime.is_family_failed(*family) {
+                continue;
+            }
             if let Err(error) = self.enqueue(
                 *family,
                 FamilyActorLane::Control,
                 LeaseDomainCommand::SweepExpiredState,
             ) {
-                first_error.get_or_insert(error);
+                first_error.get_or_insert((*family, error));
             }
         }
-        if let Some(error) = first_error {
-            self.record_sweep_enqueue_failure(&error);
+        if let Some((family, error)) = first_error {
+            self.record_sweep_enqueue_failure(family, &error);
         }
     }
 
-    fn record_sweep_enqueue_failure(&self, error: &DeliveryError) {
+    fn record_sweep_enqueue_failure(&self, family: RouteFamily, error: &DeliveryError) {
         if let Some(metrics) = self.config.metrics.as_ref() {
             metrics.counter_inc(crate::domain::metrics::METRIC_SWEEP_ENQUEUE_FAILURES_TOTAL);
         } else {
@@ -285,7 +293,12 @@ impl LeaseDomain {
                 crate::domain::metrics::METRIC_SWEEP_ENQUEUE_FAILURES_TOTAL,
             );
         }
-        tracing::warn!(domain = "lease", error = %error, "Lease sweep enqueue failed");
+        tracing::warn!(
+            domain = "lease",
+            route_family = family.id(),
+            error = %error,
+            "Lease sweep enqueue failed"
+        );
     }
 
     pub fn lease_count(&self) -> usize {

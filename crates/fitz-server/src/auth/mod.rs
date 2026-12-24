@@ -166,7 +166,7 @@ impl AuthConfig {
 
         let audiences = audiences_from_env();
 
-        if let Ok(raw_map) = std::env::var("FITZ_JWT_JWKS_MAP") {
+        if let Ok(raw_map) = crate::process_env::var("FITZ_JWT_JWKS_MAP") {
             let allow_insecure_http = allow_insecure_jwks_http();
             let trimmed_map = raw_map.trim();
             if !trimmed_map.is_empty() {
@@ -178,7 +178,7 @@ impl AuthConfig {
             }
         }
 
-        if let Ok(secret) = std::env::var(ENV_JWT_HMAC_SECRET) {
+        if let Ok(secret) = crate::process_env::var(ENV_JWT_HMAC_SECRET) {
             let secret = secret.trim();
             if !secret.is_empty() {
                 tracing::warn!(
@@ -326,8 +326,8 @@ fn parse_jwks_issuers_from_env(
 pub(crate) const DEFAULT_BROKER_AUDIENCES: &str = "fitz,fitz-broker";
 
 fn audiences_from_env() -> Vec<String> {
-    let raw = std::env::var("FITZ_JWT_AUDIENCES")
-        .or_else(|_| std::env::var("FITZ_JWT_AUDIENCE"))
+    let raw = crate::process_env::var("FITZ_JWT_AUDIENCES")
+        .or_else(|_| crate::process_env::var("FITZ_JWT_AUDIENCE"))
         .unwrap_or_else(|_| DEFAULT_BROKER_AUDIENCES.to_owned());
     raw.split(',')
         .map(str::trim)
@@ -343,7 +343,7 @@ fn now_epoch_secs() -> u64 {
 }
 
 pub(crate) fn allow_insecure_jwks_http() -> bool {
-    std::env::var(ENV_ALLOW_INSECURE_JWKS_HTTP)
+    crate::process_env::var(ENV_ALLOW_INSECURE_JWKS_HTTP)
         .ok()
         .and_then(|value| value.parse::<bool>().ok())
         .unwrap_or(false)

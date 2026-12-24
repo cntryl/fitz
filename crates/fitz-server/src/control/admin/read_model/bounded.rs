@@ -11,6 +11,8 @@ pub(crate) struct AdminSnapshot {
     pub streams: Vec<StreamInfo>,
     pub notice_subscriptions: Vec<NoticeSubscription>,
     pub notice_routes: Vec<NoticeRouteInfo>,
+    /// Publishes since start, which the listed routes cannot add up to.
+    pub notice_publishes_total: u64,
     pub queues: Vec<QueueInfo>,
     pub queue_inflight: Vec<QueueInflight>,
     pub queue_dead_letters: Vec<QueueDeadLetter>,
@@ -123,6 +125,7 @@ impl AdminReadModel {
             streams,
             notice_subscriptions,
             notice_routes,
+            notice_publishes_total: self.notice.publish_totals(family),
             queues,
             queue_inflight,
             queue_dead_letters,

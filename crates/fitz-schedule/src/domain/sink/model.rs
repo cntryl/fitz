@@ -252,6 +252,9 @@ pub enum ScheduleRunNowError {
     /// The route is not a concrete `schedule://realm/area/resource/operation`.
     InvalidRoute(String),
     DomainUnavailable,
+    /// The family cannot reload its definitions, so it cannot say whether the
+    /// schedule exists.
+    StorageUnavailable(String),
     Enqueue(fitz_core::runtime::DeliveryError),
     ReplyTimeout {
         timeout: std::time::Duration,
@@ -277,6 +280,10 @@ impl std::fmt::Display for ScheduleRunNowError {
         match self {
             Self::InvalidRoute(message) => formatter.write_str(message),
             Self::DomainUnavailable => formatter.write_str("Schedule domain is not initialized"),
+            Self::StorageUnavailable(error) => write!(
+                formatter,
+                "schedule storage is unavailable; no handoff was attempted: {error}"
+            ),
             Self::Enqueue(error) => write!(formatter, "schedule run-now enqueue failed: {error}"),
             Self::ReplyTimeout { timeout } => write!(
                 formatter,

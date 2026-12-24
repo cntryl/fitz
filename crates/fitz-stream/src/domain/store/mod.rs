@@ -336,8 +336,14 @@ pub enum StreamStorageLayout {
 }
 
 impl StreamStorageLayout {
+    #[must_use]
     pub fn from_env() -> Self {
-        let raw_value = std::env::var("FITZ_STREAM_STORAGE_LAYOUT")
+        Self::from_lookup(|name| std::env::var(name))
+    }
+
+    /// Reads the layout through `lookup` instead of the process environment.
+    pub fn from_lookup(lookup: impl Fn(&str) -> Result<String, std::env::VarError>) -> Self {
+        let raw_value = lookup("FITZ_STREAM_STORAGE_LAYOUT")
             .unwrap_or_else(|_| "promotion-frontier".to_string())
             .to_lowercase();
 

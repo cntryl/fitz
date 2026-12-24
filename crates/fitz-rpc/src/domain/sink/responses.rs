@@ -204,12 +204,11 @@ impl RpcFamilyRuntime<'_> {
                 caller_info,
                 Some(completion_latency_us),
             );
-            let live_request_count = RpcResponseState::live_count(&*state);
             let _ = state;
             self.release_global_pending(1);
             self.histogram_observe_us("rpc_pending_route_remove_us", pending_route_lookup_us);
             self.histogram_observe_us("rpc_pending_untrack_us", pending_route_lookup_us);
-            self.gauge_set("rpc_pending_requests", live_request_count as u64);
+            self.refresh_metrics_gauges();
             state_changed = true;
         } else {
             let _ = state;

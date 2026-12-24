@@ -1,9 +1,12 @@
 use super::*;
 use crate::api::http::Body;
+use crate::process_env::fixture;
 use hyper::header::COOKIE;
 use serial_test::serial;
 
-fn reset_admin_env() {
+/// Hides the admin variables from this test until the result is dropped.
+fn reset_admin_env() -> fixture::Scope {
+    let scope = fixture::scope();
     for key in [
         "FITZ_ADMIN_AUTH_MODE",
         "FITZ_ROOT_PASSWORD",
@@ -11,13 +14,14 @@ fn reset_admin_env() {
         "FITZ_ADMIN_PUBLIC_ORIGIN",
         "FITZ_ADMIN_ROUTE_FAMILIES",
     ] {
-        std::env::remove_var(key);
+        fixture::remove(key);
     }
+    scope
 }
 
 fn configure_test_root_password() -> String {
     let password = uuid::Uuid::new_v4().to_string();
-    std::env::set_var("FITZ_ROOT_PASSWORD", &password);
+    fixture::set("FITZ_ROOT_PASSWORD", &password);
     password
 }
 
@@ -25,7 +29,7 @@ fn configure_test_root_password() -> String {
 #[serial]
 fn should_authenticate_with_valid_credentials() {
     // Arrange
-    reset_admin_env();
+    let _env = reset_admin_env();
     let password = configure_test_root_password();
 
     // Act
@@ -40,9 +44,9 @@ fn should_authenticate_with_valid_credentials() {
 #[serial]
 fn should_reject_a_legacy_configurable_admin_username() {
     // Arrange
-    reset_admin_env();
+    let _env = reset_admin_env();
     let password = configure_test_root_password();
-    std::env::set_var("FITZ_ADMIN_USERNAME", "legacy-admin");
+    fixture::set("FITZ_ADMIN_USERNAME", "legacy-admin");
 
     // Act
     let auth = AdminAuth::from_env();
@@ -52,14 +56,13 @@ fn should_reject_a_legacy_configurable_admin_username() {
     // Assert
     assert!(root.is_ok());
     assert!(matches!(legacy, Err(AuthFailure::InvalidCredentials)));
-    std::env::remove_var("FITZ_ADMIN_USERNAME");
 }
 
 #[test]
 #[serial]
 fn should_rate_limit_admin_login_attempts_by_client_address() {
     // Arrange
-    reset_admin_env();
+    let _env = reset_admin_env();
     configure_test_root_password();
     let auth = AdminAuth::from_env();
     let client = AdminClientIp("192.0.2.10".parse().unwrap());
@@ -79,9 +82,9 @@ fn should_rate_limit_admin_login_attempts_by_client_address() {
 #[serial]
 fn should_configure_protected_admin_without_jwt_secret() {
     // Arrange
-    reset_admin_env();
+    let _env = reset_admin_env();
     configure_test_root_password();
-    std::env::remove_var("FITZ_ADMIN_JWT_SECRET");
+    fixture::remove("FITZ_ADMIN_JWT_SECRET");
 
     // Act
     let auth = AdminAuth::from_env();
@@ -95,9 +98,9 @@ fn should_configure_protected_admin_without_jwt_secret() {
 #[serial]
 fn should_reject_cookie_signed_by_different_admin_auth_instance() {
     // Arrange
-    reset_admin_env();
+    let _env = reset_admin_env();
     let password = configure_test_root_password();
-    std::env::remove_var("FITZ_ADMIN_JWT_SECRET");
+    fixture::remove("FITZ_ADMIN_JWT_SECRET");
 
     let issuing_auth = AdminAuth::from_env();
     let principal = issuing_auth
@@ -122,7 +125,7 @@ fn should_reject_cookie_signed_by_different_admin_auth_instance() {
 #[serial]
 fn should_extract_principal_from_cookie() {
     // Arrange
-    reset_admin_env();
+    let _env = reset_admin_env();
     let password = configure_test_root_password();
 
     let auth = AdminAuth::from_env();
@@ -147,9 +150,9 @@ fn should_extract_principal_from_cookie() {
 #[serial]
 fn should_reject_symbolic_route_family_grants_at_login() {
     // Arrange
-    reset_admin_env();
+    let _env = reset_admin_env();
     let password = configure_test_root_password();
-    std::env::set_var("FITZ_ADMIN_ROUTE_FAMILIES", "1,partner");
+    fixture::set("FITZ_ADMIN_ROUTE_FAMILIES", "1,partner");
 
     let auth = AdminAuth::from_env();
     // Act
@@ -164,10 +167,10 @@ fn should_reject_symbolic_route_family_grants_at_login() {
 fn should_reject_empty_admin_route_family_entries_at_login() {
     for setting in [",", ",,", "1,", ",1", "1,,2"] {
         // Arrange
-        reset_admin_env();
+        let _env = reset_admin_env();
         let password = uuid::Uuid::new_v4().to_string();
-        std::env::set_var("FITZ_ROOT_PASSWORD", &password);
-        std::env::set_var("FITZ_ADMIN_ROUTE_FAMILIES", setting);
+        fixture::set("FITZ_ROOT_PASSWORD", &password);
+        fixture::set("FITZ_ADMIN_ROUTE_FAMILIES", setting);
         let auth = AdminAuth::from_env();
 
         // Act
@@ -186,11 +189,11 @@ fn should_reject_empty_admin_route_family_entries_at_login() {
 fn should_preserve_wildcard_admin_route_family_grants_at_login() {
     for setting in [None, Some(""), Some("*")] {
         // Arrange
-        reset_admin_env();
+        let _env = reset_admin_env();
         let password = uuid::Uuid::new_v4().to_string();
-        std::env::set_var("FITZ_ROOT_PASSWORD", &password);
+        fixture::set("FITZ_ROOT_PASSWORD", &password);
         if let Some(setting) = setting {
-            std::env::set_var("FITZ_ADMIN_ROUTE_FAMILIES", setting);
+            fixture::set("FITZ_ADMIN_ROUTE_FAMILIES", setting);
         }
         let auth = AdminAuth::from_env();
 
@@ -208,8 +211,8 @@ fn should_preserve_wildcard_admin_route_family_grants_at_login() {
 #[serial]
 fn should_allow_open_admin_without_credentials() {
     // Arrange
-    reset_admin_env();
-    std::env::set_var("FITZ_ADMIN_AUTH_MODE", "open");
+    let _env = reset_admin_env();
+    fixture::set("FITZ_ADMIN_AUTH_MODE", "open");
 
     let auth = AdminAuth::from_env();
     let req = hyper::http::Request::builder()
@@ -232,7 +235,7 @@ fn should_allow_open_admin_without_credentials() {
 #[serial]
 fn should_mark_admin_session_cookie_secure_by_default() {
     // Arrange
-    reset_admin_env();
+    let _env = reset_admin_env();
     let password = configure_test_root_password();
     let auth = AdminAuth::from_env();
     let principal = auth.authenticate_credentials("root", &password).unwrap();
@@ -249,9 +252,9 @@ fn should_mark_admin_session_cookie_secure_by_default() {
 #[serial]
 fn should_allow_admin_session_cookie_secure_opt_out() {
     // Arrange
-    reset_admin_env();
+    let _env = reset_admin_env();
     let password = configure_test_root_password();
-    std::env::set_var("FITZ_ADMIN_COOKIE_SECURE", "false");
+    fixture::set("FITZ_ADMIN_COOKIE_SECURE", "false");
     let auth = AdminAuth::from_env();
     let principal = auth.authenticate_credentials("root", &password).unwrap();
 
@@ -267,7 +270,7 @@ fn should_allow_admin_session_cookie_secure_opt_out() {
 #[serial]
 fn should_clear_admin_session_cookie_with_matching_secure_attributes() {
     // Arrange
-    reset_admin_env();
+    let _env = reset_admin_env();
     configure_test_root_password();
     let auth = AdminAuth::from_env();
 
@@ -299,9 +302,9 @@ async fn should_reject_login_body_over_limit() {
 #[serial]
 fn should_validate_same_origin_for_protected_admin_request() {
     // Arrange
-    reset_admin_env();
+    let _env = reset_admin_env();
     configure_test_root_password();
-    std::env::set_var("FITZ_ADMIN_PUBLIC_ORIGIN", "https://admin.example.com");
+    fixture::set("FITZ_ADMIN_PUBLIC_ORIGIN", "https://admin.example.com");
     let auth = AdminAuth::from_env();
     let same_origin = hyper::http::Request::builder()
         .header("origin", "https://admin.example.com")
@@ -325,9 +328,9 @@ fn should_validate_same_origin_for_protected_admin_request() {
 #[serial]
 fn should_validate_same_origin_referer_for_protected_admin_request() {
     // Arrange
-    reset_admin_env();
+    let _env = reset_admin_env();
     configure_test_root_password();
-    std::env::set_var("FITZ_ADMIN_PUBLIC_ORIGIN", "https://admin.example.com");
+    fixture::set("FITZ_ADMIN_PUBLIC_ORIGIN", "https://admin.example.com");
     let auth = AdminAuth::from_env();
     let same_origin = hyper::http::Request::builder()
         .header("referer", "https://admin.example.com/settings?tab=security")
@@ -345,9 +348,9 @@ fn should_validate_same_origin_referer_for_protected_admin_request() {
 #[serial]
 fn should_reject_duplicate_origin_headers_for_protected_admin_request() {
     // Arrange
-    reset_admin_env();
+    let _env = reset_admin_env();
     configure_test_root_password();
-    std::env::set_var("FITZ_ADMIN_PUBLIC_ORIGIN", "https://admin.example.com");
+    fixture::set("FITZ_ADMIN_PUBLIC_ORIGIN", "https://admin.example.com");
     let auth = AdminAuth::from_env();
     let req = hyper::http::Request::builder()
         .header("origin", "https://admin.example.com")
@@ -366,9 +369,9 @@ fn should_reject_duplicate_origin_headers_for_protected_admin_request() {
 #[serial]
 fn should_reject_duplicate_referer_headers_for_protected_admin_request() {
     // Arrange
-    reset_admin_env();
+    let _env = reset_admin_env();
     configure_test_root_password();
-    std::env::set_var("FITZ_ADMIN_PUBLIC_ORIGIN", "https://admin.example.com");
+    fixture::set("FITZ_ADMIN_PUBLIC_ORIGIN", "https://admin.example.com");
     let auth = AdminAuth::from_env();
     let req = hyper::http::Request::builder()
         .header("referer", "https://admin.example.com/settings")
@@ -387,9 +390,9 @@ fn should_reject_duplicate_referer_headers_for_protected_admin_request() {
 #[serial]
 fn should_reject_conflicting_origin_and_referer_for_protected_admin_request() {
     // Arrange
-    reset_admin_env();
+    let _env = reset_admin_env();
     configure_test_root_password();
-    std::env::set_var("FITZ_ADMIN_PUBLIC_ORIGIN", "https://admin.example.com");
+    fixture::set("FITZ_ADMIN_PUBLIC_ORIGIN", "https://admin.example.com");
     let auth = AdminAuth::from_env();
     let req = hyper::http::Request::builder()
         .header("origin", "https://admin.example.com")
@@ -408,9 +411,9 @@ fn should_reject_conflicting_origin_and_referer_for_protected_admin_request() {
 #[serial]
 fn should_validate_same_origin_given_matching_origin_and_referer() {
     // Arrange
-    reset_admin_env();
+    let _env = reset_admin_env();
     configure_test_root_password();
-    std::env::set_var("FITZ_ADMIN_PUBLIC_ORIGIN", "https://admin.example.com");
+    fixture::set("FITZ_ADMIN_PUBLIC_ORIGIN", "https://admin.example.com");
     let auth = AdminAuth::from_env();
     let req = hyper::http::Request::builder()
         .header("origin", "https://admin.example.com")

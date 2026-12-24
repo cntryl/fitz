@@ -674,10 +674,6 @@ impl RpcState {
                 RpcRequestDispatch::Immediate {
                     request,
                     registration,
-                    live_request_count: global_pending_count
-                        .map_or(local_live_request_count.saturating_add(1), |count| {
-                            count.load(std::sync::atomic::Ordering::Acquire)
-                        }),
                     expires_at,
                 }
             }

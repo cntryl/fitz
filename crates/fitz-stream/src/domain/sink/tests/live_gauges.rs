@@ -158,3 +158,58 @@ fn should_exclude_failed_family_live_gauges_after_admin_failure_observation() {
     // Assert
     assert_eq!(live_gauges(&metrics), (1, 1, 1));
 }
+
+#[test]
+fn should_not_warn_from_maintenance_about_a_failed_family() {
+    // Arrange
+    let context = setup_test_context();
+    let failed = context.family;
+    context.sink.panic_family_actor_for_failpoint(failed);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !context
+        .sink
+        .family_health_snapshot()
+        .failed_families
+        .contains(&failed)
+    {
+        assert!(std::time::Instant::now() < deadline, "family did not fail");
+        std::thread::yield_now();
+    }
+
+    // Act
+    let warnings = fitz_core::testkit::logs::warnings_logged(|| {
+        context.sink.run_maintenance_slice();
+        let _ = context.sink.stream_count();
+    });
+
+    // Assert
+    assert_eq!(warnings, Vec::<String>::new());
+}
+
+/// `/metrics` reads the gauges without asking any family for a snapshot.
+#[test]
+fn should_remove_a_failed_family_from_live_gauges_without_an_admin_read() {
+    // Arrange
+    let (first, metrics) = setup_metrics_context();
+    let second = context_for_family(&first, RouteFamily::new(2));
+    begin_stream(&first, "stream://bench/events/first");
+    subscribe(&first);
+    begin_stream(&second, "stream://bench/events/second");
+    subscribe(&second);
+
+    // Act
+    first.sink.panic_family_actor_for_failpoint(first.family);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !first
+        .sink
+        .family_health_snapshot()
+        .failed_families
+        .contains(&first.family)
+    {
+        assert!(std::time::Instant::now() < deadline, "family did not fail");
+        std::thread::yield_now();
+    }
+
+    // Assert
+    assert_eq!(live_gauges(&metrics), (1, 1, 1));
+}

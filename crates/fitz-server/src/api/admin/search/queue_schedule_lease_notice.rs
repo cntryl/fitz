@@ -302,6 +302,7 @@ pub(crate) fn collect_lease_candidates(
             continue;
         }
         let mut metadata = BTreeMap::new();
+        metadata.insert("owner_id".to_string(), lease.owner_id.clone());
         metadata.insert(
             "owner_session_id".to_string(),
             lease.owner_session_id.clone(),
@@ -319,10 +320,7 @@ pub(crate) fn collect_lease_candidates(
                 resource: Some(lease.resource.clone()),
                 operation: None,
                 title: lease.resource.clone(),
-                summary: format!(
-                    "Owned by {} until {}",
-                    lease.owner_session_id, lease.expires_at
-                ),
+                summary: format!("Owned by {} until {}", lease.holder(), lease.expires_at),
                 health: Some("owned".to_string()),
                 href: resource_href("lease", &lease.realm, &lease.area, &lease.resource),
                 matched_fields: Vec::new(),
@@ -333,6 +331,7 @@ pub(crate) fn collect_lease_candidates(
                 ("realm", lease.realm),
                 ("area", lease.area),
                 ("resource", lease.resource),
+                ("owner_id", lease.owner_id),
                 ("owner_session_id", lease.owner_session_id),
                 ("fencing_token", lease.fencing_token.to_string()),
             ],

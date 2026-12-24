@@ -8,6 +8,7 @@ use crate::domain::ScheduleMetrics;
 use fitz_core::runtime::routing::RouteFamily;
 use fitz_core::runtime::{FamilyActorIngress, Router};
 use std::collections::{HashMap, VecDeque};
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -117,7 +118,15 @@ impl ScheduleDomain {
             pool,
             active,
             move |family| ScheduleFamilyState::new_family(&config, family, ingress.clone()),
-            |state, _, _, command| ScheduleDomainRuntime { core: state }.receive(command),
+            |state, _, _, command| {
+                let mut runtime = ScheduleDomainRuntime { core: state };
+                let received = catch_unwind(AssertUnwindSafe(|| runtime.receive(command)));
+                if let Err(panic) = received {
+                    // The pool keeps a failed family's state but never uses it.
+                    runtime.withdraw_failed_family();
+                    resume_unwind(panic);
+                }
+            },
             crate::domain::metrics::METRIC_FAMILY_FAILED_CLOSED_TOTAL,
         )
     }
@@ -201,12 +210,16 @@ impl ScheduleDomain {
 
     pub fn panic_actor_for_failpoint(&self) {
         for family in &self.route_families {
-            let _ = self.try_send(
-                *family,
-                fitz_core::runtime::FamilyActorLane::Control,
-                ScheduleDomainCommand::PanicForFailpoint,
-            );
+            self.panic_family_actor_for_failpoint(*family);
         }
+    }
+
+    pub fn panic_family_actor_for_failpoint(&self, family: RouteFamily) {
+        let _ = self.try_send(
+            family,
+            fitz_core::runtime::FamilyActorLane::Control,
+            ScheduleDomainCommand::PanicForFailpoint,
+        );
     }
 
     #[cfg(test)]
@@ -297,6 +310,10 @@ impl ScheduleDomain {
     /// previous request is skipped, so ticks cannot fill its control lane.
     pub fn scan_due_schedules(&self) {
         for (family, taken) in self.route_families.iter().zip(&self.due_scans_taken) {
+            // A failed family is logged once when it fails and fires nothing.
+            if self.family_runtime.is_family_failed(*family) {
+                continue;
+            }
             let Some(permit) = fitz_core::runtime::PeriodicPermit::try_acquire(taken) else {
                 continue;
             };
@@ -373,6 +390,9 @@ impl ScheduleDomain {
     fn live_counts(&self) -> ScheduleLiveCounts {
         let mut replies = Vec::with_capacity(self.route_families.len());
         for family in &self.route_families {
+            if self.family_runtime.is_family_failed(*family) {
+                continue;
+            }
             let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
             if let Err(error) = self.try_send(
                 *family,
@@ -393,6 +413,9 @@ impl ScheduleDomain {
     }
 
     pub fn refresh_admin_snapshot_if_dirty(&self) {
+        if self.family_runtime.is_family_failed(self.route_families[0]) {
+            return;
+        }
         let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         if let Err(error) = self.try_send(
             self.route_families[0],

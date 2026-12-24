@@ -18,6 +18,7 @@ use rpc_matching_and_filters::{
 };
 
 pub(crate) use model_and_sessions::handle_search;
+pub(crate) use rpc_matching_and_filters::encode_path_segment;
 
 #[cfg(test)]
 use model_and_sessions::search_runtime;

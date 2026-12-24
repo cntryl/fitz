@@ -15,6 +15,7 @@ mod correctness;
 mod cursor_lifecycle;
 mod delivery_and_subscriptions;
 mod due_burst;
+mod failed_families;
 mod fault_injection;
 mod lifecycle_and_admin;
 mod recovery_and_claims;

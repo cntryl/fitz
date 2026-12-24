@@ -1,6 +1,6 @@
 //! KV request, outcome, latency, and live-state metric collection.
 
-use fitz_core::observability::metrics::{DomainMetricSet, MetricsCollector};
+use fitz_core::observability::metrics::{DomainMetricSet, GaugeShare, MetricsCollector};
 use std::time::Instant;
 
 pub const METRIC_REQUESTS_TOTAL: &str = "fitz_kv_requests_total";
@@ -18,19 +18,22 @@ pub const METRIC_FAMILY_FAILED_CLOSED_TOTAL: &str = "fitz_kv_family_failed_close
 #[derive(Clone)]
 pub(crate) struct KvMetrics {
     metrics: DomainMetricSet,
+    subscriptions: GaugeShare,
 }
 
 impl KvMetrics {
     #[must_use]
     pub(crate) fn new(collector: MetricsCollector) -> Self {
+        let metrics = DomainMetricSet::new(
+            collector,
+            METRIC_REQUESTS_TOTAL,
+            METRIC_SUCCESS_TOTAL,
+            METRIC_FAILURE_TOTAL,
+            METRIC_LATENCY_MS,
+        );
         Self {
-            metrics: DomainMetricSet::new(
-                collector,
-                METRIC_REQUESTS_TOTAL,
-                METRIC_SUCCESS_TOTAL,
-                METRIC_FAILURE_TOTAL,
-                METRIC_LATENCY_MS,
-            ),
+            subscriptions: metrics.gauge_share(METRIC_SUBSCRIPTIONS_GAUGE),
+            metrics,
         }
     }
 
@@ -56,7 +59,6 @@ impl KvMetrics {
     }
 
     pub(crate) fn set_subscription_count(&self, count: usize) {
-        self.metrics
-            .gauge_set(METRIC_SUBSCRIPTIONS_GAUGE, count as u64);
+        self.subscriptions.set(count as u64);
     }
 }

@@ -209,7 +209,6 @@ export type KvRowsResponse = {
 
 export type KvStats = {
   "transactions_active": number;
-  "keys_total": number;
   "commits_failed_total": number;
   "invalid_transaction_rejects_total": number;
   "operations_per_second": number;

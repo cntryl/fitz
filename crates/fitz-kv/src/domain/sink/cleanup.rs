@@ -57,6 +57,11 @@ impl KvFamilyRuntime<'_> {
         for owner in interrupted {
             self.forget_transaction(owner.session_id, owner.tx_id);
         }
+        // Its watches are gone with it, though the pool keeps this state.
+        self.core.watch_registries.clear();
+        if let Some(metrics) = &self.core.metrics {
+            metrics.set_subscription_count(0);
+        }
     }
 }
 

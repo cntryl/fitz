@@ -126,6 +126,34 @@ fn should_answer_busy_when_no_subscriber_gets_an_acknowledged_publish() {
     assert_eq!(dropped, 2, "one for each subscriber");
 }
 
+/// The route's count and the family's follow the same rule.
+#[test]
+fn should_not_count_a_refused_publish_for_its_route() {
+    // Arrange
+    let fixture = Fixture::new();
+    let _ = fixture.subscribe(7, ROUTE);
+    let (blocked, entered, _release) = blocked_session();
+    fixture.connect(7, blocked);
+    fixture.publish(ROUTE, b"event");
+    let first = entered.recv_timeout(Duration::from_secs(10));
+    first.expect("the first delivery blocks");
+    let large = vec![0; 1024 * 1024];
+    let _ = (0..100)
+        .take_while(|_| fixture.publish_acknowledged(ROUTE, &large).is_ok())
+        .count();
+    let accepted = fixture.admin.publish_totals(None);
+
+    // Act
+    let answer = fixture.publish_acknowledged(ROUTE, b"event");
+
+    // Assert
+    assert_eq!(answer, Err(BUSY));
+    assert_eq!(
+        fixture.admin.notice_routes(None)[0].publishes_total,
+        accepted
+    );
+}
+
 /// A retry would send the message again to the subscriber that has it.
 #[test]
 fn should_answer_success_when_only_some_subscribers_get_a_publish() {

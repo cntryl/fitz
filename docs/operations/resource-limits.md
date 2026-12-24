@@ -24,6 +24,7 @@ charge per registration.
 
 `fitz_{domain}_registrations` and `fitz_{domain}_registrations_high_water`
 report broker-wide totals for each domain. They are not per-session values.
+The registrations of a route family that failed closed no longer count.
 `fitz_{domain}_registration_threshold_{128,1024,10000}_total` increments once,
 the first time the broker-wide high-water mark reaches each value. These
 counters only observe; they do not enforce any limit.

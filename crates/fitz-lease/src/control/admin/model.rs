@@ -1,5 +1,5 @@
 use crate::calendar::Calendar;
-use crate::domain::protocol::LeaseKey;
+use crate::domain::protocol::{session_scoped_parts, LeaseKey};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -53,23 +53,31 @@ impl LeaseRecord {
 
     pub(crate) fn to_info(&self, key: &LeaseKey, calendar: &Calendar) -> LeaseInfo {
         let lifetime = Duration::from_micros(self.lifetime_micros.load(Ordering::Relaxed));
-        LeaseInfo::snapshot(
+        let (session_id, owner_id) = session_scoped_parts(&self.owner_id);
+        let mut info = LeaseInfo::snapshot(
             key.family.as_u64(),
             key.realm(),
             key.area(),
             key.resource(),
-            &self.owner_id,
+            session_id,
             &calendar.rfc3339(self.acquired_at),
             calendar.rfc3339(self.acquired_at + lifetime),
             self.renewals(),
             self.fencing_token,
-        )
+        );
+        info.owner_id = owner_id.to_string();
+        info
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn from_info(info: &LeaseInfo, calendar: &Calendar) -> Self {
+        let owner = if info.owner_id.is_empty() {
+            info.owner_session_id.clone()
+        } else {
+            format!("session:{}:{}", info.owner_session_id, info.owner_id)
+        };
         let record = Self::new(
-            info.owner_session_id.clone(),
+            owner,
             info.fencing_token,
             calendar.instant(&info.acquired_at),
             calendar.instant(&info.expires_at),
@@ -85,6 +93,10 @@ pub struct LeaseInfo {
     pub realm: String,
     pub area: String,
     pub resource: String,
+    /// The owner id that the holding client sent with its acquire.
+    #[serde(default)]
+    pub owner_id: String,
+    /// The broker session that holds the lease, as `/sessions` names it.
     pub owner_session_id: String,
     pub acquired_at: String,
     pub expires_at: String,
@@ -105,6 +117,18 @@ pub struct LeaseWaiterInfo {
 }
 
 impl LeaseInfo {
+    /// Names the holder for people: the owner id, when there is one, and the
+    /// session.
+    #[must_use]
+    pub fn holder(&self) -> String {
+        let session = &self.owner_session_id;
+        if self.owner_id.is_empty() {
+            format!("session {session}")
+        } else {
+            format!("{} (session {session})", self.owner_id)
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     #[must_use]
     pub fn snapshot(
@@ -123,6 +147,7 @@ impl LeaseInfo {
             realm: realm.to_string(),
             area: area.to_string(),
             resource: resource.to_string(),
+            owner_id: String::new(),
             owner_session_id: owner_session_id.to_string(),
             acquired_at: acquired_at.to_string(),
             expires_at,

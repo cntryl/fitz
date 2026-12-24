@@ -635,7 +635,6 @@ Current Notice behavior is intentionally ephemeral:
 - Broker restart clears all Notice subscriptions; clients must re-subscribe
 - Admin views describe only current in-memory subscriptions and route counters
 - Wildcard subscriptions are capped per session to keep matcher cost bounded
-- `NoticeRouteActor` remains a focused sync actor and test model for matching and fanout invariants
 
 ### Domain Actor, Data, And Admin Contracts
 

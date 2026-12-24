@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use super::{ENV_ROUTE_FAMILY_MAP, REMOVED_ENV_AUTH_ALLOW_JWT_ROUTE_FAMILY};
 
 pub(super) fn removed_legacy_route_family_env_reason() -> Option<String> {
-    std::env::var_os(REMOVED_ENV_AUTH_ALLOW_JWT_ROUTE_FAMILY).map(|_| {
+    crate::process_env::var_os(REMOVED_ENV_AUTH_ALLOW_JWT_ROUTE_FAMILY).map(|_| {
         format!(
             "{REMOVED_ENV_AUTH_ALLOW_JWT_ROUTE_FAMILY} has been removed; JWT fitz.route_family compatibility is no longer supported"
         )
@@ -11,7 +11,7 @@ pub(super) fn removed_legacy_route_family_env_reason() -> Option<String> {
 }
 
 pub(super) fn env_non_empty(key: &str) -> Option<String> {
-    std::env::var(key)
+    crate::process_env::var(key)
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())

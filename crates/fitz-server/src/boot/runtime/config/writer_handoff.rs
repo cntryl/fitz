@@ -88,7 +88,7 @@ impl StorageWriterHandoff {
 }
 
 fn optional_env(key: &str) -> Result<Option<String>, String> {
-    match std::env::var_os(key) {
+    match crate::process_env::var_os(key) {
         None => Ok(None),
         Some(value) => {
             let value = value

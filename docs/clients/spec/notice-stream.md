@@ -142,7 +142,7 @@ Response (status=1):
 
 **Example Flow (Client-Side Routing):**
 
-1. Client subscribes: `"notice://prod/app/*"` → server returns `subscription_id=42`
+1. Client subscribes: `"notice://prod/app/**"` → server returns `subscription_id=42`
 2. Server receives PUBLISH to: `"notice://prod/app/orders/created"`
 3. Server sends NOTIFY: `[subscription_id=42][route="notice://prod/app/orders/created"][payload]`
 4. Client looks up `subscription_id=42` → finds `[handler1, handler2]`

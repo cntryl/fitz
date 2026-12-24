@@ -110,10 +110,11 @@ fn render_prometheus_metrics(
     runtime.refresh_cleanup_inflight_age();
 
     broker::append_broker_metrics(&mut output, runtime);
-    collector::append_observability_metrics(&mut output);
     domains::append_domain_metrics(&mut output, runtime, watermarks);
     crate::api::mcp::telemetry::append_prometheus_metrics(&mut output);
     append_admin_observation_metrics(&mut output);
+    // Last, so that it leaves out every name written above.
+    collector::append_observability_metrics(&mut output);
 
     output
 }
@@ -165,12 +166,13 @@ fn structured_samples(metrics: &str, family: Option<u64>) -> Vec<StructuredMetri
         }) {
             continue;
         }
+        let family_name = histogram_family(&name, &kind_by_name);
         let kind = kind_by_name
-            .get(&name)
+            .get(family_name)
             .cloned()
             .unwrap_or_else(|| "gauge".to_string());
         let help = help_by_name
-            .get(&name)
+            .get(family_name)
             .cloned()
             .unwrap_or_else(|| "Fitz metric".to_string());
         samples.push(StructuredMetricSample {
@@ -184,6 +186,20 @@ fn structured_samples(metrics: &str, family: Option<u64>) -> Vec<StructuredMetri
 
     sort_samples(&mut samples);
     samples
+}
+
+/// The name that carries the metadata of sample `name`: a histogram declares
+/// it once for its `_bucket`, `_sum` and `_count` samples.
+fn histogram_family<'a>(name: &'a str, kind_by_name: &BTreeMap<String, String>) -> &'a str {
+    ["_bucket", "_sum", "_count"]
+        .iter()
+        .find_map(|suffix| name.strip_suffix(suffix))
+        .filter(|base| {
+            kind_by_name
+                .get(*base)
+                .is_some_and(|kind| kind == "histogram")
+        })
+        .unwrap_or(name)
 }
 
 #[allow(clippy::too_many_lines)]
@@ -267,12 +283,7 @@ fn projection_samples(
             "fitz_notice_publishes_total",
             "counter",
             "Notice publishes attributable to this route family",
-            notice_routes
-                .iter()
-                .map(|item| item.publishes_total)
-                .sum::<u64>()
-                .to_f64()
-                .unwrap_or(f64::MAX),
+            snapshot.notice_publishes_total.to_f64().unwrap_or(f64::MAX),
         ),
         sample(
             "fitz_queue_messages_pending",

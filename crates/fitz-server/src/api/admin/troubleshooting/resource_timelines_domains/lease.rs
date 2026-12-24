@@ -54,7 +54,8 @@ pub(crate) fn lease_resource_timeline(
                     acquired_at,
                     format!(
                         "Lease owned by {} until {}",
-                        lease.owner_session_id, lease.expires_at
+                        lease.holder(),
+                        lease.expires_at
                     ),
                     path,
                     None,

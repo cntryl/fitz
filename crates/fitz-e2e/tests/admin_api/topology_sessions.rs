@@ -369,6 +369,7 @@ async fn should_return_messaging_topology_given_live_admin_snapshots() {
         realm: "prod".to_string(),
         area: "locks".to_string(),
         resource: "leader".to_string(),
+        owner_id: String::new(),
         owner_session_id: "11".to_string(),
         acquired_at: "2026-03-14T12:00:00Z".to_string(),
         expires_at: "2026-03-14T12:01:00Z".to_string(),
@@ -802,7 +803,11 @@ async fn should_return_sessions_collection_only() {
             .with_admin_read_model(runtime.admin_read_model()),
     );
     runtime.attach_ingress(ingress.clone());
+    // Sign in first: hashing the password can take seconds on a busy machine.
+    let cookie = login_cookie(runtime.clone()).await;
 
+    // Taken before the session exists, so its idle time cannot exceed this.
+    let before_session = std::time::Instant::now();
     let session = RuntimeSessionInfo {
         session_id: 41,
         transport_kind: TransportKind::WebSocket,
@@ -818,8 +823,6 @@ async fn should_return_sessions_collection_only() {
     ingress.record_frame_received(41);
     ingress.record_frame_sent(41);
 
-    let cookie = login_cookie(runtime.clone()).await;
-
     let req = hyper::http::Request::builder()
         .method(Method::GET)
         .uri("/api/v1/sessions")
@@ -833,6 +836,7 @@ async fn should_return_sessions_collection_only() {
         .unwrap();
 
     // Assert
+    let longest_possible_idle = before_session.elapsed().as_secs();
     assert_eq!(response.status(), StatusCode::OK);
 
     let body = body::to_bytes(response.into_body()).await.unwrap();
@@ -850,7 +854,7 @@ async fn should_return_sessions_collection_only() {
     assert_eq!(sessions[0]["messages_received"], 2);
     assert_eq!(sessions[0]["messages_sent"], 1);
     assert!(sessions[0]["connected_at"].as_str().unwrap().contains('T'));
-    assert!(sessions[0]["idle_seconds"].as_u64().unwrap() <= 1);
+    assert!(sessions[0]["idle_seconds"].as_u64().unwrap() <= longest_possible_idle);
 }
 
 #[tokio::test]

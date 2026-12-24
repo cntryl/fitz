@@ -1,6 +1,8 @@
 //! Broker metrics over OTLP, read from the same collector Prometheus scrapes.
 
-use fitz_core::observability::metrics::{MetricKind, MetricsCollector, HISTOGRAM_BUCKET_BOUNDS};
+use fitz_core::observability::metrics::{
+    histogram_le_labels, histogram_sum_text, MetricKind, MetricsCollector,
+};
 use opentelemetry::{metrics::Meter, KeyValue};
 use parking_lot::Mutex;
 use std::collections::HashSet;
@@ -35,8 +37,8 @@ fn register(collector: &MetricsCollector, meter: &Meter, kind: MetricKind, name:
                 })
                 .build();
         }
-        // The collector keeps bucket counts only, so export them as the
-        // Prometheus endpoint does: cumulative buckets and a count.
+        // Export a histogram as the Prometheus endpoint does: cumulative
+        // buckets, a sum and a count.
         MetricKind::Histogram => {
             let buckets = collector.clone();
             let bucket_name = name.clone();
@@ -47,9 +49,23 @@ fn register(collector: &MetricsCollector, meter: &Meter, kind: MetricKind, name:
                         return;
                     };
                     let mut total = 0;
-                    for (bound, count) in HISTOGRAM_BUCKET_BOUNDS.iter().zip(counts) {
+                    for (bound, count) in histogram_le_labels(&bucket_name).into_iter().zip(counts)
+                    {
                         total += count;
-                        observer.observe(total, &[KeyValue::new("le", *bound)]);
+                        observer.observe(total, &[KeyValue::new("le", bound)]);
+                    }
+                })
+                .build();
+            let sums = collector.clone();
+            let sum_name = name.clone();
+            meter
+                .f64_observable_counter(format!("{name}_sum"))
+                .with_callback(move |observer| {
+                    let sum = sums
+                        .histogram_sum_us(&sum_name)
+                        .map(|sum_us| histogram_sum_text(&sum_name, sum_us).parse::<f64>());
+                    if let Some(Ok(sum)) = sum {
+                        observer.observe(sum, &[]);
                     }
                 })
                 .build();
@@ -100,6 +116,7 @@ mod tests {
             "fitz_after",
             "fitz_after_ms_bucket",
             "fitz_after_ms_count",
+            "fitz_after_ms_sum",
         ] {
             assert!(
                 names.contains(expected),

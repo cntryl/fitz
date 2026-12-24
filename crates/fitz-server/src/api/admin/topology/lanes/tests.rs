@@ -7,7 +7,6 @@ fn should_not_mark_kv_topology_pressure_given_no_errors() {
     // Arrange
     let stats = stats::KvStats {
         transactions_active: 0,
-        keys_total: 0,
         commits_failed_total: 0,
         invalid_transaction_rejects_total: 0,
         operations_per_second: 0.0,

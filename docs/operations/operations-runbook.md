@@ -20,7 +20,8 @@ the restart those schedules stay silent.
 ## Steady-State Signals
 
 - No sustained growth in delivery failures.
-- Mailbox depth and pending queue metrics remain bounded.
+- `fitz_router_backpressure_total` and `fitz_router_high_lane_backpressure_total` stay flat. Increases mean a full inbound lane refused deliveries.
+- `fitz_queue_messages_pending` remains bounded.
 - Authentication failures remain near expected baseline.
 - Queue persistence is always best effort; producers can regenerate lost work and consumers tolerate redelivery after lost ACKs.
 - `fitz_queue_fast_flush_failures_total` stays flat. Any sustained increase means Queue background persistence is failing; check disk space and storage health. The flush interval does not guarantee a maximum loss window.

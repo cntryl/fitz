@@ -1,41 +1,15 @@
 use super::*;
 pub(super) use crate::prelude;
+use crate::process_env::fixture;
 pub(super) use serial_test::serial;
-use std::ffi::OsString;
-
-struct EnvRestore<'a>(Vec<(&'a str, Option<OsString>)>);
-
-impl Drop for EnvRestore<'_> {
-    fn drop(&mut self) {
-        for (key, previous) in &self.0 {
-            // Callers serialize their configuration environment fixtures.
-            unsafe {
-                if let Some(previous) = previous {
-                    std::env::set_var(key, previous);
-                } else {
-                    std::env::remove_var(key);
-                }
-            }
-        }
-    }
-}
 
 fn with_env<T>(keys: &[&str], values: &[(&str, &str)], test: impl FnOnce() -> T) -> T {
-    let _restore = EnvRestore(
-        keys.iter()
-            .copied()
-            .chain(values.iter().map(|(key, _)| *key))
-            .map(|key| (key, std::env::var_os(key)))
-            .collect(),
-    );
-    // Callers serialize their configuration environment fixtures.
-    unsafe {
-        for key in keys {
-            std::env::remove_var(key);
-        }
-        for (key, value) in values {
-            std::env::set_var(key, value);
-        }
+    let _restore = fixture::scope();
+    for key in keys {
+        fixture::remove(key);
+    }
+    for (key, value) in values {
+        fixture::set(key, value);
     }
     test()
 }
@@ -119,10 +93,10 @@ pub(super) fn with_config_env<T>(values: &[(&str, &str)], test: impl FnOnce() ->
 
 #[test]
 #[serial]
-fn should_restore_environment_when_configuration_fixture_panics() {
+fn should_restore_lookups_when_configuration_fixture_panics() {
     // Arrange
     const KEY: &str = "FITZ_TEST_CONFIG_ENV_RESTORE";
-    let previous = std::env::var_os(KEY);
+    let previous = crate::process_env::var_os(KEY);
 
     // Act
     let result = std::panic::catch_unwind(|| {
@@ -131,7 +105,7 @@ fn should_restore_environment_when_configuration_fixture_panics() {
 
     // Assert
     assert!(result.is_err());
-    assert_eq!(std::env::var_os(KEY), previous);
+    assert_eq!(crate::process_env::var_os(KEY), previous);
 }
 
 pub(super) fn cloud_config(config: &BootConfig) -> &CloudStorageConfig {
@@ -993,4 +967,22 @@ pub(super) fn should_read_midge_resource_budgets_from_environment() {
             assert!(config.validate().is_ok());
         },
     );
+}
+
+#[test]
+#[serial]
+fn should_keep_a_configuration_fixture_out_of_other_threads() {
+    // Arrange
+    const KEY: &str = "FITZ_STORAGE_MODE";
+    let outside = std::env::var_os(KEY);
+
+    // Act
+    let seen_by_parallel_test = with_env(&[KEY], &[(KEY, "cloud")], || {
+        std::thread::spawn(|| std::env::var_os(KEY))
+            .join()
+            .expect("reader thread")
+    });
+
+    // Assert
+    assert_eq!(seen_by_parallel_test, outside);
 }

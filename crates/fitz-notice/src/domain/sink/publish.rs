@@ -25,6 +25,8 @@ impl NoticeFamilyState {
         trace_context: Option<&bytes::Bytes>,
     ) -> PublishOutcome {
         let Some(state) = self.families.get(&family_id) else {
+            self.admin_read_model
+                .record_publish(family_id.as_u64(), Instant::now());
             return PublishOutcome::NoSubscribers;
         };
 
@@ -38,16 +40,12 @@ impl NoticeFamilyState {
             }
         });
         if targets.is_empty() {
+            self.admin_read_model
+                .record_publish(family_id.as_u64(), Instant::now());
             return PublishOutcome::NoSubscribers;
         }
 
         let now = Instant::now();
-        for pattern in &matching_routes {
-            if let Some(route) = self.routes.get(pattern) {
-                route.record_publish(now);
-            }
-        }
-
         let target_count = targets.len();
         let job = NoticeDeliveryJob::new(targets, route.clone(), payload.clone())
             .with_trace_context(trace_context);
@@ -55,6 +53,13 @@ impl NoticeFamilyState {
             .delivery_worker()
             .is_some_and(|worker| worker.accept(job))
         {
+            for pattern in &matching_routes {
+                if let Some(route) = self.routes.get(pattern) {
+                    route.record_publish(now);
+                }
+            }
+            self.admin_read_model
+                .record_publish(family_id.as_u64(), now);
             PublishOutcome::Accepted
         } else {
             record_delivery_drops(self.metrics.as_ref(), target_count);

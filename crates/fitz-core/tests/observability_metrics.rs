@@ -166,7 +166,7 @@ mod tests {
 
         // Should contain histogram
         assert!(prometheus_text.contains("test_histogram"));
-        assert!(prometheus_text.contains("le=\"1ms\"") || prometheus_text.contains("le="));
+        assert!(prometheus_text.contains("test_histogram_bucket{le=\"5\"} 1"));
     }
 
     #[test]

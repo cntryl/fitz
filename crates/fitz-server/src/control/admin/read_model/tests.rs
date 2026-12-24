@@ -364,7 +364,7 @@ fn should_show_inserted_lease_fields() {
         "acme",
         "locks",
         "billing",
-        "session:10",
+        "10",
         "2026-03-31T00:00:00Z",
         "2026-03-31T00:00:30Z".to_string(),
         0,
@@ -387,7 +387,7 @@ fn should_remove_lease_given_incremental_update() {
         "acme",
         "locks",
         "billing",
-        "session:10",
+        "10",
         "2026-03-31T00:00:00Z",
         "2026-03-31T00:00:30Z".to_string(),
         0,
@@ -411,7 +411,7 @@ fn should_replace_existing_lease_given_matching_identity_on_upsert() {
         "acme",
         "locks",
         "billing",
-        "session:10",
+        "10",
         "2026-03-31T00:00:00Z",
         "2026-03-31T00:00:30Z".to_string(),
         0,
@@ -424,7 +424,7 @@ fn should_replace_existing_lease_given_matching_identity_on_upsert() {
         "acme",
         "locks",
         "billing",
-        "session:11",
+        "11",
         "2026-03-31T00:00:05Z",
         "2026-03-31T00:00:40Z".to_string(),
         0,
@@ -434,6 +434,6 @@ fn should_replace_existing_lease_given_matching_identity_on_upsert() {
 
     // Assert
     assert_eq!(leases.len(), 1);
-    assert_eq!(leases[0].owner_session_id, "session:11");
+    assert_eq!(leases[0].owner_session_id, "11");
     assert_eq!(leases[0].fencing_token, 8);
 }

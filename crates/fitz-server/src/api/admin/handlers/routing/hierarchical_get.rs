@@ -57,6 +57,8 @@ fn handle_hierarchical_get_blocking(
         Ok(parsed) => parsed,
         Err(response) => return Ok(*response),
     };
+    let tail: Vec<&str> = tail.iter().map(AsRef::as_ref).collect();
+    let tail = tail.as_slice();
 
     if let Some(response) =
         handle_domain_collection_routes(uri, runtime, principal, scope, scheme, tail)

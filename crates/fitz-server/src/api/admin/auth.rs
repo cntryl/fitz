@@ -193,7 +193,7 @@ impl AdminAuth {
     }
 
     pub fn from_env() -> Self {
-        let mut mode = match std::env::var("FITZ_ADMIN_AUTH_MODE") {
+        let mut mode = match crate::process_env::var("FITZ_ADMIN_AUTH_MODE") {
             Ok(value) if value.eq_ignore_ascii_case("open") => AdminAuthMode::Open,
             _ => AdminAuthMode::Protected,
         };
@@ -218,17 +218,17 @@ impl AdminAuth {
                 }
                 let jwt_secret = env_non_empty("FITZ_ADMIN_JWT_SECRET")
                     .unwrap_or_else(|| Uuid::new_v4().to_string());
-                let session_ttl_secs = std::env::var("FITZ_ADMIN_SESSION_TTL_SECS")
+                let session_ttl_secs = crate::process_env::var("FITZ_ADMIN_SESSION_TTL_SECS")
                     .ok()
                     .and_then(|value| value.parse::<i64>().ok())
                     .filter(|value| *value > 0)
                     .unwrap_or(DEFAULT_SESSION_TTL_SECS);
 
-                let cookie_secure = std::env::var("FITZ_ADMIN_COOKIE_SECURE")
+                let cookie_secure = crate::process_env::var("FITZ_ADMIN_COOKIE_SECURE")
                     .ok()
                     .and_then(|value| value.parse::<bool>().ok())
                     .unwrap_or(true);
-                let public_origin = std::env::var(ADMIN_PUBLIC_ORIGIN_ENV)
+                let public_origin = crate::process_env::var(ADMIN_PUBLIC_ORIGIN_ENV)
                     .ok()
                     .filter(|value| !value.trim().is_empty());
                 let route_family_access = AdminRouteFamilyAccess::from_env();

@@ -2,6 +2,9 @@ use super::{
     list, AdminFamilyScope, AdminPrincipal, AuthFailure, Body, Infallible, Response, RouteFamily,
     Runtime, StatusCode,
 };
+use fitz_core::utils::route_shape::contains_control_character;
+use percent_encoding::percent_decode_str;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 pub(super) fn require_data_plane_ready(runtime: &Arc<Runtime>) -> Result<(), Box<Response>> {
@@ -43,11 +46,18 @@ pub(super) fn auth_error_response(err: AuthFailure) -> Response {
     super::error_response(err.status_code(), err.message())
 }
 
+/// The family scope, scheme and decoded tail of a domain path.
+pub(super) type DomainPath<'a> = (AdminFamilyScope, &'a str, Vec<Cow<'a, str>>);
+
+/// Split a domain path into its family scope, scheme and decoded tail.
+///
+/// This is the one place admin paths are percent-decoded. The family and scheme
+/// segments are never names and are matched as sent.
 pub(super) fn parse_domain_path<'a>(
-    segments: &'a [&'a str],
+    segments: &[&'a str],
     principal: &AdminPrincipal,
     runtime: &Arc<Runtime>,
-) -> Result<(AdminFamilyScope, &'a str, &'a [&'a str]), Box<Response>> {
+) -> Result<DomainPath<'a>, Box<Response>> {
     if segments.len() < 3 || segments[0] != "api" || segments[1] != "v1" {
         return Err(Box::new(super::not_found()));
     }
@@ -62,7 +72,44 @@ pub(super) fn parse_domain_path<'a>(
         return Err(Box::new(super::not_found()));
     }
 
-    Ok((scope, scheme, &segments[4..]))
+    let tail = segments[4..]
+        .iter()
+        .copied()
+        .map(decode_path_segment)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|message| Box::new(super::error_response(StatusCode::BAD_REQUEST, message)))?;
+
+    Ok((scope, scheme, tail))
+}
+
+/// Decode one already-split path segment exactly once.
+///
+/// An encoded slash is refused: names are single segments, and a decoded one
+/// would change which route a lookup builds. So is a control character: storage
+/// keys join names with `0x00`, so it would read another resource's keys.
+fn decode_path_segment(value: &str) -> Result<Cow<'_, str>, &'static str> {
+    let bytes = value.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && (index + 2 >= bytes.len()
+                || !bytes[index + 1].is_ascii_hexdigit()
+                || !bytes[index + 2].is_ascii_hexdigit())
+        {
+            return Err("Admin path contains invalid percent encoding");
+        }
+        index += if bytes[index] == b'%' { 3 } else { 1 };
+    }
+    let decoded = percent_decode_str(value)
+        .decode_utf8()
+        .map_err(|_| "Admin path contains invalid UTF-8")?;
+    if decoded.contains('/') {
+        return Err("Admin path segment contains an encoded slash");
+    }
+    if contains_control_character(&decoded) {
+        return Err("Admin path segment contains a control character");
+    }
+    Ok(decoded)
 }
 
 pub(super) fn parse_provisioned_family_scope(
@@ -409,5 +456,58 @@ mod queue_dead_letter_error_tests {
         let (status, body) = read(response).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert!(body.contains("outcome is unknown"), "{body}");
+    }
+}
+
+#[cfg(test)]
+mod path_segment_tests {
+    use super::decode_path_segment;
+
+    #[test]
+    fn should_decode_an_encoded_space_in_a_segment() {
+        // Arrange
+        let encoded = "run%20daily";
+
+        // Act
+        let decoded = decode_path_segment(encoded);
+
+        // Assert
+        assert_eq!(decoded.as_deref(), Ok("run daily"));
+    }
+
+    #[test]
+    fn should_keep_a_plus_sign_in_a_segment() {
+        // Arrange
+        let encoded = "daily%2Bmanual+now";
+
+        // Act
+        let decoded = decode_path_segment(encoded);
+
+        // Assert
+        assert_eq!(decoded.as_deref(), Ok("daily+manual+now"));
+    }
+
+    #[test]
+    fn should_reject_a_truncated_percent_escape() {
+        // Arrange
+        let encoded = "run%2";
+
+        // Act
+        let decoded = decode_path_segment(encoded);
+
+        // Assert
+        assert_eq!(decoded, Err("Admin path contains invalid percent encoding"));
+    }
+
+    #[test]
+    fn should_reject_a_slash_hidden_in_a_segment() {
+        // Arrange
+        let encoded = "orders%2fcreate";
+
+        // Act
+        let decoded = decode_path_segment(encoded);
+
+        // Assert
+        assert_eq!(decoded, Err("Admin path segment contains an encoded slash"));
     }
 }

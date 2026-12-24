@@ -452,14 +452,12 @@ describe("Data query layer", () => {
         commits_failed_total: 9,
         diagnostics: healthyDiagnostics,
         invalid_transaction_rejects_total: 11,
-        keys_total: 4,
         operations_per_second: 1.5,
         transactions_active: 2,
       }),
     ).toEqual({
       commitsFailedTotal: 9,
       invalidTransactionRejectsTotal: 11,
-      keysTotal: 4,
       operationsPerSecond: 1.5,
       transactionsActive: 2,
     });
@@ -707,7 +705,6 @@ describe("Data query layer", () => {
             commits_failed_total: 41,
             diagnostics: healthyDiagnostics,
             invalid_transaction_rejects_total: 43,
-            keys_total: 6,
             operations_per_second: 7.5,
             transactions_active: 8,
           },
@@ -878,7 +875,6 @@ describe("Data query layer", () => {
         kv: {
           commitsFailedTotal: 41,
           invalidTransactionRejectsTotal: 43,
-          keysTotal: 6,
           operationsPerSecond: 7.5,
           transactionsActive: 8,
         },

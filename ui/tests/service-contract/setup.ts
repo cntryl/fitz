@@ -111,7 +111,6 @@ beforeEach(() => {
     status: 200,
     data: {
       diagnostics: healthyDiagnostics,
-      keys_total: 12,
       operations_per_second: 1.5,
       transactions_active: 2,
     },

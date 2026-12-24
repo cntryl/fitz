@@ -72,8 +72,7 @@ filter exports additional diagnostic spans that do not make this promise.
 
 With `OTEL_METRICS_EXPORTER=otlp`, every broker metric is also sent over OTLP
 under its Prometheus name. Histograms are sent as cumulative
-`<name>_bucket` series with an `le` attribute, and `<name>_count`. No sum is
-collected.
+`<name>_bucket` series with an `le` attribute, `<name>_sum` and `<name>_count`.
 
 ### Storage spans
 
@@ -135,6 +134,17 @@ distribution with a container log receiver.
   transport, and storage activity. Metric names and labels are part of the
   admin API contract; see [admin API overview](../admin/api/overview-probes-metrics.md)
   and [admin API reference](../admin/admin-api.md).
+- Histograms have the Prometheus series `<name>_bucket`, `<name>_sum` and
+  `<name>_count`. `le` and the sum are in the unit that the name ends with,
+  milliseconds (`_ms`) or microseconds (`_us`).
+- Domain gauges add up all route families. A family that failed closed no
+  longer counts, and periodic maintenance skips it: the broker logs the failure
+  once and counts it in the domain's `family_failed_closed` counter.
+- `fitz_notice_publishes_total` counts each accepted publish once, with or
+  without subscribers, since the broker started. It is on `/metrics`, in
+  `/api/v1/{family}/metrics` and in MCP. The publish counts and rates of a route
+  also leave out refused publishes. Notice `publishes_per_second` covers the
+  last minute.
 - `fitz_admin_observation_overload_rejections_total` counts REST, MCP, and
   Prometheus observations rejected because shared admin worker capacity was
   full. MCP also exports its own admission counters. This signal describes

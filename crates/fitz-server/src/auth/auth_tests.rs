@@ -3,15 +3,13 @@ use crate::api::authentication::{
     permissions_from_jwt_using_jwks, permissions_from_verified_jwt, verified_jwt_with_claims_config,
 };
 use crate::api::jwks::cache_jwks_from_json_with_ttl;
+use crate::process_env::fixture;
 use base64::Engine;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use serde_json::json;
 use serial_test::serial;
 
 #[test]
-// `validate` reads FITZ_JWT_ALLOW_INSECURE_HTTP, which other tests set to
-// "true" while they run. `#[serial]` only excludes other serial tests, so this
-// one has to opt in too or it reads whatever the process env happens to hold.
 #[serial]
 fn should_reject_http_jwks_url() {
     // Arrange
@@ -110,29 +108,14 @@ fn should_allow_https_jwks_url() {
 #[serial]
 fn should_allow_http_jwks_url_when_insecure_http_env_is_enabled() {
     // Arrange
-    let previous_allow_insecure = std::env::var("FITZ_JWT_ALLOW_INSECURE_HTTP").ok();
-    let previous_jwks_map = std::env::var("FITZ_JWT_JWKS_MAP").ok();
-
-    unsafe {
-        std::env::set_var("FITZ_JWT_ALLOW_INSECURE_HTTP", "true");
-        std::env::set_var(
-            "FITZ_JWT_JWKS_MAP",
-            "https://idp.example/http=http://idp.example/.well-known/jwks.json",
-        );
-    }
+    let _env = fixture::scope();
+    fixture::set("FITZ_JWT_ALLOW_INSECURE_HTTP", "true");
+    fixture::set(
+        "FITZ_JWT_JWKS_MAP",
+        "https://idp.example/http=http://idp.example/.well-known/jwks.json",
+    );
 
     let config = AuthConfig::from_env(true);
-
-    unsafe {
-        match previous_allow_insecure {
-            Some(value) => std::env::set_var("FITZ_JWT_ALLOW_INSECURE_HTTP", value),
-            None => std::env::remove_var("FITZ_JWT_ALLOW_INSECURE_HTTP"),
-        }
-        match previous_jwks_map {
-            Some(value) => std::env::set_var("FITZ_JWT_JWKS_MAP", value),
-            None => std::env::remove_var("FITZ_JWT_JWKS_MAP"),
-        }
-    }
 
     assert!(matches!(config, AuthConfig::Jwks(_)));
     if let AuthConfig::Jwks(config) = config {
@@ -147,27 +130,12 @@ fn should_allow_http_jwks_url_when_insecure_http_env_is_enabled() {
 #[serial]
 fn should_build_auth_config_from_fallback_hmac_secret() {
     // Arrange
-    let previous_hmac_secret = std::env::var("FITZ_JWT_HMAC_SECRET").ok();
-    let previous_jwks_map = std::env::var("FITZ_JWT_JWKS_MAP").ok();
-
-    unsafe {
-        std::env::set_var("FITZ_JWT_HMAC_SECRET", "test-secret-key");
-        std::env::remove_var("FITZ_JWT_JWKS_MAP");
-    }
+    let _env = fixture::scope();
+    fixture::set("FITZ_JWT_HMAC_SECRET", "test-secret-key");
+    fixture::remove("FITZ_JWT_JWKS_MAP");
 
     // Act
     let config = AuthConfig::from_env(true);
-
-    unsafe {
-        match previous_hmac_secret {
-            Some(value) => std::env::set_var("FITZ_JWT_HMAC_SECRET", value),
-            None => std::env::remove_var("FITZ_JWT_HMAC_SECRET"),
-        }
-        match previous_jwks_map {
-            Some(value) => std::env::set_var("FITZ_JWT_JWKS_MAP", value),
-            None => std::env::remove_var("FITZ_JWT_JWKS_MAP"),
-        }
-    }
 
     // Assert
     assert!(matches!(config, AuthConfig::Hmac(_)));
@@ -181,30 +149,11 @@ fn should_build_auth_config_from_fallback_hmac_secret() {
 #[serial]
 fn should_reject_partially_invalid_jwks_map_from_environment() {
     // Arrange
-    struct EnvGuard {
-        previous_jwks_map: Option<String>,
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            unsafe {
-                match self.previous_jwks_map.take() {
-                    Some(value) => std::env::set_var("FITZ_JWT_JWKS_MAP", value),
-                    None => std::env::remove_var("FITZ_JWT_JWKS_MAP"),
-                }
-            }
-        }
-    }
-
-    let _guard = EnvGuard {
-        previous_jwks_map: std::env::var("FITZ_JWT_JWKS_MAP").ok(),
-    };
-    unsafe {
-        std::env::set_var(
-            "FITZ_JWT_JWKS_MAP",
-            "https://idp.example/=https://idp.example/.well-known/jwks.json,bad-entry",
-        );
-    }
+    let _env = fixture::scope();
+    fixture::set(
+        "FITZ_JWT_JWKS_MAP",
+        "https://idp.example/=https://idp.example/.well-known/jwks.json,bad-entry",
+    );
 
     // Act
     let config = AuthConfig::from_env(true);
@@ -217,23 +166,14 @@ fn should_reject_partially_invalid_jwks_map_from_environment() {
 #[serial]
 fn should_build_auth_config_from_valid_jwks_map_environment() {
     // Arrange
-    let previous_jwks_map = std::env::var("FITZ_JWT_JWKS_MAP").ok();
-    unsafe {
-        std::env::set_var(
-            "FITZ_JWT_JWKS_MAP",
-            "https://idp.example/=https://idp.example/.well-known/jwks.json",
-        );
-    }
+    let _env = fixture::scope();
+    fixture::set(
+        "FITZ_JWT_JWKS_MAP",
+        "https://idp.example/=https://idp.example/.well-known/jwks.json",
+    );
 
     // Act
     let config = AuthConfig::from_env(true);
-
-    unsafe {
-        match previous_jwks_map {
-            Some(value) => std::env::set_var("FITZ_JWT_JWKS_MAP", value),
-            None => std::env::remove_var("FITZ_JWT_JWKS_MAP"),
-        }
-    }
 
     // Assert
     assert!(matches!(config, AuthConfig::Jwks(_)));

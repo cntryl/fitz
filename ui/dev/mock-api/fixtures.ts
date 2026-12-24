@@ -183,7 +183,6 @@ export const domainStats = {
     commits_failed_total: 1,
     diagnostics: diagnostic("low", "commit_latency"),
     invalid_transaction_rejects_total: 2,
-    keys_total: 12842,
     operations_per_second: 42.8,
     transactions_active: 6,
   },

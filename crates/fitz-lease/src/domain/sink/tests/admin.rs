@@ -293,3 +293,55 @@ fn should_age_the_oldest_lease_rather_than_the_newest() {
     assert!(both_held >= Duration::from_millis(50));
     assert_eq!(admin.oldest_lease_age(), None);
 }
+
+/// One session holds a lease as `worker-1` and a second one waits for it.
+fn contended() -> (LeaseDomain, Arc<crate::control::admin::AdminReadModel>) {
+    let family = RouteFamily::new(1);
+    let lease_route = "lease://acme/locks/admin-owner";
+    let admin = crate::control::admin::AdminReadModel::new();
+    let sink = LeaseDomain::new(Arc::new(Router::new()), admin.clone());
+    for (session_id, owner_id, wait_seconds) in [(7, "worker-1", 0), (8, "worker-2", 30)] {
+        sink.acquire_for_tests(LeaseAcquireRequest {
+            key: lease_key(family, lease_route),
+            owner_session_id: session_id,
+            owner_id: crate::domain::protocol::session_scoped_owner_id(session_id, owner_id),
+            ttl_secs: 30,
+            wait_seconds,
+            reply_source: RouteAddress::new(family, Route::new(lease_route)),
+            reply_destination: Some(RouteAddress::new(
+                family,
+                Route::new(format!("inbox://session/{session_id}")),
+            )),
+            channel: ClientChannel::Sub,
+            route_family: family,
+            correlation: None,
+        });
+    }
+    (sink, admin)
+}
+
+#[test]
+fn should_show_admins_the_holding_session_apart_from_its_owner_id() {
+    // Arrange
+    let (_sink, admin) = contended();
+
+    // Act
+    let leases = admin.leases(None);
+
+    // Assert
+    assert_eq!(leases[0].owner_session_id, "7");
+    assert_eq!(leases[0].owner_id, "worker-1");
+}
+
+#[test]
+fn should_show_admins_the_owner_id_that_a_waiter_sent() {
+    // Arrange
+    let (sink, _admin) = contended();
+
+    // Act
+    let waiters = sink.admin_waiters();
+
+    // Assert
+    assert_eq!(waiters[0].session_id, "8");
+    assert_eq!(waiters[0].owner_id, "worker-2");
+}

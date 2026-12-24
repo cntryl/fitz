@@ -10,6 +10,7 @@ use crate::domain::actor::QUEUE_ACTOR_REPLY_TIMEOUT;
 use crate::domain::{projection::QueueAdminProjection, QueueMetrics};
 use fitz_core::runtime::Router;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -258,7 +259,14 @@ impl QueueDomain {
             move |family| QueueFamilyRuntime {
                 core: QueueFamilyState::new(&family_config, family),
             },
-            |actor, _, _, command| actor.receive_command(command),
+            |actor, _, _, command| {
+                let received = catch_unwind(AssertUnwindSafe(|| actor.receive_command(command)));
+                if let Err(panic) = received {
+                    // The pool keeps a failed family's state but never uses it.
+                    actor.core.withdraw_failed_family();
+                    resume_unwind(panic);
+                }
+            },
             crate::domain::metrics::METRIC_FAMILY_FAILED_CLOSED_TOTAL,
         )
     }
@@ -408,11 +416,7 @@ impl QueueDomain {
 
     pub fn panic_actor_for_failpoint(&self) {
         for family in &self.route_families {
-            let _ = self.family_runtime.try_enqueue(
-                *family,
-                fitz_core::runtime::FamilyActorLane::Control,
-                QueueDomainCommand::PanicForFailpoint,
-            );
+            self.panic_family_actor_for_failpoint(*family);
         }
     }
 
@@ -431,6 +435,17 @@ impl QueueDomain {
             assert!(Instant::now() < deadline, "the family is still running");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    pub fn panic_family_actor_for_failpoint(
+        &self,
+        family: fitz_core::runtime::routing::RouteFamily,
+    ) {
+        let _ = self.family_runtime.try_enqueue(
+            family,
+            fitz_core::runtime::FamilyActorLane::Control,
+            QueueDomainCommand::PanicForFailpoint,
+        );
     }
 
     #[cfg(test)]
@@ -620,6 +635,14 @@ impl QueueDomain {
             .expect("receive Queue family inspection")
     }
 
+    /// The families that periodic work still has to reach. A failed family is
+    /// logged once when it fails and serves nothing after that.
+    fn serving_families(&self) -> impl Iterator<Item = &fitz_core::runtime::routing::RouteFamily> {
+        self.route_families
+            .iter()
+            .filter(|family| !self.family_runtime.is_family_failed(**family))
+    }
+
     fn send_unit_actor_command(
         &self,
         family: fitz_core::runtime::routing::RouteFamily,
@@ -652,7 +675,7 @@ impl QueueDomain {
     pub fn refresh_admin_snapshot_if_dirty(&self) {
         // Best effort: the snapshot refreshes again on the next tick, so a
         // missed one is not worth surfacing.
-        for family in &self.route_families {
+        for family in self.serving_families() {
             let _ = self.send_unit_actor_command(
                 *family,
                 "refresh_admin_snapshot_if_dirty",
@@ -763,7 +786,7 @@ impl QueueDomain {
 
     pub(super) fn request_runtime_sweep_at(&self, now: Instant) -> bool {
         let mut enqueued = false;
-        for family in &self.route_families {
+        for family in self.serving_families() {
             let pending = &self.config.runtime_sweep_pending[&family.id()];
             if pending.swap(true, Ordering::AcqRel) {
                 continue;

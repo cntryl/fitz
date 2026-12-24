@@ -40,9 +40,11 @@ impl KvFamilyRuntime<'_> {
         } else {
             crate::domain::metrics::METRIC_SUCCESS_TOTAL
         });
-        let elapsed_ms = u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX);
-        fitz_core::observability::metrics()
-            .histogram_observe_ms(crate::domain::metrics::METRIC_LATENCY_MS, elapsed_ms);
+        let elapsed_us = u64::try_from(started_at.elapsed().as_micros()).unwrap_or(u64::MAX);
+        fitz_core::observability::histogram_observe_us(
+            crate::domain::metrics::METRIC_LATENCY_MS,
+            elapsed_us,
+        );
     }
 
     #[cfg(test)]

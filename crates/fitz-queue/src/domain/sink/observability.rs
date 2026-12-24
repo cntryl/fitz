@@ -39,6 +39,17 @@ impl QueueFamilyState {
         }
     }
 
+    /// Take a failed family's messages and watches out of the gauges. The pool
+    /// keeps its state, so nothing else would.
+    pub(super) fn withdraw_failed_family(&mut self) {
+        self.families.clear();
+        if let Some(metrics) = &self.metrics {
+            metrics.set_ready_messages(0);
+            metrics.set_delayed_messages(0);
+            metrics.set_inflight_messages(0);
+        }
+    }
+
     pub(super) fn observe_histogram_us(&mut self, name: &str, value_us: u64) {
         if let Some(metrics) = &mut self.metrics {
             metrics.histogram_observe_us(name, value_us);

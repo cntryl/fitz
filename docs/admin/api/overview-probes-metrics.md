@@ -244,11 +244,11 @@ fitz_messages_received_total 1847392
 # HELP fitz_messages_sent_total Total messages sent
 # TYPE fitz_messages_sent_total counter
 fitz_messages_sent_total 1847390
-# HELP fitz_message_latency_seconds Message processing latency
-# TYPE fitz_message_latency_seconds histogram
-fitz_message_latency_seconds_bucket{le="0.001"} 1500000
-fitz_message_latency_seconds_bucket{le="0.01"} 1800000
-fitz_message_latency_seconds_bucket{le="0.1"} 1847000
+# HELP fitz_queue_enqueue_latency_ms Fitz observability histogram metric
+# TYPE fitz_queue_enqueue_latency_ms histogram
+fitz_queue_enqueue_latency_ms_bucket{le="1"} 1500000
+fitz_queue_enqueue_latency_ms_bucket{le="5"} 1800000
+fitz_queue_enqueue_latency_ms_bucket{le="10"} 1847000
 ...
 ```
 ### Runtime Stats (Human-Readable)
@@ -268,7 +268,6 @@ GET /api/v1/stats
   "domains": {
     "kv": {
       "transactions_active": 23,
-      "keys_total": 12847,
       "operations_per_second": 120
     },
     "stream": {

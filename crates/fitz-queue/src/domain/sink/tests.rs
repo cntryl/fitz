@@ -21,6 +21,7 @@ mod correctness;
 mod family_cleanup;
 mod fault_injection;
 mod lease_answers;
+mod live_gauges;
 mod max_attempts;
 mod random_use;
 mod reply_deadlines;
