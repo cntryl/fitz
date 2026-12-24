@@ -284,7 +284,9 @@ impl KvFamilyRuntime<'_> {
         let stored = tx.get(&key).map_err(|error| error.to_string())?;
         let estimate = match stored.map(|value| decode_estimate(&value)) {
             Some(stored) if !stored.is_outdated() => stored,
-            _ => match self.refresh_inventory_estimate(family_id, realm, area, resource)? {
+            _ => match self
+                .refresh_inventory_estimate(family_id, realm, area, resource, &mut true)?
+            {
                 Some(counted) => counted,
                 None => return Ok(None),
             },
@@ -323,10 +325,11 @@ impl KvFamilyRuntime<'_> {
         )?;
         drop(tx);
 
+        let mut can_save = true;
         let mut entries = Vec::with_capacity(discovered.len());
         for (realm, area, resource, stored) in discovered {
             let estimate = if stored.is_outdated() {
-                self.refresh_inventory_estimate(family_id, &realm, &area, &resource)?
+                self.refresh_inventory_estimate(family_id, &realm, &area, &resource, &mut can_save)?
             } else {
                 Some(stored)
             };
@@ -344,12 +347,16 @@ impl KvFamilyRuntime<'_> {
     /// A count that cannot be saved is still returned, marked as outdated: a
     /// busy resource or a full disk must not make a whole list fail. Only a
     /// failure to read is an error.
+    ///
+    /// `can_save` is cleared when storage does not take the save. A list then
+    /// counts its other resources without waiting for storage at each of them.
     pub(super) fn refresh_inventory_estimate(
         &self,
         family_id: u64,
         realm: &str,
         area: &str,
         resource: &str,
+        can_save: &mut bool,
     ) -> Result<Option<KvInventoryEstimate>, String> {
         // The admin façade runs outside the family actor. Keep its read/write
         // refresh indivisible with respect to DROP so stale estimates cannot
@@ -382,6 +389,9 @@ impl KvFamilyRuntime<'_> {
 
         let encoded = encode_estimate(estimate);
         if original_metadata.as_deref() != Some(encoded.as_slice()) {
+            if !*can_save {
+                return Ok(Some(estimate.outdated()));
+            }
             // DROP can return an indeterminate outcome before its tombstones
             // apply. The family mutex cannot fence that delayed application.
             // Keep the scan snapshot through commit and let storage reject a
@@ -394,6 +404,7 @@ impl KvFamilyRuntime<'_> {
                     tx.commit_within(self.core.sync_write_policy, REFRESH_ADMISSION_LIMIT)
                 });
             if let Err(error) = saved {
+                *can_save = matches!(error, KvError::Conflict(_));
                 if !matches!(error, KvError::Conflict(_) | KvError::Busy(_)) {
                     tracing::warn!(
                         domain = "kv",
@@ -516,7 +527,7 @@ mod tests {
 
         // Act
         let estimate = runtime
-            .refresh_inventory_estimate(1, "acme", "jobs", "orders")
+            .refresh_inventory_estimate(1, "acme", "jobs", "orders", &mut true)
             .unwrap();
         let persisted = runtime
             .core

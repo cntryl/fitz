@@ -155,6 +155,30 @@ fn should_list_counted_rows_as_incomplete_when_their_estimate_cannot_be_saved() 
 }
 
 #[test]
+fn should_wait_for_storage_once_when_a_list_cannot_save_its_estimates() {
+    // Arrange
+    let engine = crate::testkit::create_test_engine_with_cfs(vec![1]);
+    let commits: crate::domain::store::CommitObserver = Arc::default();
+    let store = KvStore::new(engine.clone()).with_commit_observer(commits.clone());
+    let storage = store.late_writes();
+    let mut broker = Broker::with_store(store, &[1], |sink| sink);
+    write_uncounted(&mut broker, &engine, &["users", "zebras"]);
+    storage.get_stuck();
+    commits.lock().clear();
+
+    // Act
+    let resources = list_app(&broker).expect("list");
+
+    // Assert
+    let counts: Vec<_> = resources
+        .iter()
+        .map(|entry| (entry.estimated_record_count, entry.estimate_complete))
+        .collect();
+    assert_eq!(counts, [(1, false), (1, false)]);
+    assert_eq!(commits.lock().len(), 1);
+}
+
+#[test]
 fn should_fail_to_list_resources_when_storage_cannot_be_read() {
     // Arrange
     let engine = crate::testkit::create_test_engine_with_cfs(vec![1]);
@@ -186,12 +210,7 @@ fn should_leave_out_a_resource_that_is_dropped_while_the_list_is_read() {
         }
     }));
     let mut broker = Broker::with_store(store, &[1], |sink| sink);
-    for resource in ["users", "zebras"] {
-        let route = format!("kv://acme/app/{resource}");
-        broker.write(1, 7, &route, b"a", b"1").expect("write");
-        let key = crate::domain::key_layout::inventory_metadata_key("acme", "app", resource);
-        change_storage(&engine, |tx| tx.put(key, b"x".to_vec(), None));
-    }
+    write_uncounted(&mut broker, &engine, &["users", "zebras"]);
     is_listing.store(true, std::sync::atomic::Ordering::Relaxed);
 
     // Act
@@ -218,8 +237,21 @@ fn should_keep_accepting_commits_when_an_estimate_row_is_unreadable() {
 }
 
 fn damage_estimate(engine: &cntryl_midge::Engine) {
-    let key = crate::domain::key_layout::inventory_metadata_key("acme", "app", "users");
+    damage_estimate_of(engine, "users");
+}
+
+fn damage_estimate_of(engine: &cntryl_midge::Engine, resource: &str) {
+    let key = crate::domain::key_layout::inventory_metadata_key("acme", "app", resource);
     change_storage(engine, |tx| tx.put(key, b"x".to_vec(), None));
+}
+
+/// Write one row to each resource and leave the admin list to count it.
+fn write_uncounted(broker: &mut Broker, engine: &cntryl_midge::Engine, resources: &[&str]) {
+    for resource in resources {
+        let route = format!("kv://acme/app/{resource}");
+        broker.write(1, 7, &route, b"a", b"1").expect("write");
+        damage_estimate_of(engine, resource);
+    }
 }
 
 /// Change storage without the broker noticing.
