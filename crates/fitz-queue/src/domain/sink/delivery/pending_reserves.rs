@@ -2,7 +2,7 @@
 
 use super::reserve::ReserveOutcome;
 use super::QueueFamilyState;
-use crate::domain::sink::model::{PendingQueueReserve, ReserveSelector};
+use crate::domain::sink::model::{PendingQueueReserve, ReserveRetry, ReserveSelector};
 use crate::domain::sink::wakeups::queue_route;
 use crate::domain::{QueueKey, QueueResponse};
 use std::collections::VecDeque;
@@ -46,10 +46,10 @@ impl QueueFamilyState {
             if state.actor_registry.is_rechecking(key) {
                 // The actor will report this head again. Do not turn its
                 // backoff into a separate storage retry for every waiter.
-                pending.was_refused = true;
+                pending.retry = ReserveRetry::Paused;
                 return None;
             }
-            if defer_arrival || pending.paused {
+            if defer_arrival || pending.retry == ReserveRetry::Paused {
                 defer_arrival = true;
                 // Remember the missed arrival on the request, so the next
                 // sweep can find the job without retaining arrival records.
@@ -90,7 +90,7 @@ impl QueueFamilyState {
         let mut names_left = MAX_NAMES_PER_SWEEP;
         for is_behind in [true, false] {
             self.retry_pending_reserves(now, |state, pending| {
-                if pending.paused
+                if pending.retry == ReserveRetry::Paused
                     || !pending.scan_unfinished
                     || (pending.number > last_scan) != is_behind
                 {
@@ -135,7 +135,7 @@ impl QueueFamilyState {
         let mut still_waiting = VecDeque::with_capacity(waiting.len());
         for mut pending in waiting {
             if pending.deadline <= now {
-                let response = if pending.scan_unfinished || pending.was_refused {
+                let response = if pending.scan_unfinished || pending.retry != ReserveRetry::Ready {
                     // An empty answer would claim that there is no message.
                     QueueResponse::Busy
                 } else {
@@ -145,7 +145,6 @@ impl QueueFamilyState {
                 continue;
             }
             if let Some(outcome) = attempt(self, &mut pending) {
-                pending.paused = outcome.was_refused();
                 if outcome.state_changed {
                     self.mark_operation_dirty();
                 }
@@ -155,7 +154,7 @@ impl QueueFamilyState {
                     continue;
                 }
                 pending.scan_unfinished = outcome.scan_unfinished;
-                pending.was_refused = outcome.response == QueueResponse::Busy;
+                pending.retry = outcome.retry_state();
             }
             still_waiting.push_back(pending);
         }

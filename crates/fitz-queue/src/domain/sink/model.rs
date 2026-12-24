@@ -61,6 +61,15 @@ pub(super) struct ReserveRequest {
     pub(super) batch_size: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReserveRetry {
+    Ready,
+    /// A refused write stopped this request for the rest of the sweep.
+    Paused,
+    /// The request can try again, but an empty answer is still unsafe.
+    Refused,
+}
+
 pub(super) struct PendingQueueReserve {
     /// In the order of arrival.
     pub(super) number: u64,
@@ -72,12 +81,7 @@ pub(super) struct PendingQueueReserve {
     /// It has not looked at all of its queues. The wildcard scan stopped at its
     /// limit or at a queue that storage refused, or the family was closed.
     pub(super) scan_unfinished: bool,
-    /// Storage refused to move the first message of a queue at the last attempt,
-    /// so there may be messages behind it.
-    pub(super) was_refused: bool,
-    /// This request met a storage refusal. A later arrival must not make
-    /// the same request wait on another write before the next sweep.
-    pub(super) paused: bool,
+    pub(super) retry: ReserveRetry,
     /// The client asked to wait. Without a wait, the request is only kept
     /// until its scan ends.
     pub(super) waits: bool,

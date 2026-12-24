@@ -5,7 +5,7 @@ use crate::domain::protocol::{
     RECEIVED_RESPONSE_HEADER_BYTES, RESERVED_MESSAGE_WIRE_OVERHEAD_BYTES,
 };
 use crate::domain::sink::model::{
-    PendingQueueReserve, ReserveRequest, ReserveSelector, QUEUE_DUE_BATCH_SIZE,
+    PendingQueueReserve, ReserveRequest, ReserveRetry, ReserveSelector, QUEUE_DUE_BATCH_SIZE,
 };
 use crate::domain::sink::wakeups::queue_route;
 use crate::domain::{QueueActor, QueueKey, QueueResponse};
@@ -41,6 +41,14 @@ impl ReserveOutcome {
             self.response,
             QueueResponse::Unsettled | QueueResponse::Busy
         )
+    }
+
+    pub(super) fn retry_state(&self) -> ReserveRetry {
+        if self.was_refused() {
+            ReserveRetry::Paused
+        } else {
+            ReserveRetry::Ready
+        }
     }
 
     /// Whether a request without a wait has to go on in the next sweep. It does
@@ -166,8 +174,7 @@ impl QueueFamilyState {
             request,
             deadline: now.checked_add(time_limit).unwrap_or(now),
             scan_unfinished: outcome.scan_unfinished,
-            was_refused: outcome.response == QueueResponse::Busy,
-            paused: outcome.was_refused(),
+            retry: outcome.retry_state(),
             waits: wait.is_some(),
         });
     }

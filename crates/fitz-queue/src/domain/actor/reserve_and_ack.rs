@@ -217,7 +217,7 @@ impl QueueActor {
             committed,
             storage_refused,
             budget_exhausted,
-            batch_size > 0,
+            batch_size,
             inspected >= inspection_limit,
         )
     }
@@ -227,7 +227,7 @@ impl QueueActor {
         committed: Result<(Vec<super::ReservedMessage>, bool), QueueResponse>,
         storage_refused: bool,
         budget_exhausted: bool,
-        requested: bool,
+        batch_size: usize,
         limit_reached: bool,
     ) -> (QueueResponse, bool) {
         let (messages, cleanup_failed) = match committed {
@@ -240,7 +240,7 @@ impl QueueActor {
             }
         };
         let storage_refused = storage_refused || cleanup_failed;
-        if storage_refused || (messages.is_empty() && requested && !budget_exhausted) {
+        if storage_refused || (messages.is_empty() && batch_size > 0 && !budget_exhausted) {
             self.recheck_after_empty_reserve(!storage_refused && limit_reached);
         }
         if messages.is_empty() && storage_refused {
