@@ -26,6 +26,7 @@ mod late_commit;
 mod late_engine_commit;
 mod lifecycle;
 mod live_gauges;
+mod maintenance_after_failure;
 mod metadata_inventory;
 mod metadata_inventory_pages;
 mod parked_commit_rows;
