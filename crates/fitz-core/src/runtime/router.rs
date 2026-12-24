@@ -122,13 +122,13 @@ pub trait MailboxSink: Send + Sync {
         None
     }
 
-    /// Arrival time of the inbound frame that the owning session's frame loop
-    /// is working on, or `None` while it waits for one.
+    /// Arrival time of the oldest inbound frame that the owning session's frame
+    /// loop has not finished, or `None` when the session has sent nothing more.
     ///
-    /// Frames that arrived later can wait behind that one, unseen by every
-    /// domain. A domain that ends state of quiet sessions must therefore not
-    /// count the time since then as quiet.
-    fn frame_in_progress_received_at(&self) -> Option<std::time::Instant> {
+    /// No domain has seen the frames behind that one. A domain that ends state
+    /// of quiet sessions must therefore not count the time since then as quiet.
+    /// A finished frame is already in the mailbox of its domain.
+    fn unfinished_frames_since(&self) -> Option<std::time::Instant> {
         None
     }
 }

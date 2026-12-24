@@ -47,15 +47,19 @@ where
                         .reject_unqueued_frame(context.session_id, &frame)?;
                     continue;
                 };
+                context.sink.frame_arrived(received_at);
                 // Never park the control reader behind a full data queue.
                 match context
                     .frames
                     .try_send(ReceivedFrame { frame, received_at })
                 {
                     Ok(()) => {}
-                    Err(mpsc::error::TrySendError::Full(frame)) => context
-                        .sink
-                        .reject_unqueued_frame(context.session_id, &frame.frame)?,
+                    Err(mpsc::error::TrySendError::Full(frame)) => {
+                        context.sink.last_frame_refused();
+                        context
+                            .sink
+                            .reject_unqueued_frame(context.session_id, &frame.frame)?;
+                    }
                     Err(mpsc::error::TrySendError::Closed(_)) => {
                         return Err("WebSocket inbound frame queue closed".to_owned());
                     }
@@ -76,4 +80,50 @@ where
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::outbound::SessionOutboundSink;
+    use crate::runtime::router::MailboxSink as _;
+    use futures_util::SinkExt;
+    use hyper_tungstenite::tungstenite::protocol::Role;
+    use hyper_tungstenite::WebSocketStream;
+
+    #[tokio::test]
+    async fn should_count_websocket_frame_as_unfinished_until_the_frame_loop_ends_it() {
+        // Arrange
+        let (client, server) = tokio::io::duplex(1024);
+        let mut client = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        let server = WebSocketStream::from_raw_socket(server, Role::Server, None).await;
+        let (_, mut receiver) = server.split();
+        let (outbound, _outbound) = mpsc::channel(1);
+        let (frames, mut queued) = mpsc::channel(1);
+        let (control, _control) = mpsc::channel(1);
+        let sink = SessionOutboundSink::new(outbound);
+        let context = ReaderContext {
+            config: &IngressConfig::default(),
+            budget: IngressConfig::default().session_buffer_budget(),
+            frames,
+            control: &control,
+            last_pong: &Arc::default(),
+            monotonic_origin: &Arc::new(Instant::now()),
+            session_id: 7,
+            sink: &sink,
+        };
+        let frame = Message::Binary(Bytes::from_static(b"frame"));
+        client.send(frame).await.expect("send frame");
+        client.close(None).await.expect("close connection");
+
+        // Act
+        read_frames(&mut receiver, context).await.expect("read");
+        let received = queued.recv().await.expect("queued frame");
+        let taken = sink.unfinished_frames_since();
+        drop(sink.begin_frame());
+        let ended = sink.unfinished_frames_since();
+
+        // Assert
+        assert_eq!([taken, ended], [Some(received.received_at), None]);
+    }
 }

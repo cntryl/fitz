@@ -6,10 +6,14 @@ use super::state::KvDomain;
 use std::time::Duration;
 
 pub(super) enum KvDomainCommand {
-    Deliver(fitz_core::runtime::Envelope),
+    /// A client request, counted as waiting until the family has served it.
+    Deliver(
+        fitz_core::runtime::Envelope,
+        Option<super::waiting_requests::KvWaitingRequest>,
+    ),
     CleanupSession(u64, crossbeam_channel::Sender<()>),
-    /// End transactions that were idle at this time, and retry parked commits.
-    Maintain(std::time::Instant, fitz_core::runtime::PeriodicPermit),
+    /// End idle transactions and retry parked commits.
+    Maintain(fitz_core::runtime::PeriodicPermit),
     CaptureSnapshot(
         crate::snapshot::SnapshotSelector,
         crossbeam_channel::Sender<Result<crate::snapshot::SnapshotArtifact, String>>,

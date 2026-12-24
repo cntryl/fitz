@@ -4,8 +4,12 @@
 //! is in progress (for example a Stream commit waiting on storage) the session
 //! cannot read anything else. Domains that wait on a session's next frame use
 //! this busy time to avoid charging the session for time it could not read.
+//!
+//! It also knows when the frames that still wait for the loop arrived. No domain
+//! has seen them yet, so without this their session would look quiet.
 
 use parking_lot::Mutex;
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -16,13 +20,9 @@ pub(crate) struct FrameLoopClock {
 #[derive(Default)]
 struct FrameLoopState {
     completed_busy: Duration,
-    in_progress: Option<FrameInProgress>,
-}
-
-#[derive(Clone, Copy)]
-struct FrameInProgress {
-    received_at: Instant,
-    started_at: Instant,
+    busy_since: Option<Instant>,
+    /// Arrival times of the frames that the loop has not finished, oldest first.
+    unfinished: VecDeque<Instant>,
 }
 
 /// Marks the frame loop busy until dropped, including when the frame future is cancelled.
@@ -31,31 +31,39 @@ pub(crate) struct FrameLoopBusy<'a> {
 }
 
 impl FrameLoopClock {
-    pub(crate) fn begin_frame(&self, received_at: Instant, now: Instant) -> FrameLoopBusy<'_> {
-        self.state.lock().in_progress = Some(FrameInProgress {
-            received_at,
-            started_at: now,
-        });
-        FrameLoopBusy { clock: self }
+    /// The connection received a frame for the loop.
+    pub(crate) fn frame_arrived(&self, received_at: Instant) {
+        self.state.lock().unfinished.push_back(received_at);
     }
 
-    /// Arrival time of the frame in progress. Frames behind it arrived later.
-    pub(crate) fn frame_received_at(&self) -> Option<Instant> {
-        self.state.lock().in_progress.map(|frame| frame.received_at)
+    /// The frame that arrived last will not reach the loop.
+    pub(crate) fn last_frame_refused(&self) {
+        self.state.lock().unfinished.pop_back();
+    }
+
+    /// Arrival time of the oldest frame that the loop has not finished.
+    pub(crate) fn unfinished_since(&self) -> Option<Instant> {
+        self.state.lock().unfinished.front().copied()
+    }
+
+    pub(crate) fn begin_frame(&self, now: Instant) -> FrameLoopBusy<'_> {
+        self.state.lock().busy_since = Some(now);
+        FrameLoopBusy { clock: self }
     }
 
     fn end_frame(&self, now: Instant) {
         let mut state = self.state.lock();
-        if let Some(frame) = state.in_progress.take() {
-            state.completed_busy += now.saturating_duration_since(frame.started_at);
+        state.unfinished.pop_front();
+        if let Some(started) = state.busy_since.take() {
+            state.completed_busy += now.saturating_duration_since(started);
         }
     }
 
     /// Total busy time up to `now`, including a frame still in progress.
     pub(crate) fn busy_time(&self, now: Instant) -> Duration {
         let state = self.state.lock();
-        let in_progress = state.in_progress.map_or(Duration::ZERO, |frame| {
-            now.saturating_duration_since(frame.started_at)
+        let in_progress = state.busy_since.map_or(Duration::ZERO, |started| {
+            now.saturating_duration_since(started)
         });
         state.completed_busy + in_progress
     }
@@ -78,7 +86,7 @@ mod tests {
         let started = Instant::now();
 
         // Act
-        let _busy = clock.begin_frame(started, started);
+        let _busy = clock.begin_frame(started);
         let busy = clock.busy_time(started + Duration::from_secs(7));
 
         // Assert
@@ -91,7 +99,7 @@ mod tests {
         let clock = FrameLoopClock::default();
         let started = Instant::now();
         // Forget the guard so the test, not the wall clock, decides when the frame ends.
-        std::mem::forget(clock.begin_frame(started, started));
+        std::mem::forget(clock.begin_frame(started));
         clock.end_frame(started + Duration::from_secs(2));
 
         // Act
@@ -105,8 +113,7 @@ mod tests {
     fn should_end_frame_when_busy_guard_is_dropped() {
         // Arrange
         let clock = FrameLoopClock::default();
-        let started = Instant::now();
-        let busy = clock.begin_frame(started, started);
+        let busy = clock.begin_frame(Instant::now());
 
         // Act
         drop(busy);
@@ -125,20 +132,43 @@ mod tests {
     }
 
     #[test]
-    fn should_report_when_the_frame_in_progress_arrived_until_it_finishes() {
+    fn should_report_the_oldest_frame_until_the_loop_finishes_it() {
         // Arrange
         let clock = FrameLoopClock::default();
-        let received = Instant::now();
-        let started = received + Duration::from_secs(5);
+        let first = Instant::now();
+        let second = first + Duration::from_secs(1);
+        clock.frame_arrived(first);
+        clock.frame_arrived(second);
 
         // Act
-        let before = clock.frame_received_at();
-        let busy = clock.begin_frame(received, started);
-        let during = clock.frame_received_at();
+        let queued = clock.unfinished_since();
+        let busy = clock.begin_frame(second);
+        let in_progress = clock.unfinished_since();
         drop(busy);
-        let after = clock.frame_received_at();
+        let next_queued = clock.unfinished_since();
+        drop(clock.begin_frame(second));
+        let quiet = clock.unfinished_since();
 
         // Assert
-        assert_eq!([before, during, after], [None, Some(received), None]);
+        assert_eq!(
+            [queued, in_progress, next_queued, quiet],
+            [Some(first), Some(first), Some(second), None]
+        );
+    }
+
+    #[test]
+    fn should_forget_a_frame_that_was_refused() {
+        // Arrange
+        let clock = FrameLoopClock::default();
+        let first = Instant::now();
+        clock.frame_arrived(first);
+        clock.frame_arrived(first + Duration::from_secs(1));
+
+        // Act
+        clock.last_frame_refused();
+        drop(clock.begin_frame(first));
+
+        // Assert
+        assert_eq!(clock.unfinished_since(), None);
     }
 }

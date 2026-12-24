@@ -106,7 +106,7 @@ fn should_report_frame_in_progress_as_frame_loop_busy_time() {
     let idle = MailboxSink::frame_loop_busy_time(&sink, probe);
 
     // Act
-    let _busy = sink.begin_frame(Instant::now());
+    let _busy = sink.begin_frame();
     let busy = MailboxSink::frame_loop_busy_time(&sink, probe);
 
     // Assert
@@ -155,19 +155,4 @@ fn should_keep_session_open_when_a_best_effort_notification_is_dropped() {
     // Assert
     assert!(matches!(result, Err(DeliveryError::MailboxFull { .. })));
     assert!(signal.borrow().is_none());
-}
-
-#[test]
-fn should_report_the_arrival_of_the_frame_in_progress_to_the_domains() {
-    // Arrange
-    let (tx, _data) = mpsc::channel(1);
-    let sink = SessionOutboundSink::new(tx);
-    let received_at = Instant::now();
-
-    // Act
-    let _busy = sink.begin_frame(received_at);
-    let reported = MailboxSink::frame_in_progress_received_at(&sink);
-
-    // Assert
-    assert_eq!(reported, Some(received_at));
 }

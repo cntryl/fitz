@@ -3,6 +3,7 @@
 use super::commands::KvDomainCommand;
 use super::parked_commits::KvParkedCommits;
 use super::state::{KvDomain, KvDomainConfig, KvFamilyRuntime, KvFamilyState};
+use super::waiting_requests::KvWaitingRequests;
 use fitz_core::runtime::routing::RouteFamily;
 use fitz_core::runtime::Router;
 use std::collections::HashMap;
@@ -18,6 +19,7 @@ impl KvFamilyState {
             resource_locks: HashMap::new(),
             parked_commits: KvParkedCommits::default(),
             unsettled_writes: config.unsettled_writes.clone(),
+            waiting_requests: config.waiting_requests.clone(),
             watch_registries: HashMap::new(),
             cleaned_up_sessions: fitz_core::runtime::CleanedUpSessions::new(
                 fitz_core::domains::DOMAIN_ACTOR_MAILBOX_CAPACITY,
@@ -29,7 +31,6 @@ impl KvFamilyState {
             sync_write_policy: config.sync_write_policy,
             buffered_write_policy: config.buffered_write_policy,
             idle_transaction_ttl: config.idle_transaction_ttl,
-            served_until: None,
             max_message_bytes: config.max_message_bytes,
             pending_inventory_repairs: HashMap::new(),
             next_inventory_repair_at: None,
@@ -84,6 +85,7 @@ impl KvDomain {
             )),
             active_transactions: Arc::default(),
             unsettled_writes: Arc::default(),
+            waiting_requests: Arc::new(KvWaitingRequests::new(route_families)),
             metrics: None,
             sync_write_policy: fitz_storage::domains::WritePolicy::Sync,
             buffered_write_policy: fitz_storage::domains::WritePolicy::Buffered,

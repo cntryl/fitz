@@ -20,6 +20,7 @@ mod subscriptions;
 mod test_support;
 mod transactions;
 mod unsettled_writes;
+mod waiting_requests;
 #[cfg(test)]
 mod write_policy;
 

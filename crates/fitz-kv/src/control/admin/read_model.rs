@@ -287,8 +287,8 @@ mod tests {
 
         // Assert
         for page in pages {
-            let modes: Vec<_> = page.iter().map(|row| row.mode.as_str()).collect();
-            assert_eq!(modes, ["session:9:readwrite", "session:1:readonly"]);
+            let listed: Vec<_> = page.iter().map(|row| row.mode.as_str()).collect();
+            assert_eq!(listed, ["session:9:readwrite", "session:1:readonly"]);
         }
     }
 

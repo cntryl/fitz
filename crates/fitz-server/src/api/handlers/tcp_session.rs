@@ -166,7 +166,7 @@ fn spawn_tcp_frame_task(
             context.runtime.increment_messages_received();
             context.ingress.record_frame_received(context.session_id);
             let process = async {
-                let _busy = context.outbound_sink.begin_frame(frame.received_at);
+                let _busy = context.outbound_sink.begin_frame();
                 crate::api::session::process_bounded_session_frame_at(
                     &mut session,
                     frame.frame,

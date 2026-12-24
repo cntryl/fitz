@@ -27,9 +27,7 @@ impl KvFamilyRuntime<'_> {
         }
 
         let response = match message {
-            KvMessage::Begin { scope, mode } => {
-                self.begin_transaction(session_id, scope, mode, received_at)
-            }
+            KvMessage::Begin { scope, mode } => self.begin_transaction(session_id, scope, mode),
             KvMessage::Commit {
                 tx_id,
                 scope,
@@ -90,11 +88,10 @@ impl KvFamilyRuntime<'_> {
         session_id: u64,
         scope: KvResourceScope,
         mode: TxMode,
-        received_at: Instant,
     ) -> KvResponse {
         let resource = KvResourceLockKey::from_scope(&scope);
         if mode == TxMode::ReadWrite {
-            self.expire_resource_lock_if_idle(&resource, received_at);
+            self.expire_resource_lock_if_idle(&resource);
             let admitted = self
                 .ensure_resource_unlocked(session_id, &resource)
                 .and_then(|()| self.ensure_scope_settled(&KvDropScope::of_resource(&scope)));

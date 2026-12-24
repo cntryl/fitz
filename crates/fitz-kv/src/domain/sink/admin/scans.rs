@@ -9,7 +9,7 @@ use super::{
 use crate::domain::key_layout;
 use crate::domain::{KvActor, KvDropScope, KvResourceScope};
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Longest a restore waits for storage memory before each resource. It writes
 /// whole resources, so unlike a client request it must give storage time to
@@ -174,9 +174,6 @@ impl KvFamilyRuntime<'_> {
         family: fitz_core::runtime::routing::RouteFamily,
         routes: impl Iterator<Item = &'a String>,
     ) -> Result<(), String> {
-        // Restores overtake client requests, and a transaction whose next
-        // request still waits in line is not idle.
-        let now = self.core.served_until.unwrap_or_else(Instant::now);
         let mut lock_keys = Vec::new();
         for route in routes {
             let Some((realm, area, name)) = parse_kv_resource_route(route) else {
@@ -187,7 +184,7 @@ impl KvFamilyRuntime<'_> {
                 .map_err(|error| format!("restore rejected for KV resource {route}: {error}"))?;
             let lock_key = KvResourceLockKey::from_scope(&scope);
             let locked = self.core.resource_locks.contains_key(&lock_key);
-            if locked && self.idle_lock_owner(&lock_key, now).is_none() {
+            if locked && self.idle_lock_owner(&lock_key).is_none() {
                 return Err(format!(
                     "restore rejected: KV resource {route} is locked by an open transaction"
                 ));
@@ -195,7 +192,7 @@ impl KvFamilyRuntime<'_> {
             lock_keys.push(lock_key);
         }
         for lock_key in &lock_keys {
-            self.expire_resource_lock_if_idle(lock_key, now);
+            self.expire_resource_lock_if_idle(lock_key);
         }
         Ok(())
     }

@@ -192,22 +192,16 @@ fn should_discard_a_waiting_commit_when_its_session_disconnects() {
 fn should_not_expire_a_transaction_whose_commit_waits() {
     // Arrange
     let mut waiting = Waiting::new();
-    let an_hour_later = Instant::now() + Duration::from_secs(3600);
-    let writer_lock = KvResourceLockKey::new(1, "acme", "app", "writer");
-
-    // Act: first a competing BEGIN, then maintenance, which ends the reader.
     let family = RouteFamily::new(1);
     waiting
         .broker
         .sink
-        .run_on_family_for_tests(family, move |runtime| {
-            runtime.expire_resource_lock_if_idle(&writer_lock, an_hour_later);
+        .run_on_family_for_tests(family, |runtime| {
+            runtime.core.idle_transaction_ttl = Duration::ZERO;
         });
+
+    // Act: first a competing BEGIN, then maintenance, which ends the reader.
     let competing = waiting.broker.try_begin(1, 9, WRITER, 1);
-    waiting
-        .broker
-        .sink
-        .run_on_family_for_tests(family, move |runtime| runtime.maintain(an_hour_later));
     waiting.broker.maintained = true;
     let commit = waiting.broker.receive(1, 8);
 

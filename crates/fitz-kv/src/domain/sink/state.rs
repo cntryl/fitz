@@ -11,6 +11,7 @@ use super::commands::KvDomainCommand;
 use super::locks::{KvResourceLockKey, KvResourceLockOwner};
 use super::parked_commits::KvParkedCommits;
 use super::unsettled_writes::KvUnsettledWrites;
+use super::waiting_requests::KvWaitingRequests;
 use fitz_core::runtime::{CleanedUpSessions, Router};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -84,6 +85,7 @@ pub(super) struct KvFamilyState {
     pub(super) resource_locks: HashMap<KvResourceLockKey, KvResourceLockOwner>,
     pub(super) parked_commits: KvParkedCommits,
     pub(super) unsettled_writes: Arc<KvUnsettledWrites>,
+    pub(super) waiting_requests: Arc<KvWaitingRequests>,
     pub(super) watch_registries: HashMap<u64, crate::domain::watch_registry::KvWatchRegistry>,
     pub(super) cleaned_up_sessions: CleanedUpSessions,
     pub(super) router: Arc<Router>,
@@ -93,8 +95,6 @@ pub(super) struct KvFamilyState {
     pub(super) sync_write_policy: fitz_storage::domains::WritePolicy,
     pub(super) buffered_write_policy: fitz_storage::domains::WritePolicy,
     pub(super) idle_transaction_ttl: std::time::Duration,
-    /// The family has served every client request that it received before this.
-    pub(super) served_until: Option<std::time::Instant>,
     pub(super) max_message_bytes: usize,
     /// Resources whose inventory estimate must be re-flagged for rescan.
     pub(super) pending_inventory_repairs:
@@ -114,6 +114,7 @@ pub(super) struct KvDomainConfig {
     pub(super) projection: Arc<crate::domain::admin_projection::KvAdminProjection>,
     pub(super) active_transactions: Arc<KvActiveTransactions>,
     pub(super) unsettled_writes: Arc<KvUnsettledWrites>,
+    pub(super) waiting_requests: Arc<KvWaitingRequests>,
     pub(super) metrics: Option<crate::domain::metrics::KvMetrics>,
     pub(super) sync_write_policy: fitz_storage::domains::WritePolicy,
     pub(super) buffered_write_policy: fitz_storage::domains::WritePolicy,

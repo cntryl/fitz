@@ -1,6 +1,6 @@
 //! Expiry of transactions whose client went quiet but stayed connected.
 
-use super::broker::Broker;
+use super::broker::{encode_kv_fields, Answer, Broker};
 use super::storage_pressure::{fill_until_refused, memory_limited_engine};
 use super::*;
 
@@ -91,11 +91,10 @@ fn should_not_expire_a_transaction_whose_next_request_already_arrived() {
     let mut broker = broker_with_ttl(TTL);
     let tx = broker.begin(1, 7, ROUTE, 1);
 
-    // Act
+    // Act: by the time the family runs them, both have waited too long.
     delay_requests(&mut broker, |broker| {
-        broker.send(1, 7, 104, encode_kv_put(tx, ROUTE, b"key", b"value"));
-        std::thread::sleep(TTL + Duration::from_millis(100));
         broker.sink.run_maintenance();
+        broker.send(1, 7, 104, encode_kv_put(tx, ROUTE, b"key", b"value"));
     });
     let put = broker.receive(1, 7);
     let commit = broker.commit(1, 7, tx, ROUTE);
@@ -103,6 +102,63 @@ fn should_not_expire_a_transaction_whose_next_request_already_arrived() {
     // Assert
     assert!(put.is_ok(), "{put:?}");
     assert!(commit.is_ok(), "{commit:?}");
+}
+
+/// Answer to a PUT that arrives in time but first waits in its connection
+/// behind a frame for another domain, and then behind `overtaking`.
+fn put_after_other_frame(overtaking: impl FnOnce(&mut Broker)) -> Answer {
+    let mut broker = broker_with_ttl(TTL);
+    let tx = broker.begin(1, 7, ROUTE, 1);
+    broker.work_on_other_frame(1, 7, Instant::now());
+    let put = (104, encode_kv_put(tx, ROUTE, b"key", b"value"));
+    let put_received = Instant::now();
+    std::thread::sleep(TTL + Duration::from_millis(100));
+    delay_requests(&mut broker, |broker| {
+        overtaking(broker);
+        broker.finish_other_frame(1, 7);
+        broker.send_received(1, 7, put, put_received);
+    });
+    broker.receive(1, 7)
+}
+
+#[test]
+fn should_not_expire_a_transaction_whose_next_request_left_its_connection_after_the_sweep() {
+    let put = put_after_other_frame(|broker| broker.sink.run_maintenance());
+
+    assert!(put.is_ok(), "{put:?}");
+}
+
+#[test]
+fn should_not_end_a_transaction_whose_next_request_left_its_connection_after_a_competing_begin() {
+    let put = put_after_other_frame(|broker| {
+        broker.send(1, 8, 100, encode_kv_begin(ROUTE, 1));
+    });
+
+    assert!(put.is_ok(), "{put:?}");
+}
+
+#[test]
+fn should_expire_an_idle_transaction_while_the_mailbox_is_full() {
+    // Arrange
+    let mut broker = broker_with_ttl(TTL);
+    broker.begin(1, 7, ROUTE, 1);
+    let request = (103, encode_kv_fields(99, &[ROUTE.as_bytes(), b"key"]));
+
+    // Act
+    delay_requests(&mut broker, |broker| {
+        std::thread::sleep(TTL);
+        while broker
+            .try_send(1, 8, request.clone(), Instant::now())
+            .is_ok()
+        {}
+        broker.sink.run_maintenance();
+    });
+    broker
+        .sink
+        .run_on_family_for_tests(RouteFamily::new(1), |_| ());
+
+    // Assert
+    assert_eq!(broker.sink.active_transaction_count(), 0);
 }
 
 #[test]
@@ -125,21 +181,28 @@ fn should_not_count_the_wait_of_a_competing_begin_as_idle_time_of_the_owner() {
 }
 
 #[test]
-fn should_leave_room_for_client_requests_when_maintenance_ticks_pile_up() {
+fn should_leave_room_for_a_disconnect_when_maintenance_ticks_pile_up() {
     // Arrange
     let mut broker = broker_with_ttl(TTL);
+    let (cleaned_tx, cleaned_rx) = crossbeam_channel::bounded(1);
 
     // Act
     delay_requests(&mut broker, |broker| {
         for _ in 0..=fitz_core::domains::DOMAIN_ACTOR_MAILBOX_CAPACITY {
             broker.sink.run_maintenance();
         }
-        broker.send(1, 7, 100, encode_kv_begin(ROUTE, 1));
+        broker
+            .sink
+            .try_send(
+                RouteFamily::new(1),
+                fitz_core::runtime::FamilyActorLane::Control,
+                super::super::commands::KvDomainCommand::CleanupSession(7, cleaned_tx),
+            )
+            .expect("enqueue cleanup");
     });
-    let begin = broker.receive(1, 7);
 
     // Assert
-    assert!(begin.is_ok(), "{begin:?}");
+    assert_eq!(cleaned_rx.recv(), Ok(()));
 }
 
 #[test]

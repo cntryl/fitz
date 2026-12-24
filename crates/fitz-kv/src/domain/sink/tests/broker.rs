@@ -25,7 +25,7 @@ impl MailboxSink for Inbox {
         self.mailbox.deliver_high_priority(envelope)
     }
 
-    fn frame_in_progress_received_at(&self) -> Option<Instant> {
+    fn unfinished_frames_since(&self) -> Option<Instant> {
         *self.frame_in_progress.lock()
     }
 }
@@ -87,9 +87,20 @@ impl Broker {
         &mut self,
         family: u32,
         session: u64,
-        (message_type, payload): (u16, Bytes),
+        request: (u16, Bytes),
         received_at: Instant,
     ) {
+        self.try_send(family, session, request, received_at)
+            .expect("deliver KV request");
+    }
+
+    pub(super) fn try_send(
+        &mut self,
+        family: u32,
+        session: u64,
+        (message_type, payload): (u16, Bytes),
+        received_at: Instant,
+    ) -> Result<(), fitz_core::runtime::DeliveryError> {
         let family_id = RouteFamily::new(family);
         let address = Self::address(family, session);
         self.inboxes.entry((family, session)).or_insert_with(|| {
@@ -112,13 +123,18 @@ impl Broker {
             ),
         );
         request.mark_queued(received_at);
-        self.sink.deliver(request).expect("deliver KV request");
+        self.sink.deliver(request)
     }
 
     /// Let a session's connection work on a frame for another domain that
     /// arrived at this time. Later frames wait behind it.
     pub(super) fn work_on_other_frame(&self, family: u32, session: u64, received_at: Instant) {
         *self.inboxes[&(family, session)].frame_in_progress.lock() = Some(received_at);
+    }
+
+    /// End [`Self::work_on_other_frame`].
+    pub(super) fn finish_other_frame(&self, family: u32, session: u64) {
+        *self.inboxes[&(family, session)].frame_in_progress.lock() = None;
     }
 
     /// Next frame for this session, or `None` when none arrives in time.

@@ -3,7 +3,6 @@
 use super::state::KvFamilyRuntime;
 use crate::control::admin::KvTransactionKey;
 use crate::domain::KvError;
-use std::time::Instant;
 
 /// Identifies the in-memory write lock owner for a single resource scope.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -80,24 +79,17 @@ impl KvFamilyRuntime<'_> {
         }
     }
 
-    /// The transaction that keeps writers away from a resource, if it was idle
-    /// at `now`.
+    /// The transaction that keeps writers away from a resource, if it is idle.
     pub(super) fn idle_lock_owner(
         &self,
         resource_key: &KvResourceLockKey,
-        now: Instant,
     ) -> Option<KvResourceLockOwner> {
         let owner = *self.core.resource_locks.get(resource_key)?;
-        self.is_idle(owner.session_id, owner.tx_id, now)
-            .then_some(owner)
+        self.is_idle(owner.session_id, owner.tx_id).then_some(owner)
     }
 
-    pub(super) fn expire_resource_lock_if_idle(
-        &mut self,
-        resource_key: &KvResourceLockKey,
-        now: Instant,
-    ) {
-        if let Some(owner) = self.idle_lock_owner(resource_key, now) {
+    pub(super) fn expire_resource_lock_if_idle(&mut self, resource_key: &KvResourceLockKey) {
+        if let Some(owner) = self.idle_lock_owner(resource_key) {
             self.roll_back_transaction(owner.session_id, owner.tx_id);
         }
     }
