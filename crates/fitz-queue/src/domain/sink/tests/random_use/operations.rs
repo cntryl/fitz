@@ -354,6 +354,8 @@ impl World {
         let ends = Instant::now() + Duration::from_secs(1);
         let request = encode_queue_extend(&held.route, held.id, held.lease.token, 1);
         let answer = self.call(held.worker, EXTEND, request);
+        // The queue can have left memory then, and be closed without the others.
+        let has_ended = held.lease.ends <= Instant::now();
         self.check_refusal(&held, answer);
         let current = self.still_leased(&held);
         let family_is_closed = answer == Answer::Busy && self.family_is_closed();
@@ -364,7 +366,7 @@ impl World {
             }
             Answer::Accepted | Answer::Refused(_) => {}
             // An earlier COMPLETE without confirmation can have removed it.
-            Answer::Busy if message.uncertain || family_is_closed => {}
+            Answer::Busy if message.uncertain || family_is_closed || has_ended => {}
             Answer::Busy | Answer::Unknown => self.fail("a closed queue refused EXTEND"),
         }
     }
