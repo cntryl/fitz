@@ -100,12 +100,24 @@ impl ScheduleDomainRuntime<'_> {
             actor.publish_admin_changes(&self.core.admin_read_model);
         }
         let pending = self.pending_fire_count();
-        let model = &self.core.admin_read_model;
-        let pending =
-            model.set_schedule_family_pending_fire_count(self.core.route_family.as_u64(), pending);
+        self.core
+            .admin_read_model
+            .set_schedule_family_pending_fire_count(self.core.route_family.as_u64(), pending);
+        let schedules = self.schedule_count();
         if let Some(metrics) = &self.core.metrics {
-            metrics.set_schedule_count(model.schedule_count());
+            // This family's part only; the gauges add up the families.
+            metrics.set_schedule_count(schedules);
             metrics.set_pending_fire_count(pending);
+        }
+    }
+
+    /// Take a failed family's schedules and watches out of the gauges. The pool
+    /// keeps its state, so nothing else would.
+    pub(super) fn withdraw_failed_family(&mut self) {
+        self.core.subscriptions = super::model::ScheduleSubscriptionSet::new();
+        if let Some(metrics) = &self.core.metrics {
+            metrics.set_schedule_count(0);
+            metrics.set_pending_fire_count(0);
         }
     }
 

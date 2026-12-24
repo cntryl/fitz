@@ -1,7 +1,6 @@
 use super::Runtime;
 use crate::domains::queue::metrics::{
-    METRIC_ADMISSION_BUDGET_EXHAUSTED_TOTAL, METRIC_COMPLETE_TOTAL, METRIC_ENQUEUE_TOTAL,
-    METRIC_EXTEND_TOTAL, METRIC_FAILURE_TOTAL, METRIC_L0_ADMISSION_RETRIES_TOTAL,
+    METRIC_COMPLETE_TOTAL, METRIC_ENQUEUE_TOTAL, METRIC_EXTEND_TOTAL, METRIC_FAILURE_TOTAL,
     METRIC_RELEASE_TOTAL, METRIC_REQUESTS_TOTAL, METRIC_RESERVE_TOTAL, METRIC_SUCCESS_TOTAL,
 };
 use crate::domains::schedule::metrics::{
@@ -29,13 +28,10 @@ fn u64_to_usize_saturating(value: u64) -> usize {
 }
 
 impl Runtime {
-    /// Snapshot generic counters without the dedicated Queue admission exports.
+    /// Snapshot every counter in the collector.
     #[must_use]
     pub(crate) fn generic_observability_counters() -> BTreeMap<String, u64> {
-        let mut counters = crate::observability::metrics().export_counters();
-        counters.remove(METRIC_L0_ADMISSION_RETRIES_TOTAL);
-        counters.remove(METRIC_ADMISSION_BUDGET_EXHAUSTED_TOTAL);
-        counters
+        crate::observability::metrics().export_counters()
     }
 
     #[must_use]
@@ -72,11 +68,6 @@ impl Runtime {
             || self.admin_read_model.kv_transactions(None).len(),
             DomainAdminPorts::kv_active_transaction_count,
         )
-    }
-
-    #[must_use]
-    pub fn kv_keys_total(&self) -> usize {
-        0
     }
 
     #[must_use]
@@ -494,12 +485,7 @@ impl Runtime {
 
     #[must_use]
     pub fn notice_publishes_per_second(&self) -> f64 {
-        let uptime_secs = self.uptime().as_secs_f64();
-        if uptime_secs < 0.001 {
-            return 0.0;
-        }
-
-        u64_to_f64(self.notice_requests_total()) / uptime_secs
+        self.admin_read_model().notice.publishes_per_minute(None) / 60.0
     }
 
     #[must_use]

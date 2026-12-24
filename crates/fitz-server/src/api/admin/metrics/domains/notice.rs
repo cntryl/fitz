@@ -11,6 +11,14 @@ pub(super) fn append_metrics(output: &mut String, runtime: &Runtime) {
     );
     output.push('\n');
 
+    output.push_str("# HELP fitz_notice_publishes_total Total Notice publishes accepted by this broker process\n# TYPE fitz_notice_publishes_total counter\n");
+    let _ = writeln!(
+        output,
+        "fitz_notice_publishes_total {}",
+        runtime.admin_read_model().notice.publish_totals(None)
+    );
+    output.push('\n');
+
     output.push_str("# HELP fitz_notice_response_drops_total Total Notice responses dropped by this broker process\n# TYPE fitz_notice_response_drops_total counter\n");
     let _ = writeln!(
         output,
@@ -57,7 +65,7 @@ pub(super) fn append_metrics(output: &mut String, runtime: &Runtime) {
     );
     output.push('\n');
 
-    output.push_str("# HELP fitz_notice_wildcard_limit_rejects_total Total notice wildcard deliveries rejected because of the route limit\n");
+    output.push_str("# HELP fitz_notice_wildcard_limit_rejects_total Total notice wildcard subscriptions rejected because of the per-session limit\n");
     output.push_str("# TYPE fitz_notice_wildcard_limit_rejects_total counter\n");
     let _ = writeln!(
         output,

@@ -2,6 +2,7 @@
 
 pub mod clock;
 pub mod golden;
+pub mod logs;
 
 #[cfg(feature = "bench-support")]
 pub mod stress;

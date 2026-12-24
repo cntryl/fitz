@@ -18,7 +18,7 @@ const validateSessionInfo: import("@askrjs/schema").Schema<SessionInfo> = s.obje
 const validateGlobalStats: import("@askrjs/schema").Schema<GlobalStats> = s.object({ ["broker"]: s.raw<BrokerStats>({}, value => validateBrokerStats.safeParse(value)), ["domains"]: s.raw<DomainStats>({}, value => validateDomainStats.safeParse(value)), ["diagnostics"]: s.raw<GlobalTroubleshootingDiagnostics>({}, value => validateGlobalTroubleshootingDiagnostics.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<GlobalStats>;
 const validateBrokerStats: import("@askrjs/schema").Schema<BrokerStats> = s.object({ ["uptime_seconds"]: s.integer({}), ["connections"]: s.integer({}), ["sessions"]: s.integer({}), ["realms"]: s.array(s.string({}), {}), ["messages_per_second"]: s.number({}), ["router_backpressure_total"]: s.integer({}), ["router_high_lane_backpressure_total"]: s.integer({}) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<BrokerStats>;
 const validateDomainStats: import("@askrjs/schema").Schema<DomainStats> = s.object({ ["kv"]: s.raw<KvStats>({}, value => validateKvStats.safeParse(value)), ["stream"]: s.raw<StreamStats>({}, value => validateStreamStats.safeParse(value)), ["notice"]: s.raw<NoticeStats>({}, value => validateNoticeStats.safeParse(value)), ["queue"]: s.raw<QueueStats>({}, value => validateQueueStats.safeParse(value)), ["rpc"]: s.raw<RpcStats>({}, value => validateRpcStats.safeParse(value)), ["lease"]: s.raw<LeaseStats>({}, value => validateLeaseStats.safeParse(value)), ["schedule"]: s.raw<ScheduleStats>({}, value => validateScheduleStats.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<DomainStats>;
-const validateKvStats: import("@askrjs/schema").Schema<KvStats> = s.object({ ["transactions_active"]: s.integer({}), ["keys_total"]: s.integer({}), ["commits_failed_total"]: s.integer({}), ["invalid_transaction_rejects_total"]: s.integer({}), ["operations_per_second"]: s.number({}), ["diagnostics"]: s.raw<DiagnosticSnapshot>({}, value => validateDiagnosticSnapshot.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<KvStats>;
+const validateKvStats: import("@askrjs/schema").Schema<KvStats> = s.object({ ["transactions_active"]: s.integer({}), ["commits_failed_total"]: s.integer({}), ["invalid_transaction_rejects_total"]: s.integer({}), ["operations_per_second"]: s.number({}), ["diagnostics"]: s.raw<DiagnosticSnapshot>({}, value => validateDiagnosticSnapshot.safeParse(value)) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<KvStats>;
 const validateDiagnosticSnapshot: import("@askrjs/schema").Schema<DiagnosticSnapshot> = s.object({ ["current_stage"]: s.string({}), ["trend"]: s.raw<DiagnosticTrend>({}, value => validateDiagnosticTrend.safeParse(value)), ["severity"]: s.raw<DiagnosticSeverity>({}, value => validateDiagnosticSeverity.safeParse(value)), ["likely_bottleneck"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["last_changed_at"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["last_success_at"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["last_failure_at"]: s.optional(s.anyOf(s.string({}), s.null({}))), ["age_seconds"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["recent_transition_count"]: s.integer({}), ["failure_count"]: s.integer({}), ["contention_count"]: s.integer({}), ["waiter_count"]: s.integer({}), ["confidence"]: s.number({}), ["confidence_justification"]: s.raw<ConfidenceJustification>({}, value => validateConfidenceJustification.safeParse(value)), ["explanation_hints"]: s.array(s.string({}), {}), ["delta_5m"]: s.optional(s.anyOf(s.integer({}), s.null({}))), ["delta_1h"]: s.optional(s.anyOf(s.integer({}), s.null({}))) }, { ...{}, additionalProperties: true }) as import("@askrjs/schema").Schema<DiagnosticSnapshot>;
 const validateDiagnosticTrend: import("@askrjs/schema").Schema<DiagnosticTrend> = s.anyOf(s.literal("growing"), s.literal("shrinking"), s.literal("steady"), s.literal("stalled"), s.literal("unknown")) as import("@askrjs/schema").Schema<DiagnosticTrend>;
 const validateDiagnosticSeverity: import("@askrjs/schema").Schema<DiagnosticSeverity> = s.anyOf(s.literal("informational"), s.literal("low"), s.literal("medium"), s.literal("high"), s.literal("critical")) as import("@askrjs/schema").Schema<DiagnosticSeverity>;
@@ -189,27 +189,27 @@ export const api = defineApi({
   getKvRealm: get("/api/v1/{family}/kv/realms/{realm}")
     .params<GetKvRealmPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<RealmDetail>({}, value => validateRealmDetail.safeParse(value)) as import("@askrjs/schema").Schema<RealmDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listKvAreas: get("/api/v1/{family}/kv/realms/{realm}/areas")
     .params<ListKvAreasPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<AreaCollection>({}, value => validateAreaCollection.safeParse(value)) as import("@askrjs/schema").Schema<AreaCollection>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getKvArea: get("/api/v1/{family}/kv/realms/{realm}/areas/{area}")
     .params<GetKvAreaPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<AreaDetail>({}, value => validateAreaDetail.safeParse(value)) as import("@askrjs/schema").Schema<AreaDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listKvResources: get("/api/v1/{family}/kv/realms/{realm}/areas/{area}/resources")
     .params<ListKvResourcesPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<ResourceCollection>({}, value => validateResourceCollection.safeParse(value)) as import("@askrjs/schema").Schema<ResourceCollection>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getKvResource: get("/api/v1/{family}/kv/realms/{realm}/areas/{area}/resources/{resource}")
     .params<GetKvResourcePath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .returns(json(s.raw<KvResourceDetail>({}, value => validateKvResourceDetail.safeParse(value)) as import("@askrjs/schema").Schema<KvResourceDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   compareKvResourceSnapshots: get("/api/v1/{family}/kv/realms/{realm}/areas/{area}/resources/{resource}/compare")
     .params<CompareKvResourceSnapshotsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
@@ -238,7 +238,7 @@ export const api = defineApi({
   listKvTransactions: get("/api/v1/{family}/kv/realms/{realm}/areas/{area}/resources/{resource}/transactions")
     .params<ListKvTransactionsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .returns(json(s.raw<KvTransactionsList>({}, value => validateKvTransactionsList.safeParse(value)) as import("@askrjs/schema").Schema<KvTransactionsList>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getKvCommittedValue: get("/api/v1/{family}/kv/realms/{realm}/areas/{area}/resources/{resource}/value")
     .params<GetKvCommittedValuePath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
@@ -259,27 +259,27 @@ export const api = defineApi({
   getLeaseRealm: get("/api/v1/{family}/lease/realms/{realm}")
     .params<GetLeaseRealmPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<RealmDetail>({}, value => validateRealmDetail.safeParse(value)) as import("@askrjs/schema").Schema<RealmDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listLeaseAreas: get("/api/v1/{family}/lease/realms/{realm}/areas")
     .params<ListLeaseAreasPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<AreaCollection>({}, value => validateAreaCollection.safeParse(value)) as import("@askrjs/schema").Schema<AreaCollection>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getLeaseArea: get("/api/v1/{family}/lease/realms/{realm}/areas/{area}")
     .params<GetLeaseAreaPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<AreaDetail>({}, value => validateAreaDetail.safeParse(value)) as import("@askrjs/schema").Schema<AreaDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listLeaseResources: get("/api/v1/{family}/lease/realms/{realm}/areas/{area}/resources")
     .params<ListLeaseResourcesPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<LeaseResourceCollection>({}, value => validateLeaseResourceCollection.safeParse(value)) as import("@askrjs/schema").Schema<LeaseResourceCollection>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getLeaseResource: get("/api/v1/{family}/lease/realms/{realm}/areas/{area}/resources/{resource}")
     .params<GetLeaseResourcePath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .returns(json(s.raw<LeaseResourceDetail>({}, value => validateLeaseResourceDetail.safeParse(value)) as import("@askrjs/schema").Schema<LeaseResourceDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   compareLeaseResourceSnapshots: get("/api/v1/{family}/lease/realms/{realm}/areas/{area}/resources/{resource}/compare")
     .params<CompareLeaseResourceSnapshotsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
@@ -323,27 +323,27 @@ export const api = defineApi({
   getNoticeRealm: get("/api/v1/{family}/notice/realms/{realm}")
     .params<GetNoticeRealmPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<RealmDetail>({}, value => validateRealmDetail.safeParse(value)) as import("@askrjs/schema").Schema<RealmDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listNoticeAreas: get("/api/v1/{family}/notice/realms/{realm}/areas")
     .params<ListNoticeAreasPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<AreaCollection>({}, value => validateAreaCollection.safeParse(value)) as import("@askrjs/schema").Schema<AreaCollection>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getNoticeArea: get("/api/v1/{family}/notice/realms/{realm}/areas/{area}")
     .params<GetNoticeAreaPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<AreaDetail>({}, value => validateAreaDetail.safeParse(value)) as import("@askrjs/schema").Schema<AreaDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listNoticeResources: get("/api/v1/{family}/notice/realms/{realm}/areas/{area}/resources")
     .params<ListNoticeResourcesPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<NoticeResourceCollection>({}, value => validateNoticeResourceCollection.safeParse(value)) as import("@askrjs/schema").Schema<NoticeResourceCollection>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getNoticeResource: get("/api/v1/{family}/notice/realms/{realm}/areas/{area}/resources/{resource}")
     .params<GetNoticeResourcePath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .returns(json(s.raw<NoticeResourceDetail>({}, value => validateNoticeResourceDetail.safeParse(value)) as import("@askrjs/schema").Schema<NoticeResourceDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   compareNoticeResourceSnapshots: get("/api/v1/{family}/notice/realms/{realm}/areas/{area}/resources/{resource}/compare")
     .params<CompareNoticeResourceSnapshotsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
@@ -360,7 +360,7 @@ export const api = defineApi({
   listNoticeSubscriptions: get("/api/v1/{family}/notice/realms/{realm}/areas/{area}/resources/{resource}/subscriptions")
     .params<ListNoticeSubscriptionsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .returns(json(s.raw<NoticeSubscriptionsList>({}, value => validateNoticeSubscriptionsList.safeParse(value)) as import("@askrjs/schema").Schema<NoticeSubscriptionsList>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getNoticeStats: get("/api/v1/{family}/notice/stats")
     .params<GetNoticeStatsPath>({ "family": { style: "simple", explode: false } })
@@ -375,27 +375,27 @@ export const api = defineApi({
   getQueueRealm: get("/api/v1/{family}/queue/realms/{realm}")
     .params<GetQueueRealmPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<QueueRealmDetail>({}, value => validateQueueRealmDetail.safeParse(value)) as import("@askrjs/schema").Schema<QueueRealmDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listQueueAreas: get("/api/v1/{family}/queue/realms/{realm}/areas")
     .params<ListQueueAreasPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<QueueAreaCollection>({}, value => validateQueueAreaCollection.safeParse(value)) as import("@askrjs/schema").Schema<QueueAreaCollection>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getQueueArea: get("/api/v1/{family}/queue/realms/{realm}/areas/{area}")
     .params<GetQueueAreaPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<QueueAreaDetail>({}, value => validateQueueAreaDetail.safeParse(value)) as import("@askrjs/schema").Schema<QueueAreaDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listQueueResources: get("/api/v1/{family}/queue/realms/{realm}/areas/{area}/resources")
     .params<ListQueueResourcesPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<QueueResourceCollection>({}, value => validateQueueResourceCollection.safeParse(value)) as import("@askrjs/schema").Schema<QueueResourceCollection>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getQueueResource: get("/api/v1/{family}/queue/realms/{realm}/areas/{area}/resources/{resource}")
     .params<GetQueueResourcePath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .returns(json(s.raw<QueueResourceDetail>({}, value => validateQueueResourceDetail.safeParse(value)) as import("@askrjs/schema").Schema<QueueResourceDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   compareQueueResourceSnapshots: get("/api/v1/{family}/queue/realms/{realm}/areas/{area}/resources/{resource}/compare")
     .params<CompareQueueResourceSnapshotsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
@@ -406,7 +406,7 @@ export const api = defineApi({
   listQueueDeadLetters: get("/api/v1/{family}/queue/realms/{realm}/areas/{area}/resources/{resource}/dead-letters")
     .params<ListQueueDeadLettersPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .returns(json(s.raw<QueueDeadLettersList>({}, value => validateQueueDeadLettersList.safeParse(value)) as import("@askrjs/schema").Schema<QueueDeadLettersList>))
-    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   purgeQueueDeadLetter: del("/api/v1/{family}/queue/realms/{realm}/areas/{area}/resources/{resource}/dead-letters/{message_id}")
     .params<PurgeQueueDeadLetterPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "message_id": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
@@ -427,7 +427,7 @@ export const api = defineApi({
   listQueueInflightEntries: get("/api/v1/{family}/queue/realms/{realm}/areas/{area}/resources/{resource}/inflight")
     .params<ListQueueInflightEntriesPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .returns(json(s.raw<QueueInflightList>({}, value => validateQueueInflightList.safeParse(value)) as import("@askrjs/schema").Schema<QueueInflightList>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getQueueStats: get("/api/v1/{family}/queue/stats")
     .params<GetQueueStatsPath>({ "family": { style: "simple", explode: false } })
@@ -454,27 +454,27 @@ export const api = defineApi({
   getRpcRealm: get("/api/v1/{family}/rpc/realms/{realm}")
     .params<GetRpcRealmPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<RealmDetail>({}, value => validateRealmDetail.safeParse(value)) as import("@askrjs/schema").Schema<RealmDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listRpcAreas: get("/api/v1/{family}/rpc/realms/{realm}/areas")
     .params<ListRpcAreasPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<AreaCollection>({}, value => validateAreaCollection.safeParse(value)) as import("@askrjs/schema").Schema<AreaCollection>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getRpcArea: get("/api/v1/{family}/rpc/realms/{realm}/areas/{area}")
     .params<GetRpcAreaPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<AreaDetail>({}, value => validateAreaDetail.safeParse(value)) as import("@askrjs/schema").Schema<AreaDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listRpcResources: get("/api/v1/{family}/rpc/realms/{realm}/areas/{area}/resources")
     .params<ListRpcResourcesPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<RpcResourceCollection>({}, value => validateRpcResourceCollection.safeParse(value)) as import("@askrjs/schema").Schema<RpcResourceCollection>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getRpcResource: get("/api/v1/{family}/rpc/realms/{realm}/areas/{area}/resources/{resource}")
     .params<GetRpcResourcePath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .returns(json(s.raw<OperationCollection>({}, value => validateOperationCollection.safeParse(value)) as import("@askrjs/schema").Schema<OperationCollection>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   compareRpcResourceSnapshots: get("/api/v1/{family}/rpc/realms/{realm}/areas/{area}/resources/{resource}/compare")
     .params<CompareRpcResourceSnapshotsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
@@ -491,17 +491,17 @@ export const api = defineApi({
   listRpcOperations: get("/api/v1/{family}/rpc/realms/{realm}/areas/{area}/resources/{resource}/operations")
     .params<ListRpcOperationsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .returns(json(s.raw<OperationCollection>({}, value => validateOperationCollection.safeParse(value)) as import("@askrjs/schema").Schema<OperationCollection>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getRpcOperation: get("/api/v1/{family}/rpc/realms/{realm}/areas/{area}/resources/{resource}/operations/{operation}")
     .params<GetRpcOperationPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "operation": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .returns(json(s.raw<RpcOperationDetail>({}, value => validateRpcOperationDetail.safeParse(value)) as import("@askrjs/schema").Schema<RpcOperationDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listRpcOperationWorkers: get("/api/v1/{family}/rpc/realms/{realm}/areas/{area}/resources/{resource}/operations/{operation}/workers")
     .params<ListRpcOperationWorkersPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "operation": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .returns(json(s.raw<RpcWorkersList>({}, value => validateRpcWorkersList.safeParse(value)) as import("@askrjs/schema").Schema<RpcWorkersList>))
-    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getRpcStats: get("/api/v1/{family}/rpc/stats")
     .params<GetRpcStatsPath>({ "family": { style: "simple", explode: false } })
@@ -522,27 +522,27 @@ export const api = defineApi({
   getScheduleRealm: get("/api/v1/{family}/schedule/realms/{realm}")
     .params<GetScheduleRealmPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<RealmDetail>({}, value => validateRealmDetail.safeParse(value)) as import("@askrjs/schema").Schema<RealmDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listScheduleAreas: get("/api/v1/{family}/schedule/realms/{realm}/areas")
     .params<ListScheduleAreasPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<AreaCollection>({}, value => validateAreaCollection.safeParse(value)) as import("@askrjs/schema").Schema<AreaCollection>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getScheduleArea: get("/api/v1/{family}/schedule/realms/{realm}/areas/{area}")
     .params<GetScheduleAreaPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<AreaDetail>({}, value => validateAreaDetail.safeParse(value)) as import("@askrjs/schema").Schema<AreaDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listScheduleResources: get("/api/v1/{family}/schedule/realms/{realm}/areas/{area}/resources")
     .params<ListScheduleResourcesPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<ScheduleResourceCollection>({}, value => validateScheduleResourceCollection.safeParse(value)) as import("@askrjs/schema").Schema<ScheduleResourceCollection>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getScheduleResource: get("/api/v1/{family}/schedule/realms/{realm}/areas/{area}/resources/{resource}")
     .params<GetScheduleResourcePath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .returns(json(s.raw<ScheduleResourceDetail>({}, value => validateScheduleResourceDetail.safeParse(value)) as import("@askrjs/schema").Schema<ScheduleResourceDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   compareScheduleResourceSnapshots: get("/api/v1/{family}/schedule/realms/{realm}/areas/{area}/resources/{resource}/compare")
     .params<CompareScheduleResourceSnapshotsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
@@ -596,27 +596,27 @@ export const api = defineApi({
   getStreamRealm: get("/api/v1/{family}/stream/realms/{realm}")
     .params<GetStreamRealmPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<RealmDetail>({}, value => validateRealmDetail.safeParse(value)) as import("@askrjs/schema").Schema<RealmDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listStreamAreas: get("/api/v1/{family}/stream/realms/{realm}/areas")
     .params<ListStreamAreasPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<AreaCollection>({}, value => validateAreaCollection.safeParse(value)) as import("@askrjs/schema").Schema<AreaCollection>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getStreamArea: get("/api/v1/{family}/stream/realms/{realm}/areas/{area}")
     .params<GetStreamAreaPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<AreaDetail>({}, value => validateAreaDetail.safeParse(value)) as import("@askrjs/schema").Schema<AreaDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   listStreamResources: get("/api/v1/{family}/stream/realms/{realm}/areas/{area}/resources")
     .params<ListStreamResourcesPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<StreamResourceCollection>({}, value => validateStreamResourceCollection.safeParse(value)) as import("@askrjs/schema").Schema<StreamResourceCollection>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getStreamResource: get("/api/v1/{family}/stream/realms/{realm}/areas/{area}/resources/{resource}")
     .params<GetStreamResourcePath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
     .returns(json(s.raw<StreamResourceDetail>({}, value => validateStreamResourceDetail.safeParse(value)) as import("@askrjs/schema").Schema<StreamResourceDetail>))
-    .errors({ "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   compareStreamResourceSnapshots: get("/api/v1/{family}/stream/realms/{realm}/areas/{area}/resources/{resource}/compare")
     .params<CompareStreamResourceSnapshotsPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false }, "resource": { style: "simple", explode: false } })
@@ -639,12 +639,12 @@ export const api = defineApi({
   getStreamAreaWatermarks: get("/api/v1/{family}/stream/realms/{realm}/areas/{area}/watermarks")
     .params<GetStreamAreaWatermarksPath>({ "area": { style: "simple", explode: false }, "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<StreamAreaWatermarkDetail>({}, value => validateStreamAreaWatermarkDetail.safeParse(value)) as import("@askrjs/schema").Schema<StreamAreaWatermarkDetail>))
-    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   getStreamRealmWatermarks: get("/api/v1/{family}/stream/realms/{realm}/watermarks")
     .params<GetStreamRealmWatermarksPath>({ "family": { style: "simple", explode: false }, "realm": { style: "simple", explode: false } })
     .returns(json(s.raw<StreamRealmWatermarkDetail>({}, value => validateStreamRealmWatermarkDetail.safeParse(value)) as import("@askrjs/schema").Schema<StreamRealmWatermarkDetail>))
-    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
+    .errors({ "400": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "404": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) })
     .security([{"sessionCookie":[]}]),
   searchStreamRecords: get("/api/v1/{family}/stream/search")
     .params<SearchStreamRecordsPath>({ "family": { style: "simple", explode: false } })

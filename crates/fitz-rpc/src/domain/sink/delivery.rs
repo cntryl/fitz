@@ -158,16 +158,8 @@ impl RpcFamilyRuntime<'_> {
             super::state_model::RpcRequestDispatch::Immediate {
                 request,
                 registration,
-                live_request_count,
                 expires_at,
-            } => self.forward_immediate_request(
-                envelope,
-                meta,
-                request,
-                &registration,
-                live_request_count,
-                expires_at,
-            ),
+            } => self.forward_immediate_request(envelope, meta, request, &registration, expires_at),
         }
     }
 
@@ -219,7 +211,7 @@ impl RpcFamilyRuntime<'_> {
     ) -> DeliveryOutcome {
         self.histogram_observe_us("rpc_pending_track_us", 0);
         self.histogram_observe_us("rpc_pending_route_index_us", 0);
-        self.gauge_set("rpc_pending_requests", live_request_count as u64);
+        self.refresh_metrics_gauges();
         self.schedule_admin_snapshot(false);
         self.dispatch_queued_requests_for_family(family);
 
@@ -240,7 +232,6 @@ impl RpcFamilyRuntime<'_> {
         meta: &fitz_core::runtime::ClientFrameMeta,
         req: RpcRequest,
         worker: &RpcWorkerDispatch,
-        live_request_count: usize,
         expires_at: Instant,
     ) -> DeliveryOutcome {
         if self.finish_expired_undispatched_request(&req, expires_at) {
@@ -249,7 +240,7 @@ impl RpcFamilyRuntime<'_> {
         }
         self.histogram_observe_us("rpc_pending_track_us", 0);
         self.histogram_observe_us("rpc_pending_route_index_us", 0);
-        self.gauge_set("rpc_pending_requests", live_request_count as u64);
+        self.refresh_metrics_gauges();
         self.schedule_admin_snapshot(false);
 
         let metrics_enabled = self.core.metrics.is_some();
@@ -501,7 +492,7 @@ impl RpcFamilyRuntime<'_> {
         if self.finish_expired_undispatched_request(&dispatch.request, dispatch.expires_at) {
             return;
         }
-        self.gauge_set("rpc_pending_requests", dispatch.live_request_count as u64);
+        self.refresh_metrics_gauges();
 
         match self.forward_request_to_worker(
             &dispatch.request,
@@ -628,11 +619,7 @@ impl RpcFamilyRuntime<'_> {
             state.remove_pending_request_for_family(family, correlation_id)
         };
 
-        let pending_count = removed.as_ref().map_or_else(
-            || self.core.state.live_request_count(),
-            |(_, pending_len)| *pending_len,
-        );
-        self.gauge_set("rpc_pending_requests", pending_count as u64);
+        self.refresh_metrics_gauges();
         if removed.is_some() {
             self.release_global_pending(1);
             self.schedule_admin_snapshot(false);

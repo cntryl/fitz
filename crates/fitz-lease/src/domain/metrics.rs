@@ -1,4 +1,4 @@
-use fitz_core::observability::metrics::{DomainMetricSet, MetricsCollector};
+use fitz_core::observability::metrics::{DomainMetricSet, GaugeShare, MetricsCollector};
 use std::time::Instant;
 
 pub const METRIC_REQUESTS_TOTAL: &str = "fitz_lease_requests_total";
@@ -15,19 +15,24 @@ pub const METRIC_FAMILY_FAILED_CLOSED_TOTAL: &str = "fitz_lease_family_failed_cl
 #[derive(Clone)]
 pub struct LeaseMetrics {
     metrics: DomainMetricSet,
+    active: GaugeShare,
+    waiters: GaugeShare,
 }
 
 impl LeaseMetrics {
     #[must_use]
     pub fn new(collector: MetricsCollector) -> Self {
+        let metrics = DomainMetricSet::new(
+            collector,
+            METRIC_REQUESTS_TOTAL,
+            METRIC_SUCCESS_TOTAL,
+            METRIC_FAILURE_TOTAL,
+            METRIC_LATENCY_MS,
+        );
         Self {
-            metrics: DomainMetricSet::new(
-                collector,
-                METRIC_REQUESTS_TOTAL,
-                METRIC_SUCCESS_TOTAL,
-                METRIC_FAILURE_TOTAL,
-                METRIC_LATENCY_MS,
-            ),
+            active: metrics.gauge_share(METRIC_ACTIVE_GAUGE),
+            waiters: metrics.gauge_share(METRIC_WAITERS_GAUGE),
+            metrics,
         }
     }
 
@@ -57,10 +62,10 @@ impl LeaseMetrics {
     }
 
     pub fn set_active_leases(&self, count: usize) {
-        self.metrics.gauge_set(METRIC_ACTIVE_GAUGE, count as u64);
+        self.active.set(count as u64);
     }
 
     pub fn set_waiter_depth(&self, count: usize) {
-        self.metrics.gauge_set(METRIC_WAITERS_GAUGE, count as u64);
+        self.waiters.set(count as u64);
     }
 }

@@ -12,6 +12,7 @@ pub mod dispatch;
 pub mod domains;
 pub mod observability;
 pub mod prelude;
+pub(crate) mod process_env;
 pub mod protocol;
 pub use fitz_core::runtime;
 pub mod session;

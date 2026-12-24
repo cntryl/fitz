@@ -39,10 +39,6 @@ impl HandledCall {
 }
 
 impl RpcFamilyRuntime<'_> {
-    fn u64_to_usize_saturating(value: u64) -> usize {
-        usize::try_from(value).unwrap_or(usize::MAX)
-    }
-
     pub(super) fn elapsed_us_saturating(start: Instant) -> u64 {
         start.elapsed().as_micros().try_into().unwrap_or(u64::MAX)
     }
@@ -121,15 +117,6 @@ impl RpcFamilyRuntime<'_> {
         }
     }
 
-    pub(super) fn gauge_set(&mut self, name: &str, value: u64) {
-        if let Some(ref metrics) = self.core.metrics {
-            metrics.gauge_set(name, value);
-            if name == "rpc_pending_requests" {
-                metrics.set_pending_request_count(Self::u64_to_usize_saturating(value));
-            }
-        }
-    }
-
     pub(super) fn histogram_observe_us(&mut self, name: &str, value_us: u64) {
         if let Some(ref metrics) = self.core.metrics {
             metrics.histogram_observe_us(name, value_us);
@@ -200,7 +187,7 @@ impl RpcFamilyRuntime<'_> {
 
         self.release_global_pending(timeout_result.removed_pending);
         let timeout_delivery_count = timeout_result.timeout_deliveries.len();
-        self.gauge_set("rpc_pending_requests", timeout_result.pending_len as u64);
+        self.refresh_metrics_gauges();
         self.counter_add(
             "rpc_request_timeouts_total",
             timeout_result.timed_out_requests as u64,

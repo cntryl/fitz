@@ -90,8 +90,7 @@ fn normalize_uptime(value: &mut Value) {
     value["broker"]["uptime_seconds"] = Value::from(0);
 }
 
-const UNAVAILABLE_GLOBAL_STATS_FIELDS: [&str; 10] = [
-    "/domains/kv/keys_total",
+const UNAVAILABLE_GLOBAL_STATS_FIELDS: [&str; 9] = [
     "/domains/kv/operations_per_second",
     "/domains/stream/watermark_lag_buckets",
     "/domains/schedule/executions_per_minute",

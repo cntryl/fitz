@@ -59,6 +59,9 @@ impl NoticeDomain {
                 }));
                 if let Err(panic) = result {
                     state.withdraw_failed_family();
+                    // The pool keeps this state, so drop the subscriptions to
+                    // stop counting them.
+                    state.families.clear();
                     std::panic::resume_unwind(panic);
                 }
             },
@@ -140,12 +143,16 @@ impl NoticeDomain {
 
     pub fn panic_actor_for_failpoint(&self) {
         for family in &self.family_families {
-            let _ = self.try_send(
-                *family,
-                fitz_core::runtime::FamilyActorLane::Control,
-                NoticeDomainCommand::PanicForFailpoint,
-            );
+            self.panic_family_actor_for_failpoint(*family);
         }
+    }
+
+    pub fn panic_family_actor_for_failpoint(&self, family: RouteFamily) {
+        let _ = self.try_send(
+            family,
+            fitz_core::runtime::FamilyActorLane::Control,
+            NoticeDomainCommand::PanicForFailpoint,
+        );
     }
 
     #[cfg(test)]
