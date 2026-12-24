@@ -189,6 +189,7 @@ pub(super) struct LeaseLiveCounts {
 pub(super) enum LeaseDomainCommand {
     Deliver(Envelope),
     CleanupSession(u64, crossbeam_channel::Sender<()>),
+    #[cfg(any(test, feature = "test-support"))]
     ReadLiveCounts(crossbeam_channel::Sender<LeaseLiveCounts>),
     ReadWaiters(crossbeam_channel::Sender<Vec<crate::control::admin::LeaseWaiterInfo>>),
     SweepExpiredState,

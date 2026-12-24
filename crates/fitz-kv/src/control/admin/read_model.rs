@@ -92,6 +92,28 @@ impl AdminReadModel {
         })
     }
 
+    /// The transactions with `tx_id` among the first `max` of one family, and
+    /// whether there are more to examine. Only those are copied.
+    pub fn transactions_with_id(
+        &self,
+        family: u64,
+        tx_id: u64,
+        max: usize,
+    ) -> (Vec<KvTransaction>, bool) {
+        let start = (family, String::new(), String::new(), String::new());
+        let transactions = self.transactions.read();
+        let mut examined = transactions
+            .range(KvTransactionKey::first_on(start)..)
+            .take_while(|(key, _)| key.resource.0 == family);
+        let found = examined
+            .by_ref()
+            .take(max)
+            .filter(|(key, _)| key.tx_id == tx_id)
+            .map(|(_, row)| row.read())
+            .collect();
+        (found, examined.next().is_some())
+    }
+
     /// Up to `limit` transactions that are open on one resource.
     pub fn transactions_on(&self, resource: &ResourceIdentity, limit: usize) -> Vec<KvTransaction> {
         self.rows_from(resource.clone(), limit, |candidate| candidate == resource)

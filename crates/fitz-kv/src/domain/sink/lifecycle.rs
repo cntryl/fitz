@@ -199,6 +199,12 @@ impl KvDomain {
         self.family_runtime.is_running()
     }
 
+    /// Families that serve nothing until the broker restarts.
+    #[must_use]
+    pub fn failed_families(&self) -> Vec<fitz_core::runtime::routing::RouteFamily> {
+        self.family_runtime.health_snapshot().failed_families
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn family_health_snapshot(
         &self,

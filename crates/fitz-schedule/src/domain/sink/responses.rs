@@ -35,6 +35,7 @@ impl ScheduleDomainRuntime<'_> {
         #[cfg(not(test))]
         let response_ctx = crate::domain::ScheduleClientResponse::new(meta, response.clone());
 
+        self.publish_live_counts();
         let delivered = if let Some(response_envelope) = envelope.try_reply_to(response_ctx) {
             if let Err(error) = self.core.router.route(response_envelope) {
                 if let Some(metrics) = self.core.metrics.as_ref() {

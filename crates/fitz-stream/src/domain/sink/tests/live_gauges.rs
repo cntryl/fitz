@@ -213,3 +213,54 @@ fn should_remove_a_failed_family_from_live_gauges_without_an_admin_read() {
     // Assert
     assert_eq!(live_gauges(&metrics), (1, 1, 1));
 }
+
+/// Reads the subscription count at the moment a frame reaches the client.
+struct CountsAtArrival {
+    sink: std::sync::Weak<StreamDomain>,
+    seen: parking_lot::Mutex<Vec<usize>>,
+}
+
+impl MailboxSink for CountsAtArrival {
+    fn deliver(&self, _envelope: Envelope) -> Result<(), DeliveryError> {
+        if let Some(sink) = self.sink.upgrade() {
+            self.seen.lock().push(sink.subscription_count());
+        }
+        Ok(())
+    }
+
+    fn deliver_high_priority(&self, envelope: Envelope) -> Result<(), DeliveryError> {
+        self.deliver(envelope)
+    }
+}
+
+#[test]
+fn should_publish_a_subscription_before_its_answer_reaches_the_client() {
+    // Arrange
+    let (context, _metrics) = setup_metrics_context();
+    let client = Arc::new(CountsAtArrival {
+        sink: Arc::downgrade(&context.sink),
+        seen: parking_lot::Mutex::new(Vec::new()),
+    });
+    context.router.register(
+        context.source.clone(),
+        client.clone() as Arc<dyn MailboxSink>,
+    );
+    let pattern = "stream://bench/events/*";
+    let (message_type, payload) = extract_single_tlv_field(&build_stream_subscribe(pattern));
+
+    // Act
+    route_frame(
+        context.router.as_ref(),
+        &context.source,
+        pattern,
+        TEST_CLIENT_SESSION_ID,
+        ChannelId::Pub,
+        message_type,
+        payload,
+        context.family,
+    )
+    .expect("stream route");
+
+    // Assert
+    assert_eq!(client.seen.lock().first(), Some(&1));
+}

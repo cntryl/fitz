@@ -32,6 +32,7 @@ impl QueueFamilyRuntime {
                 let started_at = Instant::now();
                 let outcome = self.core.deliver_envelope(&envelope);
                 super::model::record_service_sample(&self.core.delivery_service_us, started_at);
+                self.core.publish_live_counts();
                 let _ = reply.send(outcome);
                 // Explicit: the slot is released here, once the work is
                 // actually done, and not when the caller gave up waiting.
@@ -41,12 +42,10 @@ impl QueueFamilyRuntime {
                 self.core.refresh_admin_snapshot_if_dirty();
                 let _ = reply.send(());
             }
-            QueueDomainCommand::ReadLiveCounts(reply) => {
-                let _ = reply.send(self.core.live_counts());
-            }
             QueueDomainCommand::SweepRuntimeStateAt(now, Some(reply)) => {
                 self.core.sweep_runtime_state_at(now);
                 self.core.refresh_admin_snapshot_if_dirty();
+                self.core.publish_live_counts();
                 let _ = reply.send(());
             }
             QueueDomainCommand::SweepRuntimeStateAt(now, None) => {
@@ -56,13 +55,17 @@ impl QueueFamilyRuntime {
                 self.core.refresh_admin_snapshot_if_dirty();
             }
             QueueDomainCommand::ReplayDeadLetter(key, id, reply) => {
-                let _ = reply.send(self.core.replay_dead_letter(&key, id));
+                let replayed = self.core.replay_dead_letter(&key, id);
+                self.core.publish_live_counts();
+                let _ = reply.send(replayed);
             }
             QueueDomainCommand::InspectDeadLetter(key, id, reply) => {
                 let _ = reply.send(self.core.inspect_dead_letter(&key, id));
             }
             QueueDomainCommand::PurgeDeadLetter(key, id, reply) => {
-                let _ = reply.send(self.core.purge_dead_letter(&key, id));
+                let purged = self.core.purge_dead_letter(&key, id);
+                self.core.publish_live_counts();
+                let _ = reply.send(purged);
             }
             QueueDomainCommand::PanicForFailpoint => {
                 panic!("injected Queue domain actor panic");
@@ -70,6 +73,7 @@ impl QueueFamilyRuntime {
             #[cfg(test)]
             QueueDomainCommand::InspectForTests(inspect, reply) => {
                 inspect(&mut self.core);
+                self.core.publish_live_counts();
                 let _ = reply.send(());
             }
         }

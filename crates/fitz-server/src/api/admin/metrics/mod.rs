@@ -45,10 +45,10 @@ pub(crate) struct StructuredMetricSample {
 
 /// Handle the authenticated structured metrics contract.
 pub(crate) fn handle_structured_metrics(runtime: &Runtime, family: Option<u64>) -> Response {
-    runtime.refresh_admin_snapshots();
+    runtime.refresh_admin_snapshots(family);
     let watermarks = runtime.stream_admin_watermarks(family, super::list::MAX_ADMIN_RECORD_LIMIT);
     let mut samples = structured_samples(
-        &render_prometheus_metrics(runtime, watermarks.as_ref()),
+        &render_prometheus_metrics(runtime, family, watermarks.as_ref()),
         family,
     );
     if let Some(family) = family {
@@ -98,11 +98,12 @@ pub(crate) fn mcp_structured_metrics_value(
 
 /// Generate Prometheus-format metrics
 fn generate_prometheus_metrics(runtime: &Runtime) -> String {
-    render_prometheus_metrics(runtime, None)
+    render_prometheus_metrics(runtime, None, None)
 }
 
 fn render_prometheus_metrics(
     runtime: &Runtime,
+    family: Option<u64>,
     watermarks: Option<&crate::domains::stream::metrics::StreamDurableMetricsSnapshot>,
 ) -> String {
     let mut output = String::new();
@@ -110,7 +111,7 @@ fn render_prometheus_metrics(
     runtime.refresh_cleanup_inflight_age();
 
     broker::append_broker_metrics(&mut output, runtime);
-    domains::append_domain_metrics(&mut output, runtime, watermarks);
+    domains::append_domain_metrics(&mut output, runtime, family, watermarks);
     crate::api::mcp::telemetry::append_prometheus_metrics(&mut output);
     append_admin_observation_metrics(&mut output);
     // Last, so that it leaves out every name written above.

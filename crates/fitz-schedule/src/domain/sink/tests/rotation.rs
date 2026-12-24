@@ -86,7 +86,7 @@ impl Harness {
     fn fire(&self) {
         self.clock.advance(Duration::from_mins(1));
         self.sink.scan_due_schedules();
-        self.sink.pending_fire_count();
+        self.sink.settle_for_tests();
     }
 }
 

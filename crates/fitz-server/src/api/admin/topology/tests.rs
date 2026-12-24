@@ -238,3 +238,61 @@ fn should_bound_global_topology_projection_snapshot() {
     let rpc = topology.lanes.iter().find(|lane| lane.id == "rpc").unwrap();
     assert_eq!(rpc.consumers, 512);
 }
+
+#[test]
+fn should_name_a_recent_schedule_failure_next_to_the_lane_it_marks() {
+    // Arrange
+    let runtime = Runtime::with_test_domains_for_tests();
+    // Other tests raise the process-wide counters, such as the Schedule request
+    // latency. Only what grows from here on is recent.
+    *runtime.pressure_history.lock() =
+        crate::api::admin::troubleshooting::PressureHistory::without_samples();
+    runtime.observe_pressure(std::time::Instant::now());
+    // The Schedule domain counts an event of another family as a notify failure.
+    runtime
+        .router()
+        .route(crate::runtime::Envelope::new(
+            crate::runtime::routing::RouteAddress::new(
+                crate::runtime::routing::RouteFamily::new(1),
+                crate::runtime::routing::Route::new("schedule://events/test"),
+            ),
+            crate::runtime::DomainPublishEvent::new(
+                crate::runtime::routing::RouteFamily::new(2),
+                crate::runtime::routing::Route::new("schedule://acme/jobs/report/run"),
+                bytes::Bytes::new(),
+            ),
+        ))
+        .expect("deliver schedule event");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    while runtime.schedule_notify_failures() == 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    runtime.admin_read_model().replace_schedules(vec![
+        crate::control::admin::ScheduleInfo::enabled_snapshot(
+            1,
+            "acme".into(),
+            "jobs".into(),
+            "report".into(),
+            "run".into(),
+            "0 * * * *".into(),
+            "2999-01-01T00:00:00Z",
+        ),
+    ]);
+
+    // Act
+    let topology = mcp_topology_value(&runtime, None);
+
+    // Assert
+    let schedule_lane = topology["lanes"]
+        .as_array()
+        .expect("lanes")
+        .iter()
+        .find(|lane| lane["id"] == "schedule")
+        .expect("schedule lane");
+    assert_eq!(schedule_lane["state"], "pressure");
+    assert!(topology["diagnostics"]["hotspots"]
+        .as_array()
+        .expect("hotspots")
+        .iter()
+        .any(|hotspot| hotspot["likely_bottleneck"] == "schedule failure"));
+}

@@ -297,14 +297,14 @@ impl Runtime {
     #[must_use]
     pub fn rpc_requests_pending(&self) -> usize {
         self.domain_admins.read().as_ref().map_or_else(
-            || self.rpc_pending_snapshot().len(),
+            || self.rpc_pending_snapshot(None).len(),
             DomainAdminPorts::rpc_pending_request_count,
         )
     }
 
     #[must_use]
     pub fn rpc_oldest_pending_request_age_seconds(&self) -> u64 {
-        self.rpc_pending_snapshot()
+        self.rpc_pending_snapshot(None)
             .into_iter()
             .map(|request| request.age_seconds)
             .max()
@@ -313,7 +313,7 @@ impl Runtime {
 
     #[must_use]
     pub fn rpc_pending_routes_active(&self) -> usize {
-        self.rpc_pending_snapshot()
+        self.rpc_pending_snapshot(None)
             .into_iter()
             .map(|request| request.route)
             .collect::<HashSet<_>>()

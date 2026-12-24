@@ -54,6 +54,13 @@ pub mod admin {
         StreamCatalogPage, StreamCatalogPosition, StreamInventoryEntry, StreamInventoryPage,
         StreamInventoryScope,
     };
+
+    /// Every committed Stream resource has a metadata row under these keys.
+    pub const STORED_NAME_KEYS: fitz_storage::storage::name_scan::NameKeys =
+        fitz_storage::storage::name_scan::NameKeys {
+            domain: fitz_storage::utils::storage_key::DomainKeyspace::Stream,
+            marker: Some(super::storage::KeyPrefix::ResourceMeta as u8),
+        };
 }
 pub(crate) mod storage;
 pub(crate) mod store;

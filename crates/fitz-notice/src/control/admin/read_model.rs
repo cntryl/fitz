@@ -172,6 +172,12 @@ impl AdminReadModel {
         to_routes(&found)
     }
 
+    /// Up to `limit` subscription patterns that name exactly `resource`, and
+    /// whether there are more.
+    pub fn patterns_on(&self, resource: &ResourceIdentity, limit: usize) -> (Vec<String>, bool) {
+        self.subscriptions.read().patterns_on(resource, limit)
+    }
+
     /// Up to `limit` resources that a subscription names, from `start` on, while
     /// `within` accepts them.
     pub fn resources_from(

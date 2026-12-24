@@ -88,7 +88,7 @@ pub fn queue_detail(
     family: Option<u64>,
 ) -> QueueResourceDetail {
     let queues: Vec<_> = runtime
-        .queue_list_queues(Some(path.realm))
+        .queue_list_queues_for(family, Some(path.realm))
         .into_iter()
         .filter(|item| {
             path.matches(&item.realm, &item.area, &item.resource)
@@ -404,7 +404,7 @@ pub fn rpc_operation_detail(
     family: Option<u64>,
 ) -> RpcOperationDetail {
     let workers = runtime
-        .rpc_list_workers(Some(path.realm))
+        .rpc_list_workers_for(family, Some(path.realm))
         .into_iter()
         .filter(|worker| {
             matches_family(family, worker.route_family)
@@ -412,7 +412,7 @@ pub fn rpc_operation_detail(
         })
         .collect::<Vec<_>>();
     let requests_pending = runtime
-        .rpc_list_pending(Some(path.realm))
+        .rpc_list_pending_for(family, Some(path.realm))
         .into_iter()
         .filter(|request| {
             matches_family(family, request.route_family)
@@ -436,6 +436,10 @@ pub fn rpc_operation_detail(
         path,
         workers.len(),
         requests_pending.len(),
+        requests_pending
+            .iter()
+            .filter(|request| request.worker_session_id.is_none())
+            .count(),
         requests_handled_by_live_workers,
         latency_summary.slowest_worker_average_latency_ms,
         latency_summary.worker_latency_buckets,
@@ -599,27 +603,31 @@ pub(crate) fn schedule_comparison_metrics(
 
 pub(crate) fn rpc_resource_comparison_metrics(
     workers_registered: usize,
-    requests_pending: usize,
-    oldest_pending_age: Option<u64>,
+    pending: &[super::RpcPendingRequest],
 ) -> (DiagnosticSnapshot, ResourceComparisonMetrics) {
+    // A call that a worker holds is not waiting for one.
+    let waiting = pending
+        .iter()
+        .filter(|request| request.worker_session_id.is_none());
+    let waiting_count = waiting.clone().count();
     let diagnostics =
-        troubleshooting::rpc_operation_diagnostics(workers_registered, requests_pending, None);
+        troubleshooting::rpc_operation_diagnostics(workers_registered, waiting_count, None);
     (
         diagnostics,
         ResourceComparisonMetrics {
-            backlog: Some(requests_pending),
-            inflight: None,
+            backlog: Some(waiting_count),
+            inflight: Some(pending.len() - waiting_count),
             ready: None,
             delayed: None,
             dead_letters: None,
             workers: Some(workers_registered),
             subscriptions: None,
             waiters: None,
-            age_seconds: oldest_pending_age,
+            age_seconds: waiting.map(|request| request.age_seconds).max(),
             recent_transition_count: None,
             failure_count: None,
-            contention_count: Some(requests_pending.saturating_sub(workers_registered) as u64),
-            operations_total: Some((workers_registered + requests_pending) as u64),
+            contention_count: Some(waiting_count as u64),
+            operations_total: Some((workers_registered + pending.len()) as u64),
         },
     )
 }
@@ -785,7 +793,7 @@ pub fn rpc_compare_detail(
     against_family: Option<u64>,
 ) -> ResourceComparison {
     let left_pending = runtime
-        .rpc_list_pending(Some(path.realm))
+        .rpc_list_pending_for(family, Some(path.realm))
         .into_iter()
         .filter(|request| {
             matches_family(family, request.route_family)
@@ -793,21 +801,18 @@ pub fn rpc_compare_detail(
         })
         .collect::<Vec<_>>();
     let left_workers_registered = runtime
-        .rpc_list_workers(Some(path.realm))
+        .rpc_list_workers_for(family, Some(path.realm))
         .into_iter()
         .filter(|worker| {
             matches_family(family, worker.route_family)
                 && matches_resource_route(&worker.route, path)
         })
         .count();
-    let (left_diagnostics, left_metrics) = rpc_resource_comparison_metrics(
-        left_workers_registered,
-        left_pending.len(),
-        left_pending.iter().map(|request| request.age_seconds).max(),
-    );
+    let (left_diagnostics, left_metrics) =
+        rpc_resource_comparison_metrics(left_workers_registered, &left_pending);
 
     let right_pending = runtime
-        .rpc_list_pending(Some(against.realm))
+        .rpc_list_pending_for(against_family, Some(against.realm))
         .into_iter()
         .filter(|request| {
             matches_family(against_family, request.route_family)
@@ -815,21 +820,15 @@ pub fn rpc_compare_detail(
         })
         .collect::<Vec<_>>();
     let right_workers_registered = runtime
-        .rpc_list_workers(Some(against.realm))
+        .rpc_list_workers_for(against_family, Some(against.realm))
         .into_iter()
         .filter(|worker| {
             matches_family(against_family, worker.route_family)
                 && matches_resource_route(&worker.route, against)
         })
         .count();
-    let (right_diagnostics, right_metrics) = rpc_resource_comparison_metrics(
-        right_workers_registered,
-        right_pending.len(),
-        right_pending
-            .iter()
-            .map(|request| request.age_seconds)
-            .max(),
-    );
+    let (right_diagnostics, right_metrics) =
+        rpc_resource_comparison_metrics(right_workers_registered, &right_pending);
 
     build_resource_comparison(
         "rpc",

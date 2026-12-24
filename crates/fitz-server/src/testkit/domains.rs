@@ -97,38 +97,41 @@ pub fn create_domain_runtime_fixture() -> DomainRuntimeFixture {
         router.clone(),
         admin_read_model.schedule.clone(),
     ));
-    let domains = Arc::new(BrokerDomains::new(
-        Arc::new(KvDomain::new(
-            store.clone(),
-            router.clone(),
-            admin_read_model.kv.clone(),
-        )),
-        Arc::new(QueueDomain::new(
-            store.clone(),
-            router.clone(),
-            admin_read_model.queue.clone(),
-            crate::utils::idempotency::default_dedup_store(),
-        )),
-        Arc::new(NoticeDomain::new(
-            router.clone(),
-            admin_read_model.notice.clone(),
-        )),
-        Arc::new(
-            StreamDomain::try_new(
+    let domains = Arc::new(
+        BrokerDomains::new(
+            Arc::new(KvDomain::new(
                 store.clone(),
                 router.clone(),
-                admin_read_model.stream.clone(),
-                StreamStorageWriteOptions::local(),
-            )
-            .expect("create Stream integration-test endpoint"),
-        ),
-        Arc::new(RpcDomain::new(router.clone(), admin_read_model.rpc.clone())),
-        Arc::new(LeaseDomain::new(
-            router.clone(),
-            admin_read_model.lease.clone(),
-        )),
-        schedule.clone(),
-    ));
+                admin_read_model.kv.clone(),
+            )),
+            Arc::new(QueueDomain::new(
+                store.clone(),
+                router.clone(),
+                admin_read_model.queue.clone(),
+                crate::utils::idempotency::default_dedup_store(),
+            )),
+            Arc::new(NoticeDomain::new(
+                router.clone(),
+                admin_read_model.notice.clone(),
+            )),
+            Arc::new(
+                StreamDomain::try_new(
+                    store.clone(),
+                    router.clone(),
+                    admin_read_model.stream.clone(),
+                    StreamStorageWriteOptions::local(),
+                )
+                .expect("create Stream integration-test endpoint"),
+            ),
+            Arc::new(RpcDomain::new(router.clone(), admin_read_model.rpc.clone())),
+            Arc::new(LeaseDomain::new(
+                router.clone(),
+                admin_read_model.lease.clone(),
+            )),
+            schedule.clone(),
+        )
+        .with_admin_store(crate::storage::FitzStorageEngine::new(store.clone())),
+    );
     runtime.attach_domains(domains);
 
     DomainRuntimeFixture {

@@ -326,18 +326,21 @@ describe("admin page smoke tests", () => {
   });
   it("uses tables for queue message state and a list for timeline evidence", async () => {
     mocks.queryStates.queueDeadLetters = mockQuery(
-      [
-        {
-          area: "ops",
-          attempts: 2,
-          deadLetteredAt: "2026-05-21T13:05:00Z",
-          family: 1,
-          messageId: 42,
-          realm: "default",
-          reason: "handler failed",
-          resource: "primary",
-        },
-      ],
+      {
+        messages: [
+          {
+            area: "ops",
+            attempts: 2,
+            deadLetteredAt: "2026-05-21T13:05:00Z",
+            family: 1,
+            messageId: 42,
+            realm: "default",
+            reason: "handler failed",
+            resource: "primary",
+          },
+        ],
+        truncated: false,
+      },
       queryOptions(),
     );
     mocks.queryStates.queueInflight = mockQuery(
@@ -425,18 +428,21 @@ describe("admin page smoke tests", () => {
       queryOptions(),
     );
     mocks.queryStates.queueDeadLetters = mockQuery(
-      [
-        {
-          area: "ops",
-          attempts: 2,
-          deadLetteredAt: "2026-05-21T13:05:00Z",
-          family: 1,
-          messageId: 42,
-          realm: "default",
-          reason: "handler failed",
-          resource: "primary",
-        },
-      ],
+      {
+        messages: [
+          {
+            area: "ops",
+            attempts: 2,
+            deadLetteredAt: "2026-05-21T13:05:00Z",
+            family: 1,
+            messageId: 42,
+            realm: "default",
+            reason: "handler failed",
+            resource: "primary",
+          },
+        ],
+        truncated: false,
+      },
       queryOptions(),
     );
     mocks.queryStates.queueTimeline = mockQuery.error(
@@ -469,15 +475,18 @@ describe("admin page smoke tests", () => {
   it("opens an accessible queue dead-letter confirmation dialog", async () => {
     const { default: QueueResourcePage } = await import("@/pages/app/queue-resource");
     mocks.queryStates.queueDeadLetters = mockQuery(
-      [
-        {
-          attempts: 2,
-          deadLetteredAt: "2026-05-21T13:05:00Z",
-          family: 1,
-          messageId: 42,
-          reason: "handler failed",
-        },
-      ],
+      {
+        messages: [
+          {
+            attempts: 2,
+            deadLetteredAt: "2026-05-21T13:05:00Z",
+            family: 1,
+            messageId: 42,
+            reason: "handler failed",
+          },
+        ],
+        truncated: false,
+      },
       queryOptions(),
     );
 

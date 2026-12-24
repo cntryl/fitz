@@ -10,10 +10,11 @@ mod stream_search;
 pub use kv::kv_events_for_resource;
 pub use lease::lease_events_for_resource;
 pub(crate) use lease::lease_search;
-pub(crate) use notice::failed_notice_family_response;
+pub(crate) use notice::{failed_notice_diagnostics, failed_notice_family_response};
 pub use notice::{
     notice_delivery_observations, notice_events_for_resource, notice_subscriptions_for_resource,
 };
+pub(crate) use queue::queue_dead_letters_truncated;
 pub use queue::{
     queue_dead_letters_for_resource, queue_events_for_resource, queue_inflight_for_resource,
 };

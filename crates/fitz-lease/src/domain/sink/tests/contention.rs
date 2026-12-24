@@ -202,7 +202,8 @@ fn should_count_an_expired_lease_once_whichever_path_ends_it() {
         hold(&sink, family, route, 7);
         assert!(sink.expire_lease_for_tests(&key));
         observe(&sink);
-        let _ = sink.lease_count();
+        // A round trip on the control lane, behind a sweep.
+        let _ = sink.subscription_count();
         metrics.counter_get("fitz_lease_forced_releases_total")
     };
 
@@ -327,6 +328,8 @@ fn should_start_the_ttl_at_the_grant_when_the_lease_expired_earlier() {
 
     // Act
     lease.sink.sweep_expired_state();
+    // A round trip on the control lane, behind the sweep.
+    let _ = lease.sink.subscription_count();
     assert_eq!(lease.sink.lease_count(), 1);
     let held = lease.admin.leases(None);
 
@@ -407,4 +410,43 @@ fn should_report_a_free_key_when_an_expired_lease_without_waiters_is_queried() {
     assert_eq!(answer[..], [0, 0, 0, 0, 0, 0], "status 0, free, no waiters");
     assert_eq!(lease.sink.lease_count(), 0);
     assert_eq!(lease.metrics.counter_get("fitz_lease_failure_total"), 0);
+}
+
+#[test]
+fn should_keep_counting_held_leases_while_the_family_is_busy() {
+    // Arrange
+    let lease = contended(30);
+    let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
+    let (release_tx, release_rx) = crossbeam_channel::bounded(1);
+    lease.sink.block_actor_for_tests(entered_tx, release_rx);
+    entered_rx
+        .recv_timeout(Duration::from_secs(1))
+        .expect("family is busy");
+
+    // Act
+    let busy = lease.sink.lease_count();
+    release_tx.send(()).expect("release family");
+
+    // Assert
+    assert_eq!(busy, 1);
+}
+
+#[test]
+fn should_name_a_busy_family_instead_of_reporting_no_waiters() {
+    // Arrange
+    let lease = contended(30);
+    let family = lease.key.family;
+    let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
+    let (release_tx, release_rx) = crossbeam_channel::bounded(1);
+    lease.sink.block_actor_for_tests(entered_tx, release_rx);
+    entered_rx
+        .recv_timeout(Duration::from_secs(1))
+        .expect("family is busy");
+
+    // Act
+    let (_, unanswered) = lease.sink.read_waiters(Some(family));
+    release_tx.send(()).expect("release family");
+
+    // Assert
+    assert_eq!(unanswered, [family]);
 }

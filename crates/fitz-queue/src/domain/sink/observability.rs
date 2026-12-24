@@ -37,6 +37,14 @@ impl QueueFamilyState {
             metrics.set_delayed_messages(counts.delayed);
             metrics.set_inflight_messages(counts.inflight);
         }
+        self.publish_live_counts();
+    }
+
+    /// Show this family's counts to admin reads. Call it before an answer that
+    /// the counts must already agree with.
+    pub(super) fn publish_live_counts(&mut self) {
+        let counts = self.live_counts();
+        self.published_counts.publish(counts);
     }
 
     /// Take a failed family's messages and watches out of the gauges. The pool
@@ -48,6 +56,7 @@ impl QueueFamilyState {
             metrics.set_delayed_messages(0);
             metrics.set_inflight_messages(0);
         }
+        self.published_counts.publish(QueueLiveCounts::default());
     }
 
     pub(super) fn observe_histogram_us(&mut self, name: &str, value_us: u64) {

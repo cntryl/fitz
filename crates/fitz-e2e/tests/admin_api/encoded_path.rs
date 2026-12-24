@@ -240,7 +240,7 @@ async fn should_resolve_a_search_link_for_a_name_with_a_space_plus_and_percent()
     let (_, found) = call(
         runtime.clone(),
         Method::GET,
-        "/api/v1/search?q=jobs&domain=notice",
+        "/api/v1/search?q=prod/jobs/&domain=notice&route_family=1",
         &cookie,
     )
     .await;

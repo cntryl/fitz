@@ -7,6 +7,10 @@ use super::super::{
 use super::timestamp_ms_to_rfc3339;
 use std::collections::HashMap;
 
+fn unanswered_response(error: &str) -> Response {
+    crate::api::admin::error_response(hyper::StatusCode::SERVICE_UNAVAILABLE, error)
+}
+
 /// Returns current schedule execution observations for the given resource.
 ///
 /// # Errors
@@ -24,8 +28,11 @@ pub fn schedule_executions_for_resource(
 ) -> Response {
     let family = RouteFamily::try_from(request.family)
         .expect("admin route family is validated at the HTTP boundary");
-    let pending_handoffs = runtime
-        .schedule_list_pending_claims(family)
+    let claims = match runtime.schedule_list_pending_claims(family) {
+        Ok(claims) => claims,
+        Err(error) => return unanswered_response(&error),
+    };
+    let pending_handoffs = claims
         .into_iter()
         .filter_map(|claim| {
             let route = route_quad(&claim.route)?;
@@ -106,11 +113,13 @@ pub(crate) fn schedule_missed_observations(
             .as_millis(),
     )
     .unwrap_or(u64::MAX);
-    let observations = runtime
-        .schedule_list_pending_claims(
-            RouteFamily::try_from(request.family)
-                .expect("admin route family is validated at the HTTP boundary"),
-        )
+    let family = RouteFamily::try_from(request.family)
+        .expect("admin route family is validated at the HTTP boundary");
+    let claims = match runtime.schedule_list_pending_claims(family) {
+        Ok(claims) => claims,
+        Err(error) => return unanswered_response(&error),
+    };
+    let observations = claims
         .into_iter()
         .filter_map(|claim| {
             let route = route_quad(&claim.route)?;
@@ -175,15 +184,126 @@ pub fn schedule_events_for_resource(
         .into_iter()
         .filter(|schedule| matches_family(family, schedule.route_family))
         .collect::<Vec<_>>();
-    crate::api::admin::json_response(troubleshooting::schedule_resource_timeline(
+    // Only this resource's own claims. Retries, failures and normalizations
+    // are not known for one resource, so they are left out, as MCP does.
+    // A family view asks its own family. The `all` view asks each family that
+    // has a schedule under this resource.
+    let claim_families = family.map_or_else(
+        || {
+            schedules
+                .iter()
+                .filter(|schedule| {
+                    path.matches(&schedule.realm, &schedule.area, &schedule.resource)
+                })
+                .map(|schedule| schedule.route_family)
+                .collect::<std::collections::BTreeSet<_>>()
+        },
+        |family| [family].into(),
+    );
+    // A failed family stays failed until a restart, so the `all` view does not
+    // wait for it. It says that those claims are unknown.
+    let failed = match family {
+        None => runtime.failed_families(crate::runtime::DomainKind::Schedule, None),
+        Some(_) => Vec::new(),
+    };
+    let (unknown, claim_families): (Vec<u64>, Vec<u64>) = claim_families
+        .into_iter()
+        .partition(|family| failed.contains(family));
+    let claim_families = claim_families
+        .into_iter()
+        .filter_map(|family| RouteFamily::try_from(family).ok())
+        .collect::<Vec<_>>();
+    // A family that does not answer must not read as "no claims".
+    let claims = match runtime.schedule_list_pending_claims_of(&claim_families) {
+        Ok(claims) => claims,
+        Err(error) => return unanswered_response(&error),
+    };
+    let claimed_at_ms = claims
+        .into_iter()
+        .filter(|claim| {
+            route_quad(&claim.route)
+                .is_some_and(|route| path.matches(route.realm, route.area, route.resource))
+        })
+        .map(|claim| claim.claimed_at_ms)
+        .collect::<Vec<_>>();
+    let oldest_claim_age_seconds = claimed_at_ms.iter().min().map_or(0, |claimed_at_ms| {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        u64::try_from(now_ms)
+            .unwrap_or(u64::MAX)
+            .saturating_sub(*claimed_at_ms)
+            / 1_000
+    });
+    let mut timeline = troubleshooting::schedule_resource_timeline(
         &schedules,
-        runtime.schedule_pending_fire_claims(),
-        runtime.schedule_pending_ack_retries(),
-        runtime.schedule_oldest_pending_claim_age_seconds(),
-        runtime.schedule_notify_failures(),
-        runtime.schedule_ack_failures(),
-        runtime.schedule_overdue_normalizations(),
+        claimed_at_ms.len(),
+        0,
+        oldest_claim_age_seconds,
+        0,
+        0,
+        0,
         path,
         limit,
-    ))
+    );
+    note_unknown_claims(&mut timeline.diagnostics, &unknown);
+    crate::api::admin::json_response(timeline)
+}
+
+/// Say which failed families' claims are missing, without hiding what the
+/// timeline reports about the others.
+fn note_unknown_claims(diagnostics: &mut troubleshooting::DiagnosticSnapshot, failed: &[u64]) {
+    if failed.is_empty() {
+        return;
+    }
+    let listed = troubleshooting::LISTED_FAMILIES;
+    let mut hints = failed
+        .iter()
+        .take(listed)
+        .map(|family| {
+            format!(
+                "Schedule family {family} has failed; its pending claims are unknown until the broker restarts"
+            )
+        })
+        .collect::<Vec<_>>();
+    if failed.len() > listed {
+        hints.push(format!(
+            "{} more Schedule families have failed; their pending claims are unknown",
+            failed.len() - listed
+        ));
+    }
+    if diagnostics.current_stage == troubleshooting::DiagnosisLabel::Healthy.as_str() {
+        *diagnostics = troubleshooting::failed_family_diagnostics("Schedule", failed);
+        diagnostics.explanation_hints = hints;
+    } else {
+        diagnostics.explanation_hints.extend(hints);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{note_unknown_claims, troubleshooting};
+
+    #[test]
+    fn should_count_the_failed_families_beyond_the_listed_ones() {
+        // Arrange
+        let mut diagnostics = troubleshooting::healthy_domain_diagnostics().snapshot;
+        let failed = (1..=25).collect::<Vec<u64>>();
+
+        // Act
+        note_unknown_claims(&mut diagnostics, &failed);
+
+        // Assert
+        assert_eq!(
+            (
+                diagnostics.explanation_hints.len(),
+                diagnostics.explanation_hints.last().map(String::as_str),
+            ),
+            (
+                troubleshooting::LISTED_FAMILIES + 1,
+                Some("15 more Schedule families have failed; their pending claims are unknown"),
+            )
+        );
+    }
 }

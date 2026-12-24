@@ -88,6 +88,8 @@ impl StreamFamilyState {
                     false,
                 )
             };
+        // The caller reads the counts as soon as it has the answer.
+        self.refresh_metrics_gauges();
         let delivered = self.route_stream_response(envelope, meta, &response, request_started);
         if let Some(id) = added.filter(|_| !delivered) {
             self.remove_subscription(id);

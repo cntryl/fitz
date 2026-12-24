@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 mod actor_delivery;
 mod admin_observation;
 mod backlog_view;
+mod busy_counts;
 mod busy_family;
 mod dead_letter_answers;
 mod dead_letter_view;

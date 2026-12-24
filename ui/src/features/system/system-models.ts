@@ -101,4 +101,6 @@ export interface SystemOverview {
   domains: SystemDomainStatsSummary;
   fetchedAt: string;
   metrics: MetricsPreview;
+  /** JSON pointers to stats that were not measured; their zeros mean unknown. */
+  unavailableFields?: readonly string[];
 }

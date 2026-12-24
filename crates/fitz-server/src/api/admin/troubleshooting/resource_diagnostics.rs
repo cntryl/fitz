@@ -239,7 +239,49 @@ pub(crate) fn notice_family_failure(runtime: &Runtime, family: u64) -> Option<St
 }
 
 fn notice_failure_message(family: u64) -> String {
-    format!("Notice family {family} has failed and serves no requests until the broker restarts")
+    family_failure_message("Notice", family)
+}
+
+/// The bottleneck of a diagnosis that covers a failed family.
+pub(super) const FAILED_FAMILY_BOTTLENECK: &str = "failed route family";
+
+fn family_failure_message(domain: &str, family: u64) -> String {
+    format!("{domain} family {family} has failed and serves no requests until the broker restarts")
+}
+
+/// Failed or loading families beyond this many are counted, not listed, so
+/// that an answer stays within the size an MCP client is given.
+pub(crate) const LISTED_FAMILIES: usize = 10;
+
+/// The diagnosis of a domain view that covers the failed families.
+pub(crate) fn failed_family_diagnostics(
+    domain: &str,
+    failed_families: &[u64],
+) -> DiagnosticSnapshot {
+    let mut hints: Vec<_> = failed_families
+        .iter()
+        .take(LISTED_FAMILIES)
+        .map(|family| family_failure_message(domain, *family))
+        .collect();
+    let unlisted = failed_families.len().saturating_sub(LISTED_FAMILIES);
+    if unlisted > 0 {
+        hints.push(format!("{unlisted} more {domain} families have failed"));
+    }
+    DiagnosticSnapshot::with_stage(DiagnosticSnapshotInput {
+        current_stage: DiagnosisLabel::WorkerStarvation,
+        trend: DiagnosticTrend::Stalled,
+        severity: DiagnosticSeverity::Critical,
+        likely_bottleneck: Some(FAILED_FAMILY_BOTTLENECK.to_string()),
+        last_changed_at: None,
+        last_success_at: None,
+        last_failure_at: None,
+        age_seconds: None,
+        recent_transition_count: 0,
+        failure_count: usize_to_u64(failed_families.len()),
+        contention_count: 0,
+        waiter_count: 0,
+        explanation_hints: hints,
+    })
 }
 
 /// `subscriptions_active` counts the healthy families, and `failed_families`
@@ -249,22 +291,7 @@ pub(crate) fn notice_resource_diagnostics(
     failed_families: &[u64],
 ) -> DiagnosticSnapshot {
     if !failed_families.is_empty() {
-        let failures = failed_families.iter().copied();
-        return DiagnosticSnapshot::with_stage(DiagnosticSnapshotInput {
-            current_stage: DiagnosisLabel::WorkerStarvation,
-            trend: DiagnosticTrend::Stalled,
-            severity: DiagnosticSeverity::Critical,
-            likely_bottleneck: Some("failed route family".to_string()),
-            last_changed_at: None,
-            last_success_at: None,
-            last_failure_at: None,
-            age_seconds: None,
-            recent_transition_count: 0,
-            failure_count: usize_to_u64(failed_families.len()),
-            contention_count: 0,
-            waiter_count: 0,
-            explanation_hints: failures.map(notice_failure_message).collect(),
-        });
+        return failed_family_diagnostics("Notice", failed_families);
     }
     if subscriptions_active == 0 {
         return DiagnosticSnapshot::healthy();
@@ -273,11 +300,8 @@ pub(crate) fn notice_resource_diagnostics(
     DiagnosticSnapshot::with_stage(DiagnosticSnapshotInput {
         current_stage: DiagnosisLabel::Throughput,
         trend: DiagnosticTrend::Steady,
-        severity: if subscriptions_active > 25 {
-            DiagnosticSeverity::High
-        } else {
-            DiagnosticSeverity::Low
-        },
+        // The size of an audience is no sign of trouble.
+        severity: DiagnosticSeverity::Low,
         likely_bottleneck: Some("subscription fanout".to_string()),
         last_changed_at: None,
         last_success_at: None,
@@ -285,8 +309,8 @@ pub(crate) fn notice_resource_diagnostics(
         age_seconds: None,
         recent_transition_count: 0,
         failure_count: 0,
-        contention_count: usize_to_u64(subscriptions_active),
-        waiter_count: subscriptions_active,
+        contention_count: 0,
+        waiter_count: 0,
         explanation_hints: vec![format!("{subscriptions_active} active subscription(s)")],
     })
 }

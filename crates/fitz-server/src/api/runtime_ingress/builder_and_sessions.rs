@@ -216,6 +216,15 @@ impl RuntimeIngress {
         self.session_registry().active_sessions_bounded(limit)
     }
 
+    pub(crate) fn sessions_of_families(
+        &self,
+        families: &[u64],
+        limit: usize,
+    ) -> (Vec<SessionInfo>, bool) {
+        self.session_registry()
+            .sessions_of_families(families, limit)
+    }
+
     pub(crate) fn active_sessions_bounded_for_family(
         &self,
         family: u64,
