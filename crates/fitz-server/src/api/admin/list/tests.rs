@@ -85,7 +85,6 @@ fn runtime_with_preloaded_schedule() -> Arc<Runtime> {
                 delivery_mode: crate::domains::schedule::ScheduleDeliveryMode::Broadcast,
                 payload: &payload,
                 next_fire_ms: now_ms.saturating_add(60_000),
-                previous_fire_ms: None,
                 last_fire_ms: Some(now_ms.saturating_sub(1_000)),
                 executions_total: 7,
             },

@@ -77,31 +77,67 @@ struct CompiledRouteSegment {
     exact_id: Option<SegmentId>,
 }
 
+/// A literal segment and how many live registrations' patterns contain it.
+struct InternedSegment {
+    id: SegmentId,
+    uses: usize,
+}
+
+/// Short IDs for the literal segments of the live registrations.
+///
+/// Each registration holds one use for each literal in its pattern. The last
+/// release frees the segment, and by then the trie has no edge or suffix with
+/// its ID left, so another segment can take the ID.
 struct SegmentInterner {
-    ids: AHashMap<String, SegmentId>,
+    ids: AHashMap<String, InternedSegment>,
+    free_ids: Vec<SegmentId>,
 }
 
 impl SegmentInterner {
     fn new() -> Self {
         Self {
             ids: AHashMap::new(),
+            free_ids: Vec::new(),
         }
     }
 
+    /// Take one use of `value`.
     #[inline]
     fn intern(&mut self, value: &str) -> SegmentId {
-        if let Some(&id) = self.ids.get(value) {
-            return id;
+        if let Some(segment) = self.ids.get_mut(value) {
+            segment.uses += 1;
+            return segment.id;
         }
 
-        let id = usize_to_segment_id_saturating(self.ids.len());
-        self.ids.insert(value.to_string(), id);
+        let id = self
+            .free_ids
+            .pop()
+            .unwrap_or_else(|| usize_to_segment_id_saturating(self.ids.len()));
+        self.ids
+            .insert(value.to_string(), InternedSegment { id, uses: 1 });
         id
+    }
+
+    /// Give back the use that a registration held for each of its literals.
+    fn release(&mut self, pattern: &[PatternSegment]) {
+        for segment in pattern {
+            let PatternSegment::Literal(value) = segment else {
+                continue;
+            };
+            let Some(interned) = self.ids.get_mut(value.as_str()) else {
+                continue;
+            };
+            interned.uses -= 1;
+            if interned.uses == 0 {
+                self.free_ids.push(interned.id);
+                self.ids.remove(value.as_str());
+            }
+        }
     }
 
     #[inline]
     fn lookup(&self, value: &str) -> Option<SegmentId> {
-        self.ids.get(value).copied()
+        self.ids.get(value).map(|segment| segment.id)
     }
 }
 
@@ -197,14 +233,20 @@ impl Node {
         }
     }
 
-    fn add_terminal(&mut self, subscription_id: SubscriptionId) {
-        if !self.terminals.contains(&subscription_id) {
+    /// Returns whether the subscription is new here.
+    fn add_terminal(&mut self, subscription_id: SubscriptionId) -> bool {
+        let is_new = !self.terminals.contains(&subscription_id);
+        if is_new {
             self.terminals.push(subscription_id);
         }
+        is_new
     }
 
-    fn remove_terminal(&mut self, subscription_id: SubscriptionId) {
+    /// Returns whether the subscription was here.
+    fn remove_terminal(&mut self, subscription_id: SubscriptionId) -> bool {
+        let count = self.terminals.len();
         self.terminals.retain(|id| *id != subscription_id);
+        self.terminals.len() < count
     }
 
     /// Whether this node holds no subscriptions and no child edges.
@@ -227,11 +269,12 @@ impl Node {
         self.double_star_suffixes.clear();
     }
 
+    /// Returns whether the subscription is new here with this suffix.
     fn add_double_star(
         &mut self,
         subscription_id: SubscriptionId,
         suffix: Arc<[CompiledPatternSegment]>,
-    ) {
+    ) -> bool {
         let is_duplicate = self
             .double_star_subs
             .iter()
@@ -244,24 +287,25 @@ impl Node {
             self.double_star_subs.push(subscription_id);
             self.double_star_suffixes.push(suffix);
         }
+        !is_duplicate
     }
 
+    /// Returns whether the subscription was here with this suffix.
     fn remove_double_star(
         &mut self,
         subscription_id: SubscriptionId,
         suffix: &[CompiledPatternSegment],
-    ) {
-        let mut index = 0;
-        while index < self.double_star_subs.len() {
-            if self.double_star_subs[index] == subscription_id
-                && self.double_star_suffixes[index].as_ref() == suffix
-            {
-                self.double_star_subs.swap_remove(index);
-                self.double_star_suffixes.swap_remove(index);
-            } else {
-                index += 1;
-            }
+    ) -> bool {
+        let position = self
+            .double_star_subs
+            .iter()
+            .zip(&self.double_star_suffixes)
+            .position(|(id, stored)| *id == subscription_id && stored.as_ref() == suffix);
+        if let Some(index) = position {
+            self.double_star_subs.swap_remove(index);
+            self.double_star_suffixes.swap_remove(index);
         }
+        position.is_some()
     }
 
     fn collect_double_star_matches(
@@ -453,9 +497,8 @@ impl SubscriptionIndex {
         pattern: &Route,
         subscription_id: SubscriptionId,
     ) {
-        let segments = self.compile_pattern_segments_intern(pattern.as_str());
         let root = self.get_or_create_root(family_id);
-        self.insert_into_trie(root, &segments, 0, subscription_id);
+        self.insert_at_root(root, pattern, subscription_id);
     }
 
     /// Insert multiple subscriptions in one operation.
@@ -469,8 +512,15 @@ impl SubscriptionIndex {
 
         let root = self.get_or_create_root(family_id);
         for (pattern, subscription_id) in items {
-            let segments = self.compile_pattern_segments_intern(pattern.as_str());
-            self.insert_into_trie(root, &segments, 0, *subscription_id);
+            self.insert_at_root(root, pattern, *subscription_id);
+        }
+    }
+
+    fn insert_at_root(&mut self, root: NodeId, pattern: &Route, subscription_id: SubscriptionId) {
+        let parsed = self.segments_cache.get_or_parse(pattern.as_str());
+        let segments = self.compile_pattern_segments_intern(&parsed);
+        if !self.insert_into_trie(root, &segments, 0, subscription_id) {
+            self.segment_interner.release(&parsed);
         }
     }
 
@@ -486,11 +536,15 @@ impl SubscriptionIndex {
         pattern: &Route,
         subscription_id: SubscriptionId,
     ) {
-        let Some(segments) = self.compile_pattern_segments_lookup(pattern.as_str()) else {
+        let parsed = parse_pattern_segments(pattern.as_str());
+        let Some(segments) = self.compile_pattern_segments_lookup(&parsed) else {
             return;
         };
-        if let Some(&root) = self.family_roots.get(&family_id) {
-            self.remove_from_trie(root, &segments, 0, subscription_id);
+        let Some(&root) = self.family_roots.get(&family_id) else {
+            return;
+        };
+        if self.remove_from_trie(root, &segments, 0, subscription_id) {
+            self.segment_interner.release(&parsed);
         }
     }
 
@@ -619,18 +673,17 @@ impl SubscriptionIndex {
         count
     }
 
-    /// Insert subscription into trie (recursive walk)
+    /// Insert subscription into trie (recursive walk). Returns whether it is new.
     fn insert_into_trie(
         &mut self,
         node_id: NodeId,
         segments: &[CompiledPatternSegment],
         seg_idx: usize,
         subscription_id: SubscriptionId,
-    ) {
+    ) -> bool {
         if seg_idx >= segments.len() {
             // Pattern exhausted: terminal subscriber at this node.
-            self.nodes[node_id as usize].add_terminal(subscription_id);
-            return;
+            return self.nodes[node_id as usize].add_terminal(subscription_id);
         }
 
         match &segments[seg_idx] {
@@ -638,7 +691,7 @@ impl SubscriptionIndex {
                 // ** followed by remaining pattern becomes a stored suffix.
                 let suffix: Arc<[CompiledPatternSegment]> =
                     Arc::from(segments[seg_idx + 1..].to_vec());
-                self.nodes[node_id as usize].add_double_star(subscription_id, suffix);
+                self.nodes[node_id as usize].add_double_star(subscription_id, suffix)
             }
             CompiledPatternSegment::Star => {
                 // Get or create * child.
@@ -647,7 +700,7 @@ impl SubscriptionIndex {
                     self.nodes[node_id as usize].single_wildcard = Some(child);
                 }
                 let child = self.nodes[node_id as usize].single_wildcard.unwrap();
-                self.insert_into_trie(child, segments, seg_idx + 1, subscription_id);
+                self.insert_into_trie(child, segments, seg_idx + 1, subscription_id)
             }
             CompiledPatternSegment::Exact(seg_id) => {
                 // Get or create literal child.
@@ -658,55 +711,60 @@ impl SubscriptionIndex {
                     self.nodes[node_id as usize].exact.insert(*seg_id, child);
                     child
                 };
-                self.insert_into_trie(child, segments, seg_idx + 1, subscription_id);
+                self.insert_into_trie(child, segments, seg_idx + 1, subscription_id)
             }
         }
     }
 
-    /// Remove subscription from trie
+    /// Remove subscription from trie. Returns whether it was there.
     fn remove_from_trie(
         &mut self,
         node_id: NodeId,
         segments: &[CompiledPatternSegment],
         seg_idx: usize,
         subscription_id: SubscriptionId,
-    ) {
+    ) -> bool {
         if seg_idx >= segments.len() {
-            self.nodes[node_id as usize].remove_terminal(subscription_id);
-            return;
+            return self.nodes[node_id as usize].remove_terminal(subscription_id);
         }
 
         match &segments[seg_idx] {
             CompiledPatternSegment::DoubleStar => {
                 let suffix = &segments[seg_idx + 1..];
-                self.nodes[node_id as usize].remove_double_star(subscription_id, suffix);
+                self.nodes[node_id as usize].remove_double_star(subscription_id, suffix)
             }
             CompiledPatternSegment::Star => {
-                if let Some(child) = self.nodes[node_id as usize].single_wildcard {
-                    self.remove_from_trie(child, segments, seg_idx + 1, subscription_id);
-                    // Prune on the way back up so an emptied branch is released
-                    // in one pass rather than surviving until process exit.
-                    if self.nodes[child as usize].is_reclaimable() {
-                        self.nodes[node_id as usize].single_wildcard = None;
-                        self.release_node(child);
-                    }
+                let Some(child) = self.nodes[node_id as usize].single_wildcard else {
+                    return false;
+                };
+                let removed = self.remove_from_trie(child, segments, seg_idx + 1, subscription_id);
+                // Prune on the way back up so an emptied branch is released
+                // in one pass rather than surviving until process exit.
+                if self.nodes[child as usize].is_reclaimable() {
+                    self.nodes[node_id as usize].single_wildcard = None;
+                    self.release_node(child);
                 }
+                removed
             }
             CompiledPatternSegment::Exact(seg_id) => {
-                if let Some(&child) = self.nodes[node_id as usize].exact.get(seg_id) {
-                    self.remove_from_trie(child, segments, seg_idx + 1, subscription_id);
-                    if self.nodes[child as usize].is_reclaimable() {
-                        self.nodes[node_id as usize].exact.remove(seg_id);
-                        self.release_node(child);
-                    }
+                let Some(&child) = self.nodes[node_id as usize].exact.get(seg_id) else {
+                    return false;
+                };
+                let removed = self.remove_from_trie(child, segments, seg_idx + 1, subscription_id);
+                if self.nodes[child as usize].is_reclaimable() {
+                    self.nodes[node_id as usize].exact.remove(seg_id);
+                    self.release_node(child);
                 }
+                removed
             }
         }
     }
 
     #[inline]
-    fn compile_pattern_segments_intern(&mut self, route: &str) -> Vec<CompiledPatternSegment> {
-        let parsed = self.segments_cache.get_or_parse(route);
+    fn compile_pattern_segments_intern(
+        &mut self,
+        parsed: &[PatternSegment],
+    ) -> Vec<CompiledPatternSegment> {
         Self::compile_pattern_segments_from_iter(parsed.iter(), |value| {
             Some(self.segment_interner.intern(value))
         })
@@ -714,8 +772,10 @@ impl SubscriptionIndex {
     }
 
     #[inline]
-    fn compile_pattern_segments_lookup(&self, route: &str) -> Option<Vec<CompiledPatternSegment>> {
-        let parsed = parse_pattern_segments(route);
+    fn compile_pattern_segments_lookup(
+        &self,
+        parsed: &[PatternSegment],
+    ) -> Option<Vec<CompiledPatternSegment>> {
         Self::compile_pattern_segments_from_iter(parsed.iter(), |value| {
             self.segment_interner.lookup(value)
         })

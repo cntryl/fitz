@@ -73,8 +73,8 @@ fn should_reset_schedule_state_given_changed_cron_on_upsert_schedule_fields() {
         operation: "send".to_string(),
         cron: "0 * * * *".to_string(),
         delivery_mode: crate::domains::schedule::ScheduleDeliveryMode::Broadcast,
-        next_run: "2026-03-31T00:00:00Z".to_string(),
-        last_run: Some("2026-03-30T23:00:00Z".to_string()),
+        next_run: "2026-03-31T00:00:00+00:00".to_string(),
+        last_run: Some("2026-03-30T23:00:00+00:00".to_string()),
         executions_total: 42,
         enabled: false,
     });
@@ -109,12 +109,12 @@ fn should_apply_schedule_metadata_given_same_definition() {
         "invoices".to_string(),
         "send".to_string(),
         "0 * * * *".to_string(),
-        "2026-03-31T00:00:00Z",
+        "2026-03-31T00:00:00+00:00",
     );
     read_model.upsert_schedule(schedule.clone());
     schedule.delivery_mode = crate::domains::schedule::ScheduleDeliveryMode::Single;
-    schedule.next_run = "2026-04-01T00:00:00Z".to_string();
-    schedule.last_run = Some("2026-03-30T23:00:00Z".to_string());
+    schedule.next_run = "2026-04-01T00:00:00+00:00".to_string();
+    schedule.last_run = Some("2026-03-30T23:00:00+00:00".to_string());
     schedule.executions_total = 3;
 
     // Act
@@ -127,10 +127,10 @@ fn should_apply_schedule_metadata_given_same_definition() {
         schedules[0].delivery_mode,
         crate::domains::schedule::ScheduleDeliveryMode::Single
     );
-    assert_eq!(schedules[0].next_run, "2026-04-01T00:00:00Z");
+    assert_eq!(schedules[0].next_run, "2026-04-01T00:00:00+00:00");
     assert_eq!(
         schedules[0].last_run.as_deref(),
-        Some("2026-03-30T23:00:00Z")
+        Some("2026-03-30T23:00:00+00:00")
     );
     assert_eq!(schedules[0].executions_total, 3);
 }

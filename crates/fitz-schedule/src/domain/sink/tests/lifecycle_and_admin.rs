@@ -1,3 +1,4 @@
+use super::super::delivery_strategy::RoundRobinCursor;
 use super::super::model::{now_epoch_ms, ScheduleSubscription, ScheduleSubscriptionSet};
 use super::*;
 
@@ -164,7 +165,7 @@ fn should_prune_unmatched_schedule_cursor_when_registration_is_removed() {
     }
     subscriptions
         .round_robin_cursors
-        .insert(removed_route.to_string(), 1);
+        .insert(removed_route.to_string(), RoundRobinCursor::default());
 
     // Act
     let removed = subscriptions.remove_session_route(family, 2, removed_route);
@@ -197,17 +198,16 @@ fn should_retain_schedule_cursor_while_registration_still_matches() {
     }
     subscriptions
         .round_robin_cursors
-        .insert(concrete_route.to_string(), 1);
+        .insert(concrete_route.to_string(), RoundRobinCursor::default());
 
     // Act
     let removed = subscriptions.remove_session_route(family, 2, concrete_route);
 
     // Assert
     assert_eq!(removed, 1);
-    assert_eq!(
-        subscriptions.round_robin_cursors.get(concrete_route),
-        Some(&1)
-    );
+    assert!(subscriptions
+        .round_robin_cursors
+        .contains_key(concrete_route));
 }
 
 #[test]
@@ -321,7 +321,7 @@ fn should_skip_run_now_delivery_when_command_expires_while_queued() {
     }
     subscriptions
         .round_robin_cursors
-        .insert(route.to_string(), 0);
+        .insert(route.to_string(), RoundRobinCursor::default());
     sink.insert_subscriptions_for_tests(family, subscriptions);
     let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
     let (release_tx, release_rx) = crossbeam_channel::bounded(1);
@@ -338,7 +338,7 @@ fn should_skip_run_now_delivery_when_command_expires_while_queued() {
         result,
         Err(ScheduleRunNowError::ReplyTimeout { .. })
     ));
-    assert_eq!(cursor, Some(0));
+    assert_eq!(cursor, Some(RoundRobinCursor::default()));
 }
 
 #[test]

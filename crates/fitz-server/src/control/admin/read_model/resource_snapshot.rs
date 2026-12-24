@@ -94,7 +94,7 @@ impl AdminReadModel {
                     snapshot.schedules.extend(
                         rows.by_ref()
                             .take(limit.saturating_sub(snapshot.schedules.len()))
-                            .map(|(_, row)| row.clone()),
+                            .map(|(key, row)| row.info(key)),
                     );
                     snapshot.truncated |= rows.next().is_some();
                 }

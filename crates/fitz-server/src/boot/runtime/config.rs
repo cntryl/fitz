@@ -1084,20 +1084,7 @@ impl BootConfig {
         self.auth_config
             .validate(self.auth_required && workload_identity.is_none())
             .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
-        if self.route_families.is_empty() {
-            return Err("FITZ_ROUTE_FAMILIES must contain at least one family".into());
-        }
-        for (index, family) in self.route_families.iter().copied().enumerate() {
-            let expected = u32::try_from(index + 1).map_err(|_| {
-                "FITZ_ROUTE_FAMILIES contains too many entries to validate contiguity".to_string()
-            })?;
-            if family != expected {
-                return Err(format!(
-                    "FITZ_ROUTE_FAMILIES must be contiguous non-zero values starting at 1; expected {expected}, found {family}"
-                )
-                .into());
-            }
-        }
+        self.validate_route_families()?;
         self.auth_claims_config
             .validate()
             .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
