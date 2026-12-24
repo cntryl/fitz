@@ -446,6 +446,14 @@ Time that a request spends waiting inside the broker is not idle time. The
 limit is measured from the broker's last answer for the transaction to the
 arrival of the client's next request.
 
+##### COMMIT After a Refused Write
+
+Send COMMIT only after every write of the transaction was answered with success.
+A refused write does not stop COMMIT, which applies the accepted writes and
+answers success. A client that sends COMMIT without waiting for those answers can
+therefore commit a part of its transaction, for example when one PUT was answered
+with BUSY.
+
 ##### Waiting COMMIT
 
 COMMIT ends the transaction whatever it answers, and no later request can use

@@ -84,7 +84,7 @@ before a request reaches a domain.
 | Code | Name | Class | Effect | Meaning |
 | --- | --- | --- | --- | --- |
 | 0001 | UNAUTHORIZED | 1 | NOT_APPLIED | JWT invalid, expired, or missing in authenticated mode |
-| 0005 | BUSY | 5 | NOT_APPLIED | `max_in_flight` reached for this connection |
+| 0005 | BUSY | 5 | NOT_APPLIED | `max_in_flight` reached for this connection, or no room in the broker's transport buffers, or replies that this connection has not read while those buffers are full |
 | 0008 | BAD_REQUEST | 8 | NOT_APPLIED | `CONNECT_REJECTED` for a malformed `CONNECT` (header labels, body, or a repeat); also the shared protocol-block bad-request slot |
 | 0010 | UNSUPPORTED | 10 | NOT_APPLIED | Unknown verb id, reserved flag set, or capability not negotiated |
 | 0050 | VERSION_MISMATCH | 10 | NOT_APPLIED | No wire version in common (`CONNECT_REJECTED`) |
