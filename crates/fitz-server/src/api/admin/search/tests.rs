@@ -921,3 +921,49 @@ async fn should_read_a_scheme_in_any_case_as_its_domain() {
     // Assert
     assert_eq!(names(&body), ["1:prod/orders/job"]);
 }
+
+#[test]
+fn should_link_each_name_so_that_one_decoding_gives_it_back() {
+    // Arrange
+    let names = [
+        "a b",
+        "a+b",
+        "100%",
+        "a%2Fb",
+        "a?b",
+        "a#b",
+        "a\\b",
+        "a/b",
+        "héllo 世界",
+    ];
+    let domains = [
+        "kv", "stream", "notice", "queue", "rpc", "lease", "schedule",
+    ];
+
+    // Act
+    let wrong: Vec<_> = domains
+        .iter()
+        .flat_map(|domain| names.iter().map(move |name| (*domain, *name)))
+        .filter(|(domain, name)| {
+            let segments = [
+                (*name).to_string(),
+                (*name).to_string(),
+                (*name).to_string(),
+            ];
+            let href = super::name_href(domain, &segments);
+            let decoded: Vec<_> = href
+                .split('/')
+                .skip(2)
+                .map(|segment| {
+                    percent_encoding::percent_decode_str(segment)
+                        .decode_utf8_lossy()
+                        .into_owned()
+                })
+                .collect();
+            decoded != segments || href.contains(['+', '?', '#', '\\', ' '])
+        })
+        .collect();
+
+    // Assert
+    assert_eq!(wrong, Vec::<(&str, &str)>::new());
+}
