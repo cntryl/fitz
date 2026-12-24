@@ -94,6 +94,8 @@ impl QueueActor {
         response_bytes_remaining: &mut usize,
         message_wire_overhead_bytes: usize,
     ) -> (QueueResponse, bool) {
+        // Refuses a time that does not fit before anything is written. The
+        // leases get their end after the last write.
         let now = self.clock.now_instant();
         let now_epoch_ms = self.clock.now_epoch_ms();
         let (expires_at, expires_at_epoch_ms) =
@@ -363,7 +365,7 @@ impl QueueActor {
         }
     }
 
-    fn inflight_expiration(
+    pub(super) fn inflight_expiration(
         now: Instant,
         now_epoch_ms: u64,
         inflight_seconds: u64,
@@ -422,11 +424,8 @@ impl QueueActor {
         token: u64,
         inflight_seconds: u64,
     ) -> QueueResponse {
-        let now = self.clock.now_instant();
-        let now_epoch_ms = self.clock.now_epoch_ms();
-
         // Check if message is inflight
-        let Some(inflight) = self.inflight.get_mut(&id) else {
+        let Some(inflight) = self.inflight.get(&id) else {
             return self.response_without_lease(id);
         };
 
@@ -436,57 +435,12 @@ impl QueueActor {
         }
 
         // Check if already expired
-        if inflight.expires_at <= now {
+        if inflight.expires_at <= self.clock.now_instant() {
             self.handle_inflight_expired(id);
             return QueueResponse::InflightExpired;
         }
 
-        // Extend expiration
-        let Some(new_expires_at) = now.checked_add(Duration::from_secs(inflight_seconds)) else {
-            return QueueResponse::BadRequest {
-                reason: "inflight_seconds is too large".to_string(),
-            };
-        };
-        let Some(inflight_duration_ms) = inflight_seconds.checked_mul(1_000) else {
-            return QueueResponse::BadRequest {
-                reason: "inflight_seconds is too large".to_string(),
-            };
-        };
-        let Some(inflight_expires_at_ms) = now_epoch_ms.checked_add(inflight_duration_ms) else {
-            return QueueResponse::BadRequest {
-                reason: "inflight_seconds is too large".to_string(),
-            };
-        };
-        let Some(inflight_epoch) = inflight.inflight_epoch.checked_add(1) else {
-            return QueueResponse::Error {
-                message: "queue inflight epoch exhausted".to_string(),
-            };
-        };
-        inflight.inflight_epoch = inflight_epoch;
-        inflight.expires_at = new_expires_at;
-        inflight.expires_at_epoch_ms = inflight_expires_at_ms;
-
-        // Schedule new timer (old timer will be ignored when it fires)
-        self.timers.push(Reverse(InflightExpiry {
-            id,
-            inflight_epoch,
-            expires_at: new_expires_at,
-            expires_at_ms: inflight_expires_at_ms,
-        }));
-        self.update_cached_inflight_metadata(
-            id,
-            inflight_epoch,
-            Some(token),
-            Some(inflight_expires_at_ms),
-            Some(now_epoch_ms),
-        );
-
-        // Update deadline cache if this expiration is sooner
-        if new_expires_at < self.next_expiration_deadline {
-            self.next_expiration_deadline = new_expires_at;
-        }
-
-        QueueResponse::Extended
+        self.restart_lease(id, inflight_seconds)
     }
 
     /// Handle session-bound acknowledge operation

@@ -4,6 +4,7 @@
 use super::actor_delivery::decode_routed_reserve_response;
 use super::client_bench::*;
 use super::*;
+use crate::domain::actor::recovery_store::QueueStore;
 use crate::domain::QueueActor;
 
 /// Enqueue one message and take it again, so that only the name is left.
@@ -449,4 +450,52 @@ fn should_wake_a_wildcard_worker_when_a_large_message_expires() {
 
     // Assert
     assert_got_the_small_message(&wildcard);
+}
+
+/// The write for the second queue waits for longer than the lease that the
+/// request got from the first one.
+#[test]
+fn should_give_each_lease_its_full_time_when_a_later_queue_waits_for_storage() {
+    // Arrange
+    let bench = Bench::new();
+    let client = bench.client(2);
+    let routes = ["queue://acme/jobs/a", "queue://acme/jobs/b"];
+    let clocks = routes.map(|route| bench.install_clocked_actor(route));
+    for route in routes {
+        bench.call(&client, ENQUEUE, encode_queue_send(route, b"x"));
+    }
+    let stalled = clocks.clone();
+    bench.sink.inspect_family_for_tests(bench.family, |_| {
+        QueueStore::during_next_commit_for_tests(|| {
+            QueueStore::during_next_commit_for_tests(move || {
+                for clock in stalled {
+                    clock.advance(Duration::from_secs(40));
+                }
+            });
+        });
+    });
+    let reply = bench.call(&client, RESERVE, encode_queue_reserve(ANY, 30, 2));
+
+    // Act
+    let leases = [29, 2].map(|seconds| {
+        for clock in &clocks {
+            clock.advance(Duration::from_secs(seconds));
+        }
+        routes.map(|route| leases_after_due_work(&bench, route))
+    });
+
+    // Assert
+    assert_eq!(reserved_routes(&reply), routes);
+    assert_eq!(leases, [[1, 1], [0, 0]]);
+}
+
+fn leases_after_due_work(bench: &Bench, route: &str) -> usize {
+    let key = bench.key(route);
+    bench
+        .sink
+        .inspect_family_for_tests(bench.family, move |state| {
+            let mut queue = state.actor_registry.get_mut(&key).expect("queue in memory");
+            queue.actor.process_due_work();
+            queue.actor.live_counts().inflight
+        })
 }

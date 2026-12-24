@@ -55,7 +55,7 @@ impl QueueFamilyState {
                 return ReserveOutcome {
                     scan_unfinished: batch.messages.is_empty(),
                     state_changed: true,
-                    response: batch.into_response(),
+                    response: self.answer_with(batch),
                 };
             }
             let next = self
@@ -102,13 +102,29 @@ impl QueueFamilyState {
         let response = if batch.messages.is_empty() {
             self.empty_reserve_response(&request.selector)
         } else {
-            batch.into_response()
+            self.answer_with(batch)
         };
         ReserveOutcome {
             scan_unfinished: false,
             state_changed,
             response,
         }
+    }
+
+    /// Storage can have held up the queues that came last, while the leases from
+    /// the first ones went on, so those start again.
+    fn answer_with(&mut self, batch: RoutedBatch) -> QueueResponse {
+        let queues = batch
+            .messages
+            .chunk_by(|left, right| left.route == right.route);
+        for taken in queues {
+            let key = QueueKey::from_route(self.route_family, &taken[0].route);
+            if let Some(mut warm) = key.and_then(|key| self.actor_registry.get_mut(&key)) {
+                let messages = taken.iter().map(|routed| &routed.message);
+                warm.actor.restart_late_leases(messages);
+            }
+        }
+        batch.into_response()
     }
 
     /// Answer a waiting wildcard RESERVE from the queue that got a message.

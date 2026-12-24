@@ -91,9 +91,20 @@ impl QueueActor {
                 live.push(item);
             }
         }
+        // The writes above can have waited for storage, and a worker has the
+        // lease only from now on.
+        let now = self.clock.now_instant();
+        let now_epoch_ms = self.clock.now_epoch_ms();
         let mut messages = Vec::with_capacity(live.len());
-        for item in live {
+        for mut item in live {
             let id = item.message.id;
+            // The request was refused at its start if its time does not fit.
+            if let Ok((expires_at, expires_at_epoch_ms)) =
+                Self::inflight_expiration(now, now_epoch_ms, item.message.inflight_seconds)
+            {
+                item.inflight.expires_at = expires_at;
+                item.inflight.expires_at_epoch_ms = expires_at_epoch_ms;
+            }
             self.undelivered_attempts.remove(&id);
             self.cache_record(id, item.record);
             self.update_cached_inflight_metadata(

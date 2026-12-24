@@ -5,7 +5,7 @@ use super::super::recovery_store::QueueStore;
 use super::*;
 use cntryl_midge::MidgeError;
 
-fn actor(clock: &MockClock, max_attempts: Option<u32>) -> QueueActor {
+pub(super) fn actor(clock: &MockClock, max_attempts: Option<u32>) -> QueueActor {
     let mut key = unique_queue_key("dead-letter-admission");
     key.family = RouteFamily::new(1);
     QueueActor::with_clock(
