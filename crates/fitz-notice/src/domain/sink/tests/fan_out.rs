@@ -171,7 +171,7 @@ fn should_refuse_a_publish_when_the_backlog_is_full() {
         let router = Arc::new(Router::new());
         let (blocked, entered, _release) = blocked_session();
         router.register(address.clone(), blocked);
-        let backlog = NoticeBacklog::new(Arc::default(), 1);
+        let backlog = NoticeBacklog::new(Arc::default());
         let worker = NoticeDeliveryWorker::spawn(router, family, backlog, None).expect("worker");
         assert!(worker.accept(job_for(&address, 1, &Bytes::new())));
         let in_progress = entered.recv_timeout(Duration::from_secs(10));
@@ -199,12 +199,13 @@ fn should_refuse_a_publish_when_the_backlog_is_full() {
     assert_eq!(oversized, [true, false], "nothing waited before it");
 }
 
-/// A busy family uses all the room that is free, but a quiet one still gets its
-/// share when nothing is left.
+/// The number of families does not matter, only how many of them are busy.
 #[test]
-fn should_accept_the_share_of_a_quiet_family_when_a_busy_one_fills_the_broker() {
+fn should_accept_a_large_burst_of_a_quiet_family_when_a_busy_one_holds_all_it_can() {
+    const FAMILIES: u32 = 64;
+
     // Arrange
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::with_families(FAMILIES);
     let (blocked, entered, _release) = blocked_session();
     let large = vec![0; 1024 * 1024];
     let mut accepted_while_blocked = |family| {
@@ -220,7 +221,7 @@ fn should_accept_the_share_of_a_quiet_family_when_a_busy_one_fills_the_broker() 
     };
 
     // Act
-    let accepted = [1, 2].map(&mut accepted_while_blocked);
+    let accepted = [1, FAMILIES].map(&mut accepted_while_blocked);
 
     // Assert
     assert_eq!(accepted, [64, 32]);
@@ -247,7 +248,7 @@ fn should_release_the_incoming_frame_while_a_publish_waits() {
     let router = Arc::new(Router::new());
     let (blocked, entered, _release) = blocked_session();
     router.register(address.clone(), blocked);
-    let backlog = NoticeBacklog::new(Arc::default(), 1);
+    let backlog = NoticeBacklog::new(Arc::default());
     let worker = NoticeDeliveryWorker::spawn(router, family, backlog, None).expect("worker");
     assert!(worker.accept(job_for(&address, 1, &Bytes::new())));
     let in_progress = entered.recv_timeout(Duration::from_secs(10));
