@@ -2,8 +2,8 @@
 
 use super::{
     decode_cached_response, encode_cached_response, obs, Clock, DlqReason, Duration, Inflight,
-    InflightExpiry, Instant, MessageId, PersistedIndexMutationPlan, QueueActor, QueueRecord,
-    QueueResponse, QueueState, Reverse,
+    InflightExpiry, Instant, MessageId, PersistedIndexMutationPlan, QueueActor, QueueCommit,
+    QueueRecord, QueueResponse, QueueState, Reverse,
 };
 #[cfg(any(test, feature = "test-support", feature = "benchkit"))]
 use super::{FxBuildHasher, HashMap, HashSet, PersistedReadyMutation, ReadyRange, VecDeque};
@@ -45,8 +45,6 @@ struct AckBatchDelete {
     id: MessageId,
     dedup_key: DedupKey,
     index_plan: PersistedIndexMutationPlan,
-    header_key: Vec<u8>,
-    body_key: Vec<u8>,
 }
 
 impl QueueActor {
@@ -333,10 +331,16 @@ impl QueueActor {
                 super::recovery_store::QueueTransactionMode::ReadWrite,
             )
             .map_err(|error| format!("Failed to begin ready diversion for {id}: {error:?}"))?;
-        self.write_dead_letter_record(&mut txn, id, &record)?;
-        self.write_index_mutation_plan(&mut txn, id, index_plan, Some(&record))?;
+        let prepare = |txn: &mut super::recovery_store::QueueTransaction| {
+            self.write_dead_letter_record(txn, id, &record)?;
+            self.write_index_mutation_plan(txn, id, index_plan, Some(&record))
+        };
+        prepare(&mut txn)?;
         txn.commit()
-            .map_err(|error| format!("Failed to commit ready diversion for {id}: {error:?}"))?;
+            .or_else(|error| {
+                self.retry_without_trace_contexts(&error, QueueCommit::Reserve, prepare)
+            })
+            .map_err(|error| format!("Failed to commit ready diversion for {id}: {error}"))?;
 
         let popped = self.pop_ready();
         debug_assert_eq!(popped, Some(id));
@@ -672,8 +676,6 @@ impl QueueActor {
                     staged_delayed_count: staged_delayed.len(),
                     staged_next_delayed_visibility,
                 },
-                header_key: self.cached_header_key(id),
-                body_key: self.cached_body_key(id),
             });
         }
 
@@ -758,11 +760,8 @@ impl QueueActor {
         id: MessageId,
         index_plan: PersistedIndexMutationPlan,
     ) -> Result<(), super::mutation_storage::QueueMutationError> {
-        let header_key = self.cached_header_key(id);
-        let body_key = self.cached_body_key(id);
-
         self.commit_ack_with_admission_retry(|txn| {
-            Self::delete_record(txn, header_key.clone(), body_key.clone())
+            self.delete_record(txn, id)
                 .map_err(|error| format!("Failed to delete message {id} in txn: {error}"))?;
             self.write_index_mutation_plan(txn, id, index_plan, None)
         })
@@ -787,13 +786,12 @@ impl QueueActor {
     ) -> Result<(), super::mutation_storage::QueueMutationError> {
         self.commit_ack_with_admission_retry(|txn| {
             for delete in deletes {
-                Self::delete_record(txn, delete.header_key.clone(), delete.body_key.clone())
-                    .map_err(|error| {
-                        format!(
-                            "Failed to delete message {} in queue ack batch tx: {error}",
-                            delete.id
-                        )
-                    })?;
+                self.delete_record(txn, delete.id).map_err(|error| {
+                    format!(
+                        "Failed to delete message {} in queue ack batch tx: {error}",
+                        delete.id
+                    )
+                })?;
                 self.write_index_mutation_plan(txn, delete.id, delete.index_plan, None)?;
             }
             Ok(())

@@ -33,6 +33,7 @@ pub(crate) struct QueueTransaction {
     engine: fitz_storage::storage::FitzStorageEngine,
     family: u32,
     read_only: bool,
+    leaves_out_trace_contexts: bool,
     writes: unsettled_writes::WriteTracker,
     stall: StorageStall,
 }
@@ -57,6 +58,7 @@ pub struct QueueStoreError {
 std::thread_local! {
     static FAIL_NEXT_FLUSH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static NEXT_COMMIT_ERROR: std::cell::RefCell<Option<cntryl_midge::MidgeError>> = const { std::cell::RefCell::new(None) };
+    static UNREADABLE_KEY: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) };
     static NEXT_COMMIT_ERROR_AFTER_APPLY: std::cell::RefCell<Option<cntryl_midge::MidgeError>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -104,6 +106,25 @@ impl QueueStoreError {
     /// True when the commit failed because storage admission stayed closed.
     pub(super) fn is_admission_pressure(&self, family: u32) -> bool {
         self.admission_stalled || self.is_l0_admission_rejection(family)
+    }
+
+    /// Whether storage had no room for the write just now. It applied nothing.
+    pub(super) fn is_out_of_room(&self, family: u32) -> bool {
+        use fitz_storage::storage::write_admission::is_memory_admission_rejection;
+
+        self.is_l0_admission_rejection(family)
+            || self
+                .midge_error
+                .as_ref()
+                .is_some_and(|error| is_memory_admission_rejection(error, family))
+    }
+
+    /// Whether storage never accepts a transaction of this size. It applied
+    /// nothing.
+    pub(super) fn is_too_large(&self) -> bool {
+        self.midge_error
+            .as_ref()
+            .is_some_and(fitz_storage::storage::write_admission::is_transaction_size_rejection)
     }
 
     pub(super) fn is_timeout(&self) -> bool {
@@ -171,6 +192,7 @@ impl QueueStore {
                 engine: self.engine.clone(),
                 family,
                 read_only,
+                leaves_out_trace_contexts: false,
                 writes: self.writes.clone(),
                 stall: self.stall.clone(),
             })
@@ -230,6 +252,11 @@ impl QueueStore {
         NEXT_COMMIT_ERROR_AFTER_APPLY.with(|cell| *cell.borrow_mut() = Some(error));
     }
 
+    #[cfg(test)]
+    pub(crate) fn fail_reads_of_for_tests(key: Vec<u8>) {
+        UNREADABLE_KEY.set(Some(key));
+    }
+
     /// This queue cannot be loaded any more.
     #[cfg(test)]
     pub(crate) fn remove_id_reservation_for_tests(&self, key: &QueueKey) {
@@ -274,7 +301,21 @@ impl From<fitz_storage::storage::FitzStorageEngine> for QueueStore {
 }
 
 impl QueueTransaction {
+    /// Write no trace contexts, because storage found them too large.
+    pub(super) fn leave_out_trace_contexts(&mut self) {
+        self.leaves_out_trace_contexts = true;
+    }
+
+    pub(super) fn leaves_out_trace_contexts(&self) -> bool {
+        self.leaves_out_trace_contexts
+    }
+
     pub(super) fn get(&self, key: &[u8]) -> Result<Option<Bytes>, QueueStoreError> {
+        #[cfg(test)]
+        if UNREADABLE_KEY.with_borrow(|unreadable| unreadable.as_deref() == Some(key)) {
+            let error = cntryl_midge::MidgeError::Internal("Injected read failure".to_string());
+            return Err(QueueStoreError::from_midge(error));
+        }
         self.inner.get(key).map_err(QueueStoreError::from_midge)
     }
 
@@ -401,6 +442,14 @@ impl QueueTransaction {
         }))
     }
 
+    pub(super) fn has_rows(&self, prefix: &[u8]) -> Result<bool, QueueStoreError> {
+        let first = Query::new().prefix(Bytes::copy_from_slice(prefix)).limit(1);
+        self.inner
+            .count_scan(&first)
+            .map(|count| count != 0)
+            .map_err(QueueStoreError::from_midge)
+    }
+
     fn collect_prefix_keys(
         &self,
         prefix: Bytes,
@@ -419,6 +468,7 @@ pub(super) struct QueuePersistence {
     pub store: QueueStore,
     pub recovery: Arc<QueueRecoveryStore>,
     pub body_key_prefix: Vec<u8>,
+    pub trace_context_key_prefix: Vec<u8>,
 }
 
 impl QueuePersistence {
@@ -427,6 +477,7 @@ impl QueuePersistence {
         Self {
             recovery: Arc::new(QueueRecoveryStore::new(store.clone(), key.clone())),
             body_key_prefix: QueueActor::body_key_prefix(key),
+            trace_context_key_prefix: QueueActor::trace_context_key_prefix(key),
             store,
         }
     }

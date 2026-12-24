@@ -62,6 +62,16 @@ A client that negotiates the
 [`trace_context`](../clients/spec/extension-registry.md#trace_context)
 capability has its operation spans joined to its own trace.
 
+Queue messages and Stream events keep the trace context they were sent with.
+RESERVE, READ and Stream NOTIFY return it to clients that negotiated the
+capability, also when the broker exports no traces itself. A consumer should
+link its span to that context and not continue the trace, because a message or
+event can be handled much later and more than once. The broker's own RESERVE and
+READ spans have no link to it. The value is never logged and never shown in the
+admin API. Each stored one takes up to 1,024 bytes and a small row of its own;
+messages and events without one take no additional space. The reported size of a
+stream does not include it.
+
 At the default log filter, spans and metrics carry no keys, values, message
 bodies, credentials, or (unless opted in) concrete routes. Broker log events are
 not exported as span events; Midge's are. Spans carry `thread.id` and

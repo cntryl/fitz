@@ -86,11 +86,7 @@ impl QueueActor {
             self.queue_key.family.id(),
             super::recovery_store::QueueTransactionMode::ReadWrite,
         )?;
-        Self::delete_record(
-            &mut txn,
-            self.cached_header_key(id),
-            self.cached_body_key(id),
-        )?;
+        self.delete_record(&mut txn, id)?;
         self.write_index_mutation_plan(&mut txn, id, plan, None)?;
         if let Some(dead_lettered_at) = self.persisted_dlq.get(&id) {
             txn.delete(self.dlq_index_key(*dead_lettered_at, id))?;

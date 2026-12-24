@@ -502,5 +502,6 @@ mod sink_dispatch;
 mod snapshot;
 mod snapshot_filters;
 mod tail_cursor;
+mod trace_contexts;
 mod unknown_commits;
 mod watermark_wiring;

@@ -147,6 +147,7 @@ fn delete_namespace(
         KeyPrefix::Resource,
         KeyPrefix::CompactResourcePage,
         KeyPrefix::ResourceDiscriminator,
+        KeyPrefix::EventTraceContext,
     ] {
         delete_prefix(
             transaction,

@@ -39,6 +39,7 @@ impl StreamFamilyState {
 
             let selector = job.selector.clone();
             let notify_payload = job.notify_payload.clone();
+            let trace_context = job.trace_context.clone();
             let ids = self
                 .subscriptions
                 .ids(&selector)
@@ -56,6 +57,7 @@ impl StreamFamilyState {
                     job.event.event.family_id,
                     &job.event.event.route,
                     &notify_payload,
+                    trace_context.as_ref(),
                 );
                 #[cfg(feature = "benchkit")]
                 crate::stream_dispatch::record(job.event.dispatch_started);
@@ -88,12 +90,19 @@ fn route_notification(
     family_id: fitz_core::runtime::routing::RouteFamily,
     route: &fitz_core::runtime::routing::Route,
     payload: &bytes::Bytes,
+    trace_context: Option<&bytes::Bytes>,
 ) -> bool {
     #[cfg(test)]
     let notify = {
         let mut encoder = fitz_core::protocol::payload_codec::PayloadEncoder::with_capacity(256);
         let payload =
             crate::wire::stream_codec::encode_notify_into(&mut encoder, id, route, payload);
+        let payload = super::test_payload(
+            609,
+            &payload,
+            fitz_core::protocol::wire3::extensions::TRACE_CONTEXT_FIELD_ID,
+            trace_context,
+        );
         fitz_core::protocol::FrameContext::new(
             subscriber.session_id,
             fitz_core::protocol::frame::ChannelId::Sub,
@@ -109,7 +118,8 @@ fn route_notification(
         id,
         route.clone(),
         payload.clone(),
-    );
+    )
+    .with_trace_context(trace_context.cloned());
     router
         .route(Envelope::new(subscriber.subscriber.clone(), notify))
         .is_ok()

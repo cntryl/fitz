@@ -38,6 +38,8 @@ struct StageBudget {
     jobs: Budget,
     targets: Budget,
     bytes: Budget,
+    /// The jobs whose trace context counts in `bytes`.
+    traced: BTreeSet<u64>,
 }
 
 impl StageBudget {
@@ -46,6 +48,7 @@ impl StageBudget {
             jobs: Budget::new(MAX_STAGE_JOBS),
             targets: Budget::new(MAX_STAGE_TARGETS),
             bytes,
+            traced: BTreeSet::new(),
         }
     }
 
@@ -55,6 +58,32 @@ impl StageBudget {
             targets: self.targets.reserve(targets)?,
             bytes: self.bytes.reserve(bytes)?,
         })
+    }
+
+    /// Reserve room for a job, if necessary that of the trace contexts of
+    /// waiting `jobs`, the newest first. A notification must not be lost for
+    /// optional data.
+    fn reserve_before_trace_contexts(
+        &mut self,
+        targets: usize,
+        bytes: usize,
+        jobs: &mut HashMap<u64, DeliveryJob>,
+    ) -> Option<StageReservation> {
+        let job = self.jobs.reserve(1)?;
+        let targets = self.targets.reserve(targets)?;
+        loop {
+            if let Some(bytes) = self.bytes.reserve(bytes) {
+                return Some(StageReservation {
+                    _job: job,
+                    targets,
+                    bytes,
+                });
+            }
+            let newest = self.traced.pop_last()?;
+            jobs.get_mut(&newest)
+                .expect("traced index references a live job")
+                .give_up_trace_context();
+        }
     }
 }
 
@@ -70,6 +99,7 @@ pub(super) struct DeliveryJob {
     pub(super) cutoff: u64,
     pub(super) cursor: u64,
     pub(super) notify_payload: bytes::Bytes,
+    pub(super) trace_context: Option<bytes::Bytes>,
     parked_at: Option<(VisibilityScope, u64)>,
     immediate: bool,
     reservation: StageReservation,
@@ -83,6 +113,12 @@ impl DeliveryJob {
 
     pub(super) fn remaining(&self) -> usize {
         self.reservation.targets.amount()
+    }
+
+    fn give_up_trace_context(&mut self) {
+        if let Some(value) = self.trace_context.take() {
+            self.reservation.bytes.release(value.len());
+        }
     }
 }
 
@@ -129,12 +165,20 @@ impl DeliveryQueue {
         parked_at: Option<(VisibilityScope, u64)>,
     ) -> bool {
         let budget = if parked_at.is_some() {
-            &self.parked_budget
+            &mut self.parked_budget
         } else {
-            &self.ready_budget
+            &mut self.ready_budget
         };
-        let Some(reservation) = budget.reserve(targets, reserved_job_bytes(&event, &selector))
-        else {
+        let bytes = reserved_job_bytes(&event, &selector);
+        let mut trace_context = event.event.trace_context.clone();
+        let mut reservation = trace_context
+            .as_ref()
+            .and_then(|value| budget.reserve(targets, bytes + value.len()));
+        if reservation.is_none() {
+            trace_context = None;
+            reservation = budget.reserve_before_trace_contexts(targets, bytes, &mut self.jobs);
+        }
+        let Some(reservation) = reservation else {
             return false;
         };
         let Some(id) = self.next_job.checked_add(1) else {
@@ -144,6 +188,9 @@ impl DeliveryQueue {
             return false;
         };
         self.next_job = id;
+        if trace_context.is_some() {
+            budget.traced.insert(id);
+        }
         if let Some((scope, offset)) = &parked_at {
             self.parked
                 .entry(scope.clone())
@@ -163,6 +210,7 @@ impl DeliveryQueue {
                 cutoff,
                 cursor: 0,
                 notify_payload,
+                trace_context,
                 parked_at,
                 immediate,
                 reservation,
@@ -190,6 +238,9 @@ impl DeliveryQueue {
                     .reserve(job.remaining(), job.reservation.bytes.amount())
                 {
                     job.reservation = reservation;
+                    if self.parked_budget.traced.remove(&id) {
+                        self.ready_budget.traced.insert(id);
+                    }
                 }
                 job.parked_at = None;
                 job.selector.clone()
@@ -270,6 +321,8 @@ impl DeliveryQueue {
 
     pub(super) fn remove(&mut self, id: u64) {
         let job = self.jobs.remove(&id).expect("remove a live job");
+        self.ready_budget.traced.remove(&id);
+        self.parked_budget.traced.remove(&id);
         let selector = job.selector.clone();
         if let Some((scope, offset)) = job.parked_at {
             remove_index_entry(&mut self.parked, &scope, &(offset, id));
@@ -496,6 +549,113 @@ mod tests {
         assert_eq!(first, Some(1));
         assert_eq!(second, Some(2));
         assert_eq!(parked_bytes_after_promotion, event_size);
+    }
+
+    fn traced_event() -> Arc<CommitEvent> {
+        let mut event = Arc::into_inner(event(1)).expect("sole owner");
+        event.event.trace_context = Some(bytes::Bytes::from_static(&[7; 100]));
+        Arc::new(event)
+    }
+
+    /// Enqueue an event with a trace context into a ready budget of `bytes`.
+    fn enqueue_traced(bytes: usize) -> (bool, Option<bytes::Bytes>) {
+        let budgets = SharedDeliveryBudgets {
+            ready: Budget::new(bytes),
+            parked: Budget::new(bytes),
+        };
+        let mut queue = DeliveryQueue::new(&budgets);
+        let accepted = queue.enqueue(traced_event(), Arc::from("a"), 1, 1, 1, None);
+        let trace_context = queue
+            .next_ready()
+            .and_then(|(_, _, job)| job.trace_context.clone());
+        (accepted, trace_context)
+    }
+
+    #[test]
+    fn should_count_the_trace_context_of_a_job_in_the_byte_budget() {
+        // Arrange
+        let bytes = reserved_job_bytes(&traced_event(), "a") + 100;
+
+        // Act
+        let (accepted, trace_context) = enqueue_traced(bytes);
+
+        // Assert
+        assert!(accepted);
+        assert_eq!(trace_context.map(|value| value.len()), Some(100));
+    }
+
+    #[test]
+    fn should_deliver_without_the_trace_context_when_the_byte_budget_is_full() {
+        // Arrange
+        let bytes = reserved_job_bytes(&traced_event(), "a") + 99;
+
+        // Act
+        let (accepted, trace_context) = enqueue_traced(bytes);
+
+        // Assert
+        assert!(accepted);
+        assert_eq!(trace_context, None);
+    }
+
+    #[test]
+    fn should_accept_a_job_in_the_room_of_a_waiting_trace_context() {
+        // Arrange
+        let selector: Arc<str> = Arc::from("a");
+        let bytes = 3 * reserved_job_bytes(&event(1), &selector);
+        let budgets = SharedDeliveryBudgets {
+            ready: Budget::new(bytes),
+            parked: Budget::new(0),
+        };
+        let mut queue = DeliveryQueue::new(&budgets);
+
+        // Act
+        let accepted = [traced_event(), event(2), event(3)]
+            .map(|event| queue.enqueue(event, selector.clone(), 1, 1, 1, None));
+
+        // Assert
+        assert_eq!(accepted, [true; 3]);
+        let (_, _, first) = queue.next_ready().expect("the first job");
+        assert_eq!(first.trace_context, None);
+    }
+
+    #[test]
+    fn should_keep_a_waiting_trace_context_when_another_limit_is_reached() {
+        // Arrange
+        let mut queue = DeliveryQueue::new(&SharedDeliveryBudgets::default());
+        let selector: Arc<str> = Arc::from("a");
+        assert!(queue.enqueue(traced_event(), selector.clone(), 1, 1, 1, None));
+
+        // Act
+        let accepted = queue.enqueue(event(2), selector, 1, 1, MAX_STAGE_TARGETS, None);
+
+        // Assert
+        assert!(!accepted);
+        let (_, _, first) = queue.next_ready().expect("the first job");
+        assert!(first.trace_context.is_some());
+    }
+
+    #[test]
+    fn should_accept_a_job_in_the_room_of_a_promoted_trace_context() {
+        // Arrange
+        let selector: Arc<str> = Arc::from("stream://bench/events/*");
+        let bytes = 2 * reserved_job_bytes(&event(1), &selector);
+        let budgets = SharedDeliveryBudgets {
+            ready: Budget::new(bytes),
+            parked: Budget::new(bytes),
+        };
+        let mut queue = DeliveryQueue::new(&budgets);
+        let scope = VisibilityScope::Area("bench".to_owned(), "events".to_owned());
+        let parked_at = Some((scope.clone(), 1));
+        assert!(queue.enqueue(traced_event(), selector.clone(), 1, 1, 1, parked_at));
+        queue.promote(&scope, 1);
+
+        // Act
+        let accepted = queue.enqueue(event(2), selector, 1, 1, 1, None);
+
+        // Assert
+        assert!(accepted);
+        assert_eq!(budgets.parked_bytes(), 0);
+        assert_eq!(budgets.ready.used(), bytes);
     }
 
     #[test]

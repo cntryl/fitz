@@ -80,6 +80,9 @@ pub enum KeyPrefix {
     PayloadBlob = 0xF0,
     /// Family-level receipt for the retained Stream row formats scrubbed at activation.
     ValidationReceipt = 0x1A,
+    /// Optional trace context of an event: `[RF][realm][area][resource][resource_offset]`.
+    /// Fitz 0.5.4 and older ignore this prefix.
+    EventTraceContext = 0x1B,
 }
 
 impl TryFrom<u8> for KeyPrefix {
@@ -113,6 +116,7 @@ impl TryFrom<u8> for KeyPrefix {
             0x18 => Ok(Self::DropReclamation),
             0x19 => Ok(Self::DropRevision),
             0x1A => Ok(Self::ValidationReceipt),
+            0x1B => Ok(Self::EventTraceContext),
             0xE4 => Ok(Self::CompactAreaPage),
             0xE8 => Ok(Self::CompressedCompactRealmPage),
             0xEA => Ok(Self::CompactResourcePage),
@@ -426,11 +430,34 @@ pub fn encode_resource_discriminator_key(
     resource: &str,
     resource_offset: u64,
 ) -> Vec<u8> {
-    let mut encoder = stream_kind_encoder(
-        realm,
+    resource_sidecar_key(
         KeyPrefix::ResourceDiscriminator,
-        area.len() + resource.len() + 10,
-    );
+        (realm, area, resource),
+        resource_offset,
+    )
+}
+
+/// Encodes the key of an event's optional trace context.
+#[must_use]
+pub fn encode_event_trace_context_key(
+    realm: &str,
+    area: &str,
+    resource: &str,
+    resource_offset: u64,
+) -> Vec<u8> {
+    resource_sidecar_key(
+        KeyPrefix::EventTraceContext,
+        (realm, area, resource),
+        resource_offset,
+    )
+}
+
+fn resource_sidecar_key(
+    kind: KeyPrefix,
+    (realm, area, resource): (&str, &str, &str),
+    resource_offset: u64,
+) -> Vec<u8> {
+    let mut encoder = stream_kind_encoder(realm, kind, area.len() + resource.len() + 10);
     storage_key::encode_segment_into(&mut encoder, area);
     storage_key::encode_segment_into(&mut encoder, resource);
     encoder.encode_u64_into(resource_offset);

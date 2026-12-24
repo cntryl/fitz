@@ -238,6 +238,8 @@ impl StreamFamilyRuntime {
                 ingest_metadata: None,
                 mode: crate::domain::protocol::StreamWriteMode::Sync,
             },
+            // A snapshot does not contain trace contexts.
+            &[],
             fence,
         );
         // Also after a failure, because the batch may have been stored.

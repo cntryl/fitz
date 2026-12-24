@@ -4,10 +4,10 @@ use super::{
     IngestMetadata, RealmCounterValue, SessionId, ERR_SESSION_ROUTE_FAMILY_MISMATCH,
 };
 use super::{
-    CommitPromotionFrontierBatchParams, CommitRecordsParams, CommitResponse, GlobalAllocation,
-    GlobalReservation, PendingGlobalReservation, PromotionCommitFailure, ReadResourceParams,
-    ResourceMetaValue, SequenceGuardKey, StreamAdminRecord, StreamReadItem, StreamRecord,
-    StreamStore, StreamStoreError, StreamWriteMode,
+    CommitPromotionFrontierBatchParams, CommitRecordsParams, CommitResponse, EventTraceContext,
+    GlobalAllocation, GlobalReservation, PendingGlobalReservation, PromotionCommitFailure,
+    ReadResourceParams, ResourceMetaValue, SequenceGuardKey, StreamAdminRecord, StreamReadItem,
+    StreamRecord, StreamStore, StreamStoreError, StreamWriteMode,
 };
 
 const MAX_SCOPE_CONFLICT_RETRIES: usize = 8;
@@ -30,7 +30,7 @@ impl StreamStore {
     ) -> Result<CommitResponse, String> {
         let cutoff =
             self.resource_drop_fence(params.family, params.realm, params.area, params.resource)?;
-        self.commit_records_fenced(params, cutoff)
+        self.commit_records_fenced(params, &[], cutoff)
     }
 
     /// Note that storage may still apply a commit of this family.
@@ -106,6 +106,7 @@ impl StreamStore {
                 global: params.global,
                 expected_drop_fence: params.expected_drop_fence,
                 events: params.events,
+                trace_contexts: params.trace_contexts,
                 committed_size_before: params.committed_size_before,
                 ingest_metadata: params.ingest_metadata.clone(),
                 mode: params.mode,
@@ -244,6 +245,8 @@ impl StreamStore {
         Ok(next)
     }
 
+    /// `trace_contexts` belong to some of the events in `params`.
+    ///
     /// # Errors
     ///
     /// Returns an error if layout activation fails, the batch is empty, the
@@ -252,6 +255,7 @@ impl StreamStore {
     pub(crate) fn commit_records_fenced(
         &self,
         params: CommitRecordsParams<'_>,
+        trace_contexts: &[EventTraceContext],
         expected_drop_fence: super::DropFence,
     ) -> Result<CommitResponse, String> {
         self.ensure_layout_activation_for_family(params.family)?;
@@ -316,6 +320,7 @@ impl StreamStore {
                     global: global_reservation,
                     expected_drop_fence,
                     events,
+                    trace_contexts,
                     committed_size_before: resource_meta_before.committed_size_bytes,
                     ingest_metadata: ingest_metadata.clone(),
                     mode,
@@ -580,6 +585,7 @@ impl StreamStore {
             global: global_reservation,
             expected_drop_fence,
             events: &session.staged_events,
+            trace_contexts: &[],
             committed_size_before: resource_meta_before.committed_size_bytes,
             ingest_metadata: session.ingest_metadata.clone(),
             mode,

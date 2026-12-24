@@ -52,12 +52,19 @@ impl QueueActor {
         }
 
         let update_start = Instant::now();
-        if let Err(error) = Self::commit_transaction(txn, QueueCommit::Redelivery) {
+        let commit = QueueCommit::Redelivery;
+        let committed = Self::commit_transaction(txn, commit).or_else(|error| {
+            self.retry_without_trace_contexts(&error, commit, |txn| {
+                self.write_dead_letter_record(txn, id, record)?;
+                self.write_index_mutation_plan(txn, id, index_plan, Some(record))
+            })
+        });
+        if let Err(error) = committed {
             tracing::warn!(
                 queue = ?self.queue_key,
                 route_family = self.queue_key.family.as_u64(),
                 message_id = id.as_u64(),
-                error = ?error,
+                error = %error,
                 "Failed to commit queue DLQ transition"
             );
             self.schedule_inflight_retry(id, inflight);

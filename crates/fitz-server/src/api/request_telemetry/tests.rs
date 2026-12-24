@@ -1,4 +1,7 @@
-use super::{remote_context, MAX_TRACE_CONTEXT_BYTES};
+use super::{begin, remote_context, MAX_TRACE_CONTEXT_BYTES};
+use crate::protocol::frame::ChannelId;
+use crate::protocol::message::MessageType;
+use crate::protocol::mux::ChannelMessage;
 use bytes::Bytes;
 use opentelemetry::trace::TraceContextExt;
 
@@ -49,4 +52,39 @@ fn should_ignore_malformed_or_oversized_values() {
 
     // Assert
     assert_eq!(accepted, 0);
+}
+
+/// Whether the answer to a request may carry stored trace contexts.
+fn accepts_trace_contexts(message_type: u16, negotiated: bool) -> bool {
+    let kind = MessageType::new(message_type);
+    let message = ChannelMessage::new(ChannelId::Pub, kind, Bytes::new());
+    begin(&message, negotiated).is_some_and(|context| context.accepts_trace_contexts)
+}
+
+#[test]
+fn should_accept_stored_trace_contexts_in_answers_to_reserve_or_read_only() {
+    // Arrange
+    let requests = [100, 200, 202, 204, 302, 500, 601, 604, 605, 607];
+
+    // Act
+    let accepting = requests.map(|kind| (kind, accepts_trace_contexts(kind, true)));
+
+    // Assert
+    let accepting: Vec<u16> = accepting
+        .into_iter()
+        .filter_map(|(kind, accepts)| accepts.then_some(kind))
+        .collect();
+    assert_eq!(accepting, [202, 604]);
+}
+
+#[test]
+fn should_not_accept_stored_trace_contexts_given_no_negotiated_capability() {
+    // Arrange
+    let requests = [202, 604];
+
+    // Act
+    let accepting = requests.map(|kind| accepts_trace_contexts(kind, false));
+
+    // Assert
+    assert_eq!(accepting, [false; 2]);
 }

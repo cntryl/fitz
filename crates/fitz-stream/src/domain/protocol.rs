@@ -421,12 +421,24 @@ pub enum StreamClientResponseBody {
 pub struct StreamClientResponse {
     pub meta: ClientFrameMeta,
     pub response: StreamClientResponseBody,
+    /// The `trace_contexts` extension field of an answer to READ.
+    pub trace_contexts: Option<Bytes>,
 }
 
 impl StreamClientResponse {
     #[must_use]
     pub fn new(meta: ClientFrameMeta, response: StreamClientResponseBody) -> Self {
-        Self { meta, response }
+        Self {
+            meta,
+            response,
+            trace_contexts: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_trace_contexts(mut self, trace_contexts: Option<Bytes>) -> Self {
+        self.trace_contexts = trace_contexts;
+        self
     }
 }
 
@@ -438,6 +450,8 @@ pub struct StreamClientNotification {
     pub subscription_id: u64,
     pub route: Route,
     pub payload: Bytes,
+    /// The `trace_context` extension field.
+    pub trace_context: Option<Bytes>,
 }
 
 impl StreamClientNotification {
@@ -454,7 +468,14 @@ impl StreamClientNotification {
             subscription_id,
             route,
             payload,
+            trace_context: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_trace_context(mut self, trace_context: Option<Bytes>) -> Self {
+        self.trace_context = trace_context;
+        self
     }
 }
 
@@ -516,6 +537,9 @@ pub struct CommitSessionResponse {
     pub last_global_offset: u64,
     pub batch_size: usize,
     pub ingest_metadata: Option<IngestMetadata>,
+    /// The trace context of the first event in the batch that has one.
+    #[serde(skip)]
+    pub trace_context: Option<Bytes>,
 }
 
 /// Cursor for resumable streaming reads

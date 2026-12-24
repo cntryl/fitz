@@ -2,6 +2,7 @@ use super::super::{
     storage_key, DomainKeyspace, LexKey, MessageId, QueueActor, QueueKey, QUEUE_KEY_FAMILY_BODY,
     QUEUE_KEY_FAMILY_DELAYED_INDEX, QUEUE_KEY_FAMILY_DLQ_INDEX, QUEUE_KEY_FAMILY_HEADER,
     QUEUE_KEY_FAMILY_INDEX_META, QUEUE_KEY_FAMILY_META, QUEUE_KEY_FAMILY_READY_INDEX,
+    QUEUE_KEY_FAMILY_TRACE_CONTEXT,
 };
 
 impl QueueActor {
@@ -135,6 +136,10 @@ impl QueueActor {
 
     pub(in crate::domain::actor) fn body_key_prefix(queue_key: &QueueKey) -> Vec<u8> {
         Self::prefixed_queue_key(queue_key, QUEUE_KEY_FAMILY_BODY)
+    }
+
+    pub(in crate::domain::actor) fn trace_context_key_prefix(queue_key: &QueueKey) -> Vec<u8> {
+        Self::prefixed_queue_key(queue_key, QUEUE_KEY_FAMILY_TRACE_CONTEXT)
     }
 
     pub(in crate::domain::actor) fn ready_index_prefix(queue_key: &QueueKey) -> Vec<u8> {

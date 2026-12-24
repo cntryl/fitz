@@ -4,8 +4,9 @@
 //! An [`Operation`] owns the server span of one client request. The span ends
 //! when the response is queued for the client, or when the last holder of the
 //! operation is dropped. A [`RequestContext`] pairs it with the caller's
-//! `trace_context` value, which is passed through to live deliveries even when
-//! the broker itself records no spans.
+//! `trace_context` value, which is passed through to live deliveries and stored
+//! with queue messages and stream events even when the broker itself records no
+//! spans.
 
 use bytes::Bytes;
 use parking_lot::Mutex;
@@ -199,11 +200,15 @@ pub struct RequestContext {
     /// The caller's validated `trace_context` field value, unaltered. Present
     /// only when the sending session negotiated the capability.
     pub trace_context: Option<Bytes>,
+    /// Whether the answer may carry the stored `trace_context` of its messages
+    /// or events: the request reads some, and its session negotiated the
+    /// capability.
+    pub accepts_trace_contexts: bool,
 }
 
 impl RequestContext {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.operation.is_none() && self.trace_context.is_none()
+        self.operation.is_none() && self.trace_context.is_none() && !self.accepts_trace_contexts
     }
 }

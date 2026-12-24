@@ -260,6 +260,7 @@ fn should_stop_group_retry_at_the_original_admission_deadline() {
         .into_iter()
         .map(|resource| GroupCommitItem {
             params: params(resource, 0, &events),
+            trace_contexts: &[],
             drop_fence: store
                 .resource_drop_fence(1, "north", "orders", resource)
                 .unwrap(),

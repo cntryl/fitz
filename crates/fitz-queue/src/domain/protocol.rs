@@ -198,12 +198,25 @@ pub enum QueueClientFrame {
 pub struct QueueClientResponse {
     pub meta: ClientFrameMeta,
     pub response: QueueResponse,
+    /// Encoded `trace_contexts` field of a RESERVE answer. The transport edge
+    /// leaves it out for a session that did not negotiate it.
+    pub trace_contexts: Option<Bytes>,
 }
 
 impl QueueClientResponse {
     #[must_use]
     pub fn new(meta: ClientFrameMeta, response: QueueResponse) -> Self {
-        Self { meta, response }
+        Self {
+            meta,
+            response,
+            trace_contexts: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_trace_contexts(mut self, trace_contexts: Option<Bytes>) -> Self {
+        self.trace_contexts = trace_contexts;
+        self
     }
 }
 

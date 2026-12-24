@@ -229,7 +229,8 @@ impl QueueActor {
             self.record_ttl_seconds(record),
         )
         .map_err(|e| format!("Failed to write queue body: {e:?}"))?;
-        Ok(())
+        self.retain_trace_context(txn, id, self.record_ttl_seconds(record))
+            .map_err(|e| format!("Failed to write queue trace context: {e:?}"))
     }
 
     pub(super) fn cache_record_state(&mut self, id: MessageId, record: &QueueRecord) {

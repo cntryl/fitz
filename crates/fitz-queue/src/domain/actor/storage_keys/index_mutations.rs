@@ -1,14 +1,6 @@
 use super::super::{MessageId, PersistedIndexMutationPlan, PersistedReadyMutation, QueueActor};
 
 impl QueueActor {
-    pub(in crate::domain::actor) fn delete_record(
-        txn: &mut super::super::recovery_store::QueueTransaction,
-        header_key: Vec<u8>,
-        body_key: Vec<u8>,
-    ) -> Result<(), super::super::recovery_store::QueueStoreError> {
-        txn.delete(header_key).and_then(|()| txn.delete(body_key))
-    }
-
     pub(in crate::domain::actor) fn staged_ready_count_after_mutation(
         &self,
         mutation: Option<(usize, PersistedReadyMutation)>,

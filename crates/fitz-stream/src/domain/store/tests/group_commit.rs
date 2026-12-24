@@ -33,6 +33,7 @@ fn group<'a>(
         .iter()
         .map(|&(resource, offset, events)| GroupCommitItem {
             params: params(resource, offset, events),
+            trace_contexts: &[],
             drop_fence: store
                 .resource_drop_fence(1, "north", "orders", resource)
                 .unwrap(),

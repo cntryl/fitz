@@ -3,7 +3,7 @@
 
 use super::model::{StreamFamilyState, StreamReadExecution, StreamResourceScope};
 use crate::domain::protocol::{
-    ReadCursor, ReadResponse, ERR_CONCRETE_ROUTE, ERR_RESERVED_NAME_SUFFIX,
+    ReadCursor, ReadResponse, StreamReadItem, ERR_CONCRETE_ROUTE, ERR_RESERVED_NAME_SUFFIX,
 };
 use crate::domain::route_grammar::{classify_stream_route_shape, StreamRouteShape};
 use crate::domain::StreamActor;
@@ -20,6 +20,25 @@ enum ReadScope {
     Area,
     Realm,
     Global,
+}
+
+/// The encoded data of an answer to READ, with the items in it.
+pub(in crate::domain::sink) struct EncodedRead {
+    pub(in crate::domain::sink) data: Vec<u8>,
+    pub(in crate::domain::sink) items: Vec<StreamReadItem>,
+}
+
+impl EncodedRead {
+    fn new(response: ReadResponse, extended: bool) -> Self {
+        Self {
+            data: StreamFamilyState::encode_stream_read_data(
+                &response.items,
+                &response.cursor,
+                extended,
+            ),
+            items: response.items,
+        }
+    }
 }
 
 /// METADATA pattern-head scope byte for `stream://{realm}/{area}/*`.
@@ -264,7 +283,7 @@ impl StreamFamilyState {
     pub(in crate::domain::sink) fn encode_read_response_data(
         &mut self,
         request: StreamReadExecution<'_>,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<EncodedRead, String> {
         let shape = classify_stream_route_shape(request.route.as_str())?;
         let (scope, realm, area, area_filter, resource_filter) = match &shape {
             StreamRouteShape::Resource { realm, area, .. } => {
@@ -297,11 +316,7 @@ impl StreamFamilyState {
             }
             let response =
                 self.execute_read_plan(scope, realm, area, area_filter, resource_filter, &request)?;
-            return Ok(Self::encode_stream_read_data(
-                &response.items,
-                &response.cursor,
-                false,
-            ));
+            return Ok(EncodedRead::new(response, false));
         }
 
         let selector_fingerprint = crate::domain::route_grammar::cursor_fingerprint(
@@ -347,11 +362,7 @@ impl StreamFamilyState {
             selector_fingerprint,
             captured_watermark,
         );
-        Ok(Self::encode_stream_read_data(
-            &response.items,
-            &response.cursor,
-            true,
-        ))
+        Ok(EncodedRead::new(response, true))
     }
 
     pub(in crate::domain::sink) fn encode_last_response_data(

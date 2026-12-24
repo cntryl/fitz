@@ -203,6 +203,12 @@ the remaining bytes of a partial batch stays ready for the next RESERVE
 response. A previously stored body that fits a concrete response but not the
 wildcard metadata overhead remains ready for a concrete reserve.
 
+A session that negotiated capability `5` can get a `trace_contexts` extension
+field with the trace context that each message was enqueued with. It never
+changes which messages are returned. Consumers should link their span to it, not
+continue the trace. See
+[stored trace contexts](extension-registry.md#stored-trace-contexts).
+
 #### EXTEND Request
 
 ```

@@ -280,10 +280,19 @@ impl Envelope {
         self.request.as_ref()?.operation.as_ref()
     }
 
-    /// The caller's `trace_context` value, to pass through to live deliveries.
+    /// The caller's `trace_context` value, to pass through to live deliveries
+    /// or to store with a message or event.
     #[must_use]
     pub fn trace_context(&self) -> Option<&bytes::Bytes> {
         self.request.as_ref()?.trace_context.as_ref()
+    }
+
+    /// Whether the answer may carry stored `trace_context` values.
+    #[must_use]
+    pub fn accepts_trace_contexts(&self) -> bool {
+        self.request
+            .as_ref()
+            .is_some_and(|request| request.accepts_trace_contexts)
     }
 
     /// Enter the request's server span on the thread that does its work.

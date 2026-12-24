@@ -17,7 +17,7 @@ pub use keys_and_models::{
     encode_area_counter_key, encode_area_discriminator_key, encode_compact_area_page_key,
     encode_compact_global_page_key, encode_compact_resource_page_key,
     encode_compressed_compact_realm_page_key, encode_cursor_state_key,
-    encode_family_writer_epoch_key, encode_global_area_posting_key,
+    encode_event_trace_context_key, encode_family_writer_epoch_key, encode_global_area_posting_key,
     encode_global_area_resource_posting_key, encode_global_counter_key,
     encode_global_discriminator_key, encode_global_resource_posting_key,
     encode_global_watermark_key, encode_offset_counter_key, encode_payload_blob_key,

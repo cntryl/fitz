@@ -4,11 +4,13 @@ use super::actor_registry::QueueAccessError;
 use super::model::QueueFamilyState;
 use crate::domain::{QueueActor, QueueKey, QueueResponse};
 use crate::observability as obs;
+use bytes::Bytes;
 use fitz_core::runtime::routing::{Route, RouteFamily};
 use std::time::Instant;
 
 mod pending_reserves;
 mod reserve;
+mod trace_contexts;
 mod wildcard_receive;
 
 #[derive(Clone, Copy)]
@@ -23,11 +25,12 @@ pub(in crate::domain::sink) enum QueueOpKind {
 
 impl QueueFamilyState {
     /// Run every operation except RESERVE, which can take messages from
-    /// several queues and can wait.
+    /// several queues and can wait. `trace_context` is that of the request.
     pub(super) fn dispatch_queue_operation(
         &mut self,
         session_id: u64,
         queue_msg: crate::domain::protocol::QueueMessage,
+        trace_context: Option<Bytes>,
     ) -> QueueResponse {
         use crate::domain::protocol::QueueMessage;
 
@@ -40,7 +43,12 @@ impl QueueFamilyState {
                 ttl_hours,
             } => match Self::queue_key_for_route(family_id, &route) {
                 Ok(key) => self.with_actor_for_operation(&key, |actor| {
-                    actor.handle_send_with_ttl(body, delay_seconds, ttl_hours)
+                    actor.handle_send_with_trace_context(
+                        body,
+                        delay_seconds,
+                        ttl_hours,
+                        trace_context,
+                    )
                 }),
                 Err(response) => response,
             },

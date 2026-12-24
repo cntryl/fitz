@@ -30,7 +30,7 @@ fn send(context: &TestContext, route: &str, frame: &[u8]) {
 }
 
 /// Queue `frames` behind a blocked family actor, in order, then release it.
-fn run_queued(context: &TestContext, frames: &[(&str, Vec<u8>)]) {
+pub(super) fn run_queued(context: &TestContext, frames: &[(&str, Vec<u8>)]) {
     let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
     let (release_tx, release_rx) = crossbeam_channel::bounded(1);
     context
