@@ -24,15 +24,7 @@ impl NoticeFamilyState {
     /// `UnsubscribeAll` request (which does not - a still-connected client is
     /// free to subscribe again afterward).
     pub(super) fn unsubscribe_all_for_session(&mut self, session_id: u64) -> usize {
-        let removed = {
-            let families = &mut self.families;
-            let mut removed = 0;
-            for (family_id, state) in families.iter_mut() {
-                removed += state.remove_session(*family_id, session_id);
-            }
-            families.retain(|_, state| !state.is_empty());
-            removed
-        };
+        let removed = self.remove_subscriptions(session_id, |_| true);
         tracing::debug!(
             domain = "notice",
             session = session_id,
@@ -40,7 +32,6 @@ impl NoticeFamilyState {
         );
         if removed > 0 {
             self.counter_add("fitz_notice_unsubscribes_total", usize_to_u64(removed));
-            self.mark_admin_snapshot_dirty();
         }
         removed
     }

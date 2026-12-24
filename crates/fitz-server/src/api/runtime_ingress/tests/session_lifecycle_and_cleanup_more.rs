@@ -457,13 +457,11 @@ async fn should_cleanup_real_notice_domain_subscription_on_close() {
         .receiver()
         .recv_timeout(std::time::Duration::from_secs(1))
         .expect("notice subscribe response");
-    notice_sink.refresh_admin_snapshot_if_dirty();
     assert_eq!(notice_sink.subscription_count(), Ok(1));
     assert_eq!(admin_read_model.notice_subscriptions(None, None).len(), 1);
 
     // Act
     ingress.on_close(session_id, CloseReason::ClientClose).await;
-    notice_sink.refresh_admin_snapshot_if_dirty();
     notice_sink
         .deliver(crate::testkit::domain_request(
             publisher_address,

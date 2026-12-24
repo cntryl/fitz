@@ -20,15 +20,16 @@ use crate::runtime::routing::{route_quad, route_triplet, RouteFamily};
 use std::collections::HashMap;
 use std::convert::Infallible;
 
+pub(crate) use admin_reads::{
+    failed_notice_family_response, lease_search, rpc_call_observations,
+    schedule_missed_observations, stream_search,
+};
 pub use admin_reads::{
     kv_events_for_resource, lease_events_for_resource, notice_delivery_observations,
     notice_events_for_resource, notice_subscriptions_for_resource, queue_dead_letters_for_resource,
     queue_events_for_resource, queue_inflight_for_resource, rpc_events_for_resource, rpc_pending,
     rpc_workers_for_operation, schedule_events_for_resource, schedule_executions_for_resource,
     stream_events_for_resource, stream_records_for_resource,
-};
-pub(crate) use admin_reads::{
-    lease_search, rpc_call_observations, schedule_missed_observations, stream_search,
 };
 pub use detail_views::{
     kv_compare_detail, kv_detail, lease_compare_detail, lease_detail, notice_compare_detail,

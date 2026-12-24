@@ -9,16 +9,12 @@ impl NoticeFamilyState {
         &mut self,
         envelope: &Envelope,
         meta: fitz_core::runtime::ClientFrameMeta,
-        reason: &str,
+        reason: impl Into<crate::domain::NoticeClientError>,
         request_started: Option<Instant>,
     ) {
-        let response = Self::error_response(reason);
+        let response = crate::domain::NoticeResponse::Error(reason.into());
         let response_meta = Self::response_meta_for_source(envelope, meta);
         self.route_notice_response(envelope, response_meta, &response, request_started);
-    }
-
-    fn error_response(reason: &str) -> crate::domain::NoticeResponse {
-        crate::domain::NoticeResponse::Error(reason.into())
     }
 
     fn response_meta_for_source(

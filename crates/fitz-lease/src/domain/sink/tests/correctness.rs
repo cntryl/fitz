@@ -472,3 +472,148 @@ fn should_report_healthy_family_leases_when_a_sibling_family_has_failed() {
     assert_eq!(sink.lease_count(), 1);
     assert_eq!(sink.admin_waiters().len(), 1);
 }
+
+/// Registration limits hold per session, for watches of any kind and for
+/// wildcard watches.
+#[test]
+fn should_answer_registration_limit_code_when_session_has_too_many_watches() {
+    use fitz_core::domains::subscription_state::{
+        MAX_TOTAL_REGISTRATIONS_PER_SESSION, MAX_WILDCARD_REGISTRATIONS_PER_SESSION,
+    };
+
+    // Arrange
+    let family = RouteFamily::new(1);
+    let source = RouteAddress::new(family, Route::new("inbox://session/7"));
+    let mailbox = Arc::new(Mailbox::new(8));
+    let router = Arc::new(Router::new());
+    router.register(source.clone(), mailbox.clone());
+    let code_past_limit = |limit: usize, pattern: &dyn Fn(usize) -> String| {
+        let metrics = fitz_core::observability::metrics::MetricsCollector::new();
+        let sink = new_correctness_lease_sink(router.clone()).with_metrics(metrics.clone());
+        let subscribe = |index: usize| {
+            sink.deliver(Envelope::from_route(
+                source.clone(),
+                RouteAddress::new(family, Route::new("lease://inbound")),
+                FrameContext::new(
+                    7,
+                    ChannelId::Lease,
+                    MessageType::new(crate::wire::lease_codec::msg_type::SUBSCRIBE),
+                    encode_lease_subscribe(&pattern(index)),
+                    family,
+                ),
+            ))
+            .expect("deliver subscribe");
+        };
+        for index in 0..limit {
+            subscribe(index);
+            let _ = receive_envelope(&mailbox, "subscription within the limit");
+        }
+        subscribe(limit);
+        let code = lease_error_code(&mailbox, "subscription over the limit");
+        sink.await_normal_lane_for_tests(family);
+        assert_eq!(sink.subscription_count(), limit);
+        (code, metrics.counter_get("fitz_lease_failure_total"))
+    };
+
+    // Act
+    let wildcard = code_past_limit(MAX_WILDCARD_REGISTRATIONS_PER_SESSION, &|index| {
+        format!("lease://acme/area{index}/*")
+    });
+    let total = code_past_limit(MAX_TOTAL_REGISTRATIONS_PER_SESSION, &|index| {
+        format!("lease://acme/locks/resource{index}")
+    });
+
+    // Assert
+    let expected = crate::wire::error_codes::lease::ERR_SUBSCRIPTION_LIMIT;
+    assert_eq!((wildcard, total), ((expected, 1), (expected, 1)));
+}
+
+/// Session 7 held the lease with token 1, and session 8 holds it now with
+/// token 2.
+fn taken_over_lease(sink: &LeaseDomain) -> LeaseKey {
+    let family = RouteFamily::new(1);
+    let route = "lease://acme/locks/resource";
+    let key = lease_key(family, route);
+    hold(sink, family, route, 7);
+    assert!(sink.expire_lease_for_tests(&key));
+    hold(sink, family, route, 8);
+    key
+}
+
+#[test]
+fn should_answer_fenced_when_a_former_holder_uses_a_lease_that_was_taken_over() {
+    // Arrange
+    let metrics = fitz_core::observability::metrics::MetricsCollector::new();
+    let sink = new_correctness_lease_sink(Arc::new(Router::new())).with_metrics(metrics.clone());
+    let key = taken_over_lease(&sink);
+
+    // Act
+    let renewed = sink.extend_for_tests(&key, "session:7:owner", 1, 30);
+    let released = sink.release_for_bench(&key, "session:7:owner", 1);
+
+    // Assert
+    let encoded = crate::wire::lease_codec::encode_domain_response(&renewed);
+    let (code, message) =
+        crate::wire::error_codes::decode_error_body(&encoded).expect("error body");
+    assert_eq!(code, crate::wire::error_codes::lease::ERR_INVALID_FENCE);
+    assert_eq!(message, "Fenced", "the holder's token stays private");
+    assert_eq!(released, renewed);
+    assert_eq!(sink.lease_count(), 1);
+    assert_eq!(
+        metrics.counter_get("fitz_lease_invalid_token_rejects_total"),
+        2
+    );
+}
+
+#[test]
+fn should_answer_not_held_when_another_session_uses_the_current_token() {
+    // Arrange
+    let metrics = fitz_core::observability::metrics::MetricsCollector::new();
+    let sink = new_correctness_lease_sink(Arc::new(Router::new())).with_metrics(metrics.clone());
+    let key = taken_over_lease(&sink);
+
+    // Act
+    let renewed = sink.extend_for_tests(&key, "session:7:owner", 2, 30);
+    let released = sink.release_for_bench(&key, "session:7:owner", 2);
+
+    // Assert
+    assert_eq!(
+        (renewed, released),
+        (LeaseResponse::NotHeld, LeaseResponse::NotHeld)
+    );
+    assert_eq!(sink.lease_count(), 1);
+    assert_eq!(
+        metrics.counter_get("fitz_lease_invalid_token_rejects_total"),
+        0
+    );
+}
+
+/// A queued waiter knows the token it will get, which is newer than the
+/// holder's. It was never superseded.
+#[test]
+fn should_answer_not_held_when_a_waiter_uses_its_token_before_the_grant() {
+    // Arrange
+    let sink = new_correctness_lease_sink(Arc::new(Router::new()));
+    let holder = lease_acquire_request(30, 0);
+    let waiter = LeaseAcquireRequest {
+        owner_session_id: 8,
+        owner_id: "waiter".to_string(),
+        reply_destination: Some(holder.reply_source.clone()),
+        ..lease_acquire_request(30, 30)
+    };
+    let key = holder.key.clone();
+    let _ = sink.acquire_for_tests(holder);
+    let queued = sink.acquire_for_tests(waiter);
+
+    // Act
+    let renewed = sink.extend_for_tests(&key, "waiter", 2, 30);
+    let released = sink.release_for_bench(&key, "waiter", 2);
+
+    // Assert
+    assert_eq!(queued, LeaseResponse::Queued { fencing_token: 2 });
+    assert_eq!(
+        (renewed, released),
+        (LeaseResponse::NotHeld, LeaseResponse::NotHeld)
+    );
+    assert_eq!(sink.pending_waiter_count_for_tests(&key), 1);
+}

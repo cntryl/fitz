@@ -248,7 +248,6 @@ impl BrokerDomains {
         DomainAdminPorts {
             kv: self.kv.clone(),
             queue: self.queue.clone(),
-            notice: self.notice.clone(),
             stream: self.stream.clone(),
             rpc: self.rpc.clone(),
             lease: self.lease.clone(),
@@ -259,7 +258,6 @@ impl BrokerDomains {
 
 pub(crate) type KvAdmin = Arc<KvDomain>;
 pub(crate) type QueueAdmin = Arc<QueueDomain>;
-pub(crate) type NoticeAdmin = Arc<NoticeDomain>;
 pub(crate) type StreamAdmin = Arc<StreamDomain>;
 pub(crate) type RpcAdmin = Arc<RpcDomain>;
 pub(crate) type LeaseAdmin = Arc<LeaseDomain>;
@@ -269,7 +267,6 @@ pub(crate) type ScheduleAdmin = Arc<ScheduleDomain>;
 pub(crate) struct DomainAdminPorts {
     kv: KvAdmin,
     queue: QueueAdmin,
-    notice: NoticeAdmin,
     stream: StreamAdmin,
     rpc: RpcAdmin,
     lease: LeaseAdmin,
@@ -283,10 +280,6 @@ impl DomainAdminPorts {
 
     pub(crate) fn refresh_rpc_admin_snapshot(&self) {
         self.rpc.refresh_admin_snapshot_if_dirty();
-    }
-
-    pub(crate) fn refresh_notice_admin_snapshot(&self) {
-        self.notice.refresh_admin_snapshot_if_dirty();
     }
 
     pub(crate) fn refresh_schedule_admin_snapshot(&self) {
@@ -304,7 +297,6 @@ impl DomainAdminPorts {
     pub(crate) fn refresh_admin_snapshots(&self) {
         self.refresh_queue_admin_snapshot();
         self.refresh_rpc_admin_snapshot();
-        self.refresh_notice_admin_snapshot();
         self.refresh_schedule_admin_snapshot();
     }
 

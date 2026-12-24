@@ -3,7 +3,7 @@ use super::{
     Value,
 };
 use crate::api::admin::troubleshooting::{
-    kv_resource_timeline, lease_resource_timeline, notice_resource_timeline,
+    kv_resource_timeline, lease_resource_timeline, notice_family_failure, notice_resource_timeline,
     queue_resource_timeline, rpc_resource_timeline, schedule_resource_timeline,
     stream_resource_timeline,
 };
@@ -78,6 +78,7 @@ pub(super) fn build_resource_timeline_value(
         DomainKind::Notice => notice_resource_timeline(
             &snapshot.notice_subscriptions,
             &snapshot.notice_routes,
+            &runtime.admin_read_model().failed_notice_families(family),
             &path,
             limit,
         ),
@@ -115,6 +116,15 @@ fn collect_resource(
     let request = invocation
         .resource_request()
         .expect("validated resource invocation");
+    if request.scheme == "notice" {
+        let family = invocation.route_family();
+        if let Some(reason) = family.and_then(|family| notice_family_failure(runtime, family)) {
+            return Err(McpToolError::InvalidArguments {
+                tool_name: tool_name.into(),
+                reason,
+            });
+        }
+    }
     let (families, truncated) = invocation.route_family().map_or_else(
         || {
             runtime
