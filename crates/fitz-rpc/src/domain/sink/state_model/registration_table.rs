@@ -191,7 +191,7 @@ impl RegistrationTable {
         latency_us: Option<u64>,
     ) -> Option<RouteFamily> {
         let registration = self.by_id.get_mut(&registration_id)?;
-        let had_credit = registration.is_available();
+        let was_available = registration.is_available();
         if let Some(latency_us) = latency_us {
             registration.record_completion(latency_us);
         }
@@ -202,7 +202,7 @@ impl RegistrationTable {
         let takes_calls = if self.full_sessions.remove(&session_id) {
             self.session_has_credit(session_id)
         } else {
-            has_credit && !had_credit
+            has_credit && !was_available
         };
         takes_calls.then_some(family)
     }

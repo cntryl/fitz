@@ -29,6 +29,13 @@ async fn authenticate(server: &TestServer) -> TcpRpcConnector {
     let mut client = connect(server).await;
     let connect = build_connect_frame("acme", &generate_test_jwt("acme"));
     client.send_frame(&connect).await.expect("send CONNECT");
+    // Wait for the authenticated session before counting load. Pipelining a large
+    // call behind CONNECT can exhaust the shared pre-HELLO budget.
+    let probe = build_rpc_request("rpc://acme/service/probe", "", b"");
+    client
+        .request(&probe, TIMEOUT_MS)
+        .await
+        .expect("authenticated session");
     client
 }
 
