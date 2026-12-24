@@ -115,6 +115,8 @@ Messages and events always come first:
   budget. The broker then stores the message of an ENQUEUE, or the events of a
   COMMIT, without their values, if storage accepts that.
 - A Queue message is stored without the value if no RESERVE could return both.
+- When the room for waiting Stream notifications is full, a NOTIFY loses its value
+  before any NOTIFY is dropped.
 
 **Consumers link, they do not join.** A message or event can be handled long
 after it was sent, more than once, and by several consumers. Start a new trace
