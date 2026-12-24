@@ -105,13 +105,13 @@ fn should_advance_single_delivery_cursor_identically_across_rejecting_delivery_p
 
     // Assert
     assert_eq!(
-        scan_cursor.map(|cursor| cursor.next(&[10, 11])),
-        Some(1),
+        scan_cursor.map(|mut cursor| cursor.next_turns(&[10, 11])),
+        Some(vec![11, 10]),
         "scan path must advance past an all-rejecting candidate"
     );
     assert_eq!(
-        run_now_cursor.map(|cursor| cursor.next(&[20, 21])),
-        Some(1),
+        run_now_cursor.map(|mut cursor| cursor.next_turns(&[20, 21])),
+        Some(vec![21, 20]),
         "run-now path must advance identically to the scan path for the same shape"
     );
     assert_eq!(run_now_result.accepted_handoffs, 0);

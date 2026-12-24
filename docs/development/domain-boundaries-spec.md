@@ -92,10 +92,10 @@ Each definition persists one delivery mode. `broadcast` attempts all live
 matching registrations. `single` selects at most one accepted live handoff by
 a per-concrete-route round-robin cursor. Strict whole-segment `*` and `**`
 patterns are session-scoped and `RouteFamily`-isolated. The order of the
-other registrations does not change when one leaves, and a new registration
-waits for the current round, but for no more occurrences than the round has
-members. The cursor and
-registrations are ephemeral; an occurrence advances even when there are no
+other registrations does not change when one leaves, and a new registration takes
+over the turn of one that left. A registration that stays has a turn at least once
+in every N occurrences, where N is the most registrations present at one of them.
+The cursor and registrations are ephemeral; an occurrence advances even when there are no
 matches or every live handoff is rejected. A cursor is discarded once no live
 registration matches its concrete route, or once its schedule is cancelled.
 

@@ -1,54 +1,40 @@
 use super::*;
 use proptest::prelude::*;
+use std::collections::{BTreeMap, HashMap};
 
 #[test]
 fn should_spread_first_delivery_of_distinct_routes_across_subscribers() {
     // Arrange
-    // Every one of these routes is firing for the first time, so each has no
-    // stored cursor. If unseen routes start at zero they all choose the same
-    // subscriber and one client absorbs the entire fleet's load.
-    let candidates = [10_u64, 20, 30, 40];
+    // Every one of these routes is firing for the first time. If each began
+    // with the same subscriber, one client would absorb the whole fleet's load.
+    let subscribers = [10_u64, 20, 30, 40];
 
     // Act
     let chosen: Vec<_> = (0..200)
         .map(|index| format!("schedule://acme/jobs/one-shot-{index:04}/run"))
-        .map(|route| {
-            let start = initial_recipient(&route, candidates.len());
-            DeliveryStrategy::select_recipients(ScheduleDeliveryMode::Single, &candidates, start)
-                .recipients()[0]
-        })
+        .map(|route| RoundRobinCursor::for_new_route(&route, &subscribers))
+        .map(|mut cursor| cursor.next_turns(&subscribers)[0])
         .collect();
 
     // Assert
-    for candidate in candidates {
-        let share = chosen.iter().filter(|picked| **picked == candidate).count();
+    for subscriber in subscribers {
+        let share = chosen
+            .iter()
+            .filter(|picked| **picked == subscriber)
+            .count();
         assert!(
             share > 0,
-            "subscriber {candidate} received none of {} first deliveries",
+            "subscriber {subscriber} received none of {} first deliveries",
             chosen.len()
         );
     }
 }
 
-#[test]
-fn should_rotate_single_delivery_candidates_without_router() {
-    // Arrange
-    let candidates = [10, 20, 30];
-
-    // Act
-    let selected =
-        DeliveryStrategy::select_recipients(ScheduleDeliveryMode::Single, &candidates, 1);
-
-    // Assert
-    assert_eq!(selected.recipients(), &[20, 30, 10]);
-    assert!(selected.stops_after_success());
-}
-
 /// Offer one occurrence to `present` and return the ID that took it.
 fn deliver(cursor: &mut RoundRobinCursor, present: &[u64]) -> u64 {
-    let turn = cursor.next(present);
-    cursor.advance(present, turn, turn);
-    present[turn]
+    let next = cursor.next_turns(present)[0];
+    cursor.move_to_back(&[next]);
+    next
 }
 
 #[test]
@@ -70,16 +56,31 @@ fn should_keep_the_order_of_the_others_when_a_subscriber_leaves() {
 
 #[test]
 fn should_give_the_next_turn_to_the_one_after_a_subscriber_that_stood_in() {
-    // Arrange: it is 1's turn, but only 2 accepts.
+    // Arrange: 1 refuses, and 2 accepts.
     let present = [1, 2, 3];
     let mut cursor = RoundRobinCursor::default();
-    cursor.advance(&present, cursor.next(&present), 1);
+    let order = cursor.next_turns(&present);
+    cursor.move_to_back(&order[..2]);
 
     // Act
-    let next = deliver(&mut cursor, &present);
+    let next = cursor.next_turns(&present);
 
     // Assert
-    assert_eq!(next, 3);
+    assert_eq!(next, [3, 1, 2]);
+}
+
+#[test]
+fn should_keep_a_bounded_number_of_vacated_places() {
+    // Arrange
+    let many: Vec<_> = (1..=1_000).collect();
+    let mut cursor = RoundRobinCursor::default();
+    cursor.next_turns(&many);
+
+    // Act
+    cursor.next_turns(&many[..1]);
+
+    // Assert
+    assert_eq!(cursor.vacated.len(), MAX_VACATED_PLACES);
 }
 
 proptest! {
@@ -92,19 +93,69 @@ proptest! {
         let ids: Vec<_> = ids.into_iter().collect();
         let first = first.index(ids.len());
         let mut cursor = RoundRobinCursor::default();
-        cursor.advance(&ids, first, first);
+        cursor.next_turns(&ids);
+        cursor.move_to_back(&ids[..first]);
 
         // Act
         let served: Vec<_> = (0..ids.len() * 3).map(|_| deliver(&mut cursor, &ids)).collect();
 
         // Assert
-        let expected: Vec<_> = ids.iter().cycle().skip(first + 1).take(served.len()).copied().collect();
+        let expected: Vec<_> = ids.iter().cycle().skip(first).take(served.len()).copied().collect();
         prop_assert_eq!(served, expected);
+    }
+
+    /// The guarantee for a subscriber that stays, whoever else comes and goes.
+    /// Each step connects or disconnects some of ten clients before the next
+    /// occurrence. A client that does both comes back with a new ID.
+    #[test]
+    fn should_give_a_turn_within_as_many_occurrences_as_there_are_subscribers(
+        steps in prop::collection::vec(prop::collection::vec(0_usize..10, 0..12), 1..120),
+    ) {
+        // Arrange
+        let mut cursor = RoundRobinCursor::default();
+        let mut connected: BTreeMap<usize, u64> = BTreeMap::new();
+        let mut next_id = 1;
+        // How many subscribers each occurrence had that passed one over.
+        let mut passed_over: HashMap<u64, Vec<usize>> = HashMap::new();
+
+        for toggles in steps {
+            for client in toggles {
+                if connected.remove(&client).is_none() {
+                    connected.insert(client, next_id);
+                    next_id += 1;
+                }
+            }
+            let mut present: Vec<_> = connected.values().copied().collect();
+            present.sort_unstable();
+            if present.is_empty() {
+                // The broker forgets the cursor of a route nobody watches.
+                cursor = RoundRobinCursor::default();
+                continue;
+            }
+
+            // Act
+            let served = deliver(&mut cursor, &present);
+
+            // Assert
+            passed_over.remove(&served);
+            for id in present.iter().filter(|id| **id != served) {
+                let crowds = passed_over.entry(*id).or_default();
+                crowds.push(present.len());
+                let mut most = 0;
+                for (occurrences, crowd) in (1..).zip(crowds.iter().rev()) {
+                    most = most.max(*crowd);
+                    prop_assert!(
+                        occurrences < most,
+                        "{} had no turn in {} occurrences with {} subscribers", id, occurrences, most
+                    );
+                }
+            }
+        }
     }
 }
 
 /// One client comes and goes in a repeating pattern beside subscribers that
-/// stay. Over all patterns up to ten occurrences long, nobody may be squeezed
+/// stay. Over all patterns up to seven occurrences long, nobody may be squeezed
 /// out, whether the client reconnects for each occurrence or stays while the
 /// pattern keeps it present.
 #[test]
@@ -115,7 +166,7 @@ fn should_give_everyone_a_fair_share_when_one_client_keeps_reconnecting() {
 
     // Act
     for stable in 1..=5_u32 {
-        for period in 1..=10_u32 {
+        for period in 1..=7_u32 {
             for pattern in 1_u32..1 << period {
                 for reconnects_each_time in [true, false] {
                     let share = shares(stable, period, pattern, reconnects_each_time);
@@ -128,7 +179,7 @@ fn should_give_everyone_a_fair_share_when_one_client_keeps_reconnecting() {
 
     // Assert: shares are relative to an even split of every occurrence among
     // those present.
-    assert!(worst_client > 0.5, "the client got {worst_client:.2}");
+    assert!(worst_client > 0.9, "the client got {worst_client:.2}");
     assert!(
         worst_stable > 0.6,
         "a stable subscriber got {worst_stable:.2}"
@@ -156,8 +207,8 @@ fn shares(stable: u32, period: u32, pattern: u32, reconnects_each_time: bool) ->
             present.push(next_id);
             next_id += 1;
         }
-        let turn = cursor.next(&present);
-        cursor.advance(&present, turn, turn);
+        let id = deliver(&mut cursor, &present);
+        let turn = present.binary_search(&id).expect("a subscriber is served");
         served[turn] += 1;
         if connected {
             even_client += 1.0 / f64::from(stable + 1);

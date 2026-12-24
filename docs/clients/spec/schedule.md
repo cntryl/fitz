@@ -270,15 +270,17 @@ client.schedule_cancel(
 When a schedule fires, the broker performs **one action**:
 
 **SCHEDULE_NOTIFY (705):** In broadcast mode the broker attempts every connected
-matching registration. In single mode it attempts matching registrations in
-registration order from a per-concrete-route round-robin cursor until one accepts.
+matching registration. In single mode the matching registrations of each concrete
+route take turns: it attempts them in the order of their turns until one accepts.
 The notification wire payload is `[subscription_id][exact_route][payload]`.
 
-The order of the remaining registrations does not change when one is removed,
-including the one served last. A registration made during a round waits for the
-others in that round, and reconnecting makes a new registration. A client that
-reconnects often therefore gets no more than its share, and one that is
-connected for only some occurrences still gets a turn.
+Registrations take turns in the order in which they were made. When one is
+removed, the order of the others does not change, and the next new registration
+takes over its turn. A client that reconnects, which makes a new registration,
+therefore neither gains nor loses turns. A registration that stays has a turn at
+least once in every N occurrences, where N is the most registrations that matched
+at one of them. When several clients reconnect between two occurrences, they take
+over the turns in the order in which they subscribe again.
 
 | Mode | Live subscriber result | Occurrence result |
 |---|---|---|
@@ -286,14 +288,14 @@ connected for only some occurrences still gets a turn.
 | `broadcast` | all accept | Attempt and hand off to all; acknowledge and advance. |
 | `broadcast` | some or all reject | Attempt all once; keep accepted handoffs, do not retry rejected handoffs; acknowledge and advance. |
 | `single` | none | No notification; acknowledge and advance. |
-| `single` | a candidate accepts | Try in cursor order, stop after the first accepted handoff, advance past it; acknowledge and advance. |
-| `single` | all reject | Try every candidate once, advance the cursor, acknowledge and advance. |
+| `single` | a candidate accepts | Try in the order of turns, stop after the first accepted handoff, move those tried to the back; acknowledge and advance. |
+| `single` | all reject | Try every candidate once, move the first to the back, acknowledge and advance. |
 
 “Accepts” means the broker's in-process router accepted the handoff. Schedule
 notifications have no consumer acknowledgement. Subscriptions accept strict
 whole-segment `*` and `**` patterns, including wildcard realm. Overlapping
 patterns remain distinct. Matching stays in the same route family; subscriptions
-and the round-robin cursor are lost
+and the order of turns are lost
 on restart. A persisted pending claim may therefore be attempted again after a
 restart, but it does not provide exactly-once delivery.
 

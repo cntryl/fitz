@@ -1,7 +1,7 @@
 //! Due-schedule fan-out: claiming due fires, delivering them to live
 //! subscribers or the durable pending-fire path, and acknowledging delivery.
 
-use super::delivery_strategy::{initial_recipient, DeliveryStrategy};
+use super::delivery_strategy::RoundRobinCursor;
 use super::model::{
     PendingFireKey, PendingFireState, PendingFireStates, ScheduleDomainCommand,
     ScheduleDomainRuntime, ScheduleRunNowOutcome, ScheduleRunNowResult, EXECUTIONS_WINDOW_MS,
@@ -361,20 +361,22 @@ impl ScheduleDomainRuntime<'_> {
             };
         }
 
-        let stored_cursor = state.round_robin_cursors.get(route).copied();
-        let turn = stored_cursor.map_or_else(
-            || initial_recipient(route, subscription_ids.len()),
-            |cursor| cursor.next(&subscription_ids),
-        );
-        let strategy = DeliveryStrategy::select_recipients(delivery_mode, &subscription_ids, turn);
-        let mut advance_to = |served| {
-            let mut cursor = stored_cursor.unwrap_or_default();
-            cursor.advance(&subscription_ids, turn, served);
-            state.round_robin_cursors.insert(route.to_string(), cursor);
+        let mut cursor = match delivery_mode {
+            crate::domain::ScheduleDeliveryMode::Broadcast => None,
+            crate::domain::ScheduleDeliveryMode::Single => Some(
+                state
+                    .round_robin_cursors
+                    .entry(route.to_string())
+                    .or_insert_with(|| RoundRobinCursor::for_new_route(route, &subscription_ids)),
+            ),
+        };
+        let recipients = match cursor.as_mut() {
+            Some(cursor) => cursor.next_turns(&subscription_ids),
+            None => subscription_ids,
         };
         let mut accepted_handoffs = 0;
         let mut attempted_handoffs = 0;
-        for subscription_id in strategy.recipients() {
+        for (index, subscription_id) in recipients.iter().enumerate() {
             let Some(subscription) = state.subscriptions.get(*subscription_id) else {
                 continue;
             };
@@ -397,30 +399,26 @@ impl ScheduleDomainRuntime<'_> {
             );
             let accepted = handoff.is_ok();
             accepted_handoffs += usize::from(accepted);
-            if accepted && strategy.stops_after_success() {
-                advance_to(
-                    subscription_ids
-                        .binary_search(subscription_id)
-                        .unwrap_or(turn),
-                );
+            if let Some(cursor) = cursor.as_mut().filter(|_| accepted) {
+                cursor.move_to_back(&recipients[..=index]);
                 return ScheduleRunNowResult {
                     delivery_mode,
-                    matched_subscriptions: subscription_ids.len(),
+                    matched_subscriptions: recipients.len(),
                     attempted_handoffs,
                     accepted_handoffs,
                     outcome: ScheduleRunNowOutcome::HandoffAccepted,
                 };
             }
         }
-        if strategy.stops_after_success() {
-            advance_to(turn);
+        if let Some(cursor) = cursor {
+            cursor.move_to_back(&recipients[..1]);
         }
         if attempted_handoffs > 0 && accepted_handoffs == 0 {
             self.core.live_publish_failures = self.core.live_publish_failures.saturating_add(1);
         }
         ScheduleRunNowResult {
             delivery_mode,
-            matched_subscriptions: subscription_ids.len(),
+            matched_subscriptions: recipients.len(),
             attempted_handoffs,
             accepted_handoffs,
             outcome: if accepted_handoffs > 0 {

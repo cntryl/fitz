@@ -1,133 +1,103 @@
-//! Pure recipient selection for schedule delivery modes.
+//! Whose turn it is among the subscribers of a single-delivery schedule.
 
-use crate::domain::ScheduleDeliveryMode;
+/// How many places of subscribers that left are kept for others to take over:
+/// enough for the clients of one route to restart together.
+const MAX_VACATED_PLACES: usize = 64;
 
-pub(super) struct DeliveryStrategy {
-    recipients: Vec<u64>,
-    stop_after_first_success: bool,
-}
-
-impl DeliveryStrategy {
-    /// `start` is the index of the candidate that is offered a single delivery
-    /// first.
-    pub(super) fn select_recipients(
-        mode: ScheduleDeliveryMode,
-        candidates: &[u64],
-        start: usize,
-    ) -> Self {
-        match mode {
-            ScheduleDeliveryMode::Broadcast => Self {
-                recipients: candidates.to_vec(),
-                stop_after_first_success: false,
-            },
-            ScheduleDeliveryMode::Single => {
-                let recipients = (0..candidates.len())
-                    .map(|offset| candidates[(start + offset) % candidates.len()])
-                    .collect();
-                Self {
-                    recipients,
-                    stop_after_first_success: true,
-                }
-            }
-        }
-    }
-
-    pub(super) fn recipients(&self) -> &[u64] {
-        &self.recipients
-    }
-
-    pub(super) fn stops_after_success(&self) -> bool {
-        self.stop_after_first_success
-    }
-}
-
-/// Whose turn it is for the single deliveries of one route.
+/// The queue in which the subscribers of one route take their turns.
 ///
-/// Subscribers take turns in rounds, in the order of their subscription IDs.
-/// Naming subscribers by ID instead of by position keeps everyone's turn when
-/// others leave.
+/// Every subscriber holds a place. The place at the front has the next turn, and
+/// then goes to the back. A client that reconnects gets a new, higher ID and
+/// cannot be told from a new one, so a subscriber that arrives takes over the
+/// place of one that left. At the back it could always be replaced before its
+/// turn, and at the front it could take the turns of the others.
 ///
-/// A client that reconnects gets a new, higher ID, so its ID alone cannot tell
-/// how long it has been waiting. All subscribers that arrived during the round
-/// therefore wait together: normally until the round is over, but no longer than
-/// one round's worth of occurrences. Without that limit, a client that is often
-/// away when the round ends would never be served. And serving newcomers at once
-/// would let a client that reconnects before every occurrence take them all.
+/// A subscriber that stays has a turn at least once in every N occurrences, where
+/// N is the most subscribers present at one of them. A place ahead of it goes to
+/// the back once at most before its own turn. And only N places are in use,
+/// because those that arrive take over the places that were vacated last.
 ///
-/// The default starts with the lowest ID.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// When several clients reconnect between two occurrences, they take over their
+/// places in the order in which they connected.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct RoundRobinCursor {
-    /// The ID served last in this round, or 0 when the round has just begun.
-    last_served: u64,
-    /// The highest ID when the round began. Higher ones are newcomers.
-    newest_member: u64,
-    /// Occurrences since a newcomer was last served that went to a member
-    /// although a newcomer was there.
-    passed_over: usize,
+    /// Counts places that went to the back.
+    turns: u64,
+    /// The subscribers present at the last occurrence, by ascending ID.
+    places: Vec<Place>,
+    /// The `last_turn` of vacated places, those vacated last at the end.
+    vacated: Vec<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Place {
+    subscriber: u64,
+    /// The value of `turns` when the place last went to the back. The lowest is
+    /// at the front. New places at the back share one, and go by ID.
+    last_turn: u64,
 }
 
 impl RoundRobinCursor {
-    /// The index of the candidate whose turn it is. `candidates` are in
-    /// ascending order.
-    pub(super) fn next(&self, candidates: &[u64]) -> usize {
-        let members = self.count_members(candidates);
-        if members < candidates.len() && self.passed_over >= members {
-            return members;
-        }
-        let next = candidates.partition_point(|id| *id <= self.last_served);
-        if next < candidates.len() {
-            next
-        } else {
-            0
-        }
+    /// The queue of a route that has not delivered before.
+    ///
+    /// If every such route began with the lowest ID, a fleet of one-shot
+    /// schedules would send everything to one subscriber. Starting at a place
+    /// that depends on the route spreads them.
+    pub(super) fn for_new_route(route: &str, present: &[u64]) -> Self {
+        use std::hash::{Hash, Hasher};
+
+        let mut hasher = rustc_hash::FxHasher::default();
+        route.hash(&mut hasher);
+        let hash = usize::try_from(hasher.finish()).unwrap_or(usize::MAX);
+        let mut cursor = Self::default();
+        let order = cursor.next_turns(present);
+        cursor.move_to_back(&order[..hash % order.len().max(1)]);
+        cursor
     }
 
-    /// Record that it was the turn of the candidate at `turn`, and that the one
-    /// at `served` took the delivery.
-    pub(super) fn advance(&mut self, candidates: &[u64], turn: usize, served: usize) {
-        let (Some(newest), Some(&served_id)) = (candidates.last(), candidates.get(served)) else {
-            return;
-        };
-        let members = self.count_members(candidates);
-        let newcomers_turn = turn >= members;
-        if newcomers_turn || served >= members {
-            self.passed_over = 0;
-        } else if members < candidates.len() {
-            self.passed_over += 1;
-        }
-        let members_waiting = candidates[..members]
-            .last()
-            .is_some_and(|member| *member > self.last_served);
-        if newcomers_turn && members_waiting {
-            // The round goes on where it was.
-            return;
-        }
+    /// The subscribers `present`, given by ascending ID, in the order of their
+    /// turns.
+    pub(super) fn next_turns(&mut self, present: &[u64]) -> Vec<u64> {
+        let before = std::mem::take(&mut self.places);
+        let stayed = |place: &&Place| present.binary_search(&place.subscriber).is_ok();
+        let arrived = present.len() - before.iter().filter(stayed).count();
+        let left = before.iter().filter(|place| !stayed(place));
+        self.vacated.extend(left.map(|place| place.last_turn));
 
-        let new_round = self.last_served == 0 || served_id <= self.last_served;
-        if new_round || served >= members {
-            self.newest_member = *newest;
-        }
-        let round_is_over = newcomers_turn && served_id == *newest;
-        self.last_served = if round_is_over { 0 } else { served_id };
+        let kept = self.vacated.len().saturating_sub(arrived);
+        let mut taken_over = self.vacated.split_off(kept).into_iter();
+        self.places = present
+            .iter()
+            .map(
+                |id| match before.binary_search_by_key(id, |place| place.subscriber) {
+                    Ok(index) => before[index],
+                    Err(_) => Place {
+                        subscriber: *id,
+                        last_turn: taken_over.next().unwrap_or(self.turns),
+                    },
+                },
+            )
+            .collect();
+        self.vacated
+            .drain(..self.vacated.len().saturating_sub(MAX_VACATED_PLACES));
+
+        let mut order = self.places.clone();
+        order.sort_unstable_by_key(|place| (place.last_turn, place.subscriber));
+        order.into_iter().map(|place| place.subscriber).collect()
     }
 
-    fn count_members(&self, candidates: &[u64]) -> usize {
-        candidates.partition_point(|id| *id <= self.newest_member)
+    /// Record that `subscribers` had their turns, in this order.
+    pub(super) fn move_to_back(&mut self, subscribers: &[u64]) {
+        for id in subscribers {
+            if let Ok(index) = self
+                .places
+                .binary_search_by_key(id, |place| place.subscriber)
+            {
+                self.turns += 1;
+                self.places[index].last_turn = self.turns;
+            }
+        }
     }
-}
-
-/// Index of the first recipient of a route that has not delivered before.
-///
-/// Starting every unseen route at 0 sends every first-time Single schedule to
-/// the same subscriber: the cursor is per route, so a fleet of one-shot
-/// schedules never rotates at all. Seeding from the route spreads them
-/// deterministically while later fires still advance the stored cursor.
-pub(super) fn initial_recipient(route: &str, candidates: usize) -> usize {
-    use std::hash::{Hash, Hasher};
-
-    let mut hasher = rustc_hash::FxHasher::default();
-    route.hash(&mut hasher);
-    usize::try_from(hasher.finish()).unwrap_or(usize::MAX) % candidates.max(1)
 }
 
 #[cfg(test)]

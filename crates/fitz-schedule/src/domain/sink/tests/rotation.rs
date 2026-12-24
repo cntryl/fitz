@@ -179,3 +179,54 @@ fn should_not_let_a_client_that_reconnects_every_time_take_the_turns_of_others()
         assert!((18..=22).contains(&count), "{stable:?} and {reconnecting}");
     }
 }
+
+/// Fire 60 occurrences for `staying` clients that stay connected and
+/// `restarting` ones that reconnect one after the other, as in a rolling
+/// deployment, after every `every` occurrences. Each connects anew before its
+/// old connection closes. Returns what each client received.
+fn deliveries_during_rolling_restarts(staying: usize, restarting: usize, every: u64) -> Vec<usize> {
+    let harness = Harness::new();
+    let mut session_ids = 100..;
+    let mut connect = || harness.connect(session_ids.next().expect("session ID"));
+    let mut clients: Vec<_> = (0..staying + restarting).map(|_| connect()).collect();
+    let mut received = vec![0; clients.len()];
+    for occurrence in 1..=60 {
+        harness.fire();
+        for (client, count) in clients.iter().zip(&mut received) {
+            *count += client.notifications();
+        }
+        if occurrence % every == 0 {
+            for client in &mut clients[staying..] {
+                let old = std::mem::replace(client, connect());
+                harness.disconnect(&old);
+            }
+        }
+    }
+    received
+}
+
+#[test]
+fn should_share_turns_equally_during_rolling_restarts() {
+    // Arrange
+    let mut shares = Vec::new();
+
+    // Act
+    for staying in 0..=3 {
+        for restarting in 1..=3 {
+            for every in 1..=3 {
+                let received = deliveries_during_rolling_restarts(staying, restarting, every);
+                shares.push((staying, restarting, every, received));
+            }
+        }
+    }
+
+    // Assert
+    for (staying, restarting, every, received) in shares {
+        let clients = staying + restarting;
+        assert_eq!(
+            received,
+            vec![60 / clients; clients],
+            "{staying} stay, {restarting} reconnect after every {every} occurrences"
+        );
+    }
+}

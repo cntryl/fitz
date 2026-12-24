@@ -111,7 +111,7 @@ impl ScheduleDomain {
     ) -> Option<RoundRobinCursor> {
         let route = route.to_string();
         self.read_family_for_tests(family, move |core| {
-            core.subscriptions.round_robin_cursors.get(&route).copied()
+            core.subscriptions.round_robin_cursors.get(&route).cloned()
         })
     }
 
