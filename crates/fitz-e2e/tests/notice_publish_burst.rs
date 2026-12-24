@@ -87,7 +87,7 @@ async fn publish_acknowledged(client: &mut TestClient, route: &str) -> Option<u1
     let answer = ask(client, &frame.build()).await;
     let (header, body) = decode_message(&answer, u32::MAX).expect("answer");
     assert_eq!(header.message_type, 500);
-    (body[0] != 0).then(|| decode_error_body(&body).expect("error").0)
+    (body[0] != 0).then(|| decode_error_body(body).expect("error").0)
 }
 
 fn dropped() -> u64 {
@@ -117,7 +117,7 @@ async fn should_lose_only_counted_notices_when_a_client_publishes_too_fast() {
 
     // Act
     let deadline = Instant::now() + Duration::from_mins(2);
-    let (mut published, mut is_refused) = (0, false);
+    let (mut notices, mut is_refused) = (0, false);
     let mut small_requests = Vec::new();
     while !is_refused {
         assert!(Instant::now() < deadline, "no publish was refused");
@@ -127,13 +127,13 @@ async fn should_lose_only_counted_notices_when_a_client_publishes_too_fast() {
         }
         let answer = publish_acknowledged(&mut publisher, BUSY_ROUTE).await;
         is_refused = answer == Some(notice::ERR_BUSY);
-        published += BATCH + 1;
+        notices += BATCH + 1;
         let renew = build_lease_renew(LEASE, OWNER, token, 300);
         small_requests.push(parse_lease_response(&ask(&mut publisher, &renew).await).1);
         let query = build_lease_query(LEASE);
         small_requests.push(parse_lease_response(&ask(&mut quiet, &query).await).1);
     }
-    let mut expected = published * patterns.len();
+    let mut expected = notices * patterns.len();
     while let Some(code) = publish_acknowledged(&mut publisher, LAST_ROUTE).await {
         assert_eq!(code, notice::ERR_BUSY);
         expected += 1;
