@@ -133,15 +133,37 @@ impl World {
     /// Run all operations of the plan. Returns the number of deliveries.
     pub(super) fn run(mut self) -> usize {
         for operation in 1..=self.plan.operations {
-            let started = Instant::now();
-            self.operate();
-            self.slowest = self.slowest.max(started.elapsed());
+            if self.plan.long_closures {
+                self.operate_while_families_close();
+            } else {
+                self.operate_in_time();
+            }
             if operation % self.plan.rest_after == 0 {
                 self.check_at_rest();
             }
         }
         self.finish();
         self.delivered
+    }
+
+    fn operate_in_time(&mut self) {
+        let started = Instant::now();
+        self.operate();
+        self.slowest = self.slowest.max(started.elapsed());
+    }
+
+    /// A closed family writes nothing, and waits end while it is closed.
+    fn operate_while_families_close(&mut self) {
+        let was_closed = self.family_is_closed();
+        if was_closed && self.random.below(100) == 0 {
+            self.note("a second passes");
+            std::thread::sleep(Duration::from_millis(1_100));
+        }
+        let queued = self.late_writes().queued();
+        self.operate_in_time();
+        if was_closed && self.family_is_closed() && self.late_writes().queued() > queued {
+            self.fail("a closed family submitted a write");
+        }
     }
 
     pub(super) fn note(&mut self, line: impl std::fmt::Display) {

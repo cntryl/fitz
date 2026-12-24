@@ -60,12 +60,11 @@ impl World {
                 self.note("a new subscriber");
                 self.add_watcher();
             }
-            _ => {
-                if self.random.percent(40) {
-                    self.note("restart");
-                    self.restart();
-                }
+            _ if self.random.percent(40) => {
+                self.note("restart");
+                self.restart();
             }
+            _ => self.lose_indexes(),
         }
         self.collect();
     }
@@ -384,6 +383,25 @@ impl World {
                 }
                 for _ in 0..sweeps {
                     state.sweep_idle_actors_at(Instant::now());
+                }
+            });
+    }
+
+    /// Loading these queues has to write their index again.
+    fn lose_indexes(&mut self) {
+        let mut keys = self.keys.to_vec();
+        keys.retain(|_| self.random.percent(50));
+        self.note(format!("{} queues lose their index", keys.len()));
+        // Its commits are all confirmed.
+        let store = QueueStore::new(self.store.clone());
+        let bench = self.bench();
+        bench
+            .sink
+            .inspect_family_for_tests(bench.family, move |state| {
+                let registry = &state.actor_registry;
+                keys.retain(|key| !registry.is_warm(key) && !registry.is_closed(key));
+                for key in &keys {
+                    store.remove_index_for_tests(key);
                 }
             });
     }
