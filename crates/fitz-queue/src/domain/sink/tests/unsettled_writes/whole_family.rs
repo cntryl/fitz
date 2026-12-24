@@ -320,16 +320,17 @@ fn should_spread_the_scans_of_many_waiting_workers_over_several_sweeps() {
     let (bench, worker) = bench_with_many_scans("queue://acme/many/*");
 
     // Act
-    let unfinished = [(); 3].map(|()| {
-        bench.sweep(1);
+    let unfinished = [0, 1, 1, 1].map(|sweeps| {
+        bench.sweep(sweeps);
         bench.sink.inspect_family_for_tests(bench.family, |state| {
             state.reservation_book.unfinished_scan_count()
         })
     });
 
     // Assert
-    assert!(unfinished[0] >= 63, "{unfinished:?}");
-    assert_eq!(unfinished[2], 0, "{unfinished:?}");
+    let finished = unfinished.windows(2).map(|counts| counts[0] - counts[1]);
+    assert!(finished.max() <= Some(64), "{unfinished:?}");
+    assert_eq!(unfinished[3], 0, "{unfinished:?}");
     assert_eq!(worker.frames().len(), 1);
 }
 

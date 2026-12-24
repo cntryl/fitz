@@ -237,16 +237,17 @@ fn should_end_the_pause_when_a_queue_closes_while_loading() {
     assert_eq!(bench.sink.counts().delayed, 1);
 }
 
-/// The queue has due work, and a request asked for it too.
+/// A request asked for the queue before its delayed message came due.
 #[test]
 fn should_read_an_unreadable_queue_once_between_two_pauses() {
     // Arrange
-    let bench = bench_with_due_queues(1);
+    let bench = Bench::new();
     let client = bench.client(2);
+    let request = encode_queue_send_with_delay(ROUTE, b"delayed", 1);
+    bench.call(&client, ENQUEUE, request);
+    bench.unload_queues();
     bench.set_faults(NOTHING_CAN_BE_READ);
-    bench
-        .reserve(&client, &route(0))
-        .expect_err("cannot be read");
+    bench.reserve(&client, ROUTE).expect_err("cannot be read");
     bench.take_loads();
 
     // Act
