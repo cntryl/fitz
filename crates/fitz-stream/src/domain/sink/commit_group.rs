@@ -32,7 +32,8 @@ pub(super) struct StagedCommit {
     staged_at: std::time::Instant,
 }
 
-type DeliveryReply = crossbeam_channel::Sender<Result<(), fitz_core::runtime::DeliveryError>>;
+pub(super) type DeliveryReply =
+    crossbeam_channel::Sender<Result<(), fitz_core::runtime::DeliveryError>>;
 
 #[derive(Default)]
 pub(super) struct CommitGroup {

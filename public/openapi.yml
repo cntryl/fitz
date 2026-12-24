@@ -4487,6 +4487,7 @@ components:
           description: Count of live append sessions currently tracked by the broker process. This is ephemeral and resets on disconnect cleanup or broker restart.
         events_total:
           type: integer
+          description: Committed events of the Stream resources that exist now. DROP lowers it and event expiry does not. After a restart, a family with more than 1,024 resources is counted in steps and the value is a lower bound until that is done.
         requests_total:
           type: integer
           x-format: int64
@@ -5643,7 +5644,7 @@ components:
           type: boolean
         next_cursor:
           type: string
-          description: Search continuation when the response or scan budget is reached.
+          description: Where to continue. The records of one resource set it when has_more is true, to the next from_offset as a decimal string. A page can be empty and still set it, because records that the discriminator filters out count toward the limit. Record search sets an opaque cursor when the response or scan budget is reached.
         records:
           type: array
           items:

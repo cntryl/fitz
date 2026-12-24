@@ -165,7 +165,7 @@ fn should_reject_resumed_read_with_cursor_fingerprint_from_a_different_selector(
         .expect("global read cursor offset");
 
     // A fingerprint issued for a *different* global selector.
-    let filtered_frame = build_stream_read_with_limit("stream://*/events/*", 0, 1000);
+    let filtered_frame = build_stream_read_with_limit("stream://*/events/*", 0, 2);
     let (filtered_msg_type, filtered_payload) = extract_single_tlv_field(&filtered_frame);
     let filtered_response = request(
         &context,
@@ -235,6 +235,28 @@ fn should_resume_global_read_after_zero_limit_page() {
     assert_eq!(resumed.routes.len(), 2);
     assert_eq!(resumed.records[0].global_offset, Some(0));
     assert_eq!(resumed.records[1].global_offset, Some(1));
+}
+
+#[test]
+fn should_continue_after_the_cursor_of_a_zero_limit_page() {
+    // Arrange
+    let context = setup_test_context();
+    seed_committed_stream_route(&context, "stream://alpha/events/orders", 3, b"alpha-event");
+    let empty_page = global_read(&context, 1, 0);
+    let last = empty_page.last_global_offset.expect("a global cursor");
+
+    // Act
+    let resumed = global_read_resume(
+        &context,
+        last + 1,
+        10,
+        empty_page.cursor_fingerprint,
+        empty_page.captured_watermark,
+    );
+
+    // Assert
+    let offsets = resumed.records.iter().map(|record| record.global_offset);
+    assert_eq!(offsets.collect::<Vec<_>>(), [Some(1), Some(2)]);
 }
 
 #[test]

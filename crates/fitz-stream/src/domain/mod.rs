@@ -29,13 +29,12 @@
 //!
 //! # Route Format
 //!
-//! `stream://{realm}/{area}/{resource}/{operation}`
+//! `stream://{realm}/{area}/{resource}`
 //!
 //! Examples:
-//! - `stream://acme/orders/checkout/append`
-//! - `stream://acme/orders/checkout/read`
-//! - `stream://acme/orders/*/read`
-//! - `stream://acme/*/*/read`
+//! - `stream://acme/orders/checkout`
+//! - `stream://acme/orders/*` (reads and subscriptions)
+//! - `stream://acme/*/*` (reads and subscriptions)
 
 pub(crate) mod actor;
 pub mod constants;

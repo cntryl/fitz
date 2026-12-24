@@ -19,6 +19,7 @@ as Stream COMMIT; background configuration does not downgrade Sync.
 A successful response is exactly `[u8 status=0]`. Errors use the common
 [error envelope](error-codes.md). A timeout or indeterminate backend outcome
 does not establish that deletion failed; clients must not blindly retry.
+A later successful READ, LAST or GET_METADATA shows the final outcome.
 A repeated DROP also removes history appended since the earlier request.
 
 ## Selectors and authorization
@@ -33,8 +34,10 @@ Only these selectors are accepted; the `stream://` prefix may be omitted:
 
 Realm, area, and resource components are literal. Other wildcard combinations,
 `**`, partial wildcards, operation suffixes, reserved Stream components, empty
-segments, foreign schemes, and control characters are rejected. The expanded
-authorization route must fit the normal route byte limit.
+segments, foreign schemes, and control characters are rejected with
+`2002 INVALID_ROUTE`. The expanded authorization route must fit the normal route
+byte limit. A missing or unknown persistence value and trailing bytes are
+rejected with `2008 BAD_REQUEST`. Both leave the session open.
 
 One granted write-permission pattern must contain the complete selected set.
 A narrower resource permission cannot authorize area deletion, and a narrower

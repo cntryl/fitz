@@ -538,7 +538,16 @@ pub(crate) fn build_family_stats(runtime: &Runtime, family: u64) -> GlobalStats 
         Some(family),
         crate::api::admin::list::MAX_ADMIN_RECORD_LIMIT,
     );
-    build_snapshot_stats(&snapshot)
+    let mut stats = build_snapshot_stats(&snapshot);
+    // The projection holds a bounded sample of resources. These come from the
+    // same per-family observations as the metrics endpoint.
+    if let Some(observed) =
+        runtime.stream_durable_metrics_snapshot(crate::api::admin::list::MAX_ADMIN_RECORD_LIMIT)
+    {
+        stats.domains.stream.events_total = observed.family_events_total(family);
+        stats.domains.stream.watermark_lag_buckets = observed.family_watermark_lag_buckets(family);
+    }
+    stats
 }
 
 // This maps the existing seven-domain REST DTO; keeping its zero/unavailable fields

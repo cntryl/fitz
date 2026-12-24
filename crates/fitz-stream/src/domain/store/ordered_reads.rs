@@ -19,7 +19,46 @@ fn stream_route(realm: &str, area: &str, resource: &str) -> fitz_core::runtime::
     fitz_core::runtime::routing::Route::new(format!("stream://{realm}/{area}/{resource}"))
 }
 
+/// Cursor of a resource read that has examined no offset yet. The client reads
+/// next from "last examined plus one", so a page that found nothing must name
+/// the offset before the requested one. Offset 0 has none before it and the
+/// field is not optional on the wire: there the absent area offset, which every
+/// examined record sets, says that nothing was examined.
+pub(super) fn unread_resource(from_offset: u64) -> ReadCursorState {
+    ReadCursorState {
+        last_resource_offset: from_offset.saturating_sub(1),
+        last_area_offset: None,
+        last_realm_offset: None,
+        last_global_offset: None,
+    }
+}
+
+/// Like [`unread_resource`]; the area axis is absent when nothing precedes it.
+fn unread_area(from_offset: u64) -> ReadCursorState {
+    ReadCursorState {
+        last_resource_offset: 0,
+        last_area_offset: from_offset.checked_sub(1),
+        last_realm_offset: None,
+        last_global_offset: None,
+    }
+}
+
+/// Like [`unread_area`] on the realm axis.
+fn unread_realm(from_offset: u64) -> ReadCursorState {
+    ReadCursorState {
+        last_resource_offset: 0,
+        last_area_offset: None,
+        last_realm_offset: from_offset.checked_sub(1),
+        last_global_offset: None,
+    }
+}
+
 impl StreamStore {
+    /// The answer to a resource read that found nothing at `from_offset`.
+    pub(in crate::domain) fn unread_resource_cursor(from_offset: u64) -> ReadCursor {
+        unread_resource(from_offset).into_cursor(false)
+    }
+
     /// Read resource stream records
     ///
     /// **NO WATERMARK GATING**: Resource reads are strictly ordered by `StreamActor`.
@@ -64,15 +103,7 @@ impl StreamStore {
         if params.limit == 0 {
             return Ok((
                 Vec::new(),
-                ReadCursor {
-                    last_resource_offset: params.from_offset,
-                    last_area_offset: None,
-                    last_realm_offset: None,
-                    last_global_offset: None,
-                    has_more: false,
-                    cursor_fingerprint: None,
-                    captured_watermark: None,
-                },
+                unread_resource(params.from_offset).into_cursor(false),
             ));
         }
         let route = stream_route(params.realm, params.area, params.resource);
@@ -93,12 +124,7 @@ impl StreamStore {
         let limit = read_limit_to_usize(params.limit);
         let mut items = Vec::with_capacity(limit.min(1000));
         let mut total_bytes = 0usize;
-        let mut cursor = ReadCursorState {
-            last_resource_offset: params.from_offset,
-            last_area_offset: None,
-            last_realm_offset: None,
-            last_global_offset: None,
-        };
+        let mut cursor = unread_resource(params.from_offset);
         let max_bytes_limit = bounded_max_bytes(params.max_bytes, self.response_payload_limit);
         let mut has_more = false;
         let mut previous_fragment_end = None;
@@ -236,15 +262,7 @@ impl StreamStore {
         if params.from_offset >= visible_end {
             return Ok((
                 Vec::new(),
-                ReadCursor {
-                    last_resource_offset: 0,
-                    last_area_offset: Some(params.from_offset),
-                    last_realm_offset: None,
-                    last_global_offset: None,
-                    has_more: false,
-                    cursor_fingerprint: None,
-                    captured_watermark: None,
-                },
+                unread_area(params.from_offset).into_cursor(false),
             ));
         }
         let watermark = visible_end - 1;
@@ -264,12 +282,7 @@ impl StreamStore {
         let limit = read_limit_to_usize(params.limit);
         let mut items = Vec::with_capacity(limit.min(1000));
         let mut total_bytes = 0usize;
-        let mut cursor = ReadCursorState {
-            last_resource_offset: 0,
-            last_area_offset: Some(params.from_offset),
-            last_realm_offset: None,
-            last_global_offset: None,
-        };
+        let mut cursor = unread_area(params.from_offset);
         let max_bytes_limit = bounded_max_bytes(params.max_bytes, self.response_payload_limit);
         let mut has_more = false;
         let mut previous_fragment_end = None;
@@ -422,18 +435,7 @@ impl StreamStore {
             self.realm_visible_end(family, realm)?
         };
         if from_offset >= visible_end {
-            return Ok((
-                Vec::new(),
-                ReadCursor {
-                    last_resource_offset: 0,
-                    last_area_offset: None,
-                    last_realm_offset: Some(from_offset),
-                    last_global_offset: None,
-                    has_more: false,
-                    cursor_fingerprint: None,
-                    captured_watermark: None,
-                },
-            ));
+            return Ok((Vec::new(), unread_realm(from_offset).into_cursor(false)));
         }
         let realm_watermark = visible_end - 1;
         let txn = begin_read_tx(self, family, "realm")?;
@@ -448,12 +450,7 @@ impl StreamStore {
         let limit = read_limit_to_usize(limit);
         let mut items = Vec::with_capacity(limit.min(1000));
         let mut total_bytes = 0usize;
-        let mut cursor = ReadCursorState {
-            last_resource_offset: 0,
-            last_area_offset: None,
-            last_realm_offset: Some(from_offset),
-            last_global_offset: None,
-        };
+        let mut cursor = unread_realm(from_offset);
         let max_bytes_limit = bounded_max_bytes(max_bytes, self.response_payload_limit);
         let mut has_more = false;
         let mut previous_fragment_end = None;

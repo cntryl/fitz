@@ -650,7 +650,7 @@ fn should_allow_stream_followup_after_begin_without_global_stream_write_permissi
             .await;
         assert_eq!(connect_decision, IngressDecision::Accept);
 
-        let begin_frame = crate::benchkit::build_stream_begin("stream://acme/logs/events/append");
+        let begin_frame = crate::benchkit::build_stream_begin("stream://acme/logs/events");
         let (begin_msg_type, begin_payload) =
             crate::benchkit::extract_single_tlv_field(&begin_frame);
         let begin_decision = ingress
