@@ -200,6 +200,29 @@ fn full_while(is_full: Arc<AtomicBool>) -> AdmissionHook {
     })
 }
 
+/// Storage that is too busy to answer in time looks full, so a COMMIT can wait
+/// even with room to spare. Only another request or maintenance retries it.
+#[test]
+fn should_answer_a_commit_that_storage_was_too_busy_to_admit() {
+    // Arrange
+    let mut broker = Broker::new(&[1], |sink| sink);
+    broker
+        .sink
+        .run_on_family_for_tests(RouteFamily::new(1), |_| {
+            // The probe of the COMMIT, and that of the retry right after it.
+            std::mem::forget(inject_admission(Box::new(|_, _| {
+                std::mem::forget(inject_admission(Box::new(|_, _| Ok(false))));
+                Ok(false)
+            })));
+        });
+
+    // Act
+    let written = broker.write(1, 8, WRITER, b"key", b"value");
+
+    // Assert
+    assert!(written.is_ok(), "{written:?}");
+}
+
 #[test]
 fn should_commit_over_an_estimate_that_was_saved_while_the_commit_waited() {
     // Arrange
@@ -280,6 +303,7 @@ fn should_not_expire_a_transaction_whose_commit_waits() {
         .run_on_family_for_tests(family, |runtime| {
             runtime.core.idle_transaction_ttl = Duration::ZERO;
         });
+    waiting.broker.overdue = Duration::MAX;
 
     // Act: first a competing BEGIN, then maintenance, which ends the reader.
     let competing = waiting.broker.try_begin(1, 9, WRITER, 1);
