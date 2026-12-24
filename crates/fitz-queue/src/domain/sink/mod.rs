@@ -13,6 +13,7 @@ mod model;
 mod observability;
 mod reservation_book;
 mod responses;
+mod stored_ages;
 mod subscriptions;
 mod wakeups;
 

@@ -3,6 +3,7 @@
 
 use super::availability::{Availability, Listing};
 use super::model::{WarmQueueActor, QUEUE_LOAD_RETRY_INTERVAL};
+use super::stored_ages::StoredAges;
 use crate::domain::actor::stored_summary::StoredQueueSummary;
 use crate::domain::{QueueActor, QueueActorLiveCounts, QueueKey};
 use std::collections::{HashMap, VecDeque};
@@ -16,6 +17,7 @@ pub(super) struct QueueActorRegistry {
     retention: crate::domain::retention::QueueRetention,
     actors: HashMap<Arc<QueueKey>, WarmQueueActor>,
     stored: HashMap<Arc<QueueKey>, StoredQueue>,
+    stored_ages: StoredAges,
     pub(super) availability: Availability,
     idle_sweep_keys: VecDeque<Arc<QueueKey>>,
 }
@@ -70,6 +72,7 @@ impl QueueActorRegistry {
         if let Some(due_at) = summary.due_at_ms.and_then(instant_at_epoch_ms) {
             self.availability.list_due(&key, &mut listing, due_at);
         }
+        self.stored_ages.add(&summary);
         self.stored.insert(
             key,
             StoredQueue {
@@ -116,7 +119,10 @@ impl QueueActorRegistry {
     /// Replace the summary of a queue by its actor.
     fn insert(&mut self, key: &QueueKey, actor: QueueActor) {
         let (key, announced, listing, previous) = match self.stored.remove_entry(key) {
-            Some((key, stored)) => (key, stored.announced, stored.listing, stored.summary.counts),
+            Some((key, stored)) => {
+                self.stored_ages.remove(&stored.summary);
+                (key, stored.announced, stored.listing, stored.summary.counts)
+            }
             None => (
                 Arc::new(key.clone()),
                 false,
@@ -199,6 +205,7 @@ impl QueueActorRegistry {
 
     fn forget(&mut self, key: &QueueKey) {
         if let Some((key, mut stored)) = self.stored.remove_entry(key) {
+            self.stored_ages.remove(&stored.summary);
             self.availability.unlist_due(&key, &mut stored.listing);
             self.availability
                 .list_ready(&key, &mut stored.listing, false);
@@ -286,11 +293,7 @@ impl QueueActorRegistry {
     /// Enqueue times of the oldest ready and the oldest waiting message among
     /// queues that are only stored.
     pub(super) fn oldest_stored_at_ms(&self) -> (Option<u64>, Option<u64>) {
-        let summaries = || self.stored.values().map(|stored| &stored.summary);
-        (
-            summaries().filter_map(|it| it.oldest_ready_at_ms).min(),
-            summaries().filter_map(|it| it.oldest_waiting_at_ms).min(),
-        )
+        self.stored_ages.oldest_at_ms()
     }
 
     #[cfg(test)]
