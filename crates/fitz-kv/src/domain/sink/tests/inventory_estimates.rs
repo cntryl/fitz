@@ -3,7 +3,7 @@
 use super::broker::Broker;
 use super::*;
 use crate::domain::store::KvStore;
-use crate::domain::{KvActor, KvMessage, KvResponse, TxMode};
+use crate::domain::{KvActor, KvDropScope, KvMessage, KvResponse, TxMode};
 
 const ROUTE: &str = "kv://acme/app/users";
 
@@ -22,6 +22,15 @@ fn listed(broker: &Broker) -> (u64, bool) {
         .expect("admin read")
         .expect("entry");
     (entry.estimated_record_count, entry.estimate_complete)
+}
+
+/// The admin list of the area that [`ROUTE`] is in.
+fn list_app(
+    broker: &Broker,
+) -> Result<Vec<crate::control::admin::KvResourceInventoryEntry>, String> {
+    broker
+        .sink
+        .admin_inventory_area(Some(RouteFamily::new(1)), "acme", "app")
 }
 
 fn write_rows(store: &KvStore, rows: std::ops::Range<u32>) {
@@ -117,15 +126,80 @@ fn should_count_the_rows_again_when_an_estimate_row_is_unreadable() {
     damage_estimate(&engine);
 
     // Act
-    let resources = broker
-        .sink
-        .admin_inventory_area(Some(RouteFamily::new(1)), "acme", "app")
-        .expect("list");
+    let resources = list_app(&broker).expect("list");
 
     // Assert
     assert_eq!(resources.len(), 1);
     assert_eq!(resources[0].estimated_record_count, 1);
     assert!(resources[0].estimate_complete);
+}
+
+#[test]
+fn should_list_counted_rows_as_incomplete_when_their_estimate_cannot_be_saved() {
+    // Arrange
+    let engine = crate::testkit::create_test_engine_with_cfs(vec![1]);
+    let store = KvStore::new(engine.clone());
+    let storage = store.late_writes();
+    let mut broker = Broker::with_store(store, &[1], |sink| sink);
+    broker.write(1, 7, ROUTE, b"a", b"1").expect("write");
+    damage_estimate(&engine);
+    storage.get_stuck();
+
+    // Act
+    let resources = list_app(&broker).expect("list");
+
+    // Assert
+    assert_eq!(resources.len(), 1);
+    assert_eq!(resources[0].estimated_record_count, 1);
+    assert!(!resources[0].estimate_complete);
+}
+
+#[test]
+fn should_fail_to_list_resources_when_storage_cannot_be_read() {
+    // Arrange
+    let engine = crate::testkit::create_test_engine_with_cfs(vec![1]);
+    let broker = Broker::with_store(engine, &[1, 2], |sink| sink);
+
+    // Act
+    let missing_column_family =
+        broker
+            .sink
+            .admin_inventory_area(Some(RouteFamily::new(2)), "acme", "app");
+
+    // Assert
+    assert!(missing_column_family.is_err());
+}
+
+#[test]
+fn should_leave_out_a_resource_that_is_dropped_while_the_list_is_read() {
+    // Arrange
+    let engine = crate::testkit::create_test_engine_with_cfs(vec![1]);
+    let is_listing = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (drop_now, dropping_engine) = (is_listing.clone(), engine.clone());
+    let store = KvStore::new(engine.clone()).with_get_observer(Arc::new(move || {
+        // The list has found both resources and counts the first one now.
+        if drop_now.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            let scope = KvDropScope::parse(RouteFamily::new(1), "kv://acme/app/zebras").unwrap();
+            KvStore::new(dropping_engine.clone())
+                .drop_scope(&scope, fitz_storage::domains::WritePolicy::Sync)
+                .expect("DROP");
+        }
+    }));
+    let mut broker = Broker::with_store(store, &[1], |sink| sink);
+    for resource in ["users", "zebras"] {
+        let route = format!("kv://acme/app/{resource}");
+        broker.write(1, 7, &route, b"a", b"1").expect("write");
+        let key = crate::domain::key_layout::inventory_metadata_key("acme", "app", resource);
+        change_storage(&engine, |tx| tx.put(key, b"x".to_vec(), None));
+    }
+    is_listing.store(true, std::sync::atomic::Ordering::Relaxed);
+
+    // Act
+    let resources = list_app(&broker).expect("list");
+
+    // Assert
+    let names: Vec<_> = resources.iter().map(|entry| &entry.resource).collect();
+    assert_eq!(names, ["users"]);
 }
 
 #[test]

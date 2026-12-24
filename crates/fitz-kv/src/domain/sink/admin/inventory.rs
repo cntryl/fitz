@@ -284,15 +284,10 @@ impl KvFamilyRuntime<'_> {
         let stored = tx.get(&key).map_err(|error| error.to_string())?;
         let estimate = match stored.map(|value| decode_estimate(&value)) {
             Some(stored) if !stored.is_outdated() => stored,
-            Some(_) => self.refresh_inventory_estimate(family_id, realm, area, resource, true)?,
-            None => {
-                let refreshed =
-                    self.refresh_inventory_estimate(family_id, realm, area, resource, false)?;
-                if refreshed.estimated_record_count == 0 && refreshed.is_complete() {
-                    return Ok(None);
-                }
-                refreshed
-            }
+            _ => match self.refresh_inventory_estimate(family_id, realm, area, resource)? {
+                Some(counted) => counted,
+                None => return Ok(None),
+            },
         };
 
         Ok(Some(self.inventory_entry_from_estimate(
@@ -328,33 +323,34 @@ impl KvFamilyRuntime<'_> {
         )?;
         drop(tx);
 
-        discovered
-            .into_iter()
-            .map(|(realm, area, resource, estimate)| {
-                let estimate = if estimate.is_outdated() {
-                    self.refresh_inventory_estimate(family_id, &realm, &area, &resource, true)?
-                } else {
-                    estimate
-                };
-                Ok(self
-                    .inventory_entry_from_estimate(family_id, &realm, &area, &resource, estimate))
-            })
-            .collect()
+        let mut entries = Vec::with_capacity(discovered.len());
+        for (realm, area, resource, stored) in discovered {
+            let estimate = if stored.is_outdated() {
+                self.refresh_inventory_estimate(family_id, &realm, &area, &resource)?
+            } else {
+                Some(stored)
+            };
+            // A resource without an estimate was dropped after it was discovered.
+            entries.extend(estimate.map(|estimate| {
+                self.inventory_entry_from_estimate(family_id, &realm, &area, &resource, estimate)
+            }));
+        }
+        Ok(entries)
     }
 
-    /// Count the rows of one resource and save the result.
+    /// Count the rows of one resource and save the result. Returns `None` when
+    /// storage has neither rows nor an inventory entry for the resource.
     ///
-    /// The result is still returned, marked as outdated, when it cannot be
-    /// saved because the resource changed meanwhile or storage is short of
-    /// memory. A busy resource must not make a whole list fail.
+    /// A count that cannot be saved is still returned, marked as outdated: a
+    /// busy resource or a full disk must not make a whole list fail. Only a
+    /// failure to read is an error.
     pub(super) fn refresh_inventory_estimate(
         &self,
         family_id: u64,
         realm: &str,
         area: &str,
         resource: &str,
-        persist_empty: bool,
-    ) -> Result<KvInventoryEstimate, String> {
+    ) -> Result<Option<KvInventoryEstimate>, String> {
         // The admin façade runs outside the family actor. Keep its read/write
         // refresh indivisible with respect to DROP so stale estimates cannot
         // restore inventory entries after a successful deletion.
@@ -380,27 +376,37 @@ impl KvFamilyRuntime<'_> {
         let original_metadata = tx.get(&metadata_key).map_err(|error| error.to_string())?;
         let estimate = estimate_inventory(&tx, resource_prefix, ADMIN_INVENTORY_REFRESH_LIMIT)?;
 
+        if estimate == KvInventoryEstimate::EMPTY && original_metadata.is_none() {
+            return Ok(None);
+        }
+
         let encoded = encode_estimate(estimate);
-        let worth_saving =
-            estimate.estimated_record_count > 0 || (persist_empty && original_metadata.is_some());
-        if worth_saving && original_metadata.as_deref() != Some(encoded.as_slice()) {
+        if original_metadata.as_deref() != Some(encoded.as_slice()) {
             // DROP can return an indeterminate outcome before its tombstones
             // apply. The family mutex cannot fence that delayed application.
             // Keep the scan snapshot through commit and let storage reject a
             // point mutation or covering tombstone newer than this snapshot,
             // including a deletion of an initially absent metadata key.
-            tx.assert_value(metadata_key.clone(), original_metadata.as_deref())
-                .map_err(|error| error.to_string())?;
-            tx.put(metadata_key, encoded)
-                .map_err(|error| error.to_string())?;
-            return match tx.commit_within(self.core.sync_write_policy, REFRESH_ADMISSION_LIMIT) {
-                Ok(()) => Ok(estimate),
-                Err(KvError::Conflict(_) | KvError::Busy(_)) => Ok(estimate.outdated()),
-                Err(error) => Err(error.to_string()),
-            };
+            let saved = tx
+                .assert_value(metadata_key.clone(), original_metadata.as_deref())
+                .and_then(|()| tx.put(metadata_key, encoded))
+                .and_then(|()| {
+                    tx.commit_within(self.core.sync_write_policy, REFRESH_ADMISSION_LIMIT)
+                });
+            if let Err(error) = saved {
+                if !matches!(error, KvError::Conflict(_) | KvError::Busy(_)) {
+                    tracing::warn!(
+                        domain = "kv",
+                        route_family = family_id,
+                        error = %error,
+                        "KV inventory estimate was counted but not saved"
+                    );
+                }
+                return Ok(Some(estimate.outdated()));
+            }
         }
 
-        Ok(estimate)
+        Ok(Some(estimate))
     }
 
     pub(super) fn inventory_entry_from_estimate(
@@ -510,7 +516,7 @@ mod tests {
 
         // Act
         let estimate = runtime
-            .refresh_inventory_estimate(1, "acme", "jobs", "orders", true)
+            .refresh_inventory_estimate(1, "acme", "jobs", "orders")
             .unwrap();
         let persisted = runtime
             .core
@@ -521,7 +527,7 @@ mod tests {
             .unwrap();
 
         // Assert
-        assert_eq!(estimate.estimated_record_count, 0);
+        assert_eq!(estimate, None);
         assert!(persisted.is_none());
     }
 }
