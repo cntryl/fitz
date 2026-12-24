@@ -342,7 +342,7 @@ fn should_keep_trace_contexts_when_only_the_group_is_too_large() {
     assert_eq!(listed(&store, &read(&store, "paid")), Some(field(&[0])));
 }
 
-/// Commit 500 small events in cloud mode with a memory budget that allows 1 MiB
+/// Commit 1,000 small events in cloud mode with a memory budget that allows 1 MiB
 /// for a transaction. The first `traced` ones have a trace context of 1,000
 /// bytes. Returns the numbers of stored events and trace contexts.
 fn commit_within_one_mib(traced: usize) -> (usize, u64) {
@@ -363,7 +363,7 @@ fn commit_within_one_mib(traced: usize) -> (usize, u64) {
     store
         .ensure_layout_activation_for_existing_families()
         .unwrap();
-    let events = vec![single_event(b"ten bytes.").remove(0); 500];
+    let events = vec![single_event(b"ten bytes.").remove(0); 1_000];
     let trace_contexts: Vec<_> = (0..traced)
         .map(|index| EventTraceContext {
             index,
@@ -396,10 +396,10 @@ fn commit_within_one_mib(traced: usize) -> (usize, u64) {
 #[test]
 fn should_commit_events_whose_trace_contexts_are_too_large_for_storage() {
     // Act
-    let stored = commit_within_one_mib(500);
+    let stored = commit_within_one_mib(1_000);
 
     // Assert
-    assert_eq!(stored, (500, 0));
+    assert_eq!(stored, (1_000, 0));
 }
 
 #[test]
@@ -408,7 +408,7 @@ fn should_keep_trace_contexts_that_are_small_enough_for_storage() {
     let stored = commit_within_one_mib(10);
 
     // Assert
-    assert_eq!(stored, (500, 10));
+    assert_eq!(stored, (1_000, 10));
 }
 
 #[test]
