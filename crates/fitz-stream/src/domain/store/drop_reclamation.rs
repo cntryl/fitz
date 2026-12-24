@@ -213,6 +213,7 @@ fn reclaim_bucket(
                 }
             }
         }
+        reclaimed.result.rows_examined += 1;
         reclaimed.result.bytes_examined =
             reclaimed.result.bytes_examined.saturating_add(value.len());
         if changed {

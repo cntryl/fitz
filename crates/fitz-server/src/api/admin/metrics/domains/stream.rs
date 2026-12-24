@@ -61,7 +61,9 @@ fn append_core_metrics(
     );
     output.push('\n');
 
-    output.push_str("# HELP fitz_stream_events_total Total committed stream events visible through the admin snapshot\n");
+    output.push_str(
+        "# HELP fitz_stream_events_total Committed events of the Stream resources that exist now\n",
+    );
     output.push_str("# TYPE fitz_stream_events_total gauge\n");
     let _ = writeln!(
         output,

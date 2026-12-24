@@ -226,6 +226,7 @@ pub(super) struct StreamFamilyRuntime {
     pub(super) core: StreamFamilyState,
     pub(super) commit_group: super::commit_group::CommitGroup,
     pub(super) continuation_queued: bool,
+    pub(super) maintenance_turn: super::family_commands::MaintenanceTurn,
     pub(super) last_watermark_generation: u64,
     pub(super) watermark_coordinators: WatermarkCoordinators,
     pub(super) watermark_router: Arc<Router>,
@@ -268,6 +269,7 @@ impl StreamFamilyRuntime {
             core,
             commit_group: super::commit_group::CommitGroup::default(),
             continuation_queued: false,
+            maintenance_turn: super::family_commands::MaintenanceTurn::default(),
             last_watermark_generation,
             watermark_coordinators: WatermarkCoordinators::new(),
             watermark_router,
@@ -291,6 +293,8 @@ pub(super) struct StreamFamilyState {
     pub(super) cursor_integrity_key: Arc<[u8; 32]>,
     pub(super) router: Arc<Router>,
     pub(super) observability: super::observability_state::StreamObservability,
+    pub(super) event_count: super::event_count::EventCount,
+    pub(super) tick_recovery: super::tick_recovery::TickRecovery,
     pub(super) sync_write_mode: crate::domain::protocol::StreamWriteMode,
     pub(super) metrics: Option<StreamMetrics>,
     pub(super) active: Arc<AtomicBool>,
@@ -328,6 +332,10 @@ pub(super) enum StreamDomainCommand {
         family: u64,
         reply: Option<crossbeam_channel::Sender<()>>,
     },
+    /// Read the first part of the family's event count before clients arrive.
+    CountStoredEvents(crossbeam_channel::Sender<()>),
+    /// Another slice of the current maintenance tick.
+    ContinueMaintenance,
     #[cfg(test)]
     SyncAdminSnapshot(crossbeam_channel::Sender<()>),
     PanicForFailpoint,

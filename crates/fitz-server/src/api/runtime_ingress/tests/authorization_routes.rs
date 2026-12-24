@@ -329,7 +329,7 @@ fn should_canonicalize_domain_identity_routes_for_authorization() {
     let (_, kv_payload) = crate::benchkit::extract_single_tlv_field(&kv_begin);
     let queue_payload = encode_queue_send("queue://acme/app/jobs/process", b"job");
     let lease_payload = encode_lease_subscribe("lease://acme/locks/db");
-    let stream_begin = crate::benchkit::build_stream_begin("stream://acme/logs/events/append");
+    let stream_begin = crate::benchkit::build_stream_begin("stream://acme/logs/events");
     let (_, stream_payload) = crate::benchkit::extract_single_tlv_field(&stream_begin);
 
     // Act

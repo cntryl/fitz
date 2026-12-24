@@ -43,6 +43,11 @@ fn u64_to_u32_saturating(value: u64) -> u32 {
 
 impl StreamStore {
     #[cfg(test)]
+    pub(crate) fn engine_for_tests(&self) -> &fitz_storage::storage::FitzStorageEngine {
+        &self.db
+    }
+
+    #[cfg(test)]
     pub(crate) fn delay_next_promotion_frontier_commit_for_tests(&self) {
         self.delay_next_promotion_frontier_commit_ms
             .store(5_000, std::sync::atomic::Ordering::Release);
@@ -207,7 +212,7 @@ impl StreamStore {
             clock: Arc::new(fitz_core::runtime::clock::SystemClock),
             #[cfg(test)]
             next_session_id: std::sync::atomic::AtomicU64::new(1),
-            sequencing_guards: Arc::new(Mutex::new(HashMap::new())),
+            sequencing_guards: super::resource_guards::ResourceGuards::default(),
             family_sequence_guards: Arc::new(Mutex::new(HashMap::new())),
             global_completion_states: Arc::new(Mutex::new(HashMap::new())),
             recovered_global_families: Arc::new(Mutex::new(std::collections::HashSet::new())),
@@ -516,7 +521,10 @@ impl StreamStore {
         }
     }
 
-    pub(super) fn ensure_layout_activation_for_family(&self, family: u64) -> Result<(), String> {
+    pub(in crate::domain) fn ensure_layout_activation_for_family(
+        &self,
+        family: u64,
+    ) -> Result<(), String> {
         // Recovery is recorded only after the layout marker and cursor have
         // validated, and Midge holds the family's exclusive writer lease for
         // this store's lifetime. Rechecking those immutable rows on every

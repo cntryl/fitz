@@ -140,7 +140,8 @@ remains the compatibility baseline: resource-, area-, and realm-scoped READ
 responses retain their established record and cursor layouts, and LAST retains
 its established record layout. The newly introduced global selector family
 uses a selector-specific extended READ layout that adds `global_offset`, the
-cursor integrity token, and the captured watermark. Clients select that decoder
+cursor integrity token, and the captured watermark. The last page of a read
+leaves the last two out, which their flag bytes say. Clients select that decoder
 only after sending a global-scope selector; the broker does not insert those
 fields into existing READ or LAST responses.
 

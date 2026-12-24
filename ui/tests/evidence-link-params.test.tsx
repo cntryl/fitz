@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { mockQuery, submit, type } from "@askrjs/askr/testing";
 import { mountRoute, pageSmokeMocks, queryOptions } from "./page-smoke/harness";
-import { kvRows } from "./page-smoke/fixtures";
+import { kvRows, streamResource } from "./page-smoke/fixtures";
 
 const mocks = pageSmokeMocks();
 
@@ -165,5 +165,28 @@ describe("evidence links keep the sections already on screen", () => {
       expect(query.has("cursorTrail")).toBe(false);
       expect(root.textContent).toContain("Active transactions");
     });
+  });
+
+  it("continues Stream records where the broker stopped on an empty page", async () => {
+    // Arrange
+    const { default: StreamResourcePage } = await import("@/pages/app/stream-resource");
+    mocks.queryStates.streamRecords = mockQuery(
+      { ...streamResource.records, has_more: true, next_cursor: "10", records: [] },
+      queryOptions(),
+    );
+
+    // Act
+    const root = await mountRoute(
+      "/admin/1/stream/default/ops/events?rows=1&discriminator=paid&limit=10",
+      "/admin/{family}/stream/{realm}/{area}/{resource}",
+      StreamResourcePage,
+    );
+    const nextPage = linkQuery(root, "Next page");
+
+    // Assert
+    expect(nextPage.get("fromOffset")).toBe("10");
+    expect(nextPage.get("discriminator")).toBe("paid");
+    expect(nextPage.get("limit")).toBe("10");
+    expect(root.textContent).toContain("Later records are on the next page.");
   });
 });

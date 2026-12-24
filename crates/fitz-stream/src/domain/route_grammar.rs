@@ -225,9 +225,9 @@ pub(crate) fn cursor_fingerprint(
 ///   triplet parser instead rejected both `**` aliases outright, because
 ///   they carry fewer than three segments.
 ///
-/// - **Concrete routes** (`BEGIN` addresses
-///   `{realm}/{area}/{resource}/{operation}`) authorize against their
-///   resource identity, so the trailing operation segment is dropped.
+/// - **Concrete routes** authorize against their first three segments. A
+///   route with more segments reaches the domain, which refuses it with an
+///   invalid-route error, so the connection stays open.
 ///
 /// Splitting on the wildcard keeps noncanonical spellings such as
 /// `stream://acme/**/orders` out of the selector path, where the generic
