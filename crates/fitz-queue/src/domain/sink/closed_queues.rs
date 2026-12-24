@@ -7,44 +7,30 @@
 use crate::domain::QueueKey;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
 
 /// Most queues that one family closes separately. While there are more, the
 /// whole family is closed, so that no further write can go unconfirmed.
 const MAX_CLOSED_QUEUES: usize = 64;
 
+/// Storage has to settle the unconfirmed writes up to the number of a queue.
 #[derive(Default)]
-pub(super) struct ClosedQueues(HashMap<Arc<QueueKey>, Closing>);
-
-struct Closing {
-    /// Storage has to settle the unconfirmed writes up to this number.
-    write: u64,
-    /// The queue could not be read again. Try once more at this time.
-    retry_at: Option<Instant>,
-}
+pub(super) struct ClosedQueues(HashMap<Arc<QueueKey>, u64>);
 
 impl ClosedQueues {
     pub(super) fn close(&mut self, key: Arc<QueueKey>, write: u64) {
-        let is_new = self.0.get(&key).is_none_or(|closing| closing.write < write);
+        let is_new = self.0.get(&key).is_none_or(|earlier| *earlier < write);
         if is_new {
             tracing::warn!(
                 domain = "queue",
                 queue = ?key,
                 "Storage did not confirm a queue write; the queue is closed until storage settles it"
             );
-            let retry_at = None;
-            self.0.insert(key, Closing { write, retry_at });
+            self.0.insert(key, write);
         }
     }
 
     pub(super) fn open(&mut self, key: &QueueKey) {
         self.0.remove(key);
-    }
-
-    pub(super) fn retry_at(&mut self, key: &QueueKey, at: Instant) {
-        if let Some(closing) = self.0.get_mut(key) {
-            closing.retry_at = Some(at);
-        }
     }
 
     pub(super) fn contains(&self, key: &QueueKey) -> bool {
@@ -59,16 +45,9 @@ impl ClosedQueues {
         self.0.keys()
     }
 
-    /// Queues that can be read again, once storage has settled the unconfirmed
-    /// writes up to `settled`.
-    pub(super) fn settled(&self, settled: u64, now: Instant) -> Vec<Arc<QueueKey>> {
-        let is_settled = |closing: &Closing| {
-            closing.write <= settled && closing.retry_at.is_none_or(|at| at <= now)
-        };
-        self.0
-            .iter()
-            .filter(|(_, closing)| is_settled(closing))
-            .map(|(key, _)| key.clone())
-            .collect()
+    /// Whether this queue can be read again, once storage has settled the
+    /// unconfirmed writes up to `settled`.
+    pub(super) fn is_settled(&self, key: &QueueKey, settled: u64) -> bool {
+        self.0.get(key).is_some_and(|write| *write <= settled)
     }
 }

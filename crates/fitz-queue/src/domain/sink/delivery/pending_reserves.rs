@@ -8,6 +8,9 @@ use crate::domain::QueueKey;
 use std::collections::VecDeque;
 use std::time::Instant;
 
+/// Names that the scans of one sweep compare. The last scan can take more.
+const MAX_NAMES_PER_SWEEP: usize = 65_536;
+
 impl QueueFamilyState {
     /// Offer the messages of one queue to the requests that wait for it, first
     /// come first served. Only this queue is tried, so the cost does not depend
@@ -50,17 +53,39 @@ impl QueueFamilyState {
     }
 
     /// End waits whose time is up, and let requests go on that have not looked
-    /// at all of their queues. At most one scan reaches its limit again.
+    /// at all of their queues. Wildcards compare the names of all ready queues,
+    /// so they take turns over several sweeps. An exact route is one queue.
+    ///
+    /// The next sweep goes on behind the request where this one had to stop.
+    /// Otherwise a scan that does not end, because it always finds queues whose
+    /// messages cannot be read, would hold back all wildcards behind it.
     pub(in crate::domain::sink) fn sweep_pending_reserves_at(&mut self, now: Instant) {
-        let mut limit_reached = false;
-        self.retry_pending_reserves(now, |state, pending| {
-            if !pending.scan_unfinished || limit_reached {
-                return None;
-            }
-            let outcome = state.reserve(&pending.request);
-            limit_reached = outcome.scan_unfinished;
-            Some(outcome)
-        });
+        let last_scan = self.reservation_book.last_scan.take().unwrap_or(0);
+        let mut names_left = MAX_NAMES_PER_SWEEP;
+        for is_behind in [true, false] {
+            self.retry_pending_reserves(now, |state, pending| {
+                if !pending.scan_unfinished || (pending.number > last_scan) != is_behind {
+                    return None;
+                }
+                if matches!(pending.request.selector, ReserveSelector::Queue(_)) {
+                    return Some(state.reserve(&pending.request));
+                }
+                if names_left == 0 {
+                    return None;
+                }
+                let ready = state.actor_registry.availability.ready_count();
+                let outcome = state.reserve(&pending.request);
+                names_left = if outcome.scan_unfinished {
+                    0
+                } else {
+                    names_left.saturating_sub(ready)
+                };
+                if names_left == 0 {
+                    state.reservation_book.last_scan = Some(pending.number);
+                }
+                Some(outcome)
+            });
+        }
     }
 
     /// Run `attempt` for each waiting request. It returns `None` to leave the
@@ -71,6 +96,9 @@ impl QueueFamilyState {
         now: Instant,
         mut attempt: impl FnMut(&mut Self, &PendingQueueReserve) -> Option<ReserveOutcome>,
     ) {
+        if self.reservation_book.has_no_pending() {
+            return;
+        }
         let waiting = self.reservation_book.take_pending();
         let mut still_waiting = VecDeque::with_capacity(waiting.len());
         for mut pending in waiting {

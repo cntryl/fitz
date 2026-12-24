@@ -11,6 +11,9 @@ pub(super) const MAX_PENDING_QUEUE_RESERVES_PER_SESSION: usize = 16;
 pub(super) struct ReservationBook {
     inventory_error: Option<String>,
     pending_reserves: VecDeque<PendingQueueReserve>,
+    last_number: u64,
+    /// The request after whose scan the last sweep started no other one.
+    pub(super) last_scan: Option<u64>,
 }
 
 impl ReservationBook {
@@ -18,6 +21,8 @@ impl ReservationBook {
         Self {
             inventory_error,
             pending_reserves: VecDeque::new(),
+            last_number: 0,
+            last_scan: None,
         }
     }
 
@@ -32,6 +37,11 @@ impl ReservationBook {
 
     pub(super) fn has_no_pending(&self) -> bool {
         self.pending_reserves.is_empty()
+    }
+
+    pub(super) fn next_number(&mut self) -> u64 {
+        self.last_number += 1;
+        self.last_number
     }
 
     pub(super) fn enqueue(&mut self, pending: PendingQueueReserve) {
@@ -66,6 +76,12 @@ impl ReservationBook {
     pub(super) fn remove_session(&mut self, session_id: u64) {
         self.pending_reserves
             .retain(|pending| pending.meta.session_id != session_id);
+    }
+
+    #[cfg(test)]
+    pub(super) fn unfinished_scan_count(&self) -> usize {
+        let pending = self.pending_reserves.iter();
+        pending.filter(|pending| pending.scan_unfinished).count()
     }
 
     #[cfg(test)]

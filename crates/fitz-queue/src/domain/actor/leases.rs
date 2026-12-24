@@ -10,6 +10,7 @@ impl QueueActor {
     /// A lease on a message that is not ready in storage has ended: the
     /// unconfirmed write completed, delayed or dead-lettered the message.
     pub(crate) fn adopt_leases(&mut self, previous: &QueueActor) {
+        self.take_back_undelivered_attempts(previous);
         if previous.inflight.is_empty() {
             return;
         }

@@ -303,6 +303,12 @@ impl QueueActor {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn forget_cached_records_for_tests(&mut self) {
+        self.records.clear();
+        self.record_cache_fifo.clear();
+    }
+
     pub(super) fn cache_record(&mut self, id: MessageId, record: QueueRecord) {
         self.retention_schedule
             .schedule(id, record.retention_expires_at_ms);

@@ -63,6 +63,8 @@ impl QueueActor {
         id: MessageId,
     ) -> Result<QueueRecord, String> {
         #[cfg(test)]
+        super::read_faults::on_message(&self.queue_key)?;
+        #[cfg(test)]
         if FAIL_NEXT_RECORD_LOAD.with(|cell| cell.replace(false)) {
             return Err(format!(
                 "Injected queue record load failure for message {id}"
@@ -78,7 +80,8 @@ impl QueueActor {
             .map_err(|e| format!("Failed to begin read tx for message {id}: {e:?}"))?;
 
         match txn.get(&header_key) {
-            Ok(Some(bytes)) => Self::decode_record_header(&bytes),
+            Ok(Some(bytes)) => Self::decode_record_header(&bytes)
+                .map(|record| self.without_undelivered_attempt(id, record)),
             Ok(None) => Err(format!("Message {id} disappeared from storage")),
             Err(e) => Err(format!("Failed to read message header {id}: {e:?}")),
         }
@@ -104,6 +107,8 @@ impl QueueActor {
         &self,
         id: MessageId,
     ) -> Result<QueueRecord, String> {
+        #[cfg(test)]
+        super::read_faults::on_message(&self.queue_key)?;
         let cf_id = self.queue_key.family.id();
         let header_key = self.cached_header_key(id);
         let body_key = self.cached_body_key(id);
@@ -116,6 +121,7 @@ impl QueueActor {
         match txn.get(&header_key) {
             Ok(Some(header_bytes)) => {
                 let header = Self::decode_record_header(&header_bytes)?;
+                let header = self.without_undelivered_attempt(id, header);
                 match txn.get(&body_key) {
                     Ok(Some(body_bytes)) => Ok(QueueRecord {
                         body: Some(body_bytes),

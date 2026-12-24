@@ -135,6 +135,51 @@ fn should_extend_a_lease_while_storage_has_a_late_write() {
     assert_eq!((extended, completed), (Ok(()), Ok(())));
 }
 
+/// Let the idle time of the queue pass, and lose its index if it leaves
+/// memory. Storage confirms nothing afterwards, so it cannot be loaded.
+fn prevent_loading(bench: &Bench) {
+    bench.sink.force_actor_idle_for_tests(bench.family, ROUTE);
+    bench.sweep(2);
+    let store = &bench.sink.config.store;
+    store.remove_index_for_tests(&bench.key(ROUTE));
+    bench.late_writes().get_stuck();
+}
+
+/// EXTEND is busy although only this queue is closed. That is right only
+/// because the lease ended: see the next test.
+#[test]
+fn should_refuse_to_extend_an_ended_lease_when_its_queue_cannot_be_loaded() {
+    // Arrange
+    let bench = Bench::new();
+    let worker = bench.client(2);
+    let held = bench.lease(&worker, "held");
+    bench.extend(&worker, &held, 1).expect("shorten the lease");
+    std::thread::sleep(Duration::from_millis(1_100));
+    prevent_loading(&bench);
+
+    // Act
+    let extended = bench.extend(&worker, &held, 300);
+
+    // Assert
+    assert_eq!((extended, bench.closed_count()), (Err(BUSY), 1));
+}
+
+/// A lease keeps its queue in memory, so nothing has to be loaded.
+#[test]
+fn should_extend_a_lease_of_an_idle_queue_that_could_not_be_loaded() {
+    // Arrange
+    let bench = Bench::new();
+    let worker = bench.client(2);
+    let held = bench.lease(&worker, "held");
+    prevent_loading(&bench);
+
+    // Act
+    let extended = bench.extend(&worker, &held, 300);
+
+    // Assert
+    assert_eq!((extended, bench.closed_count()), (Ok(()), 0));
+}
+
 #[test]
 fn should_deliver_a_message_again_when_its_lease_ended_while_the_queue_was_closed() {
     // Arrange

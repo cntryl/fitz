@@ -89,13 +89,7 @@ impl QueueFamilyState {
             Ok(key) => key,
             Err(response) => return response,
         };
-        let was_warm = self.actor_registry.is_warm(&key);
-        let response = self.with_actor_for_operation(&key, operation);
-        if !was_warm && self.actor_registry.counts_of(&key).total() == 0 {
-            // A client can name any number of queues that do not exist.
-            self.actor_registry.evict(&key);
-        }
-        response
+        self.with_actor_for_operation(&key, operation)
     }
 
     fn with_actor_for_operation(

@@ -620,6 +620,10 @@ pub struct QueueActor {
 
     /// Storage layout cache aligned with `records`.
 
+    /// Ready messages whose stored attempts can include one that no worker
+    /// got, with that count. See `undelivered_attempts.rs`.
+    undelivered_attempts: FastMap<MessageId, u32>,
+
     /// FIFO eviction order for the bounded metadata cache.
     record_cache_fifo: VecDeque<MessageId>,
 
@@ -665,6 +669,10 @@ pub struct QueueActor {
     /// A message became available since `take_ready_arrival` was last called.
     ready_arrived: bool,
 
+    /// The first ready message, if it was too large for the answer to a
+    /// wildcard. The messages behind it become available when it is gone.
+    refused_head: Option<MessageId>,
+
     /// Clock for time-based operations
     clock: Box<dyn Clock>,
 
@@ -702,6 +710,8 @@ mod inflight_release;
 mod leases;
 mod mutation_storage;
 mod nack;
+#[cfg(test)]
+pub(crate) mod read_faults;
 mod ready_head;
 mod recovery_state;
 mod reservation_batch;
@@ -711,6 +721,7 @@ mod retention_cleanup;
 mod startup_reconciliation;
 mod storage_keys;
 pub(crate) mod stored_summary;
+mod undelivered_attempts;
 
 #[cfg(test)]
 mod tests;

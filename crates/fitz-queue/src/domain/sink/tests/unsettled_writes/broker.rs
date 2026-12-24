@@ -2,7 +2,9 @@
 
 use super::super::client_bench::*;
 use super::super::*;
+use crate::domain::actor::read_faults::ReadFaults;
 use crate::domain::actor::recovery_store::late_writes::LateWrites;
+use crate::domain::QueueActor;
 
 pub(super) const BUSY: u16 = crate::wire::error_codes::queue::ERR_BUSY;
 pub(super) const UNKNOWN: u16 = crate::wire::error_codes::queue::ERR_BACKEND_ERROR;
@@ -61,10 +63,51 @@ impl Bench {
         self.late_writes().delay_next();
     }
 
-    /// Let storage finish, and give the family time to notice it.
-    pub(super) fn settle(&self) {
-        self.sink.settle_unknown_writes();
-        self.sweep(1);
+    /// Queues with a delayed message that is due. The family does not know them
+    /// yet, so nothing can happen to them before the test wants it.
+    pub(super) fn due_queues(&self, area: &str, queues: usize) -> Vec<(QueueKey, QueueActor)> {
+        let written_ago = Duration::from_secs(10);
+        let actors = (0..queues).map(|queue| {
+            let key = self.key(&format!("queue://acme/{area}/q{queue}"));
+            let mut actor = QueueActor::with_clock(
+                self.family,
+                key.clone(),
+                self.sink.config.store.clone(),
+                Box::new(LateClock(written_ago)),
+                None,
+                self.sink.config.dedup_store.clone(),
+            );
+            actor.handle_send_with_ttl(Bytes::from_static(b"delayed"), Some(1), None);
+            (key, actor)
+        });
+        actors.collect()
+    }
+
+    /// Add these queues without keeping them in memory.
+    pub(super) fn store_queues(&self, queues: Vec<(QueueKey, QueueActor)>) {
+        self.sink
+            .inspect_family_for_tests(self.family, move |state| {
+                for (key, actor) in queues {
+                    state.actor_registry.insert_for_tests(&key, actor);
+                    state.actor_registry.evict(&key);
+                }
+            });
+    }
+
+    pub(super) fn set_faults(&self, faults: ReadFaults) {
+        self.sink
+            .inspect_family_for_tests(self.family, move |_| faults.set());
+    }
+
+    /// Take all queues out of memory.
+    pub(super) fn unload_queues(&self) {
+        self.sink.inspect_family_for_tests(self.family, |state| {
+            let registry = &mut state.actor_registry;
+            let keys: Vec<_> = registry.iter().map(|(key, _)| key.clone()).collect();
+            for key in keys {
+                registry.evict(&key);
+            }
+        });
     }
 
     pub(super) fn enqueue(&self, client: &Client, route: &str, body: &str) -> Answer<()> {

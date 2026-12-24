@@ -84,3 +84,36 @@ fn should_notify_a_subscriber_that_came_while_a_queue_without_an_actor_was_close
     // Assert
     assert_eq!(subscriber.notified_routes(), [ROUTE]);
 }
+
+/// The queue is empty and not in memory. Only its ID counter is stored.
+#[test]
+fn should_not_call_a_queue_empty_that_closed_while_loading() {
+    // Arrange
+    let bench = Bench::new();
+    let (client, worker) = (bench.client(2), bench.client(3));
+    let job = bench.lease(&client, "old");
+    bench.complete(&client, &job).expect("COMPLETE");
+    bench.sink.force_actor_idle_for_tests(bench.family, ROUTE);
+    bench.sweep(2);
+    let store = &bench.sink.config.store;
+    store.remove_index_for_tests(&bench.key(ROUTE));
+    let no_job = Job {
+        id: 999_999,
+        token: 1,
+        body: String::new(),
+    };
+    bench.delay_next_commit();
+    let loaded = bench.complete(&client, &no_job);
+    let while_closed = bench.reserve(&client, ROUTE);
+    bench.wait_for_job(&worker, ROUTE, 300);
+
+    // Act
+    bench.settle();
+    let afterwards = bench.reserve(&client, ROUTE);
+    bench.enqueue(&client, ROUTE, "first").expect("ENQUEUE");
+
+    // Assert
+    assert_eq!((loaded, while_closed), (Err(BUSY), Err(BUSY)));
+    assert_eq!(afterwards, Ok(Vec::new()));
+    assert_eq!(bodies(&jobs(&worker.frames()[0], false)), ["first"]);
+}

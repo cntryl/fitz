@@ -135,6 +135,11 @@ impl QueueActor {
 
     /// Whether a message became available since the last call.
     pub fn take_ready_arrival(&mut self) -> bool {
+        let head = self.ready.front().map(|entry| entry.id);
+        if self.refused_head.is_some() && self.refused_head != head {
+            self.refused_head = None;
+            self.ready_arrived = true;
+        }
         std::mem::take(&mut self.ready_arrived)
     }
 }

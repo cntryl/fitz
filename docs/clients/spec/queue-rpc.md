@@ -23,7 +23,11 @@ after restart with a lower configured limit. EXTEND changes only the live
 visibility deadline. Disconnect and undelivered-response cleanup release the
 reservation; the next RESERVE increments attempts and checks the limit.
 Reservation counters are written in one best-effort transaction per RESERVE
-batch before live tokens are granted.
+batch before live tokens are granted. If storage does not confirm that write,
+RESERVE returns an error and no worker gets the messages. The broker takes
+these attempts back once it knows the outcome. They still count if the write
+landed and the broker restarts, or the queue leaves memory, before the next
+RESERVE of the message.
 
 Dead-letter records and their attempt counts have the same best-effort
 persistence as other Queue state. Only transitions that reached persistent
@@ -263,9 +267,10 @@ remembered.
 
 Storage may fail to confirm a change. The request then returns
 ERR_BACKEND_ERROR (4006) or ERR_TIMEOUT (4007), and the change may take effect,
-even some time later. The queue is closed until storage has settled the change.
-This usually takes less than a second, but as long as storage is stuck
-otherwise. Meanwhile:
+even some time later. The queue is closed until storage has settled the change
+and the broker has read the queue again. This usually takes less than a second.
+If storage is stuck, the queue stays closed until storage works again, and
+usually ten seconds longer at most. Meanwhile:
 
 - ENQUEUE, COMPLETE, NACK, and a RESERVE of this queue without a wait return
   ERR_BUSY (4005). They changed nothing, so the client can retry.
