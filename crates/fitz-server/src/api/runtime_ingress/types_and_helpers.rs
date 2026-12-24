@@ -273,6 +273,21 @@ pub(super) struct PendingSessionCleanup {
 }
 
 impl AuthorizationTargets<'_> {
+    /// Whether a request names nothing but a scheme. No grant is about such a
+    /// route, so a permission denial would hide what is wrong with it.
+    pub(super) fn include_an_empty_route(&self) -> bool {
+        let is_empty = |route: &Cow<'_, str>| {
+            route
+                .split_once("://")
+                .is_some_and(|(_, path)| path.is_empty())
+        };
+        match self {
+            Self::SessionOwned => false,
+            Self::Single(route) | Self::Registration(route) => is_empty(route),
+            Self::Multiple(routes) => routes.iter().any(is_empty),
+        }
+    }
+
     pub(super) fn span_target(&self) -> (&str, usize) {
         match self {
             Self::SessionOwned => ("<session-owned>", 1),

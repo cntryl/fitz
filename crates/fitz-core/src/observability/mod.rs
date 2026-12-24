@@ -72,6 +72,8 @@ pub const METRIC_INGRESS_DOMAIN_BACKPRESSURE_EXHAUSTED: &str =
 /// only visible as disconnects.
 pub const METRIC_INGRESS_DOMAIN_DISPATCH_TIMEOUTS: &str =
     "fitz_ingress_domain_dispatch_timeouts_total";
+/// Requests refused because ingress could not read their route.
+pub const METRIC_INGRESS_MALFORMED_REQUESTS: &str = "fitz_ingress_malformed_requests_total";
 
 pub const METRIC_AUTH_FAILURES: &str = "fitz_auth_failures_total";
 pub const METRIC_PERMISSION_DENIALS: &str = "fitz_permission_denials_total";

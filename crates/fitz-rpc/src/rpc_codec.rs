@@ -140,6 +140,15 @@ pub fn request_payload_capacity(request: &RpcRequest) -> usize {
         + U8_LEN
 }
 
+/// Return the exact payload size of `request` as a worker receives it.
+///
+/// Every delivery carries a remaining budget, so it is four bytes longer than
+/// a caller's request without one.
+#[must_use]
+pub fn worker_request_payload_len(request: &RpcRequest) -> usize {
+    request_payload_capacity(request) + U32_LEN
+}
+
 /// Return the exact payload size for an RPC response message payload.
 #[must_use]
 pub fn response_message_capacity(response: &RpcResponse) -> usize {
@@ -648,7 +657,7 @@ pub fn encode_client_response_payload(response: &RpcClientResponseBody) -> Bytes
 #[must_use]
 pub fn encode_worker_request_payload(request: &RpcRequest, remaining_budget_ms: u32) -> Bytes {
     assert!(remaining_budget_ms <= MAX_RPC_BUDGET_MILLIS);
-    let payload_len = request_payload_capacity(request) + U32_LEN;
+    let payload_len = worker_request_payload_len(request);
     let mut buf = payload_buffer(payload_len);
 
     put_uuid(&mut buf, &request.correlation_id);

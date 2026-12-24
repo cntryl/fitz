@@ -301,16 +301,37 @@ API-edge session management:
 **Constraints:**
 - The shared runtime, wire framing, server session layer, and all domain crates remain synchronous
 - Async ingress code stays under `src/api`
-- Queue and Stream sinks wait for synchronous actor replies. Transport dispatch
-  runs those waits on blocking workers. Stream retains its separate 64 permits
-  through completion. Queue serializes handoffs within each route family, with
-  at most 64 pending transport waiters and one active handoff per family. Its
-  existing 60-second client reply budget starts before the dispatch retry loop
-  and is shared with actor reply waiting, so transport queueing cannot reset it.
-  This avoids allocating a blocking thread for every caller queued behind one actor.
-  Cancellation retains an active handoff until the sink returns. Full or expired
-  handoffs reject before enqueue; post-handoff failures retain their terminal or
-  indeterminate classification. Core Queue admission remains unchanged.
+- Queue, Stream, RPC, and Notice sinks wait for synchronous actor replies
+  (a Notice PUBLISH that asks for no ACK does not). Transport dispatch runs those
+  waits on blocking threads, limited per route family and per domain:
+
+  | Domain | Threads per family | Threads per domain | A request waits at most |
+  | --- | ---: | ---: | --- |
+  | Queue | 1 | 64 | 60 seconds, shared with the reply |
+  | Stream | 64 | 256 | 1 second |
+  | RPC, Notice | 32 | 64 | 1 second |
+
+  At most 256 requests of a family wait for a thread, without holding one. A
+  frame takes its family's place before it takes one of the domain's, so one
+  stalled family cannot use up the threads the others need. Several at once can:
+  two for RPC or Notice, four for Stream, and 64 for Queue. Beyond these limits a
+  request is refused as BUSY before it is enqueued. Waiting is asynchronous, and
+  a session waits for one frame at a time, which keeps its frames in order.
+  The limits cover threads, not memory: frames that sessions send behind a
+  stalled one stay buffered and count against the transport byte budget that all
+  sessions share.
+- The domains hold at most 448 of Tokio's 512 blocking threads. Session cleanup
+  and MCP may take 32 each, so when every domain is stalled, authentication and
+  admin requests can have to wait for a thread.
+- Frames that finish RPC work (RESPONSE 303 and a worker's cleanup
+  acknowledgment, 304 kind 3) are not refused by the waiting limit, because they
+  have no reply that could tell the worker. They wait up to 5 seconds. If the
+  domain still cannot take one, the broker closes the worker's session, and the
+  session cleanup answers the callers of its running calls with 6050.
+- The Queue client reply budget starts before the dispatch retry loop, so
+  transport queueing cannot reset it. Cancellation retains an active handoff
+  until the sink returns. Post-handoff failures keep their terminal or
+  indeterminate classification.
   Synchronous maintenance also runs serially on blocking workers.
 - Use parking_lot or DashMap for concurrency
 - Bound transport waiting; respond when the domain operation completes

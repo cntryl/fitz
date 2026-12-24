@@ -23,7 +23,8 @@ impl RpcFamilyRuntime<'_> {
         let request = ingress_request.request;
         let received_at = ingress_request.received_at;
         let meta = request.meta;
-        let request_started = (meta.message_type != RPC_MSG_TYPE_CANCELLATION)
+        // Registrations and response chunks belong to no request of their own.
+        let request_started = (meta.message_type == RPC_MSG_TYPE_REQUEST)
             .then(|| self.record_request_start())
             .flatten();
 
@@ -102,8 +103,8 @@ impl RpcFamilyRuntime<'_> {
             request_failed,
             request_started,
         );
-        if let Some((worker_addr, _)) = registration.filter(|(_, existed)| !*existed) {
-            if response_delivered && !request_failed {
+        if let Some((worker_addr, existed)) = registration {
+            if existed || (response_delivered && !request_failed) {
                 self.dispatch_queued_requests_for_family(*worker_addr.family());
             } else {
                 let cleanup = self.apply_worker_unsubscribe(&worker_addr, meta.session_id);
@@ -209,19 +210,19 @@ impl RpcFamilyRuntime<'_> {
                 {
                     metrics.record_failure(started_at);
                 }
-                tracing::warn!(domain = "rpc", error = %e, "Failed to parse RPC message");
+                tracing::debug!(domain = "rpc", error = %e, "Failed to parse RPC message");
                 let (error_code, error_message) = match &e {
                     crate::domain::protocol::RpcDecodeError::InvalidCallRoute(_) => (
                         crate::wire::error_codes::rpc::ERR_INVALID_ROUTE,
-                        "Invalid RPC call route",
+                        crate::domain::protocol::RpcDecodeError::CALL_ROUTE_MESSAGE,
                     ),
                     crate::domain::protocol::RpcDecodeError::InvalidRegistrationPattern(_) => (
                         crate::wire::error_codes::rpc::ERR_INVALID_SUBSCRIPTION_PATTERN,
-                        "Invalid RPC registration pattern",
+                        crate::domain::protocol::RpcDecodeError::REGISTRATION_PATTERN_MESSAGE,
                     ),
                     crate::domain::protocol::RpcDecodeError::StructurallyUndecodable(_) => (
                         crate::wire::error_codes::rpc::ERR_BAD_REQUEST,
-                        "RPC message parse failed",
+                        crate::domain::protocol::RpcDecodeError::UNDECODABLE_MESSAGE,
                     ),
                 };
                 if meta.message_type == RPC_MSG_TYPE_REQUEST {

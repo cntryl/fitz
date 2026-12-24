@@ -31,9 +31,9 @@
 //! Each `(session, pattern)` registration owns one compiled exact or wildcard
 //! pattern and one shared `max_concurrent` credit pool. Overlapping exact and
 //! wildcard registrations are independent, equal candidates. A duplicate
-//! registration is idempotent; workers must unregister before changing credit.
-//! Disconnect or broker restart clears registrations; there is no durable
-//! worker recovery.
+//! registration replaces the credit limit and cancellation support of the
+//! existing one for later calls; running calls keep their credit. Disconnect or
+//! broker restart clears registrations; there is no durable worker recovery.
 //!
 //! # Route Format
 //!

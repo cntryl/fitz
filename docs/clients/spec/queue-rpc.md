@@ -542,6 +542,12 @@ Response (status=1):
   [bytes]  error_msg
 ```
 
+A session that subscribes to the same `worker_route` again keeps its one
+registration; `max_concurrent` and `flags` take the new values for calls
+delivered from then on. Raising `max_concurrent` releases waiting calls at once.
+Lowering it below the number of running calls leaves those calls alone and holds
+back new ones until enough have ended.
+
 #### UNSUBSCRIBE_WORKER Request
 
 ```
@@ -572,6 +578,10 @@ Response (status=1):
 
 `correlation_id` is always exactly 16 bytes (UUID), with no length prefix.
 A caller that states no budget gets the broker's default request timeout.
+The delivery to the worker always carries a budget, so a REQUEST with
+`has_budget=0` grows by the 4 bytes of `remaining_budget_ms`. It must be at
+least 4 bytes smaller than the broker's message size limit; a REQUEST with
+`has_budget=1` may use the whole limit.
 Successful REQUEST submission produces **no immediate broker success frame**.
 Every deliverable broker admission or domain failure for a REQUEST with a
 readable UUID is one terminal
@@ -588,12 +598,17 @@ frames carry header correlation 0 whatever correlation the caller put on its
 | Ingress permission denied | terminal 303, code 6001, `unauthorized: permission denied` | Not enqueued; authorization is fatal until permissions change. |
 | Ingress mailbox backpressure exhausted | terminal 303, code 6005, `domain at capacity: request was not accepted, retry with backoff` | Never enqueued; safe to retry deliberately with backoff. |
 | Enqueued dispatch reply timed out | terminal 303, code 6007, `domain timeout: request outcome unknown, do not blindly retry` | Domain may still execute; indeterminate. No blind retry. |
+| Worker's outbound queue full | terminal 303, code 6005 | The call was not given to the worker. The broker closes that worker's connection, so its running calls end with 6050. The refused call is safe to retry with backoff. |
 | Domain unavailable at dispatch | terminal 303, code 6006, `domain unavailable: request could not be completed` | Actor may have partially applied the request; treat as indeterminate. |
 | Domain decoded the REQUEST but rejected it | terminal 303, domain-specific RPC code and message (for example 6051, `No workers registered for route`) | One terminal rejection; retry only if that code and the application operation permit it. |
+| REQUEST fits the message size limit, but its delivery to a worker would not | terminal 303, code 6008, `RPC request with its remaining budget exceeds the message size limit` | Never delivered to a worker (effect not applied). Send a smaller body, or state a budget. |
+| Broker failed while handling calls of this route family | terminal 303, code 6006, `RPC handling failed for this route family; the call may have run` | Every waiting call of the family ends this way; a worker may have run it. Indeterminate. |
 
-Malformed REQUEST payloads with a readable UUID can also receive terminal
-303/code 6006 (`RPC request parse failed`). Without all 16 UUID bytes, the
-broker cannot identify a terminal RPC reply and may close the session.
+A REQUEST with a readable UUID whose payload cannot be decoded receives
+terminal 303/code 6008. When the payload decodes and only its route is wrong
+(another scheme, a wildcard, an empty segment), the code is 6002. Neither is
+enqueued. Without all 16 UUID bytes, the broker cannot identify a terminal RPC
+reply and closes the session.
 If the caller session or inbox has already disappeared, the broker cannot
 deliver a terminal reply; the caller treats that connection loss as an
 indeterminate outcome, not as a retryable rejection.
@@ -611,7 +626,7 @@ When the broker selects a worker for an incoming REQUEST, it delivers the same R
 [u32 BE]   body_len
 [bytes]    body
 [u8]       1 (has_budget; always present on delivery)
-[u32 BE]   remaining_budget_ms (the broker's remaining budget for this call)
+[u32 BE]   remaining_budget_ms (the broker's remaining budget for this call; 4 bytes that a REQUEST without a budget did not have)
 ```
 
 The worker MUST use `correlation_id` when sending RESPONSE frames back. The broker forwards RESPONSE frames to the caller currently associated with that in-memory pending request.
@@ -626,7 +641,11 @@ The worker MUST use `correlation_id` when sending RESPONSE frames back. The brok
 [bytes]    body
 ```
 
-**Design Note:** `stream_end` is bit `0x01` in the RESPONSE (303) flags byte, not a separate user frame type. It indicates whether this RESPONSE frame is the last one for that correlation_id. The broker releases pending state and worker credit only after a valid terminal response.
+**Design Note:** `stream_end` is bit `0x01` in the RESPONSE (303) flags byte, not a separate user frame type. It indicates whether this RESPONSE frame is the last one for that correlation_id. A valid terminal response releases pending state and worker credit; [Cancellation and capacity](../../development/rpc-cancellation-lifecycle.md#cancellation-and-capacity) lists the other ways a call ends.
+
+**Errors:** The broker does not acknowledge a RESPONSE. It answers one only when it cannot use it. A RESPONSE for a call it does not know is answered with a terminal 303, code 6052, that carries the UUID of the call. A RESPONSE that cannot be decoded is answered with a 303 whose payload is the plain error envelope, code 6008, without the RESPONSE fields. The session stays open.
+
+**Overload:** The broker never answers a RESPONSE with BUSY. When it is busy it waits up to 5 seconds to take the frame. It handles no later frame of that connection meanwhile, but it keeps reading them into the connection's buffer. If the broker still cannot take the frame after 5 seconds, or the buffer fills up before that, it closes the worker's connection, and the callers of the worker's running calls receive 6050. The same applies to a cleanup acknowledgment (304, kind 3).
 
 #### Usage Example
 
@@ -720,11 +739,13 @@ Every operation includes full context:
 - **Correlation**: UUID links a live in-flight request to its responses (client-generated)
 - **Streaming**: Multi-frame responses have incrementing `sequence` and `stream_end` flag
 - **Acceptance**: Successful REQUEST submission is silent; immediate failures return errors
-- **Credit**: Worker capacity is bounded by `max_concurrent`. A normal terminal
-  response releases legacy execution credit. When negotiated cancellation wins
-  actor ordering, credit stays reserved until a worker cleanup acknowledgment
-  after handler cleanup or worker-session cleanup; a late terminal response or
-  unregister operation does not release it.
+- **Credit**: Worker capacity is bounded by `max_concurrent`. A delivered
+  terminal response releases one unit. If the call ends for its caller first
+  (cancel, disconnect, deadline, or a response stream that cannot continue), a
+  worker that accepts cancellation is told to stop, and the unit stays reserved
+  until its cleanup acknowledgment or worker-session cleanup; a late terminal
+  response or unregister operation does not release it. An acknowledgment that
+  arrived before the call ended counts, so the unit is then released at once.
 - **Backpressure**: ERR_BUSY if outbound queue full
 - **Ordering**: Responses delivered in sequence order
 - **Single-Worker Assignment**: Each accepted request is assigned to at most one live worker while tracked in memory
@@ -792,8 +813,9 @@ routing, without confirming that a remote handler stopped.
 | 6054 | ERR_RPC_DUPLICATE_CORRELATION | Caller reused a correlation ID that is still live | Fatal for the current correlation; retry only with a fresh correlation ID if the operation is safe to retry |
 | 6055 | ERR_RPC_WRONG_WORKER | Response or ACK came from a worker that does not own the request | Fatal for the current correlation; do not retry the same correlation |
 | 6001 | ERR_UNAUTHORIZED | Permissions do not allow this RPC operation | Fatal until credentials or permissions change |
-| 6006 | ERR_BACKEND_ERROR | Broker-side parse or backend failure while handling the RPC | Inspect the error text; correct malformed requests and retry transient failures only if the operation is safe to retry |
-| 6002 | ERR_INVALID_ROUTE | An RPC call route is malformed or contains a wildcard | Correct the call to use a concrete `rpc://` route |
+| 6006 | ERR_BACKEND_ERROR | Backend failure while handling the RPC | Inspect the error text; retry only if the operation is safe to retry |
+| 6008 | ERR_BAD_REQUEST | The payload cannot be decoded: a truncated field, trailing bytes, a budget out of range, or an unknown flag | Fatal for this request; correct the encoding |
+| 6002 | ERR_INVALID_ROUTE | An RPC call route is malformed, names another scheme, or contains a wildcard | Correct the call to use a concrete `rpc://` route |
 | 6003 | ERR_INVALID_SUBSCRIPTION_PATTERN | A worker registration has the wrong scheme, an empty segment, or a partial wildcard token | Correct the registration to use whole-segment `*` or `**` wildcards |
 | 6004 | ERR_SUBSCRIPTION_LIMIT | A session attempted to exceed 1,024 total or 128 wildcard worker registrations | Unregister an existing registration before registering another |
 

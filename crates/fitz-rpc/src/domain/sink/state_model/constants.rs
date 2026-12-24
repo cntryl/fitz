@@ -31,6 +31,10 @@ pub(in crate::domain::sink) const RPC_RESPONSE_UNDELIVERABLE_ERROR: &str =
     "RPC stream terminated: a response chunk could not be delivered to the caller";
 pub(in crate::domain::sink) const RPC_TIMEOUT_ERROR: &str =
     "Worker did not reply within timeout period";
+pub(in crate::domain::sink) const RPC_FAMILY_FAILED_ERROR: &str =
+    "RPC handling failed for this route family; the call may have run";
+pub(in crate::domain::sink) const RPC_REQUEST_TOO_LARGE_ERROR: &str =
+    "RPC request with its remaining budget exceeds the message size limit";
 // RPC remains broker-local and in-memory. Worker registrations and pending
 // requests disappear on disconnect cleanup or broker restart; this bound keeps
 // that live coordination state from growing without limit in one process.

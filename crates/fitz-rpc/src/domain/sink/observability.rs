@@ -1,9 +1,42 @@
 use super::state_model::{
-    rpc_admin_snapshot_due, rpc_timeout_sweep_interval, RpcFamilyRuntime, RpcLiveCounts, RpcState,
-    RPC_TIMEOUT_ERROR,
+    rpc_admin_snapshot_due, rpc_timeout_sweep_interval, RpcFamilyRuntime, RpcLiveCounts,
+    RpcPendingErrorDelivery, RpcState, RPC_FAMILY_FAILED_ERROR, RPC_TIMEOUT_ERROR,
 };
+use crate::domain::protocol::{RpcClientRequest, RpcClientRequestIngress, RpcMessage};
+use fitz_core::runtime::envelope::ReplyClaim;
+use fitz_core::runtime::Envelope;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
+
+/// The call that a message asks for, and the claim to its terminal answer.
+pub(super) struct HandledCall {
+    caller_session_id: u64,
+    correlation_id: uuid::Uuid,
+    reply_claim: ReplyClaim,
+}
+
+impl HandledCall {
+    pub(super) fn from_envelope(envelope: &Envelope) -> Option<Self> {
+        let request = envelope
+            .payload::<RpcClientRequestIngress>()
+            .map(|ingress| &ingress.request)
+            .or_else(|| envelope.payload::<RpcClientRequest>())?;
+        let Ok(RpcMessage::Request(call)) = &request.message else {
+            return None;
+        };
+        Some(Self {
+            caller_session_id: request.meta.session_id,
+            correlation_id: call.correlation_id,
+            reply_claim: envelope.reply_claim(),
+        })
+    }
+
+    fn is_from(&self, caller: &RpcPendingErrorDelivery) -> bool {
+        self.caller_session_id == caller.caller_session_id
+            && self.correlation_id == caller.correlation_id
+    }
+}
 
 impl RpcFamilyRuntime<'_> {
     fn u64_to_usize_saturating(value: u64) -> usize {
@@ -27,12 +60,40 @@ impl RpcFamilyRuntime<'_> {
         );
     }
 
-    pub(super) fn reclaim_failed_family_state(&mut self) {
+    /// Discard the state of a family whose handler panicked and answer its callers.
+    ///
+    /// Nothing remains that could time these calls out later, so this is their
+    /// last chance of an answer. The state may be damaged: only plain fields are
+    /// read from it, and a second panic must not prevent the reset.
+    ///
+    /// Ingress answers `handled`, the call the handler was working on, when it
+    /// learns of the failure. Whichever claims the reply first does so.
+    pub(super) fn reclaim_failed_family_state(&mut self, handled: Option<&HandledCall>) {
+        let abandoned = catch_unwind(AssertUnwindSafe(|| self.core.state.waiting_callers()))
+            .unwrap_or_default();
         let reserved = self.core.state.global_capacity_reservations;
         self.release_global_pending(reserved);
         self.core.state = RpcState::new();
         self.refresh_metrics_gauges();
         self.sync_admin_snapshot();
+        for caller in abandoned {
+            if handled.is_some_and(|call| call.is_from(&caller) && !call.reply_claim.try_claim()) {
+                continue;
+            }
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                self.answer_failed_family_caller(caller);
+            }));
+        }
+    }
+
+    fn answer_failed_family_caller(&mut self, caller: RpcPendingErrorDelivery) {
+        self.forward_pending_error_deliveries(
+            vec![caller],
+            crate::wire::error_codes::rpc::ERR_BACKEND_ERROR,
+            RPC_FAMILY_FAILED_ERROR,
+            "rpc_backend_errors_forwarded_total",
+            "rpc_backend_errors_dropped_total",
+        );
     }
 
     pub fn timeout_sweep_interval(&mut self) -> Duration {
@@ -195,7 +256,12 @@ impl RpcFamilyRuntime<'_> {
     }
 
     pub(super) fn refresh_admin_snapshot_if_dirty(&mut self) {
-        self.maybe_sync_admin_snapshot(true);
+        if self.core.snapshot_dirty.load(Ordering::Relaxed) {
+            self.maybe_sync_admin_snapshot(true);
+        } else if self.core.state.live_request_count() > 0 {
+            // The age of a waiting call goes stale without any RPC event.
+            self.sync_admin_pending(Instant::now());
+        }
     }
 
     /// Mark the admin snapshot dirty. Forced calls refresh immediately; regular
@@ -275,30 +341,8 @@ impl RpcFamilyRuntime<'_> {
     /// interval. It is an operational view, not a durable recovery log.
     #[cfg_attr(feature = "bench-no-snapshot", allow(dead_code))]
     pub(super) fn sync_admin_snapshot(&mut self) {
-        let snapshot_now = Instant::now();
-        let mut workers = Vec::new();
-        let mut pending = Vec::new();
-        Self::append_admin_snapshot_for_state(
-            &self.core.state,
-            snapshot_now,
-            &mut workers,
-            &mut pending,
-        );
-        self.core
-            .admin_read_model
-            .replace_rpc_family_workers(self.core.family.as_u64(), workers);
-        self.core
-            .admin_read_model
-            .replace_rpc_family_pending(self.core.family.as_u64(), pending);
-    }
-
-    fn append_admin_snapshot_for_state(
-        state: &RpcState,
-        snapshot_now: Instant,
-        workers: &mut Vec<crate::control::admin::RpcWorker>,
-        pending: &mut Vec<crate::control::admin::RpcPendingRequest>,
-    ) {
-        workers.extend(state.registrations.values().filter_map(|worker| {
+        let registrations = &self.core.state.registrations;
+        let workers = registrations.values().filter_map(|worker| {
             let route = worker.addr.route().as_str();
             let realm = route.strip_prefix("rpc://")?.split('/').next()?;
             let registered_at = worker.registered_at_rfc3339();
@@ -311,36 +355,40 @@ impl RpcFamilyRuntime<'_> {
                 worker.requests_handled,
                 worker.average_latency_ms(),
             ))
+        });
+        self.core
+            .admin_read_model
+            .replace_rpc_family_workers(self.core.family.as_u64(), workers.collect());
+        self.sync_admin_pending(Instant::now());
+    }
+
+    /// Copy the live calls and their current age into the admin read model.
+    #[cfg_attr(feature = "bench-no-snapshot", allow(dead_code))]
+    fn sync_admin_pending(&mut self, snapshot_now: Instant) {
+        let calls = &self.core.state.pending;
+        let mut pending = Vec::new();
+        pending.extend(calls.iter_queued().map(|(correlation_key, queued)| {
+            crate::control::admin::RpcPendingRequest::snapshot(
+                queued.caller_inbox_addr.family().as_u64(),
+                &correlation_key.correlation_id,
+                queued.request.route.as_str(),
+                &queued.submitted_at_rfc3339(),
+                queued.age_seconds(snapshot_now),
+                None,
+            )
         }));
-        pending.extend(
-            state
-                .pending
-                .iter_queued()
-                .map(|(correlation_key, queued)| {
-                    crate::control::admin::RpcPendingRequest::snapshot(
-                        queued.caller_inbox_addr.family().as_u64(),
-                        &correlation_key.correlation_id,
-                        queued.request.route.as_str(),
-                        &queued.submitted_at_rfc3339(),
-                        queued.age_seconds(snapshot_now),
-                        None,
-                    )
-                }),
-        );
-        pending.extend(
-            state
-                .pending
-                .iter_pending()
-                .map(|(correlation_key, pending)| {
-                    crate::control::admin::RpcPendingRequest::snapshot(
-                        pending.worker_addr.family().as_u64(),
-                        &correlation_key.correlation_id,
-                        pending.dispatch_info.route.as_str(),
-                        &pending.submitted_at_rfc3339(),
-                        pending.age_seconds(snapshot_now),
-                        Some(pending.worker_session_id.to_string()),
-                    )
-                }),
-        );
+        pending.extend(calls.iter_pending().map(|(correlation_key, pending)| {
+            crate::control::admin::RpcPendingRequest::snapshot(
+                pending.worker_addr.family().as_u64(),
+                &correlation_key.correlation_id,
+                pending.dispatch_info.route.as_str(),
+                &pending.submitted_at_rfc3339(),
+                pending.age_seconds(snapshot_now),
+                Some(pending.worker_session_id.to_string()),
+            )
+        }));
+        self.core
+            .admin_read_model
+            .replace_rpc_family_pending(self.core.family.as_u64(), pending);
     }
 }
