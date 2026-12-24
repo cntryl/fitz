@@ -1,14 +1,21 @@
 //! Refuse transport-buffer admission without dispatch or releasing a live slot.
 
 use super::SessionOutboundSink;
+use crate::api::buffer_budget::Full;
+use crate::api::runtime_ingress::count_call_refused_by_transport;
 use crate::protocol::wire3::extensions::{decode_core_payload, ExtensionDirection};
 use crate::protocol::wire3::header::{decode_message, MessageError};
+use std::time::Instant;
 
 impl SessionOutboundSink {
+    /// Answers a frame that found no room, or counts it if nobody waits for an
+    /// answer. An error means that the session must end.
     pub(crate) fn reject_unqueued_frame(
         &self,
         session_id: u64,
         frame: &[u8],
+        received_at: Instant,
+        full: Full,
     ) -> Result<(), String> {
         if !self.connection.hello_sent() {
             return Err("transport capacity exhausted before HELLO".to_owned());
@@ -47,6 +54,9 @@ impl SessionOutboundSink {
             && code == crate::protocol::error_codes::protocol::ERR_BUSY
             && frame[2] & 1 == 0
         {
+            crate::observability::counter_inc(
+                crate::observability::METRIC_TRANSPORT_DROPPED_MESSAGES,
+            );
             return Ok(());
         }
         if kind == 1
@@ -62,6 +72,7 @@ impl SessionOutboundSink {
         }
         let reason = "transport frame buffer at capacity; request was not accepted";
         let (kind, correlation, body) = if kind == 302 {
+            count_call_refused_by_transport(received_at, full);
             let id = crate::protocol::rpc_codec::extract_request_correlation_id(payload)?;
             (
                 303,

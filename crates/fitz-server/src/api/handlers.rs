@@ -30,6 +30,13 @@ pub(super) type SessionTasks = Arc<Mutex<JoinSet<()>>>;
 const INITIAL_ACCEPT_BACKOFF: Duration = Duration::from_millis(10);
 const MAX_ACCEPT_BACKOFF: Duration = Duration::from_secs(1);
 
+/// A writer takes no more frames into a batch that has reached one of these.
+/// The room of all frames in a batch is given back when the whole batch is
+/// written. Without a limit in bytes, a client that always has a large reply
+/// waiting would thus be charged for many that it has read.
+const MAX_WRITE_BATCH_BYTES: usize = 64 * 1024;
+const MAX_WRITE_BATCH_FRAMES: usize = 64;
+
 async fn wait_after_accept_error(
     shutdown: &mut tokio::sync::oneshot::Receiver<()>,
     backoff: &mut Duration,
