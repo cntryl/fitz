@@ -434,11 +434,15 @@ fn should_mark_the_count_of_a_cut_page_of_notice_subscriptions_in_family_stats()
 /// A fixture with one dead letter, and a snapshot whose pages hold no rows.
 fn dead_letter_beyond_the_page() -> (crate::testkit::DomainRuntimeFixture, AdminSnapshot) {
     let fixture = crate::testkit::create_domain_runtime_fixture();
-    fixture.seed_queue_dead_letter("operations", "jobs", "dispatch");
-    let snapshot = fixture
-        .runtime()
-        .admin_read_model()
-        .bounded_snapshot(None, 0);
+    let message_id = fixture.seed_queue_dead_letter("operations", "jobs", "dispatch");
+    let runtime = fixture.runtime();
+    // The family started before the message was stored. The inspection makes it
+    // load the queue, and the refresh waits until it has published its counts.
+    assert!(runtime
+        .queue_inspect_dead_letter(1, "operations", "jobs", "dispatch", message_id.as_u64())
+        .expect("inspect the dead letter")
+        .is_some());
+    let snapshot = runtime.refreshed_admin_snapshot(None, 0);
     (fixture, snapshot)
 }
 
