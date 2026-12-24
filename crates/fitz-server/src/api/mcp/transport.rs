@@ -523,7 +523,12 @@ fn json_error(status: StatusCode, code: &str, retry_after: Option<&str>) -> McpR
         builder = builder.header(hyper::header::RETRY_AFTER, retry_after);
     }
     builder
-        .body(Full::new(bytes::Bytes::from(format!(r#"{{"error":"{code}"}}"#))).boxed())
+        .body(
+            Full::new(bytes::Bytes::from(
+                serde_json::json!({ "error": code }).to_string(),
+            ))
+            .boxed(),
+        )
         .expect("valid MCP error response")
 }
 

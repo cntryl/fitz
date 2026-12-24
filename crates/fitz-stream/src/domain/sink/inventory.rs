@@ -145,7 +145,8 @@ impl StreamDomain {
         family: Option<RouteFamily>,
         limit: usize,
     ) -> (Vec<StreamInfo>, bool) {
-        self.admin_summary_sample(family, limit, true)
+        let (streams, partial_families) = self.admin_summary_sample(family, limit, true);
+        (streams, !partial_families.is_empty())
     }
 
     pub(super) fn admin_summary_sample(
@@ -153,22 +154,28 @@ impl StreamDomain {
         family: Option<RouteFamily>,
         limit: usize,
         observe_activity: bool,
-    ) -> (Vec<StreamInfo>, bool) {
+    ) -> (Vec<StreamInfo>, std::collections::BTreeSet<u64>) {
         let limit = limit.min(100);
         let families = family
             .as_ref()
             .map_or(self.family_families.as_slice(), std::slice::from_ref);
         let mut streams = Vec::new();
         let count = families.len().min(limit).min(8);
-        let mut partial = families.len() > count;
+        let mut partial: std::collections::BTreeSet<u64> = families
+            .iter()
+            .skip(count)
+            .map(|family| family.as_u64())
+            .collect();
         let per_family = limit.checked_div(count).unwrap_or(0);
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(50);
         for family in families.iter().copied().take(count) {
             let Ok(page) = self.admin_catalog_page(family, None, None, None, per_family) else {
-                partial = true;
+                partial.insert(family.as_u64());
                 continue;
             };
-            partial |= page.next_after.is_some();
+            if page.next_after.is_some() {
+                partial.insert(family.as_u64());
+            }
             let scopes: Vec<_> = page
                 .entries
                 .into_iter()
@@ -192,7 +199,9 @@ impl StreamDomain {
                 {
                     activity = reply_rx.recv_deadline(deadline).unwrap_or_default();
                 }
-                partial |= activity.len() < scopes.len();
+                if activity.len() < scopes.len() {
+                    partial.insert(family.as_u64());
+                }
             }
             for (index, scope) in scopes.into_iter().enumerate() {
                 let Ok(Some(meta)) = self.config.stream_store.exact_stream_inventory(
@@ -201,7 +210,7 @@ impl StreamDomain {
                     &scope.area,
                     &scope.resource,
                 ) else {
-                    partial = true;
+                    partial.insert(family.as_u64());
                     continue;
                 };
                 let activity = activity.get(index).copied().unwrap_or_default();

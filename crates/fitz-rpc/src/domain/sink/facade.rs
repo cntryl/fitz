@@ -106,6 +106,12 @@ impl RpcDomain {
         self.family_runtime.is_running()
     }
 
+    /// Families that serve nothing until the broker restarts.
+    #[must_use]
+    pub fn failed_families(&self) -> Vec<fitz_core::runtime::routing::RouteFamily> {
+        self.family_runtime.health_snapshot().failed_families
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn family_health_snapshot(
         &self,
@@ -132,8 +138,13 @@ impl RpcDomain {
         self.family_runtime.stop();
     }
 
-    #[cfg(test)]
-    pub(super) fn block_family_actor_for_tests(
+    /// Occupy a family's thread until `release` ends.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the family cannot take the command.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn block_family_actor_for_tests(
         &self,
         family: RouteFamily,
         entered: crossbeam_channel::Sender<()>,
@@ -301,29 +312,21 @@ impl RpcDomain {
         self.live_counts().pending_requests
     }
 
+    /// What the families last published. Asks none of them.
     fn live_counts(&self) -> RpcLiveCounts {
-        let mut total = RpcLiveCounts::default();
-        for family in self.serving_targets() {
-            let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-            if let Err(error) =
-                self.try_send_control(family, RpcDomainCommand::ReadLiveCounts(reply_tx))
-            {
-                tracing::warn!(
-                    domain = "rpc",
-                    family = family.map(|target| target.id()),
-                    error = %error,
-                    "RPC live-count query enqueue failed"
-                );
-                continue;
-            }
-            if let Ok(counts) = reply_rx.recv_timeout(Duration::from_secs(1)) {
+        if self.family_runtime.is_stopped() {
+            return RpcLiveCounts::default();
+        }
+        self.config
+            .published_counts
+            .fold(RpcLiveCounts::default(), |mut total, counts| {
                 total.workers = total.workers.saturating_add(counts.workers);
                 total.pending_requests = total
                     .pending_requests
                     .saturating_add(counts.pending_requests);
-            }
-        }
-        total
+                total
+            })
+            .0
     }
 
     #[cfg(test)]
@@ -340,7 +343,30 @@ impl RpcDomain {
         }
     }
 
+    /// Ask each of `families` that serves, or every one that serves without a
+    /// list, to publish its admin rows if they changed, and wait for none. A family that could not be asked has no
+    /// reply.
+    pub fn request_admin_snapshot_refresh(
+        &self,
+        families: Option<&[RouteFamily]>,
+    ) -> Vec<(RouteFamily, Option<crossbeam_channel::Receiver<()>>)> {
+        self.family_families
+            .iter()
+            .copied()
+            .filter(|family| families.is_none_or(|wanted| wanted.contains(family)))
+            .filter(|family| !self.family_runtime.is_family_failed(*family))
+            .map(|family| {
+                let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+                let command = RpcDomainCommand::RefreshAdminSnapshotIfDirty(Some(reply_tx));
+                let sent = self.try_send_control(Some(family), command);
+                (family, sent.ok().map(|()| reply_rx))
+            })
+            .collect()
+    }
+
     pub fn refresh_admin_snapshot_if_dirty(&self) {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let mut replies = Vec::new();
         for family in self.serving_targets() {
             let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
             if let Err(error) = self.try_send_control(
@@ -350,7 +376,11 @@ impl RpcDomain {
                 tracing::warn!(domain = "rpc", error = %error, "RPC admin snapshot refresh enqueue failed");
                 continue;
             }
-            let _ = reply_rx.recv_timeout(Duration::from_secs(1));
+            replies.push(reply_rx);
+        }
+        // All families share the wait. A busy one keeps its older rows.
+        for reply in replies {
+            let _ = reply.recv_deadline(deadline);
         }
     }
 

@@ -18,6 +18,8 @@ pub(in crate::domain::sink) struct RpcDomainConfig {
     pub(in crate::domain::sink) global_pending_count: Arc<AtomicUsize>,
     pub(in crate::domain::sink) snapshot_epoch: Instant,
     pub(in crate::domain::sink) metrics: Option<crate::domain::RpcMetrics>,
+    pub(in crate::domain::sink) published_counts:
+        Arc<fitz_core::runtime::FamilyCounts<RpcLiveCounts>>,
 }
 
 /// Mutable RPC state owned exclusively by one route-family worker.
@@ -39,6 +41,11 @@ pub(in crate::domain::sink) struct RpcFamilyState {
     pub(in crate::domain::sink) last_inline_timeout_elapsed_us: AtomicU64,
     pub(in crate::domain::sink) snapshot_epoch: Instant,
     pub(in crate::domain::sink) metrics: Option<crate::domain::RpcMetrics>,
+    /// Where this family publishes its live counts for admin reads.
+    pub(in crate::domain::sink) published_counts:
+        Arc<fitz_core::runtime::FamilySlot<RpcLiveCounts>>,
+    /// What `published_counts` holds, to publish only changes.
+    pub(in crate::domain::sink) last_published: RpcLiveCounts,
 }
 
 pub(in crate::domain::sink) enum RpcDomainCommand {
@@ -47,7 +54,6 @@ pub(in crate::domain::sink) enum RpcDomainCommand {
         crossbeam_channel::Sender<Result<(), DeliveryError>>,
     ),
     ExpireTimedOutRequestsAt(Instant, Option<crossbeam_channel::Sender<()>>),
-    ReadLiveCounts(crossbeam_channel::Sender<RpcLiveCounts>),
     #[cfg(test)]
     SyncAdminSnapshot(Option<crossbeam_channel::Sender<()>>),
     RefreshAdminSnapshotIfDirty(Option<crossbeam_channel::Sender<()>>),
@@ -60,7 +66,7 @@ pub(in crate::domain::sink) enum RpcDomainCommand {
         crossbeam_channel::Sender<RpcWorkerCleanupResult>,
     ),
     PanicForFailpoint,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     BlockForTests(
         crossbeam_channel::Sender<()>,
         crossbeam_channel::Receiver<()>,
@@ -74,7 +80,7 @@ pub(in crate::domain::sink) enum RpcDomainCommand {
     ForwardQueuedDispatchForTests(super::RpcQueuedDispatch, crossbeam_channel::Sender<()>),
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(in crate::domain::sink) struct RpcLiveCounts {
     pub(in crate::domain::sink) workers: usize,
     pub(in crate::domain::sink) pending_requests: usize,

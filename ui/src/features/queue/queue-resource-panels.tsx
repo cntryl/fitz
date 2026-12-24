@@ -2,6 +2,7 @@ import { For, Show } from "@askrjs/askr/control";
 import {
   Badge,
   Block,
+  Button,
   Item,
   ItemActions,
   ItemContent,
@@ -85,42 +86,66 @@ export function QueueResourceInflightPanel({ messages }: { messages: QueueInflig
 export function QueueResourceDeadLettersPanel({
   messages,
   onPurge,
+  onReload,
   onReplay,
   pendingAction,
   pendingMessageId,
+  reloading,
+  truncated,
 }: {
   messages: DeadLetterMessage[];
   onPurge: (message: DeadLetterMessage) => void;
+  onReload: () => void;
   onReplay: (message: DeadLetterMessage) => void;
   pendingAction: "replay" | "purge" | null;
   pendingMessageId: number | null;
+  reloading: boolean;
+  truncated: boolean;
 }) {
   return (
     <DomainDataSection
       id="queue-dead-letters"
       title="Dead letters"
       actions={
-        <Badge variant={messages.length > 0 ? "warning" : "success"}>
-          {messages.length} {messages.length === 1 ? "message" : "messages"} returned
-        </Badge>
+        <Block direction="row" gap="xs">
+          <Badge variant={messages.length > 0 || truncated ? "warning" : "success"}>
+            {messages.length} {messages.length === 1 ? "message" : "messages"} returned
+          </Badge>
+          {truncated ? <Badge variant="warning">Incomplete</Badge> : null}
+        </Block>
       }
     >
-      {messages.length === 0 ? (
-        <QueryCompactEmptyState
-          title="No dead letters"
-          description="No dead-letter messages are visible for this resource. No replay or purge action is needed."
-        />
-      ) : (
-        <Block direction="column" gap="xs">
-          <QueueDeadLetterTable
-            messages={messages}
-            onReplay={onReplay}
-            onPurge={onPurge}
-            pendingAction={pendingAction}
-            pendingMessageId={pendingMessageId}
-          />
-        </Block>
-      )}
+      <Block direction="column" gap="xs">
+        {truncated ? (
+          <Block direction="column" gap="xs" align="start">
+            <Text size="sm" tone="muted">
+              This list is incomplete. The broker has not listed every dead letter of this queue
+              yet.
+            </Text>
+            <Button variant="outline" disabled={reloading} onPress={onReload}>
+              Load again
+            </Button>
+          </Block>
+        ) : null}
+        {messages.length === 0 ? (
+          truncated ? null : (
+            <QueryCompactEmptyState
+              title="No dead letters"
+              description="No dead-letter messages are visible for this resource. No replay or purge action is needed."
+            />
+          )
+        ) : (
+          <Block direction="column" gap="xs">
+            <QueueDeadLetterTable
+              messages={messages}
+              onReplay={onReplay}
+              onPurge={onPurge}
+              pendingAction={pendingAction}
+              pendingMessageId={pendingMessageId}
+            />
+          </Block>
+        )}
+      </Block>
     </DomainDataSection>
   );
 }

@@ -1,13 +1,21 @@
 import { state } from "@askrjs/askr";
 import { Show } from "@askrjs/askr/control";
+import { invalidate } from "@askrjs/askr/data";
 import { currentRoute, onRouteChange, updateRouteQuery } from "@askrjs/askr/router";
 import { Input, Label } from "@askrjs/ui";
 import { Button, Block } from "@askrjs/themes/components";
 import DomainHeader from "@/components/shared/domain-header";
 import DomainPageFrame from "@/components/shared/domain-page-frame";
 import { QueryErrorState, QueryLoadingState } from "@/components/shared/query-state";
+import BrokerIncident from "@/features/diagnostics/broker-incident";
+import {
+  BROKER_INCIDENT_KEY,
+  BROKER_LANES_KEY,
+} from "@/features/diagnostics/broker-incident-query";
 import DiagnosticsConsole from "@/features/diagnostics/diagnostics-console";
 import { createMetricsOverviewQuery } from "@/features/metrics/metrics-query";
+import type { AdminSearchDomain } from "@/features/search/search-models";
+import type { SearchPageHandler } from "@/features/search/search-pager";
 import { createAdminSearchQuery } from "@/features/search/search-query";
 import SearchResultsPanel from "@/features/search/search-results-panel";
 import { createSystemOverviewQuery } from "@/features/system/system-query";
@@ -16,23 +24,36 @@ import { formatRelativeTime } from "@/shared/format";
 import { useOperatorScope } from "@/shared/operator-scope";
 
 function DiagnosticsSearchResults({
+  byId,
+  cursor,
+  domain,
+  onPage,
   query,
   routeFamilyId,
   routeFamilyLabel,
 }: {
+  byId: boolean;
+  cursor?: string;
+  domain?: AdminSearchDomain;
+  onPage: SearchPageHandler;
   query: string;
   routeFamilyId: string;
   routeFamilyLabel: string;
 }) {
   const search = createAdminSearchQuery({
-    limit: 100,
-    query,
+    cursor,
+    domain,
+    id: byId ? query : undefined,
+    limit: 20,
+    query: byId ? "" : query,
     routeFamily: routeFamilyId,
   });
 
   return (
     <div data-diagnostics-search-results>
       <SearchResultsPanel
+        cursor={cursor}
+        onPage={onPage}
         error={search.error}
         loading={search.loading && !search.data}
         onRetry={() => search.refresh()}
@@ -55,7 +76,13 @@ export default function DiagnosticsPage() {
     route.query.get("route_family") ??
     route.query.get("routeFamily") ??
     operator.selectedRouteFamilyId;
+  const searchById = route.query.get("match") === "id";
+  const searchCursor = route.query.get("searchCursor") ?? undefined;
+  const searchDomain = (route.query.get("searchDomain") ?? undefined) as
+    | AdminSearchDomain
+    | undefined;
   const [searchDraft, setSearchDraft] = state(searchQuery);
+  const [idDraft, setIdDraft] = state(searchById);
   const data = system.data;
   const refreshing = system.refreshing || metrics.refreshing || topology.refreshing;
   const stale = system.stale || metrics.stale || topology.stale;
@@ -65,24 +92,46 @@ export default function DiagnosticsPage() {
 
   onRouteChange((current) => {
     setSearchDraft(current.query.get("q")?.trim() ?? "");
+    setIdDraft(current.query.get("match") === "id");
   });
 
   function refreshDiagnostics() {
     void system.refresh();
     void metrics.refresh();
     void topology.refresh();
+    invalidate(BROKER_INCIDENT_KEY);
+    invalidate(BROKER_LANES_KEY);
   }
 
   function submitSearch(event: Event) {
     event.preventDefault();
     const query = searchDraft().trim();
 
-    updateRouteQuery({ q: query || null }, { history: "push" });
+    updateRouteQuery(
+      {
+        match: query && idDraft() ? "id" : null,
+        q: query || null,
+        searchCursor: null,
+        searchDomain: null,
+      },
+      { history: "push" },
+    );
   }
 
   function clearSearch() {
     setSearchDraft("");
-    updateRouteQuery({ q: null }, { history: "push" });
+    setIdDraft(false);
+    updateRouteQuery(
+      { match: null, q: null, searchCursor: null, searchDomain: null },
+      { history: "push" },
+    );
+  }
+
+  function openSearchPage(domain?: AdminSearchDomain, cursor?: string) {
+    updateRouteQuery(
+      { searchCursor: cursor ?? null, searchDomain: domain ?? null },
+      { history: "push" },
+    );
   }
 
   return (
@@ -129,7 +178,10 @@ export default function DiagnosticsPage() {
           <div class="domain-section-header">
             <div>
               <h2>Search admin state</h2>
-              <p>Find sessions and domain resources within the selected Route Family.</p>
+              <p>
+                Find names in the selected Route Family by the start of realm/area/resource, and
+                sessions by the start of their id.
+              </p>
             </div>
           </div>
           <form role="search" onSubmit={submitSearch}>
@@ -147,6 +199,16 @@ export default function DiagnosticsPage() {
                   }
                 />
               </div>
+              <label class="domain-muted">
+                <input
+                  type="checkbox"
+                  checked={() => idDraft()}
+                  onChange={(event: Event) =>
+                    setIdDraft((event.target as HTMLInputElement).checked)
+                  }
+                />{" "}
+                Exact ID
+              </label>
               <Button type="submit">Search</Button>
               <Show when={searchQuery}>
                 <Button type="button" variant="ghost" onPress={clearSearch}>
@@ -159,6 +221,10 @@ export default function DiagnosticsPage() {
 
         <Show when={searchQuery}>
           <DiagnosticsSearchResults
+            byId={searchById}
+            cursor={searchCursor}
+            domain={searchDomain}
+            onPage={openSearchPage}
             query={searchQuery}
             routeFamilyId={searchRouteFamily}
             routeFamilyLabel={
@@ -166,6 +232,10 @@ export default function DiagnosticsPage() {
               operator.selectedRouteFamily.label
             }
           />
+        </Show>
+
+        <Show when={operator.routeFamiliesWildcard}>
+          <BrokerIncident />
         </Show>
 
         <Show when={!data && system.loading}>

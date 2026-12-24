@@ -116,6 +116,29 @@ impl SessionRegistry {
         self.active_sessions_bounded_for_family(None, limit, limit.saturating_add(1))
     }
 
+    /// Up to `limit` sessions of `families`, which are sorted, and whether
+    /// those families have more. Sessions of other families take no place.
+    pub(super) fn sessions_of_families(
+        &self,
+        families: &[u64],
+        limit: usize,
+    ) -> (Vec<SessionInfo>, bool) {
+        let mut sessions = Vec::new();
+        for entry in self.sessions.iter() {
+            if families
+                .binary_search(&entry.route_family.as_u64())
+                .is_err()
+            {
+                continue;
+            }
+            if sessions.len() == limit {
+                return (sessions, true);
+            }
+            sessions.push(entry.value().clone());
+        }
+        (sessions, false)
+    }
+
     pub(super) fn active_sessions_bounded_for_family(
         &self,
         family: Option<u64>,

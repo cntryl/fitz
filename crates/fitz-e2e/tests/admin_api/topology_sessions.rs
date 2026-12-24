@@ -632,7 +632,7 @@ async fn should_surface_router_overload_in_global_troubleshooting() {
     );
     assert_eq!(
         payload["incident_summary"]["recommended_next_query"],
-        "inspect /api/v1/stats"
+        "/api/v1/stats"
     );
     assert_eq!(
         payload["incident_summary"]["suggested_next_queries"][0]["title"],

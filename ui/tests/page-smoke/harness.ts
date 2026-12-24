@@ -188,6 +188,7 @@ export function resetQueries() {
   mocks.queryStates.metrics = mockQuery(metricsOverview, queryOptions());
   mocks.queryStates.search = mockQuery(
     {
+      domains: [],
       limit: 100,
       query: "orders",
       results: [
@@ -205,7 +206,7 @@ export function resetQueries() {
         },
         {
           domain: "kv",
-          href: "/kv?realm=acme",
+          href: "/kv/acme",
           id: "kv:1:acme",
           kind: "realm",
           matchedFields: ["realm"],
@@ -224,7 +225,10 @@ export function resetQueries() {
   );
   mocks.queryStates.queue = mockQuery(queueOverview, queryOptions());
   mocks.queryStates.queueArea = mockQuery(queueAreaDetail, queryOptions());
-  mocks.queryStates.queueDeadLetters = mockQuery([], queryOptions());
+  mocks.queryStates.queueDeadLetters = mockQuery(
+    { messages: [], truncated: false },
+    queryOptions(),
+  );
   mocks.queryStates.queueInventory = mockQuery(queueInventory, queryOptions());
   mocks.queryStates.queueRealm = mockQuery(queueRealmDetail, queryOptions());
   mocks.queryStates.queueResource = mockQuery(queueResource.detail, queryOptions());

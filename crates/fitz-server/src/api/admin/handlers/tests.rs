@@ -1,6 +1,9 @@
 //! What the admin views say about a Notice route family that failed.
 
-use super::collections_and_details::{handle_resource_detail, handle_resources_collection};
+use super::collections_and_details::{
+    handle_areas_collection, handle_realms_collection, handle_resource_detail,
+    handle_resources_collection,
+};
 use crate::api::admin::list::{
     notice_delivery_observations, notice_detail, notice_events_for_resource,
     notice_subscriptions_for_resource, ResourcePath,
@@ -133,5 +136,58 @@ async fn should_not_call_a_resource_healthy_when_one_of_all_notice_families_has_
         assert_eq!(diagnostics.failure_count, 1);
         let hints = diagnostics.explanation_hints.join("\n");
         assert!(hints.contains("Notice family 1 has failed"), "{hints}");
+    }
+}
+
+#[test]
+fn should_answer_unavailable_for_the_realms_of_a_failed_notice_family() {
+    // Arrange
+    let (runtime, domains) = notice_runtime();
+    fail_family_1(&runtime, &domains);
+
+    // Act
+    let statuses = [
+        handle_realms_collection("notice", &runtime, Some(1)).status(),
+        handle_areas_collection("notice", &runtime, "prod", Some(1)).status(),
+        crate::api::admin::stats::handle_domain_stats(&runtime, "notice", Some(1)).status(),
+    ];
+
+    // Assert
+    assert_eq!(statuses, [StatusCode::SERVICE_UNAVAILABLE; 3]);
+}
+
+#[test]
+fn should_say_in_broker_stats_that_a_notice_family_has_failed() {
+    // Arrange
+    let (runtime, domains) = notice_runtime();
+    fail_family_1(&runtime, &domains);
+
+    // Act
+    let stats = crate::api::admin::stats::build_global_stats(&runtime);
+
+    // Assert
+    let diagnostics = stats.domains.notice.diagnostics.snapshot;
+    assert_eq!(diagnostics.current_stage, "worker_starvation");
+}
+
+#[tokio::test]
+async fn should_say_in_the_list_of_all_families_that_one_has_failed() {
+    // Arrange
+    let (runtime, domains) = notice_runtime();
+    fail_family_1(&runtime, &domains);
+
+    // Act
+    let lists = [
+        body(handle_resources_collection(
+            "notice", &runtime, "prod", "events", None,
+        ))
+        .await,
+        body(notice_subscriptions_for_resource(&runtime, &ORDERS, None)).await,
+    ];
+
+    // Assert
+    for list in lists {
+        let list = String::from_utf8_lossy(&list).into_owned();
+        assert!(list.contains("Notice family 1 has failed"), "{list}");
     }
 }

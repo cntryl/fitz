@@ -15,10 +15,12 @@ async function searchAdminState(
     apiQuery(
       {
         area: request.area,
+        cursor: request.cursor,
         domain: request.domain,
+        id: request.id,
         limit: request.limit,
         operation: request.operation,
-        q: request.query,
+        q: request.query || undefined,
         realm: request.realm,
         resource: request.resource,
         route_family: routeFamilyParam(request.routeFamily),
@@ -27,7 +29,8 @@ async function searchAdminState(
     ),
   );
 
-  return mapAdminSearchResponse(unwrapResponse(response, "Unable to search admin state"));
+  const results = mapAdminSearchResponse(unwrapResponse(response, "Unable to search admin state"));
+  return { ...results, id: request.id };
 }
 
 export const searchService = {

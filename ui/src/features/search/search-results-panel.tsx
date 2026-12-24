@@ -17,8 +17,12 @@ import {
 } from "@/components/shared/query-state";
 import { formatFitzRoute, pathWithRouteFamily } from "@/shared/navigation/domains";
 import type { AdminSearchResult, AdminSearchResults } from "./search-models";
+import SearchPager, { type SearchPageHandler } from "./search-pager";
+import { describeSearch } from "./search-status";
 
 export interface SearchResultsPanelProps {
+  cursor?: string;
+  onPage: SearchPageHandler;
   error?: unknown;
   loading?: boolean;
   onRetry: () => void;
@@ -84,21 +88,11 @@ function searchColumns(
     {
       id: "summary",
       header: "Summary",
-      width: "28%",
+      width: "37%",
       cellComponent: ({ row }) => (
         <span class="domain-table-cell-truncate" title={row.summary}>
           {row.summary}
         </span>
-      ),
-    },
-    {
-      id: "health",
-      header: "Health",
-      width: "9%",
-      cellComponent: ({ row }) => (
-        <Badge variant={row.health === "failing" || row.health === "stale" ? "warning" : "outline"}>
-          {row.health ? titleCase(row.health) : "Observed"}
-        </Badge>
       ),
     },
     {
@@ -115,6 +109,8 @@ function searchColumns(
 }
 
 export default function SearchResultsPanel({
+  cursor,
+  onPage,
   error,
   loading = false,
   onRetry,
@@ -123,8 +119,9 @@ export default function SearchResultsPanel({
   search,
 }: SearchResultsPanelProps) {
   const results = search?.results ?? [];
+  const status = search ? describeSearch(search) : null;
   const description = search
-    ? `${search.total} result${search.total === 1 ? "" : "s"} for "${search.query}" in ${routeFamilyLabel}.`
+    ? `${search.total} result${search.total === 1 ? "" : "s"} shown for "${search.id ?? search.query}" in ${routeFamilyLabel}.`
     : `Searching ${routeFamilyLabel}.`;
 
   return (
@@ -137,7 +134,7 @@ export default function SearchResultsPanel({
           </Block>
           <Block direction="row" gap="xs" align="center" wrap={true}>
             <Show when={search?.truncated}>
-              <Badge variant="warning">Truncated</Badge>
+              <Badge variant="warning">Incomplete</Badge>
             </Show>
             <Button type="button" variant="outline" size="sm" onPress={onRetry}>
               Refresh
@@ -152,10 +149,17 @@ export default function SearchResultsPanel({
         <Show when={!search && error}>
           <QueryErrorState title="Unable to search admin state" error={error} onRetry={onRetry} />
         </Show>
-        <Show when={search && results.length === 0}>
+        <For each={status?.notes ?? []} by={(note) => note}>
+          {(note) => <p class="domain-muted">{note}</p>}
+        </For>
+        <Show when={status && results.length === 0}>
           <QueryEmptyState
-            title="No matching admin state"
-            description="Try a realm, area, resource, operation, message id, session id, owner, or correlation id."
+            title={status?.emptyTitle ?? ""}
+            description={
+              search?.id
+                ? "An id matches exactly. Ready and delayed Queue messages are not found by id."
+                : "Search matches from the start of realm/area/resource, and is case-sensitive. To find a session, message, correlation or transaction id, or a lease owner, use Exact ID."
+            }
           />
         </Show>
         <Show when={results.length > 0}>
@@ -178,6 +182,7 @@ export default function SearchResultsPanel({
             </div>
           </Block>
         </Show>
+        <SearchPager cursor={cursor} onPage={onPage} search={search} />
       </CardContent>
     </Card>
   );

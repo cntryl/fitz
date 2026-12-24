@@ -116,3 +116,23 @@ fn should_not_report_full_health_when_global_projection_is_truncated() {
         .explanation
         .contains("bounded cached projection"));
 }
+
+#[test]
+fn should_say_that_claims_were_not_read_by_a_caller_that_does_not_wait() {
+    // Arrange
+    let runtime = Runtime::new(Arc::new(Router::new()));
+    let snapshot = AdminSnapshot {
+        pending_fire_claims: 1,
+        ..AdminSnapshot::default()
+    };
+
+    // Act
+    let view =
+        crate::api::admin::troubleshooting::family_view_diagnostics(&runtime, &snapshot, 1, false);
+
+    // Assert
+    assert_eq!(
+        view.global.hotspots[0].snapshot.explanation_hints,
+        ["1 pending fire claim(s); the claims were not read"]
+    );
+}

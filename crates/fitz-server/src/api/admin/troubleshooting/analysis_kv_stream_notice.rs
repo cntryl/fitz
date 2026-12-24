@@ -1,20 +1,30 @@
+use super::analysis_queue_rpc::route_path_segments;
 use super::model::DiagnosticSnapshotInput;
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 
 use super::{
-    is_recent, parse_rfc3339, route_triplet, saturating_usize, score_u64, score_usize,
-    trend_from_pressure, DiagnosisLabel, DiagnosticHotspot, DiagnosticSeverity, DiagnosticSnapshot,
-    DiagnosticTrend, DomainAnalysis, KvTransaction, NoticeRouteInfo, NoticeSubscription,
-    ScoredHotspot, StreamInfo, StreamLatencyBuckets,
+    is_recent, parse_rfc3339, saturating_usize, score_u64, score_usize, trend_from_pressure,
+    DiagnosisLabel, DiagnosticHotspot, DiagnosticSeverity, DiagnosticSnapshot, DiagnosticTrend,
+    DomainAnalysis, KvTransaction, NoticeRouteInfo, NoticeSubscription, ScoredHotspot, StreamInfo,
+    StreamLatencyBuckets,
 };
+
+/// Route family, realm, area and resource. The same route in two families is
+/// two resources.
+type ResourceKey = (u64, String, String, String);
 
 /// Only read-write transactions hold a resource, so only they are a hotspot.
 pub(crate) fn analyze_kv(transactions: &[KvTransaction], now: DateTime<Utc>) -> DomainAnalysis {
-    let mut grouped: HashMap<(String, String, String), Vec<&KvTransaction>> = HashMap::new();
+    let mut grouped: HashMap<ResourceKey, Vec<&KvTransaction>> = HashMap::new();
     for tx in transactions.iter().filter(|tx| tx.is_read_write()) {
         grouped
-            .entry((tx.realm.clone(), tx.area.clone(), tx.resource.clone()))
+            .entry((
+                tx.route_family,
+                tx.realm.clone(),
+                tx.area.clone(),
+                tx.resource.clone(),
+            ))
             .or_default()
             .push(tx);
     }
@@ -22,92 +32,16 @@ pub(crate) fn analyze_kv(transactions: &[KvTransaction], now: DateTime<Utc>) -> 
     let mut hotspots = Vec::new();
     let mut last_changed_at: Option<DateTime<Utc>> = None;
 
-    for ((realm, area, resource), txs) in grouped {
-        let waiter_count = txs.len();
-        let age_seconds = txs.iter().map(|tx| tx.idle_seconds).max();
-        let last_change = txs
-            .iter()
-            .filter_map(|tx| parse_rfc3339(&tx.started_at))
-            .max();
-        let recent_transition_count = u64::try_from(
-            txs.iter()
-                .filter(|tx| {
-                    parse_rfc3339(&tx.started_at).is_some_and(|started| is_recent(started, now))
-                })
-                .count(),
-        )
-        .unwrap_or(u64::MAX);
-        let failure_count = 0;
-        let contention_count = u64::try_from(waiter_count).unwrap_or(u64::MAX);
-        let label = if waiter_count > 0 {
-            DiagnosisLabel::Contention
-        } else {
-            DiagnosisLabel::Healthy
-        };
-        let trend = trend_from_pressure(waiter_count, age_seconds.unwrap_or(0));
-        let bottleneck = if waiter_count > 0 {
-            Some("transaction coordination".to_string())
-        } else {
-            None
-        };
-        let mut hints = vec![];
-        if let Some(age) = age_seconds {
-            hints.push(format!("oldest transaction idle for {age}s"));
-        }
-        if waiter_count > 0 {
-            hints.push(format!("{waiter_count} open transaction(s)"));
-        }
-
-        let snapshot = DiagnosticSnapshot::with_stage(DiagnosticSnapshotInput {
-            current_stage: label,
-            trend,
-            severity: if waiter_count > 0 {
-                DiagnosticSeverity::Medium
-            } else {
-                DiagnosticSeverity::Informational
-            },
-            likely_bottleneck: bottleneck,
-            last_changed_at: last_change,
-            last_success_at: None,
-            last_failure_at: None,
-            age_seconds,
-            recent_transition_count,
-            failure_count,
-            contention_count,
-            waiter_count,
-            explanation_hints: hints,
-        });
-
-        if let Some(candidate_changed_at) = last_change {
+    for (key, txs) in grouped {
+        let hotspot = build_kv_hotspot(key, &txs, now);
+        if let Some(candidate_changed_at) = hotspot.last_changed_at {
             let previous = last_changed_at;
             last_changed_at = Some(match previous {
                 Some(current) => current.max(candidate_changed_at),
                 None => candidate_changed_at,
             });
         }
-
-        hotspots.push(ScoredHotspot {
-            score: score_usize(waiter_count) * 3.0 + score_u64(age_seconds.unwrap_or(0)) / 15.0,
-            hotspot: DiagnosticHotspot {
-                domain: "kv".to_string(),
-                realm: Some(realm),
-                area: Some(area),
-                resource: Some(resource),
-                operation: None,
-                family: None,
-                backlog: Some(waiter_count),
-                inflight: None,
-                ready: None,
-                delayed: None,
-                dead_letters: None,
-                workers: None,
-                subscriptions: None,
-                owner_session: None,
-                worker_session: None,
-                snapshot,
-            },
-            last_changed_at: last_change,
-        });
+        hotspots.push(hotspot);
     }
 
     if hotspots.is_empty() {
@@ -117,15 +51,100 @@ pub(crate) fn analyze_kv(transactions: &[KvTransaction], now: DateTime<Utc>) -> 
     }
 }
 
+fn build_kv_hotspot(
+    (family, realm, area, resource): ResourceKey,
+    txs: &[&KvTransaction],
+    now: DateTime<Utc>,
+) -> ScoredHotspot {
+    let waiter_count = txs.len();
+    let age_seconds = txs.iter().map(|tx| tx.idle_seconds).max();
+    let last_change = txs
+        .iter()
+        .filter_map(|tx| parse_rfc3339(&tx.started_at))
+        .max();
+    let recent_transition_count = u64::try_from(
+        txs.iter()
+            .filter(|tx| {
+                parse_rfc3339(&tx.started_at).is_some_and(|started| is_recent(started, now))
+            })
+            .count(),
+    )
+    .unwrap_or(u64::MAX);
+    let failure_count = 0;
+    let contention_count = u64::try_from(waiter_count).unwrap_or(u64::MAX);
+    let label = if waiter_count > 0 {
+        DiagnosisLabel::Contention
+    } else {
+        DiagnosisLabel::Healthy
+    };
+    let trend = trend_from_pressure(waiter_count, age_seconds.unwrap_or(0));
+    let bottleneck = if waiter_count > 0 {
+        Some("transaction coordination".to_string())
+    } else {
+        None
+    };
+    let mut hints = vec![];
+    if let Some(age) = age_seconds {
+        hints.push(format!("oldest transaction idle for {age}s"));
+    }
+    if waiter_count > 0 {
+        hints.push(format!("{waiter_count} open transaction(s)"));
+    }
+
+    let snapshot = DiagnosticSnapshot::with_stage(DiagnosticSnapshotInput {
+        current_stage: label,
+        trend,
+        severity: if waiter_count > 0 {
+            DiagnosticSeverity::Medium
+        } else {
+            DiagnosticSeverity::Informational
+        },
+        likely_bottleneck: bottleneck,
+        last_changed_at: last_change,
+        last_success_at: None,
+        last_failure_at: None,
+        age_seconds,
+        recent_transition_count,
+        failure_count,
+        contention_count,
+        waiter_count,
+        explanation_hints: hints,
+    });
+
+    ScoredHotspot {
+        score: score_usize(waiter_count) * 3.0 + score_u64(age_seconds.unwrap_or(0)) / 15.0,
+        hotspot: DiagnosticHotspot {
+            domain: "kv".to_string(),
+            realm: Some(realm),
+            area: Some(area),
+            resource: Some(resource),
+            operation: None,
+            family: Some(family),
+            backlog: Some(waiter_count),
+            inflight: None,
+            ready: None,
+            delayed: None,
+            dead_letters: None,
+            workers: None,
+            subscriptions: None,
+            owner_session: None,
+            worker_session: None,
+            snapshot,
+        },
+        last_changed_at: last_change,
+    }
+}
+
 pub(crate) fn analyze_stream(
     streams: &[StreamInfo],
     request_latency_buckets: StreamLatencyBuckets,
     _now: DateTime<Utc>,
 ) -> DomainAnalysis {
-    let mut grouped: HashMap<(String, String, String), Vec<&StreamInfo>> = HashMap::new();
+    let mut grouped: HashMap<ResourceKey, Vec<&StreamInfo>> = HashMap::new();
     for stream in streams {
         grouped
             .entry((
+                stream.route_family,
                 stream.realm.clone(),
                 stream.area.clone(),
                 stream.resource.clone(),
@@ -137,10 +156,11 @@ pub(crate) fn analyze_stream(
     let mut hotspots = Vec::new();
     let latency_pressure = stream_latency_pressure(request_latency_buckets);
 
-    for ((realm, area, resource), streams) in grouped {
-        if let Some(hotspot) =
+    for ((family, realm, area, resource), streams) in grouped {
+        if let Some(mut hotspot) =
             build_stream_hotspot(realm, area, resource, &streams, &latency_pressure)
         {
+            hotspot.hotspot.family = Some(family);
             hotspots.push(hotspot);
         }
     }
@@ -290,36 +310,42 @@ pub(crate) fn analyze_notice(
     now: DateTime<Utc>,
 ) -> DomainAnalysis {
     let route_map = group_notice_routes(routes);
-    let subscriptions_by_route = count_notice_subscriptions(subscriptions);
-    let recent_subscription_count = u64::try_from(
-        subscriptions
-            .iter()
-            .filter_map(|subscription| parse_rfc3339(&subscription.created_at))
-            .filter(|created_at| is_recent(*created_at, now))
-            .count(),
-    )
-    .unwrap_or(u64::MAX);
-
+    let subscriptions_by_route = group_notice_subscriptions(subscriptions);
     let mut hotspots = Vec::new();
-    let mut last_changed_at: Option<DateTime<Utc>> = None;
 
-    for ((realm, area, resource), route_items) in route_map {
-        let route_key = (realm.clone(), area.clone(), resource.clone());
-        let last_change = notice_last_change(subscriptions, now);
-        if let Some(candidate_changed_at) = last_change {
-            let previous = last_changed_at;
-            last_changed_at = Some(match previous {
-                Some(current) => current.max(candidate_changed_at),
-                None => candidate_changed_at,
-            });
+    for (resource, routes) in group_by_resource(&route_map) {
+        let all_routes: Vec<_> = routes
+            .iter()
+            .flat_map(|(_, route_items)| route_items.iter().copied())
+            .collect();
+        // Concentration is judged across the routes of a resource, and then
+        // the resource has one entry. Otherwise each route has its own.
+        let judged = if notice_route_metrics(&all_routes).4 {
+            let all_subscriptions: Vec<_> = subscriptions_by_route
+                .iter()
+                .filter(|(key, _)| notice_resource_key(key) == resource)
+                .flat_map(|(_, items)| items.iter().copied())
+                .collect();
+            vec![(resource, all_routes, all_subscriptions)]
+        } else {
+            routes
+                .into_iter()
+                .map(|(key, route_items)| {
+                    let own = subscriptions_by_route.get(key).cloned().unwrap_or_default();
+                    (key.clone(), route_items.clone(), own)
+                })
+                .collect()
+        };
+        for ((family, path), route_items, route_subscriptions) in judged {
+            let mut hotspot = build_notice_hotspot(
+                route_path_segments(&path),
+                &route_items,
+                &route_subscriptions,
+                now,
+            );
+            hotspot.hotspot.family = Some(family);
+            hotspots.push(hotspot);
         }
-        hotspots.push(build_notice_hotspot(
-            (&realm, &area, &resource),
-            &route_items,
-            subscriptions_by_route.get(&route_key).copied().unwrap_or(0),
-            recent_subscription_count,
-            last_change,
-        ));
     }
 
     if hotspots.is_empty() {
@@ -329,61 +355,120 @@ pub(crate) fn analyze_notice(
     }
 }
 
-fn group_notice_routes(
-    routes: &[NoticeRouteInfo],
-) -> HashMap<(String, String, String), Vec<&NoticeRouteInfo>> {
-    let mut route_map: HashMap<(String, String, String), Vec<&NoticeRouteInfo>> = HashMap::new();
+/// Notifications dropped within the recent window. The broker counts drops
+/// without a route, so the entry names none.
+pub(crate) fn notice_drop_hotspot(recent_drops: u64) -> Option<ScoredHotspot> {
+    if recent_drops == 0 {
+        return None;
+    }
+    let snapshot = DiagnosticSnapshot::with_stage(DiagnosticSnapshotInput {
+        current_stage: DiagnosisLabel::TransportBackpressure,
+        trend: DiagnosticTrend::Growing,
+        severity: DiagnosticSeverity::High,
+        likely_bottleneck: Some("notification delivery".to_string()),
+        last_changed_at: None,
+        last_success_at: None,
+        last_failure_at: None,
+        age_seconds: None,
+        recent_transition_count: recent_drops,
+        failure_count: recent_drops,
+        contention_count: 0,
+        waiter_count: 0,
+        explanation_hints: vec![format!(
+            "{recent_drops} notification(s) dropped in the last 5 minutes"
+        )],
+    });
+    Some(ScoredHotspot {
+        // Above any route entry, which only describes traffic.
+        score: score_u64(recent_drops) * 2.0 + 2.0,
+        hotspot: DiagnosticHotspot {
+            domain: "notice".to_string(),
+            realm: None,
+            area: None,
+            resource: None,
+            operation: None,
+            family: None,
+            backlog: None,
+            inflight: None,
+            ready: None,
+            delayed: None,
+            dead_letters: None,
+            workers: None,
+            subscriptions: None,
+            owner_session: None,
+            worker_session: None,
+            snapshot,
+        },
+        last_changed_at: None,
+    })
+}
+
+/// Route family and route path. Notice routes have any depth.
+type NoticeKey = (u64, String);
+
+fn notice_key(family: u64, route: &str) -> NoticeKey {
+    let path = route.split_once("://").map_or(route, |(_, path)| path);
+    (family, path.to_string())
+}
+
+/// The family and the first three segments of a route, or all of a shallow one.
+fn notice_resource_key((family, path): &NoticeKey) -> NoticeKey {
+    let resource = path.split('/').take(3).collect::<Vec<_>>().join("/");
+    (*family, resource)
+}
+
+type ResourceRoutes<'a, 'b> =
+    HashMap<NoticeKey, Vec<(&'a NoticeKey, &'a Vec<&'b NoticeRouteInfo>)>>;
+
+fn group_by_resource<'a, 'b>(
+    route_map: &'a HashMap<NoticeKey, Vec<&'b NoticeRouteInfo>>,
+) -> ResourceRoutes<'a, 'b> {
+    let mut resources: ResourceRoutes<'a, 'b> = HashMap::new();
+    for (key, route_items) in route_map {
+        resources
+            .entry(notice_resource_key(key))
+            .or_default()
+            .push((key, route_items));
+    }
+    resources
+}
+
+fn group_notice_routes(routes: &[NoticeRouteInfo]) -> HashMap<NoticeKey, Vec<&NoticeRouteInfo>> {
+    let mut route_map: HashMap<NoticeKey, Vec<&NoticeRouteInfo>> = HashMap::new();
     for route_info in routes {
-        if let Some(route) = route_triplet(&route_info.route) {
-            route_map
-                .entry((
-                    route.realm.to_string(),
-                    route.area.to_string(),
-                    route.resource.to_string(),
-                ))
-                .or_default()
-                .push(route_info);
-        }
+        route_map
+            .entry(notice_key(route_info.route_family, &route_info.route))
+            .or_default()
+            .push(route_info);
     }
     route_map
 }
 
-fn count_notice_subscriptions(
+fn group_notice_subscriptions(
     subscriptions: &[NoticeSubscription],
-) -> HashMap<(String, String, String), usize> {
-    let mut subscriptions_by_route = HashMap::new();
+) -> HashMap<NoticeKey, Vec<&NoticeSubscription>> {
+    let mut grouped: HashMap<NoticeKey, Vec<&NoticeSubscription>> = HashMap::new();
     for subscription in subscriptions {
-        if let Some(route) = route_triplet(&subscription.pattern) {
-            *subscriptions_by_route
-                .entry((
-                    route.realm.to_string(),
-                    route.area.to_string(),
-                    route.resource.to_string(),
-                ))
-                .or_default() += 1;
-        }
+        grouped
+            .entry(notice_key(subscription.route_family, &subscription.pattern))
+            .or_default()
+            .push(subscription);
     }
-    subscriptions_by_route
-}
-
-fn notice_last_change(
-    subscriptions: &[NoticeSubscription],
-    now: DateTime<Utc>,
-) -> Option<DateTime<Utc>> {
-    subscriptions
-        .iter()
-        .filter_map(|subscription| parse_rfc3339(&subscription.created_at))
-        .filter(|created_at| is_recent(*created_at, now))
-        .max()
+    grouped
 }
 
 fn build_notice_hotspot(
-    route: (&str, &str, &str),
+    [realm, area, resource, operation]: [Option<String>; 4],
     route_items: &[&NoticeRouteInfo],
-    subscription_count: usize,
-    recent_subscription_count: u64,
-    last_change: Option<DateTime<Utc>>,
+    route_subscriptions: &[&NoticeSubscription],
+    now: DateTime<Utc>,
 ) -> ScoredHotspot {
+    let recent: Vec<_> = route_subscriptions
+        .iter()
+        .filter_map(|subscription| parse_rfc3339(&subscription.created_at))
+        .filter(|created_at| is_recent(*created_at, now))
+        .collect();
+    let last_change = recent.iter().copied().max();
     let (subscribers, routes_active, max_route_subscribers, publishes_per_minute, concentration) =
         notice_route_metrics(route_items);
     let hints = notice_hotspot_hints(
@@ -396,29 +481,29 @@ fn build_notice_hotspot(
     let snapshot = build_notice_snapshot(
         subscribers,
         concentration,
-        recent_subscription_count,
+        u64::try_from(recent.len()).unwrap_or(u64::MAX),
         last_change,
         hints,
     );
 
     ScoredHotspot {
-        score: score_usize(subscribers) * 2.0
-            + publishes_per_minute
-            + if concentration { 1.0 } else { 0.0 },
+        // Audience and traffic must not push real problems down the list.
+        score: if concentration { 1.0 } else { 0.0 },
         hotspot: DiagnosticHotspot {
             domain: "notice".to_string(),
-            realm: Some(route.0.to_string()),
-            area: Some(route.1.to_string()),
-            resource: Some(route.2.to_string()),
-            operation: None,
+            realm,
+            area,
+            resource,
+            // What a deep route has below its resource.
+            operation,
             family: None,
-            backlog: Some(subscribers),
+            backlog: None,
             inflight: None,
             ready: None,
             delayed: None,
             dead_letters: None,
             workers: None,
-            subscriptions: Some(subscription_count),
+            subscriptions: Some(route_subscriptions.len()),
             owner_session: None,
             worker_session: None,
             snapshot,
@@ -495,9 +580,7 @@ fn build_notice_snapshot(
         } else {
             DiagnosticTrend::Unknown
         },
-        severity: if subscribers > 25 {
-            DiagnosticSeverity::High
-        } else if concentration {
+        severity: if concentration {
             DiagnosticSeverity::Medium
         } else if subscribers > 0 {
             DiagnosticSeverity::Low
@@ -517,8 +600,8 @@ fn build_notice_snapshot(
         age_seconds: None,
         recent_transition_count: recent_subscription_count,
         failure_count: 0,
-        contention_count: u64::try_from(subscribers).unwrap_or(u64::MAX),
-        waiter_count: subscribers,
+        contention_count: 0,
+        waiter_count: 0,
         explanation_hints: hints,
     })
 }

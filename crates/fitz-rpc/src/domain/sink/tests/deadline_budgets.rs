@@ -266,6 +266,7 @@ fn should_release_queued_dispatch_credit_on_timeout() {
         global_pending_count: Arc::new(AtomicUsize::new(1)),
         snapshot_epoch: Instant::now(),
         metrics: None,
+        published_counts: Arc::default(),
     };
     let mut core = RpcDomain::new_family_state(&config, family);
     let request = request(uuid::Uuid::new_v4());

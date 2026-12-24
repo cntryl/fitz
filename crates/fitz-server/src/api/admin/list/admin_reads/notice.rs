@@ -17,6 +17,15 @@ pub(crate) fn failed_notice_family_response(
     ))
 }
 
+/// What a list that covers several families says when one of them has failed.
+pub(crate) fn failed_notice_diagnostics(
+    runtime: &Runtime,
+    family: Option<u64>,
+) -> Option<troubleshooting::DiagnosticSnapshot> {
+    let failed = runtime.admin_read_model().failed_notice_families(family);
+    (!failed.is_empty()).then(|| troubleshooting::notice_resource_diagnostics(0, &failed))
+}
+
 /// Returns current notice delivery observations for the requested scope.
 ///
 /// # Errors
@@ -107,7 +116,10 @@ pub fn notice_subscriptions_for_resource(
                 && matches_resource_route(&subscription.pattern, path)
         })
         .collect();
-    crate::api::admin::json_response(NoticeSubscriptionsList { subscriptions })
+    crate::api::admin::json_response(NoticeSubscriptionsList {
+        subscriptions,
+        diagnostics: failed_notice_diagnostics(runtime, family),
+    })
 }
 
 /// Returns recent notice timeline events for the given resource.

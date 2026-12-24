@@ -1,6 +1,12 @@
+import type { FetchResult } from "@askrjs/fetch";
 import type { InventoryScope } from "@/features/resource/resource-service";
 import { apiParams, apiv1 } from "@/adapters";
-import { ensureResponseOk, unwrapResponse, type ServiceRequestOptions } from "@/shared/errors/api";
+import {
+  AppApiError,
+  ensureResponseOk,
+  unwrapResponse,
+  type ServiceRequestOptions,
+} from "@/shared/errors/api";
 import { apiRouteFamilySegment } from "@/shared/navigation/domains";
 import {
   routeFamilyRequest,
@@ -15,7 +21,7 @@ import {
 } from "./queue-mappers";
 import type {
   DeadLetterFilters,
-  DeadLetterMessage,
+  DeadLetterList,
   QueueAreaDetail,
   QueueInventory,
   QueueOverview,
@@ -63,7 +69,7 @@ async function listDeadLetters(
   resourceRef: QueueResourceRef,
   filters: DeadLetterFilters = {},
   options: RouteFamilyRequestOptions = {},
-): Promise<DeadLetterMessage[]> {
+): Promise<DeadLetterList> {
   const { family, requestOptions } = routeFamilyRequest(options);
   const response = await apiv1.listQueueDeadLetters(
     apiParams(
@@ -78,7 +84,7 @@ async function listDeadLetters(
   );
 
   const dto = unwrapResponse(response, "Unable to load queue dead-letter messages");
-  return dto.messages.map(mapQueueDeadLetter);
+  return { messages: dto.messages.map(mapQueueDeadLetter), truncated: dto.truncated };
 }
 
 async function listInventory(
@@ -123,6 +129,23 @@ async function listInventory(
   };
 }
 
+// Without an answer from the broker, the change may or may not have taken effect.
+function ensureDeadLetterChange<T>(response: FetchResult<T>, action: "replay" | "purge") {
+  if (
+    !response.ok &&
+    response.kind !== "http" &&
+    response.kind !== "request" &&
+    (response.status === 0 || response.status >= 500)
+  ) {
+    throw new AppApiError(
+      `The ${action} outcome is unknown: no answer from the broker was read. Refresh the dead letters before trying again.`,
+      response.status,
+      "unknown",
+    );
+  }
+  ensureResponseOk(response, `Unable to ${action} dead-letter message`);
+}
+
 async function replayDeadLetter(
   resourceRef: QueueResourceRef,
   messageId: number,
@@ -141,7 +164,7 @@ async function replayDeadLetter(
       options,
     ),
   );
-  ensureResponseOk(response, "Unable to replay dead-letter message");
+  ensureDeadLetterChange(response, "replay");
   return true;
 }
 
@@ -163,7 +186,7 @@ async function purgeDeadLetter(
       options,
     ),
   );
-  ensureResponseOk(response, "Unable to purge dead-letter message");
+  ensureDeadLetterChange(response, "purge");
   return true;
 }
 

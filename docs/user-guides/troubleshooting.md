@@ -19,7 +19,55 @@ Use this guide to map symptoms to the canonical labels used by admin diagnostics
 - `severity` tells you how urgently an operator should look.
 - `trend` tells you whether the pressure is growing, steady, shrinking, or stalled.
 - `explanation_hints` are deterministic fragments that describe the diagnosis and the live-versus-durable context.
-- `recommended_next_query` should point to a bounded follow-up, usually a resource events lookup.
+- `recommended_next_query` is the first suggested read, a bounded follow-up on the resource.
+
+## Suggested Next Steps
+
+Each entry of `suggested_next_queries` names one read in two ways. `endpoint` is
+the path of an admin API route, with the route family in its place and names
+percent-encoded; `recommended_next_query` is the first such path. `mcp_tool`
+names the MCP tool and arguments that read the same data; an MCP server leaves
+it out when it does not offer that tool. Nothing is suggested
+for an entry without a route family or with a wildcard in its route. An RPC
+route with fewer than three segments has no address either, and one deeper than
+an operation has only its resource events.
+
+## What Counts As Current
+
+A diagnosis describes the broker now. Counters that only grow (RPC timeouts and
+rejections, Schedule notify and ack failures, slow Schedule requests, router
+saturation, dropped notifications) set a label only when they grew within the
+last 5 minutes. The broker samples them every 30 seconds. A counter increase
+with no earlier sample in that window is not reported as current. The totals
+since start appear in `explanation_hints` and on the stats endpoints as
+information. Schedule occurrences that start skipped are information too.
+
+Notice routes are rated by their own changes. The size of an audience is not a
+problem; dropped notifications are, and they are reported for the whole broker
+because they are not counted per route.
+
+An RPC call waits only while no worker holds it. On an RPC entry, `backlog` is
+the number of waiting calls and `inflight` the number that workers hold.
+Workers are matched to calls by their registration pattern, wildcards included.
+
+A lease is a `stale_handoff` only when it is still held 5 seconds or more past
+its expiry. A lease that its holder renews on time is not, whatever its TTL.
+
+Entries are kept per route family, and each entry names its `family`.
+
+A route family that has failed serves nothing until the broker restarts. Both
+troubleshooting views, and the topology of one family, list one `critical` entry
+for each failed family, ahead of every other entry, and suggest the family's
+statistics. The entry's `domain` is the failed domain, or `broker` when the
+family has failed in several, and its explanation names them. At most 10 failed
+families are listed, and the first entry says how many more there are. A family
+view lists only its own.
+
+Notice routes of any depth have their own entry. What a route has below its
+resource is its `operation`, and one with fewer than three segments has no
+suggested address. When one route of a resource has at least half of the
+subscribers of its routes, the resource has one `route concentration` entry
+instead of one for each route.
 
 ## Durable Versus Live State
 

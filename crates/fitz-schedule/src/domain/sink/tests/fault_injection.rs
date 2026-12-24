@@ -223,6 +223,7 @@ fn should_not_deliver_or_ack_pending_claim_after_definition_cancelled_before_nex
 
     // Act
     sink.scan_due_schedules();
+    sink.settle_for_tests();
 
     // Assert
     assert_eq!(
@@ -313,6 +314,7 @@ fn should_notify_only_the_surviving_subscriber_when_cleanup_races_broadcast_deli
     sink.scan_due_schedules();
 
     // Assert
+    sink.settle_for_tests();
     let notify_envelope = receive_envelope(&surviving_mailbox, "surviving subscriber notify");
     let notify_frame = notify_envelope
         .into_payload::<FrameContext>()

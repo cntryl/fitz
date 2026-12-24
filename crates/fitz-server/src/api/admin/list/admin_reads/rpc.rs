@@ -31,7 +31,7 @@ pub(crate) fn rpc_call_observations(
     };
 
     let mut observations = Vec::new();
-    for pending in runtime.rpc_list_pending(request.realm.as_deref()) {
+    for pending in runtime.rpc_list_pending_for(Some(request.family), request.realm.as_deref()) {
         if observations.len() >= request.limit {
             break;
         }
@@ -67,7 +67,7 @@ pub(crate) fn rpc_call_observations(
             });
         }
     }
-    for worker in runtime.rpc_list_workers(request.realm.as_deref()) {
+    for worker in runtime.rpc_list_workers_for(Some(request.family), request.realm.as_deref()) {
         if observations.len() >= request.limit {
             break;
         }
@@ -118,7 +118,7 @@ pub fn rpc_workers_for_operation(
     family: Option<u64>,
 ) -> Response {
     let workers = runtime
-        .rpc_list_workers(Some(path.realm))
+        .rpc_list_workers_for(family, Some(path.realm))
         .into_iter()
         .filter(|worker| {
             matches_family(family, worker.route_family)
@@ -136,7 +136,7 @@ pub fn rpc_workers_for_operation(
 #[must_use]
 pub fn rpc_pending(runtime: &Runtime, realm: Option<&str>, family: Option<u64>) -> Response {
     let requests = runtime
-        .rpc_list_pending(realm)
+        .rpc_list_pending_for(family, realm)
         .into_iter()
         .filter(|request| matches_family(family, request.route_family))
         .collect();
@@ -156,12 +156,12 @@ pub fn rpc_events_for_resource(
     limit: usize,
 ) -> Response {
     let workers = runtime
-        .rpc_list_workers(Some(path.realm))
+        .rpc_list_workers_for(family, Some(path.realm))
         .into_iter()
         .filter(|worker| matches_family(family, worker.route_family))
         .collect::<Vec<_>>();
     let pending = runtime
-        .rpc_list_pending(Some(path.realm))
+        .rpc_list_pending_for(family, Some(path.realm))
         .into_iter()
         .filter(|request| matches_family(family, request.route_family))
         .collect::<Vec<_>>();

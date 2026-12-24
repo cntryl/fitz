@@ -1,0 +1,138 @@
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+vi.mock("@/adapters", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/adapters")>();
+
+  return {
+    ...original,
+    // Request needs an absolute URL outside a browser; everything else is the app's client.
+    apiv1: original.createApiClient({ ...original.clientOptions, baseUrl: "http://broker.test" }),
+  };
+});
+
+const resourceRef = { area: "ops", realm: "default", resource: "primary" };
+
+function answer(status: number, error: string) {
+  return new Response(JSON.stringify({ error }), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function stubBroker(respond: () => Response) {
+  const broker = vi.fn(async (_request: Request) => respond());
+  vi.stubGlobal("fetch", broker);
+  return broker;
+}
+
+async function purge() {
+  const { queueService } = await import("@/features/queue/queue-service");
+  return queueService.purgeDeadLetter(resourceRef, 7, 1);
+}
+
+describe("admin client retries", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    [500, "Queue dead-letter outcome is unknown"],
+    [503, "Queue dead-letter outcome is unknown: the change may still happen"],
+    [503, "Queue dead-letter command failed; nothing changed: storage is busy"],
+  ])("sends a purge answered %i once and reports '%s'", async (status, message) => {
+    // Arrange
+    const broker = stubBroker(() => answer(status, message));
+
+    // Act
+    const failure = await purge().then(
+      () => "purged",
+      (error: Error) => error.message,
+    );
+
+    // Assert
+    expect(broker).toHaveBeenCalledTimes(1);
+    if (status === 503) expect(failure).toBe(message);
+    else expect(failure).toContain("outcome is unknown");
+  });
+
+  it("sends a purge that fails on the network once and calls its outcome unknown", async () => {
+    // Arrange
+    const broker = stubBroker(() => {
+      throw new TypeError("Failed to fetch");
+    });
+
+    // Act
+    const failure = await purge().then(
+      () => "purged",
+      (error: Error) => error.message,
+    );
+
+    // Assert
+    expect(broker).toHaveBeenCalledTimes(1);
+    expect(failure).toContain("outcome is unknown");
+  });
+
+  it("still retries a read that the broker could not answer", async () => {
+    // Arrange
+    const broker = stubBroker(() => answer(503, "Admin observation capacity is full"));
+    const { queueService } = await import("@/features/queue/queue-service");
+
+    // Act
+    await queueService.listDeadLetters(resourceRef).catch(() => undefined);
+
+    // Assert
+    expect(broker).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("admin client error messages", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each(["replayDeadLetter", "purgeDeadLetter"] as const)(
+    "shows the broker's message when %s names a missing dead letter",
+    async (change) => {
+      // Arrange
+      stubBroker(() => answer(404, "Not Found"));
+      const { queueService } = await import("@/features/queue/queue-service");
+
+      // Act
+      const failure = await queueService[change](resourceRef, 7, 1).then(
+        () => "changed",
+        (error: Error) => error.message,
+      );
+
+      // Assert
+      expect(failure).toBe("Not Found");
+    },
+  );
+
+  it("shows the broker's message when sign-in is rate limited", async () => {
+    // Arrange
+    vi.stubGlobal("fetch", async (request: Request) =>
+      request.url.endsWith("/features")
+        ? new Response(
+            JSON.stringify({
+              admin_auth_mode: "protected",
+              admin_auth_required: true,
+              admin_oidc_enabled: false,
+              route_families: [],
+              route_families_wildcard: false,
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          )
+        : answer(429, "Too many login attempts"),
+    );
+    const { sessionService } = await import("@/features/session/session-service");
+
+    // Act
+    const failure = await sessionService.signIn({ password: "secret", username: "root" }).then(
+      () => "signed in",
+      (error: Error) => error.message,
+    );
+
+    // Assert
+    expect(failure).toBe("Too many login attempts");
+  });
+});

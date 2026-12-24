@@ -4,7 +4,7 @@
 use super::model::LeaseAcquireRequest;
 use super::model::{
     LeaseDomain, LeaseDomainCommand, LeaseDomainConfig, LeaseFamilyRuntime, LeaseFamilyState,
-    LeaseListSnapshotCoordinator, LeaseLiveCounts, LEASE_ACTOR_REPLY_TIMEOUT,
+    LeaseListSnapshotCoordinator, LEASE_ACTOR_REPLY_TIMEOUT,
 };
 use crate::domain::LeaseMetrics;
 use fitz_core::runtime::routing::RouteFamily;
@@ -173,6 +173,12 @@ impl LeaseDomain {
         self.family_runtime.is_running()
     }
 
+    /// Families that serve nothing until the broker restarts.
+    #[must_use]
+    pub fn failed_families(&self) -> Vec<fitz_core::runtime::routing::RouteFamily> {
+        self.family_runtime.health_snapshot().failed_families
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn family_health_snapshot(
         &self,
@@ -301,60 +307,83 @@ impl LeaseDomain {
         );
     }
 
+    /// The leases held now. The admin read model has each of them, so this
+    /// asks no family.
     pub fn lease_count(&self) -> usize {
-        self.live_counts().leases
+        // A stopped broker holds no leases, whatever the read model last showed.
+        if self.family_runtime.is_stopped() {
+            return 0;
+        }
+        self.config.admin_read_model.lease_count()
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn subscription_count(&self) -> usize {
-        self.live_counts().subscriptions
-    }
-
-    fn live_counts(&self) -> LeaseLiveCounts {
-        let mut total = LeaseLiveCounts::default();
+        let mut total = 0_usize;
         for family in &self.route_families {
             let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+            let command = LeaseDomainCommand::ReadLiveCounts(reply_tx);
             if self
-                .enqueue(
-                    *family,
-                    FamilyActorLane::Control,
-                    LeaseDomainCommand::ReadLiveCounts(reply_tx),
-                )
-                .is_err()
+                .enqueue(*family, FamilyActorLane::Control, command)
+                .is_ok()
             {
-                // A failed family holds nothing. The others still count.
-                continue;
+                if let Ok(counts) = reply_rx.recv_timeout(LEASE_ACTOR_REPLY_TIMEOUT) {
+                    total = total.saturating_add(counts.subscriptions);
+                }
             }
-            let counts = reply_rx
-                .recv_timeout(LEASE_ACTOR_REPLY_TIMEOUT)
-                .unwrap_or_default();
-            total.leases = total.leases.saturating_add(counts.leases);
-            total.subscriptions = total.subscriptions.saturating_add(counts.subscriptions);
         }
         total
     }
 
-    pub fn admin_waiters(&self) -> Vec<crate::control::admin::LeaseWaiterInfo> {
-        let mut waiters = Vec::new();
-        for family in &self.route_families {
-            let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-            if self
-                .enqueue(
-                    *family,
-                    FamilyActorLane::Control,
-                    LeaseDomainCommand::ReadWaiters(reply_tx),
-                )
-                .is_err()
-            {
+    /// The acquires waiting in `family`, or in every family. All families are
+    /// asked at once and share one reply timeout.
+    ///
+    /// The second value lists the families that did not answer. A read of
+    /// every family leaves out the failed ones, whose waiters are gone.
+    pub fn read_waiters(
+        &self,
+        family: Option<RouteFamily>,
+    ) -> (
+        Vec<crate::control::admin::LeaseWaiterInfo>,
+        Vec<RouteFamily>,
+    ) {
+        let deadline = std::time::Instant::now() + LEASE_ACTOR_REPLY_TIMEOUT;
+        let mut unanswered = Vec::new();
+        let mut replies = Vec::new();
+        for target in &self.route_families {
+            if family.map_or_else(
+                || self.family_runtime.is_family_failed(*target),
+                |wanted| wanted != *target,
+            ) {
                 continue;
             }
-            waiters.extend(
-                reply_rx
-                    .recv_timeout(LEASE_ACTOR_REPLY_TIMEOUT)
-                    .unwrap_or_default(),
+            let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+            let command = LeaseDomainCommand::ReadWaiters(reply_tx);
+            match self.enqueue(*target, FamilyActorLane::Control, command) {
+                Ok(()) => replies.push((*target, reply_rx)),
+                Err(_) => unanswered.push(*target),
+            }
+        }
+        let mut waiters = Vec::new();
+        for (target, reply) in replies {
+            match reply.recv_deadline(deadline) {
+                Ok(rows) => waiters.extend(rows),
+                Err(_) => unanswered.push(target),
+            }
+        }
+        for target in &unanswered {
+            tracing::warn!(
+                domain = "lease",
+                route_family = target.id(),
+                "Lease waiter read got no answer"
             );
         }
-        waiters
+        (waiters, unanswered)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn admin_waiters(&self) -> Vec<crate::control::admin::LeaseWaiterInfo> {
+        self.read_waiters(None).0
     }
 
     #[must_use]

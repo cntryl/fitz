@@ -10,6 +10,10 @@ pub struct MessagingTopology {
     pub session_groups: Vec<TopologySessionGroup>,
     pub lanes: Vec<TopologyLane>,
     pub connections: TopologyConnectionPage,
+    /// JSON pointers to values in this answer that were not measured for the
+    /// route family. Their zeros mean unknown. Empty for the whole broker.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unavailable_fields: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]

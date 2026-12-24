@@ -9,14 +9,18 @@
 
 use chrono::Utc;
 
-use super::runtime_snapshot::{compare_scored_hotspots, summarize_incident};
+use super::analysis_lease_schedule::pending_schedule_claims;
+use super::runtime_snapshot::{
+    compare_scored_hotspots, failed_family_hotspots, summarize_incident, with_unmatched_claims,
+};
 use super::{
     analyze_kv, analyze_lease, analyze_notice, analyze_queue, analyze_rpc, analyze_schedule,
     analyze_stream, rfc3339, DiagnosticSeverity, DomainAnalysis, GlobalTroubleshootingDiagnostics,
-    IncidentStatus, IncidentSummary,
+    IncidentStatus, IncidentSummary, RuntimeDiagnostics, ScoredHotspot,
 };
 use crate::api::admin::list::{ScheduleLatencyBuckets, StreamLatencyBuckets};
 use crate::boot::Runtime;
+use crate::control::admin::SchedulePendingClaimInfo;
 
 /// Confidence reported when no family-attributable hotspot is found.
 ///
@@ -33,7 +37,27 @@ pub(crate) fn build_family_troubleshooting(
         Some(family),
         crate::api::admin::list::MAX_ADMIN_RECORD_LIMIT,
     );
-    let mut diagnostics = build_projection_troubleshooting(&snapshot);
+    family_view_diagnostics(runtime, &snapshot, family, true).global
+}
+
+/// The global and per-domain diagnostics of `family`, from its own `snapshot`.
+///
+/// Reading the claims waits for a busy Schedule family. A caller that must not
+/// wait passes `read_claims` as false, and they are counted as unmatched.
+pub(crate) fn family_view_diagnostics(
+    runtime: &Runtime,
+    snapshot: &crate::control::admin::read_model::AdminSnapshot,
+    family: u64,
+    read_claims: bool,
+) -> RuntimeDiagnostics {
+    let claims = if read_claims && snapshot.pending_fire_claims > 0 {
+        pending_schedule_claims(runtime, [family])
+    } else {
+        Vec::new()
+    };
+    let failed = failed_family_hotspots(runtime, Some(family));
+    let mut view = build_from_evidence(snapshot, &claims, read_claims, Some(family), failed);
+    let diagnostics = &mut view.global;
     if snapshot.truncated && diagnostics.top_bottleneck.is_none() {
         diagnostics.incident_summary.status = IncidentStatus::Unknown;
         diagnostics.incident_summary.title =
@@ -44,19 +68,30 @@ pub(crate) fn build_family_troubleshooting(
             .min(FAMILY_HEALTHY_CONFIDENCE);
         diagnostics.incident_summary.explanation = "No pressure was visible in the bounded cached projection rows. Additional rows were omitted, so this result cannot establish full family health.".into();
     }
-    diagnostics
+    view
 }
 
 pub(crate) fn build_projection_troubleshooting(
     snapshot: &crate::control::admin::read_model::AdminSnapshot,
 ) -> GlobalTroubleshootingDiagnostics {
-    let analyses = collect_projection_domain_analyses(snapshot);
+    build_from_evidence(snapshot, &[], false, None, Vec::new()).global
+}
+
+fn build_from_evidence(
+    snapshot: &crate::control::admin::read_model::AdminSnapshot,
+    claims: &[SchedulePendingClaimInfo],
+    claims_read: bool,
+    family: Option<u64>,
+    failed: Vec<ScoredHotspot>,
+) -> RuntimeDiagnostics {
+    let analyses = collect_projection_domain_analyses(snapshot, claims, claims_read, family);
     let mut hotspots = analyses
         .iter()
         .flat_map(|analysis| analysis.hotspots.iter().cloned())
         .collect::<Vec<_>>();
     hotspots.sort_by(compare_scored_hotspots);
     hotspots.truncate(5);
+    hotspots.splice(0..0, failed);
 
     let top_bottleneck = hotspots.first().map(|candidate| candidate.hotspot.clone());
     let last_significant_transition_at = hotspots
@@ -74,7 +109,7 @@ pub(crate) fn build_projection_troubleshooting(
         None => family_healthy_summary(),
     };
 
-    GlobalTroubleshootingDiagnostics {
+    let global = GlobalTroubleshootingDiagnostics {
         incident_summary,
         top_bottleneck,
         last_significant_transition_at: last_significant_transition_at.map(rfc3339),
@@ -82,6 +117,18 @@ pub(crate) fn build_projection_troubleshooting(
             .into_iter()
             .map(|candidate| candidate.hotspot)
             .collect(),
+    };
+    let [kv, stream, notice, queue, rpc, lease, schedule] =
+        analyses.map(|analysis| analysis.diagnostics);
+    RuntimeDiagnostics {
+        global,
+        kv,
+        stream,
+        notice,
+        queue,
+        rpc,
+        lease,
+        schedule,
     }
 }
 
@@ -100,6 +147,9 @@ fn family_healthy_summary() -> IncidentSummary {
 
 fn collect_projection_domain_analyses(
     snapshot: &crate::control::admin::read_model::AdminSnapshot,
+    claims: &[SchedulePendingClaimInfo],
+    claims_read: bool,
+    family: Option<u64>,
 ) -> [DomainAnalysis; 7] {
     let now = Utc::now();
     let kv_transactions = &snapshot.kv_transactions;
@@ -113,7 +163,7 @@ fn collect_projection_domain_analyses(
     let rpc_pending = &snapshot.rpc_pending;
     let leases = &snapshot.leases;
     let schedules = &snapshot.schedules;
-    let pending_fire_claims = snapshot.pending_fire_claims;
+    let unmatched_claims = snapshot.pending_fire_claims.saturating_sub(claims.len());
     [
         analyze_kv(kv_transactions, now),
         analyze_stream(streams, StreamLatencyBuckets::default(), now),
@@ -121,16 +171,19 @@ fn collect_projection_domain_analyses(
         analyze_queue(queues, queue_inflight, queue_dead_letters, 0, 0, now),
         analyze_rpc(rpc_workers, rpc_pending, 0, 0, 0, 0, 0, 0, now),
         analyze_lease(leases, now),
-        analyze_schedule(
-            schedules,
-            pending_fire_claims,
-            0,
-            0,
-            ScheduleLatencyBuckets::default(),
-            0,
-            0,
-            0,
-            now,
+        with_unmatched_claims(
+            analyze_schedule(
+                schedules,
+                claims,
+                ScheduleLatencyBuckets::default(),
+                0,
+                0,
+                0,
+                now,
+            ),
+            unmatched_claims,
+            family,
+            claims_read,
         ),
     ]
 }

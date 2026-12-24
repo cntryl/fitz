@@ -7,6 +7,7 @@ import AppLayout from "@/pages/app/_layout";
 import RouteFamilySelectorPage from "@/pages/app/route-family";
 import AuthLayout from "@/pages/auth/_layout";
 import DomainPageFrame from "@/components/shared/domain-page-frame";
+import DomainDrilldownTable from "@/components/shared/domain-drilldown-table";
 import DomainResourceInventoryTable from "@/components/shared/domain-resource-inventory-table";
 import {
   domainResourceInventoryRows,
@@ -269,6 +270,35 @@ describe("shared UI polish contracts", () => {
 
     click(root.querySelector("button")!);
     expect(onSearchChange).toHaveBeenCalledWith("");
+  });
+
+  it("asks the server instead of filtering the loaded rows", async () => {
+    // Arrange
+    const serverSearch = (text: string) => <p>Server answer for {text}</p>;
+
+    // Act
+    const root = await mount(() => (
+      <main>
+        <DomainDrilldownTable<{ name: string }>
+          emptyDescription="No routes"
+          id="queue-inventory"
+          onRowOpen={vi.fn()}
+          onSearchChange={vi.fn()}
+          primaryHeader="Route"
+          primaryText={(row) => row.name}
+          rowHref={(row) => `/admin/1/queue/${row.name}`}
+          rowKey={(row) => row.name}
+          rows={[{ name: "loaded-row" }]}
+          searchValue="load"
+          serverSearch={serverSearch}
+          title="Realms"
+        />
+      </main>
+    ));
+
+    // Assert
+    expect(root.textContent).toContain("Server answer for load");
+    expect(root.textContent).not.toContain("loaded-row");
   });
 
   it("scopes resource inventory rows to the route hierarchy", () => {

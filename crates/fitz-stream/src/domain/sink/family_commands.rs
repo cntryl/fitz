@@ -56,6 +56,7 @@ impl StreamFamilyRuntime {
         match command {
             StreamDomainCommand::ContinueDelivery => self.continuation_queued = false,
             StreamDomainCommand::Deliver(envelope, reply) => self.deliver(family, &envelope, reply),
+            #[cfg(test)]
             StreamDomainCommand::ReadLiveCounts(reply) => {
                 let _ = reply.send(self.core.live_counts());
             }
@@ -143,6 +144,8 @@ impl StreamFamilyRuntime {
             Err(DeliveryError::ActorStopped)
         };
         self.core.dispatch_ready_notifications();
+        // The counts must agree with the answer before the caller has it.
+        self.core.refresh_metrics_gauges();
         // A staged COMMIT keeps its delivery reply until it commits.
         if let Some(reply) = self.commit_group.delivery_reply.take() {
             let _ = reply.send(result);

@@ -243,6 +243,7 @@ impl StreamDomain {
                     StreamFamilyRuntime::new(StreamFamilyState::new(&family_config, family));
                 runtime.commit_group =
                     super::commit_group::CommitGroup::with_ingress(commit_ingress.clone());
+                runtime.core.refresh_metrics_gauges();
                 Some(Box::new(runtime))
             },
             move |slot, family, _lane, command| {
@@ -252,6 +253,7 @@ impl StreamDomain {
                 state.core.delivery.begin_turn();
                 state.run_command(family, command);
                 state.after_command();
+                state.core.refresh_metrics_gauges();
                 state.offer_continuation(&ingress);
                 *slot = Some(state);
             },
@@ -404,6 +406,12 @@ impl StreamDomain {
     /// Pool availability uses the existing aggregate flags without copying family health rows.
     pub fn has_usable_family(&self) -> bool {
         self.family_runtime.is_running()
+    }
+
+    /// Families that serve nothing until the broker restarts.
+    #[must_use]
+    pub fn failed_families(&self) -> Vec<fitz_core::runtime::routing::RouteFamily> {
+        self.family_runtime.health_snapshot().failed_families
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -635,10 +643,10 @@ impl StreamDomain {
             "count_stored_events",
             false,
         );
-        let (streams, partial) = self.admin_summary_sample(None, 100, false);
+        let (streams, partial_families) = self.admin_summary_sample(None, 100, false);
         self.config
             .admin_projection
-            .seed_stream_sample(streams, partial);
+            .seed_stream_sample(streams, partial_families);
         let seed = self.admin_watermarks(None, 100);
         for metric in seed.realm_watermarks {
             self.config.durable_metrics.set_realm_watermark(
@@ -732,41 +740,19 @@ impl StreamDomain {
         self.live_counts().subscriptions
     }
 
+    /// The live subscriptions of one family. Asks it nothing.
+    pub fn family_subscription_count(&self, family: RouteFamily) -> Option<usize> {
+        let counts = self.config.live_gauges.family(family)?;
+        Some(counts.subscriptions)
+    }
+
     pub fn stream_count(&self) -> usize {
         self.live_counts().streams
     }
 
+    /// What the families last published. Asks none of them.
     fn live_counts(&self) -> StreamLiveCounts {
-        {
-            let mut total = StreamLiveCounts::default();
-            for family in self.family_families.iter().copied() {
-                if self.family_runtime.is_family_failed(family) {
-                    continue;
-                }
-                let counts = self.dispatch_family_command(
-                    Some(family),
-                    "live-count query",
-                    StreamDomainCommand::ReadLiveCounts,
-                );
-                let counts = match counts {
-                    Ok(counts) => counts,
-                    Err(error) => {
-                        tracing::warn!(
-                            domain = "stream",
-                            family = family.id(),
-                            error,
-                            "Stream live-count query failed"
-                        );
-                        continue;
-                    }
-                };
-                total.streams = total.streams.saturating_add(counts.streams);
-                total.append_sessions =
-                    total.append_sessions.saturating_add(counts.append_sessions);
-                total.subscriptions = total.subscriptions.saturating_add(counts.subscriptions);
-            }
-            total
-        }
+        self.config.live_gauges.total()
     }
 
     pub(super) fn dispatch_family_command<T>(

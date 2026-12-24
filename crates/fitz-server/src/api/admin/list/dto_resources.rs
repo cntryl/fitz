@@ -114,6 +114,9 @@ pub struct NoticeResourceCollection {
     pub realm: String,
     pub area: String,
     pub resources: Vec<NoticeResourceEntry>,
+    /// Present when a family that the list covers has failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<crate::api::admin::troubleshooting::DiagnosticSnapshot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -584,6 +587,7 @@ impl RpcOperationDetail {
         path: &RpcOperationPath<'_>,
         workers_registered: usize,
         requests_pending: usize,
+        requests_waiting: usize,
         requests_handled_by_live_workers: Option<u64>,
         slowest_worker_average_latency_ms: f64,
         worker_latency_buckets: RpcLatencyBuckets,
@@ -598,9 +602,10 @@ impl RpcOperationDetail {
             requests_handled_by_live_workers,
             slowest_worker_average_latency_ms,
             worker_latency_buckets,
+            // A call that a worker holds is not waiting for one.
             diagnostics: troubleshooting::rpc_operation_diagnostics(
                 workers_registered,
-                requests_pending,
+                requests_waiting,
                 Some(slowest_worker_average_latency_ms),
             ),
         }

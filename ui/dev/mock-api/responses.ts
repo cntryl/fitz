@@ -514,6 +514,7 @@ export function search(url: URL) {
   const query = url.searchParams.get("q") ?? "mock";
   return {
     domain: url.searchParams.get("domain"),
+    domains: [{ domain: "queue" }, { domain: "rpc" }],
     limit: Number(url.searchParams.get("limit") ?? 50),
     query,
     results: [
@@ -621,7 +622,15 @@ export function apiResponse(method: string, url: URL, requestBody?: unknown): Mo
       case "stats":
         return json(globalStats);
       case "topology":
-        return json(topology);
+        return json({
+          ...topology,
+          unavailable_fields: [
+            "/broker/uptime_seconds",
+            "/broker/messages_per_second",
+            "/broker/router_backpressure_total",
+            "/broker/router_high_lane_backpressure_total",
+          ],
+        });
       case "troubleshooting":
         return json(diagnostics);
       default:

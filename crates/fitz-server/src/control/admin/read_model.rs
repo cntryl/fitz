@@ -320,6 +320,11 @@ impl AdminReadModel {
         self.sessions.write().remove(session_id);
     }
 
+    /// How many sessions `family` has, counted without copying any of them.
+    pub(crate) fn session_count(&self, family: u64) -> usize {
+        self.sessions.read().scoped(Some(family)).count()
+    }
+
     pub fn sessions(&self) -> Vec<SessionInfo> {
         let sessions = self.sessions.read();
         sessions.values().cloned().collect()

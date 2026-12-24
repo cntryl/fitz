@@ -109,6 +109,16 @@ export const incidentSummary = {
   suggested_next_queries: [
     {
       endpoint: "/api/v1/7/queue/realms/acme/areas/payments/resources/invoices",
+      mcp_tool: {
+        arguments: {
+          area: "payments",
+          realm: "acme",
+          resource: "invoices",
+          route_family: 7,
+          scheme: "queue",
+        },
+        name: "inspect_resource_detail",
+      },
       priority: 1,
       rationale: "Largest backlog and oldest work age are on invoices.",
       remediation: "Inspect queue workers and dead-letter rows before scaling producers.",
@@ -117,6 +127,16 @@ export const incidentSummary = {
     {
       endpoint:
         "/api/v1/7/rpc/realms/platform/areas/control/resources/worker-pool/operations/ReconcileInvoice",
+      mcp_tool: {
+        arguments: {
+          area: "control",
+          realm: "platform",
+          resource: "worker-pool",
+          route_family: 7,
+          scheme: "rpc",
+        },
+        name: "inspect_resource_detail",
+      },
       priority: 2,
       rationale: "RPC pending requests exceed registered workers.",
       remediation: "Review worker registration and latency buckets.",

@@ -8,7 +8,9 @@ mod admin_api {
     mod encoded_path;
     mod failpoints;
     mod family_troubleshooting;
+    mod fixed_page_names;
     mod metrics_primary;
+    mod openapi_errors;
     mod queue_resource_actions;
     mod schedule_run_now_contract;
     mod stream_metrics_contract;
