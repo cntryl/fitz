@@ -252,16 +252,25 @@ async fn should_keep_its_place_when_names_come_and_go_between_pages() {
 
     for domain in DOMAINS {
         let list = resources_of(domain, "1");
-        seed(&api.runtime, &names(1, "acme", "jobs", &["a", "c", "e", "g"]));
+        seed(
+            &api.runtime,
+            &names(1, "acme", "jobs", &["a", "c", "e", "g"]),
+        );
         let (first, cursor) = api.page(&format!("{list}?limit=2")).await;
-        seed(&api.runtime, &names(1, "acme", "jobs", &["b", "d", "e", "g"]));
+        seed(
+            &api.runtime,
+            &names(1, "acme", "jobs", &["b", "d", "e", "g"]),
+        );
 
         // Act
         let cursor = cursor.expect("a second page");
         let (second, _) = api.page(&format!("{list}?limit=2&cursor={cursor}")).await;
 
         // Assert
-        assert_eq!((first, second), (to_owned(["a", "c"]), to_owned(["d", "e"])));
+        assert_eq!(
+            (first, second),
+            (to_owned(["a", "c"]), to_owned(["d", "e"]))
+        );
     }
 }
 
