@@ -1,19 +1,21 @@
 use super::*;
-use chrono::TimeZone;
 
-struct MockClock {
-    instant: Instant,
-    epoch_ms: u64,
+#[path = "cron_oracle_tests.rs"]
+mod oracle;
+
+fn utc(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> u64 {
+    let time = NaiveDate::from_ymd_opt(year, month, day)
+        .and_then(|date| date.and_hms_opt(hour, minute, 0))
+        .expect("valid time")
+        .and_utc();
+    u64::try_from(time.timestamp_millis()).expect("time after 1970")
 }
 
-impl Clock for MockClock {
-    fn now_instant(&self) -> Instant {
-        self.instant
-    }
-
-    fn now_epoch_ms(&self) -> u64 {
-        self.epoch_ms
-    }
+fn next_after(expression: &str, after_ms: u64) -> u64 {
+    CronSchedule::parse(expression)
+        .expect("valid cron")
+        .next_fire_ms(after_ms)
+        .expect("next fire")
 }
 
 #[test]
@@ -41,15 +43,21 @@ fn should_reject_invalid_cron_field_count() {
 }
 
 #[test]
-fn should_parse_documented_range_step_expression() {
+fn should_fire_at_every_hour_of_a_documented_range_step() {
     // Arrange
-    let expression = "0 9-17/2 * * *";
+    let midnight = utc(2026, 3, 31, 0, 0);
 
     // Act
-    let schedule = CronSchedule::parse(expression).expect("valid range step");
+    let hours: Vec<_> = std::iter::successors(Some(midnight), |after| {
+        Some(next_after("0 9-17/2 * * *", *after))
+    })
+    .skip(1)
+    .take(6)
+    .map(|fire| (fire - midnight) / 3_600_000)
+    .collect();
 
     // Assert
-    assert_eq!(schedule.hour_matcher.values, [9, 11, 13, 15, 17]);
+    assert_eq!(hours, [9, 11, 13, 15, 17, 24 + 9]);
 }
 
 #[test]
@@ -73,19 +81,16 @@ fn should_reject_invalid_composite_cron_syntax() {
 #[test]
 fn should_apply_standard_or_semantics_when_both_day_fields_are_restricted() {
     // Arrange
-    let schedule = CronSchedule::parse("0 0 13 * 1").expect("valid cron");
-    let monday_not_thirteenth = (1..=31)
-        .find(|day| *day != 13 && day_of_week_for_date(2026, 3, *day) == 1)
-        .expect("March 2026 has a Monday other than the thirteenth");
-    let thirteenth_day_of_week = day_of_week_for_date(2026, 3, 13);
+    let expression = "0 0 13 * 1";
+    let monday = utc(2026, 3, 9, 0, 0);
 
     // Act
-    let monday_matches = schedule.matches_day(monday_not_thirteenth, 1);
-    let thirteenth_matches = schedule.matches_day(13, thirteenth_day_of_week);
+    let after_monday = next_after(expression, monday);
+    let after_thirteenth = next_after(expression, after_monday);
 
     // Assert
-    assert!(monday_matches);
-    assert!(thirteenth_matches);
+    assert_eq!(after_monday, utc(2026, 3, 13, 0, 0));
+    assert_eq!(after_thirteenth, utc(2026, 3, 16, 0, 0));
 }
 
 #[test]
@@ -106,107 +111,84 @@ fn should_reject_cron_with_impossible_calendar_date() {
 #[test]
 fn should_find_leap_day_after_non_leap_century_year() {
     // Arrange
-    let clock = MockClock {
-        instant: Instant::now(),
-        epoch_ms: datetime_to_seconds(2096, 3, 1, 0, 0) * 1_000,
-    };
-    let schedule = CronSchedule::parse("0 0 29 2 *").expect("valid leap-day cron");
+    let after = utc(2096, 3, 1, 0, 0);
 
     // Act
-    let next = schedule
-        .try_next_fire_time_with_clock(clock.now_instant(), &clock)
-        .expect("next leap day");
-    let next_ms =
-        instant_to_epoch_ms_with_reference(next, clock.now_instant(), clock.now_epoch_ms());
+    let next = next_after("0 0 29 2 *", after);
+
+    // Assert
+    assert_eq!(next, utc(2104, 2, 29, 0, 0));
+}
+
+#[test]
+fn should_find_the_next_fire_of_common_schedules_in_the_middle_of_a_minute() {
+    // Arrange
+    let after = utc(2026, 3, 31, 10, 14) + 30_500;
+    let expected = [
+        ("* * * * *", utc(2026, 3, 31, 10, 15)),
+        ("0 * * * *", utc(2026, 3, 31, 11, 0)),
+        ("15 6 * * *", utc(2026, 4, 1, 6, 15)),
+        ("0 2 1 * *", utc(2026, 4, 1, 2, 0)),
+    ];
+
+    // Act
+    let calculated = expected.map(|(expression, _)| (expression, next_after(expression, after)));
+
+    // Assert
+    assert_eq!(calculated, expected);
+}
+
+#[test]
+fn should_not_return_the_minute_it_starts_from() {
+    // Arrange
+    let minute = utc(2026, 3, 31, 6, 0);
+
+    // Act
+    let from_before = next_after("0 6 * * *", minute - 1);
+    let from_minute = next_after("0 6 * * *", minute);
+
+    // Assert
+    assert_eq!(from_before, minute);
+    assert_eq!(from_minute, utc(2026, 4, 1, 6, 0));
+}
+
+#[test]
+fn should_report_an_error_instead_of_a_time_beyond_the_calendar() {
+    // Arrange
+    let schedule = CronSchedule::parse("* * * * *").expect("valid cron");
+
+    // Act
+    let result = schedule.next_fire_ms(u64::MAX);
 
     // Assert
     assert_eq!(
-        seconds_to_datetime(next_ms / 1_000),
-        (2104, 2, 29, 0, 0, day_of_week_for_date(2104, 2, 29))
+        result,
+        Err("Cron schedule has no next fire time in the calendar".to_string())
     );
 }
 
+/// A family parses expressions on its worker thread, so a rejected one must not
+/// cost more than an accepted one. The search it replaced took milliseconds.
 #[test]
-fn should_fast_path_hourly_schedule_given_single_minute() {
+fn should_reject_an_impossible_date_without_searching_the_calendar() {
     // Arrange
-    let cron = CronSchedule::parse("0 * * * *").unwrap();
-
-    // Act
-    let candidate = cron.simple_candidate_seconds((10 * 3_600) + (14 * 60) + 30);
-
-    // Assert
-    assert_eq!(candidate, Some(11 * 3_600));
-}
-
-#[test]
-fn should_fast_path_daily_schedule_given_single_hour_and_minute() {
-    // Arrange
-    let cron = CronSchedule::parse("15 6 * * *").unwrap();
-
-    // Act
-    let candidate = cron.simple_candidate_seconds((6 * 3_600) + (20 * 60));
-
-    // Assert
-    assert_eq!(candidate, Some(86_400 + (6 * 3_600) + (15 * 60)));
-}
-
-#[test]
-fn should_fast_path_every_minute_schedule() {
-    // Arrange
-    let cron = CronSchedule::parse("* * * * *").unwrap();
-
-    // Act
-    let candidate = cron.simple_candidate_seconds((10 * 3_600) + (14 * 60) + 30);
-
-    // Assert
-    assert_eq!(candidate, Some((10 * 3_600) + (15 * 60)));
-}
-
-#[test]
-fn should_fast_path_monthly_schedule_given_fixed_day_hour_and_minute() {
-    // Arrange
-    let cron = CronSchedule::parse("0 2 1 * *").unwrap();
-    let current_secs = datetime_to_seconds(2026, 3, 31, 5, 30);
-    let expected_secs = datetime_to_seconds(2026, 4, 1, 2, 0);
-
-    // Act
-    let candidate = cron.simple_candidate_seconds(current_secs);
-
-    // Assert
-    assert_eq!(candidate, Some(expected_secs));
-}
-
-#[test]
-fn should_calculate_next_fire_time_given_fixed_utc_clock_reference() {
-    // Arrange
-    let clock = MockClock {
-        instant: Instant::now(),
-        epoch_ms: u64::try_from(
-            chrono::Utc
-                .with_ymd_and_hms(2026, 3, 31, 5, 30, 0)
-                .single()
-                .expect("valid datetime")
-                .timestamp_millis(),
-        )
-        .expect("test datetime should be after unix epoch"),
+    let fastest_parse = |expression: &str| {
+        (0..20)
+            .map(|_| {
+                let started = std::time::Instant::now();
+                let _ = std::hint::black_box(CronSchedule::parse(expression));
+                started.elapsed()
+            })
+            .min()
+            .expect("twenty samples")
     };
-    let cron = CronSchedule::parse("0 6 * * *").expect("valid cron");
 
     // Act
-    let next_fire = cron.next_fire_time_with_clock(clock.now_instant(), &clock);
-    let next_fire_epoch_ms =
-        instant_to_epoch_ms_with_reference(next_fire, clock.now_instant(), clock.now_epoch_ms());
+    let rejected = fastest_parse("0 0 31 2,4,6,9,11 *");
 
     // Assert
-    assert_eq!(
-        next_fire_epoch_ms,
-        u64::try_from(
-            chrono::Utc
-                .with_ymd_and_hms(2026, 3, 31, 6, 0, 0)
-                .single()
-                .expect("valid UTC next fire")
-                .timestamp_millis()
-        )
-        .expect("expected time should be after unix epoch")
+    assert!(
+        rejected < std::time::Duration::from_millis(1),
+        "rejecting took {rejected:?}"
     );
 }
