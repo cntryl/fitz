@@ -18,6 +18,7 @@ import StreamRecordsSection, {
   type StreamRecordsSectionProps,
 } from "@/features/stream/stream-records-section";
 import { formatBytes, formatNumber } from "@/shared/format";
+import { routeNames } from "@/shared/navigation/route-names";
 
 function parsePositiveInt(value: string | null, fallback: number) {
   const parsed = Number(value ?? fallback);
@@ -86,7 +87,7 @@ function RecordFilters({ scope, fromOffset, limit, discriminator }: StreamRecord
 
 export default function StreamResourcePage() {
   const route = currentRoute();
-  const { area, realm, resource } = route.params;
+  const { area, realm, resource } = routeNames(route);
   const scope = { area, realm, resource };
   const fromOffset = parsePositiveInt(route.query.get("fromOffset"), 0);
   const limit = Math.min(parsePositiveInt(route.query.get("limit"), DEFAULT_RECORDS_LIMIT), 200);

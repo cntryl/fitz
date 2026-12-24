@@ -20,6 +20,7 @@ import {
   routeFamilyFromPath,
   shellLinks,
 } from "@/shared/navigation/domains";
+import { routeNames } from "@/shared/navigation/route-names";
 
 const shellTitles = new Map(shellLinks.map((link) => [link.href, link.title]));
 
@@ -100,7 +101,7 @@ export default function OperatorBreadcrumbs() {
   const contentPath = contentPathFromRouteFamilyPath(route.path);
   const crumbs = [
     { href: adminHref(family), label: operator.selectedRouteFamily.label },
-    ...routeCrumbs(contentPath, route.params, family),
+    ...routeCrumbs(contentPath, routeNames(route), family),
   ];
 
   return (
