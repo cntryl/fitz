@@ -58,6 +58,7 @@ pub struct QueueStoreError {
 std::thread_local! {
     static FAIL_NEXT_FLUSH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static NEXT_COMMIT_ERROR: std::cell::RefCell<Option<cntryl_midge::MidgeError>> = const { std::cell::RefCell::new(None) };
+    static UNREADABLE_KEY: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) };
     static NEXT_COMMIT_ERROR_AFTER_APPLY: std::cell::RefCell<Option<cntryl_midge::MidgeError>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -251,6 +252,11 @@ impl QueueStore {
         NEXT_COMMIT_ERROR_AFTER_APPLY.with(|cell| *cell.borrow_mut() = Some(error));
     }
 
+    #[cfg(test)]
+    pub(crate) fn fail_reads_of_for_tests(key: Vec<u8>) {
+        UNREADABLE_KEY.set(Some(key));
+    }
+
     /// This queue cannot be loaded any more.
     #[cfg(test)]
     pub(crate) fn remove_id_reservation_for_tests(&self, key: &QueueKey) {
@@ -305,6 +311,11 @@ impl QueueTransaction {
     }
 
     pub(super) fn get(&self, key: &[u8]) -> Result<Option<Bytes>, QueueStoreError> {
+        #[cfg(test)]
+        if UNREADABLE_KEY.with_borrow(|unreadable| unreadable.as_deref() == Some(key)) {
+            let error = cntryl_midge::MidgeError::Internal("Injected read failure".to_string());
+            return Err(QueueStoreError::from_midge(error));
+        }
         self.inner.get(key).map_err(QueueStoreError::from_midge)
     }
 

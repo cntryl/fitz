@@ -77,7 +77,8 @@ impl QueueActor {
     }
 
     /// Give a stored trace context the retention of a message whose body gets
-    /// a new one. If `txn` has no room for it, it keeps the one it has.
+    /// a new one. If `txn` has no room for it or it cannot be read, it keeps the
+    /// one it has.
     pub(super) fn retain_trace_context(
         &self,
         txn: &mut QueueTransaction,
@@ -88,10 +89,10 @@ impl QueueActor {
             return Ok(());
         }
         let key = self.trace_context_key(id);
-        match txn.get(&key)? {
-            Some(row) => txn.put(key, row.to_vec(), ttl),
-            None => Ok(()),
-        }
+        let Ok(Some(row)) = txn.get(&key) else {
+            return Ok(());
+        };
+        txn.put(key, row.to_vec(), ttl)
     }
 
     /// Delete every row that holds a message. Its index rows are separate.

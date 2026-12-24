@@ -296,6 +296,48 @@ fn should_keep_the_trace_context_of_a_replayed_dead_letter_past_the_dead_letter_
     assert_eq!(listed(&actor, &messages), Some(only(0)));
 }
 
+/// Storage fails to read the trace context of the message with ID 1.
+fn make_trace_context_unreadable(fixture: &Fixture) {
+    let prefix = QueueActor::prefixed_queue_key(&fixture.key, QUEUE_KEY_FAMILY_TRACE_CONTEXT);
+    QueueStore::fail_reads_of_for_tests(QueueActor::cached_id_key(&prefix, MessageId::new(1)));
+}
+
+#[test]
+fn should_dead_letter_a_message_whose_trace_context_cannot_be_read() {
+    // Arrange
+    let mut fixture = Fixture::new();
+    fixture.retention.dlq_seconds = Some(3_600);
+    let mut actor = fixture.load();
+    send(&mut actor, b"job", Some(TRACE));
+    reserve(&mut actor);
+    fixture.clock.advance(Duration::from_secs(31));
+    make_trace_context_unreadable(&fixture);
+
+    // Act
+    actor.process_expired_timers();
+
+    // Assert
+    assert_eq!(actor.live_counts().dead_letters, 1);
+}
+
+#[test]
+fn should_replay_a_dead_letter_whose_trace_context_cannot_be_read() {
+    // Arrange
+    let fixture = Fixture::new();
+    let mut actor = fixture.load();
+    send(&mut actor, b"job", Some(TRACE));
+    let id = reserve(&mut actor)[0].id;
+    fixture.clock.advance(Duration::from_secs(31));
+    actor.process_expired_timers();
+    make_trace_context_unreadable(&fixture);
+
+    // Act
+    let replayed = actor.replay_dead_letter(id);
+
+    // Assert
+    assert_eq!(replayed, Ok(true));
+}
+
 /// Storage refuses the next write for its size, as in cloud mode.
 fn refuse_next_write_for_its_size() {
     let refusal = "transaction needs 9 WAL replay bytes; recovery replays at most 8 bytes";
