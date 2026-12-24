@@ -69,6 +69,11 @@ impl QueueFamilyRuntime {
             QueueDomainCommand::PanicForFailpoint => {
                 panic!("injected Queue domain actor panic");
             }
+            #[cfg(any(test, feature = "test-support"))]
+            QueueDomainCommand::BlockForTests(entered, release) => {
+                let _ = entered.send(());
+                let _ = release.recv();
+            }
             #[cfg(test)]
             QueueDomainCommand::InspectForTests(inspect, reply) => {
                 inspect(&mut self.core);

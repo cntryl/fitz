@@ -12,7 +12,7 @@ import {
 } from "./queue-resource-mappers";
 import type {
   QueueResourceComparison,
-  QueueInflightMessage,
+  QueueInflightList,
   QueueResourceDetail,
   QueueResourceRef,
   QueueResourceTimeline,
@@ -36,7 +36,7 @@ async function getResource(
 async function getInflight(
   resourceRef: QueueResourceRef,
   options: RouteFamilyRequestOptions = {},
-): Promise<QueueInflightMessage[]> {
+): Promise<QueueInflightList> {
   const { family, requestOptions } = routeFamilyRequest(options);
   const response = await apiv1.listQueueInflightEntries(
     apiParams(
@@ -45,9 +45,8 @@ async function getInflight(
     ),
   );
 
-  return unwrapResponse(response, "Unable to load queue inflight entries").inflight.map(
-    mapQueueInflight,
-  );
+  const dto = unwrapResponse(response, "Unable to load queue inflight entries");
+  return { messages: dto.inflight.map(mapQueueInflight), unanswered: dto.unanswered };
 }
 
 async function getTimeline(

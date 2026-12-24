@@ -187,6 +187,7 @@ async fn handle_http_upgrade(
 ) -> Result<(), Box<dyn std::error::Error>> {
     stream.set_nodelay(true)?;
 
+    let socket = super::peer_progress::PeerSocket::of(&stream);
     let runtime_clone = runtime.clone();
     let connection_lifecycle = lifecycle.clone();
     let service = service_fn(move |mut req| {
@@ -212,6 +213,7 @@ async fn handle_http_upgrade(
                     ws_allowed_origins,
                     connection_lifecycle,
                     accepted_at,
+                    socket,
                 )
                 .await
                 .map(|response| response.map(http_body_util::BodyExt::boxed))

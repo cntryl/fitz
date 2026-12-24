@@ -1091,6 +1091,8 @@ paths:
     get:
       parameters:
         - $ref: "#/components/parameters/FamilyPath"
+        - $ref: "#/components/parameters/NameLimitQuery"
+        - $ref: "#/components/parameters/NameCursorQuery"
       tags: [Queue]
       summary: List queue realms
       operationId: listQueueRealms
@@ -1155,6 +1157,8 @@ paths:
           required: true
           schema:
             type: string
+        - $ref: "#/components/parameters/NameLimitQuery"
+        - $ref: "#/components/parameters/NameCursorQuery"
       responses:
         "400":
           $ref: "#/components/responses/BadRequest"
@@ -1225,6 +1229,8 @@ paths:
           required: true
           schema:
             type: string
+        - $ref: "#/components/parameters/NameLimitQuery"
+        - $ref: "#/components/parameters/NameCursorQuery"
       responses:
         "400":
           $ref: "#/components/responses/BadRequest"
@@ -1939,6 +1945,8 @@ paths:
     get:
       parameters:
         - $ref: "#/components/parameters/FamilyPath"
+        - $ref: "#/components/parameters/NameLimitQuery"
+        - $ref: "#/components/parameters/NameCursorQuery"
       tags: [Lease]
       summary: List lease realms
       operationId: listLeaseRealms
@@ -2003,6 +2011,8 @@ paths:
           required: true
           schema:
             type: string
+        - $ref: "#/components/parameters/NameLimitQuery"
+        - $ref: "#/components/parameters/NameCursorQuery"
       responses:
         "400":
           $ref: "#/components/responses/BadRequest"
@@ -2073,6 +2083,8 @@ paths:
           required: true
           schema:
             type: string
+        - $ref: "#/components/parameters/NameLimitQuery"
+        - $ref: "#/components/parameters/NameCursorQuery"
       responses:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
@@ -2199,6 +2211,8 @@ paths:
     get:
       parameters:
         - $ref: "#/components/parameters/FamilyPath"
+        - $ref: "#/components/parameters/NameLimitQuery"
+        - $ref: "#/components/parameters/NameCursorQuery"
       tags: [Schedule]
       summary: List schedule realms
       operationId: listScheduleRealms
@@ -2264,6 +2278,8 @@ paths:
           required: true
           schema:
             type: string
+        - $ref: "#/components/parameters/NameLimitQuery"
+        - $ref: "#/components/parameters/NameCursorQuery"
       responses:
         "400":
           $ref: "#/components/responses/BadRequest"
@@ -2334,6 +2350,8 @@ paths:
           required: true
           schema:
             type: string
+        - $ref: "#/components/parameters/NameLimitQuery"
+        - $ref: "#/components/parameters/NameCursorQuery"
       responses:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
@@ -2537,6 +2555,8 @@ paths:
     get:
       parameters:
         - $ref: "#/components/parameters/FamilyPath"
+        - $ref: "#/components/parameters/NameLimitQuery"
+        - $ref: "#/components/parameters/NameCursorQuery"
       tags: [Notice]
       summary: List notice realms
       operationId: listNoticeRealms
@@ -2657,6 +2677,8 @@ paths:
           required: true
           schema:
             type: string
+        - $ref: "#/components/parameters/NameLimitQuery"
+        - $ref: "#/components/parameters/NameCursorQuery"
       responses:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
@@ -2727,6 +2749,8 @@ paths:
           required: true
           schema:
             type: string
+        - $ref: "#/components/parameters/NameLimitQuery"
+        - $ref: "#/components/parameters/NameCursorQuery"
       responses:
         "400":
           $ref: "#/components/responses/BadRequest"
@@ -2829,6 +2853,8 @@ paths:
     get:
       parameters:
         - $ref: "#/components/parameters/FamilyPath"
+        - $ref: "#/components/parameters/NameLimitQuery"
+        - $ref: "#/components/parameters/NameCursorQuery"
       tags: [RPC]
       summary: List RPC realms
       operationId: listRpcRealms
@@ -2893,6 +2919,8 @@ paths:
           required: true
           schema:
             type: string
+        - $ref: "#/components/parameters/NameLimitQuery"
+        - $ref: "#/components/parameters/NameCursorQuery"
       responses:
         "400":
           $ref: "#/components/responses/BadRequest"
@@ -2963,6 +2991,8 @@ paths:
           required: true
           schema:
             type: string
+        - $ref: "#/components/parameters/NameLimitQuery"
+        - $ref: "#/components/parameters/NameCursorQuery"
       responses:
         "400":
           $ref: "#/components/responses/BadRequest"
@@ -4064,6 +4094,24 @@ components:
         default: 20
         minimum: 1
         maximum: 50
+    NameLimitQuery:
+      name: limit
+      in: query
+      required: false
+      description: Return at most this many rows, sorted by name. Without `limit` and `cursor` the list holds every row.
+      schema:
+        type: integer
+        x-format: int64
+        default: 50
+        minimum: 1
+        maximum: 100
+    NameCursorQuery:
+      name: cursor
+      in: query
+      required: false
+      description: next_cursor of the previous page of the same list, route family, realm and area. Any other value is refused with 400.
+      schema:
+        type: string
     FamilyQuery:
       name: family
       in: query
@@ -4105,6 +4153,14 @@ components:
         x-format: int64
 
   schemas:
+    UnansweredFamilies:
+      type: object
+      description: >-
+        Present only when Queue or RPC route families did not answer in time.
+        Maps the domain to a sentence that names them. The values of those
+        families are those they published earlier.
+      additionalProperties:
+        type: string
     LoginRequest:
       type: object
       required: [username, password]
@@ -4286,6 +4342,8 @@ components:
       type: object
       required: [scope, generated_at, samples]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
         scope:
           type: string
           enum: [all, family]
@@ -4532,6 +4590,8 @@ components:
       type: object
       required: [incident_summary, hotspots]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
         incident_summary:
           $ref: "#/components/schemas/IncidentSummary"
         top_bottleneck:
@@ -4593,6 +4653,8 @@ components:
       type: object
       required: [domain, realm, area, resource, derived, limit, diagnostics, events]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
         domain:
           type: string
         realm:
@@ -4731,6 +4793,8 @@ components:
       type: object
       required: [domain, comparison_mode, derived, left, right, delta, summary]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
         domain:
           type: string
         comparison_mode:
@@ -4750,6 +4814,8 @@ components:
       type: object
       required: [broker, domains, diagnostics]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
         unavailable_fields:
           type: array
           description: >-
@@ -4802,6 +4868,8 @@ components:
       required:
         [generated_at, broker, diagnostics, session_groups, lanes, connections]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
         unavailable_fields:
           type: array
           description: >-
@@ -5273,6 +5341,8 @@ components:
           diagnostics,
         ]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
         unavailable_fields:
           type: array
           description: >-
@@ -5405,6 +5475,8 @@ components:
           diagnostics,
         ]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
         unavailable_fields:
           type: array
           description: >-
@@ -5649,6 +5721,11 @@ components:
       type: object
       required: [realms]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
+        next_cursor:
+          type: string
+          description: Present on a page that has a next one. Send it as `cursor`.
         realms:
           type: array
           items:
@@ -5657,6 +5734,8 @@ components:
       type: object
       required: [realm]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
         realm:
           type: string
 
@@ -5670,6 +5749,11 @@ components:
       type: object
       required: [realm, areas]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
+        next_cursor:
+          type: string
+          description: Present on a page that has a next one. Send it as `cursor`.
         realm:
           type: string
         areas:
@@ -5680,6 +5764,8 @@ components:
       type: object
       required: [realm, area]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
         realm:
           type: string
         area:
@@ -5767,6 +5853,9 @@ components:
       description: Current-process Lease ownership and waiter rollups. No field is durable across broker restart.
       required: [realm, area, resources]
       properties:
+        next_cursor:
+          type: string
+          description: Present on a page that has a next one. Send it as `cursor`.
         realm: { type: string }
         area: { type: string }
         resources:
@@ -5787,6 +5876,9 @@ components:
       description: Current-process Notice subscription, delivery-counter, and publish-rate rollups. No field is durable or replayable.
       required: [realm, area, resources]
       properties:
+        next_cursor:
+          type: string
+          description: Present on a page that has a next one. Send it as `cursor`.
         realm: { type: string }
         area: { type: string }
         resources:
@@ -5811,6 +5903,11 @@ components:
       description: Current-process RPC worker and pending-request rollups. No field is a durable backlog or call history.
       required: [realm, area, resources]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
+        next_cursor:
+          type: string
+          description: Present on a page that has a next one. Send it as `cursor`.
         realm: { type: string }
         area: { type: string }
         resources:
@@ -5833,6 +5930,9 @@ components:
       description: Durable Schedule definition and pending-claim rollups. Live subscriber delivery is not represented.
       required: [realm, area, resources]
       properties:
+        next_cursor:
+          type: string
+          description: Present on a page that has a next one. Send it as `cursor`.
         realm: { type: string }
         area: { type: string }
         resources:
@@ -5855,6 +5955,11 @@ components:
       description: Point-in-time warm-actor Queue realm rollups for the current broker process.
       required: [realms]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
+        next_cursor:
+          type: string
+          description: Present on a page that has a next one. Send it as `cursor`.
         realms:
           type: array
           items:
@@ -5922,6 +6027,8 @@ components:
           queues,
         ]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
         realm: { type: string }
         area_count: { type: integer }
         queue_count: { type: integer }
@@ -5951,6 +6058,11 @@ components:
       type: object
       required: [realm, areas]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
+        next_cursor:
+          type: string
+          description: Present on a page that has a next one. Send it as `cursor`.
         realm: { type: string }
         areas:
           type: array
@@ -6016,6 +6128,8 @@ components:
           queues,
         ]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
         realm: { type: string }
         area: { type: string }
         queue_count: { type: integer }
@@ -6041,6 +6155,11 @@ components:
       type: object
       required: [realm, area, resources]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
+        next_cursor:
+          type: string
+          description: Present on a page that has a next one. Send it as `cursor`.
         realm: { type: string }
         area: { type: string }
         resources:
@@ -6584,6 +6703,8 @@ components:
       type: object
       required: [route_family, limit, observations]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
         route_family:
           type: integer
           x-format: int64
@@ -6619,6 +6740,8 @@ components:
           diagnostics,
         ]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
         realm: { type: string }
         area: { type: string }
         resource: { type: string }
@@ -6797,6 +6920,8 @@ components:
       type: object
       required: [realm, area, resource, workers_registered, requests_pending, operations]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
         realm: { type: string }
         area: { type: string }
         resource: { type: string }
@@ -6828,6 +6953,8 @@ components:
           diagnostics,
         ]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
         realm: { type: string }
         area: { type: string }
         resource: { type: string }
@@ -6900,6 +7027,8 @@ components:
       type: object
       required: [inflight]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
         inflight:
           type: array
           items:
@@ -6909,6 +7038,8 @@ components:
       type: object
       required: [messages, truncated]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
         messages:
           type: array
           items:
@@ -7022,6 +7153,8 @@ components:
       type: object
       required: [workers]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
         workers:
           type: array
           items:
@@ -7055,6 +7188,8 @@ components:
       type: object
       required: [requests]
       properties:
+        unanswered:
+          $ref: "#/components/schemas/UnansweredFamilies"
         requests:
           type: array
           items:

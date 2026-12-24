@@ -55,8 +55,8 @@ KV COMMIT. Stream APPEND only stages events; the storage commit is under Stream
 COMMIT. When several Stream COMMIT requests share one storage commit, it sits
 under a `fitz.commit_group` span that is a child of the first request's span and
 is linked to and from the others. Time queued inside Midge is part of
-`midge.commit`. Cloud uploads (`midge.cloud.upload`) are separate traces:
-linking them to the request needs a change in Midge.
+`midge.commit`. With cloud storage, the upload that carries a commit to the
+provider [links to it](#cloud-uploads).
 
 A client that negotiates the
 [`trace_context`](../clients/spec/extension-registry.md#trace_context)
@@ -77,6 +77,32 @@ bodies, credentials, or (unless opted in) concrete routes. Broker log events are
 not exported as span events; Midge's are. Spans carry `thread.id` and
 `thread.name`, and no `code.*` or `target` attributes. A more verbose `RUST_LOG`
 filter exports additional diagnostic spans that do not make this promise.
+
+### Cloud uploads
+
+With cloud storage, each upload of a part of the write-ahead log is a
+`midge.cloud.upload` span. It is a trace of its own, because one upload can carry
+the commits of many requests, and it links to the `midge.commit` span of each. To
+follow a request to the provider, take the `midge.commit` beneath its operation
+span and look for the upload that links to it. The link is only on the upload.
+`midge.cloud.commits` is the number of commits it carries.
+
+A `Sync` COMMIT waits for its upload. A `Buffered` COMMIT is answered first, and
+its upload normally starts within about half a second. A failed upload has an error
+status, and its retry is a new span with the same links.
+
+These have no link:
+
+- Queue writes. They skip the write-ahead log and reach the provider when storage
+  flushes its memory. No `midge.cloud.upload` span covers them.
+- Uploads of data files and storage metadata. They have no span of this kind.
+- Commits beyond 128 in one upload, or beyond 1,024 in all uploads that are not
+  complete, as in a provider outage. `midge.cloud.commits` still counts them.
+- Uploads that finish the log of an earlier broker process after a restart.
+
+With `FITZ_OTEL_SAMPLE_RATIO` below `1.0`, uploads are sampled on their own. The
+upload of a sampled commit can be missing, and a link can point to a commit that
+was not exported.
 
 ### Broker metrics
 
@@ -173,6 +199,11 @@ distribution with a container log receiver.
   sockets rejected before HTTP headers identify whether they are upgrades.
   `fitz_handshake_timeouts_tcp_total` and
   `fitz_handshake_timeouts_websocket_total` count deadline expirations.
+- `fitz_write_timeouts_tcp_total` and `fitz_write_timeouts_websocket_total` count
+  connections that the broker closed because the client took nothing of what waited
+  for it for 60 seconds. If they rise, look for clients that hang or do not read
+  their connection. See
+  [clients that take nothing](resource-limits.md#clients-that-take-nothing).
 - `fitz_session_cleanup_pending` and `fitz_session_cleanup_oldest_age_ms`
   report cleanup retry backlog and age. A confirmed permanent cleanup delivery
   failure increments `fitz_session_cleanup_permanent_failures_total` and
@@ -207,6 +238,13 @@ confirms its cleanup.
 family or the broker is full. It does not if the call was refused for a limit of
 its own connection, even if the family is full as well: too many open requests, or
 too many bytes or messages that wait.
+
+`fitz_rpc_worker_queue_full_total` counts how often a worker had free credit but no
+room for a call in its outbound queue. The call goes to another worker or waits, so
+one call can count several times. It also counts when the
+[transport buffers](resource-limits.md#transport-byte-admission) of the route family
+or the broker are full because of other clients. If it grows steadily and they are
+not, workers read too slowly for their `max_concurrent`.
 
 The first final answer decides. A caller that waits for a second without its
 route family getting to the call is told that the call timed out, and the call is

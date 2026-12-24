@@ -390,6 +390,11 @@ export type ListLeaseRealmsPath = {
   "family": string;
 };
 
+export type ListLeaseRealmsQuery = {
+  "cursor"?: string;
+  "limit"?: number;
+};
+
 export type ListLeaseRealmsResponse200 = RealmCollection;
 
 export type ListLeaseRealmsError_400 = Error;
@@ -422,6 +427,11 @@ export type GetLeaseRealmError_503 = Error;
 export type ListLeaseAreasPath = {
   "family": string;
   "realm": string;
+};
+
+export type ListLeaseAreasQuery = {
+  "cursor"?: string;
+  "limit"?: number;
 };
 
 export type ListLeaseAreasResponse200 = AreaCollection;
@@ -458,6 +468,11 @@ export type ListLeaseResourcesPath = {
   "area": string;
   "family": string;
   "realm": string;
+};
+
+export type ListLeaseResourcesQuery = {
+  "cursor"?: string;
+  "limit"?: number;
 };
 
 export type ListLeaseResourcesResponse200 = LeaseResourceCollection;
@@ -624,6 +639,11 @@ export type ListNoticeRealmsPath = {
   "family": string;
 };
 
+export type ListNoticeRealmsQuery = {
+  "cursor"?: string;
+  "limit"?: number;
+};
+
 export type ListNoticeRealmsResponse200 = RealmCollection;
 
 export type ListNoticeRealmsError_400 = Error;
@@ -656,6 +676,11 @@ export type GetNoticeRealmError_503 = Error;
 export type ListNoticeAreasPath = {
   "family": string;
   "realm": string;
+};
+
+export type ListNoticeAreasQuery = {
+  "cursor"?: string;
+  "limit"?: number;
 };
 
 export type ListNoticeAreasResponse200 = AreaCollection;
@@ -692,6 +717,11 @@ export type ListNoticeResourcesPath = {
   "area": string;
   "family": string;
   "realm": string;
+};
+
+export type ListNoticeResourcesQuery = {
+  "cursor"?: string;
+  "limit"?: number;
 };
 
 export type ListNoticeResourcesResponse200 = NoticeResourceCollection;
@@ -812,6 +842,11 @@ export type ListQueueRealmsPath = {
   "family": string;
 };
 
+export type ListQueueRealmsQuery = {
+  "cursor"?: string;
+  "limit"?: number;
+};
+
 export type ListQueueRealmsResponse200 = QueueRealmCollection;
 
 export type ListQueueRealmsError_400 = Error;
@@ -844,6 +879,11 @@ export type GetQueueRealmError_503 = Error;
 export type ListQueueAreasPath = {
   "family": string;
   "realm": string;
+};
+
+export type ListQueueAreasQuery = {
+  "cursor"?: string;
+  "limit"?: number;
 };
 
 export type ListQueueAreasResponse200 = QueueAreaCollection;
@@ -880,6 +920,11 @@ export type ListQueueResourcesPath = {
   "area": string;
   "family": string;
   "realm": string;
+};
+
+export type ListQueueResourcesQuery = {
+  "cursor"?: string;
+  "limit"?: number;
 };
 
 export type ListQueueResourcesResponse200 = QueueResourceCollection;
@@ -1106,6 +1151,11 @@ export type ListRpcRealmsPath = {
   "family": string;
 };
 
+export type ListRpcRealmsQuery = {
+  "cursor"?: string;
+  "limit"?: number;
+};
+
 export type ListRpcRealmsResponse200 = RealmCollection;
 
 export type ListRpcRealmsError_400 = Error;
@@ -1138,6 +1188,11 @@ export type GetRpcRealmError_503 = Error;
 export type ListRpcAreasPath = {
   "family": string;
   "realm": string;
+};
+
+export type ListRpcAreasQuery = {
+  "cursor"?: string;
+  "limit"?: number;
 };
 
 export type ListRpcAreasResponse200 = AreaCollection;
@@ -1174,6 +1229,11 @@ export type ListRpcResourcesPath = {
   "area": string;
   "family": string;
   "realm": string;
+};
+
+export type ListRpcResourcesQuery = {
+  "cursor"?: string;
+  "limit"?: number;
 };
 
 export type ListRpcResourcesResponse200 = RpcResourceCollection;
@@ -1358,6 +1418,11 @@ export type ListScheduleRealmsPath = {
   "family": string;
 };
 
+export type ListScheduleRealmsQuery = {
+  "cursor"?: string;
+  "limit"?: number;
+};
+
 export type ListScheduleRealmsResponse200 = RealmCollection;
 
 export type ListScheduleRealmsError_400 = Error;
@@ -1390,6 +1455,11 @@ export type GetScheduleRealmError_503 = Error;
 export type ListScheduleAreasPath = {
   "family": string;
   "realm": string;
+};
+
+export type ListScheduleAreasQuery = {
+  "cursor"?: string;
+  "limit"?: number;
 };
 
 export type ListScheduleAreasResponse200 = AreaCollection;
@@ -1426,6 +1496,11 @@ export type ListScheduleResourcesPath = {
   "area": string;
   "family": string;
   "realm": string;
+};
+
+export type ListScheduleResourcesQuery = {
+  "cursor"?: string;
+  "limit"?: number;
 };
 
 export type ListScheduleResourcesResponse200 = ScheduleResourceCollection;

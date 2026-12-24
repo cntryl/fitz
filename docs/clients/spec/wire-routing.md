@@ -916,7 +916,8 @@ queue, the transport closes explicitly: outstanding operation outcomes are
 unknown. Clients must verify effects or use application idempotency before
 retrying. Live domain notifications remain best effort and may be dropped
 without closing the session. An RPC call that does not fit a worker's outbound
-queue is refused to its caller with 6005, and the worker's session closes.
+queue waits in the broker for a worker with room, until its deadline. The worker's
+session stays open.
 
 A request whose route or payload is malformed receives an error from its domain
 and leaves the session open. There are four exceptions:
@@ -926,6 +927,15 @@ and leaves the session open. There are four exceptions:
   requires authentication.
 - An RPC REQUEST without a complete UUID closes the connection.
 - A malformed RPC cancellation (304) is not answered. The session stays open.
+
+A client must keep reading. The broker closes a TCP or WebSocket connection when
+messages wait for the client and it has taken no byte of them for 60 seconds
+(counted in `fitz_write_timeouts_tcp_total` and
+`fitz_write_timeouts_websocket_total`). A client that has nothing to read stays
+connected. So does a slow reader, as long as it takes enough to
+[count as progress](../../operations/resource-limits.md#clients-that-take-nothing).
+A WebSocket client also has to read and answer each ping within 10 seconds. The
+outcomes of requests in progress are unknown, like after any other connection loss.
 
 WebSocket PING/PONG reads run independently of ordered domain dispatch. A slow
 backend does not prevent a responsive client from satisfying the heartbeat.

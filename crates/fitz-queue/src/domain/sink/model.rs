@@ -172,6 +172,11 @@ pub(super) enum QueueDomainCommand {
         fitz_core::runtime::AdminReply<Result<bool, super::QueueDeadLetterError>>,
     ),
     PanicForFailpoint,
+    #[cfg(any(test, feature = "test-support"))]
+    BlockForTests(
+        crossbeam_channel::Sender<()>,
+        crossbeam_channel::Receiver<()>,
+    ),
     #[cfg(test)]
     InspectForTests(
         Box<dyn FnOnce(&mut QueueFamilyState) + Send>,

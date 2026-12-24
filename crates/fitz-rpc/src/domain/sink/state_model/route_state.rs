@@ -121,6 +121,11 @@ impl RpcRouteState {
         self.queued.push_back(correlation_id);
     }
 
+    /// Puts back a request that no worker took, before those that came later.
+    pub(in crate::domain::sink) fn requeue_request(&mut self, correlation_id: uuid::Uuid) {
+        self.queued.push_front(correlation_id);
+    }
+
     pub(in crate::domain::sink) fn pop_queued_request(&mut self) -> Option<uuid::Uuid> {
         self.queued.pop_front()
     }

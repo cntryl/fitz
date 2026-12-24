@@ -479,6 +479,27 @@ impl QueueDomain {
         );
     }
 
+    /// Occupy a family's thread until `release` ends.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the family cannot take the command.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn block_family_actor_for_tests(
+        &self,
+        family: fitz_core::runtime::routing::RouteFamily,
+        entered: crossbeam_channel::Sender<()>,
+        release: crossbeam_channel::Receiver<()>,
+    ) {
+        self.family_runtime
+            .try_enqueue(
+                family,
+                fitz_core::runtime::FamilyActorLane::Control,
+                QueueDomainCommand::BlockForTests(entered, release),
+            )
+            .expect("enqueue Queue family actor test block");
+    }
+
     #[cfg(test)]
     pub(super) fn stop_actor_for_tests(&self) {
         self.family_runtime.stop();

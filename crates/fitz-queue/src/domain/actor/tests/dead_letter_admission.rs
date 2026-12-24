@@ -136,7 +136,8 @@ fn should_reserve_a_message_when_storage_takes_the_second_write() {
 
 #[test]
 fn should_reserve_behind_an_exhausted_message_when_storage_takes_the_second_write() {
-    // Arrange: the first message has no attempt left when the limit is lowered.
+    // Arrange
+    // The first message has no attempt left when the limit is lowered.
     let clock = MockClock::new();
     let mut actor = actor(&clock, None);
     let (exhausted, _) = send_and_reserve_single_message(&mut actor, "exhausted");

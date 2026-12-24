@@ -21,6 +21,9 @@ pub(crate) struct FrameLoopClock {
 struct FrameLoopState {
     completed_busy: Duration,
     busy_since: Option<Instant>,
+    /// What keeps the connection busy: a frame in progress, a frame that waits
+    /// for room, or both.
+    busy_with: usize,
     /// Arrival times of the frames that the loop has not finished, oldest first.
     unfinished: VecDeque<Instant>,
 }
@@ -28,6 +31,28 @@ struct FrameLoopState {
 /// Marks the frame loop busy until dropped, including when the frame future is cancelled.
 pub(crate) struct FrameLoopBusy<'a> {
     clock: &'a FrameLoopClock,
+}
+
+/// Marks a connection busy until dropped, because it reads nothing more before the
+/// frame it has just read finds room.
+pub(crate) struct WaitingForRoom<'a> {
+    clock: &'a FrameLoopClock,
+}
+
+impl FrameLoopState {
+    fn begin(&mut self, now: Instant) {
+        self.busy_with += 1;
+        self.busy_since.get_or_insert(now);
+    }
+
+    fn end(&mut self, now: Instant) {
+        self.busy_with -= 1;
+        if self.busy_with == 0 {
+            if let Some(started) = self.busy_since.take() {
+                self.completed_busy += now.saturating_duration_since(started);
+            }
+        }
+    }
 }
 
 impl FrameLoopClock {
@@ -47,16 +72,19 @@ impl FrameLoopClock {
     }
 
     pub(crate) fn begin_frame(&self, now: Instant) -> FrameLoopBusy<'_> {
-        self.state.lock().busy_since = Some(now);
+        self.state.lock().begin(now);
         FrameLoopBusy { clock: self }
+    }
+
+    pub(crate) fn wait_for_room(&self, now: Instant) -> WaitingForRoom<'_> {
+        self.state.lock().begin(now);
+        WaitingForRoom { clock: self }
     }
 
     fn end_frame(&self, now: Instant) {
         let mut state = self.state.lock();
         state.unfinished.pop_front();
-        if let Some(started) = state.busy_since.take() {
-            state.completed_busy += now.saturating_duration_since(started);
-        }
+        state.end(now);
     }
 
     /// Total busy time up to `now`, including a frame still in progress.
@@ -72,6 +100,12 @@ impl FrameLoopClock {
 impl Drop for FrameLoopBusy<'_> {
     fn drop(&mut self) {
         self.clock.end_frame(Instant::now());
+    }
+}
+
+impl Drop for WaitingForRoom<'_> {
+    fn drop(&mut self) {
+        self.clock.state.lock().end(Instant::now());
     }
 }
 
@@ -122,6 +156,26 @@ mod tests {
 
         // Assert
         assert_eq!(after_drop, much_later);
+    }
+
+    #[test]
+    fn should_count_time_once_when_a_frame_waits_for_room_behind_another() {
+        // Arrange
+        let clock = FrameLoopClock::default();
+        let started = Instant::now();
+        let after = |seconds| started + Duration::from_secs(seconds);
+        // The test, not the wall clock, decides when each of them ends.
+        std::mem::forget(clock.begin_frame(started));
+        std::mem::forget(clock.wait_for_room(after(1)));
+        clock.end_frame(after(2));
+
+        // Act
+        let waiting = clock.busy_time(after(3));
+        clock.state.lock().end(after(5));
+        let later = clock.busy_time(after(60));
+
+        // Assert
+        assert_eq!([waiting, later], [3, 5].map(Duration::from_secs));
     }
 
     #[test]

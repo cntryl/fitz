@@ -1,4 +1,5 @@
 import type { GenericResourceDomainSegment } from "@/shared/navigation/domains";
+import type { Unanswered } from "@/shared/unanswered";
 
 export type DomainId = GenericResourceDomainSegment;
 
@@ -47,7 +48,9 @@ export interface ResourceInventoryRealm {
 }
 
 export interface ResourceInventory {
+  readonly unanswered?: Unanswered;
   readonly nextAfter?: string;
+  readonly refusedCursor?: string;
   readonly domain: DomainId;
   readonly realms: readonly ResourceInventoryRealm[];
 }
