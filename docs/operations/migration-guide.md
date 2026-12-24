@@ -19,6 +19,10 @@ Review KV clients and dashboards before upgrading:
 - **A COMMIT that storage had no memory for answers `1057` instead of `1006`.**
   Nothing was applied, so the client can safely repeat the transaction. The
   broker now answers other requests while such a COMMIT waits.
+- **Large COMMITs in parallel are refused more often.** The broker used to stop
+  its whole route family until storage had taken each of them. Now those that do
+  not fit answer `1057`. Clients that commit tens of MiB from several sessions at
+  once must repeat such transactions after a backoff, or commit less at a time.
 - **A write BEGIN or DROP can answer `1005`** while the outcome of an earlier
   write to the resource is unknown. Try again after a backoff.
 - **DROP answers `1005` after half a second** without storage memory. It used to
