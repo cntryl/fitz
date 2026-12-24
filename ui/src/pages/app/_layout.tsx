@@ -1,5 +1,6 @@
 import { state } from "@askrjs/askr";
 import { For } from "@askrjs/askr/control";
+import { watch } from "@askrjs/askr/resources";
 import { currentRoute, Link, navigate } from "@askrjs/askr/router";
 import {
   ChevronDownIcon,
@@ -319,6 +320,12 @@ function WorkspaceShell({
   );
 }
 
+/** The login page, which returns to the current page afterwards. */
+function loginHref() {
+  const { hash, pathname, search } = window.location;
+  return `/login?${new URLSearchParams({ next: `${pathname}${search}${hash}` })}`;
+}
+
 export default function Layout({ children }: { readonly children?: unknown }) {
   const route = currentRoute();
   const currentSession = createCurrentSessionQuery();
@@ -333,10 +340,18 @@ export default function Layout({ children }: { readonly children?: unknown }) {
   const scopedFamily = operator.selectedRouteFamilyId;
   const hasRouteFamilyScope =
     activeRouteFamilyId !== "" && operator.selectedRouteFamilyId === activeRouteFamilyId;
-  // Null while the session loads, and when it cannot be loaded.
-  const sessionDiscovered = currentSession.data !== null;
+  // Not while the session loads, when it cannot be loaded, or once it has expired.
+  const sessionDiscovered = currentSession.data?.authenticated === true;
   const routeFamilyNotFound =
     activeRouteFamilyId !== "" && sessionDiscovered && !hasRouteFamilyScope;
+
+  // The route guard let this page open, so the session ended after that.
+  watch(
+    () => currentSession.data?.authenticated === false,
+    (expired) => {
+      if (expired) navigate(loginHref(), { history: "replace" });
+    },
+  );
 
   return (
     <OperatorScope value={operator}>
