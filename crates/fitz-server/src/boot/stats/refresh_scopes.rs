@@ -44,8 +44,8 @@ impl RefreshScopes {
 mod tests {
     use super::*;
 
-    fn family(id: u32) -> Option<RouteFamily> {
-        Some(RouteFamily::new(id))
+    fn family(id: u32) -> RouteFamily {
+        RouteFamily::new(id)
     }
 
     #[test]
@@ -56,7 +56,7 @@ mod tests {
 
         // Act
         let started = (
-            scopes.begin(family(1)).is_some(),
+            scopes.begin(Some(family(1))).is_some(),
             scopes.begin(None).is_some(),
         );
 
@@ -68,12 +68,12 @@ mod tests {
     fn should_refresh_what_the_running_family_does_not_cover() {
         // Arrange
         let scopes = RefreshScopes::default();
-        let _hanging = scopes.begin(family(1));
+        let _hanging = scopes.begin(Some(family(1)));
 
         // Act
         let started = (
-            scopes.begin(family(1)).is_some(),
-            scopes.begin(family(2)).is_some(),
+            scopes.begin(Some(family(1))).is_some(),
+            scopes.begin(Some(family(2))).is_some(),
             scopes.begin(None).is_some(),
         );
 
@@ -86,12 +86,12 @@ mod tests {
         // Arrange
         let scopes = RefreshScopes::default();
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _running = scopes.begin(family(1));
+            let _running = scopes.begin(Some(family(1)));
             panic!("refresh failed");
         }));
 
         // Act
-        let started = scopes.begin(family(1)).is_some();
+        let started = scopes.begin(Some(family(1))).is_some();
 
         // Assert
         assert_eq!((panicked.is_err(), started), (true, true));

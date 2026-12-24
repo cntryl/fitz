@@ -298,9 +298,9 @@ fn session(runtime: &Runtime, id: &str, families: &[u64], matches: &mut Matches)
         .filter(|session| families.contains(&session.route_family));
     if let Some(session) = found {
         let family = session.route_family;
-        let matched = vec!["session_id".to_string()];
+        let fields = vec!["session_id".to_string()];
         matches
             .results
-            .push(super::sessions::session_result(family, session, matched));
+            .push(super::sessions::session_result(family, session, fields));
     }
 }

@@ -44,9 +44,9 @@ impl DomainAdminPorts {
         asked
             .into_iter()
             .filter(|(_, _, reply)| {
-                !reply
+                reply
                     .as_ref()
-                    .is_some_and(|reply| reply.recv_deadline(deadline).is_ok())
+                    .is_none_or(|reply| reply.recv_deadline(deadline).is_err())
             })
             .map(|(kind, family, _)| {
                 tracing::warn!(

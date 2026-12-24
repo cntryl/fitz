@@ -42,7 +42,7 @@ impl<'a> Seeker<'a> {
         let keys = stored_keys(kind).filter(|_| parents.len() < 3);
         Ok(Self {
             memory,
-            stored: keys.and_then(|keys| store.map(|store| (store, keys))),
+            stored: store.zip(keys),
             open: None,
             parents,
             stored_missing: keys.is_some() && store.is_none(),

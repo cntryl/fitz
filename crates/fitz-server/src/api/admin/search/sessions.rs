@@ -53,9 +53,9 @@ pub(super) fn search(
         .filter(|_| more)
         .map(|(position, ..)| options.cursor("sessions", position.clone()));
 
-    results.extend(matches.into_iter().map(|(position, session, matched)| {
-        let matched = if text.is_empty() { Vec::new() } else { matched };
-        session_result(position.family, session, matched)
+    results.extend(matches.into_iter().map(|(position, session, fields)| {
+        let fields = if text.is_empty() { Vec::new() } else { fields };
+        session_result(position.family, session, fields)
     }));
 
     Some(AdminSearchDomain {

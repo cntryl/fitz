@@ -164,7 +164,7 @@ impl StreamDomain {
         let mut partial: std::collections::BTreeSet<u64> = families
             .iter()
             .skip(count)
-            .map(|family| family.as_u64())
+            .map(fitz_core::runtime::routing::RouteFamily::as_u64)
             .collect();
         let per_family = limit.checked_div(count).unwrap_or(0);
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(50);
