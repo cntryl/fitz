@@ -531,9 +531,10 @@ pub struct ReadCursor {
     /// paginated read must echo this back on `Read::cursor_fingerprint`; a
     /// value that does not match the current request's
     /// family/selector/filter is rejected rather than silently read from the
-    /// wrong offset space.
+    /// wrong offset space. A response has it only while `has_more` is set.
     pub cursor_fingerprint: Option<u64>,
-    /// Exclusive snapshot boundary retained across every continuation.
+    /// Exclusive snapshot boundary retained across every continuation. A
+    /// response has it only while `has_more` is set.
     pub captured_watermark: Option<u64>,
 }
 

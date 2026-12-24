@@ -545,10 +545,14 @@ Stream commit ordering is specified in
 
 The first page of a global read captures the family-global watermark. Every
 global continuation is bounded by that captured watermark, producing a stable
-finite snapshot. Records committed later require a new read or live
-subscription. Resource reads remain ungated. Area and realm reads retain their
-legacy wire contract and use the current committed frontier on each request;
-they do not claim snapshot pinning without a versioned cursor.
+finite snapshot. A page that ends early, at its item limit, byte budget, or scan
+bound, has `has_more=true` and carries the token and the watermark, also when a
+filter removed all of its events. The last page, with `has_more=false`, carries
+neither, so a client that echoes what it got starts a new read. Records committed
+later require a new read or live subscription. Resource reads remain ungated.
+Area and realm reads retain their legacy wire contract and use the current
+committed frontier on each request; they do not claim snapshot pinning without a
+versioned cursor.
 
 An initial `from_offset` is inclusive. A continuation resumes strictly after
 the last examined scope offset. The two forms are never interpreted

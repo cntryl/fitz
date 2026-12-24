@@ -57,7 +57,7 @@ before the broker is upgraded.
 
 A read from offset 0 that finds nothing has no earlier offset to name. There the
 client must keep the offset it asked for, or it skips the first event. Check
-that every client follows both rules:
+that every client follows these three rules:
 
 - For an area, realm, or global selector, use only the offset of that axis. When
   the page has none, keep the requested offset. Never use another field instead:
@@ -65,6 +65,19 @@ that every client follows both rules:
 - For an exact resource, keep the requested offset when the page has no
   `last_area_offset`. `last_resource_offset` is always present and is 0 for a
   resource that is still empty.
+- For a global selector, send `cursor_fingerprint` and `captured_watermark` back
+  only after a page with `has_more=true`. A page with `has_more=false` ends the
+  read, and the next READ omits both. With them it stays at the old watermark and
+  never returns a later event.
+
+The broker now leaves both fields out of the last page of a global read. A client
+that sends back whatever the last page had, such as the TypeScript and Go
+libraries, used to stop receiving events on a global selector once it had caught
+up. It works with this broker without an update. A client that still talks to
+brokers through 0.5.4 must drop the fields itself. A follow that caught up on such
+a broker still holds them: its first READ after the upgrade answers `2008`, as
+after any restart of that broker, and it must start again at its next offset
+without them.
 
 See the [client replay
 contract](../clients/spec/notice-stream.md#client-replay-and-follow-contract).

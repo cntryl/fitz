@@ -56,6 +56,12 @@
     "replayCompletesAfterFirstCaughtUpBatch": true,
     "followSubscribesBeforeInitialRead": true,
     "privateContinuationFields": ["cursorFingerprint", "capturedWatermark"],
+    "globalContinuation": {
+      "echoBothFieldsAfter": "hasMore == true",
+      "omitBothFieldsAfter": "hasMore == false",
+      "fieldsOnLastPage": "absent; present through broker 0.5.4",
+      "readWithFieldsIsBoundedBy": "watermark at the first page"
+    },
     "stallBound": {
       "consecutiveHasMorePagesWithoutLogicalProgress": 2,
       "continuationRotationDoesNotCountAsProgress": true,

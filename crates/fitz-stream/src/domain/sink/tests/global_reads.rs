@@ -165,7 +165,7 @@ fn should_reject_resumed_read_with_cursor_fingerprint_from_a_different_selector(
         .expect("global read cursor offset");
 
     // A fingerprint issued for a *different* global selector.
-    let filtered_frame = build_stream_read_with_limit("stream://*/events/*", 0, 1000);
+    let filtered_frame = build_stream_read_with_limit("stream://*/events/*", 0, 2);
     let (filtered_msg_type, filtered_payload) = extract_single_tlv_field(&filtered_frame);
     let filtered_response = request(
         &context,

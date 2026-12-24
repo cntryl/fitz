@@ -667,13 +667,14 @@ For a global-scope selector, the response uses the extended layout:
 - the cursor adds `[u8 has_last_global_offset][u64 BE last_global_offset]`
   immediately before `has_more`; and
 - the cursor adds optional `cursor_fingerprint` and `captured_watermark` u64
-  fields immediately after `has_more`.
+  fields immediately after `has_more`. Both are absent (flag 0) on a page with
+  `has_more=false`.
 
 The global fields are always decoded according to selector scope, not by
 probing the payload. LAST and resource-, area-, and realm-scoped READ never
 contain them. Existing READ requests may omit the two trailing continuation
 fields. A client continuing a global read echoes both values from the prior
-page.
+page. A page with `has_more=false` ends the read; there is nothing to continue.
 
 The concrete route is always present, including for exact resource reads. Tag
 `0` is an event record, tag `1` is a filtered offset, and tag `2` is a filtered
@@ -704,6 +705,8 @@ issues READ until the first `has_more=false` response, yields that terminal
 batch, and completes. `follow` establishes SUBSCRIBE before its initial READ,
 drains through `has_more=false`, then waits for a commit or reconnect wake.
 Subscribing first prevents a lost commit between catch-up and subscription.
+A global read ends with `has_more=false`: the next READ omits both continuation
+fields. One that carries them never returns an event committed after page one.
 
 Every successful page is observable as one batch, including filtered-only
 pages and empty pages whose cursor advances. A batch contains all tagged items,
@@ -733,12 +736,14 @@ area or realm page has no items, has `has_more=false`, and names exactly
 `from_offset`. The `emptyPages` cases in the fixture list the expected values.
 
 Continuation fingerprint and captured watermark fields are protocol-private.
-Clients carry them automatically between global READ pages and do not expose
-them as application resume tokens. The broker answers `2008` BAD_REQUEST when
-they do not belong to the READ or were issued before the broker restarted. The
-client then omits both and starts a new read at its next offset. Two consecutive
-`has_more=true` responses with the same applicable cursor position are a
-non-retryable stalled read even if private continuation values rotate. This
+Clients carry them from a global page with `has_more=true` to the next READ and
+do not expose them as application resume tokens. **Brokers through 0.5.4 also set
+them on the last page. A client that supports those brokers MUST drop them there,
+or its follow never sees a later event.** The broker answers `2008` BAD_REQUEST
+when they do not belong to the READ or were issued before the broker restarted.
+The client then omits both and starts a new read at its next offset. Two
+consecutive `has_more=true` responses with the same applicable cursor position
+are a non-retryable stalled read even if private continuation values rotate. This
 permits one empty continuation page while bounding a malformed broker loop.
 
 Cancellation, iterator return, reconnect failure, decode failure, and other

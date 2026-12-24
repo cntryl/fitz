@@ -485,6 +485,7 @@ mod commit_deadline;
 mod correctness;
 mod event_totals;
 mod fault_injection;
+mod global_continuation;
 mod global_reads;
 mod group_commit;
 mod late_engine_commit;

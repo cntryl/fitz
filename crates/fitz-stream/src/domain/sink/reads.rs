@@ -2,7 +2,9 @@
 //! per-family actor lookup reads are executed against.
 
 use super::model::{StreamFamilyState, StreamReadExecution, StreamResourceScope};
-use crate::domain::protocol::{ReadResponse, ERR_CONCRETE_ROUTE, ERR_RESERVED_NAME_SUFFIX};
+use crate::domain::protocol::{
+    ReadCursor, ReadResponse, ERR_CONCRETE_ROUTE, ERR_RESERVED_NAME_SUFFIX,
+};
 use crate::domain::route_grammar::{classify_stream_route_shape, StreamRouteShape};
 use crate::domain::StreamActor;
 use fitz_core::runtime::routing::{Route, RouteFamily};
@@ -10,7 +12,7 @@ use fitz_core::runtime::routing::{Route, RouteFamily};
 mod read_finalization;
 mod wire_encoding;
 
-use read_finalization::apply_global_snapshot_boundary;
+use read_finalization::{apply_global_snapshot_boundary, empty_global_page};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReadScope {
@@ -156,25 +158,23 @@ impl StreamFamilyState {
         result
     }
 
-    fn empty_global_read_cursor(
+    /// Bind the next page of a global read to its snapshot. The last page gets
+    /// no continuation: a client that sent it back would stay at this snapshot
+    /// and never see a later event.
+    fn seal_global_cursor(
         &mut self,
-        request: &StreamReadExecution<'_>,
+        cursor: &mut ReadCursor,
+        from_offset: u64,
         selector_fingerprint: u64,
         captured_watermark: u64,
-    ) -> crate::domain::protocol::ReadCursor {
-        crate::domain::protocol::ReadCursor {
-            last_resource_offset: 0,
-            last_area_offset: None,
-            last_realm_offset: None,
-            last_global_offset: request.from_offset.checked_sub(1),
-            has_more: request.from_offset < captured_watermark,
-            cursor_fingerprint: Some(self.cursor_integrity_token(
-                selector_fingerprint,
-                captured_watermark,
-                request.from_offset,
-            )),
-            captured_watermark: Some(captured_watermark),
-        }
+    ) {
+        let next_offset = cursor
+            .last_global_offset
+            .map_or(from_offset, |offset| offset.saturating_add(1));
+        cursor.cursor_fingerprint = cursor.has_more.then(|| {
+            self.cursor_integrity_token(selector_fingerprint, captured_watermark, next_offset)
+        });
+        cursor.captured_watermark = cursor.has_more.then_some(captured_watermark);
     }
 
     fn execute_read_plan(
@@ -254,27 +254,6 @@ impl StreamFamilyState {
         Ok(ReadResponse { items, cursor })
     }
 
-    fn finalize_read_response(
-        &mut self,
-        request: &StreamReadExecution<'_>,
-        selector_fingerprint: u64,
-        captured_watermark: u64,
-        mut response: ReadResponse,
-    ) -> ReadResponse {
-        apply_global_snapshot_boundary(request.from_offset, captured_watermark, &mut response);
-        let next_offset = response
-            .cursor
-            .last_global_offset
-            .map_or(request.from_offset, |offset| offset.saturating_add(1));
-        response.cursor.cursor_fingerprint = Some(self.cursor_integrity_token(
-            selector_fingerprint,
-            captured_watermark,
-            next_offset,
-        ));
-        response.cursor.captured_watermark = Some(captured_watermark);
-        response
-    }
-
     pub(in crate::domain::sink) fn encode_read_response_data(
         &mut self,
         request: StreamReadExecution<'_>,
@@ -347,18 +326,19 @@ impl StreamFamilyState {
                     .to_string(),
             );
         }
-        if request.limit == 0 {
-            let cursor =
-                self.empty_global_read_cursor(&request, selector_fingerprint, captured_watermark);
-            return Ok(Self::encode_stream_read_data(&[], &cursor, true));
-        }
-        let response =
-            self.execute_read_plan(scope, realm, area, area_filter, resource_filter, &request)?;
-        let response = self.finalize_read_response(
-            &request,
+        let mut response = if request.limit == 0 {
+            empty_global_page(request.from_offset, captured_watermark)
+        } else {
+            let mut response =
+                self.execute_read_plan(scope, realm, area, area_filter, resource_filter, &request)?;
+            apply_global_snapshot_boundary(request.from_offset, captured_watermark, &mut response);
+            response
+        };
+        self.seal_global_cursor(
+            &mut response.cursor,
+            request.from_offset,
             selector_fingerprint,
             captured_watermark,
-            response,
         );
         Ok(Self::encode_stream_read_data(
             &response.items,
