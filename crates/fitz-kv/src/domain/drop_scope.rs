@@ -66,6 +66,37 @@ impl KvDropScope {
         )
     }
 
+    /// The scope that holds exactly one resource.
+    pub(crate) fn of_resource(scope: &KvResourceScope) -> Self {
+        Self {
+            route_family: scope.route_family,
+            realm: scope.realm.clone(),
+            target: KvDropTarget::Resource {
+                area: scope.area.clone(),
+                resource: scope.resource.clone(),
+            },
+        }
+    }
+
+    /// Whether some resource is in both scopes.
+    pub(crate) fn overlaps(&self, other: &Self) -> bool {
+        self.route_family == other.route_family
+            && self.realm == other.realm
+            && match (&self.target, &other.target) {
+                (KvDropTarget::Realm, _) | (_, KvDropTarget::Realm) => true,
+                (KvDropTarget::Resource { .. }, KvDropTarget::Resource { .. }) => {
+                    self.target == other.target
+                }
+                (
+                    KvDropTarget::Area { area } | KvDropTarget::Resource { area, .. },
+                    KvDropTarget::Area { area: other_area }
+                    | KvDropTarget::Resource {
+                        area: other_area, ..
+                    },
+                ) => area == other_area,
+            }
+    }
+
     pub(crate) fn matches_parts(
         &self,
         route_family: RouteFamily,
@@ -287,6 +318,34 @@ mod tests {
         // Assert
         assert!(at_limit.is_ok());
         assert!(over_limit.is_err());
+    }
+
+    #[test]
+    fn should_overlap_exactly_when_two_drop_scopes_share_a_resource() {
+        // Arrange
+        let cases = [
+            ("kv://acme/*", "kv://acme/app/rows", true),
+            ("kv://acme/*", "kv://other/app/rows", false),
+            ("kv://acme/app/*", "kv://acme/app/rows", true),
+            ("kv://acme/app/*", "kv://acme/app/*", true),
+            ("kv://acme/app/*", "kv://acme/apps/rows", false),
+            ("kv://acme/app/rows", "kv://acme/app/rows", true),
+            ("kv://acme/app/rows", "kv://acme/app/other", false),
+        ];
+        let scope = |family, route| KvDropScope::parse(RouteFamily::new(family), route).unwrap();
+
+        // Act
+        let results = cases.map(|(left, right, expected)| {
+            let (left, right) = (scope(41, left), scope(41, right));
+            (left.overlaps(&right), right.overlaps(&left), expected)
+        });
+        let across_families = scope(41, "kv://acme/*").overlaps(&scope(42, "kv://acme/*"));
+
+        // Assert
+        for (forward, backward, expected) in results {
+            assert_eq!((forward, backward), (expected, expected));
+        }
+        assert!(!across_families);
     }
 
     #[test]

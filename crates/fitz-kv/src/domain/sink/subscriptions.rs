@@ -120,7 +120,7 @@ impl KvFamilyRuntime<'_> {
                 |subscription_id| KvResponse::SubscribeOk { subscription_id },
             )
         } else {
-            Self::error_response("route family mismatch")
+            Self::family_mismatch_response()
         }
     }
 
@@ -150,7 +150,7 @@ impl KvFamilyRuntime<'_> {
             }
             KvResponse::UnsubscribeOk
         } else {
-            Self::error_response("route family mismatch")
+            Self::family_mismatch_response()
         }
     }
 

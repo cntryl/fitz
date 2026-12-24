@@ -66,7 +66,7 @@ fn should_reject_queued_begin_after_cleanup_without_recreating_session_state() {
     );
 
     // Act
-    sink.cleanup_session(session_id)
+    sink.cleanup_session(family, session_id)
         .expect("cleanup KV session");
     sink.deliver(previously_queued_begin)
         .expect("deliver queued BEGIN after cleanup");
@@ -75,7 +75,7 @@ fn should_reject_queued_begin_after_cleanup_without_recreating_session_state() {
     // Assert
     assert_eq!(
         decode_error_code(&response.payload),
-        error_codes::kv::ERR_INVALID_ROUTE
+        error_codes::kv::ERR_BAD_REQUEST
     );
     assert!(sink.actors_are_empty_for_tests());
     assert_eq!(sink.active_transaction_count(), 0);
@@ -296,7 +296,7 @@ fn should_rebuild_kv_admin_transactions_from_actor_state() {
     // Act
     sink.sync_admin_snapshot();
     let before_cleanup = admin_read_model.kv_transactions(None);
-    sink.cleanup_session(session_id)
+    sink.cleanup_session(family, session_id)
         .expect("cleanup KV session");
     let after_cleanup = admin_read_model.kv_transactions(None);
 
@@ -339,7 +339,7 @@ fn should_route_kv_cleanup_through_family_actor() {
 
     // Act
     sink.stop_actor_for_tests();
-    let cleanup_result = sink.cleanup_session(session_id);
+    let cleanup_result = sink.cleanup_session(family, session_id);
     sink.sync_admin_snapshot();
     let after_cleanup = admin_read_model.kv_transactions(None);
 

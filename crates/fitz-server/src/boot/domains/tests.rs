@@ -6,6 +6,7 @@ use bytes::{BufMut, Bytes};
 
 mod contracts;
 mod health;
+mod kv_maintenance;
 mod queue_attempts;
 
 fn usize_to_u32_saturating(value: usize) -> u32 {

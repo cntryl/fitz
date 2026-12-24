@@ -6,8 +6,14 @@ use super::state::KvDomain;
 use std::time::Duration;
 
 pub(super) enum KvDomainCommand {
-    Deliver(fitz_core::runtime::Envelope),
+    /// A client request, counted as waiting until the family has served it.
+    Deliver(
+        fitz_core::runtime::Envelope,
+        Option<super::waiting_requests::KvWaitingRequest>,
+    ),
     CleanupSession(u64, crossbeam_channel::Sender<()>),
+    /// End idle transactions and retry parked commits.
+    Maintain(fitz_core::runtime::PeriodicPermit),
     CaptureSnapshot(
         crate::snapshot::SnapshotSelector,
         crossbeam_channel::Sender<Result<crate::snapshot::SnapshotArtifact, String>>,
@@ -72,7 +78,10 @@ impl KvDomain {
         }
     }
 
-    /// Remove all live state owned by a disconnected session.
+    /// Remove the live state that a disconnected session has in one family.
+    ///
+    /// A session lives in one family. Waiting for the others as well would let
+    /// a failed one keep this session's locks held.
     ///
     /// # Errors
     ///
@@ -80,24 +89,18 @@ impl KvDomain {
     /// cleanup execution cannot be confirmed.
     pub fn cleanup_session(
         &self,
+        family: fitz_core::runtime::routing::RouteFamily,
         session_id: u64,
     ) -> Result<(), fitz_core::runtime::DeliveryError> {
-        let mut replies = Vec::with_capacity(self.route_families.len());
-        for family in &self.route_families {
-            let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-            self.try_send(
-                *family,
-                fitz_core::runtime::FamilyActorLane::Control,
-                KvDomainCommand::CleanupSession(session_id, reply_tx),
-            )?;
-            replies.push(reply_rx);
-        }
-        for reply_rx in replies {
-            reply_rx
-                .recv_timeout(Duration::from_secs(1))
-                .map_err(fitz_core::runtime::reply_wait::map_reply_wait_error)?;
-        }
-        Ok(())
+        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+        self.try_send(
+            family,
+            fitz_core::runtime::FamilyActorLane::Control,
+            KvDomainCommand::CleanupSession(session_id, reply_tx),
+        )?;
+        reply_rx
+            .recv_timeout(Duration::from_secs(1))
+            .map_err(fitz_core::runtime::reply_wait::map_reply_wait_error)
     }
 
     #[cfg(test)]

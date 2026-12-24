@@ -1,7 +1,7 @@
 //! A timed-out DROP may apply after a metadata writer takes its snapshot.
 
 use super::*;
-use crate::domain::inventory::{encode_estimate, KvInventoryEstimate};
+use crate::domain::inventory::{encode_estimate, KvEstimateCoverage, KvInventoryEstimate};
 use crate::domain::key_layout;
 use crate::domain::{KvActor, KvDomain, KvDropScope};
 use fitz_core::runtime::routing::RouteFamily;
@@ -21,7 +21,11 @@ fn seed_scope(store: &KvStore, complete: Option<bool>) -> (Vec<u8>, Vec<u8>) {
             encode_estimate(KvInventoryEstimate {
                 estimated_record_count: 1,
                 estimated_storage_bytes: 8,
-                estimate_complete: complete,
+                coverage: if complete {
+                    KvEstimateCoverage::Complete
+                } else {
+                    KvEstimateCoverage::Outdated
+                },
             }),
         )
         .unwrap();
@@ -82,9 +86,10 @@ fn assert_stale_refresh_is_rejected(initial_metadata: Option<bool>) {
     drop(store);
     crate::testkit::midge::shutdown_test_engine(engine);
 
+    let scanned = refresh.unwrap().expect("the scan saw rows before the DROP");
     assert!(
-        refresh.is_err(),
-        "a refresh based on pre-DROP rows must not publish its estimate"
+        !scanned.estimate_complete,
+        "an estimate that could not be saved must not look current"
     );
     assert!(data.is_none());
     assert!(
@@ -104,7 +109,7 @@ fn should_reject_a_stale_refresh_when_an_indeterminate_drop_applies_after_its_sc
     // Act
     assert_stale_refresh_is_rejected(initial_metadata);
     // Assert
-    // The helper checks conflict, absent values/metadata, and a successful fresh retry.
+    // The helper checks that nothing was saved, and a successful fresh retry.
 }
 
 #[test]
@@ -131,7 +136,7 @@ fn should_reject_a_stale_repair_when_an_indeterminate_drop_applies_before_its_co
     let scope = crate::domain::KvResourceScope::new(RouteFamily::new(1), "acme", "app", "rows");
 
     // Act
-    let repair = KvActor::mark_inventory_incomplete(&store, 1, &scope, WritePolicy::Sync);
+    let repair = KvActor::mark_inventory_outdated(&store, 1, &scope, WritePolicy::Sync);
     let tx = store.begin(1, TxMode::ReadOnly).unwrap();
     let data = tx.get(&data_key).unwrap();
     let inventory = tx.get(&inventory_key).unwrap();
@@ -241,7 +246,6 @@ fn should_recreate_inventory_with_a_data_commit_after_an_indeterminate_drop_appl
         inventory
             .as_deref()
             .expect("committed replacement data must have inventory metadata"),
-    )
-    .unwrap();
-    assert!(!estimate.estimate_complete);
+    );
+    assert!(!estimate.is_complete());
 }
