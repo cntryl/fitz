@@ -72,8 +72,11 @@ impl Default for BlockingHandoffs {
             // fewer threads per family would make those groups smaller.
             stream: DomainHandoffs::new(64, 256, REQUEST_WAIT),
             queue: DomainHandoffs::new(1, 64, QUEUE_CLIENT_REPLY_TIMEOUT),
-            rpc: DomainHandoffs::new(8, 64, REQUEST_WAIT),
-            notice: DomainHandoffs::new(8, 64, REQUEST_WAIT),
+            // An RPC or Notice family works through what its threads have
+            // queued before it has to wake up again. With 8 threads it slept
+            // so often that a busy machine did half the work.
+            rpc: DomainHandoffs::new(32, 64, REQUEST_WAIT),
+            notice: DomainHandoffs::new(32, 64, REQUEST_WAIT),
         }
     }
 }

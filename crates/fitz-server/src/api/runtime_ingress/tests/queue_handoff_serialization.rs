@@ -435,6 +435,44 @@ async fn should_accept_stream_work_for_a_healthy_family_while_another_is_stalled
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn should_accept_rpc_work_for_a_healthy_family_while_another_is_stalled() {
+    // Arrange
+    let domain = DispatchDomain::Rpc;
+
+    // Act
+    let healthy = healthy_family_result(domain).await;
+
+    // Assert
+    assert_eq!(healthy, Ok(()));
+}
+
+/// Authentication and maintenance use the same pool, and would hang if stalled
+/// domains could hold every thread in it.
+#[test]
+fn should_leave_blocking_threads_for_work_outside_the_domains() {
+    // Arrange
+    const TOKIO_BLOCKING_THREADS: usize = 512;
+    const KEPT_FREE: usize = 64;
+
+    let handoffs = BlockingHandoffs::default();
+    let domains = [
+        &handoffs.stream,
+        &handoffs.queue,
+        &handoffs.rpc,
+        &handoffs.notice,
+    ];
+
+    // Act
+    let held_by_domains = domains
+        .iter()
+        .map(|domain| domain.threads.available_permits())
+        .sum::<usize>();
+
+    // Assert
+    assert!(held_by_domains <= TOKIO_BLOCKING_THREADS - KEPT_FREE);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn should_refuse_requests_beyond_the_waiting_limit_of_their_family() {
     // Arrange
     let stalled = StalledFamily::new(DispatchDomain::Queue);

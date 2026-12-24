@@ -302,18 +302,19 @@ API-edge session management:
 - The shared runtime, wire framing, server session layer, and all domain crates remain synchronous
 - Async ingress code stays under `src/api`
 - Queue, Stream, RPC, and Notice sinks wait for synchronous actor replies
-  (Notice PUBLISH does not). Transport dispatch runs those waits on blocking
-  threads, limited per route family and per domain:
+  (a Notice PUBLISH that asks for no ACK does not). Transport dispatch runs those
+  waits on blocking threads, limited per route family and per domain:
 
   | Domain | Threads per family | Threads per domain | A request waits at most |
   | --- | ---: | ---: | --- |
   | Queue | 1 | 64 | 60 seconds, shared with the reply |
   | Stream | 64 | 256 | 1 second |
-  | RPC, Notice | 8 | 64 | 1 second |
+  | RPC, Notice | 32 | 64 | 1 second |
 
   At most 256 requests of a family wait for a thread, without holding one. A
-  frame takes its family's place before it takes one of the domain's, so a
-  stalled family cannot use up what the others need. Beyond these limits a
+  frame takes its family's place before it takes one of the domain's, so one
+  stalled family cannot use up what the others need. Several at once can: two
+  for RPC or Notice, four for Stream, and 64 for Queue. Beyond these limits a
   request is refused as BUSY before it is enqueued. Waiting is asynchronous, and
   a session waits for one frame at a time, which keeps its frames in order.
 - Frames that finish RPC work (RESPONSE 303 and a worker's cleanup
