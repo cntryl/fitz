@@ -84,12 +84,12 @@ impl QueueActor {
             .max_attempts
             .is_some_and(|limit| record.attempts >= limit)
         {
-            if !self.persist_dlq_transition(id, &inflight, &mut record, txn, now_ms) {
-                return QueueResponse::Error {
-                    message: "Failed to dead-letter relinquished reservation".to_string(),
-                };
-            }
-            return self.finish_nack(dedup_key);
+            let cause = super::dlq::DeadLetterCause::Nack;
+            return match self.persist_dlq_transition(id, &inflight, &mut record, txn, now_ms, cause)
+            {
+                Ok(()) => self.finish_nack(dedup_key),
+                Err(error) => error.into_response(),
+            };
         }
 
         let delayed = visibility_seconds > 0;
