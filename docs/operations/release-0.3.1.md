@@ -20,7 +20,7 @@ This broker accepts only Wire 3; it has no Wire 1 or Wire 2 fallback codec.
 Do not infer SDK compatibility or release qualification from the package
 version. Qualify all five SDKs with the exact broker candidate and upgrade or
 roll back the broker and clients together. See the
-[Wire 3 cutover](migration-guide.md#wire-3-coordinated-cutover).
+[Wire 3 cutover](migration-guide-older.md#wire-3-coordinated-cutover).
 
 Fitz 0.3.1 adds no Fitz domain storage format change. Midge 0.5.2 retains the
 0.5.0 and 0.5.1 persisted formats; the existing Midge 0.5 migration instructions

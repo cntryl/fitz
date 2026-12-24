@@ -18,7 +18,7 @@ envelope. Capability IDs are listed in extensible CONNECT and HELLO, and the
 active set is the peers' intersection. Unknown fields are skipped only after
 bounds validation. See the [Wire 3 design](wire-format-3-design.md),
 [wire specification](../clients/spec/wire-routing-3.md), and
-[migration guide](../operations/migration-guide.md#wire-3-coordinated-cutover).
+[migration guide](../operations/migration-guide-older.md#wire-3-coordinated-cutover).
 For a wire-generation cutover, qualify all five SDKs, shared conformance,
 exact-candidate performance, and rollback.
 
@@ -202,7 +202,7 @@ required logical application data to a fresh database or cloud prefix. Rollback
 requires the preserved old store and matching broker; writes after cutover need
 separate reconciliation. The dependency update itself does not change Fitz row
 encodings, but the separate domain-format changes on this page still apply.
-See the [migration guide](../operations/migration-guide.md#midge-050).
+See the [migration guide](../operations/migration-guide-older.md#midge-050).
 
 Fitz 0.3.1 embeds `cntryl-midge` 0.5.2. Midge 0.5.2 retains the 0.5.0 and
 0.5.1 persisted formats: database FORMAT 9, SST V5, cloud metadata layout v2,
@@ -220,7 +220,7 @@ older cloud catalogs are rejected with no in-place migration. Fitz row encodings
 are unchanged, but existing stores require logical export with the previous
 broker and import into a fresh store. Rollback uses the preserved original store
 and previous broker. These formats are unchanged from Midge 0.4.0. See the
-[migration guide](../operations/migration-guide.md#midge-041).
+[migration guide](../operations/migration-guide-older.md#midge-041).
 
 ## Midge 0.3 cloud storage metadata
 
