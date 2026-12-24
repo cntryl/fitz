@@ -74,7 +74,7 @@ async fn gap(
     if status < 400 {
         return None;
     }
-    let Some(declared) = operation.responses.get(&status.to_string()) else {
+    let Some(declared) = operation.responses.get(status.to_string()) else {
         return Some(format!("{name}: {status} is not declared"));
     };
     let schema = body_schema(document, declared);
