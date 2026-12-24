@@ -17,11 +17,14 @@ import {
 } from "@/features/queue/queue-resource-panels";
 import { createQueueResourceInflightQuery } from "@/features/queue/queue-resource-query";
 import type { DeepReadonly } from "@/shared/types";
-import { renderUnansweredNote } from "@/components/shared/unanswered-note";
+import { renderUnansweredNote, unsaidUnanswered } from "@/components/shared/unanswered-note";
+import type { Unanswered } from "@/shared/unanswered";
 
 export interface QueueResourceMessagesProps {
   readonly resourceRef: QueueResourceRef;
   readonly scopeLabel: string;
+  /** What the note of the page already says about families that did not answer. */
+  readonly said?: Unanswered;
 }
 
 function renderDeadLetterSection(
@@ -98,6 +101,7 @@ function renderInflightSection(
 export default function QueueResourceMessages({
   resourceRef,
   scopeLabel,
+  said,
 }: QueueResourceMessagesProps) {
   const inflightQuery = createQueueResourceInflightQuery(resourceRef);
   const deadLettersQuery = createQueueDeadLettersQuery(resourceRef);
@@ -133,7 +137,10 @@ export default function QueueResourceMessages({
         </Button>
       </Block>
 
-      {renderUnansweredNote(deadLettersQuery.data?.unanswered, inflightQuery.data?.unanswered)}
+      {renderUnansweredNote(
+        unsaidUnanswered(deadLettersQuery.data?.unanswered, said),
+        unsaidUnanswered(inflightQuery.data?.unanswered, said),
+      )}
 
       {renderDeadLetterSection(deadLettersQuery, pending, (next) => {
         confirmation.set(next);

@@ -24,6 +24,31 @@ test("operates the mobile navigation disclosure from the keyboard", async ({ pag
   await expect(primaryNav.getByRole("link", { name: "Overview" })).toBeHidden();
 });
 
+test("gives the focus back when Escape closes what it was in", async ({ page }) => {
+  // Arrange
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDashboard(page);
+  const primaryNav = page.getByRole("navigation", { name: "Primary navigation" });
+  const navigationToggle = primaryNav.getByRole("button", { name: "Navigation menu" });
+  const familySelector = primaryNav.getByRole("button", { name: "Route Family selector" });
+
+  await navigationToggle.press("Enter");
+  await familySelector.press("Enter");
+  await expect(page.getByRole("menu")).toBeVisible();
+
+  // Act
+  await page.keyboard.press("Escape");
+
+  // Assert
+  await expect(page.getByRole("menu")).toBeHidden();
+  await expect(familySelector).toBeFocused();
+  await expect(navigationToggle).toHaveAttribute("aria-expanded", "true");
+
+  await primaryNav.getByRole("link", { name: "Overview" }).press("Escape");
+  await expect(navigationToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(navigationToggle).toBeFocused();
+});
+
 test("captures sessions data state", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1200 });
   await mockSessionsApi(page, sessionsWithData);

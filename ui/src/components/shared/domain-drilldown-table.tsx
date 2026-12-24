@@ -197,7 +197,7 @@ function sortHeader<Row>(
 }
 interface SearchToolbar {
   readonly inputId: string;
-  readonly tableId: string;
+  readonly resultsId: string;
   readonly label: string;
   readonly value: string;
   readonly placeholder: string;
@@ -207,7 +207,7 @@ interface SearchToolbar {
 
 function renderSearchToolbar({
   inputId,
-  tableId,
+  resultsId,
   label,
   value,
   placeholder,
@@ -221,7 +221,7 @@ function renderSearchToolbar({
         <Input
           id={inputId}
           aria-label={label}
-          aria-controls={tableId}
+          aria-controls={resultsId}
           class="domain-inventory-search"
           type="search"
           value={value}
@@ -335,6 +335,8 @@ export default function DomainDrilldownTable<Row>({
   const hasMetrics = metricColumns.length > 0;
   const searchInputId = `${id}-search`;
   const tableId = `${id}-table`;
+  // Stays when the table gives way to an empty state or a search answer.
+  const resultsId = `${id}-results`;
   const sortNoteId = `${id}-sort-note`;
   const partialSort = paged && !answered && metricColumns.some((column) => column.sortValue);
 
@@ -366,7 +368,7 @@ export default function DomainDrilldownTable<Row>({
       {searchable
         ? renderSearchToolbar({
             inputId: searchInputId,
-            tableId,
+            resultsId,
             label: searchLabel ?? `Search ${title}`,
             value: searchValue,
             placeholder: serverSearch ? "Name starts with" : "Search routes",
@@ -375,27 +377,29 @@ export default function DomainDrilldownTable<Row>({
           })
         : null}
 
-      {answered ??
-        (allRows.length === 0 ? (
-          <QueryCompactEmptyState description={emptyDescription} />
-        ) : rows.length === 0 ? (
-          <QueryCompactEmptyState description="No routes match the current search. Clear filters to show all routes." />
-        ) : (
-          <DataTable<Row>
-            id={tableId}
-            ariaLabel={title}
-            class="domain-resource-data-table"
-            dataHasMetrics={hasMetrics}
-            columns={columns}
-            getKey={rowKey}
-            onRowClick={(row, _rowIndex, _rowKey, event) => {
-              if (!shouldIgnoreRowClick(event)) {
-                onRowOpen(row);
-              }
-            }}
-            rows={rows}
-          />
-        ))}
+      <div id={resultsId} class="domain-inventory-results">
+        {answered ??
+          (allRows.length === 0 ? (
+            <QueryCompactEmptyState description={emptyDescription} />
+          ) : rows.length === 0 ? (
+            <QueryCompactEmptyState description="No routes match the current search. Clear filters to show all routes." />
+          ) : (
+            <DataTable<Row>
+              id={tableId}
+              ariaLabel={title}
+              class="domain-resource-data-table"
+              dataHasMetrics={hasMetrics}
+              columns={columns}
+              getKey={rowKey}
+              onRowClick={(row, _rowIndex, _rowKey, event) => {
+                if (!shouldIgnoreRowClick(event)) {
+                  onRowOpen(row);
+                }
+              }}
+              rows={rows}
+            />
+          ))}
+      </div>
     </section>
   );
 }

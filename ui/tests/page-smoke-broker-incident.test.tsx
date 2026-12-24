@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { createDataRuntime } from "@askrjs/askr/data";
-import { click } from "@askrjs/askr/testing";
+import { click, mockQuery } from "@askrjs/askr/testing";
 import { createOperatorScopeSnapshot, OperatorScope } from "@/shared/operator-scope";
-import { mountRoute } from "./page-smoke/harness";
+import { mountRoute, pageSmokeMocks, queryOptions } from "./page-smoke/harness";
+import { systemOverview } from "./page-smoke/fixtures";
 
+const mocks = pageSmokeMocks();
 const getTroubleshooting = vi.hoisted(() => vi.fn());
 const getTopology = vi.hoisted(() => vi.fn());
 
@@ -205,5 +207,31 @@ describe("whole broker section of diagnostics: retry", () => {
       expect(root.textContent).toContain("What is shown is from the last successful load.");
     });
     expect(lanes()?.textContent).toContain("Key value");
+  });
+});
+
+const MISSED = { queue: "Route family 3 did not answer in time" };
+const ELSEWHERE = { queue: "Route families 3, 5 did not answer in time" };
+
+describe("diagnostics when a family did not answer", () => {
+  it.each([
+    ["the same families", MISSED, 1],
+    ["more families", ELSEWHERE, 2],
+  ])("says once what the broker section says about %s", async (_, broker, expected) => {
+    // Arrange
+    mocks.queryStates.system = mockQuery({ ...systemOverview, unanswered: MISSED }, queryOptions());
+    getTroubleshooting.mockResolvedValue({
+      ...incident,
+      data: { ...incident.data, unanswered: broker },
+    });
+
+    // Act
+    const root = await mountDiagnostics(true);
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(root.textContent).toContain("Broker-wide RPC timeouts");
+    });
+    expect(root.textContent?.split("May be out of date").length).toBe(expected + 1);
   });
 });

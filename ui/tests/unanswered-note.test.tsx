@@ -107,3 +107,45 @@ describe("a route family that did not answer", () => {
     expect(root.textContent).not.toContain("May be out of date");
   });
 });
+
+function notes(root: Readonly<Pick<Element, "textContent">>) {
+  return root.textContent?.split("May be out of date").length - 1;
+}
+
+const OTHER = "Route families 3, 5 did not answer in time, so recent changes may be missing";
+
+describe("a page whose sections read the same families", () => {
+  it.each([
+    ["the same families", LATE, 1],
+    ["more families", OTHER, 3],
+  ])("says once what the queue messages say about %s", async (_, messages, expected) => {
+    // Arrange
+    const { default: Page } = await import("@/pages/app/queue-resource");
+    mocks.queryStates.queueResource = mockQuery(
+      { ...queueResource.detail, unanswered: { queue: LATE } },
+      queryOptions(),
+    );
+    mocks.queryStates.queueDeadLetters = mockQuery(
+      { messages: [], truncated: false, unanswered: { queue: messages } },
+      queryOptions(),
+    );
+    mocks.queryStates.queueInflight = mockQuery(
+      { messages: [], unanswered: { queue: messages } },
+      queryOptions(),
+    );
+    mocks.queryStates.queueTimeline = mockQuery(
+      { ...queueResource.timeline, unanswered: { queue: messages } },
+      queryOptions(),
+    );
+
+    // Act
+    const root = await mountRoute(
+      "/admin/1/queue/default/ops/primary?rows=1&timeline=1",
+      "/admin/{family}/queue/{realm}/{area}/{resource}",
+      Page,
+    );
+
+    // Assert
+    expect(notes(root)).toBe(expected);
+  });
+});

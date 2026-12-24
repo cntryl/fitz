@@ -87,7 +87,11 @@ export default function RouteFamilySelectorPage() {
     >
       <Block direction="column" gap="sm">
         <PageHeader
-          title="Select Route Family"
+          title={
+            operator.routeFamilyState === "loading"
+              ? "Loading Route Families"
+              : "Select Route Family"
+          }
           description="Choose a concrete Route Family before opening the Fitz operator workspace."
         />
 

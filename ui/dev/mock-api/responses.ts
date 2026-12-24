@@ -20,7 +20,9 @@ import {
   now,
   operationForIndex,
   queueArea,
+  queueAreaEntry,
   queueRealm,
+  queueRealmEntry,
   realms,
   resourceCollection,
   resourceDetail,
@@ -175,14 +177,20 @@ export function domainResponse(
   if (rest[0] === "deliveries") return json(noticeDeliveries(family));
   if (rest[0] === "calls") return json(rpcCalls(family));
   if (rest[0] === "pending") return json({ requests: rpcPending(family) });
-  if (rest[0] === "search") return json(leaseSearch(family));
+  if (rest[0] === "search") {
+    return domain === "stream"
+      ? json(streamRecords(family, realms[0], areas[0], resources[0]))
+      : json(leaseSearch(family));
+  }
   if (rest[0] === "missed") return json(scheduleMissed(family));
   if (domain === "kv" && rest[0] === "inventory") return kvInventory(query);
   if (domain === "stream" && rest[0] === "inventory") return streamInventory(query);
 
   if (rest[0] !== "realms") return null;
   if (rest.length === 1) {
-    return nameList(domain, query, "realms", { realms: realms.map((realm) => ({ realm })) });
+    return nameList(domain, query, "realms", {
+      realms: realms.map((realm) => (domain === "queue" ? queueRealmEntry(realm) : { realm })),
+    });
   }
 
   const realm = rest[1] ?? realms[0];
@@ -196,7 +204,13 @@ export function domainResponse(
     });
   }
   if (rest[2] !== "areas") return null;
-  if (rest.length === 3) return nameList(domain, query, "areas", areaCollection(realm));
+  if (rest.length === 3) {
+    const collection =
+      domain === "queue"
+        ? { areas: areas.map((area) => queueAreaEntry(realm, area)), realm }
+        : areaCollection(realm);
+    return nameList(domain, query, "areas", collection);
+  }
 
   const area = rest[3] ?? areas[0];
   if (rest.length === 4)
@@ -520,6 +534,7 @@ export function scheduleMissed(family: number) {
         age_seconds: 75,
         area: "payments",
         claimed_at: now,
+        delivery_mode: "single",
         fire_at: "2026-06-29T14:28:45.000Z",
         fire_ms: 1782743325000,
         operation: "ReconcileInvoice",
@@ -536,7 +551,9 @@ export function scheduleMissed(family: number) {
 export function scheduleExecutions(family: number, realm: string, area: string, resource: string) {
   return {
     area,
+    has_more: false,
     limit: 50,
+    offset: 0,
     observations: [
       {
         area,
