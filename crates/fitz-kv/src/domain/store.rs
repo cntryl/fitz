@@ -146,6 +146,7 @@ impl KvStore {
             | cntryl_midge::MidgeError::CompatibilityError(_)
             | cntryl_midge::MidgeError::MemoryModeViolation(_)
             | cntryl_midge::MidgeError::Fenced(_)
+            | cntryl_midge::MidgeError::Closed(_)
             | cntryl_midge::MidgeError::LeaseIndeterminate(_)
             | cntryl_midge::MidgeError::OutcomeUnknown(_)
             | cntryl_midge::MidgeError::LeaseEpochExhausted

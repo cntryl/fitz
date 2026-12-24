@@ -32,6 +32,19 @@ fn should_preserve_storage_timeout_as_a_distinct_error() {
     assert!(matches!(mapped, KvError::Timeout(message) if message == error.to_string()));
 }
 
+/// Unlike a busy engine, a stopped one never accepts the request later.
+#[test]
+fn should_not_call_stopped_storage_unavailable_for_now() {
+    // Arrange
+    let error = cntryl_midge::MidgeError::Closed("the engine has shut down".into());
+
+    // Act
+    let mapped = KvStore::map_error(&error);
+
+    // Assert
+    assert!(matches!(mapped, KvError::BackendError(message) if message == error.to_string()));
+}
+
 #[test]
 fn should_know_the_outcome_of_a_commit_only_when_storage_refused_it() {
     // Arrange
@@ -43,6 +56,7 @@ fn should_know_the_outcome_of_a_commit_only_when_storage_refused_it() {
         cntryl_midge::MidgeError::WriteStall(message()),
         cntryl_midge::MidgeError::Busy(message()),
         cntryl_midge::MidgeError::Fenced(message()),
+        cntryl_midge::MidgeError::Closed(message()),
         cntryl_midge::MidgeError::WriteConflict(message()),
     ];
     let unknown = [

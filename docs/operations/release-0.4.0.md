@@ -10,4 +10,4 @@ Fitz 0.4.0 coordinates the Wire 3 broker and all five client SDKs. Upgrade or ro
 
 Queue persistence remains best effort. Reconnect establishes a new ephemeral session. Wire 3 does not change storage formats or imply replay, ownership continuity, or exactly-once delivery.
 
-The broker and SDKs must pass their checks and shared conformance against the exact candidate image. Container publication is permitted for qualification; package publication and release tags remain a separate explicit operation. See [migration guidance](migration-guide.md#wire-3-coordinated-cutover) and the [Wire 3 contract](../clients/spec/wire-routing-3.md).
+The broker and SDKs must pass their checks and shared conformance against the exact candidate image. Container publication is permitted for qualification; package publication and release tags remain a separate explicit operation. See [migration guidance](migration-guide-older.md#wire-3-coordinated-cutover) and the [Wire 3 contract](../clients/spec/wire-routing-3.md).

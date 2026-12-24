@@ -8,8 +8,11 @@ use std::collections::HashSet;
 
 const LARGE: usize = 65_000;
 
+/// With this budget, storage takes at most 1 MiB in one transaction.
+const REFUSING_MIB: usize = 16;
+
 /// In strict cloud mode, 32 schedules that are due every minute. Together, their
-/// claims need a transaction of almost 4 MiB.
+/// claims need a transaction of almost 2 MiB.
 struct LargeScan {
     _directory: tempfile::TempDir,
     clock: Arc<MockClock>,
@@ -224,7 +227,7 @@ fn should_claim_a_large_scan_in_one_transaction_when_storage_accepts_it() {
 #[test]
 fn should_split_a_large_scan_at_once_when_storage_refuses_its_size() {
     // Arrange
-    let mut scan = LargeScan::new(32);
+    let mut scan = LargeScan::new(REFUSING_MIB);
     scan.next_minute();
     let unknown_outcomes = scan.actor.store.unknown_commit_generation();
 
@@ -251,7 +254,7 @@ fn should_split_a_large_scan_at_once_when_storage_refuses_its_size() {
 #[test]
 fn should_keep_splitting_large_scans_after_storage_refused_one() {
     // Arrange: neither the next minute nor a reload may try the large one again.
-    let mut scan = LargeScan::new(32);
+    let mut scan = LargeScan::new(REFUSING_MIB);
     scan.next_minute();
     scan.actor.claim_due_fires();
     scan.acknowledge_all();

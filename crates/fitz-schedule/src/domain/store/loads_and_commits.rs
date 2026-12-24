@@ -5,6 +5,7 @@ use super::model::{
 };
 use fitz_storage::domains::WritePolicy;
 use fitz_storage::storage::domain_scan::visit_domain_marker_rows;
+use fitz_storage::storage::write_admission::is_commit_refusal;
 use fitz_storage::utils::storage_key::{self, DomainKeyspace};
 use std::collections::BTreeMap;
 
@@ -317,7 +318,7 @@ impl ScheduleStore {
             .expect("commit refusal")
             .take()
         {
-            return Err(SchedulePersistenceError::midge("commit failed", error));
+            return Err(self.commit_failed(error));
         }
 
         if self
@@ -356,35 +357,24 @@ impl ScheduleStore {
                     Ok(())
                 }
             }
-            Err(error) => {
-                if matches!(
-                    error,
-                    cntryl_midge::MidgeError::OutcomeUnknown(_)
-                        | cntryl_midge::MidgeError::Timeout(_)
-                ) {
-                    self.mark_unknown_commit_outcome();
-                }
-                Err(SchedulePersistenceError::midge("commit failed", error))
-            }
+            Err(error) => Err(self.commit_failed(error)),
         }
     }
 
     #[cfg(not(test))]
-    // Keep the receiver so production and test builds share one call shape; test builds
-    // use the store-local receiver to inject a commit failure deterministically.
-    #[allow(clippy::unused_self)]
     fn submit_or_inject(
         &self,
         submit: impl FnOnce() -> cntryl_midge::MidgeResult<()>,
     ) -> Result<(), SchedulePersistenceError> {
-        submit().map_err(|error| {
-            if matches!(
-                error,
-                cntryl_midge::MidgeError::OutcomeUnknown(_) | cntryl_midge::MidgeError::Timeout(_)
-            ) {
-                self.mark_unknown_commit_outcome();
-            }
-            SchedulePersistenceError::midge("commit failed", error)
-        })
+        submit().map_err(|error| self.commit_failed(error))
+    }
+
+    /// Unless storage refused the commit, it can still apply it, so the family
+    /// has to load its rows again.
+    fn commit_failed(&self, error: cntryl_midge::MidgeError) -> SchedulePersistenceError {
+        if !is_commit_refusal(&error) {
+            self.mark_unknown_commit_outcome();
+        }
+        SchedulePersistenceError::midge("commit failed", error)
     }
 }

@@ -51,6 +51,7 @@ pub fn is_commit_refusal(error: &cntryl_midge::MidgeError) -> bool {
             | MidgeError::WriteStall(_)
             | MidgeError::Busy(_)
             | MidgeError::Fenced(_)
+            | MidgeError::Closed(_)
     )
 }
 
@@ -150,6 +151,57 @@ mod tests {
         assert!(is_transaction_size_rejection(&rejection), "{rejection}");
         assert!(is_commit_refusal(&rejection));
         assert!(smaller.is_ok(), "{smaller:?}");
+    }
+
+    #[test]
+    fn should_know_that_a_stopped_engine_did_not_store_a_commit() {
+        // Arrange: an engine that stops without waiting for its transactions.
+        let directory = tempfile::tempdir().expect("create Midge directory");
+        let options = OpenOptions::local(directory.path())
+            .drop_transaction_wait_timeout(std::time::Duration::ZERO)
+            .build()
+            .expect("build Midge options");
+        let engine = Engine::open(options.clone()).expect("open Midge engine");
+        let family = engine
+            .create_column_family("cf_1")
+            .expect("create column family")
+            .id();
+        let mut txn = engine
+            .begin_tx(family, TransactionMode::ReadWrite)
+            .expect("begin write");
+        txn.put(b"row".to_vec(), b"value".to_vec(), None)
+            .expect("stage row");
+        drop(engine);
+        let successor = open_once_released(&options);
+
+        // Act
+        let rejection = txn
+            .commit(WriteOptions::sync())
+            .expect_err("the engine has stopped");
+
+        // Assert
+        let stored = successor
+            .begin_tx(family, TransactionMode::ReadOnly)
+            .expect("begin read")
+            .get(b"row")
+            .expect("read row");
+        assert!(is_commit_refusal(&rejection), "{rejection}");
+        assert_eq!(stored, None);
+    }
+
+    /// Open the database as soon as the engine before has given up its lease.
+    fn open_once_released(options: &OpenOptions) -> Engine {
+        let started = std::time::Instant::now();
+        loop {
+            match Engine::open(options.clone()) {
+                Ok(engine) => return engine,
+                Err(error) => assert!(
+                    started.elapsed() < std::time::Duration::from_secs(60),
+                    "{error}"
+                ),
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     #[test]

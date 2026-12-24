@@ -9,19 +9,18 @@ const MIB: usize = 1024 * 1024;
 
 #[test]
 fn should_accept_the_next_writer_after_storage_refuses_a_commit_that_is_too_large() {
-    // Arrange
+    // Arrange: with this budget, storage takes at most 1 MiB in one transaction.
     let directory = tempfile::tempdir().expect("directory");
-    let options = cntryl_midge::OpenOptions::local(directory.path());
+    let options = cntryl_midge::OpenOptions::cloud_simulated(directory.path(), "bucket", "prefix")
+        .memory_budget(cntryl_midge::MemoryBudget::Bytes(16 * MIB));
     let engine = cntryl_midge::Engine::open(options.build().expect("options")).expect("engine");
     engine.create_column_family("cf_1").expect("family 1");
     let mut broker = Broker::with_store(Arc::new(engine), &[1], |sink| sink);
     let tx = broker.begin(1, 7, ROUTE, 1);
-    let value = vec![7; 4 * MIB];
-    for key in 0..18_u8 {
-        broker
-            .put(1, 7, tx, ROUTE, (&[key], &value))
-            .expect("72 MiB of PUTs");
-    }
+    let value = vec![7; 2 * MIB];
+    broker
+        .put(1, 7, tx, ROUTE, (b"key", &value))
+        .expect("2 MiB in one PUT");
 
     // Act
     let commit = broker.commit(1, 7, tx, ROUTE);
