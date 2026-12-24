@@ -50,7 +50,9 @@ walk matching metadata ranges and read resource history a page at a time.
 provided visitor. Chunks for a resource carry the same exclusive watermark.
 Returning an error from the visitor stops capture and releases the storage
 snapshot. Each chunk includes only events readable at capture time, including
-the normal expiration rules.
+the normal expiration rules. An event keeps its body, metadata and
+discriminator, so a filtered read of the restored history finds the same
+events.
 
 `Runtime::capture_stream_snapshot` assembles the versioned JSON artifact for
 small exports. It enforces a 64 MiB in-memory capture budget. Use the visitor for
@@ -62,9 +64,18 @@ to 64 events and 2 MiB, giving normal broker work a turn between batches. Each
 batch checks the expected resource offset and preserves the resource's
 deletion fence across the restore. A competing append or DROP can make a
 later batch fail, so quiesce writers to the destination scope when restoring
-an artifact. Replay assigns new offsets. The response reports
-completed resources and the record count committed in the resource that
-failed. Earlier successful batches stay committed.
+an artifact. The response reports completed resources and the record
+count committed in the resource that failed. Earlier successful batches stay committed.
+
+Restore appends the events as new ones. Replay assigns new offsets, and
+`created_at` becomes the time of the restore, because the artifact does not
+hold the original one. An event with a time to live starts it again. An
+application that needs the original time should keep it in the event.
+
+The discriminator is an optional field of a record. Older artifacts do not have
+it, and they restore without discriminators: the values are not in the
+artifact. Fitz 0.5.4 and earlier reject an artifact in which any event has a
+discriminator. They still accept one without discriminators.
 
 KV and Stream captures are separate operations and do not form one consistent
 cross-domain cut. These APIs are domain data movement primitives, not a

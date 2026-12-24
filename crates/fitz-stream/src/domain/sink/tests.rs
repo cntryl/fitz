@@ -484,5 +484,6 @@ mod metadata_heads;
 mod realm_reads;
 mod sink_dispatch;
 mod snapshot;
+mod snapshot_filters;
 mod tail_cursor;
 mod watermark_wiring;
