@@ -207,3 +207,65 @@ fn should_compact_in_the_next_tick_after_a_request_recovered_the_family() {
     // Assert
     assert_eq!((while_stuck > 1, left), (true, 0));
 }
+
+#[test]
+fn should_rarely_wait_in_a_tick_while_a_compaction_is_stuck() {
+    // Arrange: a recovered family with buckets to compact.
+    let timeout = Duration::from_millis(60);
+    let context = context_with_history(8);
+    on_actor(&context, move || late_writes::get_stuck_for(timeout));
+    let started = std::time::Instant::now();
+
+    // Act
+    for _ in 0..40 {
+        context.sink.run_maintenance_slice_for_tests(context.family);
+    }
+
+    // Assert: one wait, and one more for every further twenty timeouts.
+    let waits = inspect(&context, |_| late_writes::waits());
+    let further = started.elapsed().as_millis() / (20 * timeout).as_millis();
+    let allowed = 1 + usize::try_from(further).expect("a short test");
+    assert!((1..=allowed).contains(&waits), "{waits} of {allowed} waits");
+}
+
+#[test]
+fn should_try_a_compaction_that_fails_at_once_on_every_tick() {
+    // Arrange: every commit fails without a wait.
+    let context = context_with_history(8);
+    on_actor(&context, || late_writes::get_stuck_after(0));
+
+    // Act
+    for _ in 0..5 {
+        context.sink.run_maintenance_slice_for_tests(context.family);
+    }
+
+    // Assert
+    assert_eq!(inspect(&context, |_| late_writes::waits()), 5);
+}
+
+#[test]
+fn should_work_off_the_backlog_after_a_stuck_compaction_works_again() {
+    // Arrange
+    let context = context_with_history(8);
+    on_actor(&context, || {
+        late_writes::get_stuck_for(Duration::from_millis(60));
+    });
+    let while_stuck = tick(&context);
+    on_actor(&context, || {
+        late_writes::reject_queued();
+        late_writes::recover();
+    });
+    let started = std::time::Instant::now();
+
+    // Act
+    while tick(&context) > 0 {
+        assert!(started.elapsed() < Duration::from_secs(30), "no progress");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // Assert
+    let store = &context.sink.config.stream_store;
+    let fragments = store.fragments_by_bucket_for_tests(1);
+    assert!(while_stuck > 0);
+    assert!(fragments.values().all(|count| *count <= 8));
+}

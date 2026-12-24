@@ -1,20 +1,47 @@
-//! How a maintenance tick recovers a family that is not settled.
+//! How a maintenance tick uses storage that may be stuck.
 //!
-//! The recovery is a commit. While storage is stuck it blocks the thread until
-//! storage gives up, and with it every other family there. Ticks run once a
-//! second and go before client commands, so they must rarely wait.
+//! The recovery of a family that is not settled is a commit, and so is each
+//! compaction. While storage is stuck they block the thread until storage
+//! gives up, and with it every other family there. Ticks run once a second and
+//! go before client commands, so they must rarely wait.
 
 use super::model::StreamFamilyState;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-/// After a failed recovery, ticks leave the family alone for this many times
-/// as long as the recovery took. They wait at most a twentieth of the time.
+/// After a failed try, ticks pause it for this many times as long as it took.
+/// They wait for it at most a twentieth of the time.
 const PAUSE_FACTOR: u32 = 20;
+
+/// A compaction that failed sooner than this is tried again on the next tick:
+/// once a second, such tries take at most a twentieth of the time.
+const SLOW_COMPACTION: Duration = Duration::from_millis(50);
 
 /// When a tick may try again.
 #[derive(Default)]
 pub(super) struct TickRecovery {
     not_before: Option<Instant>,
+    compaction_not_before: Option<Instant>,
+}
+
+impl TickRecovery {
+    /// Whether ticks leave compaction alone for now.
+    pub(super) fn is_compaction_paused(&self) -> bool {
+        self.compaction_not_before
+            .is_some_and(|not_before| Instant::now() < not_before)
+    }
+
+    /// Pause compaction if the try that began at `started` failed slowly.
+    /// Returns the pause.
+    pub(super) fn pause_compaction_after(&mut self, started: Instant) -> Duration {
+        let took = started.elapsed();
+        let pause = if took < SLOW_COMPACTION {
+            Duration::ZERO
+        } else {
+            took * PAUSE_FACTOR
+        };
+        self.compaction_not_before = Some(Instant::now() + pause);
+        pause
+    }
 }
 
 impl StreamFamilyState {
