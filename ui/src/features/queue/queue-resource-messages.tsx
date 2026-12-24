@@ -23,10 +23,6 @@ export interface QueueResourceMessagesProps {
   readonly scopeLabel: string;
 }
 
-/**
- * Dead-letter and inflight message lists. These are data rows, so the page renders
- * this component only after the operator asks; creating it is what starts the reads.
- */
 function renderDeadLetterSection(
   query: DeepReadonly<ReturnType<typeof createQueueDeadLettersQuery>>,
   pending: DeepReadonly<DeadLetterAction> | null,
@@ -94,6 +90,10 @@ function renderInflightSection(
   );
 }
 
+/**
+ * Dead-letter and inflight message lists. These are data rows, so the page renders
+ * this component only after the operator asks; creating it is what starts the reads.
+ */
 export default function QueueResourceMessages({
   resourceRef,
   scopeLabel,

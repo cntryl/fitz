@@ -104,10 +104,6 @@ export interface KvRowsSectionProps {
   readonly transactions: boolean;
 }
 
-/**
- * Committed rows are data rows, so the page renders this section only after the
- * operator asks; creating it is what starts the read.
- */
 function renderRowsPager(
   { cursor, cursorTrail, limit, scope, startsWith, transactions }: Readonly<KvRowsSectionProps>,
   { hasMore, nextCursor }: { readonly hasMore: boolean; readonly nextCursor: string | null },
@@ -153,6 +149,10 @@ function renderRowsPager(
   );
 }
 
+/**
+ * Committed rows are data rows, so the page renders this section only after the
+ * operator asks; creating it is what starts the read.
+ */
 export function KvRowsSection({
   cursor,
   cursorTrail,
