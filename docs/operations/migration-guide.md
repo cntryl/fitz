@@ -195,6 +195,40 @@ need an update. Storage failures still answer `2006`.
 - The `fitz` program now rejects arguments it does not know instead of ignoring
   them and starting the broker.
 
+## Midge 0.11.3 to 0.11.4
+
+Stop the old broker cleanly and start the updated broker with the same storage
+configuration. Existing stores need no data conversion. Check these points first.
+The [Midge 0.11.4 changelog](https://github.com/cntryl/midge/blob/v0.11.4/CHANGELOG.md#0114---2026-12-23)
+has the details.
+
+- **Cloud databases that were salvaged before: back up before the first start.**
+  Fitz itself never salvages a database, so this concerns only those that were
+  opened with Midge's salvage mode by other means. The first start can add a field
+  to the write-ahead log catalog that Midge 0.11.3 refuses to read. To roll back,
+  restore that backup. Every other database can go back to 0.11.3 as it is.
+- **`GCS_HMAC_SECRET` must be the secret exactly as Google shows it.** Midge used
+  to decode it from base64 first. If you encoded the secret to make that work,
+  configure the original now. Otherwise every request to the bucket is refused.
+- **After a crash, a broker on local storage can take 30 seconds longer to
+  start.** It waits until the lease of the crashed process has expired
+  (`FITZ_STORAGE_LEASE_TTL_SECS`), as in cloud mode. A container that restarted
+  with the same process ID and host name used to take over at once, but so did a
+  second container that ran at the same time. `/livez` answers 200 meanwhile, and
+  `/startupz` and `/readyz` answer 503. Allow at least 60 seconds for startup. A
+  clean stop still releases the lease at once.
+- **With `FITZ_STORAGE_WRITER_GENERATION`, that broker exits instead of waiting**
+  and names `a newer deployment generation`. Your supervisor has to start it
+  again until the lease has expired. This is how cloud mode already works.
+- **A local database without its `wal` directory is refused.** The broker used to
+  start without the rows that were only in that log. Put the directory back, or
+  restore a backup.
+- **Local storage accepts transactions of more than 64 MiB.** With enough memory,
+  a KV COMMIT of that size used to answer `1006`.
+- **Storage spans changed.** Numbers such as `midge.batch.bytes` are now exported
+  as numbers and not as text, and `midge.cloud.bytes` counts all uploads. Adjust
+  trace filters and dashboards that use them.
+
 ## Admin path names
 
 - Admin reads and mutations decode each name in a path once. Encode names as

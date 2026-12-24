@@ -30,9 +30,12 @@ and links to the detailed procedures for each area.
 | `cloud` | Replacement across processes or hosts | Fitz uses a local cache and provider storage; readiness follows lease acquisition and recovery. |
 
 For cloud mode, configure one stable namespace/prefix per environment and a
-unique `FITZ_STORAGE_CACHE_PATH` per process. The storage writer lease defaults
-to a 30-second TTL. Graceful shutdown releases it; an ungraceful failure can
-make a replacement wait for lease expiry. A longer TTL extends that wait.
+unique `FITZ_STORAGE_CACHE_PATH` per process.
+
+The storage writer lease of `local` and `cloud` mode defaults to a 30-second TTL.
+Graceful shutdown releases it; an ungraceful failure can make a replacement, or
+the same container after its restart, wait for lease expiry. A longer TTL extends
+that wait.
 
 `FITZ_STORAGE_CLOUD_DURABILITY=background` is the default for broker-selected
 durable cloud writes; `strict` waits for provider acknowledgement for those

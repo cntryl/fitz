@@ -175,6 +175,14 @@ same position. This is a clean client wire break; older CREATE payloads are
 rejected and there is no negotiation shim. New writes use versioned rows that
 persist the mode.
 
+## Midge 0.11.4
+
+The update from `cntryl-midge` 0.11.3 to 0.11.4 keeps database FORMAT 9 and the
+existing Fitz row encodings. It requires no data conversion. The write-ahead log
+catalog of a cloud database that was salvaged can gain the field `set_aside`,
+which 0.11.3 refuses to read. See the [migration
+guide](../operations/migration-guide.md#midge-0113-to-0114) for the rollback.
+
 ## Midge 0.11.2
 
 The update from `cntryl-midge` 0.11.0 to 0.11.2 keeps database FORMAT 9
