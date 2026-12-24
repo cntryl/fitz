@@ -24,7 +24,7 @@ const signedIn: SessionState = {
 async function openFamilyPage() {
   document.body.innerHTML = '<div id="app"></div>';
   window.history.pushState({}, "", "/admin/7/queue");
-  const root = document.getElementById("app");
+  const root = document.querySelector<HTMLElement>("#app");
   if (!root) throw new Error("Missing test app root");
   await createSPA({
     root,
@@ -49,15 +49,23 @@ afterEach(() => {
 
 it("does not report a family as missing while the session loads", async () => {
   let finish!: (state: SessionState) => void;
-  session.load.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  session.load.mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
 
   const root = await openFamilyPage();
 
-  await vi.waitFor(() => expect(root.textContent).toContain("Loading available Route Families"));
+  await vi.waitFor(() => {
+    expect(root.textContent).toContain("Loading available Route Families");
+  });
   expect(root.textContent).not.toContain("Route Family not found");
 
   finish(signedIn);
-  await vi.waitFor(() => expect(root.textContent).toContain("Workspace content"));
+  await vi.waitFor(() => {
+    expect(root.textContent).toContain("Workspace content");
+  });
 });
 
 it("offers a retry instead of a 404 when the session cannot be loaded", async () => {
@@ -66,7 +74,9 @@ it("offers a retry instead of a 404 when the session cannot be loaded", async ()
 
   const root = await openFamilyPage();
 
-  await vi.waitFor(() => expect(root.textContent).toContain("Unable to load Route Families"));
+  await vi.waitFor(() => {
+    expect(root.textContent).toContain("Unable to load Route Families");
+  });
   expect(root.textContent).not.toContain("Route Family not found");
 
   const retry = [...root.querySelectorAll("button")].find((button) =>
@@ -74,5 +84,7 @@ it("offers a retry instead of a 404 when the session cannot be loaded", async ()
   );
   if (!retry) throw new Error("Missing retry button");
   click(retry);
-  await vi.waitFor(() => expect(root.textContent).toContain("Workspace content"));
+  await vi.waitFor(() => {
+    expect(root.textContent).toContain("Workspace content");
+  });
 });
