@@ -17,8 +17,10 @@ const MAX_VACATED_PLACES: usize = 64;
 /// the back once at most before its own turn. And only N places are in use,
 /// because those that arrive take over the places that were vacated last.
 ///
-/// When several clients reconnect between two occurrences, they take over their
-/// places in the order in which they connected.
+/// Nothing is promised to a client that reconnects. It normally gets its own place
+/// back if no other subscriber left or arrived between the same two occurrences.
+/// Otherwise it can get the place of another one, and have its next turn sooner or
+/// later.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct RoundRobinCursor {
     /// Counts places that went to the back.

@@ -20,8 +20,9 @@ send one of those forms before upgrading. See the
   definitions stay valid, and sending one again unchanged is accepted.
 - The first start moves stored fire times that are a few milliseconds off onto
   their minute. No client or operator action is needed.
-- Subscribers of a `single` schedule keep their turns when others disconnect or
-  reconnect. The order of turns can differ from that of older brokers.
+- Subscribers of a `single` schedule that stay connected keep their turns when
+  others disconnect or reconnect. The order of turns can differ from that of older
+  brokers.
 - In cloud mode, many large schedules that are due at once now fire. Older
   brokers could retry them forever and fire nothing else in their family.
 - If the start fails with `missing schedule body row`, see [Repair damaged
