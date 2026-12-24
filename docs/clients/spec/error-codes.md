@@ -130,7 +130,7 @@ before a request reaches a domain.
 | 2005 | BUSY | 5 | NOT_APPLIED | 2014 | |
 | 2006 | BACKEND | 6 | INDETERMINATE | 2012 | |
 | 2007 | TIMEOUT | 7 | INDETERMINATE | new | |
-| 2008 | BAD_REQUEST | 8 | NOT_APPLIED | new | |
+| 2008 | BAD_REQUEST | 8 | NOT_APPLIED | new | Includes a COMMIT without events and a batch over the size limit |
 | 2009 | NOT_FOUND | 9 | NOT_APPLIED | new | |
 | 2010 | UNSUPPORTED | 10 | NOT_APPLIED | new | |
 | 2050 | CONCURRENCY_CONFLICT | 0 | NOT_APPLIED | 2001 | `expected_offset` mismatch, an append invalidated by DROP, or DROP blocked by an active append session. An offset mismatch leaves the session open; a DROP fence invalidates it. |

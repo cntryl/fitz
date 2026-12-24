@@ -7,7 +7,8 @@ use fitz_core::runtime::routing::RouteFamily;
 
 use super::protocol::{
     CommitSessionResponse, GetMetadataResponse, IngestMetadata, PeekResponse, ReadResponse,
-    StreamDiscriminator, StreamFilterSet, StreamWriteMode, MAX_EVENT_SIZE,
+    StreamDiscriminator, StreamFilterSet, StreamWriteMode, ERR_BATCH_TOO_LARGE, ERR_EMPTY_BATCH,
+    MAX_EVENT_SIZE,
 };
 use super::store::{CommitRecordsParams, DropFence, EventPayload, StreamStore, StreamStoreError};
 
@@ -203,13 +204,13 @@ impl StreamActor {
             .staged_events
             .len()
             .checked_add(1)
-            .ok_or_else(|| "batch too large".to_string())?;
+            .ok_or_else(|| ERR_BATCH_TOO_LARGE.to_string())?;
         let next_total_bytes = session
             .total_bytes
             .checked_add(event_size)
-            .ok_or_else(|| "batch too large".to_string())?;
+            .ok_or_else(|| ERR_BATCH_TOO_LARGE.to_string())?;
         if next_event_count > limits.max_batch_events || next_total_bytes > limits.max_batch_bytes {
-            return Err("batch too large".to_string());
+            return Err(ERR_BATCH_TOO_LARGE.to_string());
         }
 
         session.total_bytes = next_total_bytes;
@@ -268,7 +269,7 @@ impl StreamActor {
 
         if session.staged_events.is_empty() {
             self.active_session = Some(session);
-            return Err("empty batch".to_string());
+            return Err(ERR_EMPTY_BATCH.to_string());
         }
 
         let Some(expected_offset) = session.expected_offset else {

@@ -23,6 +23,13 @@ Update clients to keep the requested offset when an exact resource page has no
 `last_area_offset`. See the [client replay
 contract](../clients/spec/notice-stream.md#client-replay-and-follow-contract).
 
+## Stream request errors that used to answer `2006`
+
+A COMMIT without events, a COMMIT with an invalid mode, and an APPEND over the
+batch limit now answer `2008`. A route that an operation cannot use answers
+`2002`. Nothing was applied in these cases. Clients that match on `2006` for
+them need an update. Storage failures still answer `2006`.
+
 ## Midge 0.11.0 to 0.11.2
 
 Stop the old broker cleanly and start the updated broker with the same storage

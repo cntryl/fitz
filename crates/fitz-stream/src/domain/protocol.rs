@@ -595,6 +595,14 @@ pub const ERR_STREAM_FILTER_UNSUPPORTED_VERSION: &str = "ERR_STREAM_FILTER_UNSUP
 pub const ERR_STREAM_FILTER_INVALID_PAYLOAD: &str = "ERR_STREAM_FILTER_INVALID_PAYLOAD";
 pub const ERR_READ_RESPONSE_TOO_LARGE: &str = "ERR_READ_RESPONSE_TOO_LARGE";
 pub const ERR_STREAM_TIMEOUT: &str = "ERR_STREAM_TIMEOUT:";
+/// COMMIT on an append session without events.
+pub const ERR_EMPTY_BATCH: &str = "empty batch";
+/// An APPEND that would take its session over the batch limits.
+pub const ERR_BATCH_TOO_LARGE: &str = "batch too large";
+/// BEGIN and LAST name one resource.
+pub const ERR_CONCRETE_ROUTE: &str = "stream append routes require concrete realm/area/resource";
+/// Ends the message for a route that uses one of the broker's own names.
+pub const ERR_RESERVED_NAME_SUFFIX: &str = " is reserved for internal broker use";
 /// `GET_METADATA` accepts a concrete route or an area/realm pattern only.
 pub const ERR_METADATA_ROUTE_SHAPE: &str =
     "stream metadata route must be concrete, {realm}/{area}/*, or {realm}/*/* (or {realm}/**)";
@@ -641,6 +649,17 @@ impl StreamClientError {
         Self::new(StreamClientErrorKind::Backend, message)
     }
 
+    /// The error for a request that could not be read. It never reached
+    /// storage, so it is a bad request unless its message says more.
+    #[must_use]
+    pub fn unreadable_request(message: String) -> Self {
+        let mut error = Self::from_message(message);
+        if error.kind == StreamClientErrorKind::Backend {
+            error.kind = StreamClientErrorKind::BadRequest;
+        }
+        error
+    }
+
     /// Recover the kind from a free-text domain error. Stream internals still
     /// report some conditions as strings; this is the one place that reads
     /// them, and `should_classify_every_known_stream_error_message` pins each
@@ -678,9 +697,13 @@ fn classify_stream_error_message(message: &str) -> StreamClientErrorKind {
         "session not found" => Kind::SessionNotFound,
         "concurrency conflict" => Kind::ConcurrencyConflict,
         "resource not found" => Kind::ResourceNotFound,
-        "route family mismatch" | ERR_METADATA_ROUTE_SHAPE => Kind::InvalidRoute,
+        "route family mismatch"
+        | ERR_METADATA_ROUTE_SHAPE
+        | ERR_CONCRETE_ROUTE
+        | super::route_grammar::STREAM_ROUTE_SHAPE_ERROR => Kind::InvalidRoute,
+        message if message.ends_with(ERR_RESERVED_NAME_SUFFIX) => Kind::InvalidRoute,
         "empty pattern" => Kind::InvalidSubscriptionPattern,
-        "event too large" => Kind::BadRequest,
+        "event too large" | ERR_EMPTY_BATCH | ERR_BATCH_TOO_LARGE => Kind::BadRequest,
         message if message.starts_with("invalid read ") || message.starts_with("read bound ") => {
             Kind::InvalidReadBound
         }
@@ -816,6 +839,18 @@ mod tests {
             ("resource not found", Kind::ResourceNotFound),
             ("empty pattern", Kind::InvalidSubscriptionPattern),
             ("event too large", Kind::BadRequest),
+            (ERR_EMPTY_BATCH, Kind::BadRequest),
+            (ERR_BATCH_TOO_LARGE, Kind::BadRequest),
+            ("write stall while flushing batch too large", Kind::Backend),
+            (ERR_CONCRETE_ROUTE, Kind::InvalidRoute),
+            (
+                crate::domain::route_grammar::STREAM_ROUTE_SHAPE_ERROR,
+                Kind::InvalidRoute,
+            ),
+            (
+                "area '$fitz' is reserved for internal broker use",
+                Kind::InvalidRoute,
+            ),
             (ERR_METADATA_ROUTE_SHAPE, Kind::InvalidRoute),
             ("invalid read limit 0", Kind::InvalidReadBound),
             ("read bound exceeds watermark", Kind::InvalidReadBound),

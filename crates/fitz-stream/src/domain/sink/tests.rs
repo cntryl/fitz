@@ -473,6 +473,7 @@ mod active_subscriptions;
 mod actor_retention;
 mod adversarial_drop;
 mod capacity;
+mod client_mistakes;
 mod commit_deadline;
 mod correctness;
 mod fault_injection;

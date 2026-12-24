@@ -2,7 +2,8 @@
 //! per-family actor lookup reads are executed against.
 
 use super::model::{StreamFamilyState, StreamReadExecution, StreamResourceScope};
-use crate::domain::protocol::ReadResponse;
+use crate::domain::protocol::{ReadResponse, ERR_CONCRETE_ROUTE, ERR_RESERVED_NAME_SUFFIX};
+use crate::domain::route_grammar::{classify_stream_route_shape, StreamRouteShape};
 use crate::domain::StreamActor;
 use fitz_core::runtime::routing::{route_triplet, Route, RouteFamily};
 
@@ -94,7 +95,7 @@ impl StreamFamilyState {
         route: &Route,
     ) -> Result<StreamResourceScope, String> {
         let parts =
-            route_triplet(route.as_str()).ok_or_else(|| "invalid stream route".to_string())?;
+            route_triplet(route.as_str()).ok_or_else(|| ERR_CONCRETE_ROUTE.to_string())?;
         if parts.realm.is_empty()
             || parts.area.is_empty()
             || parts.resource.is_empty()
@@ -102,19 +103,15 @@ impl StreamFamilyState {
             || parts.area.contains('*')
             || parts.resource.contains('*')
         {
-            return Err("stream append routes require concrete realm/area/resource".to_string());
+            return Err(ERR_CONCRETE_ROUTE.to_string());
         }
-        if parts.area == crate::domain::INTERNAL_REALM_SEGMENT {
-            return Err(format!(
-                "area '{}' is reserved for internal broker use",
-                crate::domain::INTERNAL_REALM_SEGMENT
-            ));
-        }
-        if parts.resource == crate::domain::INTERNAL_AREA_SEGMENT {
-            return Err(format!(
-                "resource '{}' is reserved for internal broker use",
-                crate::domain::INTERNAL_AREA_SEGMENT
-            ));
+        for (kind, name, reserved) in [
+            ("area", parts.area, crate::domain::INTERNAL_REALM_SEGMENT),
+            ("resource", parts.resource, crate::domain::INTERNAL_AREA_SEGMENT),
+        ] {
+            if name == reserved {
+                return Err(format!("{kind} '{reserved}'{ERR_RESERVED_NAME_SUFFIX}"));
+            }
         }
         Ok(StreamResourceScope {
             family: family_id,
@@ -282,10 +279,7 @@ impl StreamFamilyState {
         &mut self,
         request: StreamReadExecution<'_>,
     ) -> Result<Vec<u8>, String> {
-        use crate::domain::route_grammar::StreamRouteShape;
-
-        let shape =
-            crate::domain::route_grammar::classify_stream_route_shape(request.route.as_str())?;
+        let shape = classify_stream_route_shape(request.route.as_str())?;
         let (scope, realm, area, area_filter, resource_filter) = match &shape {
             StreamRouteShape::Resource { realm, area, .. } => {
                 (ReadScope::Resource, Some(*realm), Some(*area), None, None)
@@ -379,7 +373,7 @@ impl StreamFamilyState {
         route: &Route,
     ) -> Result<Vec<u8>, String> {
         let parts =
-            route_triplet(route.as_str()).ok_or_else(|| "invalid stream route".to_string())?;
+            route_triplet(route.as_str()).ok_or_else(|| ERR_CONCRETE_ROUTE.to_string())?;
         if parts.area == "*" || parts.resource == "*" {
             return Ok(Vec::new());
         }
@@ -398,8 +392,6 @@ impl StreamFamilyState {
         family_id: RouteFamily,
         route: &Route,
     ) -> Result<Vec<u8>, String> {
-        use crate::domain::route_grammar::{classify_stream_route_shape, StreamRouteShape};
-
         let family = family_id.as_u64();
         let head = match classify_stream_route_shape(route.as_str()) {
             Ok(StreamRouteShape::Resource { .. }) => None,
