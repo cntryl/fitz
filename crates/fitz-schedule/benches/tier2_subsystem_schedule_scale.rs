@@ -3,10 +3,11 @@
 use bytes::Bytes;
 use cntryl_stress::{stress, stress_main, ObservationDirection, ObservationUnit, StressContext};
 use fitz_core::runtime::routing::RouteFamily;
+use fitz_core::runtime::Router;
 use fitz_schedule::control::admin::AdminReadModel;
 use fitz_schedule::domain::protocol::Clock;
 use fitz_schedule::domain::{
-    ScheduleCreateEntry, ScheduleDeliveryMode, ScheduleMessage, ScheduleResponse,
+    ScheduleCreateEntry, ScheduleDeliveryMode, ScheduleDomain, ScheduleMessage, ScheduleResponse,
 };
 use fitz_schedule::testkit::create_write_heavy_bench_store_with_cfs;
 use fitz_schedule::testkit::domain_internals::{ScheduleActor, ScheduleStore};
@@ -47,10 +48,9 @@ unsafe impl GlobalAlloc for CountingAllocator {
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
-/// Bytes that dropping `value` gives back.
-fn bytes_released_by<T>(value: T) -> usize {
+fn bytes_released_by(release: impl FnOnce()) -> usize {
     let before = LIVE_BYTES.load(Ordering::Relaxed);
-    drop(value);
+    release();
     before.saturating_sub(LIVE_BYTES.load(Ordering::Relaxed))
 }
 
@@ -170,7 +170,8 @@ fn per_schedule(bytes: usize, count: usize) -> f64 {
     f64::from(whole)
 }
 
-/// Live heap per schedule in the family actor and in the admin model.
+/// Live heap per schedule in the family actor, and in the admin model that a
+/// starting broker fills.
 /// `* * * * *` is the expression whose parsed form used to be the largest.
 fn memory(ctx: &mut StressContext, name: &str, count: usize) {
     let clock = clock_at(CREATED_AT_MS);
@@ -180,10 +181,13 @@ fn memory(ctx: &mut StressContext, name: &str, count: usize) {
     let started = Instant::now();
     let actor = start(&store, &clock);
     let elapsed: Duration = started.elapsed();
+    let actor_bytes = bytes_released_by(|| drop(actor));
+
     let model = AdminReadModel::new();
-    model.replace_schedules(actor.admin_snapshot());
-    let model_bytes = bytes_released_by(model);
-    let actor_bytes = bytes_released_by(actor);
+    let domain = ScheduleDomain::new(store, Arc::new(Router::new()), model.clone());
+    domain.preload_persisted_families().expect("start");
+    assert_eq!(model.schedule_count(), count);
+    let model_bytes = bytes_released_by(|| model.replace_schedules(Vec::new()));
 
     ctx.parameter("schedules", count);
     ctx.record_external(name, elapsed, u64::try_from(count).expect("count"));
