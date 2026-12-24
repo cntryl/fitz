@@ -905,3 +905,40 @@ fn should_name_only_the_session_in_a_timeline_of_a_lease_without_an_owner_id() {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn should_percent_encode_names_in_an_inspection_hint() {
+    // Arrange
+    let hotspot = DiagnosticHotspot {
+        domain: "queue".to_string(),
+        realm: Some("prod east".to_string()),
+        area: Some("jobs+more".to_string()),
+        resource: Some("100%".to_string()),
+        operation: None,
+        family: None,
+        backlog: None,
+        inflight: None,
+        ready: None,
+        delayed: None,
+        dead_letters: None,
+        workers: None,
+        subscriptions: None,
+        owner_session: None,
+        worker_session: None,
+        snapshot: DiagnosticSnapshot::healthy(),
+    };
+
+    // Act
+    let endpoints: Vec<String> = hotspot
+        .suggested_queries()
+        .into_iter()
+        .map(|query| query.endpoint)
+        .collect();
+
+    // Assert
+    let resource = "inspect /api/v1/queue/realms/prod%20east/areas/jobs%2Bmore/resources/100%25";
+    assert_eq!(
+        endpoints,
+        [resource.to_string(), format!("{resource}/events")]
+    );
+}
