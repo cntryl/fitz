@@ -43,9 +43,16 @@ The number of queues that a wildcard RESERVE matches is not limited.
 A queue stays in memory while it is in use and for at least five minutes after
 that. Without a message it takes 2 to 5 KB, plus 16 bytes for each message of
 its last busy minute. Beyond the limit above, queues without a message leave
-memory earlier, so clients can use a new name for each job. The next message of
-such a queue reads it from storage again. Until then, the admin pages do not
-list it. Repeated COMPLETE and NACK requests still get the same answer.
+memory earlier, so many names do not fill the memory. The next message of such
+a queue reads it from storage again. Until then, the admin pages do not list
+it. Repeated COMPLETE and NACK requests still get the same answer.
+
+Applications should still use a fixed set of queue names, not one for each job
+or user. The number of names is not limited, but storage keeps a counter and an
+index row for every name that ever had a message, and nothing removes them. They
+take `2 x (realm + area + resource) + 56` bytes for each name, without the
+overhead of the storage (calculated): about 14 MB for 100,000 names of 40 bytes.
+The broker reads all of them before it is ready, so each start takes longer.
 
 The number of queues with a message in memory is not limited, so clients that
 leave messages in many names need memory for all of them: about 2 KB for each

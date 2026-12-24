@@ -7,6 +7,19 @@ can be lost in a crash; lost ACKs can cause redelivery and lost reservations can
 permit ID reuse. Only persisted backlog can recover. Producers must regenerate
 missing work, and consumers must tolerate duplicates.
 
+#### Queue names
+
+Use a fixed set of queue names, not one for each job or user. Put what differs
+into the message.
+
+Storage keeps two small rows for every name that ever had a message, also when
+the queue is empty: a counter, so that message IDs do not repeat, and an index
+row. They do not expire, and no command removes them. Their size is
+`2 x (realm + area + resource) + 56` bytes for each name, without the overhead
+of the storage (calculated). For 100,000 names of 40 bytes that is about 14 MB.
+The broker reads all these rows at each start, so the start gets slower with
+every name that was ever used.
+
 #### Retry limit and dead letters
 
 Set `FITZ_QUEUE_MAX_ATTEMPTS` to a positive `u32` integer to limit reservation
@@ -28,6 +41,13 @@ RESERVE returns an error and no worker gets the messages. The broker takes
 these attempts back once it knows the outcome. They still count if the write
 landed and the broker restarts, or the queue leaves memory, before the next
 RESERVE of the message.
+
+RESERVE moves a message that it cannot deliver to the DLQ first. If storage
+refuses that write or an expiry cleanup, RESERVE returns the live messages
+that it already has. If it has none, it returns ERR_BUSY instead of an empty
+answer. Nothing was reserved, and the client can retry. A RESERVE with a wait
+keeps waiting and returns ERR_BUSY if its last attempt was refused or its scan
+is incomplete when the wait ends.
 
 Dead-letter records and their attempt counts have the same best-effort
 persistence as other Queue state. Only transitions that reached persistent
@@ -282,7 +302,8 @@ usually ten seconds longer at most. Meanwhile:
   ERR_BUSY (4005). They changed nothing, so the client can retry.
 - EXTEND still works, and leases still end at their time.
 - A waiting RESERVE keeps waiting and is tried again when the queue opens. A
-  wildcard RESERVE takes messages from other queues.
+  wildcard RESERVE takes messages from other queues, but one that is running
+  while a queue closes stops there and returns what it has, or ERR_BUSY.
 - A RESERVE that finds no message returns ERR_BUSY instead of an empty answer,
   also when its wait ends, because the closed queue may have one.
 
@@ -504,7 +525,8 @@ Every operation includes route:
   - `wait_seconds=0` or omitted: Return empty immediately
   - `wait_seconds>0`: Block up to `wait_seconds` waiting for message
     - Returns as soon as message available. Waiting requests on the same queue are served in the order in which they arrived
-    - Returns empty if timeout expires
+    - Returns empty at the deadline if the queues were checked and no message was available.
+    - Returns ERR_BUSY if the last attempt encountered a storage refusal or the scan is incomplete.
 - Long polling pattern: Set `wait_seconds=30`, client loops
 
 #### Acceptance Tests

@@ -875,7 +875,8 @@ pub(crate) fn setup(
         .with_max_attempts(options.queue_max_attempts)
         .with_retention(options.queue_retention)
         .with_fast_flush_interval(options.queue_fast_flush_interval)
-        .with_metrics(metrics.clone()),
+        .with_metrics(metrics.clone())
+        .without_startup_list(),
     );
     register_domain_sink(DomainKind::Queue, router, queue_sink.clone());
 

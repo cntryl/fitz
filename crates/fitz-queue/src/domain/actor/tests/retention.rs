@@ -204,7 +204,7 @@ fn prepare_next_reservation(
 }
 
 #[test]
-fn should_restore_ungranted_reservations_after_expired_cleanup_commit_is_rejected() {
+fn should_grant_the_live_message_when_expired_cleanup_is_rejected() {
     // Arrange
     let clock = MockClock::new();
     let mut actor = retained_actor(&clock, Some(1), None);
@@ -225,9 +225,13 @@ fn should_restore_ungranted_reservations_after_expired_cleanup_commit_is_rejecte
     let response = actor.commit_reservation_batch(prepared);
 
     // Assert
-    assert!(response.is_err());
-    assert_eq!(actor.ready_len(), 2);
-    assert_eq!(actor.inflight.len(), 0);
+    let (messages, cleanup_failed) = response.unwrap();
+    assert!(cleanup_failed);
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].id, MessageId::new(2));
+    assert_eq!(messages[0].attempts, 1);
+    assert_eq!(actor.ready_len(), 1);
+    assert_eq!(actor.inflight.len(), 1);
     assert_eq!(
         actor
             .load_record_metadata_from_store(MessageId::new(2))
@@ -238,33 +242,33 @@ fn should_restore_ungranted_reservations_after_expired_cleanup_commit_is_rejecte
 }
 
 #[test]
-fn should_use_committed_attempts_after_recovering_a_rejected_expiry_cleanup() {
+fn should_keep_the_first_attempt_of_a_live_message_behind_a_failed_expiry_cleanup() {
     // Arrange
     let clock = MockClock::new();
     let mut actor = retained_actor(&clock, Some(1), None);
-    actor.max_attempts = Some(3);
-    actor.handle_send(Bytes::from_static(b"short"), None);
+    actor.max_attempts = Some(1);
+    actor.handle_send(Bytes::from_static(b"expired"), None);
     actor.handle_send_with_ttl(
-        Bytes::from_static(b"long"),
+        Bytes::from_static(b"live"),
         None,
         std::num::NonZeroU32::new(1),
     );
-    let prepared = vec![
-        prepare_next_reservation(&mut actor, &clock),
-        prepare_next_reservation(&mut actor, &clock),
-    ];
-    clock.advance(Duration::from_secs(1));
-    QueueActor::fail_next_redelivery_commit_for_tests();
-    assert!(actor.commit_reservation_batch(prepared).is_err());
-    actor.process_due_work();
+    let stalled = clock.clone();
+    super::super::recovery_store::QueueStore::during_next_commit_for_tests(move || {
+        stalled.advance(Duration::from_secs(1));
+        QueueActor::fail_next_redelivery_commit_for_tests();
+    });
 
     // Act
-    let response = actor.handle_receive_for_session(TEST_SESSION_ID, 30, Some(1));
+    let response = actor.handle_receive_for_session(TEST_SESSION_ID, 30, Some(2));
 
     // Assert
-    assert!(
-        matches!(response, QueueResponse::Received { messages } if messages.len() == 1 && messages[0].attempts == 2)
-    );
+    let QueueResponse::Received { messages } = response else {
+        panic!("reserve: {response:?}");
+    };
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].body, Bytes::from_static(b"live"));
+    assert_eq!(messages[0].attempts, 1);
 }
 
 #[test]
@@ -350,7 +354,7 @@ fn should_preserve_other_ready_messages_when_a_prepared_reservation_expires() {
     clock.advance(Duration::from_secs(1));
 
     // Act
-    let response = actor.commit_reservation_batch(vec![prepared]).unwrap();
+    let (response, _) = actor.commit_reservation_batch(vec![prepared]).unwrap();
 
     // Assert
     assert_eq!(response.len(), 0);
