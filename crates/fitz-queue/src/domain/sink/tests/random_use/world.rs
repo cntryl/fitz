@@ -249,7 +249,8 @@ impl World {
         for queue in &mut self.queues {
             queue.may_be_loaded = queue.had_expired;
         }
-        for message in self.messages.values() {
+        for message in self.messages.values_mut() {
+            message.may_count_more = self.plan.unconfirmed_commits;
             self.queues[message.queue].may_be_loaded |=
                 message.uncertain || !matches!(message.state, State::Gone);
         }
@@ -439,6 +440,7 @@ impl World {
                 id: Some(reserved.id),
                 state: State::Leased(lease),
                 uncertain: false,
+                deliveries: message.deliveries + 1,
                 ..message
             },
         );

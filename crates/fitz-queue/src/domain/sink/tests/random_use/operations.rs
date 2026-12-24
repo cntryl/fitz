@@ -169,6 +169,8 @@ impl World {
                 id: None,
                 state,
                 uncertain: answer == Answer::Unknown,
+                deliveries: 0,
+                may_count_more: false,
             },
         );
     }
@@ -373,6 +375,9 @@ impl World {
         let mut keys = self.keys.to_vec();
         keys.retain(|_| self.random.percent(50));
         self.note(format!("{} queues are idle", keys.len()));
+        for message in self.messages.values_mut() {
+            message.may_count_more |= self.plan.unconfirmed_commits;
+        }
         let sweeps = 1 + self.queues.len() / 32;
         let bench = self.bench();
         bench
@@ -473,6 +478,8 @@ impl World {
                     id: None,
                     state: State::ready_at(Instant::now()),
                     uncertain: false,
+                    deliveries: 0,
+                    may_count_more: false,
                 },
             );
         }

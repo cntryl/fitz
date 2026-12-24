@@ -123,6 +123,7 @@ impl QueueActor {
             ready_check_at: None,
             next_ready_shard: 0,
             records: HashMap::with_capacity_and_hasher(128, FxBuildHasher),
+            undelivered_attempts: HashMap::default(),
             record_cache_fifo: VecDeque::with_capacity(128),
             body_cache: HashMap::with_capacity_and_hasher(128, FxBuildHasher),
             body_cache_fifo: VecDeque::with_capacity(Self::BODY_CACHE_LIMIT),

@@ -23,7 +23,11 @@ after restart with a lower configured limit. EXTEND changes only the live
 visibility deadline. Disconnect and undelivered-response cleanup release the
 reservation; the next RESERVE increments attempts and checks the limit.
 Reservation counters are written in one best-effort transaction per RESERVE
-batch before live tokens are granted.
+batch before live tokens are granted. If storage does not confirm that write,
+RESERVE returns an error and no worker gets the messages. The broker takes
+these attempts back once it knows the outcome. They still count if the write
+landed and the broker restarts, or the queue leaves memory, before the next
+RESERVE of the message.
 
 Dead-letter records and their attempt counts have the same best-effort
 persistence as other Queue state. Only transitions that reached persistent

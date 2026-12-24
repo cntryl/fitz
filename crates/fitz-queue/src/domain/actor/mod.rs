@@ -620,6 +620,10 @@ pub struct QueueActor {
 
     /// Storage layout cache aligned with `records`.
 
+    /// Ready messages whose stored attempts can include one that no worker
+    /// got, with that count. See `undelivered_attempts.rs`.
+    undelivered_attempts: FastMap<MessageId, u32>,
+
     /// FIFO eviction order for the bounded metadata cache.
     record_cache_fifo: VecDeque<MessageId>,
 
@@ -711,6 +715,7 @@ mod retention_cleanup;
 mod startup_reconciliation;
 mod storage_keys;
 pub(crate) mod stored_summary;
+mod undelivered_attempts;
 
 #[cfg(test)]
 mod tests;

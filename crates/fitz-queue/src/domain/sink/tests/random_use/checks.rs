@@ -4,9 +4,11 @@ use super::super::client_bench::*;
 use super::super::*;
 use super::model::{Availability, State};
 use super::world::{World, LEASE_SECONDS};
+use crate::control::admin::QueueDeadLetter;
 use crate::domain::sink::model::ReserveSelector;
 use crate::domain::{MessageId, QueueActorLiveCounts};
 use std::collections::HashSet;
+use std::num::NonZeroU32;
 
 const TIME_TO_ANSWER: Duration = Duration::from_secs(20);
 
@@ -107,6 +109,7 @@ impl World {
         while !self.workers.is_empty() {
             self.disconnect(0);
         }
+        self.find_early_dead_letter();
         self.replay_dead_letters();
         if self.random.percent(30) {
             self.note("restart");
@@ -124,12 +127,22 @@ impl World {
         }
     }
 
-    /// Replay all dead letters that an operator can see. Returns whether there
-    /// were any.
-    ///
-    /// A RESERVE without confirmation counts as an attempt, so a message can
-    /// get here although no worker ever had it.
-    fn replay_dead_letters(&self) -> bool {
+    /// Only messages that workers got as often as the limit says are dead.
+    fn find_early_dead_letter(&self) {
+        let limit = self.plan.max_attempts.map_or(0, NonZeroU32::get);
+        for letter in self.dead_letters() {
+            let queue = self.queue_of(&route_of(&letter));
+            let mut candidates = self.messages.values().filter(|message| {
+                message.queue == queue && message.id.is_none_or(|id| id == letter.message_id)
+            });
+            if !candidates.any(|message| message.may_count_more || message.deliveries >= limit) {
+                self.fail(&format!("{letter:?} is dead before the limit"));
+            }
+        }
+    }
+
+    /// All dead letters that an operator can see.
+    fn dead_letters(&self) -> Vec<QueueDeadLetter> {
         let bench = self.bench();
         for key in self.keys.iter() {
             // Only queues in memory are listed.
@@ -144,11 +157,15 @@ impl World {
                 shown.len()
             ));
         }
+        shown
+    }
+
+    /// Replay all dead letters. Returns whether there were any.
+    fn replay_dead_letters(&self) -> bool {
+        let bench = self.bench();
+        let shown = self.dead_letters();
         for letter in &shown {
-            let route = format!(
-                "queue://{}/{}/{}",
-                letter.realm, letter.area, letter.resource
-            );
+            let route = route_of(letter);
             let key = &self.keys[self.queue_of(&route)];
             let id = MessageId::new(letter.message_id);
             if bench.sink.replay_dead_letter(key, id) != Ok(true) {
@@ -225,6 +242,13 @@ fn compare_listings(state: &QueueFamilyState, keys: &[QueueKey]) -> Result<(), S
         ));
     }
     Ok(())
+}
+
+fn route_of(letter: &QueueDeadLetter) -> String {
+    format!(
+        "queue://{}/{}/{}",
+        letter.realm, letter.area, letter.resource
+    )
 }
 
 /// No request waits for a queue that has a message.
