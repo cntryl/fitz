@@ -22,11 +22,21 @@ fn frame(bytes: usize) -> Bytes {
     Bytes::from(vec![0; bytes])
 }
 
+fn message(kind: u16, bytes: usize) -> Bytes {
+    let mut frame = vec![0; bytes];
+    frame[..2].copy_from_slice(&kind.to_be_bytes());
+    Bytes::from(frame)
+}
+
 /// The result of a worker, which must not be refused.
 fn rpc_response(bytes: usize) -> Bytes {
-    let mut frame = vec![0; bytes];
-    frame[..2].copy_from_slice(&303_u16.to_be_bytes());
-    Bytes::from(frame)
+    message(303, bytes)
+}
+
+/// Takes calls of 16 KiB for new workers of family 1 until one is refused.
+fn fill_with_calls(broker: &Arc<BrokerBudget>) -> Vec<Bytes> {
+    let call = || message(302, 16 * KIB);
+    std::iter::from_fn(|| session(broker, 1).outgoing(call(), |_| true).ok()).collect()
 }
 
 /// Fills the broker with required replies. One family alone gets only half of
@@ -451,4 +461,168 @@ async fn should_give_back_every_byte_once_however_requests_end() {
 async fn should_give_back_every_byte_once_however_replies_end() {
     // Arrange, Act, Assert
     use_from_many_threads(true).await;
+}
+
+#[test]
+fn should_keep_half_of_the_room_of_a_worker_for_its_replies() {
+    // Arrange
+    let worker = session(&broker(), 1);
+    let call = || message(302, 16 * KIB);
+
+    // Act
+    let expected = worker.has_room_for_call(16 * KIB);
+    let calls: Vec<_> = std::iter::from_fn(|| worker.outgoing(call(), |_| true).ok()).collect();
+    let expected_after = worker.has_room_for_call(16 * KIB);
+    let reply = worker.outgoing(frame(SESSION / 2), |_| true);
+
+    // Assert
+    assert_eq!(calls.len(), 2);
+    assert_eq!([expected, expected_after], [true, false]);
+    assert!(reply.is_ok());
+}
+
+/// Otherwise the calls of a family could keep out the responses that end them, and
+/// the responses the replies that they become.
+#[test]
+fn should_leave_room_for_responses_beside_calls_that_fill_a_family() {
+    // Arrange
+    let broker = broker();
+    let _calls = fill_with_calls(&broker);
+    let worker = session(&broker, 1);
+    let another_call = worker.has_room_for_call(16 * KIB);
+
+    // Act
+    let mut responses = Vec::new();
+    while let Ok(response) = session(&broker, 1).incoming(rpc_response(16 * KIB)) {
+        responses.push(response);
+    }
+    let reply = session(&broker, 1).outgoing(frame(SESSION), |_| true);
+
+    // Assert
+    assert!(!another_call);
+    assert_eq!(responses.len(), 144 / 16);
+    assert!(reply.is_ok());
+}
+
+#[test]
+fn should_take_a_cancellation_for_a_worker_when_everything_is_full() {
+    // Arrange
+    let broker = broker();
+    let worker = session(&broker, 1);
+    let _call = worker.outgoing(message(302, SESSION / 2), |_| true);
+    let _held = fill_to_the_ceiling(&broker);
+    let held = broker.held();
+
+    // Act
+    let cancellation = worker.outgoing(message(305, 33), |_| true);
+
+    // Assert
+    assert!(cancellation.is_ok());
+    assert_eq!(broker.held(), held);
+}
+
+#[tokio::test(start_paused = true)]
+async fn should_let_a_response_wait_until_others_free_their_room() {
+    // Arrange
+    let broker = broker();
+    let held = fill_to_the_ceiling(&broker);
+    let worker = session(&broker, 1);
+    let response = rpc_response(SESSION / 2);
+    let refused = worker.incoming(response.clone());
+    let free = async {
+        tokio::time::sleep(RESULT_PATIENCE / 2).await;
+        drop(held);
+    };
+
+    // Act
+    let (taken, ()) = tokio::join!(worker.incoming_later(&response), free);
+
+    // Assert
+    assert_eq!(refused.unwrap_err(), Full::Shared);
+    assert_eq!(taken, Some(response));
+}
+
+#[tokio::test(start_paused = true)]
+async fn should_give_up_on_a_response_that_finds_no_room_in_time() {
+    // Arrange
+    let broker = broker();
+    let _held = fill_to_the_ceiling(&broker);
+    let worker = session(&broker, 1);
+    let started = tokio::time::Instant::now();
+
+    // Act
+    let taken = worker.incoming_later(&rpc_response(SESSION / 2)).await;
+
+    // Assert
+    assert_eq!(taken, None);
+    assert!(started.elapsed() >= RESULT_PATIENCE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn should_refuse_a_request_without_letting_it_wait() {
+    // Arrange
+    let session = session(&broker(), 1);
+    let started = tokio::time::Instant::now();
+
+    // Act
+    let taken = session.incoming_later(&frame(SESSION / 2)).await;
+
+    // Assert
+    assert_eq!(taken, None);
+    assert_eq!(started.elapsed(), Duration::ZERO);
+}
+
+/// 18 workers alone could hold the 72 MiB of the family in calls they do not read.
+#[test]
+fn should_leave_room_for_a_call_beside_many_workers_that_do_not_read() {
+    // Arrange
+    const CALL: usize = 128 * KIB;
+    let limits = TransportLimits::for_message_limit(1024 * KIB);
+    let broker = Arc::new(BrokerBudget::new(limits));
+    let call = message(302, CALL);
+    let stuck: Vec<_> = (0..20).map(|_| session(&broker, 1)).collect();
+    let _unread: Vec<Vec<_>> = stuck
+        .iter()
+        .map(|worker| std::iter::from_fn(|| worker.outgoing(call.clone(), |_| true).ok()).collect())
+        .collect();
+    let unread_bytes = family_bytes(&broker, 1);
+    let healthy = session(&broker, 1);
+
+    // Act
+    let expected = healthy.has_room_for_call(CALL);
+    let taken = healthy.outgoing(call, |_| true);
+
+    // Assert
+    assert!(unread_bytes > 71 * 1024 * KIB);
+    assert_eq!([expected, taken.is_ok()], [true, true]);
+}
+
+/// Every response that waits tries again and again. Together they would take the
+/// room of the replies that have to leave before one of them fits.
+#[test]
+fn should_not_count_a_frame_in_its_family_while_there_is_no_room_for_it() {
+    // Arrange
+    let broker = broker();
+    let _held = fill_to_the_ceiling(&broker);
+    let worker = session(&broker, 1);
+    let response = rpc_response(SESSION / 2);
+    let trying = std::sync::atomic::AtomicBool::new(true);
+
+    // Act
+    let most = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for _ in 0..100_000 {
+                assert!(worker.incoming(response.clone()).is_err());
+            }
+            trying.store(false, SeqCst);
+        });
+        let mut most = 0;
+        while trying.load(SeqCst) {
+            most = most.max(family_bytes(&broker, 1));
+        }
+        most
+    });
+
+    // Assert
+    assert_eq!(most, 0);
 }

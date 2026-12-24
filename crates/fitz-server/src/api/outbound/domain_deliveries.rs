@@ -6,7 +6,7 @@
 //! domain response or notification into bytes and hand it back to the parent's
 //! single `send_encoded_frame` choke point.
 
-use super::{DeliveryError, SessionOutboundSink, OUTBOUND_BEST_EFFORT_RETRIES};
+use super::{DeliveryError, SessionOutboundSink, OUTBOUND_BEST_EFFORT_RETRIES, RPC_CALL_DELIVERY};
 use crate::protocol::wire3::extensions::{
     encode_payload, ExtensionDirection, ExtensionField, TRACE_CONTEXTS_FIELD_ID,
     TRACE_CONTEXT_FIELD_ID,
@@ -110,6 +110,18 @@ impl SessionOutboundSink {
             route = %delivery.request.route,
             "Outbound sink: encoding RPC worker request delivery"
         );
+        // The RPC domain offers a refused call again and again. Calls also leave half
+        // of the slots to replies and cancellations.
+        let slots = self.tx.max_capacity();
+        let free_slots = self.tx.capacity();
+        let bytes =
+            HEADER_LEN + crate::protocol::rpc_codec::worker_request_payload_len(&delivery.request);
+        if free_slots <= slots / 2 || !self.buffer_budget.has_room_for_call(bytes) {
+            return Err(DeliveryError::MailboxFull {
+                capacity: slots,
+                current_len: slots - free_slots,
+            });
+        }
         let encode_start = Self::encode_latency_start();
         let payload = crate::protocol::rpc_codec::encode_worker_request_payload(
             &delivery.request,
@@ -118,7 +130,7 @@ impl SessionOutboundSink {
         Self::observe_encode_latency(encode_start);
         self.send_delivery(
             delivery.session_id,
-            302,
+            RPC_CALL_DELIVERY,
             &payload,
             delivery.trace_context.as_deref(),
         )

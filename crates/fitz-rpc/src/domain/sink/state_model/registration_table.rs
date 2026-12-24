@@ -13,6 +13,9 @@ pub(in crate::domain::sink) struct RegistrationTable {
     wildcard_routes: SubscriptionIndex,
     by_session: HashMap<u64, HashSet<RpcWorkerKey>>,
     session_counts: HashMap<u64, SessionRegistrationCount>,
+    /// Workers whose outgoing queue had no room for a call. They get none until
+    /// they finish one or the next sweep tries again.
+    full_sessions: HashSet<u64>,
     next_id: RpcRegistrationId,
 }
 
@@ -31,6 +34,7 @@ impl RegistrationTable {
             wildcard_routes: SubscriptionIndex::new(),
             by_session: HashMap::new(),
             session_counts: HashMap::new(),
+            full_sessions: HashSet::new(),
             next_id: 1,
         }
     }
@@ -150,18 +154,57 @@ impl RegistrationTable {
         families
     }
 
+    /// Whether a registration has credit and its worker room for a call.
+    pub(in crate::domain::sink) fn is_available(&self, registration_id: RpcRegistrationId) -> bool {
+        self.get(registration_id).is_some_and(|registration| {
+            registration.is_available() && !self.full_sessions.contains(&registration.session_id)
+        })
+    }
+
+    pub(in crate::domain::sink) fn mark_full(&mut self, session_id: u64) {
+        self.full_sessions.insert(session_id);
+    }
+
+    /// Lets calls go to full workers again. Returns whether there were any.
+    pub(in crate::domain::sink) fn retry_full_sessions(&mut self) -> bool {
+        let any = !self.full_sessions.is_empty();
+        self.full_sessions.clear();
+        any
+    }
+
+    fn session_has_credit(&self, session_id: u64) -> bool {
+        self.by_session
+            .get(&session_id)
+            .into_iter()
+            .flatten()
+            .filter_map(|key| self.by_id.get(self.by_registration.get(key)?))
+            .any(RpcWorker::is_available)
+    }
+
+    /// Frees a slot of a registration, and shows that its worker still works.
+    /// Returns the family if calls that wait can go to that worker again. The slot
+    /// may do that for this registration, and an end of the full mark for each one
+    /// of the worker.
     pub(in crate::domain::sink) fn release_slot(
         &mut self,
         registration_id: RpcRegistrationId,
         latency_us: Option<u64>,
     ) -> Option<RouteFamily> {
-        let registration = self.get_mut(registration_id)?;
+        let registration = self.by_id.get_mut(&registration_id)?;
         let was_available = registration.is_available();
         if let Some(latency_us) = latency_us {
             registration.record_completion(latency_us);
         }
         registration.release_slot();
-        (!was_available && registration.is_available()).then_some(*registration.addr.family())
+        let has_credit = registration.is_available();
+        let family = *registration.addr.family();
+        let session_id = registration.session_id;
+        let takes_calls = if self.full_sessions.remove(&session_id) {
+            self.session_has_credit(session_id)
+        } else {
+            has_credit && !was_available
+        };
+        takes_calls.then_some(family)
     }
 
     pub(in crate::domain::sink) fn insert(
@@ -251,6 +294,7 @@ impl RegistrationTable {
             }
             if counts.total == 0 {
                 self.session_counts.remove(&session_id);
+                self.full_sessions.remove(&session_id);
             }
         }
         fitz_core::domains::subscription_state::record_registration_delta("rpc", false);

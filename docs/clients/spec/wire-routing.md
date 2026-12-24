@@ -916,7 +916,8 @@ queue, the transport closes explicitly: outstanding operation outcomes are
 unknown. Clients must verify effects or use application idempotency before
 retrying. Live domain notifications remain best effort and may be dropped
 without closing the session. An RPC call that does not fit a worker's outbound
-queue is refused to its caller with 6005, and the worker's session closes.
+queue waits in the broker for a worker with room, until its deadline. The worker's
+session stays open.
 
 A request whose route or payload is malformed receives an error from its domain
 and leaves the session open. There are four exceptions:

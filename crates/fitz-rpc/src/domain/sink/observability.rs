@@ -261,6 +261,11 @@ impl RpcFamilyRuntime<'_> {
     }
 
     pub(super) fn expire_timed_out_requests_at(&mut self, now: Instant) {
+        self.finish_timed_out_requests_at(now);
+        self.retry_full_workers();
+    }
+
+    fn finish_timed_out_requests_at(&mut self, now: Instant) {
         let cancellation_grace_period = self.core.cancellation_grace_period;
         let router = &self.core.router;
         let timeout_result = self.core.state.expire_timed_out_with_grace(

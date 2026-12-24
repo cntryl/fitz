@@ -39,57 +39,45 @@ async fn answers(caller: &mut TcpRpcConnector, calls: usize) -> Vec<(String, usi
     outcomes.into_iter().collect()
 }
 
-/// Sends large calls to a worker that does not read until one is refused.
-/// Returns how many calls were accepted, and the refusal.
-async fn fill_worker_queue(
-    server: &TestServer,
-    caller: &mut TcpRpcConnector,
-    route: &str,
-    credit: u32,
-) -> (usize, Vec<u8>) {
-    let body = vec![7; 1_000_000];
-    for accepted in 0..credit as usize {
+/// A full queue alone closes no worker. The time limit of writes does, once the
+/// worker takes nothing. Its running calls are lost, the waiting ones are not.
+#[tokio::test(flavor = "multi_thread")]
+async fn should_lose_only_the_running_calls_of_a_worker_that_stopped_reading() {
+    // Arrange
+    const CALLS: usize = 60;
+    let write_timeout = std::time::Duration::from_secs(3);
+    let server = TestServer::start_with_write_timeout(write_timeout);
+    let server = server.await.expect("start server");
+    let route = "rpc://pressure/service/upload";
+    let _stuck = subscribe(&server, route, 60).await;
+    let mut caller = TcpRpcConnector::connect(&server).await.expect("caller");
+    for sent in 0..CALLS {
         caller
-            .send_frame(&build_rpc_request(route, "", &body))
+            .send_frame(&build_rpc_request(route, "", &vec![7; 1_000_000]))
             .await
-            .expect("send call inside the worker's credit");
+            .expect("send call");
         // The broker also bounds what it buffers for the caller. One call at a
         // time keeps that limit out of this test.
-        while server.runtime.rpc_requests_pending() <= accepted {
-            if let Ok(refusal) = caller.recv_frame(20).await {
-                return (accepted, refusal);
-            }
+        while server.runtime.rpc_requests_pending() <= sent {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
         }
     }
-    panic!("the worker's outbound queue never filled");
-}
-
-/// Nothing else ends the session of a worker that stopped reading. It would keep
-/// its calls and the memory for them until they time out.
-#[tokio::test(flavor = "multi_thread")]
-async fn should_close_a_worker_whose_full_queue_cannot_take_a_call() {
-    // Arrange
-    const CREDIT: u32 = 60;
-    let server = TestServer::start().await.expect("start server");
-    let route = "rpc://pressure/service/upload";
-    let _stuck = subscribe(&server, route, CREDIT).await;
-    let mut caller = TcpRpcConnector::connect(&server).await.expect("caller");
 
     // Act
-    let (accepted, refusal) = fill_worker_queue(&server, &mut caller, route, CREDIT).await;
-    let ended = answers(&mut caller, accepted).await;
-    // The list of workers is refreshed a little after the session has ended.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !server.runtime.rpc_list_workers(None).is_empty() && std::time::Instant::now() < deadline
-    {
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    let workers = server.runtime.rpc_list_workers(None).len();
+    let mut healthy = subscribe(&server, route, 60).await;
+    let working = tokio::spawn(async move {
+        while let Ok(call) = healthy.recv_frame(30_000).await {
+            let call = parse_rpc_request_delivery(&call).expect("call");
+            let answer = build_rpc_response_delivery(call.correlation_id, 0, true, b"done");
+            healthy.send_frame(&answer).await.expect("answer");
+        }
+    });
+    let ended = answers(&mut caller, CALLS).await;
 
     // Assert
-    assert_eq!(outcome(&refusal), "6005");
-    assert_eq!(ended, [("6050".to_string(), accepted)]);
-    assert_eq!(workers, 0);
+    let outcomes: Vec<_> = ended.iter().map(|(outcome, _)| outcome.as_str()).collect();
+    assert_eq!(outcomes, ["6050", "ok"]);
+    working.abort();
 }
 
 /// Refuses more calls than the connection has slots, then fills every slot.
