@@ -63,6 +63,28 @@ fn should_count_earlier_deliveries_after_a_reserve_without_confirmation() {
     assert_eq!(left, [2, 2]);
 }
 
+/// The queue has so many messages that this one is no longer cached.
+#[test]
+fn should_not_count_an_undelivered_attempt_when_the_message_is_read_again() {
+    // Arrange
+    let (bench, client) = bench_with_attempt_limit(2);
+    bench.enqueue(&client, ROUTE, "work").expect("ENQUEUE");
+    reserve_without_confirmation(&bench, &client, true);
+    let key = bench.key(ROUTE);
+    bench
+        .sink
+        .inspect_family_for_tests(bench.family, move |state| {
+            let mut queue = state.actor_registry.get_mut(&key).expect("a loaded queue");
+            queue.actor.forget_cached_records_for_tests();
+        });
+
+    // Act
+    let deliveries = deliveries(&bench, &client);
+
+    // Assert
+    assert_eq!(deliveries, 2);
+}
+
 /// The queue is read again twice: after the RESERVE, and after an ENQUEUE that
 /// has nothing to do with the message.
 #[test]
