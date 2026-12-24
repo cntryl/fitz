@@ -377,11 +377,12 @@ fn wildcard_worker_behind_a_large_message(large_expires_in: Duration) -> (Bench,
     let store = crate::testkit::create_test_engine_with_cfs(vec![1]);
     let earlier = Bench::with_message_limit(store.clone(), 4_000);
     let key = earlier.key(ROUTE);
+    let written_ago = Duration::from_hours(1).checked_sub(large_expires_in);
     let mut writer = QueueActor::with_clock(
         key.family,
         key.clone(),
         earlier.sink.config.store.clone(),
-        Box::new(LateClock(Duration::from_hours(1) - large_expires_in)),
+        Box::new(LateClock(written_ago.expect("less than an hour"))),
         None,
         earlier.sink.config.dedup_store.clone(),
     );

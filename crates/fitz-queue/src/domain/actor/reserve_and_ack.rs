@@ -178,9 +178,6 @@ impl QueueActor {
                 ReserveWireBudgetDecision::Skip => continue,
                 decision => {
                     budget_exhausted = decision == ReserveWireBudgetDecision::Stop;
-                    if budget_exhausted && prepared.is_empty() {
-                        self.refused_head = Some(id);
-                    }
                     break;
                 }
             };
@@ -272,6 +269,9 @@ impl QueueActor {
             crate::domain::protocol::RESERVED_MESSAGE_WIRE_OVERHEAD_BYTES
                 .saturating_add(body_bytes);
         if smallest_possible_message_wire_bytes <= empty_response_message_budget {
+            if message_wire_bytes > empty_response_message_budget {
+                self.refused_head = Some(id);
+            }
             return ReserveWireBudgetDecision::Stop;
         }
         if self.divert_ready_or_log(id, DlqReason::ReserveResponseTooLarge, now_epoch_ms) {

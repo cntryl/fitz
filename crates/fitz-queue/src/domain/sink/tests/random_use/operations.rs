@@ -467,7 +467,7 @@ impl World {
             return;
         }
         self.queues[queue].may_hold_expired = true;
-        self.queues[queue].had_expired = true;
+        self.had_expired.insert(queue);
         self.queues[queue].may_be_loaded = true;
         if let Some((number, body)) = live {
             self.messages.insert(
