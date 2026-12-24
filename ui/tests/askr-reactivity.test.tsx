@@ -14,12 +14,12 @@ afterEach(() => {
 
 it("keeps a focused row attached to its record and uses its refreshed value", () => {
   // Arrange
-  type Row = { id: string; value: string };
+  type Row = Readonly<{ id: string; value: string }>;
   const columns: DataTableColumn<Row>[] = [
     { id: "value", header: "Value", cellComponent: ({ row }) => <button>{row.value}</button> },
   ];
   const getKey = (row: Row) => row.id;
-  const onRowClick = vi.fn();
+  const onRowClick = vi.fn<() => void>();
   const view = render(() => {
     const rows = state([
       { id: "a", value: "First" },
@@ -45,7 +45,7 @@ it("keeps a focused row attached to its record and uses its refreshed value", ()
     );
   });
   try {
-    const second = view.root.querySelectorAll("td button")[1] as HTMLButtonElement;
+    const second = view.root.querySelectorAll<HTMLButtonElement>("td button")[1];
     second.focus();
 
     // Act

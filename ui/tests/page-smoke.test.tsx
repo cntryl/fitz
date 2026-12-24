@@ -1,3 +1,4 @@
+import { inSequence } from "./sequence";
 import { describe, expect, it } from "vite-plus/test";
 import { cleanupApp } from "@askrjs/askr/boot";
 import { mockQuery } from "@askrjs/askr/testing";
@@ -156,7 +157,7 @@ describe("admin page smoke tests", () => {
         },
       ];
 
-      for (const page of noticeHierarchyRoutes) {
+      await inSequence(noticeHierarchyRoutes, async (page) => {
         const { default: Component } = await page.module();
         const root = await mountRoute(page.path, page.routePath, Component);
 
@@ -165,9 +166,9 @@ describe("admin page smoke tests", () => {
 
         cleanupApp(root);
         document.body.innerHTML = "";
-      }
+      });
 
-      for (const page of scheduleHierarchyRoutes) {
+      await inSequence(scheduleHierarchyRoutes, async (page) => {
         const { default: Component } = await page.module();
         const root = await mountRoute(page.path, page.routePath, Component);
 
@@ -176,9 +177,9 @@ describe("admin page smoke tests", () => {
 
         cleanupApp(root);
         document.body.innerHTML = "";
-      }
+      });
 
-      for (const page of pages) {
+      await inSequence(pages, async (page) => {
         const { default: Component } = await page.module();
         const root = await mountRoute(page.path, page.routePath, Component);
 
@@ -189,14 +190,14 @@ describe("admin page smoke tests", () => {
 
         cleanupApp(root);
         document.body.innerHTML = "";
-      }
+      });
     },
     PAGE_SMOKE_TIMEOUT_MS,
   );
   it(
     "renders all domain overviews with the shared frame contract",
     async () => {
-      for (const page of domainOverviews) {
+      await inSequence(domainOverviews, async (page) => {
         const { default: Component } = await page.module();
 
         const root = await mountRoute(page.path, page.routePath, Component);
@@ -221,14 +222,14 @@ describe("admin page smoke tests", () => {
 
         cleanupApp(root);
         document.body.innerHTML = "";
-      }
+      });
     },
     PAGE_SMOKE_TIMEOUT_MS,
   );
   it(
     "renders progressive realm, area, and resource inventories",
     async () => {
-      for (const page of domainOverviews) {
+      await inSequence(domainOverviews, async (page) => {
         const { default: Component } = await page.module();
         const routeVariants = [
           { path: page.path, routePath: page.routePath },
@@ -236,7 +237,7 @@ describe("admin page smoke tests", () => {
           { path: `${page.path}/default/ops`, routePath: `${page.routePath}/{realm}/{area}` },
         ];
 
-        for (const routeVariant of routeVariants) {
+        await inSequence(routeVariants, async (routeVariant) => {
           resetQueries();
           const root = await mountRoute(routeVariant.path, routeVariant.routePath, Component);
           const text = root.textContent ?? "";
@@ -260,8 +261,8 @@ describe("admin page smoke tests", () => {
 
           cleanupApp(root);
           document.body.innerHTML = "";
-        }
-      }
+        });
+      });
     },
     PAGE_SMOKE_TIMEOUT_MS,
   );
@@ -332,7 +333,7 @@ describe("admin page smoke tests", () => {
     mocks.queryStates.noticeOperationRows = mockQuery(noticeOperationRows, queryOptions());
   });
   it("renders domain overview loading states consistently", async () => {
-    for (const page of domainOverviews) {
+    await inSequence(domainOverviews, async (page) => {
       // Arrange
       resetQueries();
       mocks.queryStates[page.inventoryKey] = mockQuery.loading(queryOptions());
@@ -354,6 +355,6 @@ describe("admin page smoke tests", () => {
 
       cleanupApp(root);
       document.body.innerHTML = "";
-    }
+    });
   });
 });

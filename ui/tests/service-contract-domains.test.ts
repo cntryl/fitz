@@ -2,8 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 import { serviceContractMocks } from "./service-contract/setup";
 
 const mocks = serviceContractMocks();
-const params = (value: Record<string, unknown>) => ({ params: value });
-const paramsQuery = (paramsValue: Record<string, unknown>, query: Record<string, unknown>) => ({
+const params = (value: Readonly<Record<string, unknown>>) => ({ params: value });
+const paramsQuery = (
+  paramsValue: Readonly<Record<string, unknown>>,
+  query: Readonly<Record<string, unknown>>,
+) => ({
   params: paramsValue,
   query,
 });
@@ -505,9 +508,9 @@ describe("service endpoint contracts", () => {
       status: 200,
       data: { entries: [{ resource: "default" }], next_after: null },
     };
-    mocks.apiv1.listKvInventory.mockImplementationOnce(async () => {
+    mocks.apiv1.listKvInventory.mockImplementationOnce(() => {
       window.history.pushState({}, "", "/admin/8/kv");
-      return realms;
+      return Promise.resolve(realms);
     });
 
     window.history.pushState({}, "", "/admin/7/kv");

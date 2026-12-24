@@ -5,7 +5,7 @@ import { kvRows, streamResource } from "./page-smoke/fixtures";
 
 const mocks = pageSmokeMocks();
 
-function linkQuery(root: Element, label: string) {
+function linkQuery(root: Pick<Element, "querySelectorAll">, label: string) {
   const link = Array.from(root.querySelectorAll("a")).find(
     (anchor) => anchor.textContent?.trim() === label,
   );

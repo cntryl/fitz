@@ -266,9 +266,7 @@ describe("admin page smoke tests", () => {
     );
     expect(root.querySelector(".resource-raw")).toBeTruthy();
 
-    const filter = root.querySelector(
-      'input[aria-label="Filter metrics"]',
-    ) as HTMLInputElement | null;
+    const filter = root.querySelector<HTMLInputElement>('input[aria-label="Filter metrics"]');
     expect(filter).toBeTruthy();
 
     if (filter) {
@@ -279,7 +277,7 @@ describe("admin page smoke tests", () => {
       expect(queueShortcut).toBeTruthy();
       queueShortcut?.click();
       await new Promise<void>((resolve) => {
-        queueMicrotask(() => resolve());
+        queueMicrotask(resolve);
       });
 
       expect(root.textContent).toContain("Showing 1 of 3 samples");
@@ -292,7 +290,7 @@ describe("admin page smoke tests", () => {
       expect(clearShortcut).toBeTruthy();
       clearShortcut?.click();
       await new Promise<void>((resolve) => {
-        queueMicrotask(() => resolve());
+        queueMicrotask(resolve);
       });
 
       expect(root.textContent).toContain("Showing 3 of 3 samples");
@@ -303,9 +301,7 @@ describe("admin page smoke tests", () => {
     const { default: MetricsPage } = await import("@/pages/app/metrics");
 
     const root = await mountRoute("/admin/1/metrics?q=rpc", "/admin/{family}/metrics", MetricsPage);
-    const filter = root.querySelector(
-      'input[aria-label="Filter metrics"]',
-    ) as HTMLInputElement | null;
+    const filter = root.querySelector<HTMLInputElement>('input[aria-label="Filter metrics"]');
 
     expect(filter?.value).toBe("rpc");
     expect(root.textContent).toContain("Showing 1 of 3 samples");

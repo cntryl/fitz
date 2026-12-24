@@ -1,3 +1,4 @@
+import { inSequence } from "./sequence";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cleanupApp } from "@askrjs/askr/boot";
 import { click, mockQuery, submit, type } from "@askrjs/askr/testing";
@@ -95,7 +96,7 @@ describe("admin page smoke tests", () => {
       },
     ];
 
-    for (const page of pages) {
+    await inSequence(pages, async (page) => {
       // Arrange
       const { default: Component } = await page.module();
 
@@ -111,7 +112,7 @@ describe("admin page smoke tests", () => {
 
       cleanupApp(root);
       document.body.innerHTML = "";
-    }
+    });
   });
 
   it("creates no data-row query until the operator asks for rows", async () => {
@@ -133,14 +134,18 @@ describe("admin page smoke tests", () => {
     ].map((factory) => vi.mocked(factory));
     for (const factory of factories) factory.mockClear();
     const pages = [
-      ["@/pages/app/queue-resource", "/admin/1/queue/default/ops/primary", "queue"],
-      ["@/pages/app/kv-resource", "/admin/1/kv/default/ops/primary", "kv"],
-      ["@/pages/app/stream-resource", "/admin/1/stream/default/ops/primary", "stream"],
+      [() => import("@/pages/app/queue-resource"), "/admin/1/queue/default/ops/primary", "queue"],
+      [() => import("@/pages/app/kv-resource"), "/admin/1/kv/default/ops/primary", "kv"],
+      [
+        () => import("@/pages/app/stream-resource"),
+        "/admin/1/stream/default/ops/primary",
+        "stream",
+      ],
     ] as const;
 
     // Act
-    for (const [module, path, domain] of pages) {
-      const { default: Component } = await import(module);
+    await inSequence(pages, async ([load, path, domain]) => {
+      const { default: Component } = await load();
       const root = await mountRoute(
         path,
         `/admin/{family}/${domain}/{realm}/{area}/{resource}`,
@@ -148,7 +153,7 @@ describe("admin page smoke tests", () => {
       );
       cleanupApp(root);
       document.body.innerHTML = "";
-    }
+    });
 
     // Assert
     expect(factories.map((factory) => factory.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0]);
@@ -184,9 +189,8 @@ describe("admin page smoke tests", () => {
 
     // Assert
     expect(secondary).toEqual(["delayed", "inflight", "subscriptions"]);
-    expect(
-      table?.querySelector('th[data-column-id="dead-lettered"]')?.hasAttribute("data-priority"),
-    ).toBe(false);
+    const deadLettered = table?.querySelector<HTMLElement>('th[data-column-id="dead-lettered"]');
+    expect("priority" in deadLettered!.dataset).toBe(false);
     expect(
       table?.querySelector('tbody td[data-column-id="route"] .domain-row-detail')?.textContent,
     ).toMatch(/^Delayed \S+ · In flight \S+ · Live subscriptions \S+$/u);
@@ -299,7 +303,7 @@ describe("admin page smoke tests", () => {
     const exactKeyForm = root.querySelector<HTMLInputElement>("#kv-exact-key")?.closest("form");
     if (exactKeyForm) submit(exactKeyForm);
     await new Promise<void>((resolve) => {
-      queueMicrotask(() => resolve());
+      queueMicrotask(resolve);
     });
 
     expect(root.textContent).toContain("Exact key result");
@@ -507,7 +511,7 @@ describe("admin page smoke tests", () => {
 
     replay?.click();
     await new Promise<void>((resolve) => {
-      queueMicrotask(() => resolve());
+      queueMicrotask(resolve);
     });
 
     expect(root.textContent).toContain("Replay dead-letter message?");

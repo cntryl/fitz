@@ -93,14 +93,26 @@ beforeEach(() => {
     status: 200,
     data: { areas: [{ area: "ops" }] },
   });
-  mocks.apiv1.listKvInventory.mockImplementation(async ({ query }) => ({
-    ok: true,
-    status: 200,
-    data: {
-      entries: [{ resource: query.area ? "primary" : query.realm ? "ops" : "default" }],
-      next_after: null,
-    },
-  }));
+  mocks.apiv1.listKvInventory.mockImplementation(
+    ({ query }: Readonly<{ query: Readonly<{ area?: string; realm?: string }> }>) =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        data: {
+          entries: [
+            {
+              resource:
+                (query.area ?? "") === ""
+                  ? (query.realm ?? "") === ""
+                    ? "default"
+                    : "ops"
+                  : "primary",
+            },
+          ],
+          next_after: null,
+        },
+      }),
+  );
   mocks.apiv1.listKvResources.mockResolvedValue({
     ok: true,
     status: 200,

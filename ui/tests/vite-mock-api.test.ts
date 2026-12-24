@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import { mockFitzResponse } from "../dev/mock-api";
 import { domains } from "../dev/mock-api/fixtures";
+import { at, listAt, textAt } from "./json";
 
-function jsonBody(response: ReturnType<typeof mockFitzResponse>) {
+function jsonBody(response: Readonly<ReturnType<typeof mockFitzResponse>>): unknown {
   if (!response) {
     throw new Error("Expected mock response");
   }
@@ -14,8 +15,23 @@ function scopedRouteParts(route: string) {
   return route.replace(/^[a-z]+:\/\//u, "").split("/");
 }
 
-function laneStates(body: { lanes: { id: string; state: string }[] }) {
-  return Object.fromEntries(body.lanes.map((lane) => [lane.id, lane.state]));
+function laneStates(body: unknown) {
+  return Object.fromEntries(
+    listAt(body, "lanes").map((lane) => [textAt(lane, "id"), textAt(lane, "state")]),
+  );
+}
+
+function everyAt(body: unknown, path: readonly string[], test: (entry: unknown) => boolean) {
+  const entries = listAt(body, ...path);
+  return entries.length > 0 && entries.every((entry) => test(entry));
+}
+
+function metricValue(body: unknown, name: string) {
+  const sample = listAt(body, "samples").find((entry) => at(entry, "name") === name);
+
+  const value = at(sample, "value");
+  if (typeof value !== "number") throw new TypeError(`Expected a number for metric ${name}`);
+  return value;
 }
 
 describe("Vite mock API", () => {
@@ -44,7 +60,9 @@ describe("Vite mock API", () => {
       );
 
       // Assert
-      for (const resource of body.resources) {
+      const resources = listAt(body, "resources");
+      expect(resources.length, domain).toBeGreaterThan(0);
+      for (const resource of resources) {
         for (const field of fields.has)
           expect(resource, `${domain}.${field}`).toHaveProperty(field);
         for (const field of fields.lacks)
@@ -63,8 +81,8 @@ describe("Vite mock API", () => {
     );
 
     // Assert
-    expect(body.observations[0]).toHaveProperty("pending_handoffs");
-    expect(body.observations[0]).toHaveProperty("delivery_mode");
+    expect(at(body, "observations", 0)).toHaveProperty("pending_handoffs");
+    expect(at(body, "observations", 0)).toHaveProperty("delivery_mode");
   });
 
   it("returns typed structured family metrics", () => {
@@ -72,9 +90,9 @@ describe("Vite mock API", () => {
 
     expect(response?.status).toBe(200);
     const body = jsonBody(response);
-    expect(body.scope).toBe("family");
-    expect(body.family).toBe(2);
-    expect(body.samples).toEqual(
+    expect(at(body, "scope")).toBe("family");
+    expect(at(body, "family")).toBe(2);
+    expect(at(body, "samples")).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ name: "fitz_queue_messages_pending", kind: "gauge" }),
       ]),
@@ -85,10 +103,10 @@ describe("Vite mock API", () => {
     const features = jsonBody(mockFitzResponse("GET", "/api/v1/features"));
     const session = jsonBody(mockFitzResponse("GET", "/api/v1/session"));
 
-    expect(features.route_families).toEqual([]);
-    expect(features.admin_auth_mode).toBe("protected");
-    expect(features.admin_auth_required).toBe(true);
-    expect(session.route_families).toEqual(["1", "2", "3", "4", "5"]);
+    expect(at(features, "route_families")).toEqual([]);
+    expect(at(features, "admin_auth_mode")).toBe("protected");
+    expect(at(features, "admin_auth_required")).toBe(true);
+    expect(at(session, "route_families")).toEqual(["1", "2", "3", "4", "5"]);
   });
 
   it("returns not found for family-scoped endpoints outside the provisioned set", () => {
@@ -96,7 +114,7 @@ describe("Vite mock API", () => {
       const response = mockFitzResponse("GET", path);
 
       expect(response?.status).toBe(404);
-      expect(jsonBody(response).error).toBe("Route family is not provisioned");
+      expect(at(jsonBody(response), "error")).toBe("Route family is not provisioned");
     }
   });
 
@@ -122,9 +140,9 @@ describe("Vite mock API", () => {
     );
     const body = jsonBody(response);
 
-    expect(body.realm).toBe("acme");
-    expect(body.area).toBe("payments");
-    expect(body.resources.length).toBeGreaterThan(1);
+    expect(at(body, "realm")).toBe("acme");
+    expect(at(body, "area")).toBe("payments");
+    expect(listAt(body, "resources").length).toBeGreaterThan(1);
   });
 
   it("returns operation metadata for operation-domain inventory routes", () => {
@@ -135,7 +153,7 @@ describe("Vite mock API", () => {
       );
       const body = jsonBody(response);
 
-      expect(body.resources[0].operation).toBe("ReconcileInvoice");
+      expect(at(body, "resources", 0, "operation")).toBe("ReconcileInvoice");
     }
   });
 
@@ -143,47 +161,49 @@ describe("Vite mock API", () => {
     const topology = jsonBody(mockFitzResponse("GET", "/api/v1/2/topology"));
 
     for (const domain of ["notice", "rpc", "schedule"]) {
-      const lane = topology.lanes.find((entry: { id: string }) => entry.id === domain);
-      const route = lane.top_scoped_resources[0].scope.route;
+      const lane = listAt(topology, "lanes").find((entry) => at(entry, "id") === domain);
+      const route = textAt(lane, "top_scoped_resources", 0, "scope", "route");
 
       expect(scopedRouteParts(route)).toHaveLength(4);
-      expect(lane.top_scoped_resources[0].scope.operation).toBe("ReconcileInvoice");
+      expect(at(lane, "top_scoped_resources", 0, "scope", "operation")).toBe("ReconcileInvoice");
     }
 
     const noticeDeliveries = jsonBody(mockFitzResponse("GET", "/api/v1/2/notice/deliveries"));
 
-    expect(scopedRouteParts(noticeDeliveries.observations[0].route)).toHaveLength(4);
+    expect(scopedRouteParts(textAt(noticeDeliveries, "observations", 0, "route"))).toHaveLength(4);
   });
+});
 
+describe("Vite mock API route family scenarios", () => {
   it("makes Route Family 1 completely idle", () => {
     const stats = jsonBody(mockFitzResponse("GET", "/api/v1/1/stats"));
     const topology = jsonBody(mockFitzResponse("GET", "/api/v1/1/topology"));
     const sessions = jsonBody(mockFitzResponse("GET", "/api/v1/1/sessions"));
     const metrics = jsonBody(mockFitzResponse("GET", "/api/v1/1/metrics"));
 
-    expect(stats.broker).toEqual(
+    expect(at(stats, "broker")).toEqual(
       expect.objectContaining({
         connections: 0,
         messages_per_second: 0,
         sessions: 0,
       }),
     );
-    expect(stats.diagnostics.incident_summary).toEqual(
+    expect(at(stats, "diagnostics", "incident_summary")).toEqual(
       expect.objectContaining({
         status: "healthy",
         title: "Idle Route Family",
       }),
     );
     expect(Object.values(laneStates(topology))).toEqual(domains.map(() => "quiet"));
-    expect(topology.connections.items).toEqual([]);
-    expect(topology.session_groups).toEqual([]);
-    expect(sessions.sessions).toEqual([]);
-    expect(metrics.samples.every((sample: { value: number }) => sample.value === 0)).toBe(true);
+    expect(at(topology, "connections", "items")).toEqual([]);
+    expect(at(topology, "session_groups")).toEqual([]);
+    expect(at(sessions, "sessions")).toEqual([]);
+    expect(everyAt(metrics, ["samples"], (sample) => at(sample, "value") === 0)).toBe(true);
 
     for (const domain of domains) {
       const inventory = jsonBody(mockFitzResponse("GET", `/api/v1/1/${domain}/realms`));
 
-      expect(inventory.realms).toEqual([]);
+      expect(at(inventory, "realms")).toEqual([]);
     }
   });
 
@@ -197,19 +217,17 @@ describe("Vite mock API", () => {
       ),
     );
 
-    expect(stats.diagnostics.incident_summary.title).toBe("Healthy activity");
-    expect(domains.map((domain) => stats.domains[domain].diagnostics.severity)).toEqual(
-      domains.map(() => "informational"),
-    );
+    expect(at(stats, "diagnostics", "incident_summary", "title")).toBe("Healthy activity");
+    expect(
+      domains.map((domain) => at(stats, "domains", domain, "diagnostics", "severity")),
+    ).toEqual(domains.map(() => "informational"));
     expect(Object.values(laneStates(topology))).toEqual(domains.map(() => "flowing"));
     expect(
-      topology.connections.items.every(
-        (connection: { state: string }) => connection.state === "flowing",
-      ),
+      everyAt(topology, ["connections", "items"], (entry) => at(entry, "state") === "flowing"),
     ).toBe(true);
-    expect(topology.diagnostics.hotspots).toEqual([]);
-    expect(topology.session_groups[0].sessions).toBeGreaterThan(0);
-    expect(deadLetters.messages).toEqual([]);
+    expect(at(topology, "diagnostics", "hotspots")).toEqual([]);
+    expect(at(topology, "session_groups", 0, "sessions")).toBeGreaterThan(0);
+    expect(at(deadLetters, "messages")).toEqual([]);
   });
 
   it("makes Route Family 3 a mix of healthy and unhealthy domains", () => {
@@ -225,49 +243,39 @@ describe("Vite mock API", () => {
       stream: "flowing",
     });
     expect(
-      topology.diagnostics.hotspots.map((hotspot: { domain: string }) => hotspot.domain),
+      listAt(topology, "diagnostics", "hotspots").map((hotspot) => at(hotspot, "domain")),
     ).toEqual(["queue", "lease", "rpc"]);
-    expect(topology.diagnostics.incident_summary.title).toBe("Mixed domain health");
+    expect(at(topology, "diagnostics", "incident_summary", "title")).toBe("Mixed domain health");
   });
 
   it("makes Route Family 4 unhealthy across every domain", () => {
     const topology = jsonBody(mockFitzResponse("GET", "/api/v1/4/topology"));
 
     expect(Object.values(laneStates(topology))).toEqual(domains.map(() => "pressure"));
-    expect(topology.diagnostics.hotspots).toHaveLength(domains.length);
+    expect(at(topology, "diagnostics", "hotspots")).toHaveLength(domains.length);
     expect(
-      topology.lanes.every(
-        (lane: { diagnostics: { severity: string } }) => lane.diagnostics.severity === "high",
-      ),
+      everyAt(topology, ["lanes"], (lane) => at(lane, "diagnostics", "severity") === "high"),
     ).toBe(true);
-    expect(topology.diagnostics.incident_summary.title).toBe("All domains unhealthy");
+    expect(at(topology, "diagnostics", "incident_summary", "title")).toBe("All domains unhealthy");
   });
 
   it("makes Route Family 5 a critical chaos state", () => {
     const unhealthyMetrics = jsonBody(mockFitzResponse("GET", "/api/v1/4/metrics"));
     const chaosMetrics = jsonBody(mockFitzResponse("GET", "/api/v1/5/metrics"));
     const topology = jsonBody(mockFitzResponse("GET", "/api/v1/5/topology"));
-    const metricValue = (body: { samples: { name: string; value: number }[] }, name: string) => {
-      const sample = body.samples.find((entry) => entry.name === name);
-
-      if (!sample) throw new Error(`Expected metric ${name}`);
-      return sample.value;
-    };
 
     expect(Object.values(laneStates(topology))).toEqual(domains.map(() => "blocked"));
     expect(
-      topology.connections.items.every(
-        (connection: { state: string }) => connection.state === "blocked",
-      ),
+      everyAt(topology, ["connections", "items"], (entry) => at(entry, "state") === "blocked"),
     ).toBe(true);
-    expect(topology.diagnostics.incident_summary).toEqual(
+    expect(at(topology, "diagnostics", "incident_summary")).toEqual(
       expect.objectContaining({
         severity: "critical",
         status: "stalled",
         title: "Route Family chaos",
       }),
     );
-    expect(topology.session_groups[0].sessions).toBe(8);
+    expect(at(topology, "session_groups", 0, "sessions")).toBe(8);
     expect(metricValue(chaosMetrics, "fitz_queue_messages_pending")).toBeGreaterThan(
       metricValue(unhealthyMetrics, "fitz_queue_messages_pending"),
     );

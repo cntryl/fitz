@@ -6,7 +6,7 @@ import type { RouteHandler } from "@askrjs/askr/router";
 import { mockQuery, mutationState, renderRoute, type RenderResult } from "@askrjs/askr/testing";
 
 const mocks = {
-  queryStates: {} as Record<string, Query<{}>>,
+  queryStates: {} as Record<string, Query<object>>,
   refresh: vi.fn(async () => {}),
   mutation: mutationState(),
 };
@@ -114,11 +114,13 @@ vi.mock("@/features/schedule/schedule-query", () => ({
 
 vi.mock("@/features/stream/stream-query", () => ({
   createStreamAreaQuery: () => mocks.queryStates.streamArea,
-  createStreamInventoryQuery: ({ area, realm }: { area?: string; realm?: string }) =>
+  createStreamInventoryQuery: ({ area, realm }: Readonly<{ area?: string; realm?: string }>) =>
     mocks.queryStates.streamInventory ??
     mockQuery(
       {
-        entries: [{ name: area ? "primary" : realm ? "ops" : "default" }],
+        entries: [
+          { name: (area ?? "") === "" ? ((realm ?? "") === "" ? "default" : "ops") : "primary" },
+        ],
         next_after: null,
       },
       queryOptions(),
@@ -311,7 +313,7 @@ export async function mountRoute(
   });
 
   await new Promise<void>((resolve) => {
-    queueMicrotask(() => resolve());
+    queueMicrotask(resolve);
   });
   return activeRender.root;
 }

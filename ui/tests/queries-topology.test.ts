@@ -173,10 +173,9 @@ describe("Data query layer", () => {
       generatedAt: "2026-05-21T13:10:10Z",
       lanes: topology.lanes.map((entry) =>
         entry.id === "queue"
-          ? {
-              ...entry,
+          ? Object.assign({}, entry, {
               counters: [{ key: "pressure", label: "Pressure", value: 8 }],
-            }
+            })
           : entry,
       ),
     };

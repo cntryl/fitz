@@ -1,3 +1,4 @@
+import { inSequence } from "./sequence";
 import { describe, expect, it } from "vite-plus/test";
 import { cleanupApp } from "@askrjs/askr/boot";
 import { click, mockQuery } from "@askrjs/askr/testing";
@@ -65,7 +66,7 @@ describe("admin domain inventory smoke tests", () => {
   });
 
   it("renders domain overview error states with page-specific framing", async () => {
-    for (const page of domainOverviews) {
+    await inSequence(domainOverviews, async (page) => {
       resetQueries();
       mocks.queryStates[page.inventoryKey] = mockQuery.error(
         new Error(page.errorText),
@@ -81,7 +82,7 @@ describe("admin domain inventory smoke tests", () => {
 
       cleanupApp(root);
       document.body.innerHTML = "";
-    }
+    });
   });
   it("shows scoped lease waiters without inferring root health from counters", async () => {
     mocks.queryStates.inventory = mockQuery(
@@ -272,7 +273,7 @@ describe("admin domain inventory smoke tests", () => {
     expect(root.textContent).not.toContain("Read p95 ms");
   });
   it("renders domain overviews with empty resource inventories", async () => {
-    for (const page of domainOverviews) {
+    await inSequence(domainOverviews, async (page) => {
       resetQueries();
 
       if (page.inventoryKey === "queueInventory") {
@@ -305,7 +306,7 @@ describe("admin domain inventory smoke tests", () => {
 
       cleanupApp(root);
       document.body.innerHTML = "";
-    }
+    });
   });
   it("renders lease empty states at each hierarchy scope", async () => {
     const { default: LeasePage } = await import("@/pages/app/lease");

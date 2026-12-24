@@ -52,7 +52,7 @@ const incident = {
   },
 };
 
-function lane(id: string, title: string, state: string, counters: unknown[]) {
+function lane(id: string, title: string, state: string, counters: readonly unknown[]) {
   return { id, title, state, counters, diagnostics: {} };
 }
 

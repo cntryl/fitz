@@ -1,3 +1,4 @@
+import { inSequence } from "./sequence";
 import { describe, expect, it } from "vite-plus/test";
 import { cleanupApp } from "@askrjs/askr/boot";
 import { click, mockQuery } from "@askrjs/askr/testing";
@@ -220,7 +221,7 @@ describe("admin domain detail smoke tests", () => {
       (button) => button.textContent?.trim() === "Run now",
     );
     expect(runNowButton).toBeTruthy();
-    click(runNowButton as HTMLButtonElement);
+    click(runNowButton!);
     const text = root.textContent ?? "";
     expect(text).toContain("Run schedule now?");
     expect(text).toContain("live matching subscriptions");
@@ -315,7 +316,7 @@ describe("admin domain detail smoke tests", () => {
       },
     ] as const;
 
-    for (const page of cases) {
+    await inSequence(cases, async (page) => {
       resetQueries();
       mocks.queryStates[page.key] = mockQuery.error(
         new Error(`${page.key} unavailable`),
@@ -331,7 +332,7 @@ describe("admin domain detail smoke tests", () => {
 
       cleanupApp(root);
       document.body.innerHTML = "";
-    }
+    });
   });
   it("renders Stream hierarchy routes and committed resource records", async () => {
     const { default: StreamPage } = await import("@/pages/app/stream");

@@ -1,3 +1,4 @@
+import { inSequence } from "./sequence";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { cleanupApp, createSPA } from "@askrjs/askr/boot";
 import { createRouteRegistry, group, type RouteHandler, route } from "@askrjs/askr/router";
@@ -55,22 +56,31 @@ async function mount(handler: RouteHandler, path = "/") {
     throw new Error("Missing test app root");
   }
 
+  const themed: RouteHandler = (params, context) => (
+    <ThemeScope defaultTheme="system" storageKey="fitz-admin-theme">
+      {handler(params, context)}
+    </ThemeScope>
+  );
   await createSPA({
     root,
     registry: createRouteRegistry(() => {
-      route(path, (params: Record<string, string>, context?: { signal: AbortSignal }) => (
-        <ThemeScope defaultTheme="system" storageKey="fitz-admin-theme">
-          {handler(params, context)}
-        </ThemeScope>
-      ));
+      route(path, themed);
     }),
   });
 
   await new Promise<void>((resolve) => {
-    queueMicrotask(() => resolve());
+    queueMicrotask(resolve);
   });
   return root;
 }
+
+const serverSearch = (text: string) => <p>Server answer for {text}</p>;
+
+const Workspace = () => (
+  <DomainPageFrame>
+    <section>Workspace</section>
+  </DomainPageFrame>
+);
 
 afterEach(() => {
   cleanupApp("app");
@@ -80,7 +90,7 @@ afterEach(() => {
 describe("shared UI polish contracts", () => {
   it("renders route-family loading, error, and empty states", async () => {
     const base: OperatorScopeSnapshot = {
-      retryRouteFamilies: vi.fn(),
+      retryRouteFamilies: vi.fn<() => void>(),
       routeFamilies: [],
       routeFamilyError: null,
       routeFamilyState: "loading",
@@ -89,7 +99,7 @@ describe("shared UI polish contracts", () => {
       selectedRouteFamilyId: "",
     };
 
-    for (const state of ["loading", "error", "empty"] as const) {
+    await inSequence(["loading", "error", "empty"] as const, async (state) => {
       const snapshot = {
         ...base,
         routeFamilyError: state === "error" ? new Error("Family lookup failed") : null,
@@ -108,14 +118,14 @@ describe("shared UI polish contracts", () => {
             ? "Family lookup failed"
             : "No Route Families available",
       );
-    }
+    });
   });
 
   it("uses the scoped URL as the only route-family selection state", async () => {
     const root = await mount(() => (
       <OperatorScope
         value={{
-          retryRouteFamilies: vi.fn(),
+          retryRouteFamilies: vi.fn<() => void>(),
           routeFamilies: [{ description: "Authorized family", id: "7", label: "Route Family 7" }],
           routeFamilyError: null,
           routeFamilyState: "ready",
@@ -180,7 +190,7 @@ describe("shared UI polish contracts", () => {
     const root = await mount(() => (
       <OperatorScope
         value={{
-          retryRouteFamilies: vi.fn(),
+          retryRouteFamilies: vi.fn<() => void>(),
           routeFamilies: [],
           routeFamilyError: null,
           routeFamilyState: "empty",
@@ -205,7 +215,7 @@ describe("shared UI polish contracts", () => {
     const root = await mount(() => (
       <OperatorScope
         value={{
-          retryRouteFamilies: vi.fn(),
+          retryRouteFamilies: vi.fn<() => void>(),
           routeFamilies: [{ description: "Provisioned family", id: "1", label: "Route Family 1" }],
           routeFamilyError: null,
           routeFamilyState: "ready",
@@ -254,13 +264,13 @@ describe("shared UI polish contracts", () => {
   });
 
   it("clears route search through the owning URL-query callback", async () => {
-    const onSearchChange = vi.fn();
+    const onSearchChange = vi.fn<() => void>();
     const root = await mount(() => (
       <main>
         <PureDomainResourceInventoryTable
           domain="notice"
           emptyDescription="No routes"
-          onRowOpen={vi.fn()}
+          onRowOpen={vi.fn<() => void>()}
           onSearchChange={onSearchChange}
           rowHref={() => "/admin/1/notice/default/ops/primary"}
           rows={[{ area: "ops", realm: "default", resource: "primary" }]}
@@ -276,7 +286,6 @@ describe("shared UI polish contracts", () => {
 
   it("asks the server instead of filtering the loaded rows", async () => {
     // Arrange
-    const serverSearch = (text: string) => <p>Server answer for {text}</p>;
 
     // Act
     const root = await mount(() => (
@@ -284,8 +293,8 @@ describe("shared UI polish contracts", () => {
         <DomainDrilldownTable<{ name: string }>
           emptyDescription="No routes"
           id="queue-inventory"
-          onRowOpen={vi.fn()}
-          onSearchChange={vi.fn()}
+          onRowOpen={vi.fn<() => void>()}
+          onSearchChange={vi.fn<() => void>()}
           primaryHeader="Route"
           primaryText={(row) => row.name}
           rowHref={(row) => `/admin/1/queue/${row.name}`}
@@ -339,7 +348,7 @@ describe("shared UI polish contracts", () => {
             busy: true,
             disabled: true,
             label: "Refresh queue",
-            onPress: vi.fn(),
+            onPress: vi.fn<() => void>(),
           }}
         />
       </main>
@@ -371,7 +380,7 @@ describe("shared UI polish contracts", () => {
   });
 
   it("renders a dedicated 404 for base and nested unavailable route families", async () => {
-    for (const path of ["/admin/6", "/admin/6/queue"]) {
+    await inSequence(["/admin/6", "/admin/6/queue"], async (path) => {
       const root = await mount(
         () => (
           <AppLayout>
@@ -393,7 +402,7 @@ describe("shared UI polish contracts", () => {
       expect(root.querySelector('nav[aria-label="Primary navigation"]')).toBeNull();
       expect(root.textContent).not.toContain("Workspace content");
       expect(document.title).toBe("Route Family not found · Fitz Admin");
-    }
+    });
   });
 
   it("exposes accessible shell controls and route-family navigation", async () => {
@@ -438,7 +447,7 @@ describe("shared UI polish contracts", () => {
 
     click(routeFamilySelector!);
     await new Promise<void>((resolve) => {
-      queueMicrotask(() => resolve());
+      queueMicrotask(resolve);
     });
 
     expect(document.body.textContent).toContain("Route Family 7");
@@ -454,11 +463,6 @@ describe("shared UI polish contracts", () => {
 
     if (!root) throw new Error("Missing test app root");
 
-    const Workspace = () => (
-      <DomainPageFrame>
-        <section>Workspace</section>
-      </DomainPageFrame>
-    );
     const registry = createRouteRegistry(() => {
       group({ layout: AppLayout }, () => {
         route("/admin/{family}", Workspace);
@@ -469,7 +473,7 @@ describe("shared UI polish contracts", () => {
     await createSPA({ root, registry });
     root.querySelector<HTMLButtonElement>('button[aria-label="Route Family selector"]')?.click();
     await new Promise<void>((resolve) => {
-      queueMicrotask(() => resolve());
+      queueMicrotask(resolve);
     });
     document.body
       .querySelector<HTMLButtonElement>('.operator-route-family-option[data-route-family="7"]')
@@ -495,14 +499,14 @@ describe("shared UI polish contracts", () => {
         '[aria-label="Primary navigation"] a[data-slot="sidebar-menu-button"]',
       ),
       (link) => link.getAttribute("href") ?? "",
-    ).sort((first, second) => first.localeCompare(second));
+    ).toSorted((first, second) => first.localeCompare(second));
     const expectedHrefs = [
       "/admin/7",
       "/admin/7/diagnostics",
       "/admin/7/metrics",
       "/admin/7/sessions",
       ...domainLinks.map((link) => `/admin/7/${link.segment}`),
-    ].sort((first, second) => first.localeCompare(second));
+    ].toSorted((first, second) => first.localeCompare(second));
 
     expect(sidebarHrefs).toEqual(expectedHrefs);
     expect(
@@ -664,7 +668,7 @@ describe("shared UI polish contracts", () => {
   });
 
   it("links operation-bearing inventory rows to their resource first", async () => {
-    for (const domain of ["notice", "schedule", "rpc"] as const) {
+    await inSequence(["notice", "schedule", "rpc"] as const, async (domain) => {
       const root = await mount(() => (
         <main>
           <DomainResourceInventoryTable
@@ -698,7 +702,7 @@ describe("shared UI polish contracts", () => {
       expect(
         root.querySelector(`a[href="/admin/1/${domain}/default/ops/primary/handoff"]`),
       ).toBeNull();
-    }
+    });
   });
 
   it("uses accessible icons instead of visible sort-state prose", async () => {
@@ -715,8 +719,8 @@ describe("shared UI polish contracts", () => {
               sortValue: () => 3,
             },
           ]}
-          onRowOpen={vi.fn()}
-          onSearchChange={vi.fn()}
+          onRowOpen={vi.fn<() => void>()}
+          onSearchChange={vi.fn<() => void>()}
           rowHref={() => "/admin/1/queue/default/ops/primary"}
           rows={[{ area: "ops", realm: "default", resource: "primary" }]}
           searchValue=""
@@ -732,7 +736,7 @@ describe("shared UI polish contracts", () => {
 
     click(sort!);
     await new Promise<void>((resolve) => {
-      queueMicrotask(() => resolve());
+      queueMicrotask(resolve);
     });
     expect(root.querySelector('button[aria-label="Sort by Ready, descending"]')).toBeTruthy();
   });

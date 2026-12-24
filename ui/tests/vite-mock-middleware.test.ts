@@ -8,7 +8,14 @@ describe("Vite mock API middleware", () => {
   const server = createServer();
   let origin: string;
 
-  function request(path: string, options?: RequestInit) {
+  function request(
+    path: string,
+    options?: Readonly<{
+      method?: string;
+      headers?: Readonly<Record<string, string>>;
+      body?: string;
+    }>,
+  ) {
     return fetch(`${origin}${path}`, { ...options, signal: AbortSignal.timeout(3000) });
   }
 
@@ -17,10 +24,10 @@ describe("Vite mock API middleware", () => {
       config: { logger: { info() {} } },
       middlewares: {
         use(handle) {
-          server.on("request", (request, response) => {
-            handle(request, response, () => {
-              response.statusCode = 404;
-              response.end("downstream middleware");
+          server.on("request", (incoming, outgoing) => {
+            handle(incoming, outgoing, () => {
+              outgoing.statusCode = 404;
+              outgoing.end("downstream middleware");
             });
           });
         },
@@ -30,7 +37,8 @@ describe("Vite mock API middleware", () => {
     server.listen(0, "127.0.0.1");
     await listening;
     const address = server.address();
-    if (!address || typeof address === "string") throw new Error("Expected an HTTP listening port");
+    if (address === null || typeof address === "string")
+      throw new Error("Expected an HTTP listening port");
     origin = `http://127.0.0.1:${address.port}`;
   });
 

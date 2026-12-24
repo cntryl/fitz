@@ -40,7 +40,7 @@ async function mountLayout(path: string, routePath = path) {
   });
 
   await new Promise<void>((resolve) => {
-    queueMicrotask(() => resolve());
+    queueMicrotask(resolve);
   });
   return root;
 }

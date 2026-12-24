@@ -28,23 +28,29 @@ const deadLetter = {
   resource: "jobs",
 };
 
+type Sent = Pick<Request, "method" | "url">;
+
 let rendered: RenderResult | null = null;
 
+function brokerAnswer(request: Sent) {
+  if (request.method === "DELETE") return Response.json({ success: true });
+  if (new URL(request.url).pathname.endsWith("/dead-letters")) {
+    return Response.json({ messages: [deadLetter], truncated: false });
+  }
+  return Response.json({ error: "not stubbed" }, { status: 404 });
+}
+
 function stubBroker() {
-  const requests: Request[] = [];
-  vi.stubGlobal("fetch", async (request: Request) => {
+  const requests: Sent[] = [];
+  vi.stubGlobal("fetch", (request: Sent) => {
     requests.push(request);
-    if (request.method === "DELETE") return Response.json({ success: true });
-    if (new URL(request.url).pathname.endsWith("/dead-letters")) {
-      return Response.json({ messages: [deadLetter], truncated: false });
-    }
-    return Response.json({ error: "not stubbed" }, { status: 404 });
+    return Promise.resolve(brokerAnswer(request));
   });
   return requests;
 }
 
 /** The names the broker was asked about, as its router reads them. */
-function requestedNames(requests: Request[], method = "GET") {
+function requestedNames(requests: readonly Sent[], method = "GET") {
   return requests
     .filter((request) => request.method === method)
     .map((request) => /\/resources\/([^/]+)/u.exec(new URL(request.url).pathname)?.[1])
@@ -52,11 +58,11 @@ function requestedNames(requests: Request[], method = "GET") {
     .map((segment) => decodeURIComponent(segment));
 }
 
-async function open(url: string, names: string[] = [], basePath?: string) {
+async function open(url: string, names: readonly string[] = [], basePath?: string) {
   document.body.innerHTML = '<div id="app"></div>';
   const inventory = {
     domain: "queue" as const,
-    realms: [{ realm: "default", areas: [{ area: "ops", resources: names }] }],
+    realms: [{ realm: "default", areas: [{ area: "ops", resources: [...names] }] }],
   };
   rendered = await renderRoute({
     container: document.querySelector("#app")!,
@@ -73,14 +79,14 @@ async function open(url: string, names: string[] = [], basePath?: string) {
         ));
         route(domainResourceRoutePath("queue"), QueueResourcePage);
       },
-      basePath ? { basePath } : undefined,
+      basePath === undefined ? undefined : { basePath },
     ),
     url,
   });
   return rendered.root;
 }
 
-function follow(root: Element, name: string) {
+function follow(root: Pick<Element, "querySelectorAll">, name: string) {
   const link = [...root.querySelectorAll("tbody a")].find(
     (anchor) => anchor.textContent === `queue://default/ops/${name}`,
   );
