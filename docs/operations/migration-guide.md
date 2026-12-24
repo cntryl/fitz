@@ -116,6 +116,33 @@ one.
 count one per call. They used to count every response chunk and registration as
 well, so expect lower values, and adjust alerts that use them.
 
+The outcome of a call is now counted when the call ends. It used to count as a
+success as soon as the broker had accepted it. Check dashboards and alerts that
+use these values:
+
+| Metric | Change |
+| --- | --- |
+| `fitz_rpc_success_total`, `success_total` in the RPC stats | Lower. A call that times out, loses its worker, is cancelled, or is still running no longer counts. A call counts when it ends, not when it starts. |
+| `fitz_rpc_failure_total`, `failure_total` in the RPC stats | Higher. Timeouts, lost workers, and calls that waited and were then refused now count, as do calls that a failed route family leaves behind or refuses. A stream that breaks off no longer counts as a success as well. |
+| `fitz_rpc_requests_total`, `requests_total` in the RPC stats | Slightly higher. Calls that are refused before they reach the RPC domain now count, and count as failures: no permission, a full family queue, a failed or late route family, or too many open requests on the connection. |
+| `fitz_rpc_latency_ms` | Higher. It covered only the time until a call was accepted. It now runs from the request to its final answer. |
+| Average latency of a worker, and the latency buckets in the RPC stats | Slightly higher under load. It now includes the time that a call waits before its route family handles it. |
+| `fitz_rpc_cancelled_total`, `cancelled_total` in the RPC stats | New. Calls whose caller cancelled them or disconnected. They are neither successes nor failures. |
+
+An error rate that looked healthy during timeouts or worker losses will now show
+them. Do not add `fitz_rpc_request_timeouts_total` to the failures, because they
+contain it. See [RPC call outcomes](observability.md#rpc-call-outcomes) for what
+each counter covers.
+
+`fitz_rpc_request_timeouts_total` and `fitz_rpc_backpressure_rejects_total`, and
+the same values in the RPC stats, now also count the calls that a stalled or full
+route family did not take, so they can be higher. A call that is refused because its
+connection has too many open requests raises neither.
+
+In the topology, a call without permission or one that cannot be read no longer
+marks the RPC lane as under pressure. Timeouts, missing capacity, calls without a
+worker, lost workers and failed route families still do.
+
 ## Stream clients that follow an empty or caught-up stream
 
 A READ that finds nothing now names the offset before `from_offset` as the last

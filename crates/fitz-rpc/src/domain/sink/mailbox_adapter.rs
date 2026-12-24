@@ -65,7 +65,7 @@ impl RpcFamilyRuntime<'_> {
         // response is still in flight. Streamed worker responses are correlated
         // by their own UUID and travel a different envelope, so they are
         // unaffected by this claim.
-        if envelope.source().is_none() || !envelope.try_claim_reply() {
+        if !self.claim_answer(envelope) || envelope.source().is_none() {
             tracing::debug!(
                 domain = "rpc",
                 session = meta.session_id,
@@ -112,6 +112,11 @@ impl RpcFamilyRuntime<'_> {
         code: u16,
         message: &'static str,
     ) {
+        // Ingress may have answered the call while this family was stalled.
+        if !self.claim_answer(envelope) {
+            return;
+        }
+
         #[cfg(test)]
         let response_ctx = {
             let mut response_encoder = crate::wire::payload_codec::PayloadEncoder::with_capacity(
