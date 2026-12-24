@@ -12,7 +12,7 @@ use fitz::protocol::error_codes::{decode_error_body, notice, protocol};
 use fitz::protocol::payload_codec::PayloadEncoder;
 use fitz::protocol::wire2::header::{decode_message, encode_message, HeaderFlags};
 use fitz_e2e::testkit::transport::generate_test_jwt;
-use fitz_e2e::testkit::TestServer;
+use fitz_e2e::testkit::{scaled_test_timeout, TestServer};
 use fixtures::transport::{
     build_connect_frame_with_jwt_and_capabilities, build_kv_begin, build_kv_commit,
     build_kv_get_batch, build_kv_put, build_lease_query, build_notice_publish,
@@ -111,6 +111,14 @@ fn acknowledged_publish(realm: &str, number: u64, payload: &[u8]) -> Vec<u8> {
         correlation,
         &body.finish(),
     )
+}
+
+/// The length and the byte of a payload that repeats one byte, instead of
+/// kilobytes in the message of a failed test.
+fn summary(payload: &[u8]) -> (usize, Option<u8>) {
+    let first = payload.first().copied();
+    let repeats = payload.iter().all(|byte| Some(*byte) == first);
+    (payload.len(), first.filter(|_| repeats))
 }
 
 async fn subscribe<C: NoticeConnector>(server: &TestServer, realm: &str) -> C {
@@ -229,8 +237,8 @@ async fn publish_without_pause(session_bytes: usize) {
 }
 
 /// The publisher itself also keeps its connection, and is served again as soon as
-/// its publishes have left the buffers.
-async fn query_after_publishes(publisher: &mut Tcp) {
+/// its publishes have left the buffers. Until then it can be told BUSY.
+async fn query_after_publishes(publisher: &mut impl NoticeConnector) {
     let request = build_lease_query(&format!("lease://{BUSY}/area/free"));
     publisher.send_frame(&request).await.expect("send");
     loop {
@@ -272,8 +280,8 @@ async fn deliver_beside_unread_notices<C: NoticeConnector>() {
     }
     let mut busy: C = connect(&server, BUSY).await;
     let mut quiet: C = connect(&server, QUIET).await;
-    let notice = publish(16 * KIB);
-    let deadline = Instant::now() + PATIENCE;
+    let notice = publish(32 * KIB);
+    let deadline = Instant::now() + scaled_test_timeout(PATIENCE);
     // The frames of a delivery do not fill the buffers to the last byte.
     while server.transport_bytes_held() < SHARED_BYTES - 32 * KIB {
         assert!(
@@ -281,7 +289,7 @@ async fn deliver_beside_unread_notices<C: NoticeConnector>() {
             "the unread notices fill the buffers"
         );
         busy.send_frame(&notice).await.expect("publish");
-        query_lease(&mut busy, BUSY).await;
+        query_after_publishes(&mut busy).await;
     }
     let bodies: Vec<_> = (0..6).map(|number| vec![number; 20 * KIB]).collect();
 
@@ -300,13 +308,16 @@ async fn deliver_beside_unread_notices<C: NoticeConnector>() {
     for reader in &mut readers {
         for _ in &bodies {
             let frame = reader.recv_frame(TIMEOUT_MS).await.expect("delivery");
-            received.push(parse_notice_delivery(&frame).expect("delivery").body);
+            received.push(summary(
+                &parse_notice_delivery(&frame).expect("delivery").body,
+            ));
         }
     }
 
     // Assert
     assert_eq!(codes, vec![0; bodies.len()]);
-    assert!(received == [bodies.clone(), bodies].concat());
+    let sent: Vec<_> = bodies.iter().map(|body| summary(body)).collect();
+    assert_eq!(received, sent.repeat(readers.len()));
     query_lease(&mut busy, BUSY).await;
     drop(unread);
     wait_until("nothing is held", || server.transport_bytes_held() == 0).await;
@@ -330,8 +341,8 @@ async fn store_value(server: &TestServer, realm: &str) {
     let route = format!("kv://{realm}/area/values");
     let mut writer: Tcp = connect(server, realm).await;
     let begin = build_kv_begin(&route, 1);
-    let begun = writer.request(&begin, TIMEOUT_MS).await.expect("BEGIN");
-    let tx = parse_kv_tx_id(&parse_kv_response(&begun).2).expect("transaction");
+    let opened = writer.request(&begin, TIMEOUT_MS).await.expect("BEGIN");
+    let tx = parse_kv_tx_id(&parse_kv_response(&opened).2).expect("transaction");
     let value = vec![7; VALUE_BYTES];
     for request in [
         build_kv_put(tx, &route, b"key", &value),
@@ -411,7 +422,9 @@ async fn should_serve_another_family_while_clients_read_none_of_their_kv_replies
         assert!(held < 3 * 1024 * KIB + 2 * VALUE_BYTES, "{held}");
         let value = quiet.request(&read_value(QUIET), TIMEOUT_MS).await;
         let value = value.expect("the session is still connected");
-        assert!(parse_kv_get_batch_response(&value) == [Some(vec![7; VALUE_BYTES])]);
+        let values = parse_kv_get_batch_response(&value);
+        let values: Vec<_> = values.iter().flatten().map(|v| summary(v)).collect();
+        assert_eq!(values, [(VALUE_BYTES, Some(7))]);
         let large = acknowledged_publish(QUIET, 0, &vec![7; 32 * KIB]);
         let answer = quiet.request(&large, TIMEOUT_MS).await;
         assert_eq!(code_of(&answer.expect("the session is still connected")), 0);
