@@ -68,7 +68,6 @@ impl ReservationBook {
 
     /// Let every waiting request look at all of its queues again.
     pub(super) fn restart_scans(&mut self) {
-        self.last_scan = None;
         for pending in &mut self.pending_reserves {
             pending.scan_unfinished = true;
         }
