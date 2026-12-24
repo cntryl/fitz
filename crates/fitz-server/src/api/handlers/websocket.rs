@@ -198,6 +198,9 @@ where
     use hyper_tungstenite::tungstenite::Message;
 
     let mut rejected = super::is_connect_rejected_frame(&first_frame);
+    // The sender copies a frame and drops it. Retain the reservations until the
+    // batch reaches the socket.
+    let mut retained_frames = vec![first_frame.clone()];
     ws_sender
         .feed(Message::Binary(first_frame))
         .await
@@ -208,6 +211,7 @@ where
             break;
         };
         rejected |= super::is_connect_rejected_frame(&frame);
+        retained_frames.push(frame.clone());
         ws_sender
             .feed(Message::Binary(frame))
             .await
@@ -811,6 +815,51 @@ mod tests {
                 Message::Binary(Bytes::from_static(b"third")),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn should_hold_the_room_of_websocket_frames_until_a_slow_client_reads() {
+        use crate::api::buffer_budget::{BrokerBudget, BufferBudget, TransportLimits};
+        use hyper_tungstenite::tungstenite::protocol::Role;
+
+        // Arrange
+        let limits = TransportLimits::for_message_limit(1024 * 1024);
+        let broker = Arc::new(BrokerBudget::new(limits));
+        let budget = BufferBudget::new(broker.clone());
+        budget.join_family(1);
+        let frame = || {
+            let bytes = Bytes::from(vec![7; 100 * 1024]);
+            budget.outgoing(bytes, |_| true).expect("room")
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        for _ in 0..3 {
+            tx.try_send(frame()).expect("queue frame");
+        }
+        let (server, client) = tokio::io::duplex(1024);
+        let mut server =
+            hyper_tungstenite::WebSocketStream::from_raw_socket(server, Role::Server, None).await;
+        let mut client =
+            hyper_tungstenite::WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        let mut batch = Box::pin(send_websocket_batch(&mut server, frame(), &mut rx, None));
+
+        // Act
+        let blocked = futures_util::poll!(&mut batch).is_pending();
+        let while_blocked = broker.held();
+        let read = async {
+            for _ in 0..4 {
+                futures_util::StreamExt::next(&mut client)
+                    .await
+                    .expect("message")
+                    .expect("frame");
+            }
+        };
+        let (sent, ()) = tokio::join!(batch, read);
+
+        // Assert
+        assert!(blocked);
+        assert!(while_blocked >= 256 * 1024, "{while_blocked}");
+        assert_eq!(sent, Ok(4));
+        assert_eq!(broker.held(), 0);
     }
 
     #[test]
