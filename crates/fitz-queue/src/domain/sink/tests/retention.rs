@@ -1,3 +1,4 @@
+use super::client_bench::*;
 use super::*;
 use crate::domain::{retention::QueueRetention, QueueActor};
 use crate::testkit::clock::MockClock;
@@ -163,4 +164,79 @@ fn should_wake_a_parked_reserve_behind_recovered_expired_heads() {
     assert_eq!(pending, 0);
     let response = receive_queue_frame(&mailbox, "woken reserve");
     assert_eq!(receive_response_first_message(&response).0, FIRST_LIVE_ID);
+}
+
+/// A clock that is behind the system clock.
+struct EarlierClock(Duration);
+
+impl fitz_core::runtime::clock::Clock for EarlierClock {
+    fn now_instant(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn now_epoch_ms(&self) -> u64 {
+        let behind_ms = u64::try_from(self.0.as_millis()).expect("milliseconds");
+        fitz_core::runtime::clock::SystemClock.now_epoch_ms() - behind_ms
+    }
+}
+
+/// After a restart, a queue is loaded, left alone and unloaded before its ten
+/// messages expire.
+fn unloaded_backlog_that_expired() -> Bench {
+    let left = Duration::from_secs(3);
+    let store = crate::testkit::create_test_engine_with_cfs(vec![1]);
+    let family = RouteFamily::new(1);
+    let mut writer = QueueActor::with_clock(
+        family,
+        QueueKey::from_route(family, &Route::new(ROUTE)).expect("queue key"),
+        store.clone(),
+        Box::new(EarlierClock(Duration::from_hours(1) - left)),
+        None,
+        crate::utils::idempotency::default_dedup_store(),
+    );
+    for _ in 0..10 {
+        let one_hour = std::num::NonZeroU32::new(1);
+        writer.handle_send_with_ttl(Bytes::from_static(b"old"), None, one_hour);
+    }
+    let written = Instant::now();
+    drop(writer);
+
+    let bench = Bench::on(store);
+    let client = bench.client(2);
+    // No message has this ID, so this only loads the queue.
+    bench.call(&client, COMPLETE, encode_queue_ack(ROUTE, 999_999, 1));
+    bench.sink.force_actor_idle_for_tests(bench.family, ROUTE);
+    bench.sweep(2);
+    assert!(bench.sink.actors_are_empty_for_tests());
+    assert_eq!(bench.sink.counts().ready, 10);
+
+    std::thread::sleep((written + left + Duration::from_millis(100)) - Instant::now());
+    bench.sweep(20);
+    bench
+}
+
+#[test]
+fn should_stop_counting_expired_messages_of_a_queue_that_left_memory() {
+    // Arrange
+    let expired = 0;
+
+    // Act
+    let bench = unloaded_backlog_that_expired();
+
+    // Assert
+    assert_eq!(bench.sink.counts().ready, expired);
+}
+
+#[test]
+fn should_not_announce_a_queue_whose_messages_expired_after_it_left_memory() {
+    // Arrange
+    let bench = unloaded_backlog_that_expired();
+    let watcher = bench.client(4);
+
+    // Act
+    bench.send(&watcher, SUBSCRIBE, encode_queue_watch(ANY));
+    bench.sweep(3);
+
+    // Assert
+    assert_eq!(watcher.notified_routes(), Vec::<String>::new());
 }

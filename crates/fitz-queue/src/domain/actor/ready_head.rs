@@ -23,6 +23,8 @@ impl QueueActor {
         if let Some(id) = self.ready.front().map(|entry| entry.id) {
             if let Some(record) = self.live_record(id) {
                 self.learn_ready_head(&record);
+                self.retention_schedule
+                    .schedule(id, record.retention_expires_at_ms);
             }
         }
         let oldest_delayed = self
