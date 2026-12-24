@@ -93,6 +93,7 @@ export default function StreamRecordsSection({
   const recordsQuery = createStreamRecordsQuery({ ...scope, discriminator, fromOffset, limit });
   const recordsWindow = recordsQuery.data;
   const records = recordsWindow?.records ?? [];
+  const nextOffset = recordsWindow?.has_more ? recordsWindow.next_cursor : undefined;
 
   return (
     <Block direction="column" gap="sm">
@@ -121,7 +122,13 @@ export default function StreamRecordsSection({
         />
       </Show>
       <Show when={recordsWindow && records.length === 0}>
-        <QueryEmptyState description="No committed stream records matched this offset and discriminator." />
+        <QueryEmptyState
+          description={
+            nextOffset
+              ? "No committed stream records matched on this page. Later records are on the next page."
+              : "No committed stream records matched this offset and discriminator."
+          }
+        />
       </Show>
       <Show when={records.length > 0}>
         <DomainDataSection
@@ -159,12 +166,12 @@ export default function StreamRecordsSection({
             Previous page
           </Link>
         </Show>
-        <Show when={recordsWindow?.has_more}>
+        <Show when={nextOffset}>
           <Button asChild>
             <Link
               href={recordsHref(scope, {
                 discriminator,
-                fromOffset: (records[records.length - 1]?.resource_offset ?? fromOffset) + 1,
+                fromOffset: Number(nextOffset),
                 limit,
               })}
             >

@@ -5629,7 +5629,7 @@ components:
           type: boolean
         next_cursor:
           type: string
-          description: Search continuation when the response or scan budget is reached.
+          description: Where to continue. The records of one resource set it when has_more is true, to the next from_offset as a decimal string. A page can be empty and still set it, because records that the discriminator filters out count toward the limit. Record search sets an opaque cursor when the response or scan budget is reached.
         records:
           type: array
           items:
