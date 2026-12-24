@@ -138,7 +138,7 @@ fn should_refuse_create_given_a_wildcard_inside_a_segment() {
 
     // Assert
     assert_eq!(replies, [Err(INVALID_TARGET); 6]);
-    assert!(harness.listed_routes().is_empty());
+    assert_eq!(harness.listed_routes(), [] as [String; 0]);
 }
 
 #[test]
@@ -156,7 +156,7 @@ fn should_refuse_a_whole_batch_given_a_wildcard_inside_a_segment() {
 
     // Assert
     assert_eq!(replies, [Err(INVALID_TARGET); 6]);
-    assert!(harness.listed_routes().is_empty());
+    assert_eq!(harness.listed_routes(), [] as [String; 0]);
 }
 
 #[test]
@@ -205,5 +205,5 @@ fn should_keep_a_stored_schedule_with_a_wildcard_working_after_a_restart() {
     assert_eq!(listed, [STORED]);
     assert_eq!(fired.msg_type.as_u16(), NOTIFY);
     assert_eq!(cancelled, Ok(()));
-    assert!(harness.listed_routes().is_empty());
+    assert_eq!(harness.listed_routes(), [] as [String; 0]);
 }
