@@ -428,7 +428,8 @@ Response (error):
   COMMIT or DROP on the resource is still unknown. That write may yet be
   applied, and a transaction that began before it would overwrite it unseen.
   The resource accepts writers again as soon as storage has either applied or
-  rejected the write. Reads are not refused, but may not show it yet.
+  rejected the write. Reads are not refused, but may not show it yet. While very
+  many outcomes are unknown, the answer can also concern another resource.
 - A ReadOnly BEGIN always succeeds next to a ReadWrite transaction, and reads
   the data committed before it began.
 
