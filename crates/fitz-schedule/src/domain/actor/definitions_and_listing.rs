@@ -46,6 +46,21 @@ impl ScheduleActor {
         }
     }
 
+    /// Whether the stored definition of `route` equals this one.
+    pub(crate) fn stores_definition(
+        &self,
+        route: &str,
+        cron: &str,
+        delivery_mode: ScheduleDeliveryMode,
+        payload: &[u8],
+    ) -> bool {
+        self.schedules.get(route).is_some_and(|stored| {
+            *stored.entry.cron == *cron
+                && stored.entry.delivery_mode == delivery_mode
+                && stored.entry.payload == payload
+        })
+    }
+
     /// Check a definition and calculate its next fire. `None` when it equals
     /// the stored one, which then keeps its fire time.
     fn prepare_definition(
@@ -54,14 +69,15 @@ impl ScheduleActor {
         now_ms: u64,
     ) -> Result<Option<PendingDefinition>, String> {
         parse_concrete_schedule_route(&entry.route)?;
-        let existing = self.schedules.get(entry.route.as_str());
-        if existing.is_some_and(|existing| {
-            *existing.entry.cron == *entry.cron
-                && existing.entry.delivery_mode == entry.delivery_mode
-                && existing.entry.payload == entry.payload
-        }) {
+        if self.stores_definition(
+            &entry.route,
+            &entry.cron,
+            entry.delivery_mode,
+            &entry.payload,
+        ) {
             return Ok(None);
         }
+        let existing = self.schedules.get(entry.route.as_str());
         crate::domain::list_wire_budget::validate_listable_definition(
             &entry.route,
             &entry.cron,

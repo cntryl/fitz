@@ -64,7 +64,13 @@ impl ScheduleActor {
                 payload,
             } => {
                 if let Some(failure) =
-                    crate::domain::definition_validation::schedule_definition_failure(&route, &cron)
+                    crate::domain::definition_validation::schedule_definition_failure(
+                        self,
+                        &route,
+                        &cron,
+                        delivery_mode,
+                        &payload,
+                    )
                 {
                     return ScheduleResponse::Error(failure);
                 }
@@ -76,8 +82,11 @@ impl ScheduleActor {
             ScheduleMessage::CreateBatch { entries } => {
                 if let Some(failure) = entries.iter().find_map(|entry| {
                     crate::domain::definition_validation::schedule_definition_failure(
+                        self,
                         &entry.route,
                         &entry.cron,
+                        entry.delivery_mode,
+                        &entry.payload,
                     )
                 }) {
                     return ScheduleResponse::Error(failure);
