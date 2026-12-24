@@ -209,22 +209,47 @@ impl QueueActor {
             ));
         }
 
-        match self.commit_reservation_batch(prepared) {
-            Ok(messages) => {
-                *response_bytes_remaining = remaining;
-                if messages.is_empty() && batch_size > 0 && !budget_exhausted {
-                    self.recheck_after_empty_reserve(inspected >= inspection_limit);
-                }
-                if messages.is_empty() && storage_refused {
-                    // The first message is still there, so an empty answer
-                    // would be wrong.
-                    return (QueueResponse::Busy, true);
-                }
-                let must_stop = budget_exhausted || storage_refused;
-                (QueueResponse::Received { messages }, must_stop)
-            }
-            Err(response) => (response, false),
+        let committed = self.commit_reservation_batch(prepared);
+        if committed.is_ok() {
+            *response_bytes_remaining = remaining;
         }
+        self.finish_receive(
+            committed,
+            storage_refused,
+            budget_exhausted,
+            batch_size > 0,
+            inspected >= inspection_limit,
+        )
+    }
+
+    fn finish_receive(
+        &mut self,
+        committed: Result<(Vec<super::ReservedMessage>, bool), QueueResponse>,
+        storage_refused: bool,
+        budget_exhausted: bool,
+        requested: bool,
+        limit_reached: bool,
+    ) -> (QueueResponse, bool) {
+        let (messages, cleanup_failed) = match committed {
+            Ok(result) => result,
+            Err(response) => {
+                // A rejected counter write restored the head. Wake the other
+                // workers once storage has had time to recover.
+                self.recheck_after_empty_reserve(false);
+                return (response, false);
+            }
+        };
+        let storage_refused = storage_refused || cleanup_failed;
+        if storage_refused || (messages.is_empty() && requested && !budget_exhausted) {
+            self.recheck_after_empty_reserve(!storage_refused && limit_reached);
+        }
+        if messages.is_empty() && storage_refused {
+            return (QueueResponse::Busy, true);
+        }
+        (
+            QueueResponse::Received { messages },
+            budget_exhausted || storage_refused,
+        )
     }
 
     /// The attempt and the lease epoch of the next delivery, or why this message

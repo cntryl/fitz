@@ -75,6 +75,9 @@ pub(super) struct PendingQueueReserve {
     /// Storage refused to move the first message of a queue at the last attempt,
     /// so there may be messages behind it.
     pub(super) was_refused: bool,
+    /// This request met a storage refusal. A later arrival must not make
+    /// the same request wait on another write before the next sweep.
+    pub(super) paused: bool,
     /// The client asked to wait. Without a wait, the request is only kept
     /// until its scan ends.
     pub(super) waits: bool,

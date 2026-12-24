@@ -175,7 +175,7 @@ fn queue_error_code_and_message(response: &QueueResponse) -> (u16, String) {
         QueueResponse::QueueNotFound => (queue::ERR_QUEUE_NOT_FOUND, "QueueNotFound".to_string()),
         QueueResponse::Busy => (
             queue::ERR_BUSY,
-            "queue pending reserve capacity reached".to_string(),
+            "queue busy: reserve capacity, incomplete scan or storage refusal".to_string(),
         ),
         QueueResponse::Unsettled => (queue::ERR_BUSY, UNSETTLED_WRITE.to_string()),
         QueueResponse::Error { message } => (queue::ERR_BACKEND_ERROR, message.clone()),

@@ -43,10 +43,11 @@ landed and the broker restarts, or the queue leaves memory, before the next
 RESERVE of the message.
 
 RESERVE moves a message that it cannot deliver to the DLQ first. If storage
-refuses that write, RESERVE returns the messages that it already has. If it has
-none, it returns ERR_BUSY instead of an empty answer. Nothing was reserved, and
-the client can retry. A RESERVE with a wait keeps waiting, and returns ERR_BUSY
-only if its time ends before storage takes the write.
+refuses that write or an expiry cleanup, RESERVE returns the live messages
+that it already has. If it has none, it returns ERR_BUSY instead of an empty
+answer. Nothing was reserved, and the client can retry. A RESERVE with a wait
+keeps waiting and returns ERR_BUSY if its last attempt was refused or its scan
+is incomplete when the wait ends.
 
 Dead-letter records and their attempt counts have the same best-effort
 persistence as other Queue state. Only transitions that reached persistent
@@ -524,7 +525,8 @@ Every operation includes route:
   - `wait_seconds=0` or omitted: Return empty immediately
   - `wait_seconds>0`: Block up to `wait_seconds` waiting for message
     - Returns as soon as message available. Waiting requests on the same queue are served in the order in which they arrived
-    - Returns empty if timeout expires
+    - Returns empty at the deadline if the queues were checked and no message was available.
+    - Returns ERR_BUSY if the last attempt encountered a storage refusal or the scan is incomplete.
 - Long polling pattern: Set `wait_seconds=30`, client loops
 
 #### Acceptance Tests

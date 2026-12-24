@@ -167,6 +167,7 @@ impl QueueFamilyState {
             deadline: now.checked_add(time_limit).unwrap_or(now),
             scan_unfinished: outcome.scan_unfinished,
             was_refused: outcome.response == QueueResponse::Busy,
+            paused: outcome.was_refused(),
             waits: wait.is_some(),
         });
     }

@@ -54,6 +54,41 @@ fn should_accept_a_complete_after_a_write_that_waited_for_longer_than_the_lease(
     assert_eq!(completed, QueueResponse::Acked);
 }
 
+#[test]
+fn should_skip_a_message_that_expires_while_a_later_cleanup_waits() {
+    // Arrange
+    let clock = MockClock::new();
+    let mut actor = actor(&clock, None);
+    actor.handle_send_with_ttl(
+        Bytes::from_static(b"first"),
+        None,
+        std::num::NonZeroU32::new(2),
+    );
+    actor.handle_send_with_ttl(
+        Bytes::from_static(b"second"),
+        None,
+        std::num::NonZeroU32::new(1),
+    );
+    actor.handle_send(Bytes::from_static(b"live"), None);
+    let (first, second) = (clock.clone(), clock.clone());
+    QueueStore::during_next_commit_for_tests(move || {
+        first.advance(Duration::from_hours(1));
+        QueueStore::during_next_commit_for_tests(move || {
+            second.advance(Duration::from_hours(1));
+        });
+    });
+
+    // Act
+    let response = actor.handle_receive_for_session(TEST_SESSION_ID, 30, Some(3));
+
+    // Assert
+    let QueueResponse::Received { messages } = response else {
+        panic!("reserve: {response:?}");
+    };
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].body, Bytes::from_static(b"live"));
+}
+
 /// One of two messages expires while storage holds the first write, so RESERVE
 /// has to remove it, and that second write waits too.
 #[test]

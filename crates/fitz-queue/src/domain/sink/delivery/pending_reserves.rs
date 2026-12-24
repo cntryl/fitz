@@ -6,6 +6,7 @@ use crate::domain::sink::model::{PendingQueueReserve, ReserveSelector};
 use crate::domain::sink::wakeups::queue_route;
 use crate::domain::{QueueKey, QueueResponse};
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::Instant;
 
 /// Names that the scans of one sweep compare. The last scan can take more.
@@ -15,7 +16,11 @@ impl QueueFamilyState {
     /// Offer the messages of one queue to the requests that wait for it, first
     /// come first served. Only this queue is tried, so the cost does not depend
     /// on how many other queues a waiting wildcard matches.
-    pub(in crate::domain::sink) fn serve_waiting_reserves(&mut self, key: &QueueKey, now: Instant) {
+    pub(in crate::domain::sink) fn serve_waiting_reserves(
+        &mut self,
+        key: &Arc<QueueKey>,
+        now: Instant,
+    ) {
         if self.reservation_book.has_no_pending() {
             return;
         }
@@ -24,6 +29,7 @@ impl QueueFamilyState {
         // for each message. One attempt that finds nothing speaks for its kind.
         let mut exact_found_nothing = false;
         let mut wildcard_found_nothing = false;
+        let mut defer_arrival = false;
         self.retry_pending_reserves(now, |state, pending| {
             let request = &pending.request;
             let is_wildcard = matches!(request.selector, ReserveSelector::Pattern(_));
@@ -32,10 +38,25 @@ impl QueueFamilyState {
             } else {
                 &mut exact_found_nothing
             };
-            if *found_nothing
-                || state.actor_registry.counts_of(key).ready == 0
+            if state.actor_registry.counts_of(key).ready == 0
                 || !request.selector.matches(key, &route)
             {
+                return None;
+            }
+            if state.actor_registry.is_rechecking(key) {
+                // The actor will report this head again. Do not turn its
+                // backoff into a separate storage retry for every waiter.
+                pending.was_refused = true;
+                return None;
+            }
+            if defer_arrival || pending.paused {
+                defer_arrival = true;
+                // Remember the missed arrival on the request, so the next
+                // sweep can find the job without retaining arrival records.
+                pending.scan_unfinished = true;
+                return None;
+            }
+            if *found_nothing {
                 return None;
             }
             let response = if is_wildcard {
@@ -47,7 +68,11 @@ impl QueueFamilyState {
                 scan_unfinished: pending.scan_unfinished,
                 ..response.into()
             };
+            if is_wildcard && outcome.was_refused() {
+                state.actor_registry.availability.end_turn(key);
+            }
             *found_nothing = outcome.is_empty();
+            defer_arrival = state.actor_registry.is_rechecking(key);
             Some(outcome)
         });
     }
@@ -60,14 +85,21 @@ impl QueueFamilyState {
     /// Otherwise a scan that does not end, because it always finds queues whose
     /// messages cannot be read, would hold back all wildcards behind it.
     pub(in crate::domain::sink) fn sweep_pending_reserves_at(&mut self, now: Instant) {
+        self.reservation_book.resume_waiters();
         let last_scan = self.reservation_book.last_scan.take().unwrap_or(0);
         let mut names_left = MAX_NAMES_PER_SWEEP;
         for is_behind in [true, false] {
             self.retry_pending_reserves(now, |state, pending| {
-                if !pending.scan_unfinished || (pending.number > last_scan) != is_behind {
+                if pending.paused
+                    || !pending.scan_unfinished
+                    || (pending.number > last_scan) != is_behind
+                {
                     return None;
                 }
-                if matches!(pending.request.selector, ReserveSelector::Queue(_)) {
+                if let ReserveSelector::Queue(key) = &pending.request.selector {
+                    if state.actor_registry.is_rechecking(key) {
+                        return None;
+                    }
                     return Some(state.reserve(&pending.request));
                 }
                 if names_left == 0 {
@@ -94,7 +126,7 @@ impl QueueFamilyState {
     fn retry_pending_reserves(
         &mut self,
         now: Instant,
-        mut attempt: impl FnMut(&mut Self, &PendingQueueReserve) -> Option<ReserveOutcome>,
+        mut attempt: impl FnMut(&mut Self, &mut PendingQueueReserve) -> Option<ReserveOutcome>,
     ) {
         if self.reservation_book.has_no_pending() {
             return;
@@ -112,7 +144,8 @@ impl QueueFamilyState {
                 self.finish_pending_reserve(&pending, &response);
                 continue;
             }
-            if let Some(outcome) = attempt(self, &pending) {
+            if let Some(outcome) = attempt(self, &mut pending) {
+                pending.paused = outcome.was_refused();
                 if outcome.state_changed {
                     self.mark_operation_dirty();
                 }

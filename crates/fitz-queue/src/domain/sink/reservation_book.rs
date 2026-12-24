@@ -66,6 +66,13 @@ impl ReservationBook {
         self.pending_reserves.append(pending);
     }
 
+    /// A waiting request that encountered a refused write can try again.
+    pub(super) fn resume_waiters(&mut self) {
+        for pending in &mut self.pending_reserves {
+            pending.paused = false;
+        }
+    }
+
     /// Let every waiting request look at all of its queues again.
     pub(super) fn restart_scans(&mut self) {
         for pending in &mut self.pending_reserves {

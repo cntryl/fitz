@@ -53,10 +53,8 @@ that is not compacted yet while it does. The index grows with the length of the
 routes, and the number of such files at a restart varies. If the budget is too
 small, the start fails with `scan schedule rows failed: Resource limit: SST
 index requires …`. Raise `FITZ_STORAGE_MEMORY_BUDGET_BYTES` and start again; the
-stored schedules are intact. With 1,000 schedules of 15,000 bytes and routes of
-4 KiB, all due every minute, restarts failed with 256 and 512 MiB and worked
-with 1 GiB. With routes of 100 bytes they worked at 256 MiB, also with 10,000
-schedules. These figures were measured with Midge 0.11.3.
+stored schedules are intact. The restart measurements below depend on the
+number of files that overlap at startup.
 
 Schedule retries four times per second and fires again as soon as storage accepts
 writes. After 30 seconds without success it logs `Storage keeps refusing schedule
