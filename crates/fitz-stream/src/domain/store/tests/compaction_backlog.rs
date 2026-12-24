@@ -287,12 +287,13 @@ fn fragments_after_restart_behind(earlier_rows: usize) -> usize {
 #[test]
 fn should_find_a_bucket_wherever_a_discovery_step_ends() {
     // Arrange
-    // The first step ends before, inside and behind the nine fragments.
-    let earlier_rows = DISCOVERY_BUDGET.rows - 10..=DISCOVERY_BUDGET.rows;
+    // Six other planes of nine fragments each precede the bucket too, so the
+    // first step ends inside its nine fragments for some of these counts.
+    let earlier_rows = (DISCOVERY_BUDGET.rows - 72..=DISCOVERY_BUDGET.rows - 48).step_by(4);
 
     // Act
     let fragments = earlier_rows.map(fragments_after_restart_behind);
 
     // Assert
-    assert_eq!(fragments.collect::<Vec<_>>(), [1; 11]);
+    assert_eq!(fragments.collect::<Vec<_>>(), [1; 7]);
 }
