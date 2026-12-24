@@ -101,6 +101,8 @@ impl Bench {
     pub(super) fn sweep(&self, times: usize) {
         for _ in 0..times {
             self.sink.sweep_runtime_state_at(Instant::now());
+            // On a slow machine the call above can return before the sweep ends.
+            self.sink.inspect_family_for_tests(self.family, |_| ());
         }
     }
 

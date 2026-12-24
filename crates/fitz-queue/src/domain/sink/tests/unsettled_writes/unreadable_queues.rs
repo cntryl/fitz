@@ -73,11 +73,11 @@ fn bench_with_closed_queues(queues: usize, faults: ReadFaults) -> Bench {
     bench
 }
 
-/// Two stored queues with a delayed message that is due.
-fn bench_with_due_queues() -> Bench {
+/// Stored queues with a delayed message that is due.
+fn bench_with_due_queues(queues: usize) -> Bench {
     let bench = Bench::new();
     let client = bench.client(2);
-    for queue in 0..2 {
+    for queue in 0..queues {
         let request = encode_queue_send_with_delay(&route(queue), b"delayed", 1);
         bench.call(&client, ENQUEUE, request);
     }
@@ -176,7 +176,7 @@ fn should_not_open_an_unreadable_queue_before_its_turn() {
 #[test]
 fn should_not_load_an_unreadable_queue_with_due_work_before_its_turn() {
     // Arrange
-    let bench = bench_with_due_queues();
+    let bench = bench_with_due_queues(2);
     bench.set_faults(NOTHING_CAN_BE_READ);
     bench.sweep(1);
     bench.set_faults(ReadFaults::NONE);
@@ -192,7 +192,7 @@ fn should_not_load_an_unreadable_queue_with_due_work_before_its_turn() {
 #[test]
 fn should_read_the_other_queues_when_a_request_finds_that_storage_works() {
     // Arrange
-    let bench = bench_with_due_queues();
+    let bench = bench_with_due_queues(2);
     let client = bench.client(3);
     bench.set_faults(NOTHING_CAN_BE_READ);
     let answer = bench.reserve(&client, &route(0));
@@ -214,7 +214,7 @@ fn should_read_the_other_queues_when_a_request_finds_that_storage_works() {
 #[test]
 fn should_not_pause_after_a_queue_that_closed_while_loading() {
     // Arrange
-    let bench = bench_with_due_queues();
+    let bench = bench_with_due_queues(2);
     let store = &bench.sink.config.store;
     store.remove_index_for_tests(&bench.key(&route(0)));
     bench.delay_next_commit();
@@ -225,4 +225,72 @@ fn should_not_pause_after_a_queue_that_closed_while_loading() {
     // Assert
     assert_eq!(bench.closed_count(), 1);
     assert_eq!(bench.sink.counts().delayed, 1);
+}
+
+#[test]
+fn should_serve_requests_between_reads_when_many_queues_are_due() {
+    // Arrange
+    let bench = bench_with_due_queues(12);
+    bench.set_faults(ReadFaults {
+        load: |_| Ok(Duration::from_millis(100)),
+        ..ReadFaults::NONE
+    });
+
+    // Act
+    bench.sweep(1);
+
+    // Assert
+    let delayed = bench.sink.counts().delayed;
+    assert!((9..12).contains(&delayed), "{delayed}");
+}
+
+/// The rotation visits 64 queues, and this one is behind them.
+#[test]
+fn should_do_the_due_work_of_a_loaded_queue_during_a_pause() {
+    // Arrange
+    let bench = Bench::new();
+    let client = bench.client(2);
+    for queue in 0..64 {
+        let route = format!("queue://acme/jobs/q{queue}");
+        bench.enqueue(&client, &route, "ready").expect("ENQUEUE");
+    }
+    let request = encode_queue_send_with_delay(ROUTE, b"delayed", 1);
+    bench.call(&client, ENQUEUE, request);
+    bench.close(&client, &route(0));
+    bench.set_faults(NOTHING_CAN_BE_READ);
+    std::thread::sleep(Duration::from_millis(1_100));
+
+    // Act
+    bench.sweep(1);
+
+    // Assert
+    assert_eq!((bench.closed_count(), bench.sink.counts().delayed), (1, 0));
+}
+
+#[test]
+fn should_not_read_a_stored_queue_while_the_family_is_closed() {
+    // Arrange
+    let bench = Bench::new();
+    let client = bench.client(2);
+    bench.enqueue(&client, ROUTE, "stored").expect("ENQUEUE");
+    bench.unload_queues();
+    bench.set_faults(NOTHING_CAN_BE_READ);
+    bench.reserve(&client, ROUTE).expect_err("unreadable");
+    bench.set_faults(ReadFaults::NONE);
+    let next = |bench: &Bench| {
+        bench.sink.inspect_family_for_tests(bench.family, |state| {
+            let next = state.actor_registry.next_to_read(Instant::now(), 0);
+            next.map(|key| key.area.clone())
+        })
+    };
+    let before = next(&bench);
+
+    // Act
+    bench.late_writes().get_stuck();
+    for queue in 0..65 {
+        assert_eq!(bench.enqueue(&client, &route(queue), "late"), Err(UNKNOWN));
+    }
+
+    // Assert
+    assert_eq!((before, next(&bench)), (Some("jobs".to_string()), None));
 }
