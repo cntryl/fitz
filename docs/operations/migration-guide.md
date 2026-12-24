@@ -207,22 +207,24 @@ has the details.
   Fitz itself never salvages a database, so this concerns only those that were
   opened with Midge's salvage mode by other means. The first start can add a field
   to the write-ahead log catalog that Midge 0.11.3 refuses to read. To roll back,
-  restore that backup. Every other database can go back to 0.11.3 as it is.
+  restore that backup. Every other database can go back to 0.11.3 as it is, after a
+  clean stop.
 - **`GCS_HMAC_SECRET` must be the secret exactly as Google shows it.** Midge used
   to decode it from base64 first. If you encoded the secret to make that work,
   configure the original now. Otherwise every request to the bucket is refused.
-- **After a crash, a broker on local storage can take 30 seconds longer to
-  start.** It waits until the lease of the crashed process has expired
-  (`FITZ_STORAGE_LEASE_TTL_SECS`), as in cloud mode. A container that restarted
-  with the same process ID and host name used to take over at once, but so did a
-  second container that ran at the same time. `/livez` answers 200 meanwhile, and
-  `/startupz` and `/readyz` answer 503. Allow at least 60 seconds for startup. A
-  clean stop still releases the lease at once.
+- **After a crash, a broker on local storage can take about 45 seconds longer to
+  start.** It waits until the lease of the crashed process has expired, as in cloud
+  mode: 1.5 times `FITZ_STORAGE_LEASE_TTL_SECS` after its last renewal. A container
+  that restarted with the same process ID and host name used to take over at once,
+  but so did a second container that ran at the same time. `/livez` answers 200
+  meanwhile, and `/startupz` and `/readyz` answer 503. Allow twice the lease TTL for
+  startup, and at least 60 seconds. A clean stop still releases the lease at once.
 - **With `FITZ_STORAGE_WRITER_GENERATION`, that broker exits instead of waiting**
   and names `a newer deployment generation`. Your supervisor has to start it
-  again until the lease has expired. This is how cloud mode already works.
-- **A local database without its `wal` directory is refused.** The broker used to
-  start without the rows that were only in that log. Put the directory back, or
+  again until the lease has expired. This is not new.
+- **A local database without its `wal` directory, or without the ledger in it, is
+  refused.** The broker used to start without the rows that were only in that log.
+  Put the directory back, or
   restore a backup.
 - **Local storage accepts transactions of more than 64 MiB.** With enough memory,
   a KV COMMIT of that size used to answer `1006`.

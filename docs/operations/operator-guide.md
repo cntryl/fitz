@@ -34,8 +34,9 @@ unique `FITZ_STORAGE_CACHE_PATH` per process.
 
 The storage writer lease of `local` and `cloud` mode defaults to a 30-second TTL.
 Graceful shutdown releases it; an ungraceful failure can make a replacement, or
-the same container after its restart, wait for lease expiry. A longer TTL extends
-that wait.
+the same container after its restart, wait for lease expiry. That is 1.5 times the
+TTL after the last renewal, up to 45 seconds by default. Allow twice the TTL for
+startup, and at least 60 seconds.
 
 `FITZ_STORAGE_CLOUD_DURABILITY=background` is the default for broker-selected
 durable cloud writes; `strict` waits for provider acknowledgement for those

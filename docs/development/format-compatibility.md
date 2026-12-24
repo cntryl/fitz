@@ -42,7 +42,7 @@ RPC calls until their terminal response. BUSY always means NOT_APPLIED.
 Wire 1 and wire 2 cannot share a connection or a rolling mixed-version fleet.
 Stage compatible SDK artifacts, drain and stop old consumers, then switch the
 broker and consumers together. Rollback restores both sides together. See the
-[migration guide](../operations/migration-guide.md) for the flag-day sequence.
+[migration guide](../operations/migration-guide-older.md) for the flag-day sequence.
 
 RPC cancellation and budget fields are base layouts; no capability bit gates
 their presence. Schedule LIST 702 is cursor-based; 707 is retired. KV SCAN
@@ -235,7 +235,7 @@ breaking storage change for `FITZ_STORAGE_MODE=cloud` only; the local format
 Upgrade requires a logical export with the old broker and import into a new
 empty prefix, or a fresh prefix rebuilt from the operator's source of truth.
 Rollback returns to the preserved original prefix with the previous broker.
-See [../operations/migration-guide.md](../operations/migration-guide.md).
+See [../operations/migration-guide-older.md](../operations/migration-guide-older.md).
 
 The Midge 0.3.1 to 0.3.2 and 0.3.2 to 0.3.3 dependency updates preserve these
 formats and all Fitz row encodings. Cloud reads now fail with

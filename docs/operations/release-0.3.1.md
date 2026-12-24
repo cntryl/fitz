@@ -27,5 +27,5 @@ Fitz 0.3.1 adds no Fitz domain storage format change. Midge 0.5.2 retains the
 still apply to FORMAT 8 or earlier cloud metadata. Preserve a verified store or prefix before an
 upgrade and use it with the matching broker for rollback unless the exact
 target engine has been qualified against candidate-written data. See the
-[migration guide](migration-guide.md) and
+[migration guide](migration-guide-older.md) and
 [format compatibility](../development/format-compatibility.md).
