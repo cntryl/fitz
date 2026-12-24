@@ -16,7 +16,7 @@ impl MailboxSink for KvDomain {
         self.try_send(
             family,
             fitz_core::runtime::FamilyActorLane::Normal,
-            KvDomainCommand::Deliver(envelope, waiting),
+            KvDomainCommand::Deliver(self.config.last_answer.guard(envelope), waiting),
         )
     }
 
@@ -30,7 +30,7 @@ impl MailboxSink for KvDomain {
         self.try_send(
             family,
             fitz_core::runtime::FamilyActorLane::Control,
-            KvDomainCommand::Deliver(envelope, waiting),
+            KvDomainCommand::Deliver(self.config.last_answer.guard(envelope), waiting),
         )
     }
 }
@@ -38,10 +38,11 @@ impl MailboxSink for KvDomain {
 impl KvFamilyRuntime<'_> {
     pub(super) fn receive(&mut self, msg: KvDomainCommand) {
         match msg {
-            KvDomainCommand::Deliver(envelope, _waiting) => {
-                if let Err(error) = self.deliver_envelope(&envelope) {
+            KvDomainCommand::Deliver(request, _waiting) => {
+                if let Err(error) = self.deliver_envelope(&request) {
                     tracing::warn!(domain = "kv", error = %error, "KV actor delivery failed");
                 }
+                request.release();
             }
             KvDomainCommand::CleanupSession(session_id, reply) => {
                 self.cleanup_session(session_id);

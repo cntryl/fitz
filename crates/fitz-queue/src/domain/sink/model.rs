@@ -3,7 +3,7 @@ use super::maintenance_clock::QueueMaintenanceClock;
 use super::reservation_book::ReservationBook;
 use crate::domain::{projection::QueueAdminProjection, MessageId, QueueKey, QueueMetrics};
 use fitz_core::domains::subscription_state::{RoutedSubscription, RoutedSubscriptionSet};
-use fitz_core::runtime::{DeliveryError, Envelope, Router};
+use fitz_core::runtime::{DeliveryError, Envelope, GuardedRequest, LastAnswer, Router};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
@@ -73,7 +73,7 @@ pub(super) enum ReserveRetry {
 pub(super) struct PendingQueueReserve {
     /// In the order of arrival.
     pub(super) number: u64,
-    pub(super) envelope: Envelope,
+    pub(super) envelope: GuardedRequest,
     pub(super) meta: fitz_core::runtime::ClientFrameMeta,
     pub(super) request_started: Option<Instant>,
     pub(super) request: ReserveRequest,
@@ -134,6 +134,7 @@ pub(super) struct QueueFamilyState {
     /// before they were made.
     pub(super) initial_notifications: VecDeque<super::wakeups::InitialNotifications>,
     /// Router for routing response envelopes back
+    pub(super) last_answer: Arc<LastAnswer>,
     pub(super) router: Arc<Router>,
     pub(super) projection: Arc<QueueAdminProjection>,
     pub(super) dead_letter_view: super::observability::DeadLetterView,

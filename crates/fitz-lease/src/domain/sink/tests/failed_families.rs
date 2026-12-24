@@ -74,3 +74,49 @@ fn should_name_the_family_whose_control_lane_refused_a_sweep() {
         "{warnings:?}"
     );
 }
+
+#[test]
+fn should_answer_a_waiting_acquire_once_when_its_family_fails() {
+    // Arrange
+    let family = RouteFamily::new(1);
+    let router = Arc::new(Router::new());
+    let mailbox = Arc::new(Mailbox::new(8));
+    let inbox = fitz_core::runtime::routing::session_inbox_address(family, 7);
+    router.register(inbox.clone(), mailbox.clone());
+    let sink = LeaseDomain::new(router, crate::control::admin::AdminReadModel::new());
+    let route = "lease://acme/locks/resource";
+    hold(&sink, family, route, 8);
+    let correlation = std::num::NonZeroU64::new(11);
+    let frame = FrameContext::new(
+        7,
+        ChannelId::Lease,
+        MessageType::new(400),
+        encode_waiting_lease_acquire(route, "waiter", 60, 30),
+        family,
+    )
+    .with_correlation(correlation);
+    sink.deliver(Envelope::from_route(
+        inbox,
+        RouteAddress::new(family, Route::new(route)),
+        frame,
+    ))
+    .expect("queue ACQUIRE");
+    let queued = receive_envelope(&mailbox, "queued")
+        .into_payload::<FrameContext>()
+        .unwrap();
+    assert!(!queued.response_final);
+
+    // Act
+    sink.panic_family_for_tests(family);
+
+    // Assert
+    let answer = receive_envelope(&mailbox, "final answer")
+        .into_payload::<FrameContext>()
+        .unwrap();
+    assert!(answer.response_final);
+    assert_eq!(answer.correlation, correlation);
+    let (code, message) = crate::wire::error_codes::decode_error_body(&answer.payload).unwrap();
+    assert_eq!(code, 5006);
+    assert!(message.contains("outcome is unknown"));
+    assert_no_envelope(&mailbox);
+}

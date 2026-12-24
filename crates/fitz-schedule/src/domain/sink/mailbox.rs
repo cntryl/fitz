@@ -14,7 +14,7 @@ impl MailboxSink for ScheduleDomain {
         self.try_send(
             family,
             FamilyActorLane::Normal,
-            ScheduleDomainCommand::Deliver(envelope),
+            ScheduleDomainCommand::Deliver(self.config.last_answer.guard(envelope)),
         )
     }
 
@@ -27,7 +27,7 @@ impl MailboxSink for ScheduleDomain {
         self.try_send(
             family,
             FamilyActorLane::Control,
-            ScheduleDomainCommand::Deliver(envelope),
+            ScheduleDomainCommand::Deliver(self.config.last_answer.guard(envelope)),
         )
     }
 }
@@ -39,6 +39,7 @@ impl ScheduleDomainRuntime<'_> {
                 if let Err(error) = self.deliver_envelope(&envelope) {
                     tracing::warn!(domain = "schedule", error = %error, "Schedule actor delivery failed");
                 }
+                envelope.release();
             }
             ScheduleDomainCommand::CleanupSession(session_id, reply) => {
                 self.cleanup_session(session_id);

@@ -255,6 +255,11 @@ impl Envelope {
     /// Retain this request's routing and response identity for a deferred reply.
     #[must_use]
     pub fn clone_for_deferred_reply(&self) -> Self {
+        self.clone_for_deferred_reply_with(())
+    }
+
+    /// Like [`Self::clone_for_deferred_reply`], with a payload of its own.
+    pub(super) fn clone_for_deferred_reply_with<M: Any + Send + Sync>(&self, payload: M) -> Self {
         Self {
             id: self.id,
             source: self.source.clone(),
@@ -265,7 +270,7 @@ impl Envelope {
             reply_claim: self.reply_claim.clone(),
             session_work: self.session_work.clone(),
             request: self.request.clone(),
-            payload: Box::new(()),
+            payload: Box::new(payload),
         }
     }
 

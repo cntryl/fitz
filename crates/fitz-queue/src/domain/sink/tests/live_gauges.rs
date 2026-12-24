@@ -92,3 +92,25 @@ fn should_not_warn_from_periodic_work_about_a_failed_family() {
     // Assert
     assert_eq!(warnings, Vec::<String>::new());
 }
+
+#[test]
+fn should_answer_a_waiting_reserve_once_when_its_family_fails() {
+    // Arrange
+    use super::client_bench::{error_code, Bench, RESERVE};
+    let bench = Bench::new();
+    let client = bench.client(7);
+    bench.send(
+        &client,
+        RESERVE,
+        encode_queue_reserve_wait(ROUTE, 30, 1, 60),
+    );
+    assert!(client.frames().is_empty());
+
+    // Act
+    fail_family(&bench.sink, bench.family);
+
+    // Assert
+    let replies = client.frames();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(error_code(&replies[0]), 4006);
+}

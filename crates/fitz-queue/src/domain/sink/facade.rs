@@ -57,6 +57,7 @@ impl QueueFamilyState {
             ),
             next_sub_id: AtomicU64::new(1),
             initial_notifications: VecDeque::new(),
+            last_answer: super::responses::last_answer(config.router.clone()),
             router: config.router.clone(),
             projection: config.projection.clone(),
             dead_letter_view: super::observability::DeadLetterView::default(),

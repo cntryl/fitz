@@ -796,6 +796,8 @@ pub enum LeaseResponse {
 
     /// Request rejected before lease state was touched.
     Error(String),
+    /// The family failed before the request could be answered.
+    BackendError(String),
 
     /// Lease subscription route is not an exact three-segment `lease://` route.
     InvalidSubscriptionRoute(String),

@@ -519,3 +519,92 @@ fn should_classify_an_answer_with_extension_fields_by_its_core() {
     // Assert
     assert_eq!(outcome, Outcome::Error(5));
 }
+
+#[test]
+fn should_free_all_slots_when_a_family_fails_with_queued_acquires() {
+    // Arrange
+    use crate::api::outbound::SessionOutboundSink;
+    use crate::domains::lease::protocol::{
+        LeaseKey, PreparedLeaseClientRequest, PreparedLeaseOperation,
+    };
+    use crate::domains::lease::LeaseDomain;
+    use crate::runtime::routing::{session_inbox_address, RouteAddress, RouteFamily};
+    use crate::runtime::{ClientChannel, ClientFrameMeta, Envelope, MailboxSink, Router};
+    use fitz_lease::control::admin::AdminReadModel;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    let family = RouteFamily::new(1);
+    let key = LeaseKey::from_route_str(family, "lease://slots/locks/held").unwrap();
+    let router = Arc::new(Router::new());
+    let domain = LeaseDomain::new(router.clone(), AdminReadModel::new());
+    let (tx, mut rx) = tokio::sync::mpsc::channel(MAX_IN_FLIGHT + 1);
+    let sink = Arc::new(SessionOutboundSink::new(tx));
+    let inbox = session_inbox_address(family, 7);
+    router.register(inbox.clone(), sink.clone());
+    let acquire = |id| {
+        let meta = ClientFrameMeta::new(7, ClientChannel::Lease, 400, family)
+            .with_correlation(NonZeroU64::new(id));
+        let frame = Ok(PreparedLeaseOperation::Acquire {
+            key: key.clone(),
+            owner_id: format!("session:7:owner-{id}"),
+            ttl_secs: 60,
+            wait_seconds: 30,
+        });
+        domain
+            .deliver(Envelope::from_route(
+                inbox.clone(),
+                RouteAddress::new(family, key.to_route()),
+                PreparedLeaseClientRequest { meta, frame },
+            ))
+            .unwrap();
+    };
+    acquire(1000);
+    fill_leases(&sink.connection, MAX_IN_FLIGHT);
+    let ids = 1..=u64::try_from(MAX_IN_FLIGHT).unwrap();
+    for id in ids.clone() {
+        acquire(id);
+    }
+    let receive = |rx: &mut tokio::sync::mpsc::Receiver<Bytes>| {
+        let frame = rx.try_recv().expect("ACQUIRE response");
+        let (header, body) = decode_message(&frame, u32::MAX).unwrap();
+        (header, body.to_vec())
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while rx.len() < MAX_IN_FLIGHT + 1 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "missing ACQUIRE reply"
+        );
+        std::thread::yield_now();
+    }
+    assert!(receive(&mut rx).0.flags.is_response_final());
+    for id in ids.clone() {
+        let (header, _) = receive(&mut rx);
+        assert_eq!(header.correlation, NonZeroU64::new(id));
+        assert!(!header.flags.is_response_final());
+    }
+    assert!(!sink.connection.admit(&request(400, 1001, &[])));
+
+    // Act
+    domain.panic_family_actor_for_failpoint(family);
+    while !domain.failed_families().contains(&family) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Lease family did not fail"
+        );
+        std::thread::yield_now();
+    }
+
+    // Assert
+    assert_eq!(rx.len(), MAX_IN_FLIGHT);
+    let mut answered = std::collections::BTreeSet::new();
+    for _ in ids.clone() {
+        let (header, body) = receive(&mut rx);
+        assert!(header.flags.is_response_final());
+        assert_eq!(response_outcome(400, &body), Outcome::Error(5006));
+        answered.insert(header.correlation.unwrap().get());
+    }
+    assert!(answered.into_iter().eq(ids));
+    fill_leases(&sink.connection, MAX_IN_FLIGHT);
+}

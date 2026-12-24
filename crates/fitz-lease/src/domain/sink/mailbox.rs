@@ -14,7 +14,7 @@ impl MailboxSink for LeaseDomain {
         self.enqueue(
             family,
             fitz_core::runtime::FamilyActorLane::Normal,
-            LeaseDomainCommand::Deliver(envelope),
+            LeaseDomainCommand::Deliver(self.config.last_answer.guard(envelope)),
         )
     }
 
@@ -27,7 +27,7 @@ impl MailboxSink for LeaseDomain {
         self.enqueue(
             family,
             fitz_core::runtime::FamilyActorLane::Control,
-            LeaseDomainCommand::Deliver(envelope),
+            LeaseDomainCommand::Deliver(self.config.last_answer.guard(envelope)),
         )
     }
 }
@@ -40,6 +40,7 @@ impl LeaseFamilyRuntime<'_> {
                 if let Err(error) = runtime.deliver_envelope(&envelope) {
                     tracing::warn!(domain = "lease", error = %error, "Lease actor delivery failed");
                 }
+                envelope.release();
             }
             LeaseDomainCommand::CleanupSession(session_id, reply) => {
                 runtime.cleanup_session(session_id);

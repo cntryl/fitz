@@ -60,25 +60,29 @@ pub(super) fn open<M>(
 }
 
 impl<M> FamilyActorSender<M> {
+    /// Add a message, or give it back with the reason.
     pub(super) fn push(
         &self,
         lane: FamilyActorLane,
         message: M,
-    ) -> Result<(), FamilyActorEnqueueError> {
-        let result = match lane {
-            FamilyActorLane::Normal => self.normal.try_send(message),
-            FamilyActorLane::Control => self.control.try_send(message),
+    ) -> Result<(), (FamilyActorEnqueueError, M)> {
+        let (result, full) = match lane {
+            FamilyActorLane::Normal => (
+                self.normal.try_send(message),
+                FamilyActorEnqueueError::NormalLaneFull,
+            ),
+            FamilyActorLane::Control => (
+                self.control.try_send(message),
+                FamilyActorEnqueueError::ControlLaneFull,
+            ),
         };
         result.map_err(|error| match error {
-            TrySendError::Full(_) => match lane {
-                FamilyActorLane::Normal => FamilyActorEnqueueError::NormalLaneFull,
-                FamilyActorLane::Control => FamilyActorEnqueueError::ControlLaneFull,
-            },
-            TrySendError::Disconnected(_) => FamilyActorEnqueueError::ActorStopped,
+            TrySendError::Full(message) => (full, message),
+            TrySendError::Disconnected(message) => (FamilyActorEnqueueError::ActorStopped, message),
         })?;
         if self.receivers.is_closed() {
             // Still accepted: the worker may have run the message before it
-            // ended. If not, the caller sees its reply channel close.
+            // ended. If not, it is dropped, and its owner sees that.
             self.receivers.discard_waiting();
         } else if let Some(worker) = self.worker.get() {
             worker.unpark();

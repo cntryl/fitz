@@ -251,7 +251,9 @@ impl ScheduleDomainRuntime<'_> {
         Some(outcome)
     }
 
-    fn request_from_envelope(envelope: &Envelope) -> Option<crate::domain::ScheduleClientRequest> {
+    pub(super) fn request_from_envelope(
+        envelope: &Envelope,
+    ) -> Option<crate::domain::ScheduleClientRequest> {
         if let Some(request) = envelope.payload::<crate::domain::ScheduleClientRequest>() {
             return Some(request.clone());
         }

@@ -99,6 +99,7 @@ impl ScheduleDomain {
         );
         let config = ScheduleDomainConfig {
             store,
+            last_answer: super::responses::last_answer(router.clone()),
             router,
             admin_read_model,
             next_sub_id: Arc::new(AtomicU64::new(1)),
@@ -162,8 +163,14 @@ impl ScheduleDomain {
         command: ScheduleDomainCommand,
     ) -> Result<(), fitz_core::runtime::DeliveryError> {
         self.family_runtime
-            .try_enqueue(family, lane, command)
-            .map_err(fitz_core::runtime::family_actor_enqueue_error_to_delivery_error)
+            .offer(family, lane, command)
+            .map_err(|(error, refused)| {
+                if let ScheduleDomainCommand::Deliver(request) = refused {
+                    // The caller retries the request or answers it.
+                    request.release();
+                }
+                fitz_core::runtime::family_actor_enqueue_error_to_delivery_error(error)
+            })
     }
 
     #[must_use]

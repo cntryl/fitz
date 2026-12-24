@@ -51,6 +51,7 @@ impl QueueFamilyState {
     /// keeps its state, so nothing else would.
     pub(super) fn withdraw_failed_family(&mut self) {
         self.families.clear();
+        drop(self.reservation_book.take_pending());
         if let Some(metrics) = &self.metrics {
             metrics.set_ready_messages(0);
             metrics.set_delayed_messages(0);

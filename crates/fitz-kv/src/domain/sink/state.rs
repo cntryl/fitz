@@ -12,7 +12,7 @@ use super::locks::{KvResourceLockKey, KvResourceLockOwner};
 use super::parked_commits::KvParkedCommits;
 use super::unsettled_writes::KvUnsettledWrites;
 use super::waiting_requests::KvWaitingRequests;
-use fitz_core::runtime::{CleanedUpSessions, Router};
+use fitz_core::runtime::{CleanedUpSessions, LastAnswer, Router};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -111,6 +111,7 @@ pub(super) struct KvFamilyRuntime<'a> {
 pub(super) struct KvDomainConfig {
     pub(super) store: crate::domain::store::KvStore,
     pub(super) router: Arc<Router>,
+    pub(super) last_answer: Arc<LastAnswer>,
     pub(super) projection: Arc<crate::domain::admin_projection::KvAdminProjection>,
     pub(super) active_transactions: Arc<KvActiveTransactions>,
     pub(super) unsettled_writes: Arc<KvUnsettledWrites>,

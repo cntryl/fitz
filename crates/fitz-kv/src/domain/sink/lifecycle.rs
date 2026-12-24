@@ -79,6 +79,7 @@ impl KvDomain {
         );
         let config = KvDomainConfig {
             store,
+            last_answer: super::responses::last_answer(router.clone()),
             router,
             projection: Arc::new(crate::domain::admin_projection::KvAdminProjection::new(
                 admin_read_model,
@@ -145,8 +146,14 @@ impl KvDomain {
         command: KvDomainCommand,
     ) -> Result<(), fitz_core::runtime::DeliveryError> {
         self.family_runtime
-            .try_enqueue(family, lane, command)
-            .map_err(fitz_core::runtime::family_actor_enqueue_error_to_delivery_error)
+            .offer(family, lane, command)
+            .map_err(|(error, refused)| {
+                if let KvDomainCommand::Deliver(request, _) = refused {
+                    // The caller retries the request or answers it.
+                    request.release();
+                }
+                fitz_core::runtime::family_actor_enqueue_error_to_delivery_error(error)
+            })
     }
 
     #[must_use]

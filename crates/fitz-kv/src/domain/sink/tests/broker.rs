@@ -270,6 +270,12 @@ impl Broker {
         self.commit(family, session, tx, route)
     }
 
+    /// End a session before its cleanup reaches the family, as the server does.
+    pub(super) fn end_session(&self, family: u32, session: u64) {
+        self.router
+            .invalidate_session_work(RouteFamily::new(family), session);
+    }
+
     pub(super) fn disconnect(
         &self,
         family: u32,

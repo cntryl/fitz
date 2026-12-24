@@ -77,3 +77,54 @@ fn should_not_warn_from_the_due_scan_about_a_failed_family() {
     // Assert
     assert_eq!(warnings, Vec::<String>::new());
 }
+
+#[test]
+fn should_answer_a_queued_schedule_request_once_when_its_family_fails() {
+    // Arrange
+    let family = RouteFamily::new(1);
+    let router = Arc::new(Router::new());
+    let inbox = fitz_core::runtime::routing::session_inbox_address(family, 7);
+    let mailbox = Arc::new(Mailbox::new(8));
+    router.register(inbox.clone(), mailbox.clone());
+    let sink = ScheduleDomain::new(
+        store_with_one_schedule_per_family(),
+        router,
+        crate::control::admin::AdminReadModel::new(),
+    );
+    let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
+    let (release_tx, release_rx) = crossbeam_channel::bounded(1);
+    sink.block_family_for_tests(family, entered_tx, release_rx);
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("family blocked");
+    let route = "schedule://acme/jobs/nightly/run";
+    let correlation = std::num::NonZeroU64::new(9);
+    let frame = FrameContext::new(
+        7,
+        ChannelId::Sub,
+        MessageType::new(700),
+        encode_schedule_create(route, "0 0 1 1 *", b"nightly"),
+        family,
+    )
+    .with_correlation(correlation);
+    sink.deliver(Envelope::from_route(
+        inbox,
+        RouteAddress::new(family, Route::new(route)),
+        frame,
+    ))
+    .expect("queued");
+
+    // Act
+    sink.panic_family_for_tests(family);
+    release_tx.send(()).expect("release family");
+
+    // Assert
+    let answer = receive_envelope(&mailbox, "final answer")
+        .into_payload::<FrameContext>()
+        .unwrap();
+    assert_eq!(answer.correlation, correlation);
+    let (code, message) = crate::wire::error_codes::decode_error_body(&answer.payload).unwrap();
+    assert_eq!(code, 7006);
+    assert!(message.contains("outcome is unknown"));
+    assert_no_envelope(&mailbox);
+}

@@ -8,7 +8,7 @@ use std::time::Duration;
 pub(super) enum KvDomainCommand {
     /// A client request, counted as waiting until the family has served it.
     Deliver(
-        fitz_core::runtime::Envelope,
+        fitz_core::runtime::GuardedRequest,
         Option<super::waiting_requests::KvWaitingRequest>,
     ),
     CleanupSession(u64, crossbeam_channel::Sender<()>),

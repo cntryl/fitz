@@ -83,8 +83,14 @@ impl ReservationBook {
     }
 
     pub(super) fn remove_session(&mut self, session_id: u64) {
-        self.pending_reserves
-            .retain(|pending| pending.meta.session_id != session_id);
+        let mut waiting = self.take_pending();
+        for pending in waiting.drain(..) {
+            if pending.meta.session_id == session_id {
+                pending.envelope.release();
+            } else {
+                self.pending_reserves.push_back(pending);
+            }
+        }
     }
 
     #[cfg(test)]

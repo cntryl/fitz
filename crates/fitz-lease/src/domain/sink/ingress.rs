@@ -273,10 +273,8 @@ impl LeaseFamilyRuntime<'_> {
                 delivered,
             );
         }
-        if !delivered {
-            if let Some(key) = acquire_key.as_ref() {
-                self.rollback_undeliverable_acquire(key, meta.session_id, &domain_response);
-            }
+        if let Some(key) = acquire_key.as_ref() {
+            self.finish_acquire_delivery(key, envelope, meta, &domain_response, delivered);
         }
     }
 
@@ -450,11 +448,20 @@ impl LeaseFamilyRuntime<'_> {
         }
         let delivered =
             self.route_lease_response(envelope, meta, &domain_response, request_started);
-        if !delivered {
-            if let PreparedLeaseOperation::Acquire { key, .. } = operation {
-                self.rollback_undeliverable_acquire(key, meta.session_id, &domain_response);
-            }
+        if let PreparedLeaseOperation::Acquire { key, .. } = operation {
+            self.finish_acquire_delivery(key, envelope, meta, &domain_response, delivered);
         }
+    }
+
+    pub(super) fn request_meta(envelope: &Envelope) -> Option<fitz_core::runtime::ClientFrameMeta> {
+        let meta = if let Some(request) =
+            envelope.payload::<crate::domain::protocol::PreparedLeaseClientRequest>()
+        {
+            request.meta
+        } else {
+            Self::request_from_envelope(envelope)?.meta()
+        };
+        Some(Self::response_meta_for_source(envelope, meta))
     }
 
     fn request_from_envelope(envelope: &Envelope) -> Option<LeaseRequestView<'_>> {

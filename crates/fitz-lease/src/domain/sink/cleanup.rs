@@ -70,7 +70,10 @@ impl LeaseFamilyRuntime<'_> {
         let mut removed = 0;
         for waiter in waiter_refs {
             let queues = &mut self.core.pending_acquires;
-            if queues.remove(&waiter.key, waiter.queued_token).is_some() {
+            if let Some(pending) = queues.remove(&waiter.key, waiter.queued_token) {
+                if let Some(request) = pending.request {
+                    request.release();
+                }
                 removed += 1;
             }
         }
