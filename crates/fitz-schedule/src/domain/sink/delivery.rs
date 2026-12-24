@@ -29,6 +29,8 @@ struct DueScanPlan {
     ack_retry_candidates: PendingAckRetryMap,
     /// The claim filled its batch, so more occurrences may be due.
     due_backlog: bool,
+    /// Nothing is due any more. Not so after a failed claim.
+    burst_ended: bool,
 }
 
 impl ScheduleDomainRuntime<'_> {
@@ -37,6 +39,7 @@ impl ScheduleDomainRuntime<'_> {
             live_publish_candidates,
             mut ack_retry_candidates,
             due_backlog,
+            burst_ended,
         } = self.claim_due();
         self.deliver_claims(live_publish_candidates, &mut ack_retry_candidates);
         let acknowledged = self.acknowledge_delivered(ack_retry_candidates);
@@ -45,7 +48,7 @@ impl ScheduleDomainRuntime<'_> {
         // the burst to the timer so a struggling store or subscriber is not
         // hammered.
         let recipient_was_full = std::mem::take(&mut self.core.recipient_full);
-        self.core.timer_paced_scans = if !due_backlog {
+        self.core.timer_paced_scans = if burst_ended {
             0
         } else if recipient_was_full {
             FULL_RECIPIENT_PACED_SCANS
@@ -97,6 +100,7 @@ impl ScheduleDomainRuntime<'_> {
             }
             actor.claim_due_fires();
             plan.due_backlog = actor.has_due_backlog();
+            plan.burst_ended = !actor.has_due_schedule();
 
             Self::collect_family_pending_fires(
                 self.core.route_family,

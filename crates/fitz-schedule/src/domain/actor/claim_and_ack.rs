@@ -405,6 +405,13 @@ impl ScheduleActor {
         self.due_backlog
     }
 
+    /// Whether a schedule is due that no scan has claimed.
+    pub(crate) fn has_due_schedule(&self) -> bool {
+        self.ready_heap
+            .peek()
+            .is_some_and(|(Reverse(fire_ms), _)| *fire_ms <= self.clock.now_epoch_ms())
+    }
+
     /// Claim what is due at `now_ms`, whenever the last scan was.
     #[cfg(test)]
     pub(super) fn collect_due_occurrences_for_publish_at(

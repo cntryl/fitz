@@ -400,6 +400,21 @@ fn should_stay_at_the_timer_pace_after_a_full_recipient_has_drained() {
 }
 
 #[test]
+fn should_stay_at_the_timer_pace_after_a_claim_that_could_not_be_stored() {
+    // Arrange: the second batch overflows the inbox, one batch alone fits.
+    const ROOM: usize = MAX_DUE_CLAIMS_PER_SCAN + 8;
+    let harness = Harness::with_clients(ScheduleDeliveryMode::Broadcast, &[ROOM]);
+    harness.tick();
+    harness.store.fail_next_commit_for_tests();
+
+    // Act
+    let per_tick = [harness.tick(), harness.tick()];
+
+    // Assert: the burst has not ended, it only made no progress.
+    assert_eq!(per_tick, [0, MAX_DUE_CLAIMS_PER_SCAN]);
+}
+
+#[test]
 fn should_run_the_next_burst_at_full_speed_after_a_slowed_one() {
     // Arrange: finish a burst that overflowed the inbox.
     const ROOM: usize = MAX_DUE_CLAIMS_PER_SCAN + 8;
