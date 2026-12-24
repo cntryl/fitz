@@ -72,11 +72,7 @@ function actionForHref(href: string, domain?: DomainSegment) {
   return "Open scope";
 }
 
-function addIssue(
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- this function fills the map.
-  issues: Map<string, OverviewIssue>,
-  issue: OverviewIssue | null,
-) {
+function addIssue(issues: Map<string, OverviewIssue>, issue: OverviewIssue | null) {
   if (!issue) return;
 
   const existing = issues.get(issue.id);

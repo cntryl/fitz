@@ -83,6 +83,8 @@ const config = {
   },
   build: {
     emptyOutDir: false,
+    // Vite's default list, but Firefox 115: toSorted is not in 114 and nothing adds it.
+    target: ["chrome111", "edge111", "firefox115", "safari16.4", "ios16.4"],
     sourcemap: true,
   },
   test: {

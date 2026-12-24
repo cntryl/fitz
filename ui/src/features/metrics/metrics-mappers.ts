@@ -8,13 +8,7 @@ type OpenFamily = Mutable<Omit<MetricFamily, "samples">> & {
   samples: MetricFamily["samples"][number][];
 };
 
-function ensureFamily(
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- this function fills the map.
-  families: Map<string, OpenFamily>,
-  name: string,
-  help: string,
-  type: string,
-) {
+function ensureFamily(families: Map<string, OpenFamily>, name: string, help: string, type: string) {
   const baseName = name.replace(/_(bucket|sum|count)$/u, "");
   const existing = families.get(baseName);
 

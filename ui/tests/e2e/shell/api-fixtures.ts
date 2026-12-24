@@ -23,7 +23,7 @@ export function numberOr(value: string | null, fallback: number) {
   return Number(present(value) ? value : fallback);
 }
 
-/** Answers admin API requests; a null answer leaves the request to the next handler. */
+/** Answers admin API requests; a null answer sends the request on to the network. */
 export async function serveAdminApi(
   page: ReadonlyPage,
   answer: (segments: readonly string[], url: Readonly<URL>) => object | null,
