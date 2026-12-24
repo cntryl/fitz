@@ -17,7 +17,7 @@ impl TestServer {
             Vec::new(),
             vec![1],
             super::default_test_route_family_mappings(),
-            16_777_216,
+            16_777_216.into(),
             retention,
             None,
             None,

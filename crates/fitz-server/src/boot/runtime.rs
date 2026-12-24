@@ -8,11 +8,11 @@ use tracing::info;
 
 mod config;
 
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use config::LocalListenerExposure;
 pub use config::{
     BootConfig, CloudDurabilityMode, CloudStorageConfig, StorageMemtableConfig, StorageMode,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use config::{LocalListenerExposure, MIN_MAX_MESSAGE_BYTES};
 
 pub type BootResult<T> = Result<T, Box<dyn std::error::Error>>;
 
