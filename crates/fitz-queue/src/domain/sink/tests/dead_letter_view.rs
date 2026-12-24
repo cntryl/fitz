@@ -48,6 +48,8 @@ pub(super) fn restarted_with_dead_letters(dead_letters: usize) -> (Bench, Client
 
 pub(super) fn shown_dead_letters(bench: &Bench) -> usize {
     bench.sink.refresh_admin_snapshot_if_dirty();
+    // That waits for a second at most. The family may need longer.
+    bench.sink.inspect_family_for_tests(bench.family, |_| ());
     bench.read_model.queue_dead_letters(Some("acme")).len()
 }
 

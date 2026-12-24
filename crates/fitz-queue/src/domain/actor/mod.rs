@@ -714,6 +714,7 @@ mod nack;
 pub(crate) mod read_faults;
 mod ready_head;
 mod recovery_state;
+mod release_room;
 mod reservation_batch;
 mod reserve_and_ack;
 mod retention;

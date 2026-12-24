@@ -13,6 +13,8 @@ pub(super) struct WarmQueueActor {
     pub(super) key: Arc<QueueKey>,
     pub(super) actor: crate::domain::QueueActor,
     pub(super) last_used: Instant,
+    /// Its place in the rotation of the idle sweep.
+    pub(super) place: u64,
     /// Subscribers know that the queue has ready messages.
     pub(super) announced: bool,
     pub(super) listing: super::availability::Listing,
@@ -76,6 +78,9 @@ pub(super) struct PendingQueueReserve {
 }
 
 pub(super) const QUEUE_ACTOR_IDLE_TTL: Duration = Duration::from_mins(5);
+/// Empty queues that a family keeps in memory, 2 to 5 KB each. Clients can use
+/// a new name for each message, and those queues would pile up otherwise.
+pub(super) const QUEUE_MAX_EMPTY_ACTORS: usize = 16_384;
 pub(super) const QUEUE_IDLE_SWEEP_INTERVAL: Duration = Duration::from_secs(1);
 pub(super) const QUEUE_IDLE_SWEEP_BATCH_SIZE: usize = 64;
 /// Queues with due work that one sweep or wildcard RESERVE visits.
@@ -106,6 +111,7 @@ pub(super) struct QueueFamilyState {
     /// Deduplication store shared by warm actors created through this sink.
     pub(super) dedup_store: Arc<crate::utils::idempotency::DedupStore>,
     pub(super) actor_registry: QueueActorRegistry,
+    pub(super) max_empty_actors: usize,
     pub(super) reservation_book: ReservationBook,
     /// Queue-local watch subscriptions scoped to this broker process.
     pub(super) families: HashMap<u64, RoutedSubscriptionSet<QueueSubscription>>,

@@ -106,6 +106,12 @@ impl Bench {
         }
     }
 
+    /// Keep only so many empty queues in memory.
+    pub(super) fn limit_empty_queues(&self, queues: usize) {
+        self.sink
+            .inspect_family_for_tests(self.family, move |state| state.max_empty_actors = queues);
+    }
+
     pub(super) fn closed_count(&self) -> usize {
         self.sink.inspect_family_for_tests(self.family, |state| {
             state.actor_registry.availability.closed.keys().count()
@@ -144,6 +150,15 @@ impl Bench {
         self.sink.install_actor_for_tests(key, actor);
         clock
     }
+}
+
+/// Send a message and complete it, so that the queue is empty.
+pub(super) fn use_queue(bench: &Bench, client: &Client, route: &str) {
+    bench.call(client, ENQUEUE, encode_queue_send(route, b"work"));
+    let reserved = bench.call(client, RESERVE, encode_queue_reserve(route, 30, 1));
+    let (id, token) = receive_response_first_message(&reserved);
+    let completed = bench.call(client, COMPLETE, encode_queue_ack(route, id, token));
+    assert_eq!(completed.payload[0], 0);
 }
 
 /// The system clock, but this much behind.

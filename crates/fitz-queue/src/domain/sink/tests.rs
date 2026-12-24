@@ -3,7 +3,9 @@ use crate::domain::actor::QUEUE_ACTOR_REPLY_TIMEOUT;
 use crate::domain::QueueKey;
 use crate::wire::frame_context::FrameContext;
 use fitz_core::runtime::{DeliveryError, Envelope, MailboxSink, Router};
-use model::{QueueFamilyState, QUEUE_ACTOR_IDLE_TTL, QUEUE_IDLE_SWEEP_BATCH_SIZE};
+use model::{
+    QueueFamilyState, QUEUE_ACTOR_IDLE_TTL, QUEUE_IDLE_SWEEP_BATCH_SIZE, QUEUE_MAX_EMPTY_ACTORS,
+};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -14,6 +16,7 @@ mod busy_counts;
 mod busy_family;
 mod dead_letter_answers;
 mod dead_letter_view;
+mod empty_queues;
 mod routing_watch_and_admin;
 use routing_watch_and_admin::*;
 mod cleanup_and_eviction;

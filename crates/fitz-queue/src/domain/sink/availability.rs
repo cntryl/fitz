@@ -1,4 +1,5 @@
-//! Which queues of a family have messages ready, and which are due for work.
+//! Which queues of a family have messages ready, which are due for work, and
+//! which are in memory without a message.
 //!
 //! Every change to a queue in memory ends in `Availability::observe`, whatever
 //! request, timer or cleanup caused it. That makes it the one place that sees
@@ -27,11 +28,13 @@ pub(super) struct Arrival {
 }
 
 /// Where a queue is listed. Kept with the queue, so that a request that
-/// changes neither listing does not search the ordered sets.
+/// changes no listing does not search the ordered sets.
 #[derive(Default)]
 pub(super) struct Listing {
     ready: bool,
     due_at: Option<Instant>,
+    /// When it was last used, if it is empty.
+    empty_since: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -39,6 +42,8 @@ pub(super) struct Availability {
     pub(super) counts: QueueActorLiveCounts,
     ready: ReadyQueues,
     due: BTreeSet<(Instant, Arc<QueueKey>)>,
+    /// Queues in memory without a message, by their last use.
+    empty: BTreeSet<(Instant, Arc<QueueKey>)>,
     arrivals: Vec<Arrival>,
     dead_letters_changed: bool,
     pub(super) closed: ClosedQueues,
@@ -74,6 +79,7 @@ impl Availability {
         let WarmQueueActor {
             key,
             actor,
+            last_used,
             announced,
             listing,
             ..
@@ -87,6 +93,14 @@ impl Availability {
             return;
         }
         self.list_ready(key, listing, counts.ready > 0);
+        if counts.total() == 0 {
+            if previous.total() > 0 {
+                actor.release_room();
+            }
+            self.list_empty(key, listing, *last_used);
+        } else {
+            self.unlist_empty(key, listing);
+        }
         if let Some(due_in) = actor.next_due_in() {
             self.list_due(key, listing, Instant::now() + due_in);
         }
@@ -116,6 +130,7 @@ impl Availability {
     pub(super) fn close(&mut self, key: &Arc<QueueKey>, listing: &mut Listing, write: u64) {
         self.list_ready(key, listing, false);
         self.unlist_due(key, listing);
+        self.unlist_empty(key, listing);
         self.closed.close(key.clone(), write);
     }
 
@@ -168,6 +183,29 @@ impl Availability {
         if let Some(listed) = listing.due_at.take() {
             self.due.remove(&(listed, key.clone()));
         }
+    }
+
+    fn list_empty(&mut self, key: &Arc<QueueKey>, listing: &mut Listing, last_used: Instant) {
+        if listing.empty_since != Some(last_used) {
+            self.unlist_empty(key, listing);
+            self.empty.insert((last_used, key.clone()));
+            listing.empty_since = Some(last_used);
+        }
+    }
+
+    pub(super) fn unlist_empty(&mut self, key: &Arc<QueueKey>, listing: &mut Listing) {
+        if let Some(listed) = listing.empty_since.take() {
+            self.empty.remove(&(listed, key.clone()));
+        }
+    }
+
+    pub(super) fn empty_count(&self) -> usize {
+        self.empty.len()
+    }
+
+    /// The empty queue in memory whose last use is the longest ago.
+    pub(super) fn longest_unused_empty(&self) -> Option<Arc<QueueKey>> {
+        self.empty.first().map(|(_, key)| key.clone())
     }
 
     /// Queues that are due at `now`, longest due first.

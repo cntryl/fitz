@@ -48,6 +48,7 @@ impl QueueFamilyState {
 
             dedup_store: config.dedup_store.clone(),
             actor_registry: QueueActorRegistry::new(config.max_attempts, config.retention, stored),
+            max_empty_actors: super::model::QUEUE_MAX_EMPTY_ACTORS,
             reservation_book: ReservationBook::new(config.inventory_error.clone()),
             families: HashMap::new(),
             cleaned_up_sessions: fitz_core::runtime::CleanedUpSessions::new(

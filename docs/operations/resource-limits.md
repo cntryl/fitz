@@ -36,15 +36,23 @@ counters only observe; they do not enforce any limit.
 | Waiting RESERVE requests per route family | 128 | `4005` |
 | Waiting RESERVE requests per session | 16 | `4005` |
 | Remembered COMPLETE and NACK answers per route family | 65,536, for five minutes | The oldest are forgotten |
+| Queues without a message in memory per route family | 16,384 | Those that were not used for the longest time leave memory |
 
 The number of queues that a wildcard RESERVE matches is not limited.
 
-A queue takes about 34 KB in memory while it is in use and for five minutes
-after that, also when its messages are completed at once. The number of queues
-in memory is not limited, so clients that use ENQUEUE on many names need memory
-for all of them. A RESERVE, COMPLETE, NACK, or EXTEND on a name without messages
-keeps no queue in memory. If a RESERVE waits for one, it counts against the
-limits above.
+A queue stays in memory while it is in use and for at least five minutes after
+that. Without a message it takes 2 to 5 KB, plus 16 bytes for each message of
+its last busy minute. Beyond the limit above, queues without a message leave
+memory earlier, so clients can use a new name for each job. The next message of
+such a queue reads it from storage again. Until then, the admin pages do not
+list it. Repeated COMPLETE and NACK requests still get the same answer.
+
+The number of queues with a message in memory is not limited, so clients that
+leave messages in many names need memory for all of them: about 2 KB for each
+name, plus its messages.
+
+A RESERVE, COMPLETE, NACK, or EXTEND on a name without messages keeps no queue
+in memory. If a RESERVE waits for one, it counts against the limits above.
 
 After a failed attempt to read queues, a family pauses for one to ten seconds
 before the next one. When storage works again, it therefore starts to read these

@@ -94,6 +94,7 @@ impl QueueFamilyState {
         }
         // After the reply, so that a waiting worker does not delay it.
         self.settle_arrivals(Instant::now());
+        self.unload_surplus_empty_actors();
         Ok(())
     }
 

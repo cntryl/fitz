@@ -64,6 +64,7 @@ pub(super) struct World {
     bench: Option<Bench>,
     pub(super) queues: Vec<QueueView>,
     pub(super) keys: Arc<[QueueKey]>,
+    max_empty_actors: usize,
     /// Queues of which storage can still have expired messages.
     pub(super) had_expired: HashSet<usize>,
     pub(super) workers: Vec<Worker>,
@@ -120,6 +121,8 @@ impl World {
             bench: None,
             queues,
             keys,
+            // An unloaded queue has to keep every promise too.
+            max_empty_actors: [QUEUE_MAX_EMPTY_ACTORS, 0, 1, 3][(seed % 4) as usize],
             had_expired: HashSet::new(),
             workers: Vec::new(),
             watchers: VecDeque::new(),
@@ -203,6 +206,7 @@ impl World {
             sink.with_max_message_bytes(FRAME_LIMIT)
                 .with_max_attempts(max_attempts)
         }));
+        self.bench().limit_empty_queues(self.max_empty_actors);
         self.workers.clear();
         for _ in 0..WORKERS {
             self.add_worker();
@@ -452,14 +456,21 @@ impl World {
     fn look_at_ready_counts(&mut self) {
         let keys = self.keys.clone();
         let family = self.bench().family;
-        let ready = self
+        let (ready, surplus) = self
             .bench()
             .sink
             .inspect_family_for_tests(family, move |state| {
-                keys.iter()
-                    .map(|key| state.actor_registry.counts_of(key).ready)
-                    .collect::<Vec<_>>()
+                let registry = &state.actor_registry;
+                let counts = keys.iter().map(|key| registry.counts_of(key).ready);
+                let empty = registry.iter().filter(|(key, warm)| {
+                    warm.actor.live_counts().total() == 0 && !registry.is_closed(key)
+                });
+                let surplus = empty.count().checked_sub(state.max_empty_actors + 1);
+                (counts.collect::<Vec<_>>(), surplus.is_some())
             });
+        if surplus {
+            self.fail("too many empty queues are in memory");
+        }
         for (queue, ready) in self.queues.iter_mut().zip(ready) {
             queue.stayed_ready = queue.ready > 0 && ready > 0;
             queue.ready = ready;
