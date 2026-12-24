@@ -18,8 +18,12 @@ enum AckAuthorizationError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ReserveWireBudgetDecision {
     Reserve(usize),
+    /// The message went to the dead letters.
     Skip,
+    /// The message has to wait for an answer with more room.
     Stop,
+    /// The message belongs in the dead letters, but storage failed.
+    Failed,
 }
 
 fn validate_ack_authorization(
@@ -172,6 +176,7 @@ impl QueueActor {
             ) {
                 ReserveWireBudgetDecision::Reserve(bytes) => bytes,
                 ReserveWireBudgetDecision::Skip => continue,
+                ReserveWireBudgetDecision::Failed => break,
                 ReserveWireBudgetDecision::Stop => {
                     budget_exhausted = true;
                     break;
@@ -264,12 +269,14 @@ impl QueueActor {
         let smallest_possible_message_wire_bytes =
             crate::domain::protocol::RESERVED_MESSAGE_WIRE_OVERHEAD_BYTES
                 .saturating_add(body_bytes);
-        if smallest_possible_message_wire_bytes > empty_response_message_budget
-            && self.divert_ready_or_log(id, DlqReason::ReserveResponseTooLarge, now_epoch_ms)
-        {
-            return ReserveWireBudgetDecision::Skip;
+        if smallest_possible_message_wire_bytes <= empty_response_message_budget {
+            return ReserveWireBudgetDecision::Stop;
         }
-        ReserveWireBudgetDecision::Stop
+        if self.divert_ready_or_log(id, DlqReason::ReserveResponseTooLarge, now_epoch_ms) {
+            ReserveWireBudgetDecision::Skip
+        } else {
+            ReserveWireBudgetDecision::Failed
+        }
     }
 
     fn divert_ready_or_log(

@@ -461,3 +461,62 @@ fn should_not_repeat_notifications_while_reserves_wait() {
         "only for the message"
     );
 }
+
+/// How many messages are in each answer to a waiting RESERVE. The first message
+/// is too large for any answer, and one write that moves it to the dead letters
+/// fails.
+fn answers_behind_an_oversized_message(selector: &str) -> Vec<u32> {
+    let store = crate::testkit::create_test_engine_with_cfs(vec![1]);
+    let before = Bench::on(store.clone());
+    let producer = before.client(2);
+    before.call(&producer, ENQUEUE, encode_queue_send(ROUTE, &[7; 4_000]));
+    before.call(&producer, ENQUEUE, encode_queue_send(ROUTE, b"live"));
+    drop(before);
+    let bench = Bench::with_message_limit(store, 2_000);
+    let worker = bench.client(3);
+    // No message has this ID, so this only loads the queue.
+    bench.call(&worker, COMPLETE, encode_queue_ack(ROUTE, 999_999, 1));
+    bench.sweep(3);
+    bench.sink.inspect_family_for_tests(bench.family, |_| {
+        crate::domain::actor::recovery_store::QueueStore::fail_next_commit_for_tests(
+            cntryl_midge::MidgeError::NoSpace("one failed write".into()),
+        );
+    });
+    bench.send(
+        &worker,
+        RESERVE,
+        encode_queue_reserve_wait(selector, 30, 1, 300),
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut answers = Vec::new();
+    while answers.is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        bench.sweep(1);
+        answers.extend(worker.frames().iter().map(receive_response_message_count));
+    }
+    answers
+}
+
+#[test]
+fn should_answer_a_waiting_exact_reserve_after_one_failed_dead_letter_write() {
+    // Arrange
+    let selector = ROUTE;
+
+    // Act
+    let answers = answers_behind_an_oversized_message(selector);
+
+    // Assert
+    assert_eq!(answers, [1]);
+}
+
+#[test]
+fn should_answer_a_waiting_wildcard_reserve_after_one_failed_dead_letter_write() {
+    // Arrange
+    let selector = ANY;
+
+    // Act
+    let answers = answers_behind_an_oversized_message(selector);
+
+    // Assert
+    assert_eq!(answers, [1]);
+}
