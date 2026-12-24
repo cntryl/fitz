@@ -522,21 +522,26 @@ impl RpcState {
     fn select_action(
         &mut self,
         family: RouteFamily,
-        route: &Route,
-        correlation_id: uuid::Uuid,
-    ) -> Option<DispatchAction> {
+        request: &crate::domain::RpcRequest,
+        trace_context: Option<&bytes::Bytes>,
+    ) -> Result<DispatchAction, RpcRequestRejection> {
+        let route = &request.route;
         let should_queue = self
             .routes
             .get(&(family, route.clone()))
             .is_some_and(RpcRouteState::has_queued_requests)
             || !self.has_available_registration(family, route);
         if should_queue {
+            if !self.pending.can_queue(request, trace_context) {
+                return Err(RpcRequestRejection::QueueBytesFull);
+            }
             self.ensure_route_state_for_family(family, route)
-                .enqueue_request(correlation_id);
-            Some(DispatchAction::Queue)
+                .enqueue_request(request.correlation_id);
+            Ok(DispatchAction::Queue)
         } else {
             self.claim_registration_for_route(family, route)
                 .map(DispatchAction::Dispatch)
+                .ok_or(RpcRequestRejection::NoWorkers)
         }
     }
 
@@ -579,6 +584,7 @@ impl RpcState {
             route_pending_capacity,
             global_pending_capacity,
             global_pending_count,
+            None,
         )
     }
 
@@ -594,6 +600,7 @@ impl RpcState {
         route_pending_capacity: usize,
         global_pending_capacity: usize,
         global_pending_count: Option<&std::sync::atomic::AtomicUsize>,
+        trace_context: Option<&bytes::Bytes>,
     ) -> RpcRequestDispatch {
         let family = *caller_inbox_addr.family();
         let admitted_at = Instant::now();
@@ -634,19 +641,20 @@ impl RpcState {
         }
 
         let correlation_id = request.correlation_id;
-        let Some(action) = self.select_action(family, &route, correlation_id) else {
-            if reserved_global_capacity {
-                self.global_capacity_reservations =
-                    self.global_capacity_reservations.saturating_sub(1);
-                if let Some(global_pending_count) = global_pending_count {
-                    global_pending_count.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        let action = self.select_action(family, &request, trace_context);
+        let action = match action {
+            Ok(action) => action,
+            Err(reason) => {
+                if reserved_global_capacity {
+                    self.global_capacity_reservations =
+                        self.global_capacity_reservations.saturating_sub(1);
+                    if let Some(global_pending_count) = global_pending_count {
+                        global_pending_count.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                    }
                 }
+                self.prune_route_if_unused(family, &route);
+                return RpcRequestDispatch::Rejected { request, reason };
             }
-            self.prune_route_if_unused(family, &route);
-            return RpcRequestDispatch::Rejected {
-                request,
-                reason: RpcRequestRejection::NoWorkers,
-            };
         };
 
         let expires_at = deadline.map_or_else(
@@ -662,6 +670,7 @@ impl RpcState {
                     expires_at,
                 );
                 queued.submitted_at_instant = received_at;
+                queued.trace_context = trace_context.cloned();
                 self.pending
                     .track_queued_for_family(family, correlation_id, queued);
                 self.mark_route_ready_if_eligible(family, &route);
@@ -683,6 +692,7 @@ impl RpcState {
                     expires_at,
                 );
                 pending.dispatch_info.submitted_at_instant = received_at;
+                pending.dispatch_info.trace_context = trace_context.cloned();
                 self.pending
                     .track_pending_for_family(family, correlation_id, pending);
                 RpcRequestDispatch::Immediate {

@@ -336,12 +336,12 @@ fn should_keep_what_belongs_to_a_call_that_a_full_worker_refuses() {
         10,
         10,
         None,
+        Some(&"trace".into()),
     );
     let key = RpcCorrelationKey {
         family: family(),
         correlation_id: id,
     };
-    state.pending.set_trace_context(&key, &"trace".into());
     state.pending.mark_answered_by_ingress(&key);
 
     // Act
@@ -356,4 +356,165 @@ fn should_keep_what_belongs_to_a_call_that_a_full_worker_refuses() {
     );
     assert_eq!(call.trace_context.as_deref(), Some(&b"trace"[..]));
     assert_eq!(call.request.body, request.body);
+}
+
+/// Leave room for exactly one waiting call with a "ping" body.
+fn one_waiting_call() -> Broker {
+    let broker = Broker::new(|sink| sink.with_global_pending_capacity_for_tests(3));
+    broker.sink.inspect_primary_state_for_tests(|state| {
+        state
+            .pending
+            .set_queue_byte_limit(ROUTE.len() + b"ping".len());
+    });
+    broker.first.set_full(true);
+    broker.second.set_full(true);
+    broker.call();
+    broker
+}
+
+#[test]
+fn should_answer_busy_when_waiting_calls_on_another_route_fill_the_family() {
+    // Arrange
+    let broker = one_waiting_call();
+    let other = "rpc://acme/work/else/run";
+    broker.register(FIRST, other);
+
+    // Act
+    broker.call_route(other);
+
+    // Assert
+    assert_eq!(*broker.caller.answers.lock(), [6005]);
+    assert_eq!(broker.sink.queued_request_count_for_tests(), 1);
+    assert_eq!(
+        broker
+            .sink
+            .config
+            .global_pending_count
+            .load(Ordering::Acquire),
+        1
+    );
+}
+
+#[test]
+fn should_deliver_a_call_that_needs_no_waiting_space() {
+    // Arrange
+    let broker = Broker::new(|sink| sink);
+    let other = "rpc://acme/work/else/run";
+    broker.register(SECOND, other);
+    broker.sink.inspect_primary_state_for_tests(|state| {
+        state
+            .pending
+            .set_queue_byte_limit(ROUTE.len() + b"ping".len());
+    });
+    broker.call();
+    broker.call();
+    broker.call();
+
+    // Act
+    let next = broker.call_route(other);
+
+    // Assert
+    assert_eq!(broker.second.calls.lock().last(), Some(&next));
+    assert_eq!(broker.sink.queued_request_count_for_tests(), 1);
+    assert!(broker.caller.answers.lock().is_empty());
+}
+
+#[test]
+fn should_return_waiting_bytes_on_dispatch() {
+    // Arrange
+    let broker = one_waiting_call();
+    broker.second.set_full(false);
+
+    // Act
+    broker.sweep();
+    broker.call();
+
+    // Assert
+    assert_eq!(broker.second.calls.lock().len(), 1);
+    assert_eq!(broker.sink.queued_request_count_for_tests(), 1);
+    assert!(broker.caller.answers.lock().is_empty());
+}
+
+#[test]
+fn should_return_waiting_bytes_at_the_deadline() {
+    // Arrange
+    let broker = one_waiting_call();
+
+    // Act
+    broker
+        .sink
+        .expire_timed_out_requests_at(Instant::now() + LONG);
+    broker.call();
+
+    // Assert
+    assert_eq!(
+        *broker.caller.answers.lock(),
+        [crate::wire::error_codes::rpc::ERR_TIMEOUT]
+    );
+    assert_eq!(broker.sink.queued_request_count_for_tests(), 1);
+}
+
+#[test]
+fn should_return_waiting_bytes_on_cancellation() {
+    // Arrange
+    let broker = one_waiting_call();
+    let id = broker.sink.inspect_primary_state_for_tests(|state| {
+        state.pending.iter_queued().next().unwrap().0.correlation_id
+    });
+    let mut payload = vec![1];
+    payload.extend_from_slice(id.as_bytes());
+    payload.push(1);
+
+    // Act
+    broker.send(CALLER, 304, payload);
+    broker.call();
+
+    // Assert
+    assert!(broker.caller.answers.lock().is_empty());
+    assert_eq!(broker.sink.queued_request_count_for_tests(), 1);
+}
+
+#[test]
+fn should_return_waiting_bytes_on_disconnect() {
+    // Arrange
+    let broker = one_waiting_call();
+    let request = crate::testkit::build_rpc_request(ROUTE, b"ping");
+    let (_, body) = crate::testkit::extract_single_tlv_field(&request);
+
+    // Act
+    broker.sink.apply_session_cleanup(CALLER);
+    broker.send(7, RPC_MSG_TYPE_REQUEST, body.to_vec());
+
+    // Assert
+    assert_eq!(broker.sink.queued_request_count_for_tests(), 1);
+    assert_eq!(
+        broker
+            .sink
+            .config
+            .global_pending_count
+            .load(Ordering::Acquire),
+        1
+    );
+}
+
+#[test]
+fn should_release_worker_credit_when_a_refused_call_cannot_fit() {
+    // Arrange
+    let broker = Broker::new(|sink| sink.with_global_pending_capacity_for_tests(1));
+    broker.sink.inspect_primary_state_for_tests(|state| {
+        state
+            .pending
+            .set_queue_byte_limit(ROUTE.len() + b"ping".len() - 1);
+    });
+    broker.first.set_full(true);
+
+    // Act
+    broker.call();
+    let next = broker.call();
+
+    // Assert
+    assert_eq!(*broker.caller.answers.lock(), [6005]);
+    assert_eq!(broker.first.offered(), 1);
+    assert_eq!(*broker.second.calls.lock(), [next]);
+    assert_eq!(broker.sink.pending_request_count(), 1);
 }

@@ -17,6 +17,8 @@ pub(in crate::domain::sink) struct RpcPendingTable {
     expirations: BinaryHeap<ExpiringPendingRequest>,
     route_counts: RpcFastMap<(RouteFamily, Route), usize>,
     queued: RpcFastMap<RpcCorrelationKey, RpcQueuedRequest>,
+    queued_bytes: RpcFastMap<RouteFamily, usize>,
+    queue_byte_limit: usize,
     queued_expirations: BinaryHeap<ExpiringPendingRequest>,
 }
 
@@ -47,8 +49,29 @@ impl RpcPendingTable {
             expirations: BinaryHeap::with_capacity(256),
             route_counts: HashMap::with_capacity_and_hasher(64, FxBuildHasher),
             queued: HashMap::with_capacity_and_hasher(256, FxBuildHasher),
+            queued_bytes: HashMap::with_hasher(FxBuildHasher),
+            queue_byte_limit: super::constants::RPC_MAX_QUEUED_BYTES,
             queued_expirations: BinaryHeap::with_capacity(256),
         }
+    }
+
+    pub(super) fn can_queue(
+        &self,
+        request: &crate::domain::RpcRequest,
+        trace_context: Option<&bytes::Bytes>,
+    ) -> bool {
+        let used = self
+            .queued_bytes
+            .get(&request.family_id)
+            .copied()
+            .unwrap_or(0);
+        let remaining = self.queue_byte_limit.saturating_sub(used);
+        RpcQueuedRequest::retained_bytes(request, trace_context) <= remaining
+    }
+
+    #[cfg(test)]
+    pub(in crate::domain::sink) fn set_queue_byte_limit(&mut self, limit: usize) {
+        self.queue_byte_limit = limit;
     }
 
     pub(in crate::domain::sink) fn track_queued_for_family(
@@ -65,21 +88,13 @@ impl RpcPendingTable {
             expires_at: queued.expires_at,
             key,
         });
-        self.queued.insert(key, queued);
-        self.compact_queued_expirations_if_needed();
-    }
-
-    /// Keep the caller's `trace_context` with an admitted request.
-    pub(in crate::domain::sink) fn set_trace_context(
-        &mut self,
-        key: &RpcCorrelationKey,
-        trace_context: &bytes::Bytes,
-    ) {
-        if let Some(queued) = self.queued.get_mut(key) {
-            queued.trace_context = Some(trace_context.clone());
-        } else if let Some(pending) = self.pending.get_mut(key) {
-            pending.dispatch_info.trace_context = Some(trace_context.clone());
+        let used = self.queued_bytes.entry(family).or_default();
+        let bytes = queued.bytes();
+        if let Some(previous) = self.queued.insert(key, queued) {
+            *used -= previous.bytes();
         }
+        *used += bytes;
+        self.compact_queued_expirations_if_needed();
     }
 
     /// Remember that ingress answered and counted an admitted call.
@@ -115,6 +130,11 @@ impl RpcPendingTable {
             family,
             correlation_id: *correlation_id,
         })?;
+        let used = self.queued_bytes.get_mut(&family).expect("tracked family");
+        *used -= queued.bytes();
+        if *used == 0 {
+            self.queued_bytes.remove(&family);
+        }
         self.compact_queued_expirations_if_needed();
         Some(queued)
     }

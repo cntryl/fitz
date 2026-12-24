@@ -631,8 +631,8 @@ frames carry header correlation 0 whatever correlation the caller put on its
 | Ingress permission denied | terminal 303, code 6001, `unauthorized: permission denied` | Not enqueued; authorization is fatal until permissions change. |
 | Ingress mailbox backpressure exhausted | terminal 303, code 6005, `domain at capacity: request was not accepted, retry with backoff` | Never enqueued; safe to retry deliberately with backoff. |
 | Enqueued dispatch reply timed out | terminal 303, code 6007, `domain timeout: request outcome unknown, do not blindly retry` | Domain may still execute; indeterminate. No blind retry. |
-| Outbound queue of every worker with credit full | none | The call waits like one that finds no free credit, and its deadline keeps running. The workers stay connected. |
-| Too many calls wait for a worker | terminal 303, code 6005 | The call was not given to a worker. Safe to retry with backoff. |
+| Outbound queue of every worker with credit full | none if there is room to wait | The call waits like one that finds no free credit, and its deadline keeps running. The workers stay connected. |
+| Waiting would exceed the call count or the family’s 64 MiB limit for waiting bodies, routes and trace contexts | terminal 303, code 6005 | The call was not given to a worker. Safe to retry with backoff. |
 | Domain unavailable at dispatch | terminal 303, code 6006, `domain unavailable: request could not be completed` | Actor may have partially applied the request; treat as indeterminate. |
 | Domain decoded the REQUEST but rejected it | terminal 303, domain-specific RPC code and message (for example 6051, `No workers registered for route`) | One terminal rejection; retry only if that code and the application operation permit it. |
 | REQUEST fits the message size limit, but its delivery to a worker would not | terminal 303, code 6008, `RPC request with its remaining budget exceeds the message size limit` | Never delivered to a worker (effect not applied). Send a smaller body, or state a budget. |

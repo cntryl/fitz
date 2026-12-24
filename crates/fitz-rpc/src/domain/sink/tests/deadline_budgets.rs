@@ -39,6 +39,7 @@ fn admit_with_deadline(
         32,
         256,
         global,
+        None,
     )
 }
 
@@ -342,6 +343,7 @@ fn should_keep_worker_credit_until_deadline_cancellation_grace_expires() {
         Duration::from_secs(30),
         32,
         256,
+        None,
         None,
     );
     let RpcRequestDispatch::Immediate { .. } = dispatch else {
