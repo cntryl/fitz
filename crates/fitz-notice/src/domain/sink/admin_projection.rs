@@ -96,7 +96,8 @@ impl NoticeFamilyState {
 
     fn refresh_subscription_gauge(&self) {
         if let Some(metrics) = &self.metrics {
-            metrics.set_subscription_count(self.admin_read_model.subscription_count());
+            self.admin_read_model
+                .with_subscription_count(|count| metrics.set_subscription_count(count));
         }
     }
 }

@@ -53,7 +53,14 @@ impl AdminReadModel {
     }
 
     pub fn subscription_count(&self) -> usize {
-        self.subscriptions.read().len()
+        self.with_subscription_count(|count| count)
+    }
+
+    /// Passes the count to `report`, and lets no family change it until `report`
+    /// returns. Otherwise an older count could be reported after a newer one.
+    pub(crate) fn with_subscription_count<T>(&self, report: impl FnOnce(usize) -> T) -> T {
+        let subscriptions = self.subscriptions.read();
+        report(subscriptions.len())
     }
 
     pub fn notice_subscriptions(
@@ -149,5 +156,42 @@ impl AdminReadModel {
 
     pub fn replace_notice_routes(&self, routes: Vec<NoticeRouteInfo>) {
         *self.routes.write() = routes.into_iter().map(RouteRecord::from).collect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AdminReadModel, SubscriptionRecord};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    #[test]
+    fn should_report_the_newest_count_last_when_two_families_change_together() {
+        // Arrange
+        let model = AdminReadModel::new();
+        let gauge = AtomicUsize::new(0);
+        let subscribe = |family| {
+            let record = SubscriptionRecord::new(family, family, 7, "notice://acme/app/events");
+            model.publish_subscription(Arc::new(record));
+        };
+        let report = |pause| {
+            model.with_subscription_count(|count| {
+                std::thread::sleep(pause);
+                gauge.store(count, Ordering::Relaxed);
+            });
+        };
+        subscribe(1);
+
+        // Act
+        std::thread::scope(|scope| {
+            scope.spawn(|| report(Duration::from_millis(200)));
+            std::thread::sleep(Duration::from_millis(50));
+            subscribe(2);
+            report(Duration::ZERO);
+        });
+
+        // Assert
+        assert_eq!(gauge.into_inner(), 2);
     }
 }
