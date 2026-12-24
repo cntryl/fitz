@@ -202,6 +202,30 @@ fn should_keep_a_closed_queue_in_memory() {
 }
 
 #[test]
+fn should_let_an_idle_queue_leave_memory_after_it_was_closed() {
+    // Arrange
+    let bench = Bench::new();
+    let client = bench.client(2);
+    bench.delay_next_commit();
+    bench.enqueue(&client, ROUTE, "late").expect_err("late");
+    bench.sink.force_actor_idle_for_tests(bench.family, ROUTE);
+    bench.sweep(2);
+
+    // Act
+    bench.settle();
+    let key = bench.key(ROUTE);
+    let is_in_memory = bench
+        .sink
+        .inspect_family_for_tests(bench.family, move |state| {
+            state.actor_registry.is_warm(&key)
+        });
+
+    // Assert
+    assert!(!is_in_memory);
+    assert_eq!(bench.sink.counts().ready, 1);
+}
+
+#[test]
 fn should_try_again_when_a_settled_queue_cannot_be_loaded() {
     // Arrange
     let bench = Bench::new();
