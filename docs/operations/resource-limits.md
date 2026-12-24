@@ -38,9 +38,12 @@ counters only observe; they do not enforce any limit.
 
 The number of queues that a wildcard RESERVE matches is not limited.
 
-A queue takes about 25 KB in memory while it is in use and for five minutes
-after that. A request on a name without messages keeps no queue in memory. If a
-RESERVE waits for one, it counts against the limits above.
+A queue takes about 34 KB in memory while it is in use and for five minutes
+after that, also when its messages are completed at once. The number of queues
+in memory is not limited, so clients that use ENQUEUE on many names need memory
+for all of them. A RESERVE, COMPLETE, NACK, or EXTEND on a name without messages
+keeps no queue in memory. If a RESERVE waits for one, it counts against the
+limits above.
 
 After a failed attempt to read queues, a family pauses for one to ten seconds
 before the next one. When storage works again, it therefore starts to read these

@@ -267,9 +267,10 @@ remembered.
 
 Storage may fail to confirm a change. The request then returns
 ERR_BACKEND_ERROR (4006) or ERR_TIMEOUT (4007), and the change may take effect,
-even some time later. The queue is closed until storage has settled the change.
-This usually takes less than a second, but as long as storage is stuck
-otherwise. Meanwhile:
+even some time later. The queue is closed until storage has settled the change
+and the broker has read the queue again. This usually takes less than a second.
+If storage is stuck, the queue stays closed until storage works again, and
+usually ten seconds longer at most. Meanwhile:
 
 - ENQUEUE, COMPLETE, NACK, and a RESERVE of this queue without a wait return
   ERR_BUSY (4005). They changed nothing, so the client can retry.
