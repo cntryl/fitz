@@ -477,9 +477,13 @@ fn should_abort_a_waiting_commit_when_its_family_fails() {
         .sink
         .fail_family_for_tests(RouteFamily::new(1));
     let commit = waiting.broker.receive(1, 8);
+    let second = waiting
+        .broker
+        .receive_within(1, 8, Duration::from_millis(50));
 
     // Assert
     assert_eq!(commit.map_err(|(code, _)| code), Err(1057));
+    assert!(second.is_none());
     assert_eq!(waiting.broker.sink.active_transaction_count(), 0);
     assert!(waiting.broker.read_model.kv_transactions(None).is_empty());
 }

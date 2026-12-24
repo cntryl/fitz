@@ -290,9 +290,13 @@ shard. The transport/router edge only enqueues work:
 - A worker ends when its pool stops or the last family has failed. Requests that
   still wait in its mailboxes are then dropped, and none of them was started.
   What ran before is the beginning of each lane, without a gap. A caller that
-  waits for the reply hears `ActorStopped` at once. KV, Lease, and Schedule
-  requests and a Notice PUBLISH without acknowledgment were accepted when they
-  were enqueued, so nobody hears that they were dropped.
+  waits for the reply hears `ActorStopped` at once. A KV request was accepted
+  when it was enqueued, so it answers its client itself when it is dropped: with
+  the domain's BACKEND error, once, and only while the session lives
+  (`GuardedRequest` in `fitz-core`). The same holds when only its own family has
+  failed. Lease and Schedule requests and a Notice PUBLISH without
+  acknowledgment are accepted in the same way, but nobody hears that they were
+  dropped.
 #### Broker domain composition
 See [runtime and storage boundaries](runtime-storage-boundaries.md) for delivery error contracts, optional mailbox priority, KV write policy, and Queue recovery ownership.
 `BrokerDomains` is crate-private boot composition over the seven concrete domain endpoints. Boot extracts cloneable synchronous `MaintenanceJob` values for Queue, RPC, Lease, Schedule, and Stream before the API starts their edge-owned timers. Readiness consumes per-domain family-health snapshots and fails only when a domain has no usable family. Metrics and admin queries use narrow `Runtime::*` facades; concrete endpoints are not public integration surfaces.

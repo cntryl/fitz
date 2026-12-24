@@ -18,6 +18,7 @@ mod configuration;
 mod correctness;
 mod drop;
 mod drop_frames;
+mod failed_family_answers;
 mod family_cleanup;
 mod fault_injection;
 mod idle_expiry;
