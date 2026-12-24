@@ -674,7 +674,6 @@ export const systemOverview = {
     queue: queueOverview.stats,
     rpc: {
       ...rpcOverview.stats,
-      acksRejectedWrongWorkerTotal: 0,
       backpressureRejectsTotal: 0,
       duplicateCorrelationRejectsTotal: 0,
       pendingRoutesActive: 1,

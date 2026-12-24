@@ -76,7 +76,6 @@ export function mapSystemOverview(stats: GlobalStats, metricsValue: unknown): Sy
         operationsPerSecond: stats.domains.queue.operations_per_second,
       },
       rpc: {
-        acksRejectedWrongWorkerTotal: stats.domains.rpc.acks_rejected_wrong_worker_total,
         backpressureRejectsTotal: stats.domains.rpc.backpressure_rejects_total,
         duplicateCorrelationRejectsTotal: stats.domains.rpc.duplicate_correlation_rejects_total,
         failureTotal: stats.domains.rpc.failure_total,

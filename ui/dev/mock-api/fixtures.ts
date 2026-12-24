@@ -259,7 +259,6 @@ export const domainStats = {
     success_total: 9211,
   },
   rpc: {
-    acks_rejected_wrong_worker_total: 1,
     backpressure_rejects_total: 4,
     cancelled_total: 2,
     diagnostics: diagnostic("medium", "rpc_pending"),
