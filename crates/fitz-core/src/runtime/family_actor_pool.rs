@@ -384,16 +384,20 @@ fn service_idle_family_states<S>(
     }
 }
 
-fn create_family_states<M, S, F>(shard: &FamilyActorShard<M>, factory: &F) -> HashMap<u32, S>
+/// Gives up the factory, which can hold much that only the start needs. No
+/// family is ever built a second time.
+fn create_family_states<M, S, F>(shard: &FamilyActorShard<M>, factory: Arc<F>) -> HashMap<u32, S>
 where
     M: Send + 'static,
     F: Fn(RouteFamily) -> S,
 {
-    shard
+    let states = shard
         .families()
         .into_iter()
         .map(|family| (family.id(), factory(family)))
-        .collect()
+        .collect();
+    drop(factory);
+    states
 }
 
 fn await_family_state_initialization(initialized: &Receiver<()>) {
@@ -575,7 +579,7 @@ impl<M: Send + 'static> FamilyActorPoolRuntime<M> {
             let worker_ingress = ingress.clone();
             let (initialized_tx, initialized_rx) = bounded(1);
             join_handles.push(thread::spawn(move || {
-                let mut family_states = create_family_states(&shard, worker_state_factory.as_ref());
+                let mut family_states = create_family_states(&shard, worker_state_factory);
                 let _ = initialized_tx.send(());
                 while worker_active.load(Ordering::Acquire)
                     && worker_running.load(Ordering::Acquire)

@@ -43,9 +43,16 @@ The number of queues that a wildcard RESERVE matches is not limited.
 A queue stays in memory while it is in use and for at least five minutes after
 that. Without a message it takes 2 to 5 KB, plus 16 bytes for each message of
 its last busy minute. Beyond the limit above, queues without a message leave
-memory earlier, so clients can use a new name for each job. The next message of
-such a queue reads it from storage again. Until then, the admin pages do not
-list it. Repeated COMPLETE and NACK requests still get the same answer.
+memory earlier, so many names do not fill the memory. The next message of such
+a queue reads it from storage again. Until then, the admin pages do not list
+it. Repeated COMPLETE and NACK requests still get the same answer.
+
+Applications should still use a fixed set of queue names, not one for each job
+or user. The number of names is not limited, but storage keeps a counter and an
+index row for every name that ever had a message, and nothing removes them. They
+take `2 x (realm + area + resource) + 56` bytes for each name, without the
+overhead of the storage (calculated): about 14 MB for 100,000 names of 40 bytes.
+The broker reads all of them before it is ready, so each start takes longer.
 
 The number of queues with a message in memory is not limited, so clients that
 leave messages in many names need memory for all of them: about 2 KB for each
@@ -87,10 +94,12 @@ above 4 MiB. Nothing else configures them.
 | --- | --- | --- |
 | Each direction of a session, always free | 8 KiB | 8 KiB |
 | Each direction of a session, at most | 8 MiB | 2 _m_, if that is more |
+| A worker connection that gets another RPC call, with all it has not read | 4 MiB | _m_, if that is more |
 | All connections that have not authenticated yet | 32 MiB | _m_, if that is more |
 | All sessions of one route family | 72 MiB | the limit of a direction, plus 64 MiB or, if that is more, 2 _m_ |
 | The broker | 144 MiB | twice the limit of a family |
-| The broker, with replies and RPC messages | 216 MiB, half of it for one family | three times the limit of a family |
+| The broker, with RPC responses and cancellations from clients | 180 MiB, half of it for one family | two and a half times the limit of a family |
+| The broker, with replies | 216 MiB, half of it for one family | three times the limit of a family |
 
 A session takes room only while it holds less than its family has free, and a
 family only while it holds less than the broker has free. One busy family can
@@ -99,10 +108,27 @@ leaves room for its neighbours. The waiting Notice publishes below follow the sa
 rule. The first 8 KiB of each direction do not count in the shared limits, so
 CONNECT, small requests and their answers pass while everything else is full.
 
-Replies, RPC deliveries, RPC responses and cancellations cannot be refused without
-losing an outcome. The limit of the family does not apply to them, only the limit
-of their session and the last row of the table, by the same rule: one family can
-hold 108 MiB with them, and two families 72 MiB each.
+Replies, RPC responses and cancellations cannot be refused without losing an
+outcome. The limit of the family does not apply to them, only the limit of their
+session and the last two rows of the table, by the same rule: one family can hold
+108 MiB with them, and two families 72 MiB each. Responses stop earlier than
+replies, because each one becomes a reply to its caller. The broker's own messages
+about cancellations (305), to workers and to callers, count only for their session.
+They have a few bytes each, so its 1,000 message slots bound them.
+
+An RPC call for a worker can wait in the RPC domain instead. It finds no room when
+the worker's connection holds as much as its family has free, when it would hold more
+than half of its 8 MiB with the call, or when half of its message slots are in use.
+All messages that the worker has not read count for this, not only calls. The other
+half stays free for replies and cancellations. Such a call goes to another worker or
+waits until its deadline, and `fitz_rpc_worker_queue_full_total` counts each time a
+worker had no room.
+
+**Calls that wait in the RPC domain are limited by number, not by bytes**: 1,000 for
+a route and 4,096 in the broker. With messages of 1 MiB that is up to 1 GiB for a
+route and 4 GiB in the broker (calculated, not measured), on top of the limits in the
+table. A limit in bytes is planned
+([#810](https://github.com/cntryl/fitz/issues/810)).
 
 A frame is accepted as a whole, so each shared limit can be exceeded by one
 message. **With 1,000 connections and the default message limit, waiting frames
@@ -133,23 +159,61 @@ When a limit is reached:
   in `fitz_transport_dropped_messages_total{domain="notice"}`. While its session
   is open, every publish reaches Notice, counts there, or is answered with BUSY.
 - A live notification is dropped for that subscriber.
-- A session closes when a reply, an RPC delivery, an RPC response or a cancellation
-  finds no room, which leaves its outstanding outcomes indeterminate. This happens
+- An RPC response or a cancellation from a client waits up to 5 seconds for room.
+  The broker reads nothing else from that connection meanwhile. This is only for the
+  limits in bytes, not for the 1,000 message slots of the connection.
+- A session closes when a reply finds no room, or an RPC response or a cancellation
+  still finds none, which leaves its outstanding outcomes indeterminate. This happens
   to a session that holds 8 MiB itself, and to sessions of a family that holds its
   whole part of the 216 MiB. A session also closes when a frame finds no room before
   HELLO was sent.
 
 **Clients that stop reading can get healthy sessions of their own family closed.**
 While they hold the whole part of the family, any other session of it closes when
-its next reply or RPC delivery does not fit into the 8 KiB that are always free,
+its next reply does not fit into the 8 KiB that are always free,
 together with what it has not read yet. A session that reads at once is closed too
-if that message alone is larger. This ends when the clients read again or
-disconnect. The broker does not end such connections by itself
-([Fitz #773](https://github.com/cntryl/fitz/issues/773)).
+if that message alone is larger. This ends when the clients read again, or when the
+broker closes their connections after 60 seconds, as the next section describes. A
+client that keeps taking a little is not closed and can hold its part for as long.
 
 One such family does the same to another one only if that holds 54 MiB or more
 itself. A family that holds next to nothing is safe until about eight others are
 full at once, or about five with messages of 16 MiB.
+
+### Clients that take nothing
+
+The broker closes a TCP or WebSocket connection when messages wait to be written
+and the client has taken no byte of them for 60 seconds. This also ends clients
+whose process is frozen and clients whose machine is gone. Their subscriptions,
+worker registrations, transactions and unread messages go with the session.
+
+- **A slow client stays connected** as long as it takes something. The broker asks
+  the kernel how many bytes the client's machine has acknowledged. That count stops
+  when the receive buffer of the client is full, and only rises again when the
+  client has emptied a part of it, about a sixteenth or somewhat more. With a buffer
+  of 8 MiB, a client therefore has to read up to about 750 KiB a minute. A client
+  that reads less can be closed although it never stops reading, but only once the
+  buffers of both machines are full.
+- **An idle client is not affected.** The time only runs while a write waits. A
+  client that stops reading is therefore not noticed until the buffers of both
+  machines are full, typically after some MiB.
+- **A pause is allowed over TCP.** A worker that handles one call at a time and does
+  not read meanwhile is safe, because no call runs for more than 30 seconds.
+- **A WebSocket client also has to answer pings**, within 10 seconds. The broker
+  makes an exception while a write waits, and while the client takes messages that
+  still wait on the machine of the broker. It cannot see messages that wait unread in
+  the client's receive buffer. A client that needs more than 10 seconds to work
+  through those is closed, and so is a worker that does not read during a longer
+  call. Read the connection apart from the work.
+- **Behind a proxy, the proxy is the client.** Its reading counts, and its buffers
+  fill before the broker notices anything.
+- `fitz_write_timeouts_tcp_total` and `fitz_write_timeouts_websocket_total` count
+  the closed connections. The broker also logs a warning for each of them.
+
+The 60 seconds cannot be configured. The broker counts bytes only on Linux. On other
+systems a whole write has to finish within that time.
+
+### Other limits
 
 Message-count and connection limits also apply. Actors never wait for a slow
 consumer to free byte capacity. Stream notifications include a

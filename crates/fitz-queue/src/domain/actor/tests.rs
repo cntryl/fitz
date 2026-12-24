@@ -7,6 +7,7 @@ mod correctness;
 mod dead_letter_admission;
 mod due_work_bounds;
 mod inflight_and_delivery;
+mod lease_start;
 mod live_counts;
 mod recovery_and_storage;
 mod startup_cleanup;

@@ -38,6 +38,7 @@ impl QueueFamilyState {
         let stored = config
             .stored_queues
             .iter()
+            .flat_map(|queues| queues.iter())
             .filter(|(key, _)| key.family == family)
             .map(|(key, summary)| (key.clone(), *summary));
         let mut state = Self {
@@ -150,18 +151,7 @@ impl QueueDomain {
         dedup_store: Arc<crate::utils::idempotency::DedupStore>,
     ) -> Self {
         let store = store.into();
-        let (stored_queues, inventory_error) =
-            match QueueFamilyState::inventory_stored_queues(&store) {
-                Ok(stored_queues) => (stored_queues, None),
-                Err(error) => {
-                    tracing::warn!(
-                        domain = "queue",
-                        error = %error,
-                        "Queue inventory unavailable during infallible sink construction"
-                    );
-                    (StoredQueues::new(), Some(error))
-                }
-            };
+        let (stored_queues, inventory_error) = Self::read_stored_queues(&store);
         Self::new_with_storage_and_inventory(
             store,
             router,
@@ -169,6 +159,23 @@ impl QueueDomain {
             dedup_store,
             stored_queues,
             inventory_error,
+        )
+    }
+
+    /// The queues with stored messages, or none and why they are not known.
+    fn read_stored_queues(
+        store: &crate::domain::actor::recovery_store::QueueStore,
+    ) -> (StoredQueues, Option<String>) {
+        QueueFamilyState::inventory_stored_queues(store).map_or_else(
+            |error| {
+                tracing::warn!(
+                    domain = "queue",
+                    error = %error,
+                    "Queue inventory unavailable"
+                );
+                (StoredQueues::new(), Some(error))
+            },
+            |stored_queues| (stored_queues, None),
         )
     }
 
@@ -231,7 +238,7 @@ impl QueueDomain {
             active: active.clone(),
             fast_flush_interval: None,
             fast_flush_client: None,
-            stored_queues: Arc::new(stored_queues),
+            stored_queues: Some(Arc::new(stored_queues)),
             inventory_error,
             delivery_service_us,
             runtime_sweep_pending,
@@ -286,8 +293,22 @@ impl QueueDomain {
                 );
             }
         }
+        if self.config.stored_queues.is_none() {
+            let (stored_queues, inventory_error) = Self::read_stored_queues(&self.config.store);
+            self.config.stored_queues = Some(Arc::new(stored_queues));
+            self.config.inventory_error = inventory_error;
+        }
         self.family_runtime =
             Self::spawn_family_runtime(&self.config, self.active.clone(), &self.route_families);
+    }
+
+    /// Forget the list of stored queues, which the families have taken over.
+    /// Call this after the last setting: each setting builds the families again,
+    /// and without the list it has to read all queues from storage for that.
+    #[must_use]
+    pub fn without_startup_list(mut self) -> Self {
+        self.config.stored_queues = None;
+        self
     }
 
     /// Configure the complete message limit before serving Queue traffic.
@@ -456,6 +477,27 @@ impl QueueDomain {
             fitz_core::runtime::FamilyActorLane::Control,
             QueueDomainCommand::PanicForFailpoint,
         );
+    }
+
+    /// Occupy a family's thread until `release` ends.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the family cannot take the command.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn block_family_actor_for_tests(
+        &self,
+        family: fitz_core::runtime::routing::RouteFamily,
+        entered: crossbeam_channel::Sender<()>,
+        release: crossbeam_channel::Receiver<()>,
+    ) {
+        self.family_runtime
+            .try_enqueue(
+                family,
+                fitz_core::runtime::FamilyActorLane::Control,
+                QueueDomainCommand::BlockForTests(entered, release),
+            )
+            .expect("enqueue Queue family actor test block");
     }
 
     #[cfg(test)]

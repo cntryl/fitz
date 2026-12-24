@@ -1,3 +1,5 @@
+import type { Unanswered } from "@/shared/unanswered";
+
 export interface RpcRealmSummary {
   readonly realm: string;
 }
@@ -37,6 +39,7 @@ export interface RpcResourceInventory {
 }
 
 export interface RpcResourceOperationRows {
+  readonly unanswered?: Unanswered;
   readonly area: string;
   readonly operations: ReadonlyArray<{
     readonly averageLatencyMs: number | null;

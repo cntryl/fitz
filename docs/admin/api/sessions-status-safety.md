@@ -166,9 +166,55 @@ the handler answers 404.
 - `POST /api/v1/{family}/queue/realms/{realm}/areas/{area}/resources/{resource}/dead-letters/{message_id}/replay` - Replay a queue dead letter.
 - `DELETE /api/v1/{family}/queue/realms/{realm}/areas/{area}/resources/{resource}/dead-letters/{message_id}` - Purge a queue dead letter.
 
+#### Paging the name lists
+
+The realm, area and resource collections of `lease`, `schedule`, `notice`, `rpc`
+and `queue` accept `limit` and `cursor`. Without either, a collection holds every
+row, as before.
+
+- Rows are sorted by name, and a name is one row, also when several route
+  families hold it in an `all` view.
+- `limit` is at most 100 and defaults to 50 when only `cursor` is sent.
+- `next_cursor` is present while another page follows. Send it as `cursor` to
+  the same list. It is opaque. A damaged cursor, or one of another domain, route
+  family, realm, area or level, is refused with 400.
+- A cursor is a position in the name order, not an offset. A name that exists
+  while a client pages through the list is returned exactly once. Names that
+  appear or disappear in the meantime may or may not be returned.
+- The lists are live views. Each page is read on its own, and a page reports a
+  failed family as the unpaged list does.
+
+The KV and Stream collections take no paging parameters. Page their names with
+`/inventory`.
+
+The admin UI's Lease, Schedule, Notice, RPC and Queue pages load one page of 50
+names at a time, with **Next page** and **First page**. Sorting a column sorts
+the names of the page shown. The search box searches all names on the server.
+
 The current router does not implement admin commands for forcing KV rollback,
 Notice subscription cancellation, RPC request cancellation, Lease release, or
 Session close.
+
+### Families that do not answer
+
+Queue and RPC families publish their admin rows on request, and an answer waits
+a bounded time for them. A family that is running but slow or stuck keeps the
+rows it published earlier. A JSON answer that read them has an `unanswered`
+object, by domain:
+
+```json
+{ "unanswered": { "queue": "Route families 3, 7 did not answer in time, so recent changes may be missing" } }
+```
+
+This holds for Queue and RPC lists, details, events and comparisons, for stats,
+structured metrics, topology and troubleshooting guidance. Admin search says the
+same in each domain's `unavailable`. An answer for one domain names that domain
+only. The field is absent when every asked family answered.
+
+A silent family is not a failed one. A failed family is not asked, is never
+listed here, and stays failed until the broker restarts. MCP tools read the
+cached rows without asking the families, so they do not have this field. The
+Prometheus metrics listener does not have it either.
 
 ### Fault-Injection Routes
 These routes rehearse fail-closed behavior in tests. They are compiled into the

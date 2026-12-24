@@ -178,21 +178,62 @@ fn should_keep_the_worker_connected_when_a_call_exceeds_the_message_limit() {
     assert_eq!(*close.borrow(), None);
 }
 
-/// Otherwise nothing would ever end the session of a worker that stopped
-/// reading, and a worker without its cancellation would keep running the call.
+/// The RPC domain keeps such a call. The time limit of writes ends the session of a
+/// worker that stopped reading.
 #[test]
-fn should_close_the_worker_session_when_its_queue_is_full() {
-    for (message, message_type) in [("call", 302), ("cancellation", 305)] {
-        // Arrange
-        let (tx, _data) = mpsc::channel(1);
-        tx.try_send(Bytes::from_static(b"pending")).unwrap();
-        let (sink, close) = SessionOutboundSink::with_close_signal(tx);
+fn should_keep_the_worker_connected_when_its_queue_has_no_room_for_a_call() {
+    // Arrange
+    let (tx, _data) = mpsc::channel(1);
+    tx.try_send(Bytes::from_static(b"pending")).unwrap();
+    let (sink, close) = SessionOutboundSink::with_close_signal(tx);
 
-        // Act
-        let refused = sink.send_message(1, message_type, None, &[2; 18]);
+    // Act
+    let refused = sink.send_message(1, 302, None, &[2; 18]);
 
-        // Assert
-        assert!(matches!(refused, Err(DeliveryError::MailboxFull { .. })));
-        assert!(close.borrow().is_some(), "{message}");
-    }
+    // Assert
+    assert!(matches!(refused, Err(DeliveryError::MailboxFull { .. })));
+    assert_eq!(*close.borrow(), None);
+}
+
+/// A worker without its cancellation would keep running the call.
+#[test]
+fn should_close_the_worker_session_when_a_cancellation_finds_no_slot() {
+    // Arrange
+    let (tx, _data) = mpsc::channel(1);
+    tx.try_send(Bytes::from_static(b"pending")).unwrap();
+    let (sink, close) = SessionOutboundSink::with_close_signal(tx);
+
+    // Act
+    let refused = sink.send_message(1, 305, None, &[2; 18]);
+
+    // Assert
+    assert!(matches!(refused, Err(DeliveryError::MailboxFull { .. })));
+    assert!(close.borrow().is_some());
+}
+
+#[test]
+fn should_leave_half_of_the_slots_of_a_worker_to_other_messages() {
+    // Arrange
+    let (tx, mut data) = mpsc::channel(8);
+    let (sink, close) = SessionOutboundSink::with_close_signal(tx);
+    let family = RouteFamily::new(1);
+    let request = crate::domains::rpc::RpcRequest::new(
+        family,
+        uuid::Uuid::new_v4(),
+        crate::runtime::routing::Route::new("rpc://acme/work/jobs/run"),
+        Bytes::from_static(b"body"),
+    );
+    let call = crate::domains::rpc::RpcWorkerRequestDelivery::new(1, family, request, 1_000);
+
+    // Act
+    let taken = std::iter::from_fn(|| sink.deliver_rpc_worker_request(&call).ok()).count();
+    let refused = sink.deliver_rpc_worker_request(&call);
+    let cancellation = sink.send_message(1, 305, None, &[2; 18]);
+
+    // Assert
+    assert_eq!(taken, 4);
+    assert!(matches!(refused, Err(DeliveryError::MailboxFull { .. })));
+    assert_eq!(cancellation, Ok(()));
+    assert_eq!(*close.borrow(), None);
+    assert_eq!(std::iter::from_fn(|| data.try_recv().ok()).count(), 5);
 }

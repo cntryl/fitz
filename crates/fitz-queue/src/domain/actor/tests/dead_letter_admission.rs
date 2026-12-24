@@ -5,7 +5,7 @@ use super::super::recovery_store::QueueStore;
 use super::*;
 use cntryl_midge::MidgeError;
 
-fn actor(clock: &MockClock, max_attempts: Option<u32>) -> QueueActor {
+pub(super) fn actor(clock: &MockClock, max_attempts: Option<u32>) -> QueueActor {
     let mut key = unique_queue_key("dead-letter-admission");
     key.family = RouteFamily::new(1);
     QueueActor::with_clock(
@@ -136,7 +136,8 @@ fn should_reserve_a_message_when_storage_takes_the_second_write() {
 
 #[test]
 fn should_reserve_behind_an_exhausted_message_when_storage_takes_the_second_write() {
-    // Arrange: the first message has no attempt left when the limit is lowered.
+    // Arrange
+    // The first message has no attempt left when the limit is lowered.
     let clock = MockClock::new();
     let mut actor = actor(&clock, None);
     let (exhausted, _) = send_and_reserve_single_message(&mut actor, "exhausted");
@@ -156,4 +157,25 @@ fn should_reserve_behind_an_exhausted_message_when_storage_takes_the_second_writ
     let bodies: Vec<_> = messages.iter().map(|message| &message.body[..]).collect();
     assert_eq!(bodies, [b"next"]);
     assert_eq!(dead_letters(&mut actor), [exhausted.as_u64()]);
+}
+
+/// The message is due for removal, but due work has not come to it yet.
+#[test]
+fn should_not_call_a_queue_empty_when_storage_refuses_to_remove_an_expired_message() {
+    // Arrange
+    let clock = MockClock::new();
+    let mut actor = actor(&clock, None);
+    let one_hour = std::num::NonZeroU32::new(1);
+    actor.handle_send_with_ttl(Bytes::from_static(b"expired"), None, one_hour);
+    clock.advance(Duration::from_hours(1));
+    QueueStore::fail_next_commit_for_tests(MidgeError::WriteConflict("refused".into()));
+
+    // Act
+    let answers = [(); 2].map(|()| actor.handle_receive_for_session(TEST_SESSION_ID, 30, Some(1)));
+
+    // Assert
+    let empty = QueueResponse::Received {
+        messages: Vec::new(),
+    };
+    assert_eq!(answers, [QueueResponse::Busy, empty]);
 }

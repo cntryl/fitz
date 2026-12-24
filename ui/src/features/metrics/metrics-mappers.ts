@@ -44,5 +44,6 @@ export function mapStructuredMetrics(
     generatedAt: data.generated_at,
     raw,
     scope: data.scope,
+    unanswered: data.unanswered,
   };
 }

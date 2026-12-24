@@ -1,5 +1,5 @@
 import { apiParamsQuery, apiv1 } from "@/adapters";
-import { unwrapResponse } from "@/shared/errors/api";
+import { unwrapResponse, type ServiceRequestOptions } from "@/shared/errors/api";
 import {
   routeFamilyRequest,
   type RouteFamilyRequestOptions,
@@ -9,6 +9,7 @@ import {
   type InventoryResourceEntry,
 } from "./resource-domain-adapters";
 import type { DomainId, ResourceInventory, ResourceInventoryResource } from "./resource-models";
+import { loadNamePage } from "./name-page";
 import { hasText } from "@/shared/present";
 import type { Mutable } from "@/shared/types";
 
@@ -79,78 +80,105 @@ export function mapInventoryResource(
   return resource;
 }
 
-export async function getResourceInventory(
-  domain: DomainId,
-  options: RouteFamilyRequestOptions & InventoryScope = {},
+async function getKvInventory(
+  { realm, area, after }: InventoryScope,
+  family: string,
+  requestOptions: ServiceRequestOptions,
 ): Promise<ResourceInventory> {
-  const { realm, area, after, ...request } = options;
-  const { family, requestOptions } = routeFamilyRequest(request);
-  if (domain === "kv") {
-    const page = unwrapResponse(
-      await apiv1.listKvInventory(
-        apiParamsQuery({ family }, { realm, area, after }, requestOptions),
-      ),
-      "Unable to load KV inventory",
-    );
-    const nextAfter = page.next_after ?? undefined;
-    if (!hasText(realm)) {
-      return {
-        domain,
-        nextAfter,
-        realms: page.entries.map((entry) => ({ realm: entry.resource, areas: [] })),
-      };
-    }
-    if (!hasText(area)) {
-      return {
-        domain,
-        nextAfter,
-        realms: [
-          {
-            realm,
-            areas: page.entries.map((entry) => ({
-              area: entry.resource,
-              resources: [],
-              resourceEntries: [],
-            })),
-          },
-        ],
-      };
-    }
-    const resourceEntries = page.entries.map(mapInventoryResource);
+  const domain = "kv";
+  const page = unwrapResponse(
+    await apiv1.listKvInventory(apiParamsQuery({ family }, { realm, area, after }, requestOptions)),
+    "Unable to load KV inventory",
+  );
+  const nextAfter = page.next_after ?? undefined;
+  if (!hasText(realm)) {
+    return {
+      domain,
+      nextAfter,
+      realms: page.entries.map((entry) => ({ realm: entry.resource, areas: [] })),
+    };
+  }
+  if (!hasText(area)) {
     return {
       domain,
       nextAfter,
       realms: [
         {
           realm,
-          areas: [
-            { area, resourceEntries, resources: resourceEntries.map((entry) => entry.resource) },
-          ],
+          areas: page.entries.map((entry) => ({
+            area: entry.resource,
+            resources: [],
+            resourceEntries: [],
+          })),
         },
       ],
     };
   }
+  const resourceEntries = page.entries.map(mapInventoryResource);
+  return {
+    domain,
+    nextAfter,
+    realms: [
+      {
+        realm,
+        areas: [
+          { area, resourceEntries, resources: resourceEntries.map((entry) => entry.resource) },
+        ],
+      },
+    ],
+  };
+}
+
+export async function getResourceInventory(
+  domain: DomainId,
+  options: RouteFamilyRequestOptions & InventoryScope = {},
+): Promise<ResourceInventory> {
+  const { realm, area, after, ...request } = options;
+  const { family, requestOptions } = routeFamilyRequest(request);
+  if (domain === "kv") return getKvInventory({ realm, area, after }, family, requestOptions);
   const adapter = getResourceInventoryAdapter(domain);
   if (!hasText(realm)) {
-    const realms = await adapter.listRealms(family, requestOptions);
-    return { domain, realms: realms.map((entry) => ({ realm: entry.realm, areas: [] })) };
-  }
-  if (!hasText(area)) {
-    const areas = await adapter.listAreas(realm, family, requestOptions);
+    const page = await loadNamePage(after, (cursor) =>
+      adapter.listRealms(family, requestOptions, cursor),
+    );
     return {
       domain,
+      nextAfter: page.nextAfter,
+      refusedCursor: page.refusedCursor,
+      unanswered: page.unanswered,
+      realms: page.entries.map((entry) => ({ realm: entry.realm, areas: [] })),
+    };
+  }
+  if (!hasText(area)) {
+    const page = await loadNamePage(after, (cursor) =>
+      adapter.listAreas(realm, family, requestOptions, cursor),
+    );
+    return {
+      domain,
+      nextAfter: page.nextAfter,
+      refusedCursor: page.refusedCursor,
+      unanswered: page.unanswered,
       realms: [
         {
           realm,
-          areas: areas.map((entry) => ({ area: entry.area, resources: [], resourceEntries: [] })),
+          areas: page.entries.map((entry) => ({
+            area: entry.area,
+            resources: [],
+            resourceEntries: [],
+          })),
         },
       ],
     };
   }
-  const entries = await adapter.listResources({ area, realm }, family, requestOptions);
-  const resourceEntries = entries.map((dto) => mapInventoryResource(dto));
+  const page = await loadNamePage(after, (cursor) =>
+    adapter.listResources({ area, realm }, family, requestOptions, cursor),
+  );
+  const resourceEntries = page.entries.map((dto) => mapInventoryResource(dto));
   return {
     domain,
+    nextAfter: page.nextAfter,
+    refusedCursor: page.refusedCursor,
+    unanswered: page.unanswered,
     realms: [
       {
         realm,

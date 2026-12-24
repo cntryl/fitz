@@ -40,6 +40,8 @@ export interface DomainDrilldownTableProps<Row> {
   readonly metricColumns?: readonly DomainDrilldownMetricColumn<Row>[];
   readonly onRowOpen: (row: Row) => void;
   readonly onSearchChange?: (value: string) => void;
+  /** More rows are on other pages, so a sort orders only these. */
+  readonly paged?: boolean;
   readonly primaryHeader: string;
   readonly primaryText: (row: Row) => string;
   readonly primaryWidth?: string;
@@ -157,6 +159,7 @@ function sortHeader<Row>(
   column: Readonly<DomainDrilldownMetricColumn<Row>>,
   currentSort: DomainDrilldownSortState | null,
   onSort: (next: DomainDrilldownSortState) => void,
+  describedBy: string | undefined,
 ) {
   if (!column.sortValue) {
     return column.header;
@@ -180,6 +183,7 @@ function sortHeader<Row>(
     <button
       type="button"
       class="domain-sort-button"
+      aria-describedby={describedBy}
       aria-label={`Sort by ${column.header}, ${directionLabel}`}
       title={`Sort by ${column.header}`}
       onClick={() => {
@@ -193,7 +197,7 @@ function sortHeader<Row>(
 }
 interface SearchToolbar {
   readonly inputId: string;
-  readonly tableId: string;
+  readonly resultsId: string;
   readonly label: string;
   readonly value: string;
   readonly placeholder: string;
@@ -203,7 +207,7 @@ interface SearchToolbar {
 
 function renderSearchToolbar({
   inputId,
-  tableId,
+  resultsId,
   label,
   value,
   placeholder,
@@ -217,7 +221,7 @@ function renderSearchToolbar({
         <Input
           id={inputId}
           aria-label={label}
-          aria-controls={tableId}
+          aria-controls={resultsId}
           class="domain-inventory-search"
           type="search"
           value={value}
@@ -256,6 +260,7 @@ function drilldownColumns<Row>(
   >,
   currentSort: DomainDrilldownSortState | null,
   onSort: (next: DomainDrilldownSortState) => void,
+  sortNoteId: string | undefined,
 ): readonly DataTableColumn<Row>[] {
   const hasMetrics = metricColumns.length > 0;
   const secondaryColumns = metricColumns.filter((column) => column.priority === "secondary");
@@ -282,7 +287,7 @@ function drilldownColumns<Row>(
     },
     ...metricColumns.map((column): DataTableColumn<Row> => ({
       id: column.id,
-      header: sortHeader(column, currentSort, onSort),
+      header: sortHeader(column, currentSort, onSort, sortNoteId),
       priority: column.priority,
       width: column.width,
       cellComponent: ({ row }) => (
@@ -294,12 +299,18 @@ function drilldownColumns<Row>(
   ];
 }
 
+/** Said where the sort buttons are, and read out when a sort is chosen. */
+function sortNote(sort: DomainDrilldownSortState | null) {
+  return sort ? "Sorted within this page" : "Sorting covers this page only";
+}
+
 export default function DomainDrilldownTable<Row>({
   emptyDescription,
   id,
   metricColumns = [],
   onRowOpen,
   onSearchChange,
+  paged = false,
   primaryHeader,
   primaryText,
   primaryWidth,
@@ -324,19 +335,29 @@ export default function DomainDrilldownTable<Row>({
   const hasMetrics = metricColumns.length > 0;
   const searchInputId = `${id}-search`;
   const tableId = `${id}-table`;
+  // Stays when the table gives way to an empty state or a search answer.
+  const resultsId = `${id}-results`;
+  const sortNoteId = `${id}-sort-note`;
+  const partialSort = paged && !answered && metricColumns.some((column) => column.sortValue);
 
   const columns = drilldownColumns<Row>(
     { primaryHeader, primaryText, primaryWidth, rowHref, metricColumns },
     currentSort,
     setSortState,
+    partialSort ? sortNoteId : undefined,
   );
 
   return (
     <section class="domain-section domain-resource-inventory" aria-labelledby={id}>
       <div class="domain-section-header">
         <div>
-          <h2 id={id}>{title}</h2>
+          <h2 id={id} tabIndex={-1}>
+            {title}
+          </h2>
         </div>
+        <span id={sortNoteId} class="domain-muted" role="status">
+          {partialSort ? sortNote(currentSort) : ""}
+        </span>
         {routeFilter && !serverSearch ? (
           <span role="status" aria-live="polite" aria-atomic="true">
             {formatNumber(filteredRows.length)} of {formatNumber(allRows.length)} routes match
@@ -347,7 +368,7 @@ export default function DomainDrilldownTable<Row>({
       {searchable
         ? renderSearchToolbar({
             inputId: searchInputId,
-            tableId,
+            resultsId,
             label: searchLabel ?? `Search ${title}`,
             value: searchValue,
             placeholder: serverSearch ? "Name starts with" : "Search routes",
@@ -356,27 +377,29 @@ export default function DomainDrilldownTable<Row>({
           })
         : null}
 
-      {answered ??
-        (allRows.length === 0 ? (
-          <QueryCompactEmptyState description={emptyDescription} />
-        ) : rows.length === 0 ? (
-          <QueryCompactEmptyState description="No routes match the current search. Clear filters to show all routes." />
-        ) : (
-          <DataTable<Row>
-            id={tableId}
-            ariaLabel={title}
-            class="domain-resource-data-table"
-            dataHasMetrics={hasMetrics}
-            columns={columns}
-            getKey={rowKey}
-            onRowClick={(row, _rowIndex, _rowKey, event) => {
-              if (!shouldIgnoreRowClick(event)) {
-                onRowOpen(row);
-              }
-            }}
-            rows={rows}
-          />
-        ))}
+      <div id={resultsId} class="domain-inventory-results">
+        {answered ??
+          (allRows.length === 0 ? (
+            <QueryCompactEmptyState description={emptyDescription} />
+          ) : rows.length === 0 ? (
+            <QueryCompactEmptyState description="No routes match the current search. Clear filters to show all routes." />
+          ) : (
+            <DataTable<Row>
+              id={tableId}
+              ariaLabel={title}
+              class="domain-resource-data-table"
+              dataHasMetrics={hasMetrics}
+              columns={columns}
+              getKey={rowKey}
+              onRowClick={(row, _rowIndex, _rowKey, event) => {
+                if (!shouldIgnoreRowClick(event)) {
+                  onRowOpen(row);
+                }
+              }}
+              rows={rows}
+            />
+          ))}
+      </div>
     </section>
   );
 }

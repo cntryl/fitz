@@ -9,6 +9,19 @@ use fitz_storage::storage::write_admission::is_commit_refusal;
 use fitz_storage::utils::storage_key::{self, DomainKeyspace};
 use std::collections::BTreeMap;
 
+/// A failed read of the stored rows. When storage had no memory for it, say
+/// which setting gives it more: the next start reads the same data files.
+fn read_failure(message: String) -> SchedulePersistenceError {
+    if message.contains("Resource limit: ") {
+        return format!(
+            "{message}. Storage needs more memory to read the stored schedules: set \
+             FITZ_STORAGE_MEMORY_BUDGET_BYTES to a larger value and start again"
+        )
+        .into();
+    }
+    message.into()
+}
+
 impl ScheduleStore {
     /// Load a family's definitions, and set those without a body aside.
     ///
@@ -68,7 +81,8 @@ impl ScheduleStore {
                 }
                 Ok(())
             },
-        )?;
+        )
+        .map_err(read_failure)?;
         drop(read_tx);
 
         let mut schedules = Vec::with_capacity(metadata.len());
@@ -184,7 +198,8 @@ impl ScheduleStore {
                 });
                 Ok(())
             },
-        )?;
+        )
+        .map_err(read_failure)?;
 
         pending
             .sort_by(|left, right| (left.fire_ms, &left.route).cmp(&(right.fire_ms, &right.route)));

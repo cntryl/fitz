@@ -16,6 +16,8 @@ import { createBrokerIncidentQuery, createBrokerLanesQuery } from "./broker-inci
 import { laneReasons, lanesUnderPressure } from "./broker-lanes";
 import { isPresent } from "@/shared/present";
 import type { DeepReadonly } from "@/shared/types";
+import { renderUnansweredNote, unsaidUnanswered } from "@/components/shared/unanswered-note";
+import type { Unanswered } from "@/shared/unanswered";
 
 /** Names the part that failed and gives the broker's reason, also over older values. */
 function BrokerFailure({
@@ -71,7 +73,7 @@ function BrokerLanes({
  * The incident summary of the whole broker. The rest of the page shows one
  * route family, so only operators who may see every family get this section.
  */
-export default function BrokerIncident() {
+export default function BrokerIncident({ said }: { readonly said?: Unanswered }) {
   const incident = createBrokerIncidentQuery();
   const lanes = createBrokerLanesQuery();
 
@@ -106,8 +108,12 @@ export default function BrokerIncident() {
             onRetry={() => void incident.refresh()}
           />
         </Show>
+        {renderUnansweredNote(
+          unsaidUnanswered(incident.data?.unanswered, said),
+          unsaidUnanswered(lanes.data?.unanswered, said),
+        )}
         <Show when={incident.data}>
-          {(summary) => (
+          {({ incident_summary: summary }) => (
             <div class="diagnostics-summary-card">
               <Badge variant={badgeVariant(summary.severity)}>{summary.severity}</Badge>
               <strong>{summary.title}</strong>
@@ -123,7 +129,9 @@ export default function BrokerIncident() {
             onRetry={() => void lanes.refresh()}
           />
         </Show>
-        <Show when={lanes.data}>{(all) => <BrokerLanes lanes={lanesUnderPressure(all)} />}</Show>
+        <Show when={lanes.data}>
+          {(all) => <BrokerLanes lanes={lanesUnderPressure(all.lanes)} />}
+        </Show>
       </CardContent>
     </Card>
   );

@@ -239,8 +239,7 @@ impl RpcState {
             let index = (start + offset) % registration_count;
             let registration_id = registration_ids[index];
             self.registrations
-                .get(registration_id)
-                .is_some_and(RpcWorker::is_available)
+                .is_available(registration_id)
                 .then_some((index, registration_id))
         })
     }
@@ -759,3 +758,4 @@ impl RpcState {
 mod test_api;
 
 mod cancellation;
+mod full_workers;

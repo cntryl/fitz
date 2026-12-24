@@ -47,6 +47,7 @@ import {
   type ShellLink,
   shellLinks,
 } from "@/shared/navigation/domains";
+import { loginHref } from "@/shared/navigation/login-href";
 import {
   createOperatorScopeSnapshot,
   OperatorScope,
@@ -205,6 +206,18 @@ function renderRouteFamilyGroup({
   );
 }
 
+type SidebarKeyEvent = Readonly<Pick<KeyboardEvent, "key" | "defaultPrevented" | "currentTarget">>;
+
+/** Closes what is innermost and gives the focus back to what opened it. */
+function closeOnEscape(event: SidebarKeyEvent, closeNavigation: () => void) {
+  // The Route Family menu answers its own Escape; the navigation around it stays.
+  if (event.key !== "Escape" || event.defaultPrevented) return;
+  closeNavigation();
+  if (event.currentTarget instanceof Element) {
+    event.currentTarget.querySelector<HTMLElement>(".operator-sidebar-toggle")?.focus();
+  }
+}
+
 function OperatorNavigation({
   operator,
 }: {
@@ -234,8 +247,8 @@ function OperatorNavigation({
       width="full"
       aria-label="Primary navigation"
       role="navigation"
-      onKeyDown={(event: Readonly<Pick<KeyboardEvent, "key">>) => {
-        if (event.key === "Escape") closeMobileNavigation();
+      onKeyDown={(event: SidebarKeyEvent) => {
+        if (navigationOpen()) closeOnEscape(event, closeMobileNavigation);
       }}
     >
       <Button
@@ -320,19 +333,15 @@ function WorkspaceShell({
   );
 }
 
-/** The login page, which returns to the current page afterwards. */
-function loginHref() {
-  const { hash, pathname, search } = window.location;
-  return `/login?${new URLSearchParams({ next: `${pathname}${search}${hash}` })}`;
-}
-
 export default function Layout({ children }: { readonly children?: unknown }) {
   const route = currentRoute();
   const currentSession = createCurrentSessionQuery();
   const activeRouteFamilyId = routeFamilyFromPath(route.path) ?? "";
   const operator = createOperatorScopeSnapshot(currentSession.data, activeRouteFamilyId, {
     error: currentSession.error,
-    loading: currentSession.loading,
+    // The answer from before a sign-in names no family. It says nothing while a new one is asked for.
+    loading:
+      currentSession.loading || (currentSession.refreshing && !currentSession.data?.authenticated),
     retry: () => {
       void currentSession.refresh();
     },

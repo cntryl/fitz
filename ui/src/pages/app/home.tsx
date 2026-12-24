@@ -18,6 +18,7 @@ import { createMessagingTopologyQuery } from "@/features/topology/topology-query
 import { formatUnknownError } from "@/shared/errors/format";
 import { formatRelativeTime, formatTimestamp } from "@/shared/format";
 import { hasText, isPresent } from "@/shared/present";
+import { renderUnansweredNote } from "@/components/shared/unanswered-note";
 
 function toneVariant(tone: OverviewTone) {
   if (tone === "danger") return "danger";
@@ -150,7 +151,6 @@ export default function Home() {
   const family = currentRouteFamilySegment();
   const topologyQuery = createMessagingTopologyQuery(family);
   const systemQuery = createSystemOverviewQuery(family);
-
   const topology = topologyQuery.data;
   const system = systemQuery.data;
   const overview = buildOverviewStatus({ system, topology });
@@ -235,6 +235,7 @@ export default function Home() {
               />
             </Show>
 
+            {renderUnansweredNote(topology?.unanswered, system?.unanswered)}
             <OverviewStatusBand overview={overview} />
             <OverviewIssues overview={overview} />
             {system ? <HealthTrends family={family} system={system} /> : null}

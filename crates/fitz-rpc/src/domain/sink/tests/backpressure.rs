@@ -193,7 +193,8 @@ fn should_return_to_family_drain_loop_after_queued_dispatch_backpressure() {
     sink.forward_queued_dispatch_for_tests(dispatch);
 
     // Assert
-    assert_eq!(sink.queued_request_count_for_tests(), 1);
+    // The refused call waits beside the other one.
+    assert_eq!(sink.queued_request_count_for_tests(), 2);
     assert_eq!(sink.pending_table_len_for_tests(), 0);
 }
 

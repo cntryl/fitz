@@ -27,8 +27,16 @@ import {
   ROWS_REQUEST_PARAM,
 } from "@/shared/navigation/rows-request";
 import { routeNames } from "@/shared/navigation/route-names";
+import { renderUnansweredNote, unsaidUnanswered } from "@/components/shared/unanswered-note";
+import type { Unanswered } from "@/shared/unanswered";
 
-function QueueResourceTimelineView({ resourceRef }: { readonly resourceRef: QueueResourceRef }) {
+function QueueResourceTimelineView({
+  resourceRef,
+  said,
+}: {
+  readonly resourceRef: QueueResourceRef;
+  readonly said?: Unanswered;
+}) {
   const timelineQuery = createQueueResourceTimelineQuery(resourceRef);
 
   return (
@@ -46,6 +54,7 @@ function QueueResourceTimelineView({ resourceRef }: { readonly resourceRef: Queu
           onRetry={() => void timelineQuery.refresh()}
         />
       </Show>
+      {renderUnansweredNote(unsaidUnanswered(timelineQuery.data?.unanswered, said))}
       <Show when={timelineQuery.data}>
         {(timeline) => <QueueResourceTimelinePanel timeline={timeline} />}
       </Show>
@@ -117,6 +126,7 @@ export default function QueueResourcePage() {
               onRetry={() => void resourceQuery.refresh()}
             />
           </Show>
+          {renderUnansweredNote(detail?.unanswered)}
           <Show when={detail}>{(value) => <QueueResourceCurrentValuesPanel detail={value} />}</Show>
         </Block>
 
@@ -133,11 +143,12 @@ export default function QueueResourcePage() {
             key={resourcePath}
             resourceRef={resourceRef}
             scopeLabel={scopeLabel}
+            said={detail?.unanswered}
           />
         </Show>
 
         <Show when={timelineRequested}>
-          <QueueResourceTimelineView resourceRef={resourceRef} />
+          <QueueResourceTimelineView resourceRef={resourceRef} said={detail?.unanswered} />
         </Show>
         <Show when={!timelineRequested}>
           <RowsRequestPrompt

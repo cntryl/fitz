@@ -58,6 +58,7 @@ pub struct QueueStoreError {
 std::thread_local! {
     static FAIL_NEXT_FLUSH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static NEXT_COMMIT_ERRORS: std::cell::RefCell<VecDeque<cntryl_midge::MidgeError>> = const { std::cell::RefCell::new(VecDeque::new()) };
+    static DURING_NEXT_COMMIT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     static UNREADABLE_KEY: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) };
     static NEXT_COMMIT_ERROR_AFTER_APPLY: std::cell::RefCell<Option<cntryl_midge::MidgeError>> = const { std::cell::RefCell::new(None) };
 }
@@ -241,6 +242,13 @@ impl QueueStore {
     #[cfg(test)]
     pub(crate) fn fail_next_commit_for_tests(error: cntryl_midge::MidgeError) {
         NEXT_COMMIT_ERRORS.with_borrow_mut(|errors| errors.push_back(error));
+    }
+
+    /// Run `action` while storage holds the next commit. The action can ask for
+    /// another one, which belongs to the commit after that.
+    #[cfg(test)]
+    pub(crate) fn during_next_commit_for_tests(action: impl FnOnce() + 'static) {
+        DURING_NEXT_COMMIT.set(Some(Box::new(action)));
     }
 
     #[cfg(test)]

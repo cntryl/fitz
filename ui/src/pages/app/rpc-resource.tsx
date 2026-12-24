@@ -17,6 +17,7 @@ import type { RpcResourceOperationRows } from "@/features/rpc/rpc-models";
 import { formatNumber } from "@/shared/format";
 import { routeNames } from "@/shared/navigation/route-names";
 import { isPresent } from "@/shared/present";
+import { renderUnansweredNote } from "@/components/shared/unanswered-note";
 
 type RpcOperationRow = RpcResourceOperationRows["operations"][number];
 
@@ -88,6 +89,7 @@ export default function RpcResourcePage() {
             onRetry={() => void query.refresh()}
           />
         </Show>
+        {renderUnansweredNote(data?.unanswered)}
         <Show when={data}>
           <Block direction="column" gap="sm">
             <Show when={query.refreshing}>
