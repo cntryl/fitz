@@ -244,7 +244,7 @@ impl RpcDomain {
     }
 
     #[cfg(test)]
-    pub(super) fn inspect_family_for_tests<T>(
+    fn inspect_family_for_tests<T>(
         &self,
         family: RouteFamily,
         inspect: impl FnOnce(&mut RpcFamilyState) -> T + Send + 'static,

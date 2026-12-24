@@ -2,15 +2,13 @@ mod connection;
 mod domain_deliveries;
 mod frame_loop;
 mod rejection;
-mod write_progress;
 pub(crate) use connection::MAX_IN_FLIGHT;
-pub(crate) use write_progress::ObservedWrites;
 
 use crate::observability as obs;
 use crate::protocol::frame_context::FrameContext;
 use crate::runtime::envelope::Envelope;
 use crate::runtime::router::DeliveryError;
-use crate::runtime::router::{MailboxSink, WriteStall};
+use crate::runtime::router::MailboxSink;
 use crate::runtime::EncodedClientFrame;
 
 use bytes::Bytes;
@@ -24,7 +22,6 @@ pub struct SessionOutboundSink {
     tx: mpsc::Sender<Bytes>,
     close_signal: Option<tokio::sync::watch::Sender<Option<&'static str>>>,
     frame_loop: frame_loop::FrameLoopClock,
-    write_progress: std::sync::Arc<write_progress::WriteProgress>,
     /// The largest message, header included, this sink will frame: the same
     /// limit HELLO advertised to the client.
     max_message_bytes: usize,
@@ -39,7 +36,6 @@ impl SessionOutboundSink {
             tx,
             close_signal: None,
             frame_loop: frame_loop::FrameLoopClock::default(),
-            write_progress: std::sync::Arc::default(),
             max_message_bytes: DEFAULT_MAX_MESSAGE_BYTES,
             buffer_budget: super::buffer_budget::BufferBudget::default(),
         }
@@ -55,12 +51,6 @@ impl SessionOutboundSink {
     pub(crate) fn with_buffer_budget(mut self, budget: super::buffer_budget::BufferBudget) -> Self {
         self.buffer_budget = budget;
         self
-    }
-
-    /// Wraps this session's connection, so that [`MailboxSink::write_stall`]
-    /// knows whether it takes what the broker writes.
-    pub(crate) fn observe_writes<S>(&self, connection: S) -> ObservedWrites<S> {
-        ObservedWrites::new(connection, self.write_progress.clone())
     }
 
     /// Counts a frame as waiting for this session's frame loop from now on.
@@ -93,7 +83,6 @@ impl SessionOutboundSink {
                 tx,
                 close_signal: Some(close_signal),
                 frame_loop: frame_loop::FrameLoopClock::default(),
-                write_progress: std::sync::Arc::default(),
                 max_message_bytes: DEFAULT_MAX_MESSAGE_BYTES,
                 buffer_budget: super::buffer_budget::BufferBudget::default(),
             },
@@ -232,14 +221,6 @@ impl MailboxSink for SessionOutboundSink {
     fn unfinished_frames_since(&self) -> Option<Instant> {
         self.frame_loop.unfinished_since()
     }
-
-    fn write_stall(&self) -> Option<WriteStall> {
-        Some(WriteStall {
-            since: self.write_progress.stalled_since()?,
-            held_bytes: self.buffer_budget.held_bytes(),
-            memory_shortfall: self.buffer_budget.shared_shortfall(),
-        })
-    }
 }
 
 impl SessionOutboundSink {
@@ -370,7 +351,9 @@ impl SessionOutboundSink {
             self.max_message_bytes,
         )
         .inspect_err(|_| {
-            if required_message(msg_type) {
+            // A call that exceeds the message limit fails alone. The RPC domain
+            // answers its caller, and the worker is healthy.
+            if msg_type != RPC_CALL_DELIVERY && required_message(msg_type) {
                 self.signal_delivery_failure();
             }
         })
@@ -414,13 +397,6 @@ impl SessionOutboundSink {
         }
     }
 
-    fn full(&self) -> DeliveryError {
-        DeliveryError::MailboxFull {
-            capacity: self.tx.max_capacity(),
-            current_len: self.tx.max_capacity() - self.tx.capacity(),
-        }
-    }
-
     fn queue_frame(
         &self,
         session_id: u64,
@@ -431,7 +407,10 @@ impl SessionOutboundSink {
         let metrics_enabled = obs::hot_path_metrics_enabled();
         let bytes = self.buffer_budget.wrap(bytes.clone()).map_err(|reason| {
             warn!(session_id, reason, "Outbound byte admission refused frame");
-            self.full()
+            DeliveryError::MailboxFull {
+                capacity: self.tx.max_capacity(),
+                current_len: self.tx.max_capacity() - self.tx.capacity(),
+            }
         })?;
 
         trace!(
@@ -504,8 +483,11 @@ impl SessionOutboundSink {
     }
 }
 
-/// Live domain notifications may be lost, and the RPC domain refuses a call that
-/// does not reach its worker. Replies, RPC lifecycle traffic and
+/// A call on its way to a worker. Callers send this type too, but the broker
+/// answers them with a 303.
+const RPC_CALL_DELIVERY: u16 = 302;
+
+/// Live domain notifications may be lost. Replies, RPC lifecycle traffic and
 /// handshake/control messages must either reach the queue or end the session.
 fn required_delivery(frame: &[u8]) -> bool {
     let Ok(header) = crate::protocol::wire3::header::MessageHeader::decode_wire3(frame) else {
@@ -516,12 +498,6 @@ fn required_delivery(frame: &[u8]) -> bool {
 
 fn required_message(message_type: u16) -> bool {
     use crate::protocol::manifest::{ManifestDecoder, ManifestDirection};
-    // Callers send this type too, but their answer is a 303, so an outbound
-    // one is always a call on its way to a worker.
-    const RPC_CALL_DELIVERY: u16 = 302;
-    if message_type == RPC_CALL_DELIVERY {
-        return false;
-    }
     !crate::protocol::manifest::entry(crate::protocol::message::MessageType::new(message_type))
         .is_some_and(|entry| {
             entry.direction == ManifestDirection::ServerToClient

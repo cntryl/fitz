@@ -121,11 +121,6 @@ impl RpcRouteState {
         self.queued.push_back(correlation_id);
     }
 
-    /// Returns a call to the head of the queue it was taken from.
-    pub(in crate::domain::sink) fn requeue_request(&mut self, correlation_id: uuid::Uuid) {
-        self.queued.push_front(correlation_id);
-    }
-
     pub(in crate::domain::sink) fn pop_queued_request(&mut self) -> Option<uuid::Uuid> {
         self.queued.pop_front()
     }

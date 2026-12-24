@@ -288,6 +288,35 @@ fn should_recover_worker_credit_after_immediate_dispatch_hits_mailbox_full() {
     assert_eq!(worker_sink.delivered.lock().len(), 1);
 }
 
+#[test]
+fn should_drop_a_refused_call_from_the_admin_view() {
+    // Arrange
+    let router = Arc::new(Router::new());
+    let admin = crate::control::admin::AdminReadModel::new();
+    let sink = RpcDomain::new(router.clone(), admin.clone());
+    let family = RouteFamily::new(1);
+    let route = Route::new("rpc://acme/work/refused");
+    let caller = Arc::new(Mailbox::new(4));
+    router.register(session_inbox_address(family, 7), caller.clone());
+    let full = DeliveryError::MailboxFull {
+        capacity: 1,
+        current_len: 1,
+    };
+    let worker = Arc::new(FlakyWorkerSink::new(1, full));
+    router.register(session_inbox_address(family, 42), worker);
+    sink.register_registration_for_tests(test_rpc_worker(family, &route, 42));
+    // The view is due for a refresh, so the call is copied before it is offered.
+    std::thread::sleep(Duration::from_micros(RPC_ADMIN_SNAPSHOT_INTERVAL_US * 2));
+
+    // Act
+    submit_request(&sink, family, &route, 7);
+    sink.refresh_admin_snapshot_if_dirty();
+
+    // Assert
+    assert_eq!(caller.receiver().try_iter().count(), 1);
+    assert_eq!(admin.rpc_pending(None).len(), 0);
+}
+
 /// Sequence: request accepted -> worker slot claimed + pending recorded ->
 /// immediate dispatch fails `ActorStopped` (worker actually gone).
 ///

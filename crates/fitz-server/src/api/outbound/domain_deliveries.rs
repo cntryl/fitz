@@ -76,10 +76,6 @@ impl SessionOutboundSink {
             route = %delivery.request.route,
             "Outbound sink: encoding RPC worker request delivery"
         );
-        let stalled = self.write_progress.stalled_since().is_some();
-        if stalled && !self.buffer_budget.has_room_while_stalled() {
-            return Err(self.full());
-        }
         let encode_start = Self::encode_latency_start();
         let payload = crate::protocol::rpc_codec::encode_worker_request_payload(
             &delivery.request,

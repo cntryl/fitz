@@ -67,14 +67,6 @@ through processing and transport writes, including retained `Bytes` clones
 and slices. Releasing the final owner returns the capacity. Failed shared
 admission returns any provisional session reservation immediately.
 
-Workers that stopped reading cannot use up the shared budget. An RPC worker whose
-connection takes no data gets another call only while it holds less than half of
-what is free in the shared budget outside a reserve of 16 MiB. A call beyond that
-goes to another worker or is refused with code 6005. The budget is short when
-less than the reserve is free. The broker then closes workers that stopped
-reading after 1 second instead of 5, those that hold the most first, until the
-reserve is free again.
-
 An incoming response-bearing request refused before dispatch receives
 BUSY/NOT_APPLIED when its session is established and the refusal can be queued.
 The refusal needs room in the same budgets. When a request that is smaller than

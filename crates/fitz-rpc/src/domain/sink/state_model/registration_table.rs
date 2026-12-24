@@ -1,6 +1,6 @@
 use super::{
-    BTreeMap, FxBuildHasher, HashMap, HashSet, Instant, Route, RouteAddress, RouteFamily,
-    RpcFastMap, RpcRegistrationId, RpcWorker, RpcWorkerKey, RpcWorkerRegistration,
+    BTreeMap, FxBuildHasher, HashMap, HashSet, Route, RouteAddress, RouteFamily, RpcFastMap,
+    RpcRegistrationId, RpcWorker, RpcWorkerKey, RpcWorkerRegistration,
 };
 use fitz_core::runtime::subscriptions::{SubscriptionId, SubscriptionIndex};
 
@@ -12,18 +12,14 @@ pub(in crate::domain::sink) struct RegistrationTable {
     exact_routes: RpcFastMap<RouteAddress, Vec<RpcRegistrationId>>,
     wildcard_routes: SubscriptionIndex,
     by_session: HashMap<u64, HashSet<RpcWorkerKey>>,
-    worker_sessions: HashMap<u64, WorkerSession>,
-    /// Sessions that refused a call because their outbound queue was full.
-    /// Calls go to other sessions first.
-    passed_over: HashSet<u64>,
+    session_counts: HashMap<u64, SessionRegistrationCount>,
     next_id: RpcRegistrationId,
 }
 
 #[derive(Default)]
-struct WorkerSession {
+struct SessionRegistrationCount {
     total: usize,
     wildcard: usize,
-    last_answer: Option<Instant>,
 }
 
 impl RegistrationTable {
@@ -34,8 +30,7 @@ impl RegistrationTable {
             exact_routes: HashMap::with_capacity_and_hasher(64, FxBuildHasher),
             wildcard_routes: SubscriptionIndex::new(),
             by_session: HashMap::new(),
-            worker_sessions: HashMap::new(),
-            passed_over: HashSet::new(),
+            session_counts: HashMap::new(),
             next_id: 1,
         }
     }
@@ -49,7 +44,7 @@ impl RegistrationTable {
         registration: &RpcWorker,
     ) -> Option<RpcWorkerRegistration> {
         let (session_total_count, session_wildcard_count) = self
-            .worker_sessions
+            .session_counts
             .get(&registration.session_id)
             .map_or((0, 0), |counts| (counts.total, counts.wildcard));
         match fitz_core::domains::subscription_state::registration_limit_for_counts(
@@ -169,49 +164,6 @@ impl RegistrationTable {
         (!was_available && registration.is_available()).then_some(*registration.addr.family())
     }
 
-    /// Notes that a session answered a call.
-    pub(in crate::domain::sink) fn record_answer(&mut self, session_id: u64, now: Instant) {
-        if let Some(session) = self.worker_sessions.get_mut(&session_id) {
-            session.last_answer = Some(now);
-        }
-    }
-
-    /// Every session that serves calls, and when it last answered one.
-    pub(in crate::domain::sink) fn worker_sessions(
-        &self,
-    ) -> impl Iterator<Item = (u64, Option<Instant>)> + '_ {
-        self.worker_sessions
-            .iter()
-            .map(|(session_id, session)| (*session_id, session.last_answer))
-    }
-
-    /// Passes over a session that refused a call.
-    pub(in crate::domain::sink) fn pass_over(&mut self, session_id: u64) {
-        self.passed_over.insert(session_id);
-    }
-
-    /// Stops passing over one session. Returns whether it was passed over.
-    pub(in crate::domain::sink) fn offer_again(&mut self, session_id: u64) -> bool {
-        self.passed_over.remove(&session_id)
-    }
-
-    /// Stops passing over any session. Returns whether one was passed over.
-    pub(in crate::domain::sink) fn offer_all_again(&mut self) -> bool {
-        let changed = !self.passed_over.is_empty();
-        self.passed_over.clear();
-        changed
-    }
-
-    pub(in crate::domain::sink) fn is_passed_over(
-        &self,
-        registration_id: RpcRegistrationId,
-    ) -> bool {
-        !self.passed_over.is_empty()
-            && self
-                .get(registration_id)
-                .is_some_and(|registration| self.passed_over.contains(&registration.session_id))
-    }
-
     pub(in crate::domain::sink) fn insert(
         &mut self,
         key: RpcWorkerKey,
@@ -220,7 +172,7 @@ impl RegistrationTable {
         let registration_id = self.allocate_id();
         registration.assign_registration_id(registration_id);
         let counts = self
-            .worker_sessions
+            .session_counts
             .entry(registration.session_id)
             .or_default();
         counts.total = counts.total.saturating_add(1);
@@ -290,16 +242,15 @@ impl RegistrationTable {
             keys.remove(key);
             if keys.is_empty() {
                 self.by_session.remove(&session_id);
-                self.passed_over.remove(&session_id);
             }
         }
-        if let Some(counts) = self.worker_sessions.get_mut(&session_id) {
+        if let Some(counts) = self.session_counts.get_mut(&session_id) {
             counts.total = counts.total.saturating_sub(1);
             if registration.is_wildcard() {
                 counts.wildcard = counts.wildcard.saturating_sub(1);
             }
             if counts.total == 0 {
-                self.worker_sessions.remove(&session_id);
+                self.session_counts.remove(&session_id);
             }
         }
         fitz_core::domains::subscription_state::record_registration_delta("rpc", false);
@@ -322,7 +273,7 @@ impl RegistrationTable {
 
     #[cfg(test)]
     pub(in crate::domain::sink) fn registration_count_for_session(&self, session_id: u64) -> usize {
-        self.worker_sessions
+        self.session_counts
             .get(&session_id)
             .map_or(0, |counts| counts.total)
     }

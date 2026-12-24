@@ -131,28 +131,6 @@ pub trait MailboxSink: Send + Sync {
     fn unfinished_frames_since(&self) -> Option<std::time::Instant> {
         None
     }
-
-    /// Set while the owning session's connection takes no data although some
-    /// waits for it. `None` when nothing waits, or when the sink has no
-    /// connection behind it.
-    ///
-    /// This is the only evidence that a peer stopped reading. A full queue is
-    /// none: a peer that reads can be behind, and a queue takes small messages
-    /// for a peer that does not read.
-    fn write_stall(&self) -> Option<WriteStall> {
-        None
-    }
-}
-
-/// A connection that takes no data although some waits for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WriteStall {
-    /// When the first byte began to wait after the last one was taken.
-    pub since: std::time::Instant,
-    /// Bytes the session holds of the memory that all connections share.
-    pub held_bytes: usize,
-    /// Bytes to free until that memory is no longer short, or zero.
-    pub memory_shortfall: usize,
 }
 
 /// Errors that can occur during envelope delivery

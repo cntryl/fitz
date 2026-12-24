@@ -1,9 +1,7 @@
 use super::*;
 use crate::runtime::routing::{session_inbox_address, RouteFamily};
 use crate::runtime::SessionCloseRequest;
-use futures_util::FutureExt;
 use std::sync::Arc;
-use tokio::io::AsyncWriteExt;
 
 #[test]
 fn should_share_outbound_byte_limit_until_the_transport_releases_the_frame() {
@@ -159,93 +157,38 @@ fn should_keep_session_open_when_a_best_effort_notification_is_dropped() {
     assert!(signal.borrow().is_none());
 }
 
-/// A call that cannot reach its worker is refused to the caller, so neither a
-/// full queue nor an oversized frame may cost the worker its session.
+/// Such a call is refused to its caller. The worker is healthy and has other
+/// calls to finish.
 #[test]
-fn should_keep_the_worker_connected_when_a_call_cannot_be_delivered_to_it() {
+fn should_keep_the_worker_connected_when_a_call_exceeds_the_message_limit() {
     // Arrange
-    let (tx, _data) = mpsc::channel(1);
-    tx.try_send(Bytes::from_static(b"pending")).unwrap();
-    let (full, full_signal) = SessionOutboundSink::with_close_signal(tx);
     let (tx, _data) = mpsc::channel(8);
-    let (small, small_signal) = SessionOutboundSink::with_close_signal(tx);
-    let small = small.with_max_message_bytes(16);
-
-    // Act
-    let refused = full.send_message(1, 302, None, &[0]);
-    let oversized = small.send_message(1, 302, None, &[0; 2]);
-
-    // Assert
-    assert!(matches!(refused, Err(DeliveryError::MailboxFull { .. })));
-    assert!(matches!(
-        oversized,
-        Err(DeliveryError::InvalidPayload { .. })
-    ));
-    assert_eq!(*full_signal.borrow(), None);
-    assert_eq!(*small_signal.borrow(), None);
-}
-
-/// Without its cancellation a worker would keep running the call, so the
-/// session ends instead of waiting for an acknowledgement that cannot come.
-#[test]
-fn should_close_the_worker_session_when_a_cancellation_cannot_be_delivered() {
-    // Arrange
-    let (tx, _data) = mpsc::channel(1);
-    tx.try_send(Bytes::from_static(b"pending")).unwrap();
     let (sink, close) = SessionOutboundSink::with_close_signal(tx);
+    let sink = sink.with_max_message_bytes(16);
 
     // Act
-    let refused = sink.send_message(1, 305, None, &[2; 18]);
+    let result = sink.send_message(1, 302, None, &[0; 2]);
 
     // Assert
-    assert!(matches!(refused, Err(DeliveryError::MailboxFull { .. })));
-    assert!(close.borrow().is_some());
+    assert!(matches!(result, Err(DeliveryError::InvalidPayload { .. })));
+    assert_eq!(*close.borrow(), None);
 }
 
-fn rpc_call(body: usize) -> Envelope {
-    let family = RouteFamily::new(1);
-    let call = crate::domains::rpc::protocol::RpcRequest::new(
-        family,
-        uuid::Uuid::new_v4(),
-        crate::runtime::routing::Route::new("rpc://acme/work/jobs/run"),
-        Bytes::from(vec![7; body]),
-    );
-    Envelope::new(
-        session_inbox_address(family, 1),
-        crate::domains::rpc::RpcWorkerRequestDelivery::new(1, family, call, 1_000),
-    )
-}
-
+/// Otherwise nothing would ever end the session of a worker that stopped
+/// reading, and a worker without its cancellation would keep running the call.
 #[test]
-fn should_leave_memory_for_everyone_else_however_many_workers_stopped_reading() {
-    // Arrange
-    const CALL: usize = 256 * 1024;
-    let config = crate::api::ingress::IngressConfig::default();
-    let session = || {
-        let (tx, unread) = mpsc::channel(1_000);
-        let sink = SessionOutboundSink::new(tx).with_buffer_budget(config.session_buffer_budget());
-        (sink, unread)
-    };
-    let stuck: Vec<_> = (0..40)
-        .map(|_| {
-            let (worker, unread) = session();
-            let (connection, peer) = tokio::io::duplex(1);
-            let mut connection = worker.observe_writes(connection);
-            assert!(connection.write_all(&[0; 2]).now_or_never().is_none());
-            (worker, unread, peer)
-        })
-        .collect();
+fn should_close_the_worker_session_when_its_queue_is_full() {
+    for (message, message_type) in [("call", 302), ("cancellation", 305)] {
+        // Arrange
+        let (tx, _data) = mpsc::channel(1);
+        tx.try_send(Bytes::from_static(b"pending")).unwrap();
+        let (sink, close) = SessionOutboundSink::with_close_signal(tx);
 
-    // Act
-    for (worker, ..) in &stuck {
-        while worker.deliver(rpc_call(CALL)).is_ok() {}
+        // Act
+        let refused = sink.send_message(1, message_type, None, &[2; 18]);
+
+        // Assert
+        assert!(matches!(refused, Err(DeliveryError::MailboxFull { .. })));
+        assert!(close.borrow().is_some(), "{message}");
     }
-    let (caller, _unread) = session();
-    let answer = caller.send_message(2, 303, None, &vec![0; CALL]);
-    let (worker, _unread) = session();
-    let call = worker.deliver(rpc_call(CALL));
-
-    // Assert
-    assert!(stuck[0].0.buffer_budget.held_bytes() > CALL);
-    assert_eq!([answer, call], [Ok(()), Ok(())]);
 }

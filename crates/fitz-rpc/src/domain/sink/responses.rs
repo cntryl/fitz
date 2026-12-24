@@ -49,7 +49,6 @@ impl RpcFamilyRuntime<'_> {
         resp: &RpcResponse,
     ) -> DeliveryOutcome {
         self.counter_inc("rpc_responses_total");
-        self.note_worker_progress(meta.route_family, meta.session_id);
 
         let metrics_enabled = self.core.metrics.is_some();
         let state_wait_start = metrics_enabled.then(Instant::now);

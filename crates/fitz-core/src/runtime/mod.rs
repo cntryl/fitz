@@ -67,7 +67,7 @@ pub use family_actor_pool::{
 pub use mailbox::Mailbox;
 pub use matcher::{Pattern, PatternSegment};
 pub use periodic_permit::PeriodicPermit;
-pub use router::{DeliveryError, MailboxSink, RouteError, Router, WriteStall};
+pub use router::{DeliveryError, MailboxSink, RouteError, Router};
 pub use subscriptions::{SubscriptionId, SubscriptionIndex};
 pub use supervision::{SupervisionAction, SupervisorStrategy};
 
