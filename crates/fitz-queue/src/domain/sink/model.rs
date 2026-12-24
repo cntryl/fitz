@@ -70,8 +70,11 @@ pub(super) struct PendingQueueReserve {
     pub(super) request: ReserveRequest,
     pub(super) deadline: Instant,
     /// It has not looked at all of its queues. The wildcard scan stopped at its
-    /// limit, or the family was closed.
+    /// limit or at a queue that storage refused, or the family was closed.
     pub(super) scan_unfinished: bool,
+    /// Storage refused to move the first message of a queue at the last attempt,
+    /// so there may be messages behind it.
+    pub(super) was_refused: bool,
     /// The client asked to wait. Without a wait, the request is only kept
     /// until its scan ends.
     pub(super) waits: bool,

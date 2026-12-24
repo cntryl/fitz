@@ -23,6 +23,8 @@ struct RoutedBatch {
 
 enum Visit {
     Continue,
+    /// The answer has no more room, or storage refused a write after this queue
+    /// gave messages.
     BatchIsFull,
     Failed(QueueResponse),
 }
@@ -77,12 +79,22 @@ impl QueueFamilyState {
                 break;
             }
             self.actor_registry.availability.end_turn(&key);
+            if took_nothing {
+                self.actor_registry.announce_next_arrival(&key);
+            }
             match visit {
                 Visit::Continue => {}
                 // Its next message only fits the answer to an exact route.
                 Visit::BatchIsFull if batch.messages.is_empty() => continue,
                 Visit::BatchIsFull => break,
-                Visit::Failed(error) if batch.messages.is_empty() => return error.into(),
+                Visit::Failed(error) if batch.messages.is_empty() => {
+                    let outcome = ReserveOutcome::from(error);
+                    return ReserveOutcome {
+                        scan_unfinished: outcome.was_refused()
+                            && self.has_untried_queue(pattern, turn, last_turn),
+                        ..outcome
+                    };
+                }
                 Visit::Failed(error) => {
                     tracing::warn!(
                         domain = "queue",
@@ -95,7 +107,6 @@ impl QueueFamilyState {
             }
             if took_nothing {
                 fruitless_visits += 1;
-                self.actor_registry.announce_next_arrival(&key);
             }
         }
         let state_changed = fruitless_visits > 0 || !batch.messages.is_empty();
@@ -109,6 +120,19 @@ impl QueueFamilyState {
             state_changed,
             response,
         }
+    }
+
+    /// Whether a queue that matches comes after `turn`. One that storage has
+    /// refused just now does not count: it reports its messages again by itself.
+    fn has_untried_queue(&self, pattern: &Pattern, turn: u64, last_turn: u64) -> bool {
+        let mut route = String::new();
+        self.actor_registry
+            .availability
+            .ready_in_turn(turn, last_turn)
+            .any(|(_, key)| {
+                pattern.matches_str(write_queue_route(&mut route, key))
+                    && !self.actor_registry.is_rechecking(key)
+            })
     }
 
     /// Storage can have held up the queues that came last, while the leases from
@@ -158,22 +182,22 @@ impl QueueFamilyState {
             .saturating_add(ROUTED_MESSAGE_WIRE_OVERHEAD_BYTES)
             .saturating_add(route.as_str().len());
         let wanted = request.batch_size - batch.messages.len();
-        let mut wire_budget_exhausted = false;
+        let mut must_stop = false;
         let response = self.with_actor_for_operation(key, |actor| {
-            let (response, exhausted) = actor.handle_receive_for_session_with_wire_budget(
+            let (response, stop) = actor.handle_receive_for_session_with_wire_budget(
                 request.session_id,
                 request.inflight_seconds,
                 Some(wanted),
                 &mut batch.response_bytes_remaining,
                 message_wire_overhead_bytes,
             );
-            wire_budget_exhausted = exhausted;
+            must_stop = stop;
             response
         });
         let messages = match response {
             QueueResponse::Received { messages } => messages,
-            // It was closed just now. The other queues can still be served.
-            QueueResponse::Unsettled => return Visit::Continue,
+            // Storage may be stuck, and then each further queue would hold up
+            // the family for as long as this one.
             error => return Visit::Failed(error),
         };
         batch
@@ -182,7 +206,7 @@ impl QueueFamilyState {
                 route: route.clone(),
                 message,
             }));
-        if wire_budget_exhausted {
+        if must_stop {
             Visit::BatchIsFull
         } else {
             Visit::Continue

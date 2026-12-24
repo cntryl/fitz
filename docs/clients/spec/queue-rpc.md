@@ -29,6 +29,12 @@ these attempts back once it knows the outcome. They still count if the write
 landed and the broker restarts, or the queue leaves memory, before the next
 RESERVE of the message.
 
+RESERVE moves a message that it cannot deliver to the DLQ first. If storage
+refuses that write, RESERVE returns the messages that it already has. If it has
+none, it returns ERR_BUSY instead of an empty answer. Nothing was reserved, and
+the client can retry. A RESERVE with a wait keeps waiting, and returns ERR_BUSY
+only if its time ends before storage takes the write.
+
 Dead-letter records and their attempt counts have the same best-effort
 persistence as other Queue state. Only transitions that reached persistent
 storage can recover after restart; a crash may lose an attempt increment or
@@ -282,7 +288,8 @@ usually ten seconds longer at most. Meanwhile:
   ERR_BUSY (4005). They changed nothing, so the client can retry.
 - EXTEND still works, and leases still end at their time.
 - A waiting RESERVE keeps waiting and is tried again when the queue opens. A
-  wildcard RESERVE takes messages from other queues.
+  wildcard RESERVE takes messages from other queues, but one that is running
+  while a queue closes stops there and returns what it has, or ERR_BUSY.
 - A RESERVE that finds no message returns ERR_BUSY instead of an empty answer,
   also when its wait ends, because the closed queue may have one.
 

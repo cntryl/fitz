@@ -4,7 +4,7 @@ use super::reserve::ReserveOutcome;
 use super::QueueFamilyState;
 use crate::domain::sink::model::{PendingQueueReserve, ReserveSelector};
 use crate::domain::sink::wakeups::queue_route;
-use crate::domain::QueueKey;
+use crate::domain::{QueueKey, QueueResponse};
 use std::collections::VecDeque;
 use std::time::Instant;
 
@@ -103,9 +103,9 @@ impl QueueFamilyState {
         let mut still_waiting = VecDeque::with_capacity(waiting.len());
         for mut pending in waiting {
             if pending.deadline <= now {
-                let response = if pending.scan_unfinished {
+                let response = if pending.scan_unfinished || pending.was_refused {
                     // An empty answer would claim that there is no message.
-                    crate::domain::QueueResponse::Busy
+                    QueueResponse::Busy
                 } else {
                     self.empty_reserve_response(&pending.request.selector)
                 };
@@ -116,23 +116,20 @@ impl QueueFamilyState {
                 if outcome.state_changed {
                     self.mark_operation_dirty();
                 }
-                let is_done = !pending.waits && !outcome.scan_unfinished;
-                if is_done || !outcome.is_empty() {
+                let goes_on = pending.waits || outcome.continues_without_wait();
+                if !goes_on || !outcome.is_empty() {
                     self.finish_pending_reserve(&pending, &outcome.response);
                     continue;
                 }
                 pending.scan_unfinished = outcome.scan_unfinished;
+                pending.was_refused = outcome.response == QueueResponse::Busy;
             }
             still_waiting.push_back(pending);
         }
         self.reservation_book.restore_pending(&mut still_waiting);
     }
 
-    fn finish_pending_reserve(
-        &mut self,
-        pending: &PendingQueueReserve,
-        response: &crate::domain::QueueResponse,
-    ) {
+    fn finish_pending_reserve(&mut self, pending: &PendingQueueReserve, response: &QueueResponse) {
         self.finish_reserve(
             &pending.envelope,
             pending.meta,

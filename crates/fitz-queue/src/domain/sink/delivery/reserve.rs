@@ -18,7 +18,8 @@ const SCAN_TIME_LIMIT: Duration = Duration::from_secs(5);
 
 pub(in crate::domain::sink) struct ReserveOutcome {
     pub(in crate::domain::sink) response: QueueResponse,
-    /// The wildcard scan stopped at its limit without finding a message.
+    /// The wildcard scan stopped without a message before it had looked at all
+    /// of its queues.
     pub(super) scan_unfinished: bool,
     pub(super) state_changed: bool,
 }
@@ -28,10 +29,24 @@ impl ReserveOutcome {
         match &self.response {
             QueueResponse::Received { messages } => messages.is_empty(),
             QueueResponse::ReceivedRouted { messages } => messages.is_empty(),
-            // A message may be there once storage has settled an earlier write.
-            QueueResponse::Unsettled => true,
-            _ => false,
+            _ => self.was_refused(),
         }
+    }
+
+    /// Storage did not let the request look for messages, so there may be some:
+    /// it has not settled an earlier write, or refused to move the first one to
+    /// the dead letters.
+    pub(super) fn was_refused(&self) -> bool {
+        matches!(
+            self.response,
+            QueueResponse::Unsettled | QueueResponse::Busy
+        )
+    }
+
+    /// Whether a request without a wait has to go on in the next sweep. It does
+    /// not after a refusal, because each one can take 30 seconds.
+    pub(super) fn continues_without_wait(&self) -> bool {
+        self.scan_unfinished && self.is_empty() && !self.was_refused()
     }
 }
 
@@ -125,7 +140,7 @@ impl QueueFamilyState {
         self.announce_arrivals();
 
         let wait = wait.filter(|wait| !wait.is_zero());
-        let time_limit = wait.or(outcome.scan_unfinished.then_some(SCAN_TIME_LIMIT));
+        let time_limit = wait.or(outcome.continues_without_wait().then_some(SCAN_TIME_LIMIT));
         let time_limit = time_limit.filter(|_| outcome.is_empty() && envelope.source().is_some());
         let Some(time_limit) = time_limit else {
             self.finish_reserve(envelope, meta, request_started, &request, &outcome.response);
@@ -151,6 +166,7 @@ impl QueueFamilyState {
             request,
             deadline: now.checked_add(time_limit).unwrap_or(now),
             scan_unfinished: outcome.scan_unfinished,
+            was_refused: outcome.response == QueueResponse::Busy,
             waits: wait.is_some(),
         });
     }
