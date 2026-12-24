@@ -493,6 +493,7 @@ mod live_gauges;
 mod maintenance_turns;
 mod metadata_heads;
 mod realm_reads;
+mod restore_sessions;
 mod retried_commits;
 mod route_depth;
 mod sink_dispatch;

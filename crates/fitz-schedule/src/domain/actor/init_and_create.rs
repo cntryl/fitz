@@ -132,6 +132,8 @@ impl ScheduleActor {
         );
         reloaded.overdue_normalizations = self.overdue_normalizations;
         reloaded.due_backlog = self.due_backlog;
+        reloaded.max_bytes_per_claim_commit = self.max_bytes_per_claim_commit;
+        reloaded.claim_outage = self.claim_outage;
         reloaded.preload_from_store(StoredFireTimes::Keep)?;
         *self = reloaded;
         Ok(())
@@ -158,6 +160,8 @@ impl ScheduleActor {
             last_scan_time,
             scan_dedup_window: super::SCAN_DEDUP_WINDOW,
             due_backlog: false,
+            max_bytes_per_claim_commit: usize::MAX,
+            claim_outage: super::claim_outage::ClaimOutage::default(),
             ready_heap: BinaryHeap::new(),
             pending_claimed_occurrences: BTreeMap::new(),
             pending_fire_times_by_route: HashMap::with_capacity_and_hasher(32, FxBuildHasher),

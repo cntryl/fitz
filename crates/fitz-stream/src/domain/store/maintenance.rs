@@ -605,8 +605,7 @@ impl StreamStore {
         }
         // Do not make the family wait for the disk. The transaction is atomic,
         // so losing it to a power loss leaves the committed sources in place.
-        write_txn
-            .commit(self.buffered_write_options)
+        Self::submit(write_txn, self.buffered_write_options)
             .map_err(|error| format!("commit Stream maintenance failed: {error:?}"))?;
         // After the commit: a failed bucket is retried and names them again.
         queue_postings();
