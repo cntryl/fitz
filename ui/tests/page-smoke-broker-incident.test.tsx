@@ -56,12 +56,12 @@ function lane(id: string, title: string, state: string, counters: readonly unkno
   return { id, title, state, counters, diagnostics: {} };
 }
 
-describe("whole broker section of diagnostics", () => {
-  beforeEach(() => {
-    getTopology.mockReset();
-    getTopology.mockResolvedValue({ ok: true, status: 200, data: { lanes: [] } });
-  });
+beforeEach(() => {
+  getTopology.mockReset();
+  getTopology.mockResolvedValue({ ok: true, status: 200, data: { lanes: [] } });
+});
 
+describe("whole broker section of diagnostics", () => {
   it("shows a lane under pressure with its reason and no quiet lane", async () => {
     // Arrange
     getTroubleshooting.mockResolvedValue({ ok: false, status: 503, data: null, error: null });
@@ -157,7 +157,9 @@ describe("whole broker section of diagnostics", () => {
     expect(root.textContent).not.toContain("No broker lane is under pressure");
     expect(root.textContent).not.toContain("Unable to load the broker incident summary");
   });
+});
 
+describe("whole broker section of diagnostics: retry", () => {
   it("reports one failure when neither part could be loaded, and retries both", async () => {
     // Arrange
     getTroubleshooting.mockResolvedValue(draining);

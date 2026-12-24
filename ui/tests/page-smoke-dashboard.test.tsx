@@ -121,7 +121,9 @@ describe("admin page smoke tests", () => {
     expect(snapshotTime?.getAttribute("title")).toBeTruthy();
     expect(snapshotTime?.textContent).toMatch(/ago|moments/u);
   });
+});
 
+describe("admin page smoke tests: caught-up signals", () => {
   it("does not promote caught-up Stream signals to issues", async () => {
     const { default: Home } = await import("@/pages/app/home");
     const healthySystem = {
@@ -168,6 +170,9 @@ describe("admin page smoke tests", () => {
     expect(text).not.toContain("Stream pressure");
     expect(text).not.toContain("stream latency");
   });
+});
+
+describe("admin page smoke tests: overview health", () => {
   it("does not promote cumulative domain counters to active overview issues", async () => {
     const { default: Home } = await import("@/pages/app/home");
     const cumulativeSystem = {
@@ -238,6 +243,9 @@ describe("admin page smoke tests", () => {
     expect(root.textContent).toContain("Issue status incomplete");
     expect(root.textContent).not.toContain("No active issues");
   });
+});
+
+describe("admin page smoke tests: metrics", () => {
   it("renders missing metrics as incomplete instead of zero", async () => {
     const { default: MetricsPage } = await import("@/pages/app/metrics");
 
@@ -328,6 +336,9 @@ describe("admin page smoke tests", () => {
     expect(root.textContent).toContain("Failures (1)");
     expect(root.textContent).not.toContain("Attention");
   });
+});
+
+describe("admin page smoke tests: sessions", () => {
   it("reports quiet when all required current gauges are observed at zero", async () => {
     const { default: MetricsPage } = await import("@/pages/app/metrics");
     mocks.queryStates.metrics = mockQuery(completeMetricsSnapshot(0, 9), queryOptions());
@@ -412,6 +423,9 @@ describe("admin page smoke tests", () => {
     expect(root.textContent).toContain("No active sessions");
     expect(root.textContent).toContain("No live broker or admin sessions are currently connected");
   });
+});
+
+describe("admin page smoke tests: loading and refresh", () => {
   it("renders sessions loading and error states", async () => {
     const { default: SessionsPage } = await import("@/pages/app/sessions");
 

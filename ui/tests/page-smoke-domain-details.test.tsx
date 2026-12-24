@@ -40,6 +40,9 @@ describe("admin domain detail smoke tests", () => {
     expect(root.querySelector(".domain-status-reason")).toBeNull();
     expect(root.querySelector('a[href="/admin/1/schedule/default"]')).toBeTruthy();
   });
+});
+
+describe("admin domain detail smoke tests: schedule hierarchy", () => {
   it("renders schedule hierarchy routes and resource drill-down pages", async () => {
     const { default: SchedulePage } = await import("@/pages/app/schedule");
     const realmRoot = await mountRoute("/schedule/default", "/schedule/{realm}", SchedulePage);
@@ -127,6 +130,9 @@ describe("admin domain detail smoke tests", () => {
     expect(text).not.toContain("No live listeners visible");
     expect(text).not.toContain("Back to schedule area");
   });
+});
+
+describe("admin domain detail smoke tests: schedule resources", () => {
   it("labels schedule resources without borrowing an operation from inventory", async () => {
     // Arrange
     mocks.queryStates.inventory = mockQuery(
@@ -208,7 +214,9 @@ describe("admin domain detail smoke tests", () => {
       root.querySelector('nav[aria-label="Schedule pages"] a[href*="offset=50"]'),
     ).toBeTruthy();
   });
+});
 
+describe("admin domain detail smoke tests: schedule actions", () => {
   it("opens the schedule run-now confirmation with ephemeral handoff copy", async () => {
     const { default: ScheduleOperationPage } = await import("@/pages/app/schedule-operation");
     const root = await mountRoute(
@@ -276,6 +284,9 @@ describe("admin domain detail smoke tests", () => {
     expect(root.querySelector(".domain-status-reason")).toBeNull();
     expect(root.querySelector('a[href="/admin/1/stream/default"]')).toBeTruthy();
   });
+});
+
+describe("admin domain detail smoke tests: detail queries", () => {
   it("does not label unavailable detail queries as live", async () => {
     const cases = [
       {
@@ -334,6 +345,9 @@ describe("admin domain detail smoke tests", () => {
       document.body.innerHTML = "";
     });
   });
+});
+
+describe("admin domain detail smoke tests: Stream and RPC health", () => {
   it("renders Stream hierarchy routes and committed resource records", async () => {
     const { default: StreamPage } = await import("@/pages/app/stream");
     const { default: StreamResourcePage } = await import("@/pages/app/stream-resource");
@@ -390,6 +404,9 @@ describe("admin domain detail smoke tests", () => {
     expect(root.querySelector(".domain-status-reason")).toBeNull();
     expect(root.querySelector('a[href="/admin/1/rpc/default"]')).toBeTruthy();
   });
+});
+
+describe("admin domain detail smoke tests: RPC hierarchy", () => {
   it("renders RPC hierarchy routes and operation pages", async () => {
     const { default: RpcPage } = await import("@/pages/app/rpc");
     const { default: RpcResourcePage } = await import("@/pages/app/rpc-resource");
@@ -449,6 +466,9 @@ describe("admin domain detail smoke tests", () => {
     expect(calls).toBeTruthy();
     expect(calls?.textContent).toContain("worker-1");
   });
+});
+
+describe("admin domain detail smoke tests: RPC totals", () => {
   it("does not repeat resource totals above route-level RPC rows", async () => {
     mocks.queryStates.rpcResource = mockQuery(
       {

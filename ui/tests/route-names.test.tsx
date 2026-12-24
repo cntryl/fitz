@@ -93,14 +93,14 @@ function follow(root: Pick<Element, "querySelectorAll">, name: string) {
   click(link!);
 }
 
-describe("resource names from the URL", () => {
-  afterEach(() => {
-    rendered?.cleanup();
-    rendered = null;
-    document.body.innerHTML = "";
-    vi.unstubAllGlobals();
-  });
+afterEach(() => {
+  rendered?.cleanup();
+  rendered = null;
+  document.body.innerHTML = "";
+  vi.unstubAllGlobals();
+});
 
+describe("resource names from the URL", () => {
   it.each([
     "a%2fb",
     "a%5cb",
@@ -180,7 +180,9 @@ describe("resource names from the URL", () => {
       expect(root.textContent).toContain(segment);
     },
   );
+});
 
+describe("resource names from the URL: addresses", () => {
   it.each([
     ["a trailing slash", `${listPath}/a%252fb/`, undefined],
     ["a query string and a fragment", `${listPath}/a%252fb?q=%252F#%2f`, undefined],

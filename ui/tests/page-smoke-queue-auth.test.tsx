@@ -70,7 +70,9 @@ describe("admin page smoke tests", () => {
     cleanupApp(root);
     document.body.innerHTML = "";
   });
+});
 
+describe("admin page smoke tests: explicit row loading", () => {
   it("waits for an explicit request before loading data rows on detail pages", async () => {
     const pages = [
       {
@@ -158,7 +160,9 @@ describe("admin page smoke tests", () => {
     // Assert
     expect(factories.map((factory) => factory.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0]);
   });
+});
 
+describe("admin page smoke tests: queue layout", () => {
   it("fits queue realms without structural columns or a scroll hint", async () => {
     // Arrange
     const { default: QueuePage } = await import("@/pages/app/queue");
@@ -244,6 +248,9 @@ describe("admin page smoke tests", () => {
     ).toContain("queue://default/ops/primary");
     expect(root.textContent).not.toContain("queue://globex/support/tickets");
   });
+});
+
+describe("admin page smoke tests: queue resources", () => {
   it("removes queue comparison controls and preserves generic resource flows", async () => {
     const { default: QueueResourcePage } = await import("@/pages/app/queue-resource");
     let root = await mountRoute(
@@ -332,6 +339,9 @@ describe("admin page smoke tests", () => {
     ).map((header) => header.textContent?.trim());
     expect(headers).toEqual(["Offset", "Body", "Action"]);
   });
+});
+
+describe("admin page smoke tests: queue messages", () => {
   it("uses tables for queue message state and a list for timeline evidence", async () => {
     mocks.queryStates.queueDeadLetters = mockQuery(
       {
@@ -416,6 +426,9 @@ describe("admin page smoke tests", () => {
     expect(timeline?.querySelectorAll('[data-slot="item"]')).toHaveLength(1);
     expect(root.querySelector("#queue-timeline [data-slot='table']")).toBeNull();
   });
+});
+
+describe("admin page smoke tests: failed timeline", () => {
   it("keeps queue backlog and dead-letter actions usable when the timeline fails", async () => {
     const timelineRetry = vi.fn(async () => {});
     mocks.queryStates.queueResource = mockQuery(queueResource.detail, queryOptions());
@@ -480,6 +493,9 @@ describe("admin page smoke tests", () => {
     retry?.click();
     expect(timelineRetry).toHaveBeenCalledTimes(1);
   });
+});
+
+describe("admin page smoke tests: dialogs and login", () => {
   it("opens an accessible queue dead-letter confirmation dialog", async () => {
     const { default: QueueResourcePage } = await import("@/pages/app/queue-resource");
     mocks.queryStates.queueDeadLetters = mockQuery(
@@ -556,7 +572,9 @@ describe("admin page smoke tests", () => {
     });
     expect(password.value).toBe("test only");
   });
+});
 
+describe("admin page smoke tests: logout", () => {
   it("starts logout on entry and retries a failed sign-out", async () => {
     // Arrange
     const { default: Logout } = await import("@/pages/auth/logout");

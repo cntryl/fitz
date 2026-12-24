@@ -173,21 +173,7 @@ import {
   topologyOverview,
 } from "./fixtures";
 
-export function resetQueries() {
-  delete mocks.queryStates.streamInventory;
-  mocks.queryStates.currentSession = mockQuery(
-    {
-      authenticated: true,
-      routeFamilies: ["1"],
-      routeFamiliesWildcard: false,
-      username: "root",
-    },
-    queryOptions(),
-  );
-  mocks.queryStates.activeSessions = mockQuery(activeSessions, queryOptions());
-  mocks.queryStates.system = mockQuery(systemOverview, queryOptions());
-  mocks.queryStates.topology = mockQuery(topologyOverview, queryOptions());
-  mocks.queryStates.metrics = mockQuery(metricsOverview, queryOptions());
+function resetSearchQuery() {
   mocks.queryStates.search = mockQuery(
     {
       domains: [],
@@ -225,6 +211,9 @@ export function resetQueries() {
     },
     queryOptions(),
   );
+}
+
+function resetStoreQueries() {
   mocks.queryStates.queue = mockQuery(queueOverview, queryOptions());
   mocks.queryStates.queueArea = mockQuery(queueAreaDetail, queryOptions());
   mocks.queryStates.queueDeadLetters = mockQuery(
@@ -248,6 +237,9 @@ export function resetQueries() {
   mocks.queryStates.noticeArea = mockQuery(noticeAreaInventory, queryOptions());
   mocks.queryStates.noticeResourceRows = mockQuery(noticeResourceRows, queryOptions());
   mocks.queryStates.noticeOperationRows = mockQuery(noticeOperationRows, queryOptions());
+}
+
+function resetMessagingQueries() {
   mocks.queryStates.rpc = mockQuery(rpcOverview, queryOptions());
   mocks.queryStates.rpcRealm = mockQuery(rpcRealm, queryOptions());
   mocks.queryStates.rpcArea = mockQuery(rpcArea, queryOptions());
@@ -285,6 +277,26 @@ export function resetQueries() {
     },
     queryOptions(),
   );
+}
+
+export function resetQueries() {
+  delete mocks.queryStates.streamInventory;
+  mocks.queryStates.currentSession = mockQuery(
+    {
+      authenticated: true,
+      routeFamilies: ["1"],
+      routeFamiliesWildcard: false,
+      username: "root",
+    },
+    queryOptions(),
+  );
+  mocks.queryStates.activeSessions = mockQuery(activeSessions, queryOptions());
+  mocks.queryStates.system = mockQuery(systemOverview, queryOptions());
+  mocks.queryStates.topology = mockQuery(topologyOverview, queryOptions());
+  mocks.queryStates.metrics = mockQuery(metricsOverview, queryOptions());
+  resetSearchQuery();
+  resetStoreQueries();
+  resetMessagingQueries();
   mocks.mutation = mutationState();
 }
 

@@ -170,7 +170,9 @@ describe("shared UI polish contracts", () => {
     expect(snapshot.selectedRouteFamilyId).toBe("");
     expect(snapshot.selectedRouteFamily.label).toBe("Select Route Family");
   });
+});
 
+describe("shared UI polish contracts: route-family selection", () => {
   it("uses only session families for the selector", () => {
     const snapshot = createOperatorScopeSnapshot(
       {
@@ -262,7 +264,9 @@ describe("shared UI polish contracts", () => {
     expect(root.textContent).not.toContain("Verbose generated status summary.");
     expect(document.activeElement).toBe(main);
   });
+});
 
+describe("shared UI polish contracts: inventory search and actions", () => {
   it("clears route search through the owning URL-query callback", async () => {
     const onSearchChange = vi.fn<() => void>();
     const root = await mount(() => (
@@ -358,7 +362,9 @@ describe("shared UI polish contracts", () => {
     expect(refresh?.getAttribute("aria-busy")).toBe("true");
     expect(refresh?.hasAttribute("disabled")).toBe(true);
   });
+});
 
+describe("shared UI polish contracts: route-family shell", () => {
   it("renders a route family selector when the URL has no valid family", async () => {
     const root = await mount(
       () => (
@@ -454,7 +460,9 @@ describe("shared UI polish contracts", () => {
 
     expect(root.querySelector('button[aria-label="Account menu"]')).toBeNull();
   });
+});
 
+describe("shared UI polish contracts: navigation", () => {
   it("updates every sidebar link when the Route Family changes", async () => {
     cleanupApp("app");
     document.body.innerHTML = '<div id="app"></div>';
@@ -533,7 +541,9 @@ describe("shared UI polish contracts", () => {
     expect(breadcrumbs?.textContent).toContain("Sessions");
     expect(breadcrumbs?.textContent).not.toContain("Settings");
   });
+});
 
+describe("shared UI polish contracts: breadcrumbs and states", () => {
   it("labels Route Family, realm, area, and resource as separate breadcrumb scopes", async () => {
     const root = await mount(
       () => (
@@ -621,7 +631,9 @@ describe("shared UI polish contracts", () => {
     expect(root.textContent).toContain("Network failed");
     expect(root.querySelector('[role="alert"]')).toBeTruthy();
   });
+});
 
+describe("shared UI polish contracts: resource inventory", () => {
   it("renders resource inventory records with scoped navigation", async () => {
     const root = await mount(() => (
       <main>
@@ -704,7 +716,9 @@ describe("shared UI polish contracts", () => {
       ).toBeNull();
     });
   });
+});
 
+describe("shared UI polish contracts: sort icons", () => {
   it("uses accessible icons instead of visible sort-state prose", async () => {
     const root = await mount(() => (
       <main>

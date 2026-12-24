@@ -18,145 +18,145 @@ import {
 const mocks = pageSmokeMocks();
 const PAGE_SMOKE_TIMEOUT_MS = 30_000;
 
+const authenticatedRoutes = [
+  {
+    assertText: "Fitz status",
+    module: () => import("@/pages/app/home"),
+    path: "/",
+    routePath: "/",
+  },
+  {
+    assertText: "Active sessions",
+    module: () => import("@/pages/app/sessions"),
+    path: "/sessions",
+    routePath: "/sessions",
+  },
+  {
+    assertText: "Metrics explorer",
+    module: () => import("@/pages/app/metrics"),
+    path: "/admin/metrics",
+    routePath: "/admin/metrics",
+  },
+  {
+    assertText: "Diagnostics",
+    module: () => import("@/pages/app/diagnostics"),
+    path: "/diagnostics",
+    routePath: "/diagnostics",
+  },
+  {
+    assertText: "Queue inventory",
+    module: () => import("@/pages/app/queue"),
+    path: "/queue",
+    routePath: "/queue",
+  },
+  {
+    assertText: "Queue realm",
+    module: () => import("@/pages/app/queue"),
+    path: "/queue/default",
+    routePath: "/queue/{realm}",
+  },
+  {
+    assertText: "Queue area",
+    module: () => import("@/pages/app/queue"),
+    path: "/queue/default/ops",
+    routePath: "/queue/{realm}/{area}",
+  },
+  {
+    assertText: "primary",
+    module: () => import("@/pages/app/queue-resource"),
+    path: "/admin/1/queue/default/ops/primary",
+    routePath: "/admin/{family}/queue/{realm}/{area}/{resource}",
+  },
+  {
+    assertText: "KV tables",
+    module: () => import("@/pages/app/kv"),
+    path: "/kv",
+    routePath: "/kv",
+  },
+  {
+    assertText: "KV realm",
+    module: () => import("@/pages/app/kv"),
+    path: "/kv/default",
+    routePath: "/kv/{realm}",
+  },
+  {
+    assertText: "KV area",
+    module: () => import("@/pages/app/kv"),
+    path: "/kv/default/ops",
+    routePath: "/kv/{realm}/{area}",
+  },
+  {
+    assertText: "KV resource",
+    module: () => import("@/pages/app/kv-resource"),
+    path: "/admin/1/kv/default/ops/primary",
+    routePath: "/admin/{family}/kv/{realm}/{area}/{resource}",
+  },
+  {
+    assertText: "Lease inventory",
+    module: () => import("@/pages/app/lease"),
+    path: "/lease",
+    routePath: "/lease",
+  },
+  {
+    assertText: "Lease realm",
+    module: () => import("@/pages/app/lease"),
+    path: "/lease/default",
+    routePath: "/lease/{realm}",
+  },
+  {
+    assertText: "Lease area",
+    module: () => import("@/pages/app/lease"),
+    path: "/lease/default/ops",
+    routePath: "/lease/{realm}/{area}",
+  },
+  {
+    assertText: "primary",
+    module: () => import("@/pages/app/lease-resource"),
+    path: "/admin/1/lease/default/ops/primary",
+    routePath: "/admin/{family}/lease/{realm}/{area}/{resource}",
+  },
+  {
+    assertText: "Notice inventory",
+    module: () => import("@/pages/app/notice"),
+    path: "/notice",
+    routePath: "/notice",
+  },
+  {
+    assertText: "Notice realm",
+    module: () => import("@/pages/app/notice"),
+    path: "/notice/default",
+    routePath: "/notice/{realm}",
+  },
+  {
+    assertText: "Notice area",
+    module: () => import("@/pages/app/notice"),
+    path: "/notice/default/ops",
+    routePath: "/notice/{realm}/{area}",
+  },
+  {
+    assertText: "RPC inventory",
+    module: () => import("@/pages/app/rpc"),
+    path: "/rpc",
+    routePath: "/rpc",
+  },
+  {
+    assertText: "Schedule inventory",
+    module: () => import("@/pages/app/schedule"),
+    path: "/schedule",
+    routePath: "/schedule",
+  },
+  {
+    assertText: "Stream inventory",
+    module: () => import("@/pages/app/stream"),
+    path: "/stream",
+    routePath: "/stream",
+  },
+];
+
 describe("admin page smoke tests", () => {
   it(
     "mounts every authenticated route with success data",
     async () => {
-      const pages = [
-        {
-          assertText: "Fitz status",
-          module: () => import("@/pages/app/home"),
-          path: "/",
-          routePath: "/",
-        },
-        {
-          assertText: "Active sessions",
-          module: () => import("@/pages/app/sessions"),
-          path: "/sessions",
-          routePath: "/sessions",
-        },
-        {
-          assertText: "Metrics explorer",
-          module: () => import("@/pages/app/metrics"),
-          path: "/admin/metrics",
-          routePath: "/admin/metrics",
-        },
-        {
-          assertText: "Diagnostics",
-          module: () => import("@/pages/app/diagnostics"),
-          path: "/diagnostics",
-          routePath: "/diagnostics",
-        },
-        {
-          assertText: "Queue inventory",
-          module: () => import("@/pages/app/queue"),
-          path: "/queue",
-          routePath: "/queue",
-        },
-        {
-          assertText: "Queue realm",
-          module: () => import("@/pages/app/queue"),
-          path: "/queue/default",
-          routePath: "/queue/{realm}",
-        },
-        {
-          assertText: "Queue area",
-          module: () => import("@/pages/app/queue"),
-          path: "/queue/default/ops",
-          routePath: "/queue/{realm}/{area}",
-        },
-        {
-          assertText: "primary",
-          module: () => import("@/pages/app/queue-resource"),
-          path: "/admin/1/queue/default/ops/primary",
-          routePath: "/admin/{family}/queue/{realm}/{area}/{resource}",
-        },
-        {
-          assertText: "KV tables",
-          module: () => import("@/pages/app/kv"),
-          path: "/kv",
-          routePath: "/kv",
-        },
-        {
-          assertText: "KV realm",
-          module: () => import("@/pages/app/kv"),
-          path: "/kv/default",
-          routePath: "/kv/{realm}",
-        },
-        {
-          assertText: "KV area",
-          module: () => import("@/pages/app/kv"),
-          path: "/kv/default/ops",
-          routePath: "/kv/{realm}/{area}",
-        },
-        {
-          assertText: "KV resource",
-          module: () => import("@/pages/app/kv-resource"),
-          path: "/admin/1/kv/default/ops/primary",
-          routePath: "/admin/{family}/kv/{realm}/{area}/{resource}",
-        },
-        {
-          assertText: "Lease inventory",
-          module: () => import("@/pages/app/lease"),
-          path: "/lease",
-          routePath: "/lease",
-        },
-        {
-          assertText: "Lease realm",
-          module: () => import("@/pages/app/lease"),
-          path: "/lease/default",
-          routePath: "/lease/{realm}",
-        },
-        {
-          assertText: "Lease area",
-          module: () => import("@/pages/app/lease"),
-          path: "/lease/default/ops",
-          routePath: "/lease/{realm}/{area}",
-        },
-        {
-          assertText: "primary",
-          module: () => import("@/pages/app/lease-resource"),
-          path: "/admin/1/lease/default/ops/primary",
-          routePath: "/admin/{family}/lease/{realm}/{area}/{resource}",
-        },
-        {
-          assertText: "Notice inventory",
-          module: () => import("@/pages/app/notice"),
-          path: "/notice",
-          routePath: "/notice",
-        },
-        {
-          assertText: "Notice realm",
-          module: () => import("@/pages/app/notice"),
-          path: "/notice/default",
-          routePath: "/notice/{realm}",
-        },
-        {
-          assertText: "Notice area",
-          module: () => import("@/pages/app/notice"),
-          path: "/notice/default/ops",
-          routePath: "/notice/{realm}/{area}",
-        },
-        {
-          assertText: "RPC inventory",
-          module: () => import("@/pages/app/rpc"),
-          path: "/rpc",
-          routePath: "/rpc",
-        },
-        {
-          assertText: "Schedule inventory",
-          module: () => import("@/pages/app/schedule"),
-          path: "/schedule",
-          routePath: "/schedule",
-        },
-        {
-          assertText: "Stream inventory",
-          module: () => import("@/pages/app/stream"),
-          path: "/stream",
-          routePath: "/stream",
-        },
-      ];
-
       await inSequence(noticeHierarchyRoutes, async (page) => {
         const { default: Component } = await page.module();
         const root = await mountRoute(page.path, page.routePath, Component);
@@ -179,7 +179,7 @@ describe("admin page smoke tests", () => {
         document.body.innerHTML = "";
       });
 
-      await inSequence(pages, async (page) => {
+      await inSequence(authenticatedRoutes, async (page) => {
         const { default: Component } = await page.module();
         const root = await mountRoute(page.path, page.routePath, Component);
 
@@ -226,6 +226,9 @@ describe("admin page smoke tests", () => {
     },
     PAGE_SMOKE_TIMEOUT_MS,
   );
+});
+
+describe("admin page smoke tests: progressive inventories", () => {
   it(
     "renders progressive realm, area, and resource inventories",
     async () => {
@@ -266,6 +269,9 @@ describe("admin page smoke tests", () => {
     },
     PAGE_SMOKE_TIMEOUT_MS,
   );
+});
+
+describe("admin page smoke tests: loading and error states", () => {
   it("covers notice drill-down loading and error states", async () => {
     const { default: NoticePage } = await import("@/pages/app/notice");
     const { default: NoticeOperationPage } = await import("@/pages/app/notice-operation");

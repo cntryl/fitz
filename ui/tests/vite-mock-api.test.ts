@@ -117,7 +117,9 @@ describe("Vite mock API", () => {
       expect(at(jsonBody(response), "error")).toBe("Route family is not provisioned");
     }
   });
+});
 
+describe("Vite mock API: credentials and routes", () => {
   it("accepts only the documented mock admin credentials", () => {
     const accepted = mockFitzResponse("POST", "/api/v1/session", {
       password: "pwd123",
@@ -258,7 +260,9 @@ describe("Vite mock API route family scenarios", () => {
     ).toBe(true);
     expect(at(topology, "diagnostics", "incident_summary", "title")).toBe("All domains unhealthy");
   });
+});
 
+describe("Vite mock API route family scenarios: last state", () => {
   it("makes Route Family 5 a critical chaos state", () => {
     const unhealthyMetrics = jsonBody(mockFitzResponse("GET", "/api/v1/4/metrics"));
     const chaosMetrics = jsonBody(mockFitzResponse("GET", "/api/v1/5/metrics"));

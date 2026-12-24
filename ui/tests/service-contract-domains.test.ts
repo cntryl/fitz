@@ -97,7 +97,9 @@ describe("service endpoint contracts", () => {
       ),
     );
   });
+});
 
+describe("service endpoint contracts: schedules", () => {
   it("triggers a schedule now with the exact route-family path parameters", async () => {
     const { scheduleService } = await import("@/features/schedule/schedule-service");
 
@@ -181,6 +183,9 @@ describe("service endpoint contracts", () => {
     );
     expect(mocks.apiv1.getScheduleResource).not.toHaveBeenCalled();
   });
+});
+
+describe("service endpoint contracts: lease and communication", () => {
   it("loads lease ownership searches through the lease search endpoint", async () => {
     const { leaseService } = await import("@/features/lease/lease-service");
 
@@ -258,6 +263,9 @@ describe("service endpoint contracts", () => {
       ),
     );
   });
+});
+
+describe("service endpoint contracts: notice", () => {
   it("loads notice scoped inventory and operation delivery detail with route-family scope", async () => {
     const { noticeService } = await import("@/features/notice/notice-service");
 
@@ -320,6 +328,9 @@ describe("service endpoint contracts", () => {
       ),
     );
   });
+});
+
+describe("service endpoint contracts: RPC", () => {
   it("loads RPC scoped inventory, resource operations, and operation evidence", async () => {
     const { rpcService } = await import("@/features/rpc/rpc-service");
 
@@ -373,6 +384,9 @@ describe("service endpoint contracts", () => {
       ),
     );
   });
+});
+
+describe("service endpoint contracts: RPC evidence", () => {
   it("uses complete RPC operation state when capped call evidence contains only pending rows", async () => {
     const { rpcService } = await import("@/features/rpc/rpc-service");
     mocks.apiv1.getRpcResource.mockResolvedValue({
@@ -460,6 +474,9 @@ describe("service endpoint contracts", () => {
       ),
     );
   });
+});
+
+describe("service endpoint contracts: family scope", () => {
   it("keeps RPC operation detail and call evidence in the requested family", async () => {
     const { rpcService } = await import("@/features/rpc/rpc-service");
 
@@ -526,6 +543,9 @@ describe("service endpoint contracts", () => {
     expect(mocks.apiv1.listKvAreas).not.toHaveBeenCalled();
     expect(mocks.apiv1.listKvRealms).not.toHaveBeenCalled();
   });
+});
+
+describe("service endpoint contracts: Stream and search", () => {
   it("loads Stream rollups and resource records through scoped stream endpoints", async () => {
     const { streamService } = await import("@/features/stream/stream-service");
 

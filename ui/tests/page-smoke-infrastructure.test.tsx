@@ -105,6 +105,9 @@ describe("admin infrastructure smoke tests", () => {
     expect(root.querySelector('a[href="/admin/1/metrics"]')).toBeTruthy();
     expect(root.querySelector('a[href="/api/v1/queue/stats"]')).toBeTruthy();
   });
+});
+
+describe("admin infrastructure smoke tests: diagnostics actions", () => {
   it("links a suggested resource address to the admin page of its own route family", async () => {
     const resource = "/api/v1/7/rpc/realms/prod%20east/areas/api/resources/users";
     const withSuggestions = {
@@ -174,6 +177,9 @@ describe("admin infrastructure smoke tests", () => {
     );
     expect(root.textContent).toContain("fitz_rpc_latency_histogram");
   });
+});
+
+describe("admin infrastructure smoke tests: diagnostics search", () => {
   it("marks diagnostics partial when secondary inputs fail", async () => {
     const { default: DiagnosticsPage } = await import("@/pages/app/diagnostics");
     mocks.queryStates.metrics = mockQuery.error(
