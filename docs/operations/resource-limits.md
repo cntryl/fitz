@@ -69,16 +69,17 @@ for long get equal parts: 43 MiB each with two of them, and 2 MiB with 64. When
 many families send large bursts at the same moment, the last ones get less until
 the first ones have delivered some of theirs.
 
-A family of which nothing waits can always publish. Any other publish is refused
-when its family holds as much as is free. It is then refused for all its
+A family that holds less than 64 KiB can always publish, so a burst of small
+publishes gets through even when the others hold everything. Any other publish is
+refused when its family holds as much as is free. It is then refused for all its
 subscribers, adds one to `fitz_notice_delivery_drops_total` for each of them, and
 answers BUSY (3005) if it asked for an acknowledgement.
 
-The most that all families hold is therefore 128 MiB plus two publishes for each
-family: one that goes over the limit, and one that is being delivered. One publish
-holds its message and up to 16 bytes for each subscriber. The bound leaves out the
-overhead of memory allocation: with very small messages the process can use about
-1.7 times as much.
+The most that all families hold is therefore 128 MiB plus, for each family, 64 KiB
+and two publishes: one that goes over the limit, and one that is being delivered.
+One publish holds its message and up to 16 bytes for each subscriber. The bound
+leaves out the overhead of memory allocation: with very small messages the process
+can use about 1.7 times as much.
 
 These bounds cover transport-owned frame bytes and waiting Notice publishes. They
 are not a process RSS limit: socket/parser buffers, encoding workspaces, storage,

@@ -56,7 +56,7 @@ fn should_give_the_last_room_to_one_family_when_two_want_it() {
 }
 
 /// Each family may hold as much as it leaves free. When the others hold
-/// everything, it still gets one publish at a time.
+/// everything, it still gets one large publish at a time.
 #[test]
 fn should_leave_half_of_the_free_room_when_a_family_takes_all_it_can() {
     // Arrange
@@ -117,6 +117,21 @@ fn should_accept_the_next_publish_of_an_emptied_family_when_the_broker_is_full()
 
     // Assert
     assert_eq!(accepted, [(true, false); 3]);
+}
+
+#[test]
+fn should_accept_small_publishes_of_a_quiet_family_when_the_broker_is_full() {
+    // Arrange
+    let broker_bytes = Arc::new(AtomicUsize::new(0));
+    let family = || NoticeBacklog::new(broker_bytes.clone());
+    let (busy, quiet) = (family(), family());
+    let _used = busy.reserve(128 * MIB).expect("room");
+
+    // Act
+    let rooms = std::iter::from_fn(|| quiet.reserve(1024)).collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(rooms.len(), 64);
 }
 
 /// Every publish waits behind a delivery that blocks until the end is prepared.

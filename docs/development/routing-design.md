@@ -282,8 +282,10 @@ target lists. All families count it together without a lock, and have 128 MiB fo
 it. A family refuses a publish when it holds as much as is still free. A single
 busy family thus stops at 64 MiB and leaves room for a burst of a quiet one, and
 _n_ busy families settle at 128/(_n_+1) MiB each. The rule does not depend on how
-many families are provisioned. The message is copied out of its incoming frame
-once per publish, so a waiting publish does not count against the
+many families are provisioned. A family that holds less than 64 KiB is never
+refused, so together they can exceed the limit by 64 KiB and one publish for each
+family. The message is copied out of its incoming frame once per publish, so a
+waiting publish does not count against the
 [transport budgets](../operations/resource-limits.md#transport-byte-admission)
 that its publisher needs for other requests. A publish is accepted or refused
 for all its targets, whatever their number, so it can exceed the limit by its own
