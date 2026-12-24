@@ -142,13 +142,13 @@ fn listed(store: &StreamStore, items: &[StreamReadItem]) -> Option<Bytes> {
 }
 
 /// The `trace_contexts` field when the items at `indexes` have [`TRACE`].
-fn field(indexes: &[u32]) -> Option<Bytes> {
+fn field(indexes: &[u32]) -> Bytes {
     let mut value = u32::try_from(indexes.len()).unwrap().to_be_bytes().to_vec();
     for index in indexes {
         value.extend_from_slice(&index.to_be_bytes());
         value.extend_from_slice(TRACE);
     }
-    Some(value.into())
+    value.into()
 }
 
 #[test]
@@ -214,7 +214,7 @@ fn should_keep_trace_contexts_across_a_restart() {
     let items = read(&restarted, "created");
 
     // Assert
-    assert_eq!(listed(&restarted, &items), field(&[0, 2]));
+    assert_eq!(listed(&restarted, &items), Some(field(&[0, 2])));
 }
 
 #[test]
@@ -235,7 +235,7 @@ fn should_keep_trace_contexts_through_compaction() {
     assert!(compacted.buckets_compacted > 0);
     assert_eq!(
         listed(&store, &items),
-        field(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+        Some(field(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]))
     );
 }
 
@@ -250,7 +250,7 @@ fn should_return_trace_contexts_from_an_area_read() {
     let (items, _) = store.read_area(1, "north", "orders", 0, 10, None).unwrap();
 
     // Assert
-    assert_eq!(listed(&store, &items), field(&[0, 2]));
+    assert_eq!(listed(&store, &items), Some(field(&[0, 2])));
 }
 
 #[test]
@@ -264,7 +264,7 @@ fn should_return_trace_contexts_from_a_realm_read() {
     let (items, _) = store.read_realm(1, "north", 0, 10, None).unwrap();
 
     // Assert
-    assert_eq!(listed(&store, &items), field(&[1]));
+    assert_eq!(listed(&store, &items), Some(field(&[1])));
 }
 
 #[test]
@@ -287,7 +287,7 @@ fn should_return_trace_contexts_from_a_global_read() {
 
     // Assert
     assert_eq!(event_records(items.clone()).len(), 1);
-    assert_eq!(listed(&store, &items), field(&[0]));
+    assert_eq!(listed(&store, &items), Some(field(&[0])));
 }
 
 #[test]
@@ -311,8 +311,8 @@ fn should_store_the_trace_contexts_of_every_commit_in_a_group() {
 
     // Assert
     assert!(results.iter().all(Result::is_ok));
-    assert_eq!(listed(&store, &read(&store, "created")), field(&[0]));
-    assert_eq!(listed(&store, &read(&store, "paid")), field(&[1]));
+    assert_eq!(listed(&store, &read(&store, "created")), Some(field(&[0])));
+    assert_eq!(listed(&store, &read(&store, "paid")), Some(field(&[1])));
 }
 
 #[test]
@@ -350,7 +350,7 @@ fn should_not_list_the_trace_context_of_a_filtered_event() {
 
     // Assert
     assert_eq!(items.len(), 2);
-    assert_eq!(listed(&store, &items), field(&[1]));
+    assert_eq!(listed(&store, &items), Some(field(&[1])));
 }
 
 fn rows_after_drop(selector: &str) -> usize {
@@ -430,7 +430,7 @@ fn should_leave_out_trace_contexts_that_exceed_the_requested_bytes() {
     let value = store.read_trace_contexts(1, &items, data_len, Some(data_len + room_for_one));
 
     // Assert
-    assert_eq!(value, field(&[0]));
+    assert_eq!(value, Some(field(&[0])));
 }
 
 #[test]

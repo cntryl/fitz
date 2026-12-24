@@ -30,7 +30,7 @@ impl QueueFamilyState {
         request_envelope: &Envelope,
         meta: fitz_core::runtime::ClientFrameMeta,
         response: &crate::domain::QueueResponse,
-        trace_contexts: Option<bytes::Bytes>,
+        trace_contexts: Option<&bytes::Bytes>,
     ) -> bool {
         #[cfg(feature = "benchkit")]
         let started = Instant::now();
@@ -47,8 +47,7 @@ impl QueueFamilyState {
         {
             let response_bytes =
                 crate::wire::queue_codec::encode_response(meta.message_type, response);
-            let response_bytes =
-                test_payload(meta.message_type, &response_bytes, trace_contexts.as_ref());
+            let response_bytes = test_payload(meta.message_type, &response_bytes, trace_contexts);
             let response_ctx = FrameContext::new(
                 meta.session_id,
                 crate::wire::test_support::channel_id_from_client(meta.channel),
@@ -79,7 +78,7 @@ impl QueueFamilyState {
         #[cfg(not(test))]
         {
             let response = crate::domain::QueueClientResponse::new(meta, response.clone())
-                .with_trace_contexts(trace_contexts);
+                .with_trace_contexts(trace_contexts.cloned());
             delivered = if let Some(response_envelope) = request_envelope.try_reply_to(response) {
                 if let Err(error) = self.router.route(response_envelope) {
                     self.record_response_route_failure();

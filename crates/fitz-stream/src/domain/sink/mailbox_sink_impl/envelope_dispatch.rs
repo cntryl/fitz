@@ -215,7 +215,7 @@ impl StreamFamilyState {
         envelope: &Envelope,
         meta: fitz_core::runtime::ClientFrameMeta,
         response: &StreamClientResponseBody,
-        trace_contexts: Option<bytes::Bytes>,
+        trace_contexts: Option<&bytes::Bytes>,
         request_started: Option<std::time::Instant>,
     ) -> bool {
         // One request gets exactly one terminal frame. Stream `deliver` blocks
@@ -250,7 +250,7 @@ impl StreamFamilyState {
                     meta.message_type,
                     &response_bytes,
                     fitz_core::protocol::wire3::extensions::TRACE_CONTEXTS_FIELD_ID,
-                    trace_contexts.as_ref(),
+                    trace_contexts,
                 )),
                 meta.route_family,
             )
@@ -259,7 +259,7 @@ impl StreamFamilyState {
 
         #[cfg(not(test))]
         let response_ctx = crate::domain::StreamClientResponse::new(meta, response.clone())
-            .with_trace_contexts(trace_contexts);
+            .with_trace_contexts(trace_contexts.cloned());
 
         let delivered = if let Some(response_envelope) = envelope.try_reply_to(response_ctx) {
             if let Err(error) = self.router.route(response_envelope) {

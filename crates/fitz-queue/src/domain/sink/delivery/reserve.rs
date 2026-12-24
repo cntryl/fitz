@@ -212,7 +212,7 @@ impl QueueFamilyState {
         } else {
             None
         };
-        if !self.route_queue_answer(envelope, meta, response, trace_contexts) {
+        if !self.route_queue_answer(envelope, meta, response, trace_contexts.as_ref()) {
             self.rollback_undeliverable_receive(request, response);
         }
         self.record_operation_metrics(request_started, response, QueueOpKind::Receive);

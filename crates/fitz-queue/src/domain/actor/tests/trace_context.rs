@@ -115,11 +115,11 @@ fn listed(actor: &QueueActor, messages: &[ReservedMessage]) -> Option<Bytes> {
 }
 
 /// The field when only the message at `index` has [`TRACE`].
-fn only(index: u32) -> Option<Bytes> {
+fn only(index: u32) -> Bytes {
     let mut value = 1_u32.to_be_bytes().to_vec();
     value.extend_from_slice(&index.to_be_bytes());
     value.extend_from_slice(TRACE);
-    Some(value.into())
+    value.into()
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn should_return_the_trace_context_of_each_message_that_has_one() {
         .iter()
         .position(|message| message.body == b"traced"[..]);
     let traced = u32::try_from(traced.expect("traced message")).unwrap();
-    assert_eq!(listed(&actor, &messages), only(traced));
+    assert_eq!(listed(&actor, &messages), Some(only(traced)));
 }
 
 #[test]
@@ -215,7 +215,7 @@ fn should_keep_the_trace_context_across_a_restart() {
     let messages = reserve(&mut restarted);
 
     // Assert
-    assert_eq!(listed(&restarted, &messages), only(0));
+    assert_eq!(listed(&restarted, &messages), Some(only(0)));
 }
 
 #[test]
@@ -234,7 +234,7 @@ fn should_keep_the_trace_context_when_a_lease_expires() {
 
     // Assert
     assert_eq!(messages[0].attempts, 2);
-    assert_eq!(listed(&actor, &messages), only(0));
+    assert_eq!(listed(&actor, &messages), Some(only(0)));
 }
 
 #[test]
@@ -253,7 +253,7 @@ fn should_keep_the_trace_context_after_a_nack() {
     let messages = reserve(&mut actor);
 
     // Assert
-    assert_eq!(listed(&actor, &messages), only(0));
+    assert_eq!(listed(&actor, &messages), Some(only(0)));
 }
 
 #[test]
@@ -270,7 +270,7 @@ fn should_return_the_trace_context_of_a_delayed_message() {
     let messages = reserve(&mut actor);
 
     // Assert
-    assert_eq!(listed(&actor, &messages), only(0));
+    assert_eq!(listed(&actor, &messages), Some(only(0)));
 }
 
 #[test]
@@ -292,7 +292,7 @@ fn should_keep_the_trace_context_of_a_replayed_dead_letter_past_the_dead_letter_
     // Storage counts the TTL of a row in real time.
     std::thread::sleep(Duration::from_millis(2_100));
     let messages = reserve(&mut actor);
-    assert_eq!(listed(&actor, &messages), only(0));
+    assert_eq!(listed(&actor, &messages), Some(only(0)));
 }
 
 #[test]
@@ -406,7 +406,7 @@ fn should_stop_listing_when_the_answer_is_full() {
     // Assert
     assert_eq!(messages.len(), 2);
     assert!(!complete);
-    assert_eq!(list.finish(), only(0));
+    assert_eq!(list.finish(), Some(only(0)));
 }
 
 #[test]

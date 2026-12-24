@@ -141,7 +141,7 @@ impl super::super::model::StreamFamilyRuntime {
             request_started,
             is_begin,
             &response,
-            trace_contexts,
+            trace_contexts.as_ref(),
         );
         #[cfg(feature = "benchkit")]
         finish_commit_timing(reply_started, handler_started, meta.route_family.as_u64());
@@ -179,7 +179,7 @@ impl StreamFamilyState {
         request_started: Option<std::time::Instant>,
         is_begin: bool,
         response: &StreamClientResponseBody,
-        trace_contexts: Option<bytes::Bytes>,
+        trace_contexts: Option<&bytes::Bytes>,
     ) {
         let begin_session = match (response, is_begin) {
             (
