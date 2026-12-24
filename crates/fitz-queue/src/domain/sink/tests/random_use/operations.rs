@@ -119,8 +119,7 @@ impl World {
 
     /// What the maintenance thread and the next sweep do.
     pub(super) fn settle(&self) {
-        self.bench().sink.settle_unknown_writes();
-        self.bench().sweep(1);
+        self.bench().settle();
     }
 
     /// Mostly small messages, some that fill much of an answer, and a few that

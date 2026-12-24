@@ -38,12 +38,6 @@ impl Bench {
             .inspect_family_for_tests(self.family, |_| take_loads().len())
     }
 
-    fn closed_count(&self) -> usize {
-        self.sink.inspect_family_for_tests(self.family, |state| {
-            state.actor_registry.availability.closed.keys().count()
-        })
-    }
-
     /// An ENQUEUE without confirmation closes the queue. Storage has settled it
     /// afterwards.
     fn close(&self, client: &Client, route: &str) {
@@ -81,16 +75,14 @@ fn bench_with_closed_queues(queues: usize, faults: ReadFaults) -> Bench {
 
 /// Two stored queues with a delayed message that is due.
 fn bench_with_due_queues() -> Bench {
-    let store = crate::testkit::create_test_engine_with_cfs(vec![1]);
-    let earlier = Bench::on(store.clone());
-    let client = earlier.client(2);
+    let bench = Bench::new();
+    let client = bench.client(2);
     for queue in 0..2 {
         let request = encode_queue_send_with_delay(&route(queue), b"delayed", 1);
-        earlier.call(&client, ENQUEUE, request);
+        bench.call(&client, ENQUEUE, request);
     }
-    drop(earlier);
+    bench.unload_queues();
     std::thread::sleep(Duration::from_millis(1_100));
-    let bench = Bench::on(store);
     bench.take_loads();
     bench
 }

@@ -61,10 +61,15 @@ impl Bench {
         self.late_writes().delay_next();
     }
 
-    /// Let storage finish, and give the family time to notice it.
-    pub(super) fn settle(&self) {
-        self.sink.settle_unknown_writes();
-        self.sweep(1);
+    /// Take all queues out of memory.
+    pub(super) fn unload_queues(&self) {
+        self.sink.inspect_family_for_tests(self.family, |state| {
+            let registry = &mut state.actor_registry;
+            let keys: Vec<_> = registry.iter().map(|(key, _)| key.clone()).collect();
+            for key in keys {
+                registry.evict(&key);
+            }
+        });
     }
 
     pub(super) fn enqueue(&self, client: &Client, route: &str, body: &str) -> Answer<()> {
