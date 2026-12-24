@@ -395,8 +395,11 @@ fn commit_within_one_mib(traced: usize) -> (usize, u64) {
 
 #[test]
 fn should_commit_events_whose_trace_contexts_are_too_large_for_storage() {
+    // Arrange
+    let trace_contexts = 1_000;
+
     // Act
-    let stored = commit_within_one_mib(1_000);
+    let stored = commit_within_one_mib(trace_contexts);
 
     // Assert
     assert_eq!(stored, (1_000, 0));
@@ -404,8 +407,11 @@ fn should_commit_events_whose_trace_contexts_are_too_large_for_storage() {
 
 #[test]
 fn should_keep_trace_contexts_that_are_small_enough_for_storage() {
+    // Arrange
+    let trace_contexts = 10;
+
     // Act
-    let stored = commit_within_one_mib(10);
+    let stored = commit_within_one_mib(trace_contexts);
 
     // Assert
     assert_eq!(stored, (1_000, 10));
