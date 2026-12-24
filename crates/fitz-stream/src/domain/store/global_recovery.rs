@@ -156,6 +156,11 @@ impl StreamStore {
         } else {
             completion.lock()
         };
+        // The new writer epoch fences the open reservations, and the repaired
+        // head skips them. A retried COMMIT has to reserve its range again.
+        self.pending_global_reservations
+            .lock()
+            .retain(|(pending_family, ..), _| *pending_family != family);
         completion.watermark = Some(repaired_head);
         completion.resolved.clear();
         let mut recovered = if let Some(deadline) = deadline {
