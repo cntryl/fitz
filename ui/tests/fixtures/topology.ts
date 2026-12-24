@@ -62,7 +62,7 @@ export const dashboardDiagnostics: GlobalTroubleshootingDiagnostics = {
     recommended_next_query: "Check queue",
     title: "Healthy",
   },
-  top_bottleneck: undefined,
+  top_bottleneck: null,
 };
 
 export function topologyDtoLane(

@@ -4535,7 +4535,10 @@ components:
         incident_summary:
           $ref: "#/components/schemas/IncidentSummary"
         top_bottleneck:
-          $ref: "#/components/schemas/DiagnosticHotspot"
+          description: Null while no problem is known.
+          anyOf:
+            - $ref: "#/components/schemas/DiagnosticHotspot"
+            - type: "null"
         last_significant_transition_at:
           type: [string, "null"]
         hotspots:
@@ -5392,7 +5395,6 @@ components:
           wrong_worker_rejects_total,
           responses_dropped_closed_caller_total,
           responses_missing_pending_total,
-          acks_rejected_wrong_worker_total,
           invalid_sequence_responses_total,
           invalid_sequence_errors_forwarded_total,
           invalid_sequence_errors_dropped_total,
@@ -5446,9 +5448,6 @@ components:
           type: integer
           x-format: int64
         responses_missing_pending_total:
-          type: integer
-          x-format: int64
-        acks_rejected_wrong_worker_total:
           type: integer
           x-format: int64
         invalid_sequence_responses_total:
