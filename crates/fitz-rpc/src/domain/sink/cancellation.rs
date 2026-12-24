@@ -1,8 +1,8 @@
 //! Cooperative cancellation controls at the RPC family-actor boundary.
 
 use super::state_model::{
-    RpcCallEnd, RpcCancellationAckDisposition, RpcCancellationDisposition, RpcEndedCall,
-    RpcFamilyRuntime, RpcWorkerCancellation, RPC_CANCELLATION_CLOSE_RETRY_INTERVAL,
+    RpcCallEnd, RpcCancellationAckDisposition, RpcCancellationDisposition, RpcCorrelationKey,
+    RpcEndedCall, RpcFamilyRuntime, RpcWorkerCancellation, RPC_CANCELLATION_CLOSE_RETRY_INTERVAL,
 };
 use crate::wire::rpc_codec::{
     RpcCancellationMessage, RpcCancellationReason, RpcCancellationResult,
@@ -49,6 +49,11 @@ impl RpcFamilyRuntime<'_> {
         reason: RpcCancellationReason,
     ) {
         self.counter_inc("rpc_cancellation_requested_total");
+        let key = RpcCorrelationKey {
+            family: meta.route_family,
+            correlation_id,
+        };
+        let waited = self.core.state.pending.caller_waits(&key);
         let disposition = self.core.state.cancel_request_for_caller(
             meta.route_family,
             &correlation_id,
@@ -56,7 +61,8 @@ impl RpcFamilyRuntime<'_> {
             std::time::Instant::now(),
             self.core.cancellation_grace_period,
         );
-        if disposition.ends_call() {
+        // A worker that cannot be told goes on with the call.
+        if waited && !self.core.state.pending.caller_waits(&key) {
             self.count_call_end(RpcCallEnd::Cancelled);
         }
         let result = match disposition {

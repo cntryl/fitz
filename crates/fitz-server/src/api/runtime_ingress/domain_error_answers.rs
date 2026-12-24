@@ -59,18 +59,25 @@ impl<'a> DomainErrorFrame<'a> {
         }
     }
 
-    /// Count an RPC call that ingress refuses. The RPC domain counts every call
-    /// that reaches it, and never learns of this one.
-    fn count_refused_call(&self) {
-        if !super::types_and_helpers::ingress_descriptor(self.domain)
+    /// Count the RPC call, if this is one, that ingress ends with an error.
+    fn count_ended_call(&self) {
+        if super::types_and_helpers::ingress_descriptor(self.domain)
             .answers_with_terminal_reply(self.msg_type.as_u16())
         {
-            return;
+            count_call_ended_by_ingress(self.received_at);
         }
-        if let Ok(collector) = std::panic::catch_unwind(obs::metrics) {
-            crate::domains::rpc::RpcMetrics::new((*collector).clone())
-                .record_refused_request(self.received_at);
-        }
+    }
+}
+
+/// Count an RPC call that ingress ends with an error.
+///
+/// Whoever claims the reply to a call counts it: ingress here, or the RPC domain
+/// once it accepts or refuses the call. A call that never gets to the domain has
+/// no other claimant.
+pub(in crate::api) fn count_call_ended_by_ingress(received_at: Instant) {
+    if let Ok(collector) = std::panic::catch_unwind(obs::metrics) {
+        crate::domains::rpc::RpcMetrics::new((*collector).clone())
+            .record_refused_request(received_at);
     }
 }
 
@@ -152,7 +159,7 @@ impl DomainFrameDispatcher {
         &self,
         dispatch: &DomainDispatchRequest<'_>,
     ) -> Result<(), IngressDecision> {
-        DomainErrorFrame::for_dispatch(dispatch).count_refused_call();
+        DomainErrorFrame::for_dispatch(dispatch).count_ended_call();
         self.send_domain_error_response(
             dispatch,
             Self::unauthorized_error_code(dispatch.domain),
@@ -278,7 +285,7 @@ impl DomainFrameDispatcher {
         // counter shows it without filling the log.
         obs::counter_inc(obs::METRIC_INGRESS_MALFORMED_REQUESTS);
         let frame = DomainErrorFrame::for_dispatch(dispatch);
-        frame.count_refused_call();
+        frame.count_ended_call();
         debug!(
             session_id = dispatch.session_id,
             domain = dispatch.domain.as_str(),
@@ -355,6 +362,7 @@ impl DomainFrameDispatcher {
             );
             return IngressDecision::Accept;
         }
+        frame.count_ended_call();
         warn!(
             session_id = frame.session_id,
             domain = frame.domain.as_str(),
@@ -384,7 +392,7 @@ impl DomainFrameDispatcher {
         backpressure_started_at: Instant,
     ) -> IngressDecision {
         Self::record_backpressure_exhausted(backpressure_started_at);
-        frame.count_refused_call();
+        frame.count_ended_call();
         warn!(
             session_id = frame.session_id,
             domain = frame.domain.as_str(),
@@ -468,6 +476,7 @@ impl DomainFrameDispatcher {
             );
             return IngressDecision::Accept;
         }
+        frame.count_ended_call();
         self.send_domain_error_frame(
             frame,
             Self::unavailable_error_code(frame.domain),

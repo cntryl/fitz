@@ -213,9 +213,9 @@ impl RpcFamilyRuntime<'_> {
             );
             let _ = state;
             self.release_global_pending(1);
-            self.count_call_end(RpcCallEnd::Answered {
-                received_at: caller_info.submitted_at_instant,
-            });
+            if let Some(received_at) = caller_info.uncounted_since() {
+                self.count_call_end(RpcCallEnd::Answered { received_at });
+            }
             self.histogram_observe_us("rpc_pending_route_remove_us", pending_route_lookup_us);
             self.histogram_observe_us("rpc_pending_untrack_us", pending_route_lookup_us);
             self.refresh_metrics_gauges();
@@ -362,7 +362,7 @@ impl RpcFamilyRuntime<'_> {
                     correlation_id: resp.correlation_id,
                     caller_session_id: caller_info.caller_session_id,
                     caller_inbox_addr,
-                    ends_call_from: Some(caller_info.submitted_at_instant),
+                    ends_call_from: caller_info.uncounted_since(),
                 }],
                 crate::wire::error_codes::rpc::ERR_BACKEND_ERROR,
                 RPC_RESPONSE_UNDELIVERABLE_ERROR,
@@ -427,7 +427,7 @@ impl RpcFamilyRuntime<'_> {
                     correlation_id: resp.correlation_id,
                     caller_session_id: caller_info.caller_session_id,
                     caller_inbox_addr,
-                    ends_call_from: Some(caller_info.submitted_at_instant),
+                    ends_call_from: caller_info.uncounted_since(),
                 }],
                 crate::wire::error_codes::rpc::ERR_RPC_INVALID_SEQUENCE,
                 RPC_INVALID_SEQUENCE_ERROR,

@@ -52,8 +52,18 @@ pub(in crate::domain::sink) struct RpcPendingDispatchInfo {
     pub(in crate::domain::sink) registration_id: RpcRegistrationId,
     /// When the broker received the request.
     pub(in crate::domain::sink) submitted_at_instant: Instant,
+    /// Ingress told the caller that the call timed out, and counted it. The
+    /// call still runs, but its end counts nothing.
+    pub(in crate::domain::sink) answered_by_ingress: bool,
     /// The caller's `trace_context`, held until the request reaches a worker.
     pub(in crate::domain::sink) trace_context: Option<bytes::Bytes>,
+}
+
+impl RpcPendingDispatchInfo {
+    /// Arrival of the call, unless ingress has already counted its end.
+    pub(in crate::domain::sink) fn uncounted_since(&self) -> Option<Instant> {
+        (!self.answered_by_ingress).then_some(self.submitted_at_instant)
+    }
 }
 
 pub(in crate::domain::sink) struct RpcPendingRequestInit {
@@ -91,6 +101,7 @@ impl RpcPendingRequest {
                 caller_inbox_addr: Some(caller_inbox_addr),
                 registration_id,
                 submitted_at_instant,
+                answered_by_ingress: false,
                 trace_context: None,
             },
             worker_addr: registration_addr,
@@ -154,11 +165,18 @@ pub(in crate::domain::sink) struct RpcQueuedRequest {
     pub(in crate::domain::sink) caller_inbox_addr: RouteAddress,
     pub(in crate::domain::sink) submitted_at: DateTime<Utc>,
     pub(in crate::domain::sink) submitted_at_instant: Instant,
+    /// See [`RpcPendingDispatchInfo::answered_by_ingress`].
+    pub(in crate::domain::sink) answered_by_ingress: bool,
     pub(in crate::domain::sink) expires_at: Instant,
     pub(in crate::domain::sink) trace_context: Option<bytes::Bytes>,
 }
 
 impl RpcQueuedRequest {
+    /// Arrival of the call, unless ingress has already counted its end.
+    pub(in crate::domain::sink) fn uncounted_since(&self) -> Option<Instant> {
+        (!self.answered_by_ingress).then_some(self.submitted_at_instant)
+    }
+
     pub(in crate::domain::sink) fn from_request(
         request: crate::domain::protocol::RpcRequest,
         caller_session_id: u64,
@@ -171,6 +189,7 @@ impl RpcQueuedRequest {
             caller_inbox_addr,
             submitted_at: Utc::now(),
             submitted_at_instant: Instant::now(),
+            answered_by_ingress: false,
             expires_at,
             trace_context: None,
         }
@@ -193,8 +212,8 @@ pub(in crate::domain::sink) struct RpcPendingErrorDelivery {
     pub(in crate::domain::sink) correlation_id: uuid::Uuid,
     pub(in crate::domain::sink) caller_session_id: u64,
     pub(in crate::domain::sink) caller_inbox_addr: RouteAddress,
-    /// Arrival of the call that this error ends for its caller. `None` for an
-    /// error that ends no call, such as one sent to a worker.
+    /// Arrival of the call whose end this error counts. `None` for an error
+    /// sent to a worker, and for a call that ingress has already counted.
     pub(in crate::domain::sink) ends_call_from: Option<Instant>,
 }
 
@@ -267,21 +286,6 @@ pub(in crate::domain::sink) enum RpcCancellationDisposition {
     WorkerFinished,
     AlreadyCancelled,
     UnauthorizedOrUnknown,
-}
-
-impl RpcCancellationDisposition {
-    /// Whether this cancellation ended the call for its caller. A worker that
-    /// cannot be told goes on with it.
-    pub(in crate::domain::sink) fn ends_call(self) -> bool {
-        match self {
-            Self::QueuedRemoved | Self::WorkerFinished => true,
-            Self::Dispatched {
-                supports_cancellation,
-                ..
-            } => supports_cancellation,
-            Self::AlreadyCancelled | Self::UnauthorizedOrUnknown => false,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

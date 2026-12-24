@@ -48,7 +48,7 @@ impl RpcMetrics {
         self.metrics.counter_inc(METRIC_REQUESTS_TOTAL);
     }
 
-    /// Count a call that is refused before a route family handles it.
+    /// Count a call that ingress ends with an error.
     pub fn record_refused_request(&self, received_at: Instant) {
         self.record_request();
         self.record_failure(received_at);

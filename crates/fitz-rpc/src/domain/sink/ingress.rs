@@ -12,12 +12,6 @@ use std::time::Instant;
 
 impl RpcFamilyRuntime<'_> {
     pub(super) fn deliver_envelope(&mut self, envelope: &Envelope) -> Result<(), DeliveryError> {
-        let result = self.handle_envelope(envelope);
-        self.count_refused_call();
-        result
-    }
-
-    fn handle_envelope(&mut self, envelope: &Envelope) -> Result<(), DeliveryError> {
         let _operation = envelope.enter_operation();
         if self.handle_cleanup_envelope(envelope) {
             return Ok(());
@@ -31,7 +25,7 @@ impl RpcFamilyRuntime<'_> {
         let meta = request.meta;
         // Registrations and response chunks belong to no request of their own.
         if meta.message_type == RPC_MSG_TYPE_REQUEST {
-            self.record_request(received_at);
+            self.undecided_call = Some(RpcCallEnd::Failed { received_at });
         }
 
         if !Self::valid_request_envelope(envelope, meta) {
@@ -53,8 +47,8 @@ impl RpcFamilyRuntime<'_> {
             if meta.message_type == RPC_MSG_TYPE_CANCELLATION {
                 return Ok(());
             }
-            if self.undecided_call.take().is_some() {
-                self.count_call_end(RpcCallEnd::Cancelled);
+            if let Some(end) = &mut self.undecided_call {
+                *end = RpcCallEnd::Cancelled;
             }
             let response_meta = Self::response_meta_for_source(envelope, meta);
             self.route_rpc_client_response(
@@ -171,13 +165,6 @@ impl RpcFamilyRuntime<'_> {
             tracing::warn!(domain = "rpc", "Envelope payload was not RpcClientRequest");
             DeliveryError::ActorStopped
         })
-    }
-
-    fn record_request(&mut self, received_at: Instant) {
-        if let Some(metrics) = &self.core.metrics {
-            metrics.record_request();
-        }
-        self.undecided_call = Some(received_at);
     }
 
     fn log_parse_start(meta: fitz_core::runtime::ClientFrameMeta) {

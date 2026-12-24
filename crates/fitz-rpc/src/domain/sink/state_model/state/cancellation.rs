@@ -207,12 +207,13 @@ impl RpcState {
                     removed_pending = removed_pending.saturating_add(1);
                 }
                 timed_out_requests = timed_out_requests.saturating_add(1);
+                let ends_call_from = pending.dispatch_info.uncounted_since();
                 if let Some(caller_inbox_addr) = pending.dispatch_info.caller_inbox_addr {
                     timeout_deliveries.push(RpcPendingErrorDelivery {
                         correlation_id: key.correlation_id,
                         caller_session_id: pending.dispatch_info.caller_session_id,
                         caller_inbox_addr,
-                        ends_call_from: Some(pending.dispatch_info.submitted_at_instant),
+                        ends_call_from,
                     });
                 } else {
                     closed_caller_drops = closed_caller_drops.saturating_add(1);
@@ -229,8 +230,8 @@ impl RpcState {
             timeout_deliveries.push(RpcPendingErrorDelivery {
                 correlation_id: key.correlation_id,
                 caller_session_id: queued.caller_session_id,
+                ends_call_from: queued.uncounted_since(),
                 caller_inbox_addr: queued.caller_inbox_addr,
-                ends_call_from: Some(queued.submitted_at_instant),
             });
         }
 

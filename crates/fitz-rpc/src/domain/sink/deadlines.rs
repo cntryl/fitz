@@ -27,13 +27,14 @@ impl RpcFamilyRuntime<'_> {
         };
         self.counter_inc("rpc_requests_rejected_expired_budget_total");
         self.schedule_admin_snapshot(false);
+        let ends_call_from = pending.dispatch_info.uncounted_since();
         if let Some(caller_inbox_addr) = pending.dispatch_info.caller_inbox_addr {
             self.forward_pending_error_deliveries(
                 vec![RpcPendingErrorDelivery {
                     correlation_id: request.correlation_id,
                     caller_session_id: pending.dispatch_info.caller_session_id,
                     caller_inbox_addr,
-                    ends_call_from: Some(pending.dispatch_info.submitted_at_instant),
+                    ends_call_from,
                 }],
                 crate::wire::error_codes::rpc::ERR_TIMEOUT,
                 RPC_BUDGET_EXPIRED_ERROR,

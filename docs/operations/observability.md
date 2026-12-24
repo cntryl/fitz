@@ -179,7 +179,7 @@ refuses it. When the call ends for its caller, exactly one of these counts it:
 | Counter | Counts a call when |
 | --- | --- |
 | `fitz_rpc_success_total` | The worker's final response was handed to the caller's connection. The broker does not read response bodies, so an answer in which the worker reports an error of its own is a success. |
-| `fitz_rpc_failure_total` | The broker ended or refused the call with an error: a timeout, a lost worker, a broken stream, a failed route family, no worker, no permission, no capacity, or a request it cannot read or deliver. |
+| `fitz_rpc_failure_total` | The broker ended or refused the call with an error: a timeout, a lost worker, a broken stream, a failed route family, no worker, no permission, no capacity, too many open requests on the connection, or a request it cannot read or deliver. |
 | `fitz_rpc_cancelled_total` | The caller cancelled the call, or disconnected before the final answer. |
 
 The difference between `fitz_rpc_requests_total` and the sum of the three is the
@@ -187,12 +187,11 @@ number of calls that still wait for an answer. `fitz_rpc_requests_pending` can b
 higher, because a worker keeps the slot of a cancelled or timed-out call until it
 confirms its cleanup.
 
-A route family that fails counts the calls that it had not handled yet as
-failures, with one exception. A caller that waits for a second without its
-family getting to the call is told that it timed out. If the family never handles
-that call, it is in none of these counters. This takes a family that stalls
-before it fails, a broker whose families have all failed, or a broker that is
-stopping.
+The first final answer decides. A caller that waits for a second without its
+route family getting to the call is told that the call timed out, and the call is
+a failure from then on, even if the family still runs it later and the worker
+answers. A caller that disconnects just before the answer arrives can still count
+as a success, because the broker cleans up its session a moment later.
 
 A cancelled call says nothing about the health of the broker or its workers, so
 it is left out of both other counters. For an error rate, divide failures by the

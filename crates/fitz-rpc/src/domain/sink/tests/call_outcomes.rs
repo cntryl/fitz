@@ -1,15 +1,14 @@
 //! Every call counts once when it ends for its caller, however it ends.
 
 use super::*;
-use crate::domain::metrics::{
-    METRIC_CANCELLED_TOTAL, METRIC_FAILURE_TOTAL, METRIC_LATENCY_MS, METRIC_REQUESTS_TOTAL,
-    METRIC_SUCCESS_TOTAL,
-};
-use crate::domain::protocol::{RpcClientRequestIngress, RpcDecodeError};
-use crate::domain::{RpcClientRequest, RpcMessage, RpcRequest, RpcResponse};
+use crate::domain::metrics::METRIC_LATENCY_MS;
+use crate::domain::protocol::RpcDecodeError;
+use crate::domain::{RpcMessage, RpcRequest};
 use bytes::Bytes;
-use fitz_core::observability::metrics::MetricsCollector;
 use uuid::Uuid;
+
+mod broker;
+use broker::{family, Broker, Totals};
 
 const CALLER: u64 = 7;
 const WORKER: u64 = 42;
@@ -25,250 +24,6 @@ const DOES_NOT_FIT: DeliveryError = DeliveryError::InvalidPayload { len: 2, max:
 const FIRST: Uuid = Uuid::from_u128(1);
 const SECOND: Uuid = Uuid::from_u128(2);
 const THIRD: Uuid = Uuid::from_u128(3);
-
-fn family() -> RouteFamily {
-    RouteFamily::new(1)
-}
-
-/// Takes what it is given until it is told which error to return instead.
-#[derive(Default)]
-struct Inbox {
-    error: parking_lot::Mutex<Option<DeliveryError>>,
-}
-
-impl MailboxSink for Inbox {
-    fn deliver(&self, _envelope: Envelope) -> Result<(), DeliveryError> {
-        self.error.lock().clone().map_or(Ok(()), Err)
-    }
-
-    fn deliver_high_priority(&self, envelope: Envelope) -> Result<(), DeliveryError> {
-        self.deliver(envelope)
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct Totals {
-    requests: u64,
-    successes: u64,
-    failures: u64,
-    cancelled: u64,
-    open: u64,
-}
-
-/// One route with at most one worker, and one caller.
-struct Broker {
-    sink: RpcDomain,
-    metrics: MetricsCollector,
-    route: Route,
-    caller: Arc<Inbox>,
-    worker: Arc<Inbox>,
-}
-
-impl Broker {
-    /// Start a broker whose route has room for one waiting call.
-    fn start() -> Self {
-        Self::with_queue(1)
-    }
-
-    fn with_queue(waiting_calls: usize) -> Self {
-        let router = Arc::new(Router::new());
-        let metrics = MetricsCollector::new();
-        // The other family keeps the broker running when this one fails.
-        let families = [family(), RouteFamily::new(2)];
-        let admin = crate::control::admin::AdminReadModel::new();
-        let sink = RpcDomain::new_with_families(router.clone(), admin, &families)
-            .with_route_pending_capacity(waiting_calls)
-            .with_metrics(metrics.clone());
-        let caller = Arc::new(Inbox::default());
-        let worker = Arc::new(Inbox::default());
-        router.register(session_inbox_address(family(), CALLER), caller.clone());
-        router.register(session_inbox_address(family(), WORKER), worker.clone());
-        Self {
-            sink,
-            metrics,
-            route: Route::new("rpc://acme/work/jobs/run"),
-            caller,
-            worker,
-        }
-    }
-
-    /// Register a worker that takes one call at a time.
-    fn worker(&self, supports_cancellation: bool) {
-        self.sink.register_registration_for_tests(
-            test_rpc_worker(family(), &self.route, WORKER)
-                .with_cancellation_support(supports_cancellation),
-        );
-    }
-
-    fn envelope(
-        session_id: u64,
-        message_type: u16,
-        message: Result<RpcMessage, RpcDecodeError>,
-        payload: Vec<u8>,
-        received_at: Instant,
-    ) -> Envelope {
-        let meta = fitz_core::runtime::ClientFrameMeta::new(
-            session_id,
-            fitz_core::runtime::ClientChannel::Rpc,
-            message_type,
-            family(),
-        );
-        Envelope::from_route(
-            session_inbox_address(family(), session_id),
-            RouteAddress::new(family(), Route::new("rpc://inbound")),
-            RpcClientRequestIngress {
-                request: RpcClientRequest::new_with_payload(meta, message, payload.into()),
-                received_at,
-            },
-        )
-    }
-
-    fn deliver(&self, session_id: u64, message_type: u16, message: RpcMessage) {
-        let envelope = Self::envelope(
-            session_id,
-            message_type,
-            Ok(message),
-            Vec::new(),
-            Instant::now(),
-        );
-        // A family that failed or stopped returns an error.
-        let _ = self.sink.deliver(envelope);
-    }
-
-    fn request(&self, id: Uuid) -> RpcMessage {
-        let body = Bytes::from_static(b"run");
-        RpcMessage::Request(RpcRequest::new(family(), id, self.route.clone(), body))
-    }
-
-    fn call(&self, id: Uuid) {
-        self.deliver(CALLER, 302, self.request(id));
-    }
-
-    fn call_received_at(&self, id: Uuid, received_at: Instant) {
-        let envelope = Self::envelope(CALLER, 302, Ok(self.request(id)), Vec::new(), received_at);
-        self.sink.deliver(envelope).expect("deliver call");
-    }
-
-    fn respond(&self, id: Uuid, seq: u64, body: Vec<u8>, stream_end: bool) {
-        let id = self.sink.worker_correlation_for_tests(family(), id);
-        let response = RpcResponse::chunk(id, seq, body.into(), stream_end);
-        self.deliver(WORKER, 303, RpcMessage::Response(response));
-    }
-
-    fn answer(&self, id: Uuid) {
-        self.respond(id, 0, b"done".to_vec(), true);
-    }
-
-    fn control(&self, session_id: u64, payload: Vec<u8>) {
-        let message = Err(RpcDecodeError::StructurallyUndecodable(String::new()));
-        let envelope = Self::envelope(session_id, 304, message, payload, Instant::now());
-        self.sink.deliver(envelope).expect("deliver control");
-    }
-
-    fn cancel(&self, id: Uuid) {
-        self.control(CALLER, [[1].as_slice(), id.as_bytes(), &[1]].concat());
-    }
-
-    fn confirm_cleanup(&self, id: Uuid) {
-        let id = self.sink.worker_correlation_for_tests(family(), id);
-        self.control(WORKER, [[3].as_slice(), id.as_bytes()].concat());
-    }
-
-    fn disconnect(&self, session_id: u64) {
-        self.sink
-            .deliver_high_priority(Envelope::new(
-                RouteAddress::new(family(), Route::new("rpc://cleanup")),
-                fitz_core::runtime::SessionCleanup { session_id },
-            ))
-            .expect("clean up session");
-    }
-
-    fn unregister(&self) {
-        let worker_addr = RouteAddress::new(family(), self.route.clone());
-        self.deliver(WORKER, 301, RpcMessage::UnregisterWorker { worker_addr });
-    }
-
-    fn expire_calls(&self) {
-        self.sink
-            .expire_timed_out_requests_at(Instant::now() + TOO_LONG);
-    }
-
-    /// Call a worker that cannot take the call.
-    fn call_refused_by(&self, error: DeliveryError) {
-        self.worker(true);
-        *self.worker.error.lock() = Some(error);
-        self.call(FIRST);
-    }
-
-    /// Let a waiting call reach a worker that cannot take it.
-    fn queued_call_refused_by(&self, error: DeliveryError) {
-        self.worker(true);
-        self.call(FIRST);
-        self.call(SECOND);
-        *self.worker.error.lock() = Some(error);
-        self.answer(FIRST);
-    }
-
-    fn fail_family(&self) {
-        self.sink.panic_family_actor_for_failpoint(family());
-        self.wait_until_failed();
-    }
-
-    /// Fail the family while a call waits in its mailbox.
-    fn fail_family_before_it_handles_a_call(&self) {
-        let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
-        let (release_tx, release_rx) = crossbeam_channel::bounded(1);
-        self.sink
-            .block_family_actor_for_tests(family(), entered_tx, release_rx);
-        entered_rx
-            .recv_timeout(Duration::from_secs(30))
-            .expect("blocked actor");
-        self.sink.panic_family_actor_for_failpoint(family());
-        std::thread::scope(|scope| {
-            scope.spawn(|| self.call(FIRST));
-            let mailbox = self.sink.family_runtime.ingress();
-            self.wait_until(|_| mailbox.queued_len(family()) == 2);
-            release_tx.send(()).expect("release actor");
-        });
-        self.wait_until_failed();
-    }
-
-    fn wait_until_failed(&self) {
-        self.wait_until(Self::has_failed);
-    }
-
-    fn wait_until(&self, reached: impl Fn(&Self) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while !reached(self) {
-            assert!(Instant::now() < deadline, "the family did not get there");
-            std::thread::yield_now();
-        }
-    }
-
-    fn has_failed(&self) -> bool {
-        !self
-            .sink
-            .family_health_snapshot()
-            .failed_families
-            .is_empty()
-    }
-
-    fn totals(&self) -> Totals {
-        let open = if self.has_failed() || !self.sink.is_actor_running() {
-            0
-        } else {
-            self.sink
-                .inspect_primary_state_for_tests(|state| state.waiting_callers().len())
-        };
-        Totals {
-            requests: self.metrics.counter_get(METRIC_REQUESTS_TOTAL),
-            successes: self.metrics.counter_get(METRIC_SUCCESS_TOTAL),
-            failures: self.metrics.counter_get(METRIC_FAILURE_TOTAL),
-            cancelled: self.metrics.counter_get(METRIC_CANCELLED_TOTAL),
-            open: open as u64,
-        }
-    }
-}
 
 /// What happens, and how many calls then are successes, failures, cancelled and
 /// still open.
@@ -325,6 +80,16 @@ const ANSWERED: &[Ending] = &[
             broker.answer(SECOND);
         },
         [2, 0, 0, 0],
+    ),
+    (
+        "a cancellation after the answer",
+        |broker| {
+            broker.worker(true);
+            broker.call(FIRST);
+            broker.answer(FIRST);
+            broker.cancel(FIRST);
+        },
+        [1, 0, 0, 0],
     ),
 ];
 
@@ -491,6 +256,19 @@ const BROKEN_OFF: &[Ending] = &[
         [0, 2, 0, 0],
     ),
     (
+        "a budget that ends before a worker is free",
+        |broker| {
+            broker.worker(true);
+            broker.call(FIRST);
+            let ends_at = Instant::now() + Duration::from_millis(50);
+            let received_at = ends_at.checked_sub(RPC_DEFAULT_REQUEST_TIMEOUT);
+            broker.call_received_at(SECOND, received_at.expect("uptime"));
+            broker.wait_until(|_| Instant::now() > ends_at);
+            broker.answer(FIRST);
+        },
+        [1, 1, 0, 0],
+    ),
+    (
         "a chunk that does not reach the caller",
         |broker| {
             broker.worker(true);
@@ -530,19 +308,6 @@ const BROKEN_OFF: &[Ending] = &[
             broker.fail_family();
         },
         [0, 2, 0, 0],
-    ),
-    (
-        "a family that fails before it handles the call",
-        Broker::fail_family_before_it_handles_a_call,
-        [0, 1, 0, 0],
-    ),
-    (
-        "a family that has failed before",
-        |broker| {
-            broker.fail_family();
-            broker.call(FIRST);
-        },
-        [0, 1, 0, 0],
     ),
 ];
 
@@ -647,16 +412,128 @@ const CANCELLED: &[Ending] = &[
             broker.disconnect(CALLER);
             broker.disconnect(WORKER);
             broker.sink.stop();
-            broker.call(SECOND);
         },
-        [0, 1, 1, 0],
+        [0, 0, 1, 0],
+    ),
+    (
+        "a cancelled call whose family fails before its worker confirms",
+        |broker| {
+            broker.worker(true);
+            broker.call(FIRST);
+            broker.cancel(FIRST);
+            broker.fail_family();
+        },
+        [0, 0, 1, 0],
+    ),
+];
+
+/// Ingress counts the calls that it answered, however they go on.
+const ANSWERED_BY_INGRESS: &[Ending] = &[
+    (
+        "an answer after ingress answered",
+        |broker| {
+            broker.worker(true);
+            broker.call_answered_by_ingress(FIRST);
+            broker.answer(FIRST);
+        },
+        [0, 0, 0, 0],
+    ),
+    (
+        "an answer to a call that waited after ingress answered",
+        |broker| {
+            broker.worker(true);
+            broker.call(FIRST);
+            broker.call_answered_by_ingress(SECOND);
+            broker.answer(FIRST);
+            broker.answer(SECOND);
+        },
+        [1, 0, 0, 0],
+    ),
+    (
+        "a refusal after ingress answered",
+        |broker| broker.call_answered_by_ingress(FIRST),
+        [0, 0, 0, 0],
+    ),
+    (
+        "a deadline that passed before the call was handled, after ingress answered",
+        |broker| {
+            broker.worker(true);
+            let long_ago = Instant::now().checked_sub(TOO_LONG).expect("uptime");
+            broker.late_call_answered_by_ingress(FIRST, long_ago);
+        },
+        [0, 0, 0, 0],
+    ),
+    (
+        "timeouts after ingress answered",
+        |broker| {
+            broker.worker(false);
+            broker.call_answered_by_ingress(FIRST);
+            broker.call_answered_by_ingress(SECOND);
+            broker.expire_calls();
+        },
+        [0, 0, 0, 0],
+    ),
+    (
+        "a lost worker after ingress answered",
+        |broker| {
+            broker.worker(true);
+            broker.call_answered_by_ingress(FIRST);
+            broker.disconnect(WORKER);
+        },
+        [0, 0, 0, 0],
+    ),
+    (
+        "a broken stream after ingress answered",
+        |broker| {
+            broker.worker(false);
+            broker.call_answered_by_ingress(FIRST);
+            broker.respond(FIRST, 5, b"chunk".to_vec(), true);
+        },
+        [0, 0, 0, 0],
+    ),
+    (
+        "cancellations after ingress answered",
+        |broker| {
+            broker.worker(true);
+            broker.call_answered_by_ingress(FIRST);
+            broker.call_answered_by_ingress(SECOND);
+            broker.cancel(SECOND);
+            broker.cancel(FIRST);
+        },
+        [0, 0, 0, 0],
+    ),
+    (
+        "a caller that disconnects after ingress answered",
+        |broker| {
+            broker.worker(true);
+            broker.call_answered_by_ingress(FIRST);
+            broker.call_answered_by_ingress(SECOND);
+            broker.disconnect(CALLER);
+        },
+        [0, 0, 0, 0],
+    ),
+    (
+        "a family that fails after ingress answered",
+        |broker| {
+            broker.worker(true);
+            broker.call_answered_by_ingress(FIRST);
+            broker.call_answered_by_ingress(SECOND);
+            broker.fail_family();
+        },
+        [0, 0, 0, 0],
     ),
 ];
 
 #[test]
 fn should_count_every_call_once_however_it_ends() {
-    for (name, end_calls, [successes, failures, cancelled, open]) in
-        [ANSWERED, REFUSED, BROKEN_OFF, CANCELLED].concat()
+    for (name, end_calls, [successes, failures, cancelled, open]) in [
+        ANSWERED,
+        REFUSED,
+        BROKEN_OFF,
+        CANCELLED,
+        ANSWERED_BY_INGRESS,
+    ]
+    .concat()
     {
         // Arrange
         let broker = Broker::start();
@@ -690,13 +567,7 @@ fn should_count_a_call_once_when_its_handler_panics() {
                 .ensure_route_state_for_family(family(), &route)
                 .enqueue_request(THIRD);
         });
-        let call = Broker::envelope(
-            CALLER,
-            302,
-            Ok(broker.request(FIRST)),
-            Vec::new(),
-            Instant::now(),
-        );
+        let call = broker.call_envelope(FIRST, Instant::now());
         assert!(!answered_by_ingress || call.try_claim_reply());
 
         // Act
@@ -706,9 +577,84 @@ fn should_count_a_call_once_when_its_handler_panics() {
         // Assert
         assert!(handled.is_err(), "the handler must panic");
         let totals = broker.totals();
-        assert_eq!((totals.requests, totals.failures), (1, 1));
+        let counted = u64::from(!answered_by_ingress);
+        assert_eq!((totals.requests, totals.failures), (counted, counted));
         assert_eq!((totals.successes, totals.cancelled), (0, 0));
     }
+}
+
+/// Ingress answers and counts a call only if it can still claim the reply.
+#[test]
+fn should_claim_the_reply_to_every_call_that_it_handles() {
+    // Arrange
+    let broker = Broker::start();
+    let no_worker = broker.call_envelope(FIRST, Instant::now());
+    let runs = broker.call_envelope(FIRST, Instant::now());
+    let waits = broker.call_envelope(SECOND, Instant::now());
+    let queue_is_full = broker.call_envelope(THIRD, Instant::now());
+    let replies = [&no_worker, &runs, &waits, &queue_is_full].map(Envelope::reply_claim);
+
+    // Act
+    broker.sink.deliver(no_worker).expect("refuse call");
+    broker.worker(true);
+    for call in [runs, waits, queue_is_full] {
+        broker.sink.deliver(call).expect("deliver call");
+    }
+
+    // Assert
+    assert_eq!(replies.map(|reply| reply.try_claim()), [false; 4]);
+    assert_eq!(broker.totals().requests, 4);
+}
+
+#[test]
+fn should_leave_a_call_to_ingress_when_its_family_never_handles_it() {
+    let no_longer_running: [fn(&Broker); 2] = [Broker::fail_family, |broker| broker.sink.stop()];
+    for end_family in no_longer_running {
+        // Arrange
+        let broker = Broker::start();
+        end_family(&broker);
+        let call = broker.call_envelope(FIRST, Instant::now());
+        let reply = call.reply_claim();
+
+        // Act
+        let handled = broker.sink.deliver(call);
+
+        // Assert
+        assert!(handled.is_err());
+        assert!(reply.try_claim());
+        assert_eq!(broker.totals().requests, 0);
+    }
+}
+
+#[test]
+fn should_leave_a_waiting_call_to_ingress_when_its_family_fails() {
+    // Arrange
+    let broker = Broker::start();
+    let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
+    let (release_tx, release_rx) = crossbeam_channel::bounded(1);
+    broker
+        .sink
+        .block_family_actor_for_tests(family(), entered_tx, release_rx);
+    entered_rx
+        .recv_timeout(Duration::from_secs(30))
+        .expect("blocked actor");
+    broker.sink.panic_family_actor_for_failpoint(family());
+    let call = broker.call_envelope(FIRST, Instant::now());
+    let reply = call.reply_claim();
+
+    // Act
+    let handled = std::thread::scope(|scope| {
+        let handled = scope.spawn(|| broker.sink.deliver(call));
+        let mailbox = broker.sink.family_runtime.ingress();
+        broker.wait_until(|_| mailbox.queued_len(family()) == 2);
+        release_tx.send(()).expect("release actor");
+        handled.join().expect("join caller")
+    });
+
+    // Assert
+    assert!(handled.is_err());
+    assert!(reply.try_claim());
+    assert_eq!(broker.totals().requests, 0);
 }
 
 #[test]

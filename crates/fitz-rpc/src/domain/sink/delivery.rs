@@ -151,6 +151,7 @@ impl RpcFamilyRuntime<'_> {
                 correlation_id,
                 live_request_count,
             } => self.accept_queued_request(
+                envelope,
                 &route,
                 meta.route_family,
                 correlation_id,
@@ -205,12 +206,13 @@ impl RpcFamilyRuntime<'_> {
 
     fn accept_queued_request(
         &mut self,
+        envelope: &Envelope,
         route: &fitz_core::runtime::routing::Route,
         family: fitz_core::runtime::routing::RouteFamily,
         correlation_id: uuid::Uuid,
         live_request_count: usize,
     ) -> DeliveryOutcome {
-        self.undecided_call = None;
+        self.accept_call(envelope, family, correlation_id);
         self.histogram_observe_us("rpc_pending_track_us", 0);
         self.histogram_observe_us("rpc_pending_route_index_us", 0);
         self.refresh_metrics_gauges();
@@ -236,9 +238,10 @@ impl RpcFamilyRuntime<'_> {
         worker: &RpcWorkerDispatch,
         expires_at: Instant,
     ) -> DeliveryOutcome {
-        if self.finish_expired_undispatched_request(&req, expires_at) {
-            // Its timeout answer counted it.
-            self.undecided_call = None;
+        if expires_at <= Instant::now() {
+            // It ends like a call that was accepted and then timed out.
+            self.accept_call(envelope, req.family_id, req.correlation_id);
+            self.finish_expired_undispatched_request(&req, expires_at);
             self.dispatch_queued_requests_for_family(req.family_id);
             return (None, Some(false), true);
         }
@@ -256,7 +259,7 @@ impl RpcFamilyRuntime<'_> {
 
         match forward_result {
             Ok(()) => {
-                self.undecided_call = None;
+                self.accept_call(envelope, req.family_id, req.correlation_id);
                 self.counter_inc("rpc_requests_dispatched_total");
                 tracing::debug!(
                     domain = "rpc",
@@ -573,6 +576,7 @@ impl RpcFamilyRuntime<'_> {
         ) else {
             return;
         };
+        let ends_call_from = pending.dispatch_info.uncounted_since();
         let Some(caller_inbox_addr) = pending.dispatch_info.caller_inbox_addr else {
             self.counter_inc(dropped_counter);
             self.counter_inc("rpc_responses_dropped_closed_caller_total");
@@ -589,7 +593,7 @@ impl RpcFamilyRuntime<'_> {
                 correlation_id,
                 caller_session_id: pending.dispatch_info.caller_session_id,
                 caller_inbox_addr,
-                ends_call_from: Some(pending.dispatch_info.submitted_at_instant),
+                ends_call_from,
             }],
             error_code,
             error_message,
