@@ -302,7 +302,8 @@ export default function Layout({ children }: { children?: unknown }) {
   const scopedFamily = operator.selectedRouteFamilyId;
   const hasRouteFamilyScope =
     activeRouteFamilyId !== "" && operator.selectedRouteFamilyId === activeRouteFamilyId;
-  const sessionDiscovered = currentSession.data !== undefined;
+  // Null while the session loads, and when it cannot be loaded.
+  const sessionDiscovered = currentSession.data !== null;
   const routeFamilyNotFound =
     activeRouteFamilyId !== "" && sessionDiscovered && !hasRouteFamilyScope;
 
