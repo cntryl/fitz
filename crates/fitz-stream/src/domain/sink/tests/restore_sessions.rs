@@ -38,7 +38,7 @@ fn restore_three_events(context: &TestContext) {
 
 /// Restore one batch of `count` events at `offset`, as a restore does between
 /// which clients get a turn.
-fn restore_batch(context: &TestContext, offset: u64, count: usize) {
+pub(super) fn restore_batch(context: &TestContext, offset: u64, count: usize) {
     let store = &context.sink.config.stream_store;
     let family = context.family;
     let fence = store

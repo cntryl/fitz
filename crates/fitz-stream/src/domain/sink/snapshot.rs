@@ -243,6 +243,8 @@ impl StreamFamilyRuntime {
         // Also after a failure, because the batch may have been stored.
         self.forget_cached_resource_end((realm, area, name));
         let commit = result.inspect_err(|error| self.core.recount_after_failed_commit(error))?;
+        // Storage takes writes, so maintenance need not wait any longer.
+        self.core.tick_recovery.end_compaction_pause();
         self.core
             .count_committed_events((realm, area, name), events.len());
         self.core.mark_committed_admin_snapshot_dirty();

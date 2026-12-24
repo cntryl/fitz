@@ -5,10 +5,11 @@
 //! gives up, and with it every other family there. Ticks run once a second and
 //! go before client commands, so they must rarely wait.
 //!
-//! A client COMMIT that storage confirmed shows that writes work again, so it
-//! ends the pause of compaction. A READ or a refused COMMIT does not. While
-//! compaction stays stuck, another thread user pays at most one wait for each
-//! confirmed COMMIT of the family.
+//! The pause covers the whole maintenance slice: compaction and the cleanup
+//! after a DROP. A client COMMIT, a DROP or a restore batch that storage
+//! confirmed shows that writes work again, so it ends the pause. A READ and a
+//! refused or unknown write do not. While maintenance stays stuck, another
+//! user of the thread pays at most one wait for each such write of the family.
 
 use super::model::StreamFamilyState;
 use std::time::{Duration, Instant};
@@ -38,7 +39,7 @@ impl TickRecovery {
         self.compaction_not_before = None;
     }
 
-    /// Whether ticks leave compaction alone for now.
+    /// Whether ticks leave compaction and DROP cleanup alone for now.
     pub(super) fn is_compaction_paused(&self) -> bool {
         self.compaction_not_before
             .is_some_and(|not_before| Instant::now() < not_before)

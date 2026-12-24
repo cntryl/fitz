@@ -1,6 +1,7 @@
 //! A tick runs several maintenance slices and gives way to client commands.
 
 use super::event_totals::on_actor;
+use super::restore_sessions::restore_batch;
 use super::unknown_commits::{ask, commit as commit_session, staged_session, ROUTE};
 use super::*;
 use crate::domain::sink::model::{StreamDomainCommand, StreamFamilyRuntime};
@@ -319,4 +320,30 @@ fn should_keep_compaction_paused_after_a_read() {
     // Assert
     assert!(while_stuck > 0);
     assert_eq!(left, while_stuck);
+}
+
+#[test]
+fn should_compact_in_the_next_tick_after_a_confirmed_drop() {
+    // Arrange
+    let (context, while_stuck) = context_with_paused_compaction();
+    ask(&context, &crate::testkit::build_stream_drop(ROUTE, 1)).expect("DROP");
+
+    // Act
+    let left = tick(&context);
+
+    // Assert
+    assert_eq!((while_stuck > 0, left), (true, 0));
+}
+
+#[test]
+fn should_compact_in_the_next_tick_after_a_confirmed_restore_batch() {
+    // Arrange
+    let (context, while_stuck) = context_with_paused_compaction();
+    restore_batch(&context, 0, 1);
+
+    // Act
+    let left = tick(&context);
+
+    // Assert
+    assert_eq!((while_stuck > 0, left), (true, 0));
 }

@@ -30,7 +30,7 @@ const PATTERN_HEAD_REALM: u8 = 2;
 impl StreamFamilyState {
     /// Run one slice. Returns whether another one can make progress. After a
     /// failure the next tick retries, so a bad bucket costs one attempt a tick.
-    /// A compaction that failed slowly is left alone for longer.
+    /// Compaction and DROP cleanup that failed slowly are left alone for longer.
     pub(in crate::domain::sink) fn run_maintenance_slice(&mut self, family: u64) -> bool {
         let pending = self.stream_store.has_pending_maintenance(family);
         let recovery_needed = pending || self.event_count.needs_recovery();
