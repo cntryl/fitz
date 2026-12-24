@@ -136,7 +136,8 @@ each counter covers.
 
 `fitz_rpc_request_timeouts_total` and `fitz_rpc_backpressure_rejects_total`, and
 the same values in the RPC stats, now also count the calls that a stalled or full
-route family did not take, so they can be higher.
+route family did not take, so they can be higher. A call that is refused because its
+connection has too many open requests raises neither.
 
 In the topology, a call without permission or one that cannot be read no longer
 marks the RPC lane as under pressure. Timeouts, missing capacity, calls without a

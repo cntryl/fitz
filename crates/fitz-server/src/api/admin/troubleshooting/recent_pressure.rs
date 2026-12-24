@@ -274,15 +274,15 @@ impl PressureHistory {
     }
 
     /// Record `totals` and return how much they grew within the window.
-    pub(crate) fn observe(&mut self, now: Instant, totals: PressureTotals) -> PressureTotals {
+    pub(crate) fn observe(&mut self, now: Instant, totals: &PressureTotals) -> PressureTotals {
         let recent = self.increase(now, totals);
-        record(&mut self.samples, now, totals);
+        record(&mut self.samples, now, *totals);
         recent
     }
 
     /// How much `totals` grew within the window. Without an earlier sample in
     /// the window nothing is known to be recent.
-    fn increase(&mut self, now: Instant, totals: PressureTotals) -> PressureTotals {
+    fn increase(&mut self, now: Instant, totals: &PressureTotals) -> PressureTotals {
         prune(&mut self.samples, now);
         self.samples
             .front()
@@ -322,14 +322,14 @@ impl Runtime {
         let failures = self.schedule_failures_by_family();
         let mut history = self.pressure_history.lock();
         history.observe_families(now, failures);
-        (totals, history.observe(now, totals))
+        (totals, history.observe(now, &totals))
     }
 
     /// Like [`Self::observe_pressure`], but records no sample, so that bounded
     /// reads leave the history to the others.
     pub(crate) fn bounded_pressure(&self, now: Instant) -> (PressureTotals, PressureTotals) {
         let totals = PressureTotals::from_runtime(self);
-        let recent = self.pressure_history.lock().increase(now, totals);
+        let recent = self.pressure_history.lock().increase(now, &totals);
         (totals, recent)
     }
 

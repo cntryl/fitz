@@ -24,7 +24,7 @@ fn should_report_nothing_recent_without_an_earlier_sample_in_the_window() {
     let mut history = PressureHistory::starting_at(start);
 
     // Act
-    let recent = history.observe(after(start, 3600), timeouts(5));
+    let recent = history.observe(after(start, 3600), &timeouts(5));
 
     // Assert
     assert_eq!(recent, PressureTotals::default());
@@ -37,7 +37,7 @@ fn should_count_everything_for_a_first_request_soon_after_start() {
     let mut history = PressureHistory::starting_at(start);
 
     // Act
-    let recent = history.observe(after(start, 60), timeouts(5));
+    let recent = history.observe(after(start, 60), &timeouts(5));
 
     // Assert
     assert_eq!(recent, timeouts(5));
@@ -48,10 +48,10 @@ fn should_report_an_increase_since_a_sample_within_the_window() {
     // Arrange
     let start = Instant::now();
     let mut history = PressureHistory::starting_at(start);
-    history.observe(after(start, 3600), timeouts(5));
+    history.observe(after(start, 3600), &timeouts(5));
 
     // Act
-    let recent = history.observe(after(start, 3630), timeouts(7));
+    let recent = history.observe(after(start, 3630), &timeouts(7));
 
     // Assert
     assert_eq!(recent, timeouts(2));
@@ -63,11 +63,11 @@ fn should_forget_a_timeout_once_the_window_has_passed() {
     let start = Instant::now();
     let mut history = PressureHistory::starting_at(start);
     for sample in 1..=20 {
-        history.observe(after(start, sample * 30), timeouts(1));
+        history.observe(after(start, sample * 30), &timeouts(1));
     }
 
     // Act
-    let recent = history.observe(after(start, 630), timeouts(1));
+    let recent = history.observe(after(start, 630), &timeouts(1));
 
     // Assert
     assert_eq!(recent, PressureTotals::default());
@@ -86,10 +86,10 @@ fn should_report_only_the_latency_observed_within_the_window() {
         },
         ..PressureTotals::default()
     };
-    history.observe(after(start, 3600), latency(10, 4));
+    history.observe(after(start, 3600), &latency(10, 4));
 
     // Act
-    let recent = history.observe(after(start, 3630), latency(12, 4));
+    let recent = history.observe(after(start, 3630), &latency(12, 4));
 
     // Assert
     assert_eq!(recent, latency(2, 0));
