@@ -260,6 +260,7 @@ export const domainStats = {
   },
   rpc: {
     backpressure_rejects_total: 4,
+    cancelled_total: 2,
     diagnostics: diagnostic("medium", "rpc_pending"),
     duplicate_correlation_rejects_total: 2,
     failure_total: 7,

@@ -877,6 +877,7 @@ export function makeGlobalStatsPayload(): GlobalStats {
       rpc: {
         ...domainOverviewData.rpc.stats,
         backpressure_rejects_total: 0,
+        cancelled_total: 0,
         diagnostics,
         duplicate_correlation_rejects_total: 0,
         oldest_pending_request_age_seconds: 7,

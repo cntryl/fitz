@@ -507,6 +507,10 @@ and is zero for a single family.
 worker registration, not an average over all calls. `worker_latency_buckets`
 counts the workers by their average latency.
 
+Every call counts in `requests_total`, and when it ends in one of `success_total`,
+`failure_total` and `cancelled_total`. `failure_total` contains the timeouts. See
+[RPC call outcomes](../../operations/observability.md#rpc-call-outcomes).
+
 **Response** (`all`):
 ```json
 {
@@ -522,8 +526,9 @@ counts the workers by their average latency.
     "over_100ms": 2
   },
   "requests_total": 185102,
-  "success_total": 184739,
+  "success_total": 184705,
   "failure_total": 363,
+  "cancelled_total": 22,
   "request_timeouts_total": 42,
   "backpressure_rejects_total": 7,
   "duplicate_correlation_rejects_total": 0,

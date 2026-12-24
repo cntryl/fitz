@@ -5389,6 +5389,7 @@ components:
           requests_total,
           success_total,
           failure_total,
+          cancelled_total,
           request_timeouts_total,
           backpressure_rejects_total,
           duplicate_correlation_rejects_total,
@@ -5432,6 +5433,10 @@ components:
         failure_total:
           type: integer
           x-format: int64
+        cancelled_total:
+          type: integer
+          x-format: int64
+          description: Calls whose caller cancelled them or disconnected before the final answer. They are neither successes nor failures.
         request_timeouts_total:
           type: integer
           x-format: int64
