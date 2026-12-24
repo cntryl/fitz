@@ -252,15 +252,7 @@ fn should_reject_a_restore_over_a_transaction_whose_next_request_waits_in_line()
     broker.sink.run_maintenance();
     let tx = broker.begin(1, 7, ROUTE, 1);
     let family = RouteFamily::new(1);
-    let selector =
-        crate::snapshot::SnapshotSelector::new(crate::snapshot::SnapshotDomain::Kv, family, ROUTE)
-            .unwrap();
-    let empty = crate::snapshot::SnapshotKvResource {
-        route: ROUTE.to_string(),
-        entries: Vec::new(),
-    };
-    let artifact =
-        crate::snapshot::SnapshotArtifact::from_kv_resources(&selector, vec![empty]).unwrap();
+    let artifact = super::late_commit::empty_snapshot(ROUTE);
     let (restored_tx, restored_rx) = crossbeam_channel::bounded(1);
 
     // Act: the restore overtakes the PUT that arrived long before it.

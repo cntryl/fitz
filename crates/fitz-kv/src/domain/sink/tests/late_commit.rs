@@ -127,25 +127,27 @@ fn should_accept_writers_again_after_storage_has_settled_the_write() {
     assert!(dropped.is_ok(), "{dropped:?}");
 }
 
+/// A snapshot in which this resource has no rows.
+pub(super) fn empty_snapshot(route: &str) -> crate::snapshot::SnapshotArtifact {
+    let family = RouteFamily::new(1);
+    let domain = crate::snapshot::SnapshotDomain::Kv;
+    let selector = crate::snapshot::SnapshotSelector::new(domain, family, route).unwrap();
+    let resource = crate::snapshot::SnapshotKvResource {
+        route: route.to_string(),
+        entries: Vec::new(),
+    };
+    crate::snapshot::SnapshotArtifact::from_kv_resources(&selector, vec![resource]).unwrap()
+}
+
 #[test]
 fn should_reject_a_restore_over_an_unsettled_write() {
     // Arrange
     let mut broker = broker_with_unsettled_write();
-    let artifact = || {
-        let family = RouteFamily::new(1);
-        let domain = crate::snapshot::SnapshotDomain::Kv;
-        let selector = crate::snapshot::SnapshotSelector::new(domain, family, ROUTE).unwrap();
-        let resource = crate::snapshot::SnapshotKvResource {
-            route: ROUTE.to_string(),
-            entries: Vec::new(),
-        };
-        crate::snapshot::SnapshotArtifact::from_kv_resources(&selector, vec![resource]).unwrap()
-    };
 
     // Act
-    let while_unsettled = broker.sink.restore_kv_snapshot(artifact());
+    let while_unsettled = broker.sink.restore_kv_snapshot(empty_snapshot(ROUTE));
     broker.sink.settle_unknown_writes();
-    let after_settling = broker.sink.restore_kv_snapshot(artifact());
+    let after_settling = broker.sink.restore_kv_snapshot(empty_snapshot(ROUTE));
 
     // Assert
     assert!(while_unsettled.is_err());

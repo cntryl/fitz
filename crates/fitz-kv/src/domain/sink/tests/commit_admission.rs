@@ -3,6 +3,8 @@
 use super::broker::{Answer, Broker};
 use super::storage_pressure::{fill_until_refused, memory_limited_engine};
 use super::*;
+use crate::domain::store::{inject_admission, AdmissionHook};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const READER: &str = "kv://acme/app/reader";
 const WRITER: &str = "kv://acme/app/writer";
@@ -31,17 +33,13 @@ impl Waiting {
             .put(1, 8, writer, WRITER, (b"key", b"value"))
             .expect("PUT");
         broker.send(1, 8, 101, encode_kv_commit(writer, WRITER, 0));
-        let waiting = Self {
+        wait_until_parked(&broker, 1);
+        Self {
             broker,
             reader,
             writer,
             _directory: directory,
-        };
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while waiting.parked() == 0 && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
         }
-        waiting
     }
 
     /// Let the family give up on the COMMIT as it does after its time limit.
@@ -56,11 +54,7 @@ impl Waiting {
     }
 
     fn parked(&self) -> usize {
-        self.broker
-            .sink
-            .run_on_family_for_tests(RouteFamily::new(1), |runtime| {
-                runtime.core.parked_commits.len()
-            })
+        parked(&self.broker)
     }
 
     /// What the writer's key holds after the reader has freed the memory.
@@ -71,6 +65,24 @@ impl Waiting {
         let check = self.broker.begin(1, 9, WRITER, 0);
         self.broker.get(1, 9, check, WRITER, b"key")
     }
+}
+
+/// COMMITs that wait in family 1. This request overtakes those of clients.
+fn parked(broker: &Broker) -> usize {
+    broker
+        .sink
+        .run_on_family_for_tests(RouteFamily::new(1), |runtime| {
+            runtime.core.parked_commits.len()
+        })
+}
+
+/// Give the family time to handle the COMMITs that were just sent.
+fn wait_until_parked(broker: &Broker, commits: usize) -> usize {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while parked(broker) != commits && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    parked(broker)
 }
 
 #[test]
@@ -154,6 +166,75 @@ fn should_keep_the_write_lock_while_a_commit_waits() {
     assert_eq!(competing.map_err(|(code, _)| code), Err(1053));
     assert_eq!(dropped.map_err(|(code, _)| code), Err(1053));
     assert_eq!(listed, 2);
+}
+
+#[test]
+fn should_reject_a_restore_of_a_resource_whose_commit_waits() {
+    // Arrange
+    let mut waiting = Waiting::new();
+    let sink = &waiting.broker.sink;
+
+    // Act
+    let restored = sink.restore_kv_snapshot(super::late_commit::empty_snapshot(WRITER));
+    waiting
+        .broker
+        .rollback(1, 7, waiting.reader, READER)
+        .expect("ROLLBACK");
+    waiting.broker.maintained = true;
+    let commit = waiting.broker.receive(1, 8);
+
+    // Assert: storage is full too, but that is not the reason.
+    let reason = restored.expect_err("a rejected restore");
+    assert!(reason.contains("locked by an open transaction"), "{reason}");
+    assert!(commit.is_ok(), "{commit:?}");
+}
+
+/// Storage without room for writes until the flag is cleared.
+fn full_while(is_full: Arc<AtomicBool>) -> AdmissionHook {
+    Box::new(move |_, _| {
+        let still_full = is_full.load(Ordering::SeqCst);
+        if still_full {
+            std::mem::forget(inject_admission(full_while(is_full)));
+        }
+        Ok(!still_full)
+    })
+}
+
+#[test]
+fn should_commit_over_an_estimate_that_was_saved_while_the_commit_waited() {
+    // Arrange
+    let mut broker = Broker::new(&[1], |sink| sink);
+    let family = RouteFamily::new(1);
+    let listed = |broker: &Broker| {
+        let resource = broker
+            .sink
+            .admin_inventory_resource(family, "acme", "app", "writer");
+        let entry = resource.expect("admin read").expect("entry");
+        (entry.estimated_record_count, entry.estimate_complete)
+    };
+    broker.write(1, 8, WRITER, b"old", b"value").expect("write");
+    let tx = broker.begin(1, 8, WRITER, 1);
+    broker
+        .put(1, 8, tx, WRITER, (b"new", b"value"))
+        .expect("PUT");
+    let is_full = Arc::new(AtomicBool::new(true));
+    let still_full = is_full.clone();
+    broker.sink.run_on_family_for_tests(family, |_| {
+        std::mem::forget(inject_admission(full_while(still_full)));
+    });
+    broker.send(1, 8, 101, encode_kv_commit(tx, WRITER, 0));
+    let parked = wait_until_parked(&broker, 1);
+
+    // Act
+    let while_waiting = listed(&broker);
+    is_full.store(false, Ordering::SeqCst);
+    broker.maintained = true;
+    let commit = broker.receive(1, 8);
+
+    // Assert
+    assert_eq!((parked, while_waiting), (1, (1, true)));
+    assert!(commit.is_ok(), "{commit:?}");
+    assert_eq!(listed(&broker), (2, true));
 }
 
 #[test]
@@ -358,7 +439,7 @@ fn should_let_a_commit_wait_that_wrote_one_large_key_many_times() {
         .send(1, 9, 101, encode_kv_commit(tx, route, 0));
 
     // Assert
-    assert_eq!(waiting.parked(), 2);
+    assert_eq!(wait_until_parked(&waiting.broker, 2), 2);
 }
 
 #[test]

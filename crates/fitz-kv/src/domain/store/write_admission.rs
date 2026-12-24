@@ -16,7 +16,7 @@ use std::time::Duration;
 pub(crate) const ADMISSION_PROBE: Duration = Duration::from_millis(100);
 
 #[cfg(test)]
-type AdmissionHook = Box<dyn FnOnce(u32, Duration) -> cntryl_midge::MidgeResult<bool>>;
+pub(crate) type AdmissionHook = Box<dyn FnOnce(u32, Duration) -> cntryl_midge::MidgeResult<bool>>;
 
 #[cfg(test)]
 std::thread_local! {

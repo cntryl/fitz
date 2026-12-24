@@ -21,7 +21,7 @@ pub(crate) use write_admission::ADMISSION_PROBE;
 #[cfg(test)]
 pub(crate) use late_writes::LateWrites;
 #[cfg(test)]
-pub(crate) use write_admission::inject_admission;
+pub(crate) use write_admission::{inject_admission, AdmissionHook};
 
 #[cfg(test)]
 mod tests;
