@@ -20,6 +20,7 @@ pub use transport_limits::{DomainBacklog, StalledDomain};
 
 #[cfg(test)]
 mod shutdown_tests;
+mod simulated_cloud;
 
 use super::{
     TestClient, TestWebSocketClient, TEST_AUDIENCE, TEST_ISSUER, TEST_RUNTIME_AUTH_SECRET,

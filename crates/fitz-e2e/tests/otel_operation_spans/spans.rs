@@ -14,6 +14,11 @@ use std::num::NonZeroU64;
 
 const KV_ROUTE: &str = "kv://acme/app/users";
 
+/// Persistence of a KV COMMIT that does not wait for durable storage.
+pub const BUFFERED: u8 = 0;
+/// Persistence of a KV COMMIT that waits for durable storage.
+pub const SYNC: u8 = 1;
+
 /// Give a fixture frame its own correlation.
 pub fn correlated(frame: &[u8], correlation: u64) -> Vec<u8> {
     let (header, payload) = decode_message(frame, u32::MAX).expect("fixture frame");
@@ -40,6 +45,17 @@ fn identifier(payload: &[u8]) -> u64 {
 }
 
 pub async fn kv_write(client: &mut TestClient, route: &str, key: &[u8], value: &[u8]) {
+    kv_write_with(client, route, key, value, SYNC).await;
+}
+
+/// Write one key in a transaction, with the persistence its COMMIT asks for.
+pub async fn kv_write_with(
+    client: &mut TestClient,
+    route: &str,
+    key: &[u8],
+    value: &[u8],
+    persistence: u8,
+) {
     let begun = call(client, &correlated(&build_kv_begin(route, 1), 1)).await;
     let transaction = identifier(&begun);
     call(
@@ -49,7 +65,7 @@ pub async fn kv_write(client: &mut TestClient, route: &str, key: &[u8], value: &
     .await;
     let committed = call(
         client,
-        &correlated(&build_kv_commit(transaction, route, 1), 3),
+        &correlated(&build_kv_commit(transaction, route, persistence), 3),
     )
     .await;
     assert_eq!(committed.first(), Some(&0), "KV commit succeeds");

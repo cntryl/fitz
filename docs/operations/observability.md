@@ -55,8 +55,8 @@ KV COMMIT. Stream APPEND only stages events; the storage commit is under Stream
 COMMIT. When several Stream COMMIT requests share one storage commit, it sits
 under a `fitz.commit_group` span that is a child of the first request's span and
 is linked to and from the others. Time queued inside Midge is part of
-`midge.commit`. Cloud uploads (`midge.cloud.upload`) are separate traces:
-linking them to the request needs a change in Midge.
+`midge.commit`. With cloud storage, the upload that carries a commit to the
+provider [links to it](#cloud-uploads).
 
 A client that negotiates the
 [`trace_context`](../clients/spec/extension-registry.md#trace_context)
@@ -77,6 +77,32 @@ bodies, credentials, or (unless opted in) concrete routes. Broker log events are
 not exported as span events; Midge's are. Spans carry `thread.id` and
 `thread.name`, and no `code.*` or `target` attributes. A more verbose `RUST_LOG`
 filter exports additional diagnostic spans that do not make this promise.
+
+### Cloud uploads
+
+With cloud storage, each upload of a part of the write-ahead log is a
+`midge.cloud.upload` span. It is a trace of its own, because one upload can carry
+the commits of many requests, and it links to the `midge.commit` span of each. To
+follow a request to the provider, take the `midge.commit` beneath its operation
+span and look for the upload that links to it. The link is only on the upload.
+`midge.cloud.commits` is the number of commits it carries.
+
+A `Sync` COMMIT waits for its upload. A `Buffered` COMMIT is answered first, and
+its upload normally starts within about half a second. A failed upload has an error
+status, and its retry is a new span with the same links.
+
+These have no link:
+
+- Queue writes. They skip the write-ahead log and reach the provider when storage
+  flushes its memory. No `midge.cloud.upload` span covers them.
+- Uploads of data files and storage metadata. They have no span of this kind.
+- Commits beyond 128 in one upload, or beyond 1,024 in all uploads that are not
+  complete, as in a provider outage. `midge.cloud.commits` still counts them.
+- Uploads that finish the log of an earlier broker process after a restart.
+
+With `FITZ_OTEL_SAMPLE_RATIO` below `1.0`, uploads are sampled on their own. The
+upload of a sampled commit can be missing, and a link can point to a commit that
+was not exported.
 
 ### Broker metrics
 

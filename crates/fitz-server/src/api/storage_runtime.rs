@@ -9,6 +9,8 @@ use tracing::{debug, info, warn};
 
 mod backoff;
 mod contention;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod simulated_cloud;
 const STORAGE_STARTUP_ADMISSION_TIMEOUT: Duration = Duration::from_secs(60);
 const STORAGE_WRITER_HANDOFF_TIMEOUT: Duration = Duration::from_secs(90);
 const STORAGE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -40,6 +42,9 @@ enum OpenAttempt {
 /// families cannot be ensured.
 #[cfg(any(test, feature = "test-support"))]
 pub async fn init(config: &BootConfig) -> BootResult<Arc<cntryl_midge::Engine>> {
+    if let Some(cloud) = simulated_cloud::selected(config) {
+        return simulated_cloud::init(config, cloud).await;
+    }
     let (_shutdown_guard, shutdown) = watch::channel(None);
     match init_with_shutdown(config, shutdown).await? {
         StorageInitOutcome::Ready(store) => Ok(store),

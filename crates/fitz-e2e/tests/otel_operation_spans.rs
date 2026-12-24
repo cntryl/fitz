@@ -3,6 +3,7 @@
 mod fixtures;
 
 mod otel_operation_spans {
+    mod cloud_uploads;
     mod harness;
     mod privacy;
     mod spans;
