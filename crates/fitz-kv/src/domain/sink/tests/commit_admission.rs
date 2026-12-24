@@ -303,6 +303,7 @@ fn should_not_expire_a_transaction_whose_commit_waits() {
         .run_on_family_for_tests(family, |runtime| {
             runtime.core.idle_transaction_ttl = Duration::ZERO;
         });
+    waiting.broker.overdue = Duration::MAX;
 
     // Act: first a competing BEGIN, then maintenance, which ends the reader.
     let competing = waiting.broker.try_begin(1, 9, WRITER, 1);
