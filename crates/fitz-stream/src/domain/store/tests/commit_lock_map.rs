@@ -61,7 +61,7 @@ fn should_share_one_lock_while_an_earlier_user_leaves() {
 }
 
 #[test]
-fn should_never_admit_two_writers_while_locks_come_and_go() {
+fn should_never_admit_two_writers_while_locks_are_released() {
     // Arrange
     let store = StreamStore::new(create_test_engine_with_cfs(vec![1]));
     let writing = AtomicBool::new(false);

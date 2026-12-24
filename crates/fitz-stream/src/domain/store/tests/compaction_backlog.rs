@@ -246,7 +246,7 @@ fn should_read_a_bounded_number_of_bytes_per_slice_after_a_restart() {
     let engine = create_test_engine_with_cfs(vec![1]);
     let before_restart = StreamStore::new(engine.clone());
     let event = single_event(&BODY);
-    for offset in 0..128 {
+    for offset in 0..256 {
         commit(&before_restart, "orders", "42", offset, &event);
     }
     let restarted = StreamStore::new(engine);
@@ -257,7 +257,9 @@ fn should_read_a_bounded_number_of_bytes_per_slice_after_a_restart() {
     // Assert
     let largest_bucket = BUCKET_OFFSETS * 16 * 1024;
     let largest_row = 16 * 1024;
-    assert!(first.bytes_examined <= DISCOVERY_BUDGET.bytes + largest_row + largest_bucket);
+    let most_bytes = DISCOVERY_BUDGET.bytes + largest_row + largest_bucket;
+    assert!(256 * BODY.len() > most_bytes, "the history is larger");
+    assert!(first.bytes_examined <= most_bytes);
     assert!(restarted.has_pending_maintenance(1));
 }
 
