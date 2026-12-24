@@ -34,6 +34,12 @@ fn acknowledge_claim_batch<P: SchedulePersistence>(
     persistence.acknowledge_claims(family_id, claims, write_policy)
 }
 
+/// What a claim adds to its transaction: the timing of the definition, and the
+/// pending row with a copy of the payload.
+fn claim_commit_bytes(route: &str, payload: &[u8]) -> usize {
+    super::row_commit_bytes(route.len(), 0) + super::row_commit_bytes(route.len(), payload.len())
+}
+
 /// Starts a list position that is not a route.
 const SHORT_LIST_POSITION_MARKER: char = '#';
 
@@ -242,32 +248,41 @@ impl ScheduleActor {
             .collect()
     }
 
-    /// Take up to one batch of due occurrences off the heap. Entries left behind
-    /// by a cancelled or changed schedule do not count toward the batch, so they
-    /// can neither shrink it nor end a burst early.
-    fn pop_due_from_heap(&mut self, now_ms: u64) -> Vec<(u64, Arc<str>)> {
+    /// Take up to one batch of due occurrences off the heap, and tell whether the
+    /// batch is full. Entries left behind by a cancelled or changed schedule do not
+    /// count toward it, so they can neither shrink it nor end a burst early. The
+    /// first occurrence always fits, whatever its size.
+    fn pop_due_from_heap(&mut self, now_ms: u64) -> (Vec<(u64, Arc<str>)>, bool) {
         let mut popped: Vec<(u64, Arc<str>)> = Vec::with_capacity(super::MAX_DUE_CLAIMS_PER_SCAN);
+        let mut commit_bytes = 0;
         while popped.len() < super::MAX_DUE_CLAIMS_PER_SCAN {
             let Some(next) = self.ready_heap.peek_mut() else {
-                break;
+                return (popped, false);
             };
-            if next.0 .0 > now_ms {
-                break;
+            let (Reverse(fire_ms), route) = &*next;
+            if *fire_ms > now_ms {
+                return (popped, false);
             }
-            let (Reverse(fire_ms), route) = PeekMut::pop(next);
             let current = self
                 .schedules
-                .get(&route)
-                .is_some_and(|schedule| schedule.next_fire_ms == fire_ms);
+                .get(route)
+                .filter(|schedule| schedule.next_fire_ms == *fire_ms);
             // Equal entries leave the heap one after the other.
             let repeated = popped
                 .last()
-                .is_some_and(|(last_ms, last)| *last_ms == fire_ms && *last == route);
-            if current && !repeated {
-                popped.push((fire_ms, route));
+                .is_some_and(|(last_ms, last)| last_ms == fire_ms && last == route);
+            let Some(schedule) = current.filter(|_| !repeated) else {
+                PeekMut::pop(next);
+                continue;
+            };
+            commit_bytes += claim_commit_bytes(route, &schedule.entry.payload);
+            if !popped.is_empty() && commit_bytes > super::MAX_BYTES_PER_COMMIT {
+                return (popped, true);
             }
+            let (Reverse(fire_ms), route) = PeekMut::pop(next);
+            popped.push((fire_ms, route));
         }
-        popped
+        (popped, true)
     }
 
     fn recompute_next_fires(
@@ -361,8 +376,7 @@ impl ScheduleActor {
     }
 
     fn claim_due_fires_at(&mut self, now_ms: u64) -> Vec<PersistedPendingFireClaim> {
-        let popped = self.pop_due_from_heap(now_ms);
-        let batch_filled = popped.len() == super::MAX_DUE_CLAIMS_PER_SCAN;
+        let (popped, batch_filled) = self.pop_due_from_heap(now_ms);
         let to_reschedule = self.recompute_next_fires(popped, now_ms);
         if to_reschedule.is_empty() || !self.persist_claims(&to_reschedule, now_ms) {
             return Vec::new();

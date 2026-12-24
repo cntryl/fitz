@@ -12,19 +12,28 @@ pub(super) const SCAN_DEDUP_WINDOW: std::time::Duration = std::time::Duration::f
 pub(super) const MAX_DUE_CLAIMS_PER_SCAN: usize = 32;
 /// Bounds each startup transaction by row count.
 pub(super) const MAX_STARTUP_ROWS_PER_COMMIT: usize = 512;
-/// Bounds each startup transaction by size, because a route can take 4 KiB.
-/// Cloud mode accepts at most 1/16 of the storage memory budget per
-/// transaction, so this fits budgets down to 8 MiB.
-pub(super) const MAX_STARTUP_BYTES_PER_COMMIT: usize = 512 * 1024;
+/// Bounds each claim and startup transaction by size, because a route can take
+/// 4 KiB and a payload almost 64 KiB. Cloud mode accepts at most 4 MiB
+/// per transaction, and at most 1/16 of the storage memory budget. This is the
+/// transaction limit of an 8 MiB budget, but the smallest budget tested is
+/// 32 MiB: with 600 routes of 4 KiB, a restart at 16 MiB or 8 MiB fails while
+/// storage reads the rows.
+pub(super) const MAX_BYTES_PER_COMMIT: usize = 512 * 1024;
 /// Keeps pending-fire acknowledgement transactions within the due-scan batch bound.
+/// They hold no payloads, so even the longest routes take less than 550 KiB.
 pub(super) const MAX_PENDING_FIRE_ACKS_PER_SCAN: usize = MAX_DUE_CLAIMS_PER_SCAN;
+
+/// What a row adds to the size of a transaction. Storage counts the encoded and
+/// the decoded row, and some bytes for the row itself. Those also cover the key
+/// prefix and the metadata value.
+const fn row_commit_bytes(key_len: usize, value_len: usize) -> usize {
+    const FIXED_BYTES_PER_ROW: usize = 512;
+    2 * (key_len + value_len) + FIXED_BYTES_PER_ROW
+}
 
 /// Splits startup writes into transactions within both limits. `key_len` is the
 /// length of a row's route or key, which is all of a row that varies in size.
 fn startup_batches<T>(rows: &[T], key_len: impl Fn(&T) -> usize) -> impl Iterator<Item = &[T]> {
-    /// Allows for the key prefix, the metadata value and the record that
-    /// storage decodes. Storage counts the encoded and the decoded key.
-    const FIXED_BYTES_PER_ROW: usize = 512;
     let mut rest = rows;
     std::iter::from_fn(move || {
         let mut bytes = 0;
@@ -32,8 +41,8 @@ fn startup_batches<T>(rows: &[T], key_len: impl Fn(&T) -> usize) -> impl Iterato
             .iter()
             .take(MAX_STARTUP_ROWS_PER_COMMIT)
             .take_while(|row| {
-                bytes += 2 * key_len(row) + FIXED_BYTES_PER_ROW;
-                bytes <= MAX_STARTUP_BYTES_PER_COMMIT
+                bytes += row_commit_bytes(key_len(row), 0);
+                bytes <= MAX_BYTES_PER_COMMIT
             })
             .count()
             .max(1);

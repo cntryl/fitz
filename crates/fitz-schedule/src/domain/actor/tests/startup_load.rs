@@ -20,8 +20,21 @@ fn start(
     )
 }
 
+/// Storage in cloud mode with a small memory budget, which limits how large a
+/// transaction can be.
+pub(super) fn cloud_storage(memory_budget_mib: usize) -> (tempfile::TempDir, Arc<Engine>) {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let options = OpenOptions::cloud_simulated(directory.path(), "schedule", "startup")
+        .memory_budget(MemoryBudget::Bytes(memory_budget_mib * 1024 * 1024))
+        .build()
+        .expect("engine options");
+    let engine = Arc::new(Engine::open(options).expect("open engine"));
+    engine.create_column_family("cf_1").expect("family");
+    (directory, engine)
+}
+
 /// Repeat `write` while storage refuses it because a flush has to finish first.
-fn when_accepted(mut write: impl FnMut() -> Result<(), String>) {
+pub(super) fn when_accepted(mut write: impl FnMut() -> Result<(), String>) {
     let deadline = Instant::now() + Duration::from_mins(1);
     while let Err(error) = write() {
         assert!(Instant::now() < deadline, "{error}");
@@ -67,13 +80,7 @@ fn restart_with_overdue_definitions(
     routes: Vec<String>,
     batch: usize,
 ) -> Result<(usize, u64), String> {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let options = OpenOptions::cloud_simulated(directory.path(), "schedule", "startup")
-        .memory_budget(MemoryBudget::Bytes(32 * 1024 * 1024))
-        .build()
-        .expect("engine options");
-    let engine = Arc::new(Engine::open(options).expect("open engine"));
-    engine.create_column_family("cf_1").expect("family");
+    let (_directory, engine) = cloud_storage(32);
     let store = ScheduleStore::new(engine.clone());
     let policy = WritePolicy::CloudAsync;
     let clock = Arc::new(MockClock::new(epoch_ms(2026, 6, 1, 8, 59, 30)));

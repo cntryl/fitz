@@ -610,6 +610,8 @@ include!("tests/more.rs");
 
 mod cache_retention;
 
+mod claim_size;
+
 mod future_clock;
 
 mod heap_compaction;
