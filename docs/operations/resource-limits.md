@@ -144,7 +144,8 @@ While they hold the whole part of the family, any other session of it closes whe
 its next reply or RPC delivery does not fit into the 8 KiB that are always free,
 together with what it has not read yet. A session that reads at once is closed too
 if that message alone is larger. This ends when the clients read again, or when the
-broker closes their connections after 60 seconds, as the next section describes.
+broker closes their connections after 60 seconds, as the next section describes. A
+client that keeps taking a little is not closed and can hold its part for as long.
 
 One such family does the same to another one only if that holds 54 MiB or more
 itself. A family that holds next to nothing is safe until about eight others are
@@ -160,16 +161,23 @@ worker registrations, transactions and unread messages go with the session.
 - **A slow client stays connected** as long as it takes something. The broker asks
   the kernel how many bytes the client's machine has acknowledged. That count stops
   when the receive buffer of the client is full, and only rises again when the
-  client has emptied a part of it, usually a sixteenth. With a buffer of 6 MiB, a
-  client therefore has to read about 400 KiB a minute.
+  client has emptied a part of it, about a sixteenth or somewhat more. With a buffer
+  of 8 MiB, a client therefore has to read up to about 750 KiB a minute. A client
+  that reads less can be closed although it never stops reading, but only once the
+  buffers of both machines are full.
 - **An idle client is not affected.** The time only runs while a write waits. A
   client that stops reading is therefore not noticed until the buffers of both
   machines are full, typically after some MiB.
-- **A pause is allowed.** A worker that handles one call at a time and does not read
-  meanwhile is safe, because no call runs for more than 30 seconds.
-- **A WebSocket client also has to answer pings**, within 10 seconds. While a write
-  waits the broker sends none, and it does not expect an answer from a client that
-  still takes earlier messages.
+- **A pause is allowed over TCP.** A worker that handles one call at a time and does
+  not read meanwhile is safe, because no call runs for more than 30 seconds.
+- **A WebSocket client also has to answer pings**, within 10 seconds. The broker
+  makes an exception while a write waits, and while the client takes messages that
+  still wait on the machine of the broker. It cannot see messages that wait unread in
+  the client's receive buffer. A client that needs more than 10 seconds to work
+  through those is closed, and so is a worker that does not read during a longer
+  call. Read the connection apart from the work.
+- **Behind a proxy, the proxy is the client.** Its reading counts, and its buffers
+  fill before the broker notices anything.
 - `fitz_write_timeouts_tcp_total` and `fitz_write_timeouts_websocket_total` count
   the closed connections. The broker also logs a warning for each of them.
 

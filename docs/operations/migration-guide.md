@@ -64,8 +64,9 @@ client and it has taken no byte of them for 60 seconds.
   not affected.
 - **Slow WebSocket clients stay connected longer.** The broker closed them when they
   had not answered a ping within 10 seconds, even if the ping still waited behind
-  other messages. Now it does not expect an answer while the client still takes such
-  messages.
+  other messages. Now it does not expect an answer while the client still takes
+  messages that wait on the machine of the broker. A client that leaves messages in
+  its own receive buffer for longer than 10 seconds is still closed.
 - `fitz_write_timeouts_tcp_total` and `fitz_write_timeouts_websocket_total` are new
   and count the closed connections. See
   [clients that take nothing](resource-limits.md#clients-that-take-nothing).

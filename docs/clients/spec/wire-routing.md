@@ -930,9 +930,11 @@ and leaves the session open. There are four exceptions:
 A client must keep reading. The broker closes a TCP or WebSocket connection when
 messages wait for the client and it has taken no byte of them for 60 seconds
 (counted in `fitz_write_timeouts_tcp_total` and
-`fitz_write_timeouts_websocket_total`). A slow reader stays connected, and so does a
-client that has nothing to read. The outcomes of requests in progress are unknown,
-like after any other connection loss.
+`fitz_write_timeouts_websocket_total`). A client that has nothing to read stays
+connected. So does a slow reader, as long as it takes enough to
+[count as progress](../../operations/resource-limits.md#clients-that-take-nothing).
+A WebSocket client also has to read and answer each ping within 10 seconds. The
+outcomes of requests in progress are unknown, like after any other connection loss.
 
 WebSocket PING/PONG reads run independently of ordered domain dispatch. A slow
 backend does not prevent a responsive client from satisfying the heartbeat.
