@@ -358,8 +358,8 @@ export const noticeStatsModel = {
 };
 
 export const rpcStatsDto: Parameters<typeof mapRpcStats>[0] = {
-  acks_rejected_wrong_worker_total: 14,
   backpressure_rejects_total: 8,
+  cancelled_total: 4,
   duplicate_correlation_rejects_total: 9,
   diagnostics: healthyDiagnostics,
   failure_total: 6,

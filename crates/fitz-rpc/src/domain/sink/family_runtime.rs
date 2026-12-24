@@ -112,6 +112,7 @@ impl RpcDomain {
                     let mut runtime = RpcFamilyRuntime {
                         core: state,
                         active: active.as_ref(),
+                        undecided_call: None,
                     };
                     let handled = match &command {
                         RpcDomainCommand::Deliver(envelope, _) => {

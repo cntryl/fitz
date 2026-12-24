@@ -47,7 +47,6 @@ export interface SystemDomainStatsSummary {
     readonly operationsPerSecond: number;
   };
   readonly rpc: {
-    readonly acksRejectedWrongWorkerTotal: number;
     readonly backpressureRejectsTotal: number;
     readonly duplicateCorrelationRejectsTotal: number;
     readonly failureTotal: number;

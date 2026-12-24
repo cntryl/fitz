@@ -9,7 +9,9 @@
 //! - GET /api/v1/rpc/stats - RPC domain statistics
 //! - GET /api/v1/lease/stats - Lease domain statistics
 
+mod broker;
 mod family;
+pub(crate) use broker::build_bounded_global_stats;
 use family::{family_domain_response, measure_family_values, report_failed_families};
 
 use super::troubleshooting;
@@ -23,8 +25,9 @@ pub struct GlobalStats {
     pub broker: BrokerStats,
     pub domains: DomainStats,
     pub diagnostics: troubleshooting::GlobalTroubleshootingDiagnostics,
-    /// JSON pointers to values in this answer that were not measured. Their
-    /// zeros mean unknown. Empty for broker-wide stats.
+    /// JSON pointers to values in this answer that were not measured, or that
+    /// were counted over only a part of the rows. Such a value is unknown or
+    /// too low.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unavailable_fields: Vec<String>,
 }
@@ -132,6 +135,7 @@ pub struct RpcStats {
     pub requests_total: u64,
     pub success_total: u64,
     pub failure_total: u64,
+    pub cancelled_total: u64,
     pub request_timeouts_total: u64,
     pub backpressure_rejects_total: u64,
     pub duplicate_correlation_rejects_total: u64,
@@ -234,84 +238,6 @@ pub(crate) fn build_family_view_stats(
     stats
 }
 
-pub(crate) fn build_bounded_global_stats(
-    runtime: &Runtime,
-    snapshot: &crate::control::admin::read_model::AdminSnapshot,
-) -> GlobalStats {
-    let troubleshooting::TroubleshootingSnapshot {
-        global,
-        kv,
-        stream,
-        notice,
-        queue,
-        rpc,
-        lease,
-        schedule,
-    } = troubleshooting::build_bounded_runtime_diagnostics(runtime, snapshot);
-    let mut stats = build_snapshot_stats(snapshot);
-    stats.broker = BrokerStats {
-        uptime_seconds: runtime.uptime().as_secs(),
-        connections: runtime.connection_count(),
-        sessions: runtime.session_count(),
-        realms: stats.broker.realms,
-        messages_per_second: runtime.messages_per_second(),
-        router_backpressure_total: runtime.router_backpressure_total(),
-        router_high_lane_backpressure_total: runtime.router_high_lane_backpressure_total(),
-    };
-    apply_bounded_projection_stats(&mut stats.domains, snapshot);
-    apply_fixed_global_metrics(runtime, &mut stats.domains);
-    stats.domains.kv.diagnostics = kv;
-    stats.domains.stream.diagnostics = stream;
-    stats.domains.notice.diagnostics = notice;
-    stats.domains.queue.diagnostics = queue;
-    stats.domains.rpc.diagnostics = rpc;
-    stats.domains.lease.diagnostics = lease;
-    stats.domains.schedule.diagnostics = schedule;
-    stats.diagnostics = global;
-    stats
-}
-
-fn apply_bounded_projection_stats(
-    domains: &mut DomainStats,
-    snapshot: &crate::control::admin::read_model::AdminSnapshot,
-) {
-    domains.stream.events_total = snapshot.streams.iter().fold(0_usize, |total, stream| {
-        total.saturating_add(usize::try_from(stream.committed_event_count).unwrap_or(usize::MAX))
-    });
-    domains.stream.subscriptions_active = snapshot
-        .streams
-        .iter()
-        .map(|stream| stream.subscriptions_active)
-        .sum();
-    for queue in &snapshot.queues {
-        domains.queue.oldest_message_age_seconds = domains
-            .queue
-            .oldest_message_age_seconds
-            .max(queue.oldest_message_age_seconds);
-        domains.queue.oldest_backlog_age_seconds = domains
-            .queue
-            .oldest_backlog_age_seconds
-            .max(queue.oldest_backlog_age_seconds);
-        domains
-            .queue
-            .backlog_age_buckets
-            .merge(queue.backlog_age_buckets);
-        domains
-            .queue
-            .delay_age_buckets
-            .merge(queue.delay_age_buckets);
-    }
-    let latency = troubleshooting::summarize_rpc_worker_latency(snapshot.rpc_workers.iter());
-    domains.rpc.slowest_worker_average_latency_ms = latency.slowest_worker_average_latency_ms;
-    domains.rpc.worker_latency_buckets = latency.worker_latency_buckets;
-    domains.lease.oldest_lease_age_seconds = snapshot
-        .leases
-        .iter()
-        .filter_map(|lease| troubleshooting::age_seconds_since(&lease.acquired_at))
-        .max()
-        .unwrap_or(0);
-}
-
 // Every getter here reads a scalar metric or fixed-size histogram. Actor-wide
 // queries and projection copies belong to the full REST builders below.
 fn apply_fixed_global_metrics(runtime: &Runtime, domains: &mut DomainStats) {
@@ -354,6 +280,7 @@ fn apply_fixed_global_metrics(runtime: &Runtime, domains: &mut DomainStats) {
     rpc.requests_total = runtime.rpc_requests_total();
     rpc.success_total = runtime.rpc_success_total();
     rpc.failure_total = runtime.rpc_failure_total();
+    rpc.cancelled_total = runtime.rpc_cancelled_total();
     rpc.request_timeouts_total = runtime.rpc_request_timeouts_total();
     rpc.backpressure_rejects_total = runtime.rpc_backpressure_rejects_total();
     rpc.duplicate_correlation_rejects_total = runtime.rpc_duplicate_correlation_rejects_total();
@@ -496,6 +423,7 @@ fn build_rpc_stats(runtime: &Runtime, diagnostics: troubleshooting::DomainDiagno
         requests_total: runtime.rpc_requests_total(),
         success_total: runtime.rpc_success_total(),
         failure_total: runtime.rpc_failure_total(),
+        cancelled_total: runtime.rpc_cancelled_total(),
         request_timeouts_total: runtime.rpc_request_timeouts_total(),
         backpressure_rejects_total: runtime.rpc_backpressure_rejects_total(),
         duplicate_correlation_rejects_total: runtime.rpc_duplicate_correlation_rejects_total(),
@@ -724,6 +652,7 @@ pub(crate) fn build_snapshot_stats(
                 requests_total: 0,
                 success_total: 0,
                 failure_total: 0,
+                cancelled_total: 0,
                 request_timeouts_total: 0,
                 backpressure_rejects_total: 0,
                 duplicate_correlation_rejects_total: 0,

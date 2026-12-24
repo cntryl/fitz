@@ -248,7 +248,12 @@ export function sumMeasured(
   };
 }
 
-function buildDomainRows(system: DeepReadonly<SystemOverview>): DomainInternalRow[] {
+/**
+ * One row per domain. A counter that `failure_total` contains must not be added
+ * to it: RPC timeouts and broken streams, Notice wildcard rejects, Stream append
+ * conflicts and invalid Lease tokens.
+ */
+export function buildDomainRows(system: DeepReadonly<SystemOverview>): DomainInternalRow[] {
   const domains = system.domains;
 
   return [
@@ -269,12 +274,8 @@ function buildDomainRows(system: DeepReadonly<SystemOverview>): DomainInternalRo
       activity: domains.rpc.requestsPending + domains.rpc.pendingRoutesActive,
       ...sumMeasured(system, "rpc", {
         failure_total: domains.rpc.failureTotal,
-        request_timeouts_total: domains.rpc.requestTimeoutsTotal,
         responses_dropped_closed_caller_total: domains.rpc.responsesDroppedClosedCallerTotal,
         responses_missing_pending_total: domains.rpc.responsesMissingPendingTotal,
-        invalid_sequence_errors_dropped_total: domains.rpc.invalidSequenceErrorsDroppedTotal,
-        invalid_sequence_errors_forwarded_total: domains.rpc.invalidSequenceErrorsForwardedTotal,
-        invalid_sequence_responses_total: domains.rpc.invalidSequenceResponsesTotal,
       }),
       domain: "RPC",
       href: domainHref("rpc"),
@@ -287,7 +288,6 @@ function buildDomainRows(system: DeepReadonly<SystemOverview>): DomainInternalRo
       ...sumMeasured(system, "notice", {
         delivery_drops_total: domains.notice.deliveryDropsTotal,
         failure_total: domains.notice.failureTotal,
-        wildcard_limit_rejects_total: domains.notice.wildcardLimitRejectsTotal,
       }),
       domain: "Notice",
       href: domainHref("notice"),
@@ -312,7 +312,6 @@ function buildDomainRows(system: DeepReadonly<SystemOverview>): DomainInternalRo
     {
       activity: domains.stream.subscriptionsActive,
       ...sumMeasured(system, "stream", {
-        append_conflicts_total: domains.stream.appendConflictsTotal,
         failure_total: domains.stream.failureTotal,
         notify_drops_total: domains.stream.notifyDropsTotal,
       }),
@@ -328,7 +327,6 @@ function buildDomainRows(system: DeepReadonly<SystemOverview>): DomainInternalRo
         acquire_timeouts_total: domains.lease.acquireTimeoutsTotal,
         failure_total: domains.lease.failureTotal,
         forced_releases_total: domains.lease.forcedReleasesTotal,
-        invalid_token_rejects_total: domains.lease.invalidTokenRejectsTotal,
       }),
       domain: "Lease",
       href: domainHref("lease"),

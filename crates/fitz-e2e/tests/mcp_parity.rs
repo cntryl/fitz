@@ -188,7 +188,7 @@ async fn should_mirror_rest_global_stats_via_mcp_tool() {
     let mut normalized_mcp_value = validated_facts(
         &mcp_value,
         false,
-        &["fields in unavailable_fields use DTO defaults; their values are unknown, not measured zero"],
+        &["values of fields in unavailable_fields are unknown or too low; a zero there is unknown, not measured"],
     );
     assert_eq!(mcp_value["_meta"]["collection_limit"], 256);
     assert_eq!(

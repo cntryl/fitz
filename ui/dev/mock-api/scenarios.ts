@@ -284,7 +284,7 @@ function globalDiagnostics(body: JsonObject, scenario: FamilyScenario) {
         title: scenario.state === "idle" ? "Idle Route Family" : "Healthy activity",
       },
       last_significant_transition_at: scenario.state === "idle" ? null : now,
-      top_bottleneck: undefined,
+      top_bottleneck: null,
     };
   }
 

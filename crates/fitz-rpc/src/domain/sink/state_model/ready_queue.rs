@@ -107,6 +107,7 @@ impl RpcState {
             caller_inbox_addr,
             submitted_at,
             submitted_at_instant,
+            answered_by_ingress,
             expires_at,
             trace_context,
         } = queued;
@@ -122,6 +123,7 @@ impl RpcState {
             expires_at,
         });
         pending.supports_cancellation = registration.supports_cancellation;
+        pending.dispatch_info.answered_by_ingress = answered_by_ingress;
         pending.dispatch_info.trace_context = trace_context;
         self.pending
             .track_pending_for_family(family, correlation_id, pending);

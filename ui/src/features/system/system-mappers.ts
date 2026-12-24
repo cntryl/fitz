@@ -64,7 +64,6 @@ function mapSystemDomains(
       operationsPerSecond: domains.queue.operations_per_second,
     },
     rpc: {
-      acksRejectedWrongWorkerTotal: domains.rpc.acks_rejected_wrong_worker_total,
       backpressureRejectsTotal: domains.rpc.backpressure_rejects_total,
       duplicateCorrelationRejectsTotal: domains.rpc.duplicate_correlation_rejects_total,
       failureTotal: domains.rpc.failure_total,

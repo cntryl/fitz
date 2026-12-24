@@ -137,8 +137,8 @@ export const systemDto: Parameters<typeof mapSystemOverview>[0] = {
       success_total: 40,
     },
     rpc: {
-      acks_rejected_wrong_worker_total: 7,
       backpressure_rejects_total: 8,
+      cancelled_total: 4,
       duplicate_correlation_rejects_total: 9,
       diagnostics: healthyDiagnostics,
       failure_total: 10,
@@ -273,7 +273,6 @@ export const systemModel = (fetchedAt: string) => ({
       operationsPerSecond: 18.5,
     },
     rpc: {
-      acksRejectedWrongWorkerTotal: 7,
       backpressureRejectsTotal: 8,
       duplicateCorrelationRejectsTotal: 9,
       invalidSequenceErrorsDroppedTotal: 19,

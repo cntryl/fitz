@@ -174,6 +174,18 @@ describe("Vite mock API: credentials and routes", () => {
 
     expect(scopedRouteParts(textAt(noticeDeliveries, "observations", 0, "route"))).toHaveLength(4);
   });
+
+  it.each([1, 2])("sends a null bottleneck for Route Family %i without problems", (family) => {
+    // Act
+    const stats = jsonBody(mockFitzResponse("GET", `/api/v1/${family}/stats`));
+    const topology = jsonBody(mockFitzResponse("GET", `/api/v1/${family}/topology`));
+    const guidance = jsonBody(mockFitzResponse("GET", `/api/v1/${family}/troubleshooting`));
+
+    // Assert
+    expect(stats).toHaveProperty("diagnostics.top_bottleneck", null);
+    expect(topology).toHaveProperty("diagnostics.top_bottleneck", null);
+    expect(guidance).toHaveProperty("top_bottleneck", null);
+  });
 });
 
 describe("Vite mock API route family scenarios", () => {

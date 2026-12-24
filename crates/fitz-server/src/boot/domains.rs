@@ -696,13 +696,12 @@ impl DomainAdminPorts {
         self.schedule.failure_counts_by_family()
     }
 
-    /// The oldest stored ready and waiting messages of `family`, as ages.
-    pub(crate) fn queue_family_stored_ages(&self, family: RouteFamily) -> Option<(u64, u64)> {
-        let counts = self.queue.family_counts(family)?;
-        Some((
-            counts.oldest_stored_ready_age_seconds,
-            counts.oldest_stored_waiting_age_seconds,
-        ))
+    /// What the Queue family of `family` last published, if anything.
+    pub(crate) fn queue_family_counts(
+        &self,
+        family: RouteFamily,
+    ) -> Option<crate::domains::queue::QueueCounts> {
+        self.queue.family_counts(family)
     }
 
     /// The failed families of a domain. Notice keeps its record in the read
