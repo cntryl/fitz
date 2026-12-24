@@ -5,7 +5,6 @@ export interface KvRealmSummary {
 export interface KvStatsSummary {
   commitsFailedTotal: number;
   invalidTransactionRejectsTotal: number;
-  keysTotal: number;
   operationsPerSecond: number;
   transactionsActive: number;
 }

@@ -134,7 +134,7 @@ fn should_hand_the_key_to_the_first_waiter_when_sweep_expires_holder() {
 
     // Assert
     assert_eq!(waiting, 1);
-    assert_eq!(lease.admin.leases(None)[0].owner_session_id, "session:8:o");
+    assert_eq!(lease.admin.leases(None)[0].owner_session_id, "8");
     assert_eq!(message_types(&lease.inboxes[0]), [409, 409]);
     assert_eq!(message_types(&lease.inboxes[2]), [400]);
     assert_eq!(message_types(&lease.inboxes[3]), Vec::<u16>::new());
@@ -332,7 +332,7 @@ fn should_start_the_ttl_at_the_grant_when_the_lease_expired_earlier() {
 
     // Assert
     let expires_at = chrono::DateTime::parse_from_rfc3339(&held[0].expires_at).expect("expiry");
-    assert_eq!(held[0].owner_session_id, "session:8:o");
+    assert_eq!(held[0].owner_session_id, "8");
     assert!(expires_at > granted_after + chrono::TimeDelta::seconds(28));
 }
 

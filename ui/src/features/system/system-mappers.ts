@@ -41,7 +41,6 @@ export function mapSystemOverview(stats: GlobalStats, metricsValue: unknown): Sy
       kv: {
         commitsFailedTotal: stats.domains.kv.commits_failed_total,
         invalidTransactionRejectsTotal: stats.domains.kv.invalid_transaction_rejects_total,
-        keysTotal: stats.domains.kv.keys_total,
         operationsPerSecond: stats.domains.kv.operations_per_second,
         transactionsActive: stats.domains.kv.transactions_active,
       },

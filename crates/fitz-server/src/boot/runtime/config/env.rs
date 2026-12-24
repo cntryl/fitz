@@ -7,10 +7,18 @@ use super::{
 };
 
 pub(super) fn env_non_empty(key: &str) -> Option<String> {
-    std::env::var(key)
+    crate::process_env::var(key)
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
+}
+
+/// Returns `default` when `key` is absent or does not parse.
+pub(super) fn parsed_env_or<T: std::str::FromStr>(key: &str, default: T) -> T {
+    crate::process_env::var(key)
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(default)
 }
 
 pub(super) fn required_env(key: &str) -> Result<String, String> {
@@ -72,7 +80,7 @@ fn optional_positive_u32_from_env(key: &str) -> (Option<std::num::NonZeroU32>, O
             u32::MAX
         ))
     };
-    let value = match std::env::var(key) {
+    let value = match crate::process_env::var(key) {
         Ok(value) => value,
         Err(std::env::VarError::NotPresent) => return (None, None),
         Err(std::env::VarError::NotUnicode(_)) => return (None, invalid()),
@@ -145,7 +153,7 @@ const DEFAULT_MAX_PENDING_CONNECTS: usize = 256;
 
 fn usize_from_env(key: &str, default: usize) -> (usize, Option<String>) {
     let error = || Some(format!("{key} must be a positive integer"));
-    match std::env::var(key) {
+    match crate::process_env::var(key) {
         Ok(value) => value
             .parse::<usize>()
             .map_or_else(|_| (default, error()), |value| (value, None)),
@@ -166,7 +174,7 @@ pub(super) fn max_pending_connects_from_env(max_connections: usize) -> (usize, O
 }
 
 pub(super) fn max_frame_size_from_env() -> usize {
-    std::env::var(ENV_MAX_MESSAGE_BYTES)
+    crate::process_env::var(ENV_MAX_MESSAGE_BYTES)
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(DEFAULT_MAX_MESSAGE_BYTES)

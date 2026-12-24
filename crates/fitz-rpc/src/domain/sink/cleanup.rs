@@ -47,7 +47,7 @@ impl RpcFamilyRuntime<'_> {
             self.forward_worker_cancellation(&cancellation);
         }
 
-        self.gauge_set("rpc_pending_requests", cleanup_result.pending_len as u64);
+        self.refresh_metrics_gauges();
         self.release_global_pending(cleanup_result.removed_pending);
         if cleanup_result.removed_registrations > 0 {
             self.counter_add(
@@ -98,7 +98,7 @@ impl RpcFamilyRuntime<'_> {
             state.unregister_registration(worker_addr, session_id)
         };
 
-        self.gauge_set("rpc_pending_requests", cleanup_result.pending_len as u64);
+        self.refresh_metrics_gauges();
         self.release_global_pending(cleanup_result.removed_pending);
         if cleanup_result.removed_registrations > 0 {
             self.counter_add(

@@ -418,6 +418,7 @@ fn should_not_rank_lease_hotspot_as_churn_when_only_renewals_present() {
         realm: "prod".to_string(),
         area: "locks".to_string(),
         resource: "cache".to_string(),
+        owner_id: String::new(),
         owner_session_id: "session-1".to_string(),
         acquired_at: (now - Duration::seconds(40)).to_rfc3339(),
         expires_at: (now + Duration::seconds(50)).to_rfc3339(),
@@ -865,4 +866,42 @@ fn should_not_list_scheduled_messages_as_a_starved_hotspot() {
         .filter(|scored| scored.hotspot.snapshot.current_stage == "worker_starvation")
         .count();
     assert_eq!(starved, 0);
+}
+
+#[test]
+fn should_name_only_the_session_in_a_timeline_of_a_lease_without_an_owner_id() {
+    // Arrange
+    let lease = LeaseInfo::snapshot(
+        1,
+        "acme",
+        "locks",
+        "job",
+        "7",
+        "2026-07-31T12:00:00Z",
+        "2036-07-31T12:00:00Z".to_string(),
+        0,
+        1,
+    );
+    let path = crate::api::admin::ResourcePath {
+        realm: "acme",
+        area: "locks",
+        resource: "job",
+    };
+
+    // Act
+    let timeline = crate::api::admin::troubleshooting::lease_resource_timeline(&[lease], &path, 10);
+
+    // Assert
+    assert!(
+        timeline
+            .events
+            .iter()
+            .any(|event| event.summary == "Lease owned by session 7 until 2036-07-31T12:00:00Z"),
+        "{:?}",
+        timeline
+            .events
+            .iter()
+            .map(|event| &event.summary)
+            .collect::<Vec<_>>()
+    );
 }

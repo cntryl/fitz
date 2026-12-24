@@ -110,7 +110,10 @@ changes its ownership.
 
 **Constraints:**
 - Token MUST match to extend or release (prevents cross-holder mutations)
-- Expiry is lazy (expires when next operation touches resource)
+- Expiry needs no client request: the broker sweeps every 50 ms, ends expired
+  leases, grants each freed key to its oldest waiter that is still waiting, and
+  sends `Notify` to watchers. An `Acquire`, `Extend`, or `Release` that finds an
+  expired lease before the sweep ends it the same way
 - Watches are session-scoped and are removed automatically on disconnect
 - Watches and `List` accept exact three-segment `lease://` routes or the
   generic whole-segment `*`/`**` grammar; `Acquire`, `Extend`, and `Release`

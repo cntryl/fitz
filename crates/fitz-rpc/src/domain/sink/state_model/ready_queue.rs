@@ -130,7 +130,6 @@ impl RpcState {
         Some(RpcQueuedDispatch {
             request,
             registration,
-            live_request_count: self.live_request_count(),
             expires_at,
         })
     }

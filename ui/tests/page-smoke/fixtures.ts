@@ -205,7 +205,6 @@ export const kvOverview = {
   stats: {
     commitsFailedTotal: 0,
     invalidTransactionRejectsTotal: 0,
-    keysTotal: 12,
     operationsPerSecond: 2.5,
     transactionsActive: 1,
   },

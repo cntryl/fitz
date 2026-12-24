@@ -42,7 +42,7 @@ pub fn enforce_startup_resource_limits() -> BootResult<()> {
 }
 
 fn minimum_memory_limit_bytes_from_env() -> BootResult<u64> {
-    let Some(raw) = std::env::var(ENV_MIN_MEMORY_BYTES)
+    let Some(raw) = crate::process_env::var(ENV_MIN_MEMORY_BYTES)
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
@@ -85,32 +85,17 @@ fn read_cgroup_limit_file(path: PathBuf, allow_max: bool) -> Option<CgroupMemory
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::process_env::fixture;
     use serial_test::serial;
     use tempfile::TempDir;
 
     fn with_env_var<T>(key: &str, value: Option<&str>, test: impl FnOnce() -> T) -> T {
-        let previous = std::env::var(key).ok();
+        let _restore = fixture::scope();
         match value {
-            Some(value) => unsafe {
-                std::env::set_var(key, value);
-            },
-            None => unsafe {
-                std::env::remove_var(key);
-            },
+            Some(value) => fixture::set(key, value),
+            None => fixture::remove(key),
         }
-
-        let result = test();
-
-        match previous {
-            Some(previous) => unsafe {
-                std::env::set_var(key, previous);
-            },
-            None => unsafe {
-                std::env::remove_var(key);
-            },
-        }
-
-        result
+        test()
     }
 
     #[test]

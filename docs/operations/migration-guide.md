@@ -2,6 +2,30 @@
 
 This guide covers safe upgrades between Fitz releases.
 
+## Metric formats and meanings changed
+
+Review dashboards, alerts and admin API clients before upgrading:
+
+- **Latency histograms are real Prometheus histograms.** `<name>{le="100ms"}`
+  is now `<name>_bucket{le="100"}`, and `<name>_sum` is new. `le` is a number in
+  the unit of the metric: milliseconds for `*_ms`, microseconds for `*_us`
+  (the former `le="1ms"` of a `*_us` metric is `le="1000"`). `<name>_count` is
+  unchanged. OTLP sends the same `le` values and the sum. A value between two
+  bounds now counts under the upper one, also below a millisecond.
+- **Each metric appears once.** Some counters were written twice on `/metrics`.
+- **The KV key count is gone.** It was always zero, because the broker keeps no
+  count of keys. This removes `fitz_kv_keys_total`, `keys_total` from the KV
+  stats of the admin API and MCP, and the `keys` counter of the KV topology lane.
+- **KV, Queue, RPC, Lease and Schedule gauges cover all route families.** KV,
+  Queue and RPC used to show the family served last, so values can be higher.
+  A failed family's counts leave the gauges.
+- **`fitz_notice_publishes_total` counts each publish once** and no longer goes
+  down when subscribers leave. A publish without a subscriber counts; a refused
+  publish does not.
+- **`publishes_per_second` of the Notice stats is the number of publishes in the
+  last minute, divided by 60.** It used to be all Notice requests divided by the
+  uptime.
+
 ## KV transactions expire, and some KV error codes changed
 
 Review KV clients and dashboards before upgrading:
@@ -166,6 +190,17 @@ need an update. Storage failures still answer `2006`.
   Schedule definitions](operations-runbook.md#repair-damaged-schedule-definitions).
 - The `fitz` program now rejects arguments it does not know instead of ignoring
   them and starting the broker.
+
+## Admin path names
+
+- Admin reads and mutations decode each name in a path once. Encode names as
+  path segments: a space is `%20`, and `+` means a plus sign.
+- A malformed escape, invalid UTF-8, an encoded slash, or a control character
+  answers 400.
+- Schedule run-now keeps status 400 for the first three, with new messages that
+  are the same for every domain: `Admin path segment contains an encoded slash`,
+  `Admin path contains invalid percent encoding`, and `Admin path contains
+  invalid UTF-8`.
 
 ## Midge 0.11.0 to 0.11.2
 

@@ -119,3 +119,44 @@ fn should_withdraw_the_subscriptions_of_a_failed_family() {
     let gauge = crate::domain::metrics::METRIC_SUBSCRIPTIONS_GAUGE;
     assert_eq!(fixture.metrics.gauge_get(gauge), 1);
 }
+
+#[test]
+fn should_list_a_short_wildcard_pattern_under_its_realm() {
+    // Arrange
+    let fixture = Fixture::new();
+    let (_inbox, _id) = fixture.subscribe(7, "notice://acme/**");
+    fixture.publish(ROUTE, b"event");
+
+    // Act
+    let routes = fixture.admin.notice_routes(Some("acme"));
+
+    // Assert
+    assert_eq!(routes.len(), 1);
+}
+
+#[test]
+fn should_list_a_wildcard_realm_subscription_under_any_realm() {
+    // Arrange
+    let fixture = Fixture::new();
+    let (_inbox, id) = fixture.subscribe(7, "notice://*/app/events");
+
+    // Act
+    let rows = fixture.admin.notice_subscriptions(Some("acme"), None);
+
+    // Assert
+    let ids: Vec<_> = rows.iter().map(|row| row.subscription_id).collect();
+    assert_eq!(ids, [id]);
+}
+
+#[test]
+fn should_leave_another_realm_out_of_a_realm_filter() {
+    // Arrange
+    let fixture = Fixture::new();
+    let (_inbox, _id) = fixture.subscribe(7, "notice://other/**");
+
+    // Act
+    let rows = fixture.admin.notice_subscriptions(Some("acme"), None);
+
+    // Assert
+    assert!(rows.is_empty());
+}

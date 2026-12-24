@@ -17,11 +17,9 @@ pub(in crate::api::admin::topology) fn kv_lane(
     connections: &mut TopologyConnectionBuilder,
 ) -> TopologyLane {
     let pressure = stats.commits_failed_total + stats.invalid_transaction_rejects_total;
-    let activity =
-        stats.operations_per_second > 0.0 || stats.transactions_active > 0 || stats.keys_total > 0;
+    let activity = stats.operations_per_second > 0.0 || stats.transactions_active > 0;
     let lane_state = topology_state(&stats.diagnostics, pressure > 0, activity);
     let counters = vec![
-        count_usize("keys", "Keys", stats.keys_total),
         count_usize("transactions", "Transactions", stats.transactions_active),
         count_u64(
             "failed_commits",

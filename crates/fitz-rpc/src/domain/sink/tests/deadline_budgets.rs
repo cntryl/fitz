@@ -298,7 +298,6 @@ fn should_release_queued_dispatch_credit_on_timeout() {
     runtime.forward_queued_dispatch(&RpcQueuedDispatch {
         request,
         registration,
-        live_request_count: 1,
         expires_at: deadline,
     });
     let available = runtime

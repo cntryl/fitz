@@ -196,7 +196,6 @@ fn bounded_global(runtime: &Runtime, name: &str, stats: bool) -> McpToolResult<V
     value["_meta"] = serde_json::json!({ "partial": snapshot.truncated, "collection_limit": snapshot.limit_per_collection, "source": "shared admin projections and broker counters", "unavailable": if snapshot.truncated { vec!["unobserved projection rows beyond the collection bound"] } else { Vec::<&str>::new() } });
     if stats {
         value["_meta"]["unavailable_fields"] = serde_json::json!([
-            "/domains/kv/keys_total",
             "/domains/kv/operations_per_second",
             "/domains/stream/watermark_lag_buckets",
             "/domains/schedule/executions_per_minute",

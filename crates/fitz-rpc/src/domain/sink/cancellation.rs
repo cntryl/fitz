@@ -59,8 +59,7 @@ impl RpcFamilyRuntime<'_> {
         let result = match disposition {
             RpcCancellationDisposition::QueuedRemoved => {
                 self.release_global_pending(1);
-                let pending_len = self.core.state.live_request_count();
-                self.gauge_set("rpc_pending_requests", pending_len as u64);
+                self.refresh_metrics_gauges();
                 self.schedule_admin_snapshot(false);
                 self.counter_inc("rpc_cancellation_queued_removed_total");
                 RpcCancellationResult::QueuedRemoved
@@ -168,8 +167,7 @@ impl RpcFamilyRuntime<'_> {
     /// waiting call use the slot it freed.
     fn settle_released_call(&mut self, family: RouteFamily) {
         self.release_global_pending(1);
-        let pending_len = self.core.state.live_request_count();
-        self.gauge_set("rpc_pending_requests", pending_len as u64);
+        self.refresh_metrics_gauges();
         self.schedule_admin_snapshot(false);
         self.dispatch_queued_requests_for_family(family);
     }

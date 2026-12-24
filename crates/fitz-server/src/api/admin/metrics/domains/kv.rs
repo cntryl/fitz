@@ -22,11 +22,6 @@ pub(super) fn append_metrics(output: &mut String, runtime: &Runtime) {
     );
     output.push('\n');
 
-    output.push_str("# HELP fitz_kv_keys_total Total number of keys\n");
-    output.push_str("# TYPE fitz_kv_keys_total gauge\n");
-    let _ = writeln!(output, "fitz_kv_keys_total {}", runtime.kv_keys_total());
-    output.push('\n');
-
     output.push_str(
         "# HELP fitz_kv_commits_failed_total Total KV transaction commits that failed to persist\n",
     );

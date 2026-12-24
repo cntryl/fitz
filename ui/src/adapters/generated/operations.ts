@@ -122,6 +122,8 @@ export type GetKvRealmPath = {
 
 export type GetKvRealmResponse200 = RealmDetail;
 
+export type GetKvRealmError_400 = Error;
+
 export type GetKvRealmError_404 = Error;
 
 export type ListKvAreasPath = {
@@ -130,6 +132,8 @@ export type ListKvAreasPath = {
 };
 
 export type ListKvAreasResponse200 = AreaCollection;
+
+export type ListKvAreasError_400 = Error;
 
 export type ListKvAreasError_404 = Error;
 
@@ -143,6 +147,8 @@ export type GetKvAreaPath = {
 
 export type GetKvAreaResponse200 = AreaDetail;
 
+export type GetKvAreaError_400 = Error;
+
 export type GetKvAreaError_404 = Error;
 
 export type ListKvResourcesPath = {
@@ -152,6 +158,8 @@ export type ListKvResourcesPath = {
 };
 
 export type ListKvResourcesResponse200 = ResourceCollection;
+
+export type ListKvResourcesError_400 = Error;
 
 export type ListKvResourcesError_404 = Error;
 
@@ -165,6 +173,8 @@ export type GetKvResourcePath = {
 };
 
 export type GetKvResourceResponse200 = KvResourceDetail;
+
+export type GetKvResourceError_400 = Error;
 
 export type GetKvResourceError_404 = Error;
 
@@ -274,6 +284,8 @@ export type ListKvTransactionsPath = {
 
 export type ListKvTransactionsResponse200 = KvTransactionsList;
 
+export type ListKvTransactionsError_400 = Error;
+
 export type ListKvTransactionsError_404 = Error;
 
 export type GetKvCommittedValuePath = {
@@ -327,6 +339,8 @@ export type GetLeaseRealmPath = {
 
 export type GetLeaseRealmResponse200 = RealmDetail;
 
+export type GetLeaseRealmError_400 = Error;
+
 export type GetLeaseRealmError_404 = Error;
 
 export type ListLeaseAreasPath = {
@@ -335,6 +349,8 @@ export type ListLeaseAreasPath = {
 };
 
 export type ListLeaseAreasResponse200 = AreaCollection;
+
+export type ListLeaseAreasError_400 = Error;
 
 export type ListLeaseAreasError_404 = Error;
 
@@ -346,6 +362,8 @@ export type GetLeaseAreaPath = {
 
 export type GetLeaseAreaResponse200 = AreaDetail;
 
+export type GetLeaseAreaError_400 = Error;
+
 export type GetLeaseAreaError_404 = Error;
 
 export type ListLeaseResourcesPath = {
@@ -355,6 +373,8 @@ export type ListLeaseResourcesPath = {
 };
 
 export type ListLeaseResourcesResponse200 = LeaseResourceCollection;
+
+export type ListLeaseResourcesError_400 = Error;
 
 export type ListLeaseResourcesError_404 = Error;
 
@@ -366,6 +386,8 @@ export type GetLeaseResourcePath = {
 };
 
 export type GetLeaseResourceResponse200 = LeaseResourceDetail;
+
+export type GetLeaseResourceError_400 = Error;
 
 export type GetLeaseResourceError_404 = Error;
 
@@ -503,6 +525,8 @@ export type GetNoticeRealmPath = {
 
 export type GetNoticeRealmResponse200 = RealmDetail;
 
+export type GetNoticeRealmError_400 = Error;
+
 export type GetNoticeRealmError_404 = Error;
 
 export type ListNoticeAreasPath = {
@@ -511,6 +535,8 @@ export type ListNoticeAreasPath = {
 };
 
 export type ListNoticeAreasResponse200 = AreaCollection;
+
+export type ListNoticeAreasError_400 = Error;
 
 export type ListNoticeAreasError_404 = Error;
 
@@ -522,6 +548,8 @@ export type GetNoticeAreaPath = {
 
 export type GetNoticeAreaResponse200 = AreaDetail;
 
+export type GetNoticeAreaError_400 = Error;
+
 export type GetNoticeAreaError_404 = Error;
 
 export type ListNoticeResourcesPath = {
@@ -531,6 +559,8 @@ export type ListNoticeResourcesPath = {
 };
 
 export type ListNoticeResourcesResponse200 = NoticeResourceCollection;
+
+export type ListNoticeResourcesError_400 = Error;
 
 export type ListNoticeResourcesError_404 = Error;
 
@@ -544,6 +574,8 @@ export type GetNoticeResourcePath = {
 };
 
 export type GetNoticeResourceResponse200 = NoticeResourceDetail;
+
+export type GetNoticeResourceError_400 = Error;
 
 export type GetNoticeResourceError_404 = Error;
 
@@ -602,6 +634,8 @@ export type ListNoticeSubscriptionsPath = {
 
 export type ListNoticeSubscriptionsResponse200 = NoticeSubscriptionsList;
 
+export type ListNoticeSubscriptionsError_400 = Error;
+
 export type ListNoticeSubscriptionsError_404 = Error;
 
 export type ListNoticeSubscriptionsError_503 = Error;
@@ -633,6 +667,8 @@ export type GetQueueRealmPath = {
 
 export type GetQueueRealmResponse200 = QueueRealmDetail;
 
+export type GetQueueRealmError_400 = Error;
+
 export type GetQueueRealmError_404 = Error;
 
 export type ListQueueAreasPath = {
@@ -641,6 +677,8 @@ export type ListQueueAreasPath = {
 };
 
 export type ListQueueAreasResponse200 = QueueAreaCollection;
+
+export type ListQueueAreasError_400 = Error;
 
 export type ListQueueAreasError_404 = Error;
 
@@ -652,6 +690,8 @@ export type GetQueueAreaPath = {
 
 export type GetQueueAreaResponse200 = QueueAreaDetail;
 
+export type GetQueueAreaError_400 = Error;
+
 export type GetQueueAreaError_404 = Error;
 
 export type ListQueueResourcesPath = {
@@ -661,6 +701,8 @@ export type ListQueueResourcesPath = {
 };
 
 export type ListQueueResourcesResponse200 = QueueResourceCollection;
+
+export type ListQueueResourcesError_400 = Error;
 
 export type ListQueueResourcesError_404 = Error;
 
@@ -672,6 +714,8 @@ export type GetQueueResourcePath = {
 };
 
 export type GetQueueResourceResponse200 = QueueResourceDetail;
+
+export type GetQueueResourceError_400 = Error;
 
 export type GetQueueResourceError_404 = Error;
 
@@ -707,6 +751,8 @@ export type ListQueueDeadLettersPath = {
 };
 
 export type ListQueueDeadLettersResponse200 = QueueDeadLettersList;
+
+export type ListQueueDeadLettersError_400 = Error;
 
 export type ListQueueDeadLettersError_401 = Error;
 
@@ -780,6 +826,8 @@ export type ListQueueInflightEntriesPath = {
 
 export type ListQueueInflightEntriesResponse200 = QueueInflightList;
 
+export type ListQueueInflightEntriesError_400 = Error;
+
 export type ListQueueInflightEntriesError_404 = Error;
 
 export type GetQueueStatsPath = {
@@ -851,6 +899,8 @@ export type GetRpcRealmPath = {
 
 export type GetRpcRealmResponse200 = RealmDetail;
 
+export type GetRpcRealmError_400 = Error;
+
 export type GetRpcRealmError_404 = Error;
 
 export type ListRpcAreasPath = {
@@ -859,6 +909,8 @@ export type ListRpcAreasPath = {
 };
 
 export type ListRpcAreasResponse200 = AreaCollection;
+
+export type ListRpcAreasError_400 = Error;
 
 export type ListRpcAreasError_404 = Error;
 
@@ -870,6 +922,8 @@ export type GetRpcAreaPath = {
 
 export type GetRpcAreaResponse200 = AreaDetail;
 
+export type GetRpcAreaError_400 = Error;
+
 export type GetRpcAreaError_404 = Error;
 
 export type ListRpcResourcesPath = {
@@ -879,6 +933,8 @@ export type ListRpcResourcesPath = {
 };
 
 export type ListRpcResourcesResponse200 = RpcResourceCollection;
+
+export type ListRpcResourcesError_400 = Error;
 
 export type ListRpcResourcesError_404 = Error;
 
@@ -890,6 +946,8 @@ export type GetRpcResourcePath = {
 };
 
 export type GetRpcResourceResponse200 = OperationCollection;
+
+export type GetRpcResourceError_400 = Error;
 
 export type GetRpcResourceError_404 = Error;
 
@@ -946,6 +1004,8 @@ export type ListRpcOperationsPath = {
 
 export type ListRpcOperationsResponse200 = OperationCollection;
 
+export type ListRpcOperationsError_400 = Error;
+
 export type ListRpcOperationsError_404 = Error;
 
 export type GetRpcOperationPath = {
@@ -958,6 +1018,8 @@ export type GetRpcOperationPath = {
 
 export type GetRpcOperationResponse200 = RpcOperationDetail;
 
+export type GetRpcOperationError_400 = Error;
+
 export type GetRpcOperationError_404 = Error;
 
 export type ListRpcOperationWorkersPath = {
@@ -969,6 +1031,8 @@ export type ListRpcOperationWorkersPath = {
 };
 
 export type ListRpcOperationWorkersResponse200 = RpcWorkersList;
+
+export type ListRpcOperationWorkersError_400 = Error;
 
 export type ListRpcOperationWorkersError_401 = Error;
 
@@ -1027,6 +1091,8 @@ export type GetScheduleRealmPath = {
 
 export type GetScheduleRealmResponse200 = RealmDetail;
 
+export type GetScheduleRealmError_400 = Error;
+
 export type GetScheduleRealmError_404 = Error;
 
 export type ListScheduleAreasPath = {
@@ -1035,6 +1101,8 @@ export type ListScheduleAreasPath = {
 };
 
 export type ListScheduleAreasResponse200 = AreaCollection;
+
+export type ListScheduleAreasError_400 = Error;
 
 export type ListScheduleAreasError_404 = Error;
 
@@ -1046,6 +1114,8 @@ export type GetScheduleAreaPath = {
 
 export type GetScheduleAreaResponse200 = AreaDetail;
 
+export type GetScheduleAreaError_400 = Error;
+
 export type GetScheduleAreaError_404 = Error;
 
 export type ListScheduleResourcesPath = {
@@ -1055,6 +1125,8 @@ export type ListScheduleResourcesPath = {
 };
 
 export type ListScheduleResourcesResponse200 = ScheduleResourceCollection;
+
+export type ListScheduleResourcesError_400 = Error;
 
 export type ListScheduleResourcesError_404 = Error;
 
@@ -1066,6 +1138,8 @@ export type GetScheduleResourcePath = {
 };
 
 export type GetScheduleResourceResponse200 = ScheduleResourceDetail;
+
+export type GetScheduleResourceError_400 = Error;
 
 export type GetScheduleResourceError_404 = Error;
 
@@ -1228,6 +1302,8 @@ export type GetStreamRealmPath = {
 
 export type GetStreamRealmResponse200 = RealmDetail;
 
+export type GetStreamRealmError_400 = Error;
+
 export type GetStreamRealmError_404 = Error;
 
 export type ListStreamAreasPath = {
@@ -1236,6 +1312,8 @@ export type ListStreamAreasPath = {
 };
 
 export type ListStreamAreasResponse200 = AreaCollection;
+
+export type ListStreamAreasError_400 = Error;
 
 export type ListStreamAreasError_404 = Error;
 
@@ -1247,6 +1325,8 @@ export type GetStreamAreaPath = {
 
 export type GetStreamAreaResponse200 = AreaDetail;
 
+export type GetStreamAreaError_400 = Error;
+
 export type GetStreamAreaError_404 = Error;
 
 export type ListStreamResourcesPath = {
@@ -1256,6 +1336,8 @@ export type ListStreamResourcesPath = {
 };
 
 export type ListStreamResourcesResponse200 = StreamResourceCollection;
+
+export type ListStreamResourcesError_400 = Error;
 
 export type ListStreamResourcesError_404 = Error;
 
@@ -1267,6 +1349,8 @@ export type GetStreamResourcePath = {
 };
 
 export type GetStreamResourceResponse200 = StreamResourceDetail;
+
+export type GetStreamResourceError_400 = Error;
 
 export type GetStreamResourceError_404 = Error;
 
@@ -1348,6 +1432,8 @@ export type GetStreamAreaWatermarksPath = {
 
 export type GetStreamAreaWatermarksResponse200 = StreamAreaWatermarkDetail;
 
+export type GetStreamAreaWatermarksError_400 = Error;
+
 export type GetStreamAreaWatermarksError_401 = Error;
 
 export type GetStreamAreaWatermarksError_404 = Error;
@@ -1360,6 +1446,8 @@ export type GetStreamRealmWatermarksPath = {
 };
 
 export type GetStreamRealmWatermarksResponse200 = StreamRealmWatermarkDetail;
+
+export type GetStreamRealmWatermarksError_400 = Error;
 
 export type GetStreamRealmWatermarksError_401 = Error;
 

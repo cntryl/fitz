@@ -12,7 +12,6 @@ export interface SystemDomainStatsSummary {
   kv: {
     commitsFailedTotal: number;
     invalidTransactionRejectsTotal: number;
-    keysTotal: number;
     operationsPerSecond: number;
     transactionsActive: number;
   };

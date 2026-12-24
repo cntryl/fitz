@@ -17,6 +17,16 @@ impl RpcDomain {
         self.family_families.iter().copied().map(Some).collect()
     }
 
+    /// The targets that periodic work and admin reads still have to reach. A
+    /// failed family is logged once when it fails and serves nothing after that.
+    fn serving_targets(&self) -> impl Iterator<Item = Option<RouteFamily>> + '_ {
+        self.family_families
+            .iter()
+            .copied()
+            .filter(|family| !self.family_runtime.is_family_failed(*family))
+            .map(Some)
+    }
+
     #[cfg(test)]
     fn primary_control_target(&self) -> Option<RouteFamily> {
         self.family_families.first().copied()
@@ -51,7 +61,7 @@ impl RpcDomain {
     }
 
     pub fn expire_timed_out_requests(&self) {
-        for family in self.control_targets() {
+        for family in self.serving_targets() {
             if let Err(error) = self.try_send_control(
                 family,
                 RpcDomainCommand::ExpireTimedOutRequestsAt(Instant::now(), None),
@@ -293,7 +303,7 @@ impl RpcDomain {
 
     fn live_counts(&self) -> RpcLiveCounts {
         let mut total = RpcLiveCounts::default();
-        for family in self.control_targets() {
+        for family in self.serving_targets() {
             let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
             if let Err(error) =
                 self.try_send_control(family, RpcDomainCommand::ReadLiveCounts(reply_tx))
@@ -331,7 +341,7 @@ impl RpcDomain {
     }
 
     pub fn refresh_admin_snapshot_if_dirty(&self) {
-        for family in self.control_targets() {
+        for family in self.serving_targets() {
             let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
             if let Err(error) = self.try_send_control(
                 family,

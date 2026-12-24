@@ -1,4 +1,4 @@
-use fitz_core::observability::metrics::{DomainMetricSet, MetricsCollector};
+use fitz_core::observability::metrics::{DomainMetricSet, GaugeShare, MetricsCollector};
 use std::time::Instant;
 
 pub const METRIC_REQUESTS_TOTAL: &str = "fitz_queue_requests_total";
@@ -41,19 +41,26 @@ pub const METRIC_RESERVE_LATENCY_MS: &str = "fitz_queue_reserve_latency_ms";
 #[derive(Clone)]
 pub struct QueueMetrics {
     metrics: DomainMetricSet,
+    ready: GaugeShare,
+    delayed: GaugeShare,
+    inflight: GaugeShare,
 }
 
 impl QueueMetrics {
     #[must_use]
     pub fn new(collector: MetricsCollector) -> Self {
+        let metrics = DomainMetricSet::new(
+            collector,
+            METRIC_REQUESTS_TOTAL,
+            METRIC_SUCCESS_TOTAL,
+            METRIC_FAILURE_TOTAL,
+            METRIC_LATENCY_MS,
+        );
         Self {
-            metrics: DomainMetricSet::new(
-                collector,
-                METRIC_REQUESTS_TOTAL,
-                METRIC_SUCCESS_TOTAL,
-                METRIC_FAILURE_TOTAL,
-                METRIC_LATENCY_MS,
-            ),
+            ready: metrics.gauge_share(METRIC_READY_GAUGE),
+            delayed: metrics.gauge_share(METRIC_DELAYED_GAUGE),
+            inflight: metrics.gauge_share(METRIC_INFLIGHT_GAUGE),
+            metrics,
         }
     }
 
@@ -79,32 +86,29 @@ impl QueueMetrics {
     }
 
     pub fn set_ready_messages(&self, count: usize) {
-        self.metrics
-            .gauge_set(METRIC_READY_GAUGE, Self::usize_to_u64(count));
+        self.ready.set(Self::usize_to_u64(count));
     }
 
     pub fn set_delayed_messages(&self, count: usize) {
-        self.metrics
-            .gauge_set(METRIC_DELAYED_GAUGE, Self::usize_to_u64(count));
+        self.delayed.set(Self::usize_to_u64(count));
     }
 
     pub fn set_inflight_messages(&self, count: usize) {
-        self.metrics
-            .gauge_set(METRIC_INFLIGHT_GAUGE, Self::usize_to_u64(count));
+        self.inflight.set(Self::usize_to_u64(count));
     }
 
     pub fn record_enqueue(&self, started_at: Instant) {
         self.metrics.counter_inc(METRIC_ENQUEUE_TOTAL);
-        let elapsed_ms = Self::elapsed_ms_since(started_at);
+        let elapsed_us = Self::elapsed_us_since(started_at);
         self.metrics
-            .histogram_observe_ms(METRIC_ENQUEUE_LATENCY_MS, elapsed_ms);
+            .histogram_observe_us(METRIC_ENQUEUE_LATENCY_MS, elapsed_us);
     }
 
     pub fn record_reserve(&self, started_at: Instant) {
         self.metrics.counter_inc(METRIC_RESERVE_TOTAL);
-        let elapsed_ms = Self::elapsed_ms_since(started_at);
+        let elapsed_us = Self::elapsed_us_since(started_at);
         self.metrics
-            .histogram_observe_ms(METRIC_RESERVE_LATENCY_MS, elapsed_ms);
+            .histogram_observe_us(METRIC_RESERVE_LATENCY_MS, elapsed_us);
     }
 
     pub fn record_complete(&self) {
@@ -123,10 +127,8 @@ impl QueueMetrics {
         self.metrics.counter_inc(METRIC_EXTEND_TOTAL);
     }
 
-    fn elapsed_ms_since(started_at: Instant) -> u64 {
-        u64::try_from(started_at.elapsed().as_micros())
-            .unwrap_or(u64::MAX)
-            .saturating_div(1_000)
+    fn elapsed_us_since(started_at: Instant) -> u64 {
+        u64::try_from(started_at.elapsed().as_micros()).unwrap_or(u64::MAX)
     }
 
     fn usize_to_u64(value: usize) -> u64 {
