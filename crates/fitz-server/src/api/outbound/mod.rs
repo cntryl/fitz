@@ -4,6 +4,7 @@ mod frame_loop;
 mod rejection;
 pub(crate) use connection::MAX_IN_FLIGHT;
 
+use crate::api::buffer_budget::Full;
 use crate::observability as obs;
 use crate::protocol::frame_context::FrameContext;
 use crate::runtime::envelope::Envelope;
@@ -51,6 +52,26 @@ impl SessionOutboundSink {
     pub(crate) fn with_buffer_budget(mut self, budget: super::buffer_budget::BufferBudget) -> Self {
         self.buffer_budget = budget;
         self
+    }
+
+    /// The session authenticated, so its frames now count in its family.
+    pub(crate) fn join_family(&self, family: crate::runtime::routing::RouteFamily) {
+        self.buffer_budget.join_family(family.id());
+    }
+
+    /// Takes an in-flight slot for a request that gets a reply, or says whose limit
+    /// keeps the session from starting it now: its own, if too many requests are in
+    /// flight, or the shared one, if it has unread replies and there is no room.
+    pub(crate) fn admit(&self, message: &crate::protocol::mux::ChannelMessage) -> Result<(), Full> {
+        if !self.buffer_budget.has_room_for_replies()
+            && connection::ConnectionState::starts_work(message)
+        {
+            return Err(Full::Shared);
+        }
+        if !self.connection.admit(message) {
+            return Err(Full::Session);
+        }
+        Ok(())
     }
 
     /// Counts a frame as waiting for this session's frame loop from now on.
@@ -405,13 +426,16 @@ impl SessionOutboundSink {
         completes_request: bool,
     ) -> Result<(), DeliveryError> {
         let metrics_enabled = obs::hot_path_metrics_enabled();
-        let bytes = self.buffer_budget.wrap(bytes.clone()).map_err(|reason| {
-            warn!(session_id, reason, "Outbound byte admission refused frame");
-            DeliveryError::MailboxFull {
-                capacity: self.tx.max_capacity(),
-                current_len: self.tx.max_capacity() - self.tx.capacity(),
-            }
-        })?;
+        let bytes = self
+            .buffer_budget
+            .outgoing(bytes.clone(), required_delivery)
+            .map_err(|full| {
+                warn!(session_id, ?full, "Outbound byte admission refused frame");
+                DeliveryError::MailboxFull {
+                    capacity: self.tx.max_capacity(),
+                    current_len: self.tx.max_capacity() - self.tx.capacity(),
+                }
+            })?;
 
         trace!(
             session_id = session_id,

@@ -3,6 +3,56 @@
 This guide covers safe upgrades between Fitz releases. Upgrades to 0.4.0 and
 earlier are in the [guide for older releases](migration-guide-older.md).
 
+## Waiting frames can use more memory
+
+Check the memory limit of small brokers before upgrading. Frames that wait in TCP
+and WebSocket sessions could hold 64 MiB in the whole broker. One stalled route
+family or a few busy clients could use all of it, and then the broker closed
+sessions that had done nothing wrong and refused new ones. The limits are now:
+
+| Frames held by | Before | Now |
+| --- | --- | --- |
+| A session | 8 MiB, both directions together | 8 MiB for each direction |
+| A route family | 64 MiB, shared by all families | 72 MiB |
+| The broker | 64 MiB | 144 MiB, and up to 216 MiB with replies and RPC messages |
+
+- **Plan 170 MiB more for the worst case.** With 1,000 connections, waiting frames
+  can use 233 MiB, up from 64 MiB. With a single route family, 61 MiB more is
+  enough, because its clients can hold at most 125 MiB (connections that never
+  authenticate can add 19 MiB). A broker whose clients read their replies and whose
+  domains keep up uses as little as before.
+- **More clients can stop reading at the same time** before the broker refuses
+  work. As before, each of them also costs a copy of what is being written to it:
+  up to one message and 64 KiB. If your replies are large, allow for that on top of
+  the 170 MiB.
+- **If a broker has little memory**, raise the limit of its container by 170 MiB.
+  Storage takes half of that limit by default, so set
+  `FITZ_STORAGE_MEMORY_BUDGET_BYTES` to its present value at the same time. If the
+  container cannot get more, lower that setting by 170 MiB instead. In cloud mode
+  storage needs at least 256 MiB, so this works only from a limit of 852 MiB. A
+  smaller container in cloud mode needs more memory. Otherwise it can run out of it
+  when clients of several families stop reading while they have many requests in
+  progress.
+- **There is no new setting.** The 64 MiB could not be configured either.
+  `FITZ_MAX_MESSAGE_BYTES` keeps its meaning, and a value above 4 MiB still raises
+  these limits, as the table in
+  [transport byte admission](resource-limits.md#transport-byte-admission) shows.
+- **Clients can see BUSY (0005) where the broker used to close the connection**:
+  when their requests do not fit, and when they send requests without reading the
+  replies while their family is full. Nothing was applied, so they can repeat the
+  request after a backoff.
+- **The broker still closes a session whose reply finds no room.** That is a
+  session with 8 MiB of unread replies, or one of a family that holds its whole
+  part, which is 108 MiB if the other families hold little. Clients that stop
+  reading and hold that much therefore still get healthy sessions of their own
+  family closed, until they read again or disconnect. The broker does not end such
+  connections by itself ([Fitz #773](https://github.com/cntryl/fitz/issues/773)).
+  One such family no longer causes this in another one, unless that holds 54 MiB or
+  more itself.
+- **`fitz_transport_dropped_messages_total{domain="notice"}` is new.** It counts
+  the publishes without an acknowledgement that did not fit. No metric counted
+  them before.
+
 ## Queue messages and Stream events keep their trace context
 
 This affects only clients that negotiate capability 5 (`trace_context`). Until
@@ -165,7 +215,7 @@ use these values:
 | --- | --- |
 | `fitz_rpc_success_total`, `success_total` in the RPC stats | Lower. A call that times out, loses its worker, is cancelled, or is still running no longer counts. A call counts when it ends, not when it starts. |
 | `fitz_rpc_failure_total`, `failure_total` in the RPC stats | Higher. Timeouts, lost workers, and calls that waited and were then refused now count, as do calls that a failed route family leaves behind or refuses. A stream that breaks off no longer counts as a success as well. |
-| `fitz_rpc_requests_total`, `requests_total` in the RPC stats | Slightly higher. Calls that are refused before they reach the RPC domain now count, and count as failures: no permission, a full family queue, a failed or late route family, or too many open requests on the connection. |
+| `fitz_rpc_requests_total`, `requests_total` in the RPC stats | Slightly higher. Calls that are refused before they reach the RPC domain now count, and count as failures: no permission, a full family queue, a failed or late route family, no room in the transport buffers, or too many open requests on the connection. |
 | `fitz_rpc_latency_ms` | Higher. It covered only the time until a call was accepted. It now runs from the request to its final answer. |
 | Average latency of a worker, and the latency buckets in the RPC stats | Slightly higher under load. It now includes the time that a call waits before its route family handles it. |
 | `fitz_rpc_cancelled_total`, `cancelled_total` in the RPC stats | New. Calls whose caller cancelled them or disconnected. They are neither successes nor failures. |
@@ -177,8 +227,10 @@ each counter covers.
 
 `fitz_rpc_request_timeouts_total` and `fitz_rpc_backpressure_rejects_total`, and
 the same values in the RPC stats, now also count the calls that a stalled or full
-route family did not take, so they can be higher. A call that is refused because its
-connection has too many open requests raises neither.
+route family did not take, so they can be higher. The second one also counts calls
+that find no room in the transport buffers of their route family or the broker. A
+call that is refused because its connection has too many open requests, or already
+holds all the bytes or messages that it may, raises neither.
 
 In the topology, a call without permission or one that cannot be read no longer
 marks the RPC lane as under pressure. Timeouts, missing capacity, calls without a

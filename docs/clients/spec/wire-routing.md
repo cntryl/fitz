@@ -698,6 +698,9 @@ until its terminal RESPONSE, or until a cancellation result says that none
 follows (status 1, 2, or 6). Intermediate frames do not release capacity.
 Other domains may enforce smaller local limits. Fire-and-forget Notice
 publishes and worker response/cleanup frames do not occupy request slots.
+A request also receives 0005 when the broker has no room to buffer it, or when
+the buffers are full and the session has not read its earlier replies and
+notifications.
 
 **Client behavior on backpressure errors:**
 

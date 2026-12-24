@@ -13,6 +13,8 @@ pub use clients_and_frames::{
 };
 pub use server::TestServer;
 #[doc(hidden)]
+pub use server::{DomainBacklog, StalledDomain};
+#[doc(hidden)]
 pub use stream_commit::BlockedStreamCommit;
 
 #[cfg(test)]

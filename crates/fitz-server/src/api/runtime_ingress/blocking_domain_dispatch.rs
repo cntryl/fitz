@@ -14,8 +14,8 @@ use tracing::warn;
 /// Requests of one family that may wait for a thread. Any more are refused.
 ///
 /// Waiting holds no thread, so this leaves room for a burst from a few hundred
-/// sessions. It does hold the buffered bytes of its session, which count against
-/// the transport budget that all families share.
+/// sessions. It does hold the buffered bytes of its session, which count in the
+/// transport limit of the family.
 pub(super) const WAITING_REQUESTS_PER_FAMILY: usize = 256;
 
 /// How long a request waits for a thread before it is refused.

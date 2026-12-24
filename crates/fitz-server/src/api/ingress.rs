@@ -4,6 +4,7 @@
 //! This module provides shared types and configuration for transport adapters
 //! (WebSocket, TCP) to normalize connections and frames into a consistent interface.
 
+use super::buffer_budget::{BrokerBudget, BufferBudget, TransportLimits};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -73,7 +74,7 @@ pub struct IngressConfig {
     pub backpressure_timeout: Duration,
     connection_limiter: Arc<tokio::sync::Semaphore>,
     pending_connect_limiter: Arc<tokio::sync::Semaphore>,
-    buffer_bytes: Arc<tokio::sync::Semaphore>,
+    buffers: Arc<BrokerBudget>,
 }
 
 impl Default for IngressConfig {
@@ -86,9 +87,9 @@ impl Default for IngressConfig {
             backpressure_timeout: Duration::from_millis(1),
             connection_limiter: Arc::new(tokio::sync::Semaphore::new(10_000)),
             pending_connect_limiter: Arc::new(tokio::sync::Semaphore::new(256)),
-            buffer_bytes: Arc::new(tokio::sync::Semaphore::new(
-                super::buffer_budget::TRANSPORT_BUFFER_BYTES,
-            )),
+            buffers: Arc::new(BrokerBudget::new(TransportLimits::for_message_limit(
+                1024 * 1024,
+            ))),
         }
     }
 }
@@ -98,17 +99,21 @@ impl IngressConfig {
     #[must_use]
     pub fn with_frame_size(mut self, size: usize) -> Self {
         self.max_frame_size = size;
-        self.buffer_bytes = Arc::new(tokio::sync::Semaphore::new(
-            super::buffer_budget::TRANSPORT_BUFFER_BYTES.max(size.saturating_mul(2)),
-        ));
+        self.with_transport_limits(TransportLimits::for_message_limit(size))
+    }
+
+    pub(crate) fn with_transport_limits(mut self, limits: TransportLimits) -> Self {
+        self.buffers = Arc::new(BrokerBudget::new(limits));
         self
     }
 
-    pub(crate) fn session_buffer_budget(&self) -> super::buffer_budget::BufferBudget {
-        super::buffer_budget::BufferBudget::new(
-            self.buffer_bytes.clone(),
-            super::buffer_budget::SESSION_BUFFER_BYTES.max(self.max_frame_size.saturating_mul(2)),
-        )
+    pub(crate) fn session_buffer_budget(&self) -> BufferBudget {
+        BufferBudget::new(self.buffers.clone())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn broker_budget(&self) -> Arc<BrokerBudget> {
+        self.buffers.clone()
     }
 
     /// Create a config with custom connection limit

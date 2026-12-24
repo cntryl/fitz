@@ -290,7 +290,7 @@ many families are provisioned. A family that holds less than 64 KiB is never
 refused, so together they can exceed the limit by 64 KiB and one publish for each
 family. The message is copied out of its incoming frame once per publish, so a
 waiting publish does not count against the
-[transport budgets](../operations/resource-limits.md#transport-byte-admission)
+[transport limits](../operations/resource-limits.md#transport-byte-admission)
 that its publisher needs for other requests. A publish is accepted or refused
 for all its targets, whatever their number, so it can exceed the limit by its own
 size, and a family without waiting publishes offers one to its whole audience. A
@@ -303,9 +303,10 @@ first. Then it retries the sessions whose mailbox was full, for at most 5 ms per
 publish, or once if 64 publishes are queued behind it. A session that stays full
 loses the message, counts one drop, and is offered later messages without any
 wait until it accepts one again. One session that stops reading therefore loses
-only its own messages. Several of them can use up the shared transport budget,
-and then other sessions lose messages too. A subscription that ended is skipped,
-which counts no drop, so waiting publishes do not reach it. Delivery remains
+only its own messages. Several of them can use up the transport limit of their
+family, and then other sessions of that family lose messages too, but not those
+of a family that holds little itself. A subscription that ended is skipped, which
+counts no drop, so waiting publishes do not reach it. Delivery remains
 best-effort. No catalog, cursor, watermark, or replay state is created.
 
 ### 7.4 RPC

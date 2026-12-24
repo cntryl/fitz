@@ -154,6 +154,15 @@ impl ConnectionState {
         }
     }
 
+    /// Whether the message is a request that adds a reply. Cancelling a call
+    /// ends one.
+    pub(super) fn starts_work(message: &ChannelMessage) -> bool {
+        matches!(
+            Self::slot(message),
+            Some(Request::Header(..) | Request::Rpc(_))
+        )
+    }
+
     pub(crate) fn admit(&self, message: &ChannelMessage) -> bool {
         let Some(request) = Self::slot(message) else {
             return true;

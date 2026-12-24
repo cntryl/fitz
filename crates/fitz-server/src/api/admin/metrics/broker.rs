@@ -60,4 +60,15 @@ pub(super) fn append_broker_metrics(output: &mut String, runtime: &Runtime) {
         runtime.router_high_lane_backpressure_total()
     );
     output.push('\n');
+
+    output.push_str(
+        "# HELP fitz_transport_dropped_messages_total Total client messages dropped without an answer before they reached their domain\n",
+    );
+    output.push_str("# TYPE fitz_transport_dropped_messages_total counter\n");
+    let _ = writeln!(
+        output,
+        "fitz_transport_dropped_messages_total{{domain=\"notice\"}} {}",
+        runtime.transport_dropped_notice_publishes_total()
+    );
+    output.push('\n');
 }

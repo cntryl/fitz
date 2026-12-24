@@ -10,11 +10,15 @@ use super::unreadable_requests::{
     unreadable_request_answer, unreadable_request_message, UnreadableRequestAnswer,
 };
 use super::{DispatchDomain, DomainDispatchRequest, IngressDecision};
+use crate::api::buffer_budget::Full;
 use crate::api::request_telemetry;
 use crate::observability as obs;
 use bytes::Bytes;
 use std::time::Instant;
 use tracing::{debug, error, warn};
+
+/// Counts the calls that are refused because the broker or a family is full.
+const BACKPRESSURE_REJECTS: &str = "rpc_backpressure_rejects_total";
 
 /// Addressing for one ingress-synthesized error frame.
 ///
@@ -67,10 +71,7 @@ impl<'a> DomainErrorFrame<'a> {
         if super::types_and_helpers::ingress_descriptor(self.domain)
             .answers_with_terminal_reply(self.msg_type.as_u16())
         {
-            count_call_ended_by_ingress(self.received_at);
-            if let Some(counter) = cause {
-                obs::counter_inc(counter);
-            }
+            count_call_ended_by_ingress(self.received_at, cause);
         }
     }
 }
@@ -80,11 +81,23 @@ impl<'a> DomainErrorFrame<'a> {
 /// Whoever claims the reply to a call counts it: ingress here, or the RPC domain
 /// once it accepts or refuses the call. A call that never gets to the domain has
 /// no other claimant.
-pub(in crate::api) fn count_call_ended_by_ingress(received_at: Instant) {
+fn count_call_ended_by_ingress(received_at: Instant, cause: Option<&'static str>) {
     if let Ok(collector) = std::panic::catch_unwind(obs::metrics) {
         crate::domains::rpc::RpcMetrics::new((*collector).clone())
             .record_refused_request(received_at);
     }
+    if let Some(counter) = cause {
+        obs::counter_inc(counter);
+    }
+}
+
+/// Count an RPC call that the transport answers with BUSY.
+///
+/// One connection at its own limit says nothing about the state of the broker, so
+/// it is not counted as backpressure.
+pub(in crate::api) fn count_call_refused_by_transport(received_at: Instant, full: Full) {
+    let cause = (full == Full::Shared).then_some(BACKPRESSURE_REJECTS);
+    count_call_ended_by_ingress(received_at, cause);
 }
 
 impl DomainFrameDispatcher {
@@ -398,7 +411,7 @@ impl DomainFrameDispatcher {
         backpressure_started_at: Instant,
     ) -> IngressDecision {
         Self::record_backpressure_exhausted(backpressure_started_at);
-        frame.count_ended_call(Some("rpc_backpressure_rejects_total"));
+        frame.count_ended_call(Some(BACKPRESSURE_REJECTS));
         warn!(
             session_id = frame.session_id,
             domain = frame.domain.as_str(),

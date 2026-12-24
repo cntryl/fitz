@@ -3,7 +3,7 @@
 
 mod fixtures;
 
-use fitz::protocol::error_codes::rpc;
+use fitz::protocol::error_codes::{protocol, rpc};
 use fitz::runtime::routing::{session_inbox_address, RouteFamily};
 use fitz::runtime::{DeliveryError, Envelope, MailboxSink};
 use fitz_e2e::testkit::transport::{build_connect_frame, generate_test_jwt};
@@ -101,7 +101,11 @@ async fn send_call(caller: &mut TcpRpcConnector, route: &str) {
 }
 
 async fn refusal(caller: &mut TcpRpcConnector, route: &str) -> u16 {
-    send_call(caller, route).await;
+    refusal_of(caller, &build_rpc_request(route, "run", b"body")).await
+}
+
+async fn refusal_of(caller: &mut TcpRpcConnector, call: &[u8]) -> u16 {
+    caller.send_frame(call).await.expect("send call");
     let answer = caller.recv_frame(5_000).await.expect("refusal");
     let answer = parse_rpc_response_delivery(&answer).expect("terminal response");
     fitz::protocol::rpc_codec::decode_error_body(&answer.body)
@@ -196,12 +200,62 @@ async fn should_count_a_call_that_the_connection_has_no_room_for() {
     }
 
     // Assert
-    assert_eq!(refused, fitz::protocol::error_codes::protocol::ERR_BUSY);
+    assert_eq!(refused, protocol::ERR_BUSY);
     let expected = Counts {
         requests: 65,
         ..Counts::failed(1)
     };
     assert_eq!(Counts::since(start), expected);
+}
+
+/// Three connections fill the room of their family with requests that wait. Then
+/// one of them has reached its own limit, and a fourth has not.
+#[tokio::test]
+async fn should_count_calls_that_find_no_room_in_the_transport_byte_budget() {
+    const ROOM: usize = 64 * 1024;
+
+    // Arrange
+    let _counters = COUNTERS.lock().await;
+    let server = TestServer::start_with_transport_limits(&[("acme", 1)], ROOM, ROOM)
+        .await
+        .expect("start server");
+    let connect = build_connect_frame("acme", &generate_test_jwt("acme"));
+    let mut callers = Vec::new();
+    for _ in 0..4 {
+        let mut caller = TcpRpcConnector::connect(&server).await.expect("caller");
+        caller.send_frame(&connect).await.expect("authenticate");
+        // Its frames count in the family once it gets this answer.
+        let query = build_lease_query("lease://acme/jobs/reports");
+        caller.request(&query, 5_000).await.expect("lease state");
+        callers.push(caller);
+    }
+    let _stalled = server.stall_domain("queue").expect("queue");
+    let job = build_queue_enqueue("queue://acme/jobs/reports", &vec![7; ROOM - 4 * 1024]);
+    for caller in callers.iter_mut().take(3) {
+        caller.send_frame(&job).await.expect("send job");
+    }
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while server.transport_bytes_held() < 3 * job.len() {
+        assert!(Instant::now() < deadline, "the jobs never arrived");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let call = build_rpc_request("rpc://acme/jobs/reports/run", "run", &vec![7; 9 * 1024]);
+    let start = Counts::now();
+
+    // Act
+    let connection_full = refusal_of(&mut callers[0], &call).await;
+    let after_connection_full = Counts::since(start);
+    let family_full = refusal_of(&mut callers[3], &call).await;
+    let after_family_full = Counts::since(start);
+
+    // Assert
+    assert_eq!([connection_full, family_full], [protocol::ERR_BUSY; 2]);
+    assert_eq!(after_connection_full, Counts::failed(1));
+    let expected = Counts {
+        rejects: 1,
+        ..Counts::failed(2)
+    };
+    assert_eq!(after_family_full, expected);
 }
 
 /// The family stalls while it hands the call to its worker, so ingress answers

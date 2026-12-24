@@ -4,6 +4,10 @@ use crate::protocol::wire2::envelope::Effect;
 use crate::protocol::wire2::header::{encode_message, HeaderFlags};
 use std::num::NonZeroU64;
 
+fn reject(sink: &SessionOutboundSink, frame: &[u8]) -> Result<(), String> {
+    sink.reject_unqueued_frame(1, frame, Instant::now(), Full::Session)
+}
+
 #[test]
 fn should_answer_unqueued_request_as_busy_without_releasing_an_admitted_slot() {
     // Arrange
@@ -23,7 +27,7 @@ fn should_answer_unqueued_request_as_busy_without_releasing_an_admitted_slot() {
     let frame = encode_message(400, HeaderFlags::none(), NonZeroU64::new(7), &[]);
 
     // Act
-    sink.reject_unqueued_frame(1, &frame).unwrap();
+    reject(&sink, &frame).unwrap();
     let response = rx.try_recv().unwrap();
     let (header, value) = decode_message(&response, u32::MAX).unwrap();
     let error = decode_wire_error(value).unwrap();
@@ -45,7 +49,7 @@ fn should_drop_unacknowledged_publish_when_incoming_buffer_admission_fails() {
     rx.try_recv().unwrap();
     let frame = encode_message(500, HeaderFlags::none(), None, &[]);
     // Act
-    let result = sink.reject_unqueued_frame(1, &frame);
+    let result = reject(&sink, &frame);
     // Assert
     assert!(result.is_ok());
     assert!(rx.try_recv().is_err());
@@ -62,7 +66,7 @@ fn should_report_unsupported_reserved_flags_when_rejecting_unqueued_frame() {
     let mut frame = encode_message(500, HeaderFlags::none(), NonZeroU64::new(7), &[]);
     frame[2] = 128;
     // Act
-    sink.reject_unqueued_frame(1, &frame).unwrap();
+    reject(&sink, &frame).unwrap();
     let response = rx.try_recv().unwrap();
     let error = decode_wire_error(decode_message(&response, u32::MAX).unwrap().1).unwrap();
     // Assert
@@ -102,7 +106,7 @@ fn should_preserve_rpc_uuid_when_rejecting_an_extended_request() {
     );
 
     // Act
-    sink.reject_unqueued_frame(1, &frame).unwrap();
+    reject(&sink, &frame).unwrap();
     let response = rx.try_recv().unwrap();
     let (header, value) = decode_message(&response, u32::MAX).unwrap();
 
@@ -137,7 +141,7 @@ fn should_reject_malformed_extensions_when_transport_buffer_is_full() {
     );
 
     // Act
-    let result = sink.reject_unqueued_frame(1, &frame);
+    let result = reject(&sink, &frame);
 
     // Assert
     assert!(
@@ -176,7 +180,7 @@ fn should_answer_extended_rpc_cancellation_as_busy_when_transport_buffer_is_full
     );
 
     // Act
-    let result = sink.reject_unqueued_frame(1, &frame);
+    let result = reject(&sink, &frame);
     let response = rx.try_recv();
 
     // Assert

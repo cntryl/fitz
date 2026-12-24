@@ -15,6 +15,7 @@ use fixtures::transport::{
 };
 use futures_util::future::join_all;
 use serial_test::serial;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -26,11 +27,14 @@ const OWNER: &str = "publisher";
 /// Together they fill the room for waiting publishes faster than one could.
 const PUBLISHERS: usize = 4;
 /// Unacknowledged publishes between two requests of a publisher. Together they
-/// are smaller than the transport budget of a session, so what is refused
-/// depends on the backlog and not on how fast the broker reads.
+/// are smaller than the transport budget of a session. A publisher sends the next
+/// ones when Notice has taken these, so what is refused depends on the backlog and
+/// not on how fast the broker reads.
 const BATCH: usize = 150;
 const LARGEST_PAYLOAD: usize = 64 * 1024;
 const TIMEOUT_MS: u64 = 20_000;
+/// For filling the whole backlog, and for its delivery, on a busy machine.
+const BACKLOG_TIMEOUT_MS: u64 = 120_000;
 
 async fn connect(server: &TestServer) -> TestClient {
     TestClient::new(server.tcp_addr).await.expect("connect")
@@ -91,39 +95,50 @@ async fn publish_acknowledged(client: &mut TestClient, route: &str) -> Option<u1
     (body[0] != 0).then(|| decode_error_body(body).expect("error").0)
 }
 
-/// A publisher that had to stop.
-struct Refused {
+/// A publisher that stopped.
+struct Stopped {
     client: TestClient,
     notices: usize,
     /// The answers to its small requests for another domain.
     renewals: Vec<u8>,
 }
 
-/// Publishes batches until an acknowledged publish is refused, and renews a
-/// lease after each of them.
+/// Publishes batches until an acknowledged publish of any publisher is refused,
+/// and renews a lease after each of them. All of them stop together, because one
+/// alone can be slower than the delivery and would then never be refused.
 async fn publish_until_refused(
     mut client: TestClient,
     lease: String,
     batch: Arc<Vec<Vec<u8>>>,
-) -> Refused {
+    is_refused: Arc<AtomicBool>,
+) -> Stopped {
     let acquire = build_lease_acquire_immediate(&lease, OWNER, 300);
     let held = parse_lease_response(&ask(&mut client, &acquire).await).2;
     let token = parse_lease_token_response(&held).expect("lease");
     let renew = build_lease_renew(&lease, OWNER, token, 300);
-    let deadline = Instant::now() + Duration::from_mins(2);
-    let (mut notices, mut renewals, mut is_refused) = (0, Vec::new(), false);
-    while !is_refused {
+    let deadline = Instant::now() + Duration::from_millis(BACKLOG_TIMEOUT_MS);
+    let (mut notices, mut renewals) = (0, Vec::new());
+    while !is_refused.load(Relaxed) {
         assert!(Instant::now() < deadline, "no publish was refused");
         for frame in batch.iter() {
             let sent = client.send_frame(frame).await;
             sent.expect("the publisher is still connected");
         }
-        let answer = publish_acknowledged(&mut client, BUSY_ROUTE).await;
-        is_refused = answer == Some(notice::ERR_BUSY);
         notices += batch.len() + 1;
+        // A late answer means that Notice still has to take the batch. It handles
+        // the publish that was answered late as well.
+        while let Some(code) = publish_acknowledged(&mut client, BUSY_ROUTE).await {
+            if code == notice::ERR_BUSY {
+                is_refused.store(true, Relaxed);
+                break;
+            }
+            assert_eq!(code, notice::ERR_TIMEOUT);
+            assert!(Instant::now() < deadline, "Notice did not catch up");
+            notices += 1;
+        }
         renewals.push(parse_lease_response(&ask(&mut client, &renew).await).1);
     }
-    Refused {
+    Stopped {
         client,
         notices,
         renewals,
@@ -155,12 +170,13 @@ async fn should_lose_only_counted_notices_when_clients_publish_too_fast() {
 
     // Act
     let mut publishers = Vec::new();
+    let is_refused = Arc::new(AtomicBool::new(false));
     for number in 0..PUBLISHERS {
         let (client, lease) = (
             connect(&server).await,
             format!("lease://test/area/{number}"),
         );
-        let publisher = publish_until_refused(client, lease, batch.clone());
+        let publisher = publish_until_refused(client, lease, batch.clone(), is_refused.clone());
         publishers.push(tokio::spawn(publisher));
     }
     let query = build_lease_query("lease://test/area/0");
@@ -169,20 +185,21 @@ async fn should_lose_only_counted_notices_when_clients_publish_too_fast() {
         queries.push(parse_lease_response(&ask(&mut quiet, &query).await).1);
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    let mut refused = Vec::new();
+    let mut stopped = Vec::new();
     for publisher in publishers {
-        refused.push(publisher.await.expect("publisher"));
+        stopped.push(publisher.await.expect("publisher"));
     }
-    let notices = refused.iter().map(|publisher| publisher.notices);
+    let notices = stopped.iter().map(|publisher| publisher.notices);
     let mut expected = notices.sum::<usize>() * patterns.len();
-    while let Some(code) = publish_acknowledged(&mut refused[0].client, LAST_ROUTE).await {
+    while let Some(code) = publish_acknowledged(&mut stopped[0].client, LAST_ROUTE).await {
         assert_eq!(code, notice::ERR_BUSY);
         expected += 1;
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     // One thread delivers in publish order, so everything else has been offered
     // when this arrives.
-    let last = quiet.recv_frame(TIMEOUT_MS).await.expect("last notice");
+    let last = quiet.recv_frame(BACKLOG_TIMEOUT_MS).await;
+    let last = last.expect("last notice");
     let dropped = usize::try_from(dropped() - dropped_before).expect("drops");
     let mut received = 0;
     while received + dropped < expected && subscriber.recv_frame(TIMEOUT_MS).await.is_ok() {
@@ -190,7 +207,7 @@ async fn should_lose_only_counted_notices_when_clients_publish_too_fast() {
     }
 
     // Assert
-    let renewals = refused.iter().flat_map(|publisher| &publisher.renewals);
+    let renewals = stopped.iter().flat_map(|publisher| &publisher.renewals);
     assert!(renewals.chain(&queries).all(|status| *status == 0));
     assert_eq!(
         parse_notice_delivery(&last).expect("notice").route,

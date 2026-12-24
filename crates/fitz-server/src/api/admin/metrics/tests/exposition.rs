@@ -25,6 +25,7 @@ fn record_hand_written_counters() {
         "fitz_schedule_response_drops_total",
         "fitz_stream_notify_drops_total",
         "fitz_router_backpressure_total",
+        "fitz_transport_dropped_messages_total",
     ] {
         collector.counter_add(name, 0);
     }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::api::buffer_budget::{BrokerBudget, BufferBudget, TransportLimits};
 use crate::runtime::routing::{session_inbox_address, RouteFamily};
 use crate::runtime::SessionCloseRequest;
 use std::sync::Arc;
@@ -6,28 +7,31 @@ use std::sync::Arc;
 #[test]
 fn should_share_outbound_byte_limit_until_the_transport_releases_the_frame() {
     // Arrange
-    let shared = Arc::new(tokio::sync::Semaphore::new(16));
+    let notice = vec![0; 10 * 1024];
+    let broker = Arc::new(BrokerBudget::new(TransportLimits::new(64 * 1024, 0)));
     let (first_tx, mut first_rx) = mpsc::channel(8);
     let (second_tx, mut second_rx) = mpsc::channel(8);
-    let first = SessionOutboundSink::new(first_tx).with_buffer_budget(
-        crate::api::buffer_budget::BufferBudget::new(shared.clone(), 16),
-    );
-    let second = SessionOutboundSink::new(second_tx)
-        .with_buffer_budget(crate::api::buffer_budget::BufferBudget::new(shared, 16));
-    first.send_message(1, 504, None, &[0]).unwrap();
+    let first =
+        SessionOutboundSink::new(first_tx).with_buffer_budget(BufferBudget::new(broker.clone()));
+    let second = SessionOutboundSink::new(second_tx).with_buffer_budget(BufferBudget::new(broker));
+    first.join_family(RouteFamily::new(1));
+    second.join_family(RouteFamily::new(1));
+    first.send_message(1, 504, None, &notice.repeat(4)).unwrap();
+    second.send_message(2, 504, None, &notice).unwrap();
+    second.send_message(2, 504, None, &notice).unwrap();
 
     // Act
-    let refused = second.send_message(2, 504, None, &[0]);
+    let refused = second.send_message(2, 504, None, &notice);
     let retained = first_rx.try_recv().unwrap();
-    let still_refused = second.send_message(2, 504, None, &[0]);
+    let still_refused = second.send_message(2, 504, None, &notice);
     drop(retained);
-    let recovered = second.send_message(2, 504, None, &[0]);
+    let recovered = second.send_message(2, 504, None, &notice);
 
     // Assert
     assert!(refused.is_err());
     assert!(still_refused.is_err());
     assert!(recovered.is_ok());
-    assert_eq!(second_rx.try_recv().unwrap().len(), 16);
+    assert_eq!(std::iter::from_fn(|| second_rx.try_recv().ok()).count(), 3);
 }
 
 fn close_envelope(reason: &'static str) -> Envelope {

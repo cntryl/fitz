@@ -51,6 +51,26 @@ fn should_expose_shared_admin_observation_overload_counter() {
     assert!(recorded > before);
 }
 
+#[test]
+fn should_export_the_dropped_publishes_once_with_their_domain() {
+    // Arrange
+    let runtime = Runtime::new(Arc::new(Router::new()));
+    crate::observability::counter_inc(crate::observability::METRIC_TRANSPORT_DROPPED_MESSAGES);
+
+    // Act
+    let metrics = generate_prometheus_metrics(&runtime);
+
+    // Assert
+    let samples: Vec<_> = metrics
+        .lines()
+        .filter(|line| line.starts_with("fitz_transport_dropped_messages_total"))
+        .collect();
+    assert_eq!(samples.len(), 1, "{samples:?}");
+    let count =
+        samples[0].strip_prefix("fitz_transport_dropped_messages_total{domain=\"notice\"} ");
+    assert!(count.is_some_and(|count| count != "0"), "{samples:?}");
+}
+
 fn runtime_with_preloaded_schedule_metrics() -> Arc<Runtime> {
     let router = Arc::new(Router::new());
     let admin_read_model = crate::control::admin::read_model::AdminReadModel::new();

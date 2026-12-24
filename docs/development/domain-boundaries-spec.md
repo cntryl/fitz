@@ -325,8 +325,9 @@ subscribers, so a refused publish can be sent again without duplicates. See
 Notice does NOT guarantee:
 
 - delivery to a subscriber whose mailbox stays full
-- delivery while the byte budget that all sessions share is used up, for example
-  by several subscribers that stopped reading (see
+- delivery while the subscriber's route family or the broker holds as many
+  unwritten frames as it may, for example for several subscribers that stopped
+  reading (see
   [resource limits](../operations/resource-limits.md#transport-byte-admission))
 - delivery after disconnect
 - durable delivery

@@ -55,6 +55,9 @@ pub const METRIC_FRAMES_MALFORMED: &str = "fitz_frames_malformed_total";
 pub const METRIC_TCP_BACKPRESSURE: &str = "fitz_tcp_backpressure_total";
 pub const METRIC_WS_BACKPRESSURE: &str = "fitz_ws_backpressure_total";
 pub const METRIC_OUTBOUND_BACKPRESSURE: &str = "fitz_outbound_backpressure_total";
+/// Notice publishes that the transport dropped without an answer. Every other
+/// message that finds no room is answered or closes its session.
+pub const METRIC_TRANSPORT_DROPPED_MESSAGES: &str = "fitz_transport_dropped_messages_total";
 
 pub const METRIC_TLV_ENCODE_ERRORS: &str = "fitz_tlv_encode_errors_total";
 pub const METRIC_TLV_DECODE_ERRORS: &str = "fitz_tlv_decode_errors_total";
