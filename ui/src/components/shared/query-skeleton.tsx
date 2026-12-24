@@ -4,7 +4,7 @@ import { Block, Card, CardContent, Grid, Skeleton } from "@askrjs/themes/compone
 const rowWidths = ["74%", "56%", "65%", "48%"];
 const summaryWidths = ["55%", "65%", "75%"];
 
-function Rows({ list = false }: { list?: boolean }) {
+function Rows({ list = false }: { readonly list?: boolean }) {
   return (
     <Block direction="column" borderTop>
       <For each={rowWidths} by={(width) => width} rowDeps={[list]}>
@@ -27,7 +27,7 @@ function Rows({ list = false }: { list?: boolean }) {
   );
 }
 
-function Facts({ count }: { count: number }) {
+function Facts({ count }: { readonly count: number }) {
   return (
     <Block direction="column" gap="sm">
       <Skeleton width="9rem" height="1.25rem" />
@@ -66,7 +66,7 @@ function SummaryCards() {
 
 export type QuerySkeletonProps =
   | {
-      layout?:
+      readonly layout?:
         | "table"
         | "inventory"
         | "list"
@@ -76,7 +76,7 @@ export type QuerySkeletonProps =
         | "metrics"
         | "form";
     }
-  | { layout: "facts" | "detail"; factCount: number };
+  | { readonly layout: "facts" | "detail"; readonly factCount: number };
 
 export default function QuerySkeleton(props: QuerySkeletonProps) {
   switch (props.layout) {

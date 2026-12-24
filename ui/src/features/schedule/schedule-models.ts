@@ -1,66 +1,66 @@
 export interface ScheduleRealmSummary {
-  realm: string;
+  readonly realm: string;
 }
 
 export interface ScheduleStatsSummary {
-  ackFailuresTotal: number;
-  cancelPersistenceFailuresTotal: number;
-  createPersistenceFailuresTotal: number;
-  executionsPerMinute: number;
-  notifyFailuresTotal: number;
-  overdueNormalizationsTotal: number;
-  pendingFireClaims: number;
-  schedulesActive: number;
-  subscriptionsActive: number;
-  upsertPersistenceFailuresTotal: number;
+  readonly ackFailuresTotal: number;
+  readonly cancelPersistenceFailuresTotal: number;
+  readonly createPersistenceFailuresTotal: number;
+  readonly executionsPerMinute: number;
+  readonly notifyFailuresTotal: number;
+  readonly overdueNormalizationsTotal: number;
+  readonly pendingFireClaims: number;
+  readonly schedulesActive: number;
+  readonly subscriptionsActive: number;
+  readonly upsertPersistenceFailuresTotal: number;
 }
 
 export interface ScheduleOverview {
-  realms: ScheduleRealmSummary[];
-  stats: ScheduleStatsSummary;
+  readonly realms: readonly ScheduleRealmSummary[];
+  readonly stats: ScheduleStatsSummary;
 }
 
 export interface ScheduleRealmInventory {
-  areas: Array<{
-    area: string;
-    resources: string[];
+  readonly areas: ReadonlyArray<{
+    readonly area: string;
+    readonly resources: readonly string[];
   }>;
-  realm: string;
-  resourceCount: number;
+  readonly realm: string;
+  readonly resourceCount: number;
 }
 
 export interface ScheduleAreaInventory {
-  area: string;
-  realm: string;
-  resources: string[];
-  resourceCount: number;
+  readonly area: string;
+  readonly realm: string;
+  readonly resources: readonly string[];
+  readonly resourceCount: number;
 }
 
 export interface ScheduleResourceView {
-  detail: import("@/adapters").ScheduleResourceDetail;
-  executionObservations: import("@/adapters").ScheduleExecutionObservationList;
+  readonly detail: import("@/adapters").ScheduleResourceDetail;
+  readonly executionObservations: import("@/adapters").ScheduleExecutionObservationList;
 }
 
 export interface ScheduleOperationView {
-  executionObservations: import("@/adapters").ScheduleExecutionObservationList;
-  missedHandoffs: import("@/adapters").ScheduleMissedObservationList;
+  readonly executionObservations: import("@/adapters").ScheduleExecutionObservationList;
+  readonly missedHandoffs: import("@/adapters").ScheduleMissedObservationList;
 }
 
 export interface ScheduleExecutionObservationRequest {
-  area: string;
-  limit?: number;
-  offset?: number;
-  operation?: string;
-  realm: string;
-  resource: string;
-  routeFamily: number | string;
+  readonly area: string;
+  readonly limit?: number;
+  readonly offset?: number;
+  readonly operation?: string;
+  readonly realm: string;
+  readonly resource: string;
+  readonly routeFamily: number | string;
 }
 
 export interface ScheduleMissedObservationRequest {
-  area?: string;
-  limit?: number;
-  operation?: string;
-  realm?: string;
-  resource?: string;
-  routeFamily: number | string;
+  readonly area?: string;
+  readonly limit?: number;
+  readonly operation?: string;
+  readonly realm?: string;
+  readonly resource?: string;
+  readonly routeFamily: number | string;
 }

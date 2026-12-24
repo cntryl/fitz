@@ -12,12 +12,12 @@ import { formatUnknownError } from "@/shared/errors/format";
 import { isPresent } from "@/shared/present";
 
 export interface ScheduleRunNowDialogProps {
-  actionError?: unknown;
-  actionPending: boolean;
-  onOpenChange: (open: boolean) => void;
-  onRunAction: () => void;
-  open: boolean;
-  routeLabel: string;
+  readonly actionError?: unknown;
+  readonly actionPending: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly onRunAction: () => void;
+  readonly open: boolean;
+  readonly routeLabel: string;
 }
 
 export default function ScheduleRunNowDialog(props: ScheduleRunNowDialogProps) {

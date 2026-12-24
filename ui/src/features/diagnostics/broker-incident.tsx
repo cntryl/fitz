@@ -15,6 +15,7 @@ import { formatUnknownError } from "@/shared/errors/format";
 import { createBrokerIncidentQuery, createBrokerLanesQuery } from "./broker-incident-query";
 import { laneReasons, lanesUnderPressure } from "./broker-lanes";
 import { isPresent } from "@/shared/present";
+import type { DeepReadonly } from "@/shared/types";
 
 /** Names the part that failed and gives the broker's reason, also over older values. */
 function BrokerFailure({
@@ -23,10 +24,10 @@ function BrokerFailure({
   stale,
   title,
 }: {
-  errors: unknown[];
-  onRetry: () => void;
-  stale: boolean;
-  title: string;
+  readonly errors: readonly unknown[];
+  readonly onRetry: () => void;
+  readonly stale: boolean;
+  readonly title: string;
 }) {
   const reasons = errors
     .filter(Boolean)
@@ -48,7 +49,9 @@ function BrokerFailure({
   );
 }
 
-function BrokerLanes({ lanes }: { lanes: ReturnType<typeof lanesUnderPressure> }) {
+function BrokerLanes({
+  lanes,
+}: DeepReadonly<{ readonly lanes: ReturnType<typeof lanesUnderPressure> }>) {
   if (lanes.length === 0) return <p class="domain-muted">No broker lane is under pressure.</p>;
 
   return (

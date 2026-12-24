@@ -18,21 +18,24 @@ export type InventoryResourceEntry = Partial<
     RpcResourceEntry &
     ScheduleResourceEntry &
     StreamResourceEntry
-> & { operation?: string; resource: string };
+> & { readonly operation?: string; readonly resource: string };
 
 export interface ResourceInventoryAdapter {
-  domain: DomainId;
-  listRealms(family: string, options: ServiceRequestOptions): Promise<Array<{ realm: string }>>;
+  readonly domain: DomainId;
+  listRealms(
+    family: string,
+    options: ServiceRequestOptions,
+  ): Promise<ReadonlyArray<{ readonly realm: string }>>;
   listAreas(
     realm: string,
     family: string,
     options: ServiceRequestOptions,
-  ): Promise<Array<{ area: string }>>;
+  ): Promise<ReadonlyArray<{ readonly area: string }>>;
   listResources(
-    ref: { area: string; realm: string },
+    ref: { readonly area: string; readonly realm: string },
     family: string,
     options: ServiceRequestOptions,
-  ): Promise<InventoryResourceEntry[]>;
+  ): Promise<readonly InventoryResourceEntry[]>;
 }
 
 export const resourceInventoryAdapterRegistry = {

@@ -24,10 +24,11 @@ import TitledCell from "@/components/shared/titled-cell";
 import { currentRouteFamilySegment } from "@/shared/navigation/domains";
 import { formatDurationSeconds, formatTimestamp } from "@/shared/format";
 import { routeNames } from "@/shared/navigation/route-names";
+import type { DeepReadonly } from "@/shared/types";
 
 const RESOURCE_SCHEDULE_LIMIT = 100;
 
-function MissedRows(props: { rows: ScheduleMissedObservation[] }) {
+function MissedRows(props: DeepReadonly<{ readonly rows: readonly ScheduleMissedObservation[] }>) {
   return (
     <Show
       when={props.rows.length > 0}

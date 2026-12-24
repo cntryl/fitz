@@ -6,11 +6,11 @@ import type { DeadLetterMessage } from "@/features/queue/queue-models";
 import { formatTimestamp } from "@/shared/format";
 
 export interface QueueDeadLetterTableProps {
-  messages: DeadLetterMessage[];
-  pendingAction?: "replay" | "purge" | null;
-  pendingMessageId?: number | null;
-  onPurge?: (message: DeadLetterMessage) => void;
-  onReplay?: (message: DeadLetterMessage) => void;
+  readonly messages: readonly DeadLetterMessage[];
+  readonly pendingAction?: "replay" | "purge" | null;
+  readonly pendingMessageId?: number | null;
+  readonly onPurge?: (message: DeadLetterMessage) => void;
+  readonly onReplay?: (message: DeadLetterMessage) => void;
 }
 
 export default function QueueDeadLetterTable({

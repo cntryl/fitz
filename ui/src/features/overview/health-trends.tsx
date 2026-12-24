@@ -8,6 +8,7 @@ import { appConfig } from "@/shared/config";
 import { formatCount, formatNumber } from "@/shared/format";
 import { recordHealth, type HealthSample } from "./health-history";
 import { lastOf } from "@/shared/arrays";
+import type { DeepReadonly } from "@/shared/types";
 
 const metrics = [
   { key: "backlog", label: "Queue backlog", unit: "message" },
@@ -28,8 +29,8 @@ function TrendPlot({
   samples,
   selected,
 }: {
-  samples: readonly HealthSample[];
-  selected: () => Metric;
+  readonly samples: readonly HealthSample[];
+  readonly selected: () => Metric;
 }) {
   const metric = selected();
   const rows = samples.map((sample) => ({
@@ -72,10 +73,10 @@ function TrendPlot({
 export default function HealthTrends({
   family,
   system,
-}: {
-  family: string;
-  system: SystemOverview;
-}) {
+}: DeepReadonly<{
+  readonly family: string;
+  readonly system: SystemOverview;
+}>) {
   const history = state<readonly HealthSample[]>([]);
   const selected = state<Metric>(metrics[0]);
   const isSelected = selector(selected);

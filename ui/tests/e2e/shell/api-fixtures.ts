@@ -84,7 +84,7 @@ export const topologyApiPayload: MessagingTopology = {
   broker: {
     connections: topologyOverview.broker.connections,
     messages_per_second: topologyOverview.broker.messagesPerSecond,
-    realms: topologyOverview.broker.realms,
+    realms: [...topologyOverview.broker.realms],
     router_backpressure_total: topologyOverview.broker.routerBackpressureTotal,
     router_high_lane_backpressure_total: topologyOverview.broker.routerHighLaneBackpressureTotal,
     sessions: topologyOverview.broker.sessions,

@@ -18,8 +18,8 @@ import {
 import { createQueueResourceInflightQuery } from "@/features/queue/queue-resource-query";
 
 export interface QueueResourceMessagesProps {
-  resourceRef: QueueResourceRef;
-  scopeLabel: string;
+  readonly resourceRef: QueueResourceRef;
+  readonly scopeLabel: string;
 }
 
 /**

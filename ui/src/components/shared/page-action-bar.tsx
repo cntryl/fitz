@@ -4,16 +4,16 @@ import { Button } from "@askrjs/themes/components";
 import { hasText } from "@/shared/present";
 
 export interface PageActionItem {
-  href?: string;
-  label: string;
-  onPress?: () => void;
-  variant?: "primary" | "outline" | "ghost";
+  readonly href?: string;
+  readonly label: string;
+  readonly onPress?: () => void;
+  readonly variant?: "primary" | "outline" | "ghost";
 }
 
 export interface PageActionBarProps {
-  actions: readonly PageActionItem[];
-  description?: string;
-  label?: string;
+  readonly actions: readonly PageActionItem[];
+  readonly description?: string;
+  readonly label?: string;
 }
 
 export default function PageActionBar({

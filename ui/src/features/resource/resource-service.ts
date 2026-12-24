@@ -10,11 +10,18 @@ import {
 } from "./resource-domain-adapters";
 import type { DomainId, ResourceInventory, ResourceInventoryResource } from "./resource-models";
 import { hasText } from "@/shared/present";
+import type { Mutable } from "@/shared/types";
 
-export type InventoryScope = { realm?: string; area?: string; after?: string };
+export type InventoryScope = {
+  readonly realm?: string;
+  readonly area?: string;
+  readonly after?: string;
+};
 
-export function mapInventoryResource(entry: InventoryResourceEntry): ResourceInventoryResource {
-  const resource: ResourceInventoryResource = {
+export function mapInventoryResource(
+  entry: Readonly<InventoryResourceEntry>,
+): ResourceInventoryResource {
+  const resource: Mutable<ResourceInventoryResource> = {
     resource: entry.resource,
   };
 

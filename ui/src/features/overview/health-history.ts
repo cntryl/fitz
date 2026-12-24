@@ -1,20 +1,21 @@
 import { appendPlotRows, trimPlotRows } from "@askrjs/charts";
 import type { SystemOverview } from "@/features/system/system-models";
 import { lastOf } from "@/shared/arrays";
+import type { DeepReadonly } from "@/shared/types";
 
 export interface HealthSample {
-  family: string;
-  time: number;
-  backlog: number;
-  deadLetters: number;
-  pendingRpc: number;
-  sessions: number;
+  readonly family: string;
+  readonly time: number;
+  readonly backlog: number;
+  readonly deadLetters: number;
+  readonly pendingRpc: number;
+  readonly sessions: number;
 }
 
 export function recordHealth(
   history: readonly HealthSample[],
   family: string,
-  system: SystemOverview,
+  system: DeepReadonly<SystemOverview>,
   intervalMs: number,
 ): readonly HealthSample[] {
   const time = Date.parse(system.fetchedAt);

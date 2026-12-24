@@ -28,7 +28,7 @@ import {
 } from "@/shared/navigation/rows-request";
 import { routeNames } from "@/shared/navigation/route-names";
 
-function QueueResourceTimelineView({ resourceRef }: { resourceRef: QueueResourceRef }) {
+function QueueResourceTimelineView({ resourceRef }: { readonly resourceRef: QueueResourceRef }) {
   const timelineQuery = createQueueResourceTimelineQuery(resourceRef);
 
   return (

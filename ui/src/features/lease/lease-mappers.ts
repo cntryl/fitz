@@ -17,6 +17,7 @@ import type {
   LeaseOwnershipSearchRow,
 } from "./lease-models";
 import { hasText } from "@/shared/present";
+import type { DeepReadonly } from "@/shared/types";
 
 const MS_PER_SECOND = 1000;
 
@@ -70,13 +71,13 @@ function mapLeaseSearchAgeSeconds(acquiredAt: string | null, now = Date.now()) {
   return Math.floor((now - acquired) / MS_PER_SECOND);
 }
 
-export function mapLeaseRealmSummary(dto: RealmEntry): LeaseOverview["realms"][number] {
+export function mapLeaseRealmSummary(dto: Readonly<RealmEntry>): LeaseOverview["realms"][number] {
   return {
     realm: dto.realm,
   };
 }
 
-export function mapLeaseStats(dto: LeaseStats): LeaseStatsSummary {
+export function mapLeaseStats(dto: DeepReadonly<LeaseStats>): LeaseStatsSummary {
   return {
     acquireTimeoutsTotal: dto.acquire_timeouts_total,
     forcedReleasesTotal: dto.forced_releases_total,
@@ -88,7 +89,10 @@ export function mapLeaseStats(dto: LeaseStats): LeaseStatsSummary {
   };
 }
 
-export function mapLeaseOverview(realms: RealmEntry[], stats: LeaseStats): LeaseOverview {
+export function mapLeaseOverview(
+  realms: DeepReadonly<readonly RealmEntry[]>,
+  stats: DeepReadonly<LeaseStats>,
+): LeaseOverview {
   return {
     realms: realms.map((dto) => mapLeaseRealmSummary(dto)),
     stats: mapLeaseStats(stats),
@@ -98,7 +102,7 @@ export function mapLeaseOverview(realms: RealmEntry[], stats: LeaseStats): Lease
 export function mapLeaseAreaSummary(
   realm: string,
   area: string,
-  resources: ResourceEntry[],
+  resources: DeepReadonly<readonly ResourceEntry[]>,
 ): LeaseAreaSummary {
   return {
     area,
@@ -109,7 +113,7 @@ export function mapLeaseAreaSummary(
 
 export function mapLeaseRealmInventory(
   realm: string,
-  areas: LeaseAreaSummary[],
+  areas: readonly LeaseAreaSummary[],
 ): LeaseRealmInventory {
   return {
     realm,
@@ -120,7 +124,7 @@ export function mapLeaseRealmInventory(
 export function mapLeaseAreaResourceRows(
   realm: string,
   area: string,
-  resources: ResourceEntry[],
+  resources: DeepReadonly<readonly ResourceEntry[]>,
 ): LeaseAreaResourceRows {
   return {
     area,
@@ -130,7 +134,7 @@ export function mapLeaseAreaResourceRows(
 }
 
 export function mapLeaseOwnershipSearchRow(
-  dto: LeaseSearchItem,
+  dto: Readonly<LeaseSearchItem>,
   now = Date.now(),
 ): LeaseOwnershipSearchRow {
   return {
@@ -151,7 +155,7 @@ export function mapLeaseOwnershipSearchRow(
 }
 
 export function mapLeaseOwnershipSearchResult(
-  dto: LeaseSearchResponse,
+  dto: DeepReadonly<LeaseSearchResponse>,
   now = Date.now(),
 ): LeaseOwnershipSearchResult {
   return {

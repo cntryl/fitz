@@ -25,28 +25,28 @@ import { routeNames } from "@/shared/navigation/route-names";
 import { hasText, isPresent } from "@/shared/present";
 
 export interface DomainInventoryQuery<TInventory extends DomainResourceInventory> {
-  data?: TInventory | null;
-  error?: unknown;
-  loading?: boolean;
-  refresh: () => unknown;
-  refreshing?: boolean;
-  stale?: boolean;
+  readonly data?: TInventory | null;
+  readonly error?: unknown;
+  readonly loading?: boolean;
+  readonly refresh: () => unknown;
+  readonly refreshing?: boolean;
+  readonly stale?: boolean;
 }
 
 export interface DomainInventoryPageProps<TInventory extends DomainResourceInventory> {
-  domain: DomainSegment;
-  emptyDescription: string;
-  errorTitle: string;
-  eyebrow: string;
-  inventory: DomainInventoryQuery<TInventory>;
-  loadingDescription: string;
-  metricColumns?: readonly DomainResourceMetricColumn[];
-  refreshing?: boolean;
-  refreshLabel: string;
-  refreshingDescription: string;
-  status?: DomainHeaderProps["status"];
-  tableTitle: string;
-  title: string;
+  readonly domain: DomainSegment;
+  readonly emptyDescription: string;
+  readonly errorTitle: string;
+  readonly eyebrow: string;
+  readonly inventory: DomainInventoryQuery<TInventory>;
+  readonly loadingDescription: string;
+  readonly metricColumns?: readonly DomainResourceMetricColumn[];
+  readonly refreshing?: boolean;
+  readonly refreshLabel: string;
+  readonly refreshingDescription: string;
+  readonly status?: DomainHeaderProps["status"];
+  readonly tableTitle: string;
+  readonly title: string;
 }
 
 export default function DomainInventoryPage<TInventory extends DomainResourceInventory>({

@@ -4,16 +4,16 @@ import { hasText, isPresent } from "@/shared/present";
 type QueryHeaderStatus = NonNullable<DomainHeaderProps["status"]>;
 
 export interface QueryPresentationState {
-  data?: unknown;
-  error?: unknown;
-  loading?: boolean;
-  refreshing?: boolean;
-  stale?: boolean;
+  readonly data?: unknown;
+  readonly error?: unknown;
+  readonly loading?: boolean;
+  readonly refreshing?: boolean;
+  readonly stale?: boolean;
 }
 
 export interface QueryReadyStatus {
-  label?: string;
-  tone?: QueryHeaderStatus["tone"];
+  readonly label?: string;
+  readonly tone?: QueryHeaderStatus["tone"];
 }
 
 type QueryFreshnessStatus = NonNullable<QueryHeaderStatus["freshness"]>;

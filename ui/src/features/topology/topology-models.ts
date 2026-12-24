@@ -1,154 +1,155 @@
 import type { DiagnosticSnapshot, GlobalTroubleshootingDiagnostics } from "@/adapters";
 import type { ActiveSession } from "@/features/session/session-models";
+import type { DeepReadonly } from "@/shared/types";
 
 export type TopologyDomain = "queue" | "rpc" | "notice" | "schedule" | "stream" | "lease" | "kv";
 export type TopologyState = "quiet" | "flowing" | "pressure" | "blocked";
 export type TrendDirection = "falling" | "rising" | "stable";
 
 export interface TopologyBroker {
-  connections: number;
-  messagesPerSecond: number;
-  realms: string[];
-  routerBackpressureTotal: number;
-  routerHighLaneBackpressureTotal: number;
-  sessions: number;
-  uptimeSeconds: number;
+  readonly connections: number;
+  readonly messagesPerSecond: number;
+  readonly realms: readonly string[];
+  readonly routerBackpressureTotal: number;
+  readonly routerHighLaneBackpressureTotal: number;
+  readonly sessions: number;
+  readonly uptimeSeconds: number;
 }
 
 export interface TopologyCounter {
-  key: string;
-  label: string;
-  value: number;
+  readonly key: string;
+  readonly label: string;
+  readonly value: number;
 }
 
 export interface TopologyScope {
-  area?: string;
-  operation?: string;
-  pattern?: string;
-  realm?: string;
-  resource?: string;
-  route?: string;
-  routeFamily?: number;
-  sessionId?: string;
+  readonly area?: string;
+  readonly operation?: string;
+  readonly pattern?: string;
+  readonly realm?: string;
+  readonly resource?: string;
+  readonly route?: string;
+  readonly routeFamily?: number;
+  readonly sessionId?: string;
 }
 
 export interface TopologySessionGroup {
-  maxIdleSeconds: number;
-  messagesReceived: number;
-  messagesSent: number;
-  representativeSessions: ActiveSession[];
-  routeFamily: number;
-  sessions: number;
-  transports: string[];
+  readonly maxIdleSeconds: number;
+  readonly messagesReceived: number;
+  readonly messagesSent: number;
+  readonly representativeSessions: readonly ActiveSession[];
+  readonly routeFamily: number;
+  readonly sessions: number;
+  readonly transports: readonly string[];
 }
 
 export interface TopologyScopedResource {
-  counters: TopologyCounter[];
-  domain: TopologyDomain;
-  href: string;
-  id: string;
-  label: string;
-  scope: TopologyScope;
-  state: TopologyState;
+  readonly counters: readonly TopologyCounter[];
+  readonly domain: TopologyDomain;
+  readonly href: string;
+  readonly id: string;
+  readonly label: string;
+  readonly scope: TopologyScope;
+  readonly state: TopologyState;
 }
 
 export interface TopologyLane {
-  activityPerSecond: number;
-  consumers: number;
-  counters: TopologyCounter[];
-  diagnostics: DiagnosticSnapshot;
-  href: string;
-  id: TopologyDomain;
-  observers: number;
-  resources: TopologyScopedResource[];
-  state: TopologyState;
-  title: string;
+  readonly activityPerSecond: number;
+  readonly consumers: number;
+  readonly counters: readonly TopologyCounter[];
+  readonly diagnostics: DeepReadonly<DiagnosticSnapshot>;
+  readonly href: string;
+  readonly id: TopologyDomain;
+  readonly observers: number;
+  readonly resources: readonly TopologyScopedResource[];
+  readonly state: TopologyState;
+  readonly title: string;
 }
 
 export interface TopologyConnection {
-  counters: TopologyCounter[];
-  domain: TopologyDomain;
-  href: string;
-  id: string;
-  kind: string;
-  label: string;
-  scope: TopologyScope;
-  source: string;
-  state: TopologyState;
-  target: string;
+  readonly counters: readonly TopologyCounter[];
+  readonly domain: TopologyDomain;
+  readonly href: string;
+  readonly id: string;
+  readonly kind: string;
+  readonly label: string;
+  readonly scope: TopologyScope;
+  readonly source: string;
+  readonly state: TopologyState;
+  readonly target: string;
 }
 
 export interface TopologyConnectionPage {
-  items: TopologyConnection[];
-  limit: number;
-  total: number;
-  truncated: boolean;
+  readonly items: readonly TopologyConnection[];
+  readonly limit: number;
+  readonly total: number;
+  readonly truncated: boolean;
 }
 
 export interface MessagingTopologyOverview {
-  broker: TopologyBroker;
-  connections: TopologyConnectionPage;
-  diagnostics: GlobalTroubleshootingDiagnostics;
-  fetchedAt: string;
-  generatedAt: string;
-  lanes: TopologyLane[];
-  sessionGroups: TopologySessionGroup[];
+  readonly broker: TopologyBroker;
+  readonly connections: TopologyConnectionPage;
+  readonly diagnostics: DeepReadonly<GlobalTroubleshootingDiagnostics>;
+  readonly fetchedAt: string;
+  readonly generatedAt: string;
+  readonly lanes: readonly TopologyLane[];
+  readonly sessionGroups: readonly TopologySessionGroup[];
   /** JSON pointers, as the API gives them, to values that were not measured. */
-  unavailableFields?: readonly string[];
+  readonly unavailableFields?: readonly string[];
 }
 
 export interface TopologyTrendPoint {
-  generatedAt: string;
-  lanePressure: Partial<Record<TopologyDomain, number>>;
-  messagesPerSecond: number;
-  sessions: number;
+  readonly generatedAt: string;
+  readonly lanePressure: Partial<Readonly<Record<TopologyDomain, number>>>;
+  readonly messagesPerSecond: number;
+  readonly sessions: number;
 }
 
 export type TopologySelection =
   | {
-      counters: TopologyCounter[];
-      description: string;
-      href?: string;
-      id: string;
-      kind: "broker";
-      state: TopologyState;
-      title: string;
+      readonly counters: readonly TopologyCounter[];
+      readonly description: string;
+      readonly href?: string;
+      readonly id: string;
+      readonly kind: "broker";
+      readonly state: TopologyState;
+      readonly title: string;
     }
   | {
-      counters: TopologyCounter[];
-      description: string;
-      id: string;
-      kind: "session_group";
-      state: TopologyState;
-      title: string;
+      readonly counters: readonly TopologyCounter[];
+      readonly description: string;
+      readonly id: string;
+      readonly kind: "session_group";
+      readonly state: TopologyState;
+      readonly title: string;
     }
   | {
-      counters: TopologyCounter[];
-      description: string;
-      href: string;
-      id: string;
-      kind: "lane";
-      scope?: TopologyScope;
-      state: TopologyState;
-      title: string;
+      readonly counters: readonly TopologyCounter[];
+      readonly description: string;
+      readonly href: string;
+      readonly id: string;
+      readonly kind: "lane";
+      readonly scope?: TopologyScope;
+      readonly state: TopologyState;
+      readonly title: string;
     }
   | {
-      counters: TopologyCounter[];
-      description: string;
-      href: string;
-      id: string;
-      kind: "resource";
-      scope: TopologyScope;
-      state: TopologyState;
-      title: string;
+      readonly counters: readonly TopologyCounter[];
+      readonly description: string;
+      readonly href: string;
+      readonly id: string;
+      readonly kind: "resource";
+      readonly scope: TopologyScope;
+      readonly state: TopologyState;
+      readonly title: string;
     }
   | {
-      counters: TopologyCounter[];
-      description: string;
-      href: string;
-      id: string;
-      kind: "connection";
-      scope: TopologyScope;
-      state: TopologyState;
-      title: string;
+      readonly counters: readonly TopologyCounter[];
+      readonly description: string;
+      readonly href: string;
+      readonly id: string;
+      readonly kind: "connection";
+      readonly scope: TopologyScope;
+      readonly state: TopologyState;
+      readonly title: string;
     };

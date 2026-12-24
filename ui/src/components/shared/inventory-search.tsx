@@ -18,13 +18,13 @@ export const SEARCH_CURSOR_QUERY_PARAM = "searchCursor";
 const TYPING_PAUSE_MS = 250;
 
 export interface InventorySearchProps {
-  area?: string;
-  cursor?: string;
-  domain: DomainSegment;
-  realm?: string;
+  readonly area?: string;
+  readonly cursor?: string;
+  readonly domain: DomainSegment;
+  readonly realm?: string;
   /** With `realm` and `area`, search the operations of this resource. */
-  resource?: string;
-  text: string;
+  readonly resource?: string;
+  readonly text: string;
 }
 
 /**

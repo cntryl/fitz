@@ -10,11 +10,11 @@ import type { ActiveSession } from "@/features/session/session-models";
 import { formatNumber } from "@/shared/format";
 import { isPresent } from "@/shared/present";
 
-function countTransportKinds(sessions: ActiveSession[]) {
+function countTransportKinds(sessions: readonly ActiveSession[]) {
   return new Set(sessions.map((session) => session.transport ?? "Unknown")).size;
 }
 
-function longestIdleSeconds(sessions: ActiveSession[]) {
+function longestIdleSeconds(sessions: readonly ActiveSession[]) {
   const reported = sessions
     .map((session) => session.idleSeconds)
     .filter((idleSeconds): idleSeconds is number => idleSeconds !== undefined);

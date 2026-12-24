@@ -12,9 +12,9 @@ export default function SearchPager({
   onPage,
   search,
 }: {
-  cursor?: string;
-  onPage: SearchPageHandler;
-  search?: AdminSearchResults | null;
+  readonly cursor?: string;
+  readonly onPage: SearchPageHandler;
+  readonly search?: AdminSearchResults | null;
 }) {
   const more = (search?.domains ?? []).filter((domain) => hasText(domain.nextCursor));
 

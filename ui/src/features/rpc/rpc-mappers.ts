@@ -1,13 +1,14 @@
 import type { RealmEntry, RpcStats } from "@/adapters";
 import type { RpcOverview, RpcRealmSummary, RpcStatsSummary } from "./rpc-models";
+import type { DeepReadonly } from "@/shared/types";
 
-export function mapRpcRealm(dto: RealmEntry): RpcRealmSummary {
+export function mapRpcRealm(dto: Readonly<RealmEntry>): RpcRealmSummary {
   return {
     realm: dto.realm,
   };
 }
 
-export function mapRpcStats(dto: RpcStats): RpcStatsSummary {
+export function mapRpcStats(dto: DeepReadonly<RpcStats>): RpcStatsSummary {
   return {
     invalidSequenceErrorsDroppedTotal: dto.invalid_sequence_errors_dropped_total,
     invalidSequenceErrorsForwardedTotal: dto.invalid_sequence_errors_forwarded_total,
@@ -23,7 +24,10 @@ export function mapRpcStats(dto: RpcStats): RpcStatsSummary {
   };
 }
 
-export function mapRpcOverview(realms: RealmEntry[], stats: RpcStats): RpcOverview {
+export function mapRpcOverview(
+  realms: DeepReadonly<readonly RealmEntry[]>,
+  stats: DeepReadonly<RpcStats>,
+): RpcOverview {
   return {
     realms: realms.map((dto) => mapRpcRealm(dto)),
     stats: mapRpcStats(stats),

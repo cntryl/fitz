@@ -32,6 +32,7 @@ import {
   isDomainSegment,
 } from "@/shared/navigation/domains";
 import { hasText, isPresent } from "@/shared/present";
+import type { DeepReadonly } from "@/shared/types";
 
 type DiagnosticsTone = "danger" | "warning" | "success" | "info";
 
@@ -39,10 +40,10 @@ const RESOURCE_ENDPOINT =
   /^\/api\/v1\/(\d+)\/([a-z]+)\/realms\/([^/]+)\/areas\/([^/]+)\/resources\/([^/]+?)(?:\/operations\/([^/]+?))?(?:\/events)?$/u;
 
 type PageScope = {
-  area?: string | null;
-  operation?: string | null;
-  realm?: string | null;
-  resource?: string | null;
+  readonly area?: string | null;
+  readonly operation?: string | null;
+  readonly realm?: string | null;
+  readonly resource?: string | null;
 };
 
 /** The admin page of a domain or one of its resources, in the family that owns it. */
@@ -95,48 +96,48 @@ function endpointPageHref(endpoint: string) {
 }
 
 interface DiagnosticsConsoleProps {
-  metrics?: MetricsOverview | null;
-  metricsError?: unknown;
-  metricsLoading?: boolean;
-  onRetryMetrics?: () => void;
-  onRetryTopology?: () => void;
-  operatorLabel: string;
-  system: SystemOverview;
-  topology?: MessagingTopologyOverview | null;
-  topologyError?: unknown;
-  topologyLoading?: boolean;
+  readonly metrics?: MetricsOverview | null;
+  readonly metricsError?: unknown;
+  readonly metricsLoading?: boolean;
+  readonly onRetryMetrics?: () => void;
+  readonly onRetryTopology?: () => void;
+  readonly operatorLabel: string;
+  readonly system: SystemOverview;
+  readonly topology?: MessagingTopologyOverview | null;
+  readonly topologyError?: unknown;
+  readonly topologyLoading?: boolean;
 }
 
 interface InfrastructureRow {
-  action: string;
-  detail: string;
-  href: string;
-  signal: string;
-  value: string | number | null;
+  readonly action: string;
+  readonly detail: string;
+  readonly href: string;
+  readonly signal: string;
+  readonly value: string | number | null;
 }
 
 interface DomainInternalRow {
-  activity: number;
-  cumulativeFailures: number | null;
+  readonly activity: number;
+  readonly cumulativeFailures: number | null;
   /** Some of the counters were not measured, so the sum leaves them out. */
-  cumulativeIncomplete?: boolean;
-  domain: string;
-  href: string;
-  internals: string;
+  readonly cumulativeIncomplete?: boolean;
+  readonly domain: string;
+  readonly href: string;
+  readonly internals: string;
 }
 
 interface CapabilityRow {
-  capability: string;
-  owner: string;
-  status: "Existing API" | "Not exposed";
-  why: string;
+  readonly capability: string;
+  readonly owner: string;
+  readonly status: "Existing API" | "Not exposed";
+  readonly why: string;
 }
 
 interface MetricFamilyRow {
-  help: string;
-  name: string;
-  samples: number;
-  type: string;
+  readonly help: string;
+  readonly name: string;
+  readonly samples: number;
+  readonly type: string;
 }
 
 function severityTone(severity: string | undefined): DiagnosticsTone {
@@ -160,9 +161,9 @@ function fixedRate(value: number) {
 }
 
 function buildInfrastructureRows(
-  system: SystemOverview,
+  system: DeepReadonly<SystemOverview>,
   topologyLoading: boolean,
-  topology?: MessagingTopologyOverview | null,
+  topology?: DeepReadonly<MessagingTopologyOverview | null>,
   metrics?: MetricsOverview | null,
 ): InfrastructureRow[] {
   const missingTopology = topologyLoading ? null : "Unavailable";
@@ -232,9 +233,9 @@ function buildInfrastructureRows(
  * left out, and the sum says so; there is no sum if none was measured.
  */
 export function sumMeasured(
-  system: SystemOverview,
+  system: DeepReadonly<SystemOverview>,
   domain: string,
-  counters: Record<string, number>,
+  counters: Readonly<Record<string, number>>,
 ) {
   const measured = Object.entries(counters).filter(
     ([field]) => system.unavailableFields?.includes(`/domains/${domain}/${field}`) !== true,
@@ -247,7 +248,7 @@ export function sumMeasured(
   };
 }
 
-function buildDomainRows(system: SystemOverview): DomainInternalRow[] {
+function buildDomainRows(system: DeepReadonly<SystemOverview>): DomainInternalRow[] {
   const domains = system.domains;
 
   return [
@@ -404,7 +405,10 @@ function metricFamilyRows(metrics?: MetricsOverview | null): MetricFamilyRow[] {
   );
 }
 
-function suggestedQueriesFrom(system: SystemOverview, topology?: MessagingTopologyOverview | null) {
+function suggestedQueriesFrom(
+  system: DeepReadonly<SystemOverview>,
+  topology?: DeepReadonly<MessagingTopologyOverview | null>,
+) {
   const fromTopology = topology?.diagnostics.incident_summary.suggested_next_queries;
 
   return fromTopology && fromTopology.length > 0
@@ -412,17 +416,20 @@ function suggestedQueriesFrom(system: SystemOverview, topology?: MessagingTopolo
     : system.diagnostics.incident_summary.suggested_next_queries;
 }
 
-function hotspotsFrom(system: SystemOverview, topology?: MessagingTopologyOverview | null) {
+function hotspotsFrom(
+  system: DeepReadonly<SystemOverview>,
+  topology?: DeepReadonly<MessagingTopologyOverview | null>,
+) {
   const fromTopology = topology?.diagnostics.hotspots;
 
   return fromTopology && fromTopology.length > 0 ? fromTopology : system.diagnostics.hotspots;
 }
 
-function suggestedQueryKey(query: SuggestedQuery) {
+function suggestedQueryKey(query: DeepReadonly<SuggestedQuery>) {
   return `${query.priority}:${query.endpoint}:${query.title}`;
 }
 
-function hotspotKey(hotspot: DiagnosticHotspot) {
+function hotspotKey(hotspot: DeepReadonly<DiagnosticHotspot>) {
   return JSON.stringify([
     hotspot.domain,
     hotspot.family,
@@ -497,7 +504,7 @@ const domainColumns: readonly DataTableColumn<DomainInternalRow>[] = [
     ),
   },
 ];
-const hotspotColumns: readonly DataTableColumn<DiagnosticHotspot>[] = [
+const hotspotColumns: readonly DataTableColumn<DeepReadonly<DiagnosticHotspot>>[] = [
   {
     id: "scope",
     header: "Route",
@@ -621,7 +628,7 @@ export default function DiagnosticsConsole({
   topology,
   topologyError,
   topologyLoading = false,
-}: DiagnosticsConsoleProps) {
+}: DeepReadonly<DiagnosticsConsoleProps>) {
   const incident = topology?.diagnostics.incident_summary ?? system.diagnostics.incident_summary;
   const incidentTone = severityTone(incident.severity);
   const recommendedNextQuery =
@@ -756,7 +763,7 @@ export default function DiagnosticsConsole({
             <Show
               when={hotspots.length === 0}
               fallback={
-                <DataTable<DiagnosticHotspot>
+                <DataTable<DeepReadonly<DiagnosticHotspot>>
                   ariaLabel="Diagnostic hotspots"
                   class="diagnostics-data-table"
                   columns={hotspotColumns}

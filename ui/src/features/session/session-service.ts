@@ -13,10 +13,11 @@ import type {
   SessionState,
   SignOutResult,
 } from "./session-models";
+import type { DeepReadonly } from "@/shared/types";
 
 export type { LoginPayload, SessionState } from "./session-models";
 
-function openAdminSession(features: AdminFeaturesResponse): SessionState {
+function openAdminSession(features: DeepReadonly<AdminFeaturesResponse>): SessionState {
   return {
     authRequired: false,
     authenticated: true,

@@ -18,20 +18,21 @@ import type {
   QueueResourceSummary,
   QueueStatsSummary,
 } from "./queue-models";
+import type { DeepReadonly } from "@/shared/types";
 
 type QueueOperationalDto = {
-  complete_success_total: number;
-  enqueue_success_total: number;
-  in_rate_per_second: number;
-  messages_dead_lettered: number;
-  messages_delayed: number;
-  messages_inflight: number;
-  messages_ready: number;
-  messages_total: number;
-  oldest_backlog_age_seconds: number;
-  out_rate_per_second: number;
-  status: QueueOperationalSummary["status"];
-  subscriptions_active: number;
+  readonly complete_success_total: number;
+  readonly enqueue_success_total: number;
+  readonly in_rate_per_second: number;
+  readonly messages_dead_lettered: number;
+  readonly messages_delayed: number;
+  readonly messages_inflight: number;
+  readonly messages_ready: number;
+  readonly messages_total: number;
+  readonly oldest_backlog_age_seconds: number;
+  readonly out_rate_per_second: number;
+  readonly status: QueueOperationalSummary["status"];
+  readonly subscriptions_active: number;
 };
 
 function mapQueueOperational(dto: QueueOperationalDto): QueueOperationalSummary {
@@ -51,7 +52,7 @@ function mapQueueOperational(dto: QueueOperationalDto): QueueOperationalSummary 
   };
 }
 
-export function mapQueueDeadLetter(dto: QueueDeadLetter): DeadLetterMessage {
+export function mapQueueDeadLetter(dto: Readonly<QueueDeadLetter>): DeadLetterMessage {
   return {
     realm: dto.realm,
     area: dto.area,
@@ -64,7 +65,7 @@ export function mapQueueDeadLetter(dto: QueueDeadLetter): DeadLetterMessage {
   };
 }
 
-export function mapQueueRealm(dto: QueueRealmEntry): QueueRealmSummary {
+export function mapQueueRealm(dto: Readonly<QueueRealmEntry>): QueueRealmSummary {
   return {
     ...mapQueueOperational(dto),
     areaCount: dto.area_count,
@@ -73,7 +74,7 @@ export function mapQueueRealm(dto: QueueRealmEntry): QueueRealmSummary {
   };
 }
 
-export function mapQueueArea(dto: QueueAreaEntry): QueueAreaSummary {
+export function mapQueueArea(dto: Readonly<QueueAreaEntry>): QueueAreaSummary {
   return {
     ...mapQueueOperational(dto),
     area: dto.area,
@@ -82,7 +83,7 @@ export function mapQueueArea(dto: QueueAreaEntry): QueueAreaSummary {
   };
 }
 
-export function mapQueueResource(dto: QueueResourceEntry): QueueResourceSummary {
+export function mapQueueResource(dto: Readonly<QueueResourceEntry>): QueueResourceSummary {
   return {
     ...mapQueueOperational(dto),
     area: dto.area,
@@ -92,7 +93,7 @@ export function mapQueueResource(dto: QueueResourceEntry): QueueResourceSummary 
   };
 }
 
-export function mapQueueRealmDetail(dto: QueueRealmDetailDto): QueueRealmDetail {
+export function mapQueueRealmDetail(dto: DeepReadonly<QueueRealmDetailDto>): QueueRealmDetail {
   return {
     ...mapQueueOperational(dto),
     areaCount: dto.area_count,
@@ -103,7 +104,7 @@ export function mapQueueRealmDetail(dto: QueueRealmDetailDto): QueueRealmDetail 
   };
 }
 
-export function mapQueueAreaDetail(dto: QueueAreaDetailDto): QueueAreaDetail {
+export function mapQueueAreaDetail(dto: DeepReadonly<QueueAreaDetailDto>): QueueAreaDetail {
   return {
     ...mapQueueOperational(dto),
     area: dto.area,
@@ -113,7 +114,7 @@ export function mapQueueAreaDetail(dto: QueueAreaDetailDto): QueueAreaDetail {
   };
 }
 
-export function mapQueueStats(dto: QueueStats): QueueStatsSummary {
+export function mapQueueStats(dto: DeepReadonly<QueueStats>): QueueStatsSummary {
   return {
     inflightActive: dto.inflight_active,
     messagesDeadLettered: dto.messages_dead_lettered,
@@ -125,7 +126,10 @@ export function mapQueueStats(dto: QueueStats): QueueStatsSummary {
   };
 }
 
-export function mapQueueOverview(realms: QueueRealmEntry[], stats: QueueStats): QueueOverview {
+export function mapQueueOverview(
+  realms: DeepReadonly<readonly QueueRealmEntry[]>,
+  stats: DeepReadonly<QueueStats>,
+): QueueOverview {
   return {
     realms: realms.map((dto) => mapQueueRealm(dto)),
     stats: mapQueueStats(stats),

@@ -97,7 +97,11 @@ const noticeOperationColumns: readonly DomainOperationMetricColumn<NoticeResourc
   },
 ];
 
-function NoticeResourcePage(props: { realm: string; area: string; resource: string }) {
+function NoticeResourcePage(props: {
+  readonly realm: string;
+  readonly area: string;
+  readonly resource: string;
+}) {
   const route = currentRoute();
   const limit = parseLimit(route.query.get("limit"));
   const rowsQuery = createNoticeResourceRowsQuery({

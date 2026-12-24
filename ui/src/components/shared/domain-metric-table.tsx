@@ -13,16 +13,16 @@ import { formatDisplayValue } from "@/shared/format";
 import { hasText } from "@/shared/present";
 
 export interface DomainMetric {
-  label: string;
-  value: string | number;
-  caption?: string;
+  readonly label: string;
+  readonly value: string | number;
+  readonly caption?: string;
 }
 
 export interface DomainMetricTableProps {
-  description?: string;
-  title: string;
-  titleAs?: CardTitleHeadingTag;
-  metrics: DomainMetric[];
+  readonly description?: string;
+  readonly title: string;
+  readonly titleAs?: CardTitleHeadingTag;
+  readonly metrics: readonly DomainMetric[];
 }
 
 export default function DomainMetricTable({

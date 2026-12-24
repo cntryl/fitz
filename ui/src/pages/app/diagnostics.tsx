@@ -34,13 +34,13 @@ function DiagnosticsSearchResults({
   routeFamilyId,
   routeFamilyLabel,
 }: {
-  byId: boolean;
-  cursor?: string;
-  domain?: AdminSearchDomain;
-  onPage: SearchPageHandler;
-  query: string;
-  routeFamilyId: string;
-  routeFamilyLabel: string;
+  readonly byId: boolean;
+  readonly cursor?: string;
+  readonly domain?: AdminSearchDomain;
+  readonly onPage: SearchPageHandler;
+  readonly query: string;
+  readonly routeFamilyId: string;
+  readonly routeFamilyLabel: string;
 }) {
   const search = createAdminSearchQuery({
     cursor,
@@ -114,7 +114,7 @@ export default function DiagnosticsPage() {
     invalidate(BROKER_LANES_KEY);
   }
 
-  function submitSearch(event: Event) {
+  function submitSearch(event: Readonly<Event>) {
     event.preventDefault();
     const query = searchDraft().trim();
 
@@ -198,7 +198,7 @@ export default function DiagnosticsPage() {
                   name="diagnostics-query"
                   type="search"
                   value={() => searchDraft()}
-                  onInput={(event: Event) => {
+                  onInput={(event: Readonly<Event>) => {
                     setSearchDraft(inputValue(event));
                   }}
                 />
@@ -207,7 +207,7 @@ export default function DiagnosticsPage() {
                 <input
                   type="checkbox"
                   checked={() => idDraft()}
-                  onChange={(event: Event) => {
+                  onChange={(event: Readonly<Event>) => {
                     setIdDraft(inputChecked(event));
                   }}
                 />{" "}

@@ -4,14 +4,15 @@ import type {
   ScheduleRealmSummary,
   ScheduleStatsSummary,
 } from "./schedule-models";
+import type { DeepReadonly } from "@/shared/types";
 
-export function mapScheduleRealm(dto: RealmEntry): ScheduleRealmSummary {
+export function mapScheduleRealm(dto: Readonly<RealmEntry>): ScheduleRealmSummary {
   return {
     realm: dto.realm,
   };
 }
 
-export function mapScheduleStats(dto: ScheduleStats): ScheduleStatsSummary {
+export function mapScheduleStats(dto: DeepReadonly<ScheduleStats>): ScheduleStatsSummary {
   return {
     ackFailuresTotal: dto.ack_failures_total,
     cancelPersistenceFailuresTotal: dto.cancel_persistence_failures_total,
@@ -26,7 +27,10 @@ export function mapScheduleStats(dto: ScheduleStats): ScheduleStatsSummary {
   };
 }
 
-export function mapScheduleOverview(realms: RealmEntry[], stats: ScheduleStats): ScheduleOverview {
+export function mapScheduleOverview(
+  realms: DeepReadonly<readonly RealmEntry[]>,
+  stats: DeepReadonly<ScheduleStats>,
+): ScheduleOverview {
   return {
     realms: realms.map((dto) => mapScheduleRealm(dto)),
     stats: mapScheduleStats(stats),

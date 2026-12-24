@@ -2,6 +2,7 @@ import { createQuery, defineQuery, queryScope } from "@askrjs/askr/data";
 import { sessionService } from "./session-service";
 import type { ActiveSessionsOverview, SessionState } from "./session-models";
 import { currentRouteFamilySegment } from "@/shared/navigation/domains";
+import type { DeepReadonly } from "@/shared/types";
 
 const sessionQueries = queryScope("session");
 
@@ -12,7 +13,10 @@ export function activeSessionsQueryKey(family = currentRouteFamilySegment()) {
   return sessionQueries.key("active", family);
 }
 
-async function fetchCurrentSession(_: Record<string, never>, { signal }: { signal: AbortSignal }) {
+async function fetchCurrentSession(
+  _: Readonly<Record<string, never>>,
+  { signal }: DeepReadonly<{ readonly signal: AbortSignal }>,
+) {
   return (
     (await sessionService.getCurrentSession({ signal })) ?? {
       authRequired: true,

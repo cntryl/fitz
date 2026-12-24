@@ -25,7 +25,7 @@ const adminSearchQuery = defineQuery<AdminSearchRequest, AdminSearchResults>({
 });
 
 /** Resolves after `ms`, or rejects as soon as the request is given up. */
-function pause(ms: number, signal: AbortSignal) {
+function pause(ms: number, signal: Readonly<AbortSignal>) {
   return new Promise<void>((resolve, reject) => {
     const abort = () => {
       clearTimeout(timer);
@@ -42,7 +42,7 @@ function pause(ms: number, signal: AbortSignal) {
 
 export async function runAdminSearch(
   request: AdminSearchRequest,
-  signal: AbortSignal,
+  signal: Readonly<AbortSignal>,
 ): Promise<AdminSearchResults> {
   if (!request.query.trim() && !hasText(request.id)) {
     return {
@@ -65,7 +65,7 @@ export async function runAdminSearch(
  * A cursor in the address can belong to another family or search. The answer
  * is then the first page.
  */
-async function firstPageIfRefused(request: AdminSearchRequest, signal: AbortSignal) {
+async function firstPageIfRefused(request: AdminSearchRequest, signal: Readonly<AbortSignal>) {
   try {
     return await searchService.searchAdminState(request, { signal });
   } catch (error) {

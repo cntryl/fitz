@@ -8,14 +8,16 @@ import {
   CardTitle,
 } from "@askrjs/themes/components";
 import type { DomainLink } from "@/shared/navigation/domains";
+import type { DeepReadonly } from "@/shared/types";
 
 export interface DomainIndexProps {
-  title: string;
-  description: string;
-  links: DomainLink[];
+  readonly title: string;
+  readonly description: string;
+  readonly links: readonly DomainLink[];
 }
 
-export default function DomainIndex({ title, description, links }: DomainIndexProps) {
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- the links carry icon components, which are mutable function objects.
+export default function DomainIndex({ title, description, links }: DeepReadonly<DomainIndexProps>) {
   return (
     <Card padding="sm" variant="default">
       <CardHeader>

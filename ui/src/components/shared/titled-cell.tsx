@@ -1,9 +1,9 @@
 import { hasText } from "@/shared/present";
 export interface TitledCellProps {
-  children: unknown;
-  subtitle?: string | null;
+  readonly children: unknown;
+  readonly subtitle?: string | null;
   /** Full text on hover when the title is clamped. */
-  title?: string;
+  readonly title?: string;
 }
 
 /**

@@ -6,38 +6,39 @@ import { overviewDomainIssueDescriptors } from "@/features/overview/overview-dom
 import { formatNumber } from "@/shared/format";
 import { adminChildHref, domainLinks, type DomainSegment } from "@/shared/navigation/domains";
 import { sorted } from "@/shared/arrays";
+import type { DeepReadonly } from "@/shared/types";
 
 export type OverviewTone = "danger" | "info" | "success" | "warning";
 
 export interface OverviewIssue {
-  action: string;
-  description: string;
-  domain?: DomainSegment;
-  href: string;
-  id: string;
-  scope: string;
-  severity: DiagnosticSeverity;
-  title: string;
-  tone: OverviewTone;
+  readonly action: string;
+  readonly description: string;
+  readonly domain?: DomainSegment;
+  readonly href: string;
+  readonly id: string;
+  readonly scope: string;
+  readonly severity: DiagnosticSeverity;
+  readonly title: string;
+  readonly tone: OverviewTone;
 }
 
 export interface OverviewVital {
-  caption?: string;
-  label: string;
-  value: string;
+  readonly caption?: string;
+  readonly label: string;
+  readonly value: string;
 }
 
 export interface OverviewStatus {
-  complete: boolean;
-  generatedAt?: string;
-  issues: OverviewIssue[];
-  overall: {
-    description: string;
-    label: string;
-    title: string;
-    tone: OverviewTone;
+  readonly complete: boolean;
+  readonly generatedAt?: string;
+  readonly issues: readonly OverviewIssue[];
+  readonly overall: {
+    readonly description: string;
+    readonly label: string;
+    readonly title: string;
+    readonly tone: OverviewTone;
   };
-  vitals: OverviewVital[];
+  readonly vitals: readonly OverviewVital[];
 }
 
 const severityRank: Record<DiagnosticSeverity, number> = {
@@ -72,7 +73,11 @@ function actionForHref(href: string, domain?: DomainSegment) {
   return "Open scope";
 }
 
-function addIssue(issues: Map<string, OverviewIssue>, issue: OverviewIssue | null) {
+function addIssue(
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- this function fills the map.
+  issues: Map<string, OverviewIssue>,
+  issue: OverviewIssue | null,
+) {
   if (!issue) return;
 
   const existing = issues.get(issue.id);
@@ -85,7 +90,7 @@ function actionableSeverity(severity: DiagnosticSeverity) {
   return severityRank[severity] >= severityRank.medium;
 }
 
-function incidentIssue(summary: IncidentSummary | undefined): OverviewIssue | null {
+function incidentIssue(summary: DeepReadonly<IncidentSummary | undefined>): OverviewIssue | null {
   if (!summary || !actionableSeverity(summary.severity) || summary.status === "healthy") {
     return null;
   }
@@ -102,7 +107,7 @@ function incidentIssue(summary: IncidentSummary | undefined): OverviewIssue | nu
   };
 }
 
-function hotspotIssue(hotspot: DiagnosticHotspot): OverviewIssue | null {
+function hotspotIssue(hotspot: DeepReadonly<DiagnosticHotspot>): OverviewIssue | null {
   if (!actionableSeverity(hotspot.severity) || hotspot.current_stage === "healthy") {
     return null;
   }
@@ -129,7 +134,7 @@ function hotspotIssue(hotspot: DiagnosticHotspot): OverviewIssue | null {
   };
 }
 
-function laneIssue(lane: TopologyLane): OverviewIssue | null {
+function laneIssue(lane: DeepReadonly<TopologyLane>): OverviewIssue | null {
   if (
     lane.state !== "blocked" &&
     !(lane.state === "pressure" && actionableSeverity(lane.diagnostics.severity))
@@ -182,7 +187,7 @@ function systemIssue(
   };
 }
 
-function systemIssues(system: SystemOverview | null | undefined) {
+function systemIssues(system: DeepReadonly<SystemOverview | null | undefined>) {
   const issues = new Map<string, OverviewIssue>();
   if (!system) return issues;
 
@@ -222,8 +227,8 @@ function issueSort(left: OverviewIssue, right: OverviewIssue) {
 }
 
 function brokerVitals(
-  topology: MessagingTopologyOverview | null | undefined,
-  system: SystemOverview | null | undefined,
+  topology: DeepReadonly<MessagingTopologyOverview | null | undefined>,
+  system: DeepReadonly<SystemOverview | null | undefined>,
 ): OverviewVital[] {
   const broker = topology?.broker ?? system?.broker;
   const unavailable = topology ? topology.unavailableFields : system?.unavailableFields;
@@ -270,10 +275,10 @@ function brokerVitals(
 export function buildOverviewStatus({
   system,
   topology,
-}: {
-  system?: SystemOverview | null;
-  topology?: MessagingTopologyOverview | null;
-}): OverviewStatus {
+}: DeepReadonly<{
+  readonly system?: SystemOverview | null;
+  readonly topology?: MessagingTopologyOverview | null;
+}>): OverviewStatus {
   const issueMap = systemIssues(system);
 
   addIssue(

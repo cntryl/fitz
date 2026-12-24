@@ -9,52 +9,56 @@ import { QueryCompactEmptyState } from "./query-state";
 import { formatNumber } from "@/shared/format";
 import { inputValue } from "@/shared/form-events";
 import { sorted } from "@/shared/arrays";
+import type { RowClickEvent } from "./data-table";
 
 export type DomainDrilldownSortDirection = "asc" | "desc";
 
 export interface DomainDrilldownSortState {
-  columnId: string;
-  direction: DomainDrilldownSortDirection;
+  readonly columnId: string;
+  readonly direction: DomainDrilldownSortDirection;
 }
 
 export interface DomainDrilldownMetricColumn<Row> {
-  cell: (row: Row) => unknown;
-  header: string;
-  id: string;
+  readonly cell: (row: Row) => unknown;
+  readonly header: string;
+  readonly id: string;
   /** Secondary metrics fold into the route cell instead of forcing sideways scroll. */
-  priority?: "secondary";
+  readonly priority?: "secondary";
   /**
    * How a rollup row aggregates this column when it is not a sum: "worst" shows
    * the worst child, "earliest" the soonest. Mirrors the aggregation in
    * domain-inventory-rollup.ts.
    */
-  rollup?: "worst" | "earliest";
-  sortValue?: (row: Row) => number | null | undefined;
-  title?: (row: Row) => string | undefined;
-  width?: string;
+  readonly rollup?: "worst" | "earliest";
+  readonly sortValue?: (row: Row) => number | null | undefined;
+  readonly title?: (row: Row) => string | undefined;
+  readonly width?: string;
 }
 
 export interface DomainDrilldownTableProps<Row> {
-  emptyDescription: string;
-  id: string;
-  metricColumns?: readonly DomainDrilldownMetricColumn<Row>[];
-  onRowOpen: (row: Row) => void;
-  onSearchChange?: (value: string) => void;
-  primaryHeader: string;
-  primaryText: (row: Row) => string;
-  primaryWidth?: string;
-  rowHref: (row: Row) => string;
-  rowKey: (row: Row) => string;
-  rows: readonly Row[];
-  searchLabel?: string;
-  searchText?: (row: Row) => string;
-  searchValue?: string;
+  readonly emptyDescription: string;
+  readonly id: string;
+  readonly metricColumns?: readonly DomainDrilldownMetricColumn<Row>[];
+  readonly onRowOpen: (row: Row) => void;
+  readonly onSearchChange?: (value: string) => void;
+  readonly primaryHeader: string;
+  readonly primaryText: (row: Row) => string;
+  readonly primaryWidth?: string;
+  readonly rowHref: (row: Row) => string;
+  readonly rowKey: (row: Row) => string;
+  readonly rows: readonly Row[];
+  readonly searchLabel?: string;
+  readonly searchText?: (row: Row) => string;
+  readonly searchValue?: string;
   /** Answers the search box from the server, in place of filtering `rows`. */
-  serverSearch?: (text: string) => JSXElement;
-  title: string;
+  readonly serverSearch?: (text: string) => JSXElement;
+  readonly title: string;
 }
 
-export function DomainDrilldownMetricText(props: { children: unknown; title?: string }) {
+export function DomainDrilldownMetricText(props: {
+  readonly children: unknown;
+  readonly title?: string;
+}) {
   return (
     <Text
       as="span"
@@ -142,7 +146,7 @@ function foldedMetricText<Row>(columns: readonly DomainDrilldownMetricColumn<Row
     .join(" · ");
 }
 
-function shouldIgnoreRowClick(event: MouseEvent) {
+function shouldIgnoreRowClick(event: RowClickEvent) {
   if (event.defaultPrevented) return true;
   const target = event.target;
   return target instanceof Element && target.closest("a,button,input,select,textarea") !== null;
@@ -272,7 +276,7 @@ export default function DomainDrilldownTable<Row>({
               class="domain-inventory-search"
               type="search"
               value={searchValue}
-              onInput={(event: Event) => onSearchChange?.(inputValue(event))}
+              onInput={(event: Readonly<Event>) => onSearchChange?.(inputValue(event))}
               placeholder={serverSearch ? "Name starts with" : "Search routes"}
             />
           </div>

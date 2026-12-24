@@ -1,5 +1,6 @@
 import type { ResourceInventoryResource } from "@/features/resource/resource-models";
 import { hasText } from "@/shared/present";
+import type { Mutable } from "@/shared/types";
 
 /**
  * Any row a domain metric column can read. Resource rows carry their own values;
@@ -9,15 +10,15 @@ import { hasText } from "@/shared/present";
 export type DomainMetricRow = Partial<ResourceInventoryResource>;
 
 export interface DomainScopeRow extends DomainMetricRow {
-  area?: string;
-  areaCount?: number;
-  realm: string;
-  resourceCount: number;
+  readonly area?: string;
+  readonly areaCount?: number;
+  readonly realm: string;
+  readonly resourceCount: number;
 }
 
 export interface DomainRealmScope {
-  areas: readonly { area: string }[];
-  realm: string;
+  readonly areas: readonly { readonly area: string }[];
+  readonly realm: string;
 }
 
 type NumericField = {
@@ -95,7 +96,7 @@ function earliestNextRun(rows: readonly DomainMetricRow[]) {
  * child reported it, so a domain that reports no metrics still renders no columns.
  */
 export function aggregateDomainMetricRows(rows: readonly DomainMetricRow[]): DomainMetricRow {
-  const rollup: DomainMetricRow = {};
+  const rollup: Mutable<DomainMetricRow> = {};
 
   for (const field of SUM_FIELDS) {
     let total = 0;
@@ -153,7 +154,7 @@ function groupBy<Row>(rows: readonly Row[], key: (row: Row) => string) {
 }
 
 export function realmRollupRows(
-  rows: readonly (DomainMetricRow & { area: string; realm: string })[],
+  rows: readonly (DomainMetricRow & { readonly area: string; readonly realm: string })[],
   realms?: readonly DomainRealmScope[],
 ): DomainScopeRow[] {
   const rowsByRealm = groupBy(rows, (row) => row.realm);
@@ -176,8 +177,8 @@ export function realmRollupRows(
 }
 
 export function areaRollupRows(
-  rows: readonly (DomainMetricRow & { area: string; realm: string })[],
-  areas?: readonly { area: string }[],
+  rows: readonly (DomainMetricRow & { readonly area: string; readonly realm: string })[],
+  areas?: readonly { readonly area: string }[],
   realm?: string,
 ): DomainScopeRow[] {
   const rowsByArea = groupBy(rows, (row) => row.area);

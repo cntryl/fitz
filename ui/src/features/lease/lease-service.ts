@@ -24,7 +24,7 @@ import type {
 const INVENTORY_CONCURRENCY = 4;
 
 async function mapWithConcurrency<T, R>(
-  items: T[],
+  items: readonly T[],
   worker: (item: T) => Promise<R>,
   concurrency = 4,
 ): Promise<R[]> {

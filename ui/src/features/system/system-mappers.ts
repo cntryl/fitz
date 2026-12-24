@@ -1,6 +1,7 @@
 import type { GlobalStats } from "@/adapters";
 import type { SystemOverview } from "./system-models";
 import { isPresent } from "@/shared/present";
+import type { DeepReadonly } from "@/shared/types";
 
 function normalizeMetricsValue(value: unknown) {
   if (typeof value === "string") {
@@ -22,7 +23,10 @@ function normalizeMetricsValue(value: unknown) {
   }
 }
 
-export function mapSystemOverview(stats: GlobalStats, metricsValue: unknown): SystemOverview {
+export function mapSystemOverview(
+  stats: DeepReadonly<GlobalStats>,
+  metricsValue: unknown,
+): SystemOverview {
   const raw = normalizeMetricsValue(metricsValue);
   const lines = raw
     .split(/\r?\n/u)

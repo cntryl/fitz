@@ -28,7 +28,7 @@ import type { NoticeDeliveryRow, NoticeDeliveryRows } from "@/features/notice/no
 import { routeNames } from "@/shared/navigation/route-names";
 import { hasText, isPresent } from "@/shared/present";
 
-function countObservedSubscribers(deliveries: NoticeDeliveryRow[]) {
+function countObservedSubscribers(deliveries: readonly NoticeDeliveryRow[]) {
   return new Set(
     deliveries.map((row) => `${row.subscriptionId ?? "session"}:${row.sessionId ?? "session"}`),
   ).size;
@@ -43,7 +43,7 @@ function parseLimit(value: string | null) {
   return Math.max(1, Math.min(200, Math.floor(parsed)));
 }
 
-function NoticeDeliveryList(props: { rows: NoticeDeliveryRows["observations"] }) {
+function NoticeDeliveryList(props: { readonly rows: NoticeDeliveryRows["observations"] }) {
   return (
     <ItemGroup
       as="ul"

@@ -3,7 +3,7 @@ import { Block, Main } from "@askrjs/themes/components";
 import OperatorBreadcrumbs from "./operator-breadcrumbs";
 
 export interface DomainPageFrameProps {
-  children?: unknown;
+  readonly children?: unknown;
 }
 
 export function setPageTitle(title: string) {

@@ -75,7 +75,7 @@ function parseOffset(value: string | null) {
 }
 
 function schedulePageHref(
-  scope: { area: string; realm: string; resource: string },
+  scope: { readonly area: string; readonly realm: string; readonly resource: string },
   offset: number,
 ) {
   const href = domainResourceHref("schedule", scope);

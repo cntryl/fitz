@@ -14,18 +14,18 @@ import { formatDisplayValue } from "@/shared/format";
 import { hasText } from "@/shared/present";
 
 export interface DomainSummaryItem {
-  caption?: string;
-  label: string;
-  value: string | number;
+  readonly caption?: string;
+  readonly label: string;
+  readonly value: string | number;
 }
 
 export interface DomainSummaryStripProps {
-  ariaLabel?: string;
-  class?: string;
-  description?: string;
-  id?: string;
-  items: readonly DomainSummaryItem[];
-  title?: string;
+  readonly ariaLabel?: string;
+  readonly class?: string;
+  readonly description?: string;
+  readonly id?: string;
+  readonly items: readonly DomainSummaryItem[];
+  readonly title?: string;
 }
 
 export default function DomainSummaryStrip({

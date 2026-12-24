@@ -37,7 +37,11 @@ function decodeSegment(value: string | undefined) {
   }
 }
 
-function routeCrumbs(path: string, params: Record<string, string | undefined>, family: string) {
+function routeCrumbs(
+  path: string,
+  params: Readonly<Record<string, string | undefined>>,
+  family: string,
+) {
   const parts = path.split("/").filter(Boolean);
   const first = parts[0] ?? "";
 

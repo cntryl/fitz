@@ -63,13 +63,14 @@ export default function StreamPage() {
   const page = inventory.data;
   const title = area ? "Resource inventory" : realm ? "Areas" : "Realms";
 
-  function rowScope({ name }: StreamInventoryEntry) {
+  function rowScope({ name }: Readonly<StreamInventoryEntry>) {
     if (area) return { realm, area, resource: name };
     if (realm) return { realm, area: name };
     return { realm: name };
   }
 
-  const rowHref = (entry: StreamInventoryEntry) => domainScopeHref("stream", rowScope(entry));
+  const rowHref = (entry: Readonly<StreamInventoryEntry>) =>
+    domainScopeHref("stream", rowScope(entry));
 
   function openPage(cursor?: string) {
     const href = domainScopeHref("stream", { realm, area });
@@ -81,7 +82,7 @@ export default function StreamPage() {
     <InventorySearch area={area} cursor={searchCursor} domain="stream" realm={realm} text={text} />
   );
 
-  function openResource(event: Event) {
+  function openResource(event: Readonly<Event>) {
     event.preventDefault();
     const resource = formFields(event).get("resource");
     if (typeof resource === "string" && resource.length > 0 && !/[/*]/u.test(resource)) {

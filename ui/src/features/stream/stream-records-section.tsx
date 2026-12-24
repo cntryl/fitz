@@ -22,17 +22,17 @@ import { hasText } from "@/shared/present";
 export const DEFAULT_RECORDS_LIMIT = 50;
 
 export interface StreamRecordsScope {
-  area: string;
-  realm: string;
-  resource: string;
+  readonly area: string;
+  readonly realm: string;
+  readonly resource: string;
 }
 
 export function recordsHref(
   scope: StreamRecordsScope,
   params: {
-    discriminator?: string;
-    fromOffset: number;
-    limit: number;
+    readonly discriminator?: string;
+    readonly fromOffset: number;
+    readonly limit: number;
   },
 ) {
   const query = rowsRequestQuery();
@@ -75,10 +75,10 @@ const recordColumns: readonly DataTableColumn<StreamAdminRecord>[] = [
 ];
 
 export interface StreamRecordsSectionProps {
-  discriminator: string;
-  fromOffset: number;
-  limit: number;
-  scope: StreamRecordsScope;
+  readonly discriminator: string;
+  readonly fromOffset: number;
+  readonly limit: number;
+  readonly scope: StreamRecordsScope;
 }
 
 /**

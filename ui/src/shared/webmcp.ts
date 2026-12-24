@@ -1,24 +1,28 @@
 import { navigate } from "@askrjs/askr/router";
 import { domainHref, type DomainSegment } from "@/shared/navigation/domains";
+import type { DeepReadonly } from "@/shared/types";
 
 interface WebMCPTool {
-  name: string;
-  description: string;
-  inputSchema: {
-    type: "object";
-    properties: Record<string, unknown>;
-    required: string[];
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema: {
+    readonly type: "object";
+    readonly properties: Readonly<Record<string, unknown>>;
+    readonly required: readonly string[];
   };
-  execute: (input: Record<string, unknown>) => string;
+  readonly execute: (input: Readonly<Record<string, unknown>>) => string;
 }
 
 interface WebMCPContext {
-  registerTool: (tool: WebMCPTool, options?: { signal?: AbortSignal }) => Promise<void> | void;
-  unregisterTool?: (name: string) => Promise<void> | void;
+  readonly registerTool: (
+    tool: WebMCPTool,
+    options?: DeepReadonly<{ readonly signal?: AbortSignal }>,
+  ) => Promise<void> | void;
+  readonly unregisterTool?: (name: string) => Promise<void> | void;
 }
 
 type WebMCPDocument = Document & {
-  modelContext?: WebMCPContext;
+  readonly modelContext?: WebMCPContext;
 };
 
 export type WebMCPNavigationDestination =
@@ -55,7 +59,10 @@ export function navigationTarget(destination: WebMCPNavigationDestination, route
   return domainHref(destination, routeFamily);
 }
 
-export function registerFitzWebMCP(targetDocument: Document = document) {
+export function registerFitzWebMCP(
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- a browser document cannot be read-only.
+  targetDocument: Document = document,
+) {
   const webMCPDocument = targetDocument as WebMCPDocument;
   if (!webMCPDocument.modelContext) return null;
 

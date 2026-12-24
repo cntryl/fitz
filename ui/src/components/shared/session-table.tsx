@@ -5,7 +5,7 @@ import { QueryEmptyState } from "./query-state";
 import { hasText, isPresent } from "@/shared/present";
 
 export interface SessionTableProps {
-  sessions: ActiveSession[];
+  readonly sessions: readonly ActiveSession[];
 }
 
 function reportedText(value: string | null | undefined) {

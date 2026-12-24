@@ -62,7 +62,10 @@ function formatStateDetail(row: LeaseOwnershipSearchRow) {
   return row.state === "waiting" ? age : `${formatNumber(row.pendingWaiters)} waiters · ${age}`;
 }
 
-function LeaseOwnershipTable(props: { limit: number; rows: LeaseOwnershipSearchRow[] }) {
+function LeaseOwnershipTable(props: {
+  readonly limit: number;
+  readonly rows: readonly LeaseOwnershipSearchRow[];
+}) {
   const now = state(Date.now());
   timer(
     1000,

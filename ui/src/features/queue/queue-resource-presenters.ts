@@ -52,7 +52,7 @@ export function formatTimelineKind(kind: string) {
 
 export function formatQueueScope(
   scope: Pick<QueueResourceRef, "area" | "realm" | "resource"> & {
-    family?: number | null;
+    readonly family?: number | null;
   },
 ) {
   const base = `${scope.realm} / ${scope.area} / ${scope.resource}`;

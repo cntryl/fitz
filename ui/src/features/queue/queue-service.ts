@@ -1,4 +1,3 @@
-import type { FetchResult } from "@askrjs/fetch";
 import type { InventoryScope } from "@/features/resource/resource-service";
 import { apiParams, apiv1 } from "@/adapters";
 import {
@@ -6,6 +5,7 @@ import {
   ensureResponseOk,
   unwrapResponse,
   type ServiceRequestOptions,
+  type ServiceResponse,
 } from "@/shared/errors/api";
 import { apiRouteFamilySegment } from "@/shared/navigation/domains";
 import {
@@ -134,7 +134,7 @@ async function listInventory(
 }
 
 // Without an answer from the broker, the change may or may not have taken effect.
-function ensureDeadLetterChange<T>(response: FetchResult<T>, action: "replay" | "purge") {
+function ensureDeadLetterChange<T>(response: ServiceResponse<T>, action: "replay" | "purge") {
   if (
     !response.ok &&
     response.kind !== "http" &&

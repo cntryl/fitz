@@ -54,6 +54,7 @@ import {
 import { routeFamilyIconSlot } from "@/shared/route-family-appearance";
 import RouteFamilySelectorPage, { RouteFamilyNotFoundPage } from "./route-family";
 import { sorted } from "@/shared/arrays";
+import type { DeepReadonly } from "@/shared/types";
 
 const workspaceLinks = shellLinks.filter(
   (link) =>
@@ -80,9 +81,9 @@ function RouteFamilyMenuItem({
   href,
   onNavigate,
 }: {
-  family: RouteFamilyOption;
-  href: string;
-  onNavigate: () => void;
+  readonly family: RouteFamilyOption;
+  readonly href: string;
+  readonly onNavigate: () => void;
 }) {
   return (
     <DropdownMenuItem
@@ -104,15 +105,16 @@ function RouteFamilyMenuItem({
   );
 }
 
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- the link carries an icon component, which is a mutable function object.
 function ScopedSidebarMenuItem({
   exact,
   link,
   onNavigate,
-}: {
-  exact: boolean;
-  link: DomainLink | ShellLink;
-  onNavigate: () => void;
-}) {
+}: DeepReadonly<{
+  readonly exact: boolean;
+  readonly link: DomainLink | ShellLink;
+  readonly onNavigate: () => void;
+}>) {
   const route = currentRoute();
   const family = routeFamilyFromPath(route.path) ?? "";
   const active = isActiveShellLink(route.path, link.href, exact);
@@ -138,7 +140,7 @@ function ScopedSidebarMenuItem({
 function OperatorNavigation({
   operator,
 }: {
-  operator: ReturnType<typeof createOperatorScopeSnapshot>;
+  readonly operator: ReturnType<typeof createOperatorScopeSnapshot>;
 }) {
   const [navigationOpen, setNavigationOpen] = state(false);
   const [routeFamilyMenuOpen, setRouteFamilyMenuOpen] = state(false);
@@ -165,7 +167,7 @@ function OperatorNavigation({
       width="full"
       aria-label="Primary navigation"
       role="navigation"
-      onKeyDown={(event: KeyboardEvent) => {
+      onKeyDown={(event: Readonly<Pick<KeyboardEvent, "key">>) => {
         if (event.key === "Escape") closeMobileNavigation();
       }}
     >
@@ -280,8 +282,8 @@ function WorkspaceShell({
   children,
   operator,
 }: {
-  children?: unknown;
-  operator: ReturnType<typeof createOperatorScopeSnapshot>;
+  readonly children?: unknown;
+  readonly operator: ReturnType<typeof createOperatorScopeSnapshot>;
 }) {
   return (
     <Grid class="operator-shell-layout" gap="md" align="start">
@@ -291,7 +293,7 @@ function WorkspaceShell({
   );
 }
 
-export default function Layout({ children }: { children?: unknown }) {
+export default function Layout({ children }: { readonly children?: unknown }) {
   const route = currentRoute();
   const currentSession = createCurrentSessionQuery();
   const activeRouteFamilyId = routeFamilyFromPath(route.path) ?? "";

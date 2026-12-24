@@ -5,39 +5,39 @@ import { setPageTitle } from "./domain-page-frame";
 import { hasText } from "@/shared/present";
 
 export interface DomainHeaderProps {
-  compact?: boolean;
-  description?: string;
-  eyebrow?: string;
-  domain?: string;
-  primaryAction?: {
-    busy?: boolean;
-    disabled?: boolean;
-    icon?: unknown;
-    label: string;
-    onPress: () => void;
+  readonly compact?: boolean;
+  readonly description?: string;
+  readonly eyebrow?: string;
+  readonly domain?: string;
+  readonly primaryAction?: {
+    readonly busy?: boolean;
+    readonly disabled?: boolean;
+    readonly icon?: unknown;
+    readonly label: string;
+    readonly onPress: () => void;
   };
-  secondaryAction?: {
-    busy?: boolean;
-    disabled?: boolean;
-    icon?: unknown;
-    label: string;
-    onPress: () => void;
+  readonly secondaryAction?: {
+    readonly busy?: boolean;
+    readonly disabled?: boolean;
+    readonly icon?: unknown;
+    readonly label: string;
+    readonly onPress: () => void;
   };
-  freshness?: {
-    label: string;
-    tone?: "default" | "info" | "success" | "warning" | "danger";
+  readonly freshness?: {
+    readonly label: string;
+    readonly tone?: "default" | "info" | "success" | "warning" | "danger";
   };
-  status?: {
-    detail?: string;
-    freshness?: {
-      label: string;
-      tone?: "default" | "info" | "success" | "warning" | "danger";
+  readonly status?: {
+    readonly detail?: string;
+    readonly freshness?: {
+      readonly label: string;
+      readonly tone?: "default" | "info" | "success" | "warning" | "danger";
     };
-    label?: string;
-    tone?: "default" | "info" | "success" | "warning" | "danger";
+    readonly label?: string;
+    readonly tone?: "default" | "info" | "success" | "warning" | "danger";
   };
-  title: string;
-  onRefresh?: () => void;
+  readonly title: string;
+  readonly onRefresh?: () => void;
 }
 
 export default function DomainHeader({

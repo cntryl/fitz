@@ -13,46 +13,47 @@ import {
   TimerResetIcon,
 } from "@askrjs/lucide";
 import { hasText } from "@/shared/present";
+import type { DeepReadonly } from "@/shared/types";
 
 export type DomainSegment = "stream" | "kv" | "schedule" | "queue" | "lease" | "notice" | "rpc";
 export type GenericResourceDomainSegment = Exclude<DomainSegment, "queue">;
 
 export interface ResourceRouteScope {
-  area: string;
-  realm: string;
-  resource: string;
-  operation?: string;
+  readonly area: string;
+  readonly realm: string;
+  readonly resource: string;
+  readonly operation?: string;
 }
 
 export interface FitzRouteDisplayScope {
-  area?: string | null;
-  operation?: string | null;
-  realm?: string | null;
-  resource?: string | null;
+  readonly area?: string | null;
+  readonly operation?: string | null;
+  readonly realm?: string | null;
+  readonly resource?: string | null;
 }
 
 export interface DomainLink {
-  href: string;
-  segment: DomainSegment;
-  title: string;
-  description: string;
-  icon: typeof BoxesIcon;
+  readonly href: string;
+  readonly segment: DomainSegment;
+  readonly title: string;
+  readonly description: string;
+  readonly icon: typeof BoxesIcon;
 }
 
 export type DomainRouteScopeLevel = "realm" | "area" | "resource" | "operation";
 
 export interface DomainRouteMetadata {
-  scopeLevels: readonly DomainRouteScopeLevel[];
+  readonly scopeLevels: readonly DomainRouteScopeLevel[];
 }
 
 export interface DomainDefinition extends DomainLink {
-  routes: DomainRouteMetadata;
+  readonly routes: DomainRouteMetadata;
 }
 
 export interface ShellLink {
-  href: string;
-  title: string;
-  icon: typeof BoxesIcon;
+  readonly href: string;
+  readonly title: string;
+  readonly icon: typeof BoxesIcon;
 }
 
 export const DEFAULT_ROUTE_FAMILY_SEGMENT = "1";
@@ -136,7 +137,7 @@ export function routeSearchParams(query: RouteQuery) {
   return params;
 }
 
-export function routeFamilyLinks(route: RouteSnapshot) {
+export function routeFamilyLinks(route: DeepReadonly<RouteSnapshot>) {
   const search = routeSearchParams(route.query).toString();
   const suffix = (search ? `?${search}` : "") + (route.hash ?? "");
   return (family: string) => pathWithRouteFamily(route.path, family) + suffix;

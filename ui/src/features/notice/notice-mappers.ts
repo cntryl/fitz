@@ -17,8 +17,10 @@ import type {
   NoticeResourceOperationRow,
 } from "./notice-models";
 import { sorted } from "@/shared/arrays";
+import type { Mutable } from "@/shared/types";
+import type { DeepReadonly } from "@/shared/types";
 
-export function mapNoticeRealm(dto: RealmEntry): NoticeRealmSummary {
+export function mapNoticeRealm(dto: Readonly<RealmEntry>): NoticeRealmSummary {
   return {
     realm: dto.realm,
   };
@@ -27,7 +29,7 @@ export function mapNoticeRealm(dto: RealmEntry): NoticeRealmSummary {
 export function mapNoticeRealmAreaSummary(
   realm: string,
   area: string,
-  resources: ResourceEntry[],
+  resources: DeepReadonly<readonly ResourceEntry[]>,
 ): NoticeRealmAreaSummary {
   return {
     area,
@@ -38,7 +40,7 @@ export function mapNoticeRealmAreaSummary(
 
 export function mapNoticeRealmInventory(
   realm: string,
-  areas: NoticeRealmAreaSummary[],
+  areas: readonly NoticeRealmAreaSummary[],
 ): NoticeRealmInventory {
   return {
     realm,
@@ -49,7 +51,7 @@ export function mapNoticeRealmInventory(
 export function mapNoticeAreaResourceRows(
   realm: string,
   area: string,
-  resources: ResourceEntry[],
+  resources: DeepReadonly<readonly ResourceEntry[]>,
 ): NoticeAreaResourceRows {
   return {
     area,
@@ -58,7 +60,7 @@ export function mapNoticeAreaResourceRows(
   };
 }
 
-export function mapNoticeStats(dto: NoticeStats): NoticeStatsSummary {
+export function mapNoticeStats(dto: DeepReadonly<NoticeStats>): NoticeStatsSummary {
   return {
     publishesPerSecond: dto.publishes_per_second,
     deliveryDropsTotal: dto.delivery_drops_total,
@@ -69,7 +71,10 @@ export function mapNoticeStats(dto: NoticeStats): NoticeStatsSummary {
   };
 }
 
-export function mapNoticeOverview(realms: RealmEntry[], stats: NoticeStats): NoticeOverview {
+export function mapNoticeOverview(
+  realms: DeepReadonly<readonly RealmEntry[]>,
+  stats: DeepReadonly<NoticeStats>,
+): NoticeOverview {
   return {
     realms: realms.map((dto) => mapNoticeRealm(dto)),
     stats: mapNoticeStats(stats),
@@ -77,7 +82,7 @@ export function mapNoticeOverview(realms: RealmEntry[], stats: NoticeStats): Not
 }
 
 export function mapNoticeDeliveryRow(
-  dto: NoticeDeliveryObservation,
+  dto: Readonly<NoticeDeliveryObservation>,
 ): NoticeDeliveryRows["observations"][number] {
   return {
     area: dto.area ?? "",
@@ -94,8 +99,13 @@ export function mapNoticeDeliveryRow(
 }
 
 export function mapNoticeDeliveryRows(
-  dto: NoticeDeliveryObservationList,
-  scope: { area: string; operation: string; realm: string; resource: string },
+  dto: DeepReadonly<NoticeDeliveryObservationList>,
+  scope: {
+    readonly area: string;
+    readonly operation: string;
+    readonly realm: string;
+    readonly resource: string;
+  },
 ): NoticeDeliveryRows {
   const prefix = `notice://${scope.realm}/${scope.area}/${scope.resource}/`;
   return {
@@ -118,10 +128,13 @@ export function mapNoticeDeliveryRows(
 }
 
 export function mapNoticeResourceOperationRows(
-  dto: NoticeDeliveryObservationList,
-  scope: { area: string; realm: string; resource: string },
+  dto: DeepReadonly<NoticeDeliveryObservationList>,
+  scope: { readonly area: string; readonly realm: string; readonly resource: string },
 ): NoticeResourceOperationRows {
-  const aggregation = new Map<string, NoticeResourceOperationRow & { subscribers: Set<string> }>();
+  const aggregation = new Map<
+    string,
+    Mutable<NoticeResourceOperationRow> & { subscribers: Set<string> }
+  >();
 
   for (const observation of dto.observations) {
     if (

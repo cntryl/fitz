@@ -13,12 +13,12 @@ import { formatUnknownError } from "@/shared/errors/format";
 import { isPresent } from "@/shared/present";
 
 export interface QueueDeadLetterDialogProps {
-  actionError?: unknown;
-  actionPending: boolean;
-  confirmation: DeadLetterAction | null;
-  onOpenChange: (open: boolean) => void;
-  onRunAction: () => void;
-  scopeLabel: string;
+  readonly actionError?: unknown;
+  readonly actionPending: boolean;
+  readonly confirmation: DeadLetterAction | null;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly onRunAction: () => void;
+  readonly scopeLabel: string;
 }
 
 export function deadLetterDialogCopy(

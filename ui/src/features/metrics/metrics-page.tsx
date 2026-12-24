@@ -30,25 +30,26 @@ import { createMetricsOverviewQuery } from "@/features/metrics/metrics-query";
 import { formatNumber } from "@/shared/format";
 import { sorted } from "@/shared/arrays";
 import { inputValue } from "@/shared/form-events";
+import type { DeepReadonly } from "@/shared/types";
 
 type MetricsHeaderTone = "default" | "info" | "success" | "warning" | "danger";
 
 type MetricsSampleRow = {
-  family: string;
-  labels: string;
-  type: string;
-  value: number;
+  readonly family: string;
+  readonly labels: string;
+  readonly type: string;
+  readonly value: number;
 };
 
 interface MetricsPostureSummary {
-  label: string;
-  tone: MetricsHeaderTone;
+  readonly label: string;
+  readonly tone: MetricsHeaderTone;
 }
 
 interface MetricsShortcut {
-  label: string;
-  query: string;
-  test: (name: string) => boolean;
+  readonly label: string;
+  readonly query: string;
+  readonly test: (name: string) => boolean;
 }
 
 const metricsShortcuts: MetricsShortcut[] = [
@@ -82,11 +83,11 @@ const emptySummaryCards = {
   failures: [],
 };
 
-function buildFamilyIndex(families: MetricFamily[]) {
+function buildFamilyIndex(families: readonly MetricFamily[]) {
   return new Map(families.map((family) => [family.name, family]));
 }
 
-function observedFamilyValue(index: Map<string, MetricFamily>, name: string) {
+function observedFamilyValue(index: ReadonlyMap<string, MetricFamily>, name: string) {
   const family = index.get(name);
 
   return family !== undefined && family.samples.length > 0
@@ -94,7 +95,7 @@ function observedFamilyValue(index: Map<string, MetricFamily>, name: string) {
     : null;
 }
 
-function queueMessageCounts(index: Map<string, MetricFamily>) {
+function queueMessageCounts(index: ReadonlyMap<string, MetricFamily>) {
   return [
     { label: "Pending", name: "fitz_queue_messages_pending" },
     { label: "In flight", name: "fitz_queue_inflight_active" },
@@ -105,17 +106,17 @@ function queueMessageCounts(index: Map<string, MetricFamily>) {
   });
 }
 
-function familyValue(index: Map<string, MetricFamily>, name: string) {
+function familyValue(index: ReadonlyMap<string, MetricFamily>, name: string) {
   return observedFamilyValue(index, name) ?? "--";
 }
 
-function fixedFamilyValue(index: Map<string, MetricFamily>, name: string) {
+function fixedFamilyValue(index: ReadonlyMap<string, MetricFamily>, name: string) {
   const value = observedFamilyValue(index, name);
 
   return value === null ? "--" : value.toFixed(2);
 }
 
-function summarizeSnapshot(index: Map<string, MetricFamily>): MetricsPostureSummary {
+function summarizeSnapshot(index: ReadonlyMap<string, MetricFamily>): MetricsPostureSummary {
   const deadLetters = observedFamilyValue(index, "fitz_queue_messages_dead_lettered");
   const activitySignals = [
     { label: "queue pending", name: "fitz_queue_messages_pending" },
@@ -160,7 +161,7 @@ function summarizeSnapshot(index: Map<string, MetricFamily>): MetricsPostureSumm
   };
 }
 
-function familyCardMetrics(index: Map<string, MetricFamily>) {
+function familyCardMetrics(index: ReadonlyMap<string, MetricFamily>) {
   return {
     broker: [
       { label: "Uptime", value: familyValue(index, "fitz_uptime_seconds"), caption: "seconds" },
@@ -390,7 +391,7 @@ function familyNameMatches(familyName: string, query: string) {
   return query.length === 0 || familyName.toLowerCase().includes(query);
 }
 
-function formatLabels(labels: Record<string, string>) {
+function formatLabels(labels: Readonly<Record<string, string>>) {
   const entries = sorted(Object.entries(labels), ([left], [right]) => left.localeCompare(right));
 
   if (entries.length === 0) {
@@ -400,7 +401,7 @@ function formatLabels(labels: Record<string, string>) {
   return entries.map(([key, value]) => `${key}="${value}"`).join(", ");
 }
 
-function buildRows(families: MetricFamily[], filterValue: string): MetricsSampleRow[] {
+function buildRows(families: readonly MetricFamily[], filterValue: string): MetricsSampleRow[] {
   return families
     .filter((family) => familyNameMatches(family.name, filterValue))
     .flatMap((family) =>
@@ -413,7 +414,7 @@ function buildRows(families: MetricFamily[], filterValue: string): MetricsSample
     );
 }
 
-function buildSummaryShortcuts(families: MetricFamily[]) {
+function buildSummaryShortcuts(families: readonly MetricFamily[]) {
   return metricsShortcuts
     .map((shortcut) => ({
       label: shortcut.label,
@@ -427,11 +428,11 @@ function MetricsShortcuts({
   filterValue,
   setFilter,
   shortcutCards,
-}: {
-  filterValue: string;
-  setFilter: (value: string) => void;
-  shortcutCards: ReturnType<typeof buildSummaryShortcuts>;
-}) {
+}: DeepReadonly<{
+  readonly filterValue: string;
+  readonly setFilter: (value: string) => void;
+  readonly shortcutCards: ReturnType<typeof buildSummaryShortcuts>;
+}>) {
   return (
     <div class="metrics-shortcuts" role="group" aria-label="Metric family shortcuts">
       <For each={shortcutCards} by={(shortcut) => shortcut.label}>
@@ -512,7 +513,7 @@ function updateFilter(value: string) {
   updateRouteQuery({ q: value || null });
 }
 
-function MetricSamples({ families }: { families: MetricFamily[] }) {
+function MetricSamples({ families }: { readonly families: readonly MetricFamily[] }) {
   const filter = currentRoute().query.get("q") ?? "";
   const filterValue = filter.trim().toLowerCase();
   const sampleRows = buildRows(families, filterValue);
@@ -538,7 +539,7 @@ function MetricSamples({ families }: { families: MetricFamily[] }) {
               placeholder="Search metric families"
               type="search"
               value={filter}
-              onInput={(event: Event) => {
+              onInput={(event: Readonly<Event>) => {
                 updateFilter(inputValue(event));
               }}
             />
@@ -573,7 +574,7 @@ function MetricSamples({ families }: { families: MetricFamily[] }) {
   );
 }
 
-function MetricsPayload({ raw }: { raw: string }) {
+function MetricsPayload({ raw }: { readonly raw: string }) {
   const [open, setOpen] = state(false);
   return (
     <section class="domain-section metrics-structured-payload">

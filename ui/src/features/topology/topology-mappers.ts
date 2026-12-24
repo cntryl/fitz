@@ -26,6 +26,7 @@ import {
 import { hasText } from "@/shared/present";
 import { lastOf } from "@/shared/arrays";
 import { sorted } from "@/shared/arrays";
+import type { DeepReadonly } from "@/shared/types";
 
 const LANE_ORDER: TopologyDomain[] = [
   "queue",
@@ -66,7 +67,11 @@ export function isTopologyDomain(value: string | undefined): value is TopologyDo
   return LANE_ORDER.some((domain) => domain === value);
 }
 
-function mapCounter(counter: { key: string; label: string; value: number }): TopologyCounter {
+function mapCounter(counter: {
+  readonly key: string;
+  readonly label: string;
+  readonly value: number;
+}): TopologyCounter {
   return {
     key: counter.key,
     label: counter.label,
@@ -74,7 +79,7 @@ function mapCounter(counter: { key: string; label: string; value: number }): Top
   };
 }
 
-function mapScope(scope: TopologyScopeDto): TopologyScope {
+function mapScope(scope: Readonly<TopologyScopeDto>): TopologyScope {
   return {
     area: scope.area,
     operation: scope.operation,
@@ -87,7 +92,7 @@ function mapScope(scope: TopologyScopeDto): TopologyScope {
   };
 }
 
-function mapSession(session: SessionInfo) {
+function mapSession(session: Readonly<SessionInfo>) {
   return {
     connectedAt: session.connected_at,
     idleSeconds: session.idle_seconds,
@@ -129,7 +134,7 @@ export function topologySessionGroupSelectionId(routeFamily: number) {
   return `${selectionPrefix.sessionGroup}${routeFamily}`;
 }
 
-function domainForConnection(connection: TopologyConnectionDto): TopologyDomain {
+function domainForConnection(connection: DeepReadonly<TopologyConnectionDto>): TopologyDomain {
   if (connection.kind.startsWith("queue_")) return "queue";
   if (connection.kind.startsWith("rpc_")) return "rpc";
   if (connection.kind.startsWith("notice_")) return "notice";
@@ -166,7 +171,7 @@ export function topologyScopeHref(
 
 function mapResource(
   domain: TopologyDomain,
-  resource: TopologyLaneDto["top_scoped_resources"][number],
+  resource: DeepReadonly<TopologyLaneDto["top_scoped_resources"][number]>,
   family: string,
 ): TopologyScopedResource {
   const scope = mapScope(resource.scope);
@@ -182,7 +187,7 @@ function mapResource(
   };
 }
 
-function mapLane(lane: TopologyLaneDto, family: string): TopologyLane {
+function mapLane(lane: DeepReadonly<TopologyLaneDto>, family: string): TopologyLane {
   const domain: TopologyDomain = lane.id;
 
   return {
@@ -199,7 +204,10 @@ function mapLane(lane: TopologyLaneDto, family: string): TopologyLane {
   };
 }
 
-function mapConnection(connection: TopologyConnectionDto, family: string): TopologyConnection {
+function mapConnection(
+  connection: DeepReadonly<TopologyConnectionDto>,
+  family: string,
+): TopologyConnection {
   const domain = domainForConnection(connection);
   const scope = mapScope(connection.scope);
 
@@ -218,7 +226,7 @@ function mapConnection(connection: TopologyConnectionDto, family: string): Topol
 }
 
 export function mapMessagingTopology(
-  dto: MessagingTopology,
+  dto: DeepReadonly<MessagingTopology>,
   family = currentRouteFamilySegment(),
 ): MessagingTopologyOverview {
   return {
@@ -254,19 +262,27 @@ export function mapMessagingTopology(
   };
 }
 
-function lanePressureScore(lane: TopologyLane) {
+function lanePressureScore(lane: DeepReadonly<TopologyLane>) {
   return (
     stateRank[lane.state] * 1_000 + lane.counters.reduce((sum, counter) => sum + counter.value, 0)
   );
 }
 
-function counterScore(counters: TopologyCounter[]) {
+function counterScore(counters: readonly TopologyCounter[]) {
   return counters.reduce((sum, counter) => sum + counter.value, 0);
 }
 
 function compareTopologyPressure(
-  left: { counters: TopologyCounter[]; label?: string; state: TopologyState },
-  right: { counters: TopologyCounter[]; label?: string; state: TopologyState },
+  left: {
+    readonly counters: readonly TopologyCounter[];
+    readonly label?: string;
+    readonly state: TopologyState;
+  },
+  right: {
+    readonly counters: readonly TopologyCounter[];
+    readonly label?: string;
+    readonly state: TopologyState;
+  },
 ) {
   const rankDelta = stateRank[right.state] - stateRank[left.state];
   if (rankDelta !== 0) return rankDelta;
@@ -277,7 +293,7 @@ function compareTopologyPressure(
   return (left.label ?? "").localeCompare(right.label ?? "");
 }
 
-export function topTopologyResources(topology: MessagingTopologyOverview, limit = 6) {
+export function topTopologyResources(topology: DeepReadonly<MessagingTopologyOverview>, limit = 6) {
   const resources = topology.lanes.flatMap((lane) => lane.resources);
 
   return sorted(resources, compareTopologyPressure).slice(0, limit);
@@ -287,7 +303,9 @@ export function topologyConnectionKindLabel(kind: string) {
   return kind.split("_").join(" ");
 }
 
-export function topologyTrendPoint(topology: MessagingTopologyOverview): TopologyTrendPoint {
+export function topologyTrendPoint(
+  topology: DeepReadonly<MessagingTopologyOverview>,
+): TopologyTrendPoint {
   return {
     generatedAt: topology.generatedAt,
     lanePressure: Object.fromEntries(
@@ -299,9 +317,9 @@ export function topologyTrendPoint(topology: MessagingTopologyOverview): Topolog
 }
 
 export function appendTopologyTrendPoint(
-  history: TopologyTrendPoint[],
-  topology: MessagingTopologyOverview,
-): TopologyTrendPoint[] {
+  history: readonly TopologyTrendPoint[],
+  topology: DeepReadonly<MessagingTopologyOverview>,
+): readonly TopologyTrendPoint[] {
   const point = topologyTrendPoint(topology);
   const last = history.length > 0 ? lastOf(history) : undefined;
 
@@ -320,7 +338,7 @@ function trendFromValues(previous: number, current: number): TrendDirection {
 }
 
 export function topologyTrendDirection(
-  history: TopologyTrendPoint[],
+  history: readonly TopologyTrendPoint[],
   metric: "messagesPerSecond" | "sessions",
 ): TrendDirection {
   if (history.length < 2) return "stable";
@@ -329,7 +347,7 @@ export function topologyTrendDirection(
 }
 
 export function laneTrendDirection(
-  history: TopologyTrendPoint[],
+  history: readonly TopologyTrendPoint[],
   laneId: TopologyDomain,
 ): TrendDirection {
   if (history.length < 2) return "stable";
@@ -340,11 +358,11 @@ export function laneTrendDirection(
   );
 }
 
-function strongestLane(topology: MessagingTopologyOverview) {
+function strongestLane(topology: DeepReadonly<MessagingTopologyOverview>) {
   return topology.lanes.length > 0 ? sorted(topology.lanes, compareTopologyPressure)[0] : undefined;
 }
 
-export function defaultTopologySelectionId(topology: MessagingTopologyOverview) {
+export function defaultTopologySelectionId(topology: DeepReadonly<MessagingTopologyOverview>) {
   const bottleneckDomain = topology.diagnostics.top_bottleneck?.domain;
   const bottleneckLane = isTopologyDomain(bottleneckDomain)
     ? topology.lanes.find((lane) => lane.id === bottleneckDomain)
@@ -366,7 +384,7 @@ function selectionDescriptionForState(state: TopologyState) {
 }
 
 export function resolveTopologySelection(
-  topology: MessagingTopologyOverview,
+  topology: DeepReadonly<MessagingTopologyOverview>,
   requestedId: string | null | undefined,
 ): TopologySelection {
   const selectionId = requestedId ?? defaultTopologySelectionId(topology);

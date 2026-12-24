@@ -3,34 +3,39 @@ import type { JSXElement } from "@askrjs/askr/foundations/structures";
 import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from "@askrjs/ui";
 import { hasText } from "@/shared/present";
 
+/** What a row click needs to know about its event. */
+export type RowClickEvent = Readonly<Pick<MouseEvent, "defaultPrevented" | "target">>;
+
 export interface DataTableCellProps<Row> {
-  column: DataTableColumn<Row>;
-  row: Row;
-  rowIndex: number;
-  rowKey: string;
-  selected: false;
+  readonly column: DataTableColumn<Row>;
+  readonly row: Row;
+  readonly rowIndex: number;
+  readonly rowKey: string;
+  readonly selected: false;
 }
 
 export interface DataTableColumn<Row> {
-  cellComponent: (props: DataTableCellProps<Row>) => JSXElement | null;
-  header: JSXElement | string;
-  id: string;
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- a row may be any type, so it cannot be shown to be read-only.
+  readonly cellComponent: (props: Readonly<DataTableCellProps<Row>>) => JSXElement | null;
+  readonly header: JSXElement | string;
+  readonly id: string;
   /** Secondary columns give way to a folded detail line when the table is narrow. */
-  priority?: "secondary";
-  width?: number | string;
+  readonly priority?: "secondary";
+  readonly width?: number | string;
 }
 
 export interface DataTableProps<Row> {
-  ariaLabel: string;
-  class?: string;
-  columns: readonly DataTableColumn<Row>[];
-  dataHasMetrics?: boolean;
-  getKey: (row: Row, index: number) => string | number;
-  id?: string;
-  onRowClick?: (row: Row, rowIndex: number, rowKey: string, event: MouseEvent) => void;
-  rows: readonly Row[];
+  readonly ariaLabel: string;
+  readonly class?: string;
+  readonly columns: readonly DataTableColumn<Row>[];
+  readonly dataHasMetrics?: boolean;
+  readonly getKey: (row: Row, index: number) => string | number;
+  readonly id?: string;
+  readonly onRowClick?: (row: Row, rowIndex: number, rowKey: string, event: RowClickEvent) => void;
+  readonly rows: readonly Row[];
 }
 
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- a row may be any type, so it cannot be shown to be read-only.
 export default function DataTable<Row>({
   ariaLabel,
   class: className,
@@ -40,7 +45,7 @@ export default function DataTable<Row>({
   id,
   onRowClick,
   rows,
-}: DataTableProps<Row>) {
+}: Readonly<DataTableProps<Row>>) {
   const visibleRows = rows.length > 500 ? rows.slice(0, 500) : rows;
 
   return (
@@ -84,7 +89,7 @@ export default function DataTable<Row>({
                   data-row-key={rowKey}
                   onClick={
                     onRowClick
-                      ? (event: MouseEvent) => {
+                      ? (event: RowClickEvent) => {
                           onRowClick(row, index, rowKey, event);
                         }
                       : undefined

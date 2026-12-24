@@ -20,6 +20,7 @@ import { createRpcOperationQuery } from "@/features/rpc/rpc-query";
 import { formatDisplayValue, formatNumber, formatTimestamp } from "@/shared/format";
 import { routeNames } from "@/shared/navigation/route-names";
 import { hasText, isPresent } from "@/shared/present";
+import type { DeepReadonly } from "@/shared/types";
 
 function parseLimit(value: string | null) {
   const parsed = Number(value ?? 50);
@@ -38,7 +39,7 @@ function formatObservationState(value: string) {
     .join(" ");
 }
 
-function formatObservedAt(row: RpcCallObservation) {
+function formatObservedAt(row: Readonly<RpcCallObservation>) {
   if (hasText(row.submitted_at)) return `Submitted ${formatTimestamp(row.submitted_at)}`;
   if (hasText(row.registered_at)) return `Registered ${formatTimestamp(row.registered_at)}`;
   return "Observed at --";
@@ -73,7 +74,9 @@ const callColumns: readonly DataTableColumn<RpcCallObservation>[] = [
   },
 ];
 
-function RpcCallEvidenceList(props: { rows: RpcCallObservation[] }) {
+function RpcCallEvidenceList(
+  props: DeepReadonly<{ readonly rows: readonly RpcCallObservation[] }>,
+) {
   return (
     <DataTable<RpcCallObservation>
       ariaLabel="Live call evidence"

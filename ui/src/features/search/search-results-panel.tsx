@@ -22,14 +22,14 @@ import { describeSearch } from "./search-status";
 import { hasText } from "@/shared/present";
 
 export interface SearchResultsPanelProps {
-  cursor?: string;
-  onPage: SearchPageHandler;
-  error?: unknown;
-  loading?: boolean;
-  onRetry: () => void;
-  routeFamilyId: string;
-  routeFamilyLabel: string;
-  search?: AdminSearchResults | null;
+  readonly cursor?: string;
+  readonly onPage: SearchPageHandler;
+  readonly error?: unknown;
+  readonly loading?: boolean;
+  readonly onRetry: () => void;
+  readonly routeFamilyId: string;
+  readonly routeFamilyLabel: string;
+  readonly search?: AdminSearchResults | null;
 }
 
 function titleCase(value: string) {

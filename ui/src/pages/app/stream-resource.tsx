@@ -31,7 +31,7 @@ function RecordFilters({ scope, fromOffset, limit, discriminator }: StreamRecord
   const [limitDraft, setLimitDraft] = state(limit.toString());
   const [discriminatorDraft, setDiscriminatorDraft] = state(discriminator);
 
-  function applyFilters(event: Event) {
+  function applyFilters(event: Readonly<Event>) {
     event.preventDefault();
     navigate(
       recordsHref(scope, {
@@ -57,7 +57,7 @@ function RecordFilters({ scope, fromOffset, limit, discriminator }: StreamRecord
             min={0}
             type="number"
             value={() => fromOffsetDraft()}
-            onInput={(event: Event) => {
+            onInput={(event: Readonly<Event>) => {
               setFromOffsetDraft(inputValue(event));
             }}
           />
@@ -67,7 +67,7 @@ function RecordFilters({ scope, fromOffset, limit, discriminator }: StreamRecord
           <Input
             id="stream-discriminator"
             value={() => discriminatorDraft()}
-            onInput={(event: Event) => {
+            onInput={(event: Readonly<Event>) => {
               setDiscriminatorDraft(inputValue(event));
             }}
           />
@@ -79,7 +79,7 @@ function RecordFilters({ scope, fromOffset, limit, discriminator }: StreamRecord
             min={1}
             type="number"
             value={() => limitDraft()}
-            onInput={(event: Event) => {
+            onInput={(event: Readonly<Event>) => {
               setLimitDraft(inputValue(event));
             }}
           />

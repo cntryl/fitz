@@ -112,7 +112,7 @@ export default function Login() {
     );
   }
 
-  async function onSubmit(event: Event) {
+  async function onSubmit(event: Readonly<Event>) {
     event.preventDefault();
 
     if (signIn.pending) return;
@@ -164,7 +164,7 @@ export default function Login() {
             as="form"
             direction="column"
             gap="xl"
-            onSubmit={(event: Event) => void onSubmit(event)}
+            onSubmit={(event: Readonly<Event>) => void onSubmit(event)}
           >
             <Field>
               <Label for="username-field">Username</Label>

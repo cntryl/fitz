@@ -2,6 +2,7 @@ import type { MessagingTopologyOverview, TopologyState, TrendDirection } from ".
 import { formatFitzRoute } from "@/shared/navigation/domains";
 import { isTopologyDomain, topologyScopeHref } from "./topology-mappers";
 import { hasText } from "@/shared/present";
+import type { DeepReadonly } from "@/shared/types";
 
 export function humanizeSeconds(seconds: number) {
   if (seconds < 60) return `${seconds}s`;
@@ -15,15 +16,15 @@ export function humanizeSeconds(seconds: number) {
   return `${Math.floor(hours / 24)}d`;
 }
 
-export function incidentSeverity(topology: MessagingTopologyOverview) {
+export function incidentSeverity(topology: DeepReadonly<MessagingTopologyOverview>) {
   return topology.diagnostics.incident_summary?.severity ?? "informational";
 }
 
-export function incidentTitle(topology: MessagingTopologyOverview) {
+export function incidentTitle(topology: DeepReadonly<MessagingTopologyOverview>) {
   return topology.diagnostics.incident_summary?.title ?? "No incident detected";
 }
 
-export function incidentDescription(topology: MessagingTopologyOverview) {
+export function incidentDescription(topology: DeepReadonly<MessagingTopologyOverview>) {
   return topology.diagnostics.incident_summary?.explanation ?? "No active pressure detected.";
 }
 
@@ -52,16 +53,18 @@ export function trendLabel(direction: TrendDirection) {
 }
 
 export function scopeText(scope: {
-  domain?: string;
-  operation?: string | null;
-  realm?: string | null;
-  area?: string | null;
-  resource?: string | null;
+  readonly domain?: string;
+  readonly operation?: string | null;
+  readonly realm?: string | null;
+  readonly area?: string | null;
+  readonly resource?: string | null;
 }) {
   return hasText(scope.domain) ? formatFitzRoute(scope.domain, scope) : "";
 }
 
-export function hotspotHref(hotspot: MessagingTopologyOverview["diagnostics"]["hotspots"][number]) {
+export function hotspotHref(
+  hotspot: DeepReadonly<MessagingTopologyOverview["diagnostics"]["hotspots"][number]>,
+) {
   if (!isTopologyDomain(hotspot.domain)) {
     return null;
   }
@@ -73,6 +76,6 @@ export function hotspotHref(hotspot: MessagingTopologyOverview["diagnostics"]["h
   });
 }
 
-export function consumerTotal(topology: MessagingTopologyOverview) {
+export function consumerTotal(topology: DeepReadonly<MessagingTopologyOverview>) {
   return topology.lanes.reduce((sum, lane) => sum + lane.consumers + lane.observers, 0);
 }

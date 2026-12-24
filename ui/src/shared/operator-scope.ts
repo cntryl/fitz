@@ -6,21 +6,21 @@ const unselectedRouteFamilyId = "";
 const routeFamilyPattern = /^\d+$/u;
 
 export interface RouteFamilyOption {
-  description: string;
-  id: string;
-  label: string;
+  readonly description: string;
+  readonly id: string;
+  readonly label: string;
 }
 
 export type RouteFamilyLoadState = "loading" | "error" | "empty" | "ready";
 
 export interface OperatorScopeSnapshot {
-  retryRouteFamilies: () => void;
-  routeFamilies: RouteFamilyOption[];
-  routeFamilyError: unknown;
-  routeFamilyState: RouteFamilyLoadState;
-  routeFamiliesWildcard: boolean;
-  selectedRouteFamily: RouteFamilyOption;
-  selectedRouteFamilyId: string;
+  readonly retryRouteFamilies: () => void;
+  readonly routeFamilies: readonly RouteFamilyOption[];
+  readonly routeFamilyError: unknown;
+  readonly routeFamilyState: RouteFamilyLoadState;
+  readonly routeFamiliesWildcard: boolean;
+  readonly selectedRouteFamily: RouteFamilyOption;
+  readonly selectedRouteFamilyId: string;
 }
 
 const unselectedRouteFamily: RouteFamilyOption = {
@@ -43,7 +43,7 @@ function optionFromSessionRouteFamily(routeFamily: string, openAccess: boolean):
   };
 }
 
-function uniqueOptions(options: RouteFamilyOption[]) {
+function uniqueOptions(options: readonly RouteFamilyOption[]) {
   const seen = new Set<string>();
 
   return options.filter((option) => {
@@ -65,9 +65,9 @@ export function createOperatorScopeSnapshot(
   session: SessionState | null | undefined,
   selectedRouteFamilyId: string,
   load: {
-    error?: unknown;
-    loading?: boolean;
-    retry?: () => void;
+    readonly error?: unknown;
+    readonly loading?: boolean;
+    readonly retry?: () => void;
   } = {},
 ): OperatorScopeSnapshot {
   const openAccess = session?.authRequired === false;

@@ -26,7 +26,7 @@ function toneVariant(tone: OverviewTone) {
   return "info";
 }
 
-function OverviewStatusBand({ overview }: { overview: OverviewStatus }) {
+function OverviewStatusBand({ overview }: { readonly overview: OverviewStatus }) {
   const Icon = overview.overall.tone === "success" ? CheckCircle2Icon : CircleAlertIcon;
 
   return (
@@ -52,7 +52,7 @@ function OverviewStatusBand({ overview }: { overview: OverviewStatus }) {
   );
 }
 
-function OverviewIssues({ overview }: { overview: OverviewStatus }) {
+function OverviewIssues({ overview }: { readonly overview: OverviewStatus }) {
   return (
     <section class="domain-section overview-issues-section" aria-label="Actionable issues">
       <div class="domain-section-header">
@@ -102,7 +102,7 @@ function OverviewIssues({ overview }: { overview: OverviewStatus }) {
   );
 }
 
-function BrokerVitals({ overview }: { overview: OverviewStatus }) {
+function BrokerVitals({ overview }: { readonly overview: OverviewStatus }) {
   return (
     <section class="domain-section" aria-label="Broker vitals">
       <div class="domain-section-header">

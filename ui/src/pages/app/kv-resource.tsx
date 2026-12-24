@@ -45,15 +45,15 @@ function RowFilters({
   limit,
   transactionsRequested,
 }: {
-  scope: KvResourceScope;
-  startsWith: string;
-  limit: number;
-  transactionsRequested: boolean;
+  readonly scope: KvResourceScope;
+  readonly startsWith: string;
+  readonly limit: number;
+  readonly transactionsRequested: boolean;
 }) {
   const [startsWithDraft, setStartsWithDraft] = state(startsWith);
   const [limitDraft, setLimitDraft] = state(limit.toString());
 
-  function applyFilters(event: Event) {
+  function applyFilters(event: Readonly<Event>) {
     event.preventDefault();
     const nextLimit = parseLimit(limitDraft());
     navigate(
@@ -78,7 +78,7 @@ function RowFilters({
           <Input
             id="kv-starts-with"
             value={() => startsWithDraft()}
-            onInput={(event: Event) => {
+            onInput={(event: Readonly<Event>) => {
               setStartsWithDraft(inputValue(event));
             }}
           />
@@ -90,7 +90,7 @@ function RowFilters({
             min={1}
             type="number"
             value={() => limitDraft()}
-            onInput={(event: Event) => {
+            onInput={(event: Readonly<Event>) => {
               setLimitDraft(inputValue(event));
             }}
           />
@@ -122,7 +122,7 @@ export default function KvResourcePage() {
   const detail = detailQuery.data;
   const lookup = activeLookup();
 
-  function lookUpKey(event: Event) {
+  function lookUpKey(event: Readonly<Event>) {
     event.preventDefault();
     const key = lookupKeyDraft().trim();
 
@@ -235,7 +235,7 @@ export default function KvResourcePage() {
                       id="kv-exact-key"
                       required
                       value={() => lookupKeyDraft()}
-                      onInput={(event: Event) => {
+                      onInput={(event: Readonly<Event>) => {
                         setLookupKeyDraft(inputValue(event));
                       }}
                     />

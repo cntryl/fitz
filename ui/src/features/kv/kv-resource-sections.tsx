@@ -52,11 +52,11 @@ function bytePreviewKind(value: KvByteValue) {
 export function rowsHref(
   scope: KvResourceScope,
   params: {
-    cursor?: string | null;
-    cursorTrail?: readonly string[];
-    limit: number;
-    startsWith: string;
-    transactions?: boolean;
+    readonly cursor?: string | null;
+    readonly cursorTrail?: readonly string[];
+    readonly limit: number;
+    readonly startsWith: string;
+    readonly transactions?: boolean;
   },
 ) {
   const query = rowsRequestQuery();
@@ -97,12 +97,12 @@ const rowColumns: readonly DataTableColumn<KvCommittedPair>[] = [
 ];
 
 export interface KvRowsSectionProps {
-  cursor: string | null;
-  cursorTrail: readonly string[];
-  limit: number;
-  scope: KvResourceScope;
-  startsWith: string;
-  transactions: boolean;
+  readonly cursor: string | null;
+  readonly cursorTrail: readonly string[];
+  readonly limit: number;
+  readonly scope: KvResourceScope;
+  readonly startsWith: string;
+  readonly transactions: boolean;
 }
 
 /**
@@ -243,7 +243,7 @@ const transactionColumns: readonly DataTableColumn<KvTransaction>[] = [
   },
 ];
 
-export function KvTransactionsSection({ scope }: { scope: KvResourceScope }) {
+export function KvTransactionsSection({ scope }: { readonly scope: KvResourceScope }) {
   const query = createKvTransactionsQuery(scope);
   const transactions = query.data ?? [];
 
@@ -285,9 +285,9 @@ export function KvTransactionsSection({ scope }: { scope: KvResourceScope }) {
 }
 
 export interface KvValueLookupResultProps {
-  lookup: { key: string; keyEncoding: KvKeyEncoding };
-  routeFamily: number;
-  scope: KvResourceScope;
+  readonly lookup: { readonly key: string; readonly keyEncoding: KvKeyEncoding };
+  readonly routeFamily: number;
+  readonly scope: KvResourceScope;
 }
 
 /** Reads one exact key; rendered only once a key has been submitted. */

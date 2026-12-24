@@ -1,106 +1,107 @@
 import type { GlobalTroubleshootingDiagnostics } from "@/adapters";
+import type { DeepReadonly } from "@/shared/types";
 
 export interface BrokerStatsSummary {
-  connections: number;
-  messagesPerSecond: number;
-  realms: string[];
-  sessions: number;
-  uptimeSeconds: number;
+  readonly connections: number;
+  readonly messagesPerSecond: number;
+  readonly realms: readonly string[];
+  readonly sessions: number;
+  readonly uptimeSeconds: number;
 }
 
 export interface SystemDomainStatsSummary {
-  kv: {
-    commitsFailedTotal: number;
-    invalidTransactionRejectsTotal: number;
-    operationsPerSecond: number;
-    transactionsActive: number;
+  readonly kv: {
+    readonly commitsFailedTotal: number;
+    readonly invalidTransactionRejectsTotal: number;
+    readonly operationsPerSecond: number;
+    readonly transactionsActive: number;
   };
-  lease: {
-    acquireTimeoutsTotal: number;
-    failureTotal: number;
-    forcedReleasesTotal: number;
-    invalidTokenRejectsTotal: number;
-    leasesActive: number;
-    oldestLeaseAgeSeconds: number;
-    operationsPerSecond: number;
-    requestsTotal: number;
-    successTotal: number;
-    waiterDepth: number;
+  readonly lease: {
+    readonly acquireTimeoutsTotal: number;
+    readonly failureTotal: number;
+    readonly forcedReleasesTotal: number;
+    readonly invalidTokenRejectsTotal: number;
+    readonly leasesActive: number;
+    readonly oldestLeaseAgeSeconds: number;
+    readonly operationsPerSecond: number;
+    readonly requestsTotal: number;
+    readonly successTotal: number;
+    readonly waiterDepth: number;
   };
-  notice: {
-    deliveryDropsTotal: number;
-    failureTotal: number;
-    publishesPerSecond: number;
-    requestsTotal: number;
-    successTotal: number;
-    subscriptionsActive: number;
-    unsubscribesTotal: number;
-    wildcardLimitRejectsTotal: number;
+  readonly notice: {
+    readonly deliveryDropsTotal: number;
+    readonly failureTotal: number;
+    readonly publishesPerSecond: number;
+    readonly requestsTotal: number;
+    readonly successTotal: number;
+    readonly subscriptionsActive: number;
+    readonly unsubscribesTotal: number;
+    readonly wildcardLimitRejectsTotal: number;
   };
-  queue: {
-    inflightActive: number;
-    messagesDeadLettered: number;
-    messagesDelayed: number;
-    messagesPending: number;
-    messagesReady: number;
-    operationsPerSecond: number;
+  readonly queue: {
+    readonly inflightActive: number;
+    readonly messagesDeadLettered: number;
+    readonly messagesDelayed: number;
+    readonly messagesPending: number;
+    readonly messagesReady: number;
+    readonly operationsPerSecond: number;
   };
-  rpc: {
-    acksRejectedWrongWorkerTotal: number;
-    backpressureRejectsTotal: number;
-    duplicateCorrelationRejectsTotal: number;
-    failureTotal: number;
-    invalidSequenceErrorsDroppedTotal: number;
-    invalidSequenceErrorsForwardedTotal: number;
-    invalidSequenceResponsesTotal: number;
-    operationsPerSecond: number;
-    pendingRoutesActive: number;
-    requestTimeoutsTotal: number;
-    requestsPending: number;
-    requestsTotal: number;
-    responsesDroppedClosedCallerTotal: number;
-    responsesMissingPendingTotal: number;
-    successTotal: number;
-    wrongWorkerRejectsTotal: number;
-    workersRegistered: number;
+  readonly rpc: {
+    readonly acksRejectedWrongWorkerTotal: number;
+    readonly backpressureRejectsTotal: number;
+    readonly duplicateCorrelationRejectsTotal: number;
+    readonly failureTotal: number;
+    readonly invalidSequenceErrorsDroppedTotal: number;
+    readonly invalidSequenceErrorsForwardedTotal: number;
+    readonly invalidSequenceResponsesTotal: number;
+    readonly operationsPerSecond: number;
+    readonly pendingRoutesActive: number;
+    readonly requestTimeoutsTotal: number;
+    readonly requestsPending: number;
+    readonly requestsTotal: number;
+    readonly responsesDroppedClosedCallerTotal: number;
+    readonly responsesMissingPendingTotal: number;
+    readonly successTotal: number;
+    readonly wrongWorkerRejectsTotal: number;
+    readonly workersRegistered: number;
   };
-  schedule: {
-    ackFailuresTotal: number;
-    cancelPersistenceFailuresTotal: number;
-    createPersistenceFailuresTotal: number;
-    executionsPerMinute: number;
-    notifyFailuresTotal: number;
-    overdueNormalizationsTotal: number;
-    pendingFireClaims: number;
-    schedulesActive: number;
-    subscriptionsActive: number;
-    upsertPersistenceFailuresTotal: number;
+  readonly schedule: {
+    readonly ackFailuresTotal: number;
+    readonly cancelPersistenceFailuresTotal: number;
+    readonly createPersistenceFailuresTotal: number;
+    readonly executionsPerMinute: number;
+    readonly notifyFailuresTotal: number;
+    readonly overdueNormalizationsTotal: number;
+    readonly pendingFireClaims: number;
+    readonly schedulesActive: number;
+    readonly subscriptionsActive: number;
+    readonly upsertPersistenceFailuresTotal: number;
   };
-  stream: {
-    appendConflictsTotal: number;
-    failureTotal: number;
-    eventsTotal: number;
-    notifyDropsTotal: number;
-    operationsPerSecond: number;
-    requestsTotal: number;
-    successTotal: number;
-    streamsActive: number;
-    subscriptionsActive: number;
+  readonly stream: {
+    readonly appendConflictsTotal: number;
+    readonly failureTotal: number;
+    readonly eventsTotal: number;
+    readonly notifyDropsTotal: number;
+    readonly operationsPerSecond: number;
+    readonly requestsTotal: number;
+    readonly successTotal: number;
+    readonly streamsActive: number;
+    readonly subscriptionsActive: number;
   };
 }
 
 export interface MetricsPreview {
-  raw: string;
-  lines: string[];
-  lineCount: number;
+  readonly raw: string;
+  readonly lines: readonly string[];
+  readonly lineCount: number;
 }
 
 export interface SystemOverview {
-  broker: BrokerStatsSummary;
-  diagnostics: GlobalTroubleshootingDiagnostics;
-  domains: SystemDomainStatsSummary;
-  fetchedAt: string;
-  metrics: MetricsPreview;
+  readonly broker: BrokerStatsSummary;
+  readonly diagnostics: DeepReadonly<GlobalTroubleshootingDiagnostics>;
+  readonly domains: SystemDomainStatsSummary;
+  readonly fetchedAt: string;
+  readonly metrics: MetricsPreview;
   /** JSON pointers to stats that were not measured; their zeros mean unknown. */
-  unavailableFields?: readonly string[];
+  readonly unavailableFields?: readonly string[];
 }
