@@ -31,6 +31,8 @@ tier5_cloud_catalog = "Resource-capped cloud catalog recovery requires a disposa
 queue_pressure = "Bounded Queue diagnostic requires an explicit resource envelope"
 queue_drain_latency = "Finite Queue RESERVE and ACK timing diagnostic requires explicit invocation"
 schedule_pressure = "Forced-clock Schedule diagnostic requires an explicit resource envelope"
+tier2_subsystem_schedule_burst = "Runs due bursts at the real timer pace for up to a minute each"
+tier2_subsystem_schedule_scale = "Compares families of up to 100,000 schedules; reports live heap per schedule"
 kv_pressure = "Bounded KV cardinality diagnostic requires an explicit resource envelope"
 lease_pressure = "Bounded Lease contender diagnostic requires an explicit resource envelope"
 

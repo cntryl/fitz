@@ -1,7 +1,7 @@
 use super::model::{
-    DecodedDefinitionRow, ScheduleDefinitionData, SchedulePersistenceError, ScheduleStore,
-    BODY_PREFIX, BODY_VALUE_VERSION_V2, DEFINITION_PREFIX, DEFINITION_VALUE_VERSION_V3,
-    PENDING_FIRE_PREFIX, PENDING_FIRE_VALUE_VERSION_V3,
+    DecodedDefinitionRow, SchedulePersistenceError, ScheduleStore, BODY_PREFIX,
+    BODY_VALUE_VERSION_V2, DEFINITION_PREFIX, DEFINITION_VALUE_VERSION_V3, PENDING_FIRE_PREFIX,
+    PENDING_FIRE_VALUE_VERSION_V3,
 };
 use crate::domain::protocol::ScheduleDeliveryMode;
 use crate::domain::route_grammar::{parse_concrete_schedule_route, ConcreteScheduleRoute};
@@ -24,7 +24,7 @@ impl ScheduleStore {
             db,
             unknown_commit_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             #[cfg(test)]
-            fail_next_commit: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            commits_until_failure: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             #[cfg(test)]
             stall_next_commit: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             #[cfg(test)]
@@ -78,13 +78,11 @@ impl ScheduleStore {
 
     pub(super) fn encode_route_identity_into(
         encoder: &mut Encoder,
-        area: &str,
-        resource: &str,
-        operation: &str,
+        route: &ConcreteScheduleRoute<'_>,
     ) {
-        storage_key::encode_segment_into(encoder, area);
-        storage_key::encode_segment_into(encoder, resource);
-        encoder.encode_string_into(operation);
+        storage_key::encode_segment_into(encoder, route.area);
+        storage_key::encode_segment_into(encoder, route.resource);
+        encoder.encode_string_into(route.operation);
     }
 
     pub(super) fn decode_route_identity_from_suffix(
@@ -122,80 +120,34 @@ impl ScheduleStore {
         Ok(route)
     }
 
-    pub(super) fn encode_prefixed_route_key_from_realm(
-        realm: &str,
-        route: &str,
-        suffix_prefix: &[u8],
-    ) -> Vec<u8> {
-        let parsed = parse_concrete_schedule_route(route)
-            .expect("schedule storage key requires a concrete route");
-        Self::encode_prefixed_route_key_from_parts(
-            realm,
-            &parsed.area,
-            &parsed.resource,
-            &parsed.operation,
-            suffix_prefix,
-        )
-    }
-
-    pub(super) fn encode_prefixed_route_key_from_parts(
-        realm: &str,
-        area: &str,
-        resource: &str,
-        operation: &str,
+    pub(super) fn encode_route_key(
+        route: &ConcreteScheduleRoute<'_>,
         suffix_prefix: &[u8],
     ) -> Vec<u8> {
         let mut key = storage_key::domain_marker_encoder(
-            realm,
+            route.realm,
             DomainKeyspace::Schedule,
             suffix_prefix[0],
-            area.len() + resource.len() + operation.len() + 2,
+            route.area.len() + route.resource.len() + route.operation.len() + 2,
         );
-        Self::encode_route_identity_into(&mut key, area, resource, operation);
+        Self::encode_route_identity_into(&mut key, route);
         key.into_vec()
     }
 
-    pub(super) fn encode_prefixed_route_key(route: &str, suffix_prefix: &[u8]) -> Vec<u8> {
-        let parsed = parse_concrete_schedule_route(route)
-            .expect("schedule storage key requires a concrete route");
-        Self::encode_prefixed_route_key_from_realm(&parsed.realm, route, suffix_prefix)
-    }
-
-    pub(super) fn encode_prefixed_timed_route_key_from_realm(
-        realm: &str,
+    pub(super) fn encode_timed_route_key(
         timestamp_ms: u64,
-        route: &str,
-        suffix_prefix: &[u8],
-    ) -> Vec<u8> {
-        let parsed = parse_concrete_schedule_route(route)
-            .expect("schedule storage key requires a concrete route");
-        Self::encode_prefixed_timed_route_key_from_parts(
-            realm,
-            timestamp_ms,
-            &parsed.area,
-            &parsed.resource,
-            &parsed.operation,
-            suffix_prefix,
-        )
-    }
-
-    pub(super) fn encode_prefixed_timed_route_key_from_parts(
-        realm: &str,
-        timestamp_ms: u64,
-        area: &str,
-        resource: &str,
-        operation: &str,
+        route: &ConcreteScheduleRoute<'_>,
         suffix_prefix: &[u8],
     ) -> Vec<u8> {
         let mut key = storage_key::domain_marker_encoder(
-            realm,
+            route.realm,
             DomainKeyspace::Schedule,
             suffix_prefix[0],
-            9 + area.len() + resource.len() + operation.len() + 2,
+            9 + route.area.len() + route.resource.len() + route.operation.len() + 2,
         );
         key.encode_bytes_into(&timestamp_ms.to_be_bytes());
         key.push_separator();
-        Self::encode_route_identity_into(&mut key, area, resource, operation);
+        Self::encode_route_identity_into(&mut key, route);
         key.into_vec()
     }
 
@@ -204,25 +156,28 @@ impl ScheduleStore {
         route: &str,
         suffix_prefix: &[u8],
     ) -> Vec<u8> {
-        let parsed = parse_concrete_schedule_route(route)
+        let route = parse_concrete_schedule_route(route)
             .expect("schedule storage key requires a concrete route");
-        Self::encode_prefixed_timed_route_key_from_realm(
-            &parsed.realm,
-            timestamp_ms,
-            route,
-            suffix_prefix,
+        Self::encode_timed_route_key(timestamp_ms, &route, suffix_prefix)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn encode_definition_key(route: &str) -> Vec<u8> {
+        Self::encode_route_key(
+            &parse_concrete_schedule_route(route).expect("concrete test route"),
+            DEFINITION_PREFIX,
         )
     }
 
-    pub(crate) fn encode_definition_key(route: &str) -> Vec<u8> {
-        Self::encode_prefixed_route_key(route, DEFINITION_PREFIX)
-    }
-
+    #[cfg(test)]
     pub(crate) fn encode_body_key(route: &str) -> Vec<u8> {
-        Self::encode_prefixed_route_key(route, BODY_PREFIX)
+        Self::encode_route_key(
+            &parse_concrete_schedule_route(route).expect("concrete test route"),
+            BODY_PREFIX,
+        )
     }
 
-    /// Build a due-index key. Production only deletes due rows; this exists so
+    /// Build a due-index key. Production never writes one; this exists so
     /// tests can seed the rows an older broker leaves and assert on them.
     #[cfg(test)]
     pub(crate) fn encode_due_key(next_fire_ms: u64, route: &str) -> Vec<u8> {
@@ -429,34 +384,13 @@ impl ScheduleStore {
 
     pub(super) fn put_definition_metadata(
         txn: &mut cntryl_midge::Transaction,
-        route: &str,
+        route: &ConcreteScheduleRoute<'_>,
         next_fire_ms: u64,
         last_fire_ms: Option<u64>,
         executions_total: u64,
     ) -> Result<(), String> {
         txn.put(
-            Self::encode_definition_key(route),
-            Self::encode_definition_metadata_value(next_fire_ms, last_fire_ms, executions_total),
-            None,
-        )
-        .map_err(|e| format!("put schedule definition failed: {e:?}"))
-    }
-
-    pub(super) fn put_definition_metadata_from_parts(
-        txn: &mut cntryl_midge::Transaction,
-        route_parts: &ConcreteScheduleRoute,
-        next_fire_ms: u64,
-        last_fire_ms: Option<u64>,
-        executions_total: u64,
-    ) -> Result<(), String> {
-        txn.put(
-            Self::encode_prefixed_route_key_from_parts(
-                &route_parts.realm,
-                &route_parts.area,
-                &route_parts.resource,
-                &route_parts.operation,
-                DEFINITION_PREFIX,
-            ),
+            Self::encode_route_key(route, DEFINITION_PREFIX),
             Self::encode_definition_metadata_value(next_fire_ms, last_fire_ms, executions_total),
             None,
         )
@@ -465,37 +399,16 @@ impl ScheduleStore {
 
     pub(super) fn put_definition_body(
         txn: &mut cntryl_midge::Transaction,
-        route: &str,
+        route: &ConcreteScheduleRoute<'_>,
         cron: &str,
         delivery_mode: ScheduleDeliveryMode,
         payload: &Bytes,
     ) -> Result<(), String> {
         txn.put(
-            Self::encode_body_key(route),
+            Self::encode_route_key(route, BODY_PREFIX),
             Self::encode_definition_body_value(cron, delivery_mode, payload),
             None,
         )
         .map_err(|e| format!("put schedule body failed: {e:?}"))
-    }
-
-    pub(super) fn put_schedule_definition(
-        txn: &mut cntryl_midge::Transaction,
-        route: &str,
-        definition: &ScheduleDefinitionData<'_>,
-    ) -> Result<(), String> {
-        Self::put_definition_metadata(
-            txn,
-            route,
-            definition.next_fire_ms,
-            definition.last_fire_ms,
-            definition.executions_total,
-        )?;
-        Self::put_definition_body(
-            txn,
-            route,
-            definition.cron,
-            definition.delivery_mode,
-            definition.payload,
-        )
     }
 }

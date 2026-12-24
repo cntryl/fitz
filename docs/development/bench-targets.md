@@ -53,6 +53,9 @@ Targets requiring explicit setup:
   resource envelope.
 - `queue_drain_latency`: use `cargo bench -p fitz-e2e --bench queue_drain_latency` with an
   explicit invocation and finite reserve and acknowledgement workload.
+- `tier2_subsystem_schedule_burst` and `tier2_subsystem_schedule_scale`: run
+  `cargo bench -p fitz-schedule --bench tier2_subsystem_schedule_burst`. No
+  workflow runs these two. See [Schedule benchmarks](#schedule-benchmarks).
 - `schedule_pressure`: use `cargo bench -p fitz-e2e --bench schedule_pressure` with an
   explicit resource envelope.
 - `kv_pressure`: use `cargo bench -p fitz-e2e --bench kv_pressure` with an explicit
@@ -66,3 +69,25 @@ payload filled with zero-length unknown entries at both the minimum configured
 frame limit and the 1 MiB default limit. It also measures validation of the
 maximum representable CONNECT capability list, plus construction and framing
 of a default-limit extension payload with an explicit allocation budget.
+
+## Schedule benchmarks
+
+A due scan claims at most 32 schedules, however many are due. The
+`tier2_subsystem_schedule_scan` target and the `claim_due` and `ack_claims`
+workloads of `tier2_subsystem_schedule_fire` therefore report the cost per claim
+or acknowledgement that they performed. Until 0.5.4 they divided by the number
+of schedules in the family or the number that were due, which made a claim look
+up to 31 times cheaper. Do not compare results across that change.
+
+- `tier2_subsystem_schedule_burst` makes 1,000, 10,000 and 100,000 schedules due
+  at once and scans at the production pace of one timer tick per 250 ms. It
+  reports the time from the first notification to the last, and how many
+  occurrences were not delivered within a minute, which is when every-minute
+  schedules start to skip. A broker limited to one batch per tick fires 128 a
+  second: 1,000 schedules then take 8 seconds, and 2,320 of 10,000 are not
+  delivered. It also measures disconnects while many single-delivery schedules
+  keep a round-robin position.
+- `tier2_subsystem_schedule_scale` measures single creates and cancels, startup
+  with and without overdue schedules, and live heap per schedule, in families of
+  up to 100,000 schedules. A cost that grows with the family shows as a lower
+  rate at the larger sizes.

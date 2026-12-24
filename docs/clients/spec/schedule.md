@@ -35,7 +35,6 @@ Schedule client sees most:
   rejects.
 - 7004 `REGISTRATION_LIMIT` when a SUBSCRIBE would exceed 128 wildcard or
   1,024 total registrations for the session. The wildcard check runs first.
-- 7052 `DEFINITION_LIMIT` when CREATE would exceed the definition cap.
 - 7050 `SCHEDULE_NOT_FOUND` for CANCEL or RUN on an unknown definition.
 - 7001 `UNAUTHORIZED`, 7005 `BUSY` (never accepted, safe to resend), and 7007
   `TIMEOUT` (accepted, outcome unknown) are raised by ingress before the
@@ -76,7 +75,14 @@ Response (error=1):
 - Delivery mode is required. Unknown values are rejected with 7054 `INVALID_DELIVERY_MODE`.
 - `broadcast` attempts every connected matching registration. `single` fairly
   rotates one accepted live handoff across matching registrations for the
-  concrete fired route.
+  concrete fired route. See [the execution model](#execution-model-notification-only)
+  for how the rotation handles registrations that come and go.
+- There is no limit on the number of definitions. Each one takes broker memory
+  and storage, so a client that creates schedules in a loop has to limit itself.
+- A definition must fit a LIST page of its own, with a continuation: 51 bytes,
+  the cron, the payload and twice the route may take at most 65,535 bytes. A
+  larger one is rejected with 7008 `BAD_REQUEST`. Sending a stored definition
+  again unchanged is always accepted.
 - Both modes are ephemeral downstream delivery. No match or all rejected
   handoffs still complete the occurrence without backlog or retry.
 - An invalid cron expression is rejected with 7051 `INVALID_CRON`
@@ -150,7 +156,9 @@ Response (error):
   last.
 - A continuation resumes after the route it names even if that schedule has
   since been cancelled. A cursor from another family or an unrecognised cursor
-  is not an error; it returns the first page.
+  is not an error; it returns the first page. One exception: after a page that
+  is filled by a single definition from before the size rule for CREATE,
+  cancelling that same definition makes the continuation unrecognised.
 - `limit` above 1000 answers 7008 `BAD_REQUEST`. A `limit` of 0 is treated
   as 1.
 - Each call returns exactly one response message, never a multi-frame stream.
@@ -210,6 +218,11 @@ Schedules are durable (persisted to storage):
 - Execution resumes at the next scheduled time
 - Missed schedules (broker down at scheduled time) are skipped
 - No catch-up or backfill for missed executions
+- Fire times are exact UTC minutes, and no schedule fires before its minute
+- If the broker's clock steps back by up to five minutes across a restart, an
+  occurrence that already fired does not fire again. After a larger step, or
+  after a start with a clock that ran ahead, each schedule resumes at the next
+  time its cron expression gives for the corrected clock
 - Schedule subscriptions and notifications remain session-scoped live delivery only
 
 #### Usage Example
@@ -257,9 +270,22 @@ client.schedule_cancel(
 When a schedule fires, the broker performs **one action**:
 
 **SCHEDULE_NOTIFY (705):** In broadcast mode the broker attempts every connected
-matching registration. In single mode it attempts matching registrations in
-registration order from a per-concrete-route round-robin cursor until one accepts.
+matching registration. In single mode the matching registrations of each concrete
+route take turns: it attempts them in the order of their turns until one accepts.
 The notification wire payload is `[subscription_id][exact_route][payload]`.
+
+Registrations take turns in the order in which they were made. When one is
+removed, the order of the others does not change, and the next new registration
+takes over its turn. A registration that stays has a turn at least once in every
+N occurrences, where N is the most registrations that matched at one of them.
+
+This holds only for registrations that stay. A client that reconnects makes a new
+registration. It normally gets its old turn back if no other registration was made
+or removed between the same two occurrences. Otherwise it can take over the turn
+of another client, and receive its next notification earlier or later than it
+would have. For example, with the order A, B, C, and A just served: if B leaves
+for good and A reconnects before the next occurrence, A can be served again before
+C.
 
 | Mode | Live subscriber result | Occurrence result |
 |---|---|---|
@@ -267,14 +293,14 @@ The notification wire payload is `[subscription_id][exact_route][payload]`.
 | `broadcast` | all accept | Attempt and hand off to all; acknowledge and advance. |
 | `broadcast` | some or all reject | Attempt all once; keep accepted handoffs, do not retry rejected handoffs; acknowledge and advance. |
 | `single` | none | No notification; acknowledge and advance. |
-| `single` | a candidate accepts | Try in cursor order, stop after the first accepted handoff, advance past it; acknowledge and advance. |
-| `single` | all reject | Try every candidate once, advance the cursor, acknowledge and advance. |
+| `single` | a candidate accepts | Try in the order of turns, stop after the first accepted handoff, move those tried to the back; acknowledge and advance. |
+| `single` | all reject | Try every candidate once, move the first to the back, acknowledge and advance. |
 
 “Accepts” means the broker's in-process router accepted the handoff. Schedule
 notifications have no consumer acknowledgement. Subscriptions accept strict
 whole-segment `*` and `**` patterns, including wildcard realm. Overlapping
 patterns remain distinct. Matching stays in the same route family; subscriptions
-and the round-robin cursor are lost
+and the order of turns are lost
 on restart. A persisted pending claim may therefore be attempted again after a
 restart, but it does not provide exactly-once delivery.
 
@@ -297,7 +323,7 @@ or wildcard Schedule patterns via `SCHEDULE_SUBSCRIBE` and receiving
 
 - 7050 = ERR_SCHEDULE_NOT_FOUND
 - 7051 = ERR_INVALID_CRON
-- 7052 = ERR_DEFINITION_LIMIT
+- 7052 = reserved; brokers do not send it
 - 7008 = ERR_BAD_REQUEST
 - 7053 = ERR_INVALID_TARGET
 - 7003 = ERR_INVALID_SUBSCRIPTION_PATTERN
