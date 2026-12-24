@@ -1,6 +1,8 @@
 use super::*;
+use crate::api::admin::QueueAgeBuckets;
 use crate::control::admin::{
-    read_model::AdminReadModel, NoticeSubscription, RpcPendingRequest, RpcWorker,
+    read_model::AdminReadModel, NoticeSubscription, QueueInfo, QueueInfoSnapshot,
+    RpcPendingRequest, RpcWorker,
 };
 use crate::runtime::Router;
 use std::sync::Arc;
@@ -295,4 +297,71 @@ fn should_name_a_recent_schedule_failure_next_to_the_lane_it_marks() {
         .expect("hotspots")
         .iter()
         .any(|hotspot| hotspot["likely_bottleneck"] == "schedule failure"));
+}
+
+#[test]
+fn should_mark_the_queue_lane_for_a_backlog_beyond_the_page() {
+    // Arrange
+    let fixture = crate::testkit::create_domain_runtime_fixture();
+    let message_id = fixture.seed_queue_dead_letter("operations", "jobs", "dispatch");
+    let runtime = fixture.runtime();
+    assert!(runtime
+        .queue_replay_dead_letter(
+            crate::runtime::routing::RouteFamily::new(1),
+            "operations",
+            "jobs",
+            "dispatch",
+            message_id.as_u64(),
+        )
+        .expect("replay the dead letter"));
+    // Pages without rows: the queue is beyond them.
+    let snapshot = runtime.refreshed_admin_snapshot(None, 0);
+
+    // Act
+    let topology = build_snapshot_topology(&runtime, &snapshot, None, false, false);
+
+    // Assert
+    let lanes = serde_json::to_value(&topology.lanes).expect("lanes JSON");
+    assert_eq!(lanes[0]["id"], "queue");
+    assert_ne!(lanes[0]["state"], "quiet");
+}
+
+#[test]
+fn should_list_a_queue_lane_count_as_incomplete_without_published_counts() {
+    // Arrange
+    let model = AdminReadModel::new();
+    model.replace_queues(
+        (0..=SNAPSHOT_COLLECTION_LIMIT)
+            .map(|id| {
+                QueueInfo::snapshot(&QueueInfoSnapshot {
+                    family: 1,
+                    realm: "acme",
+                    area: "billing",
+                    resource: &format!("invoices-{id}"),
+                    subscriptions_active: 0,
+                    messages_ready: usize::from(id == SNAPSHOT_COLLECTION_LIMIT),
+                    messages_delayed: 0,
+                    messages_inflight: 0,
+                    messages_dead_lettered: 0,
+                    messages_total: 1,
+                    oldest_message_age_seconds: 0,
+                    oldest_backlog_age_seconds: 0,
+                    backlog_age_buckets: QueueAgeBuckets::default(),
+                    delay_age_buckets: QueueAgeBuckets::default(),
+                    enqueue_success_total: 0,
+                    complete_success_total: 0,
+                    in_rate_per_second: 0.0,
+                    out_rate_per_second: 0.0,
+                })
+            })
+            .collect(),
+    );
+    let runtime = Runtime::with_admin_read_model(Arc::new(Router::new()), model);
+
+    // Act
+    let topology = build_messaging_topology(&runtime);
+
+    // Assert
+    let ready = "/lanes/0/counters/0/value".to_string();
+    assert!(topology.unavailable_fields.contains(&ready));
 }

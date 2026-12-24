@@ -202,7 +202,7 @@ fn unmeasured_family_fields() -> Vec<String> {
 
 /// The statistics that are computed from one page of rows. The Queue age
 /// buckets are among them; its oldest ages also come from the published counts.
-fn page_values(page: CutPage) -> &'static [&'static str] {
+pub(super) fn page_values(page: CutPage) -> &'static [&'static str] {
     match page {
         CutPage::KvTransactions => &["/domains/kv/transactions_active"],
         CutPage::Streams => &[
@@ -330,14 +330,24 @@ pub(super) fn measure_family_values(
     stats
         .unavailable_fields
         .extend(unpublished.into_iter().map(str::to_string));
+    list_failed_family_values(runtime, Some(family), &mut stats.unavailable_fields);
+}
+
+/// Add the values that nobody knows because a family that a view of `family`,
+/// or of all families, covers has failed.
+pub(super) fn list_failed_family_values(
+    runtime: &Runtime,
+    family: Option<u64>,
+    unavailable: &mut Vec<String>,
+) {
     for (kind, object, fields) in FAILED_FAMILY_UNKNOWN {
-        if runtime.failed_families(*kind, Some(family)).is_empty() {
+        if runtime.failed_families(*kind, family).is_empty() {
             continue;
         }
         for field in *fields {
             let pointer = format!("{object}/{field}");
-            if !stats.unavailable_fields.contains(&pointer) {
-                stats.unavailable_fields.push(pointer);
+            if !unavailable.contains(&pointer) {
+                unavailable.push(pointer);
             }
         }
     }

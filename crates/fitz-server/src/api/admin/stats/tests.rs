@@ -430,3 +430,65 @@ fn should_mark_the_count_of_a_cut_page_of_notice_subscriptions_in_family_stats()
         .iter()
         .any(|pointer| pointer == "/domains/notice/subscriptions_active"));
 }
+
+/// A fixture with one dead letter, and a snapshot whose pages hold no rows.
+fn dead_letter_beyond_the_page() -> (crate::testkit::DomainRuntimeFixture, AdminSnapshot) {
+    let fixture = crate::testkit::create_domain_runtime_fixture();
+    fixture.seed_queue_dead_letter("operations", "jobs", "dispatch");
+    let snapshot = fixture
+        .runtime()
+        .admin_read_model()
+        .bounded_snapshot(None, 0);
+    (fixture, snapshot)
+}
+
+#[test]
+fn should_count_a_dead_letter_beyond_the_page_in_broker_stats() {
+    // Arrange
+    let (fixture, snapshot) = dead_letter_beyond_the_page();
+
+    // Act
+    let stats = build_bounded_global_stats(&fixture.runtime(), &snapshot);
+
+    // Assert
+    assert_eq!(stats.domains.queue.messages_dead_lettered, 1);
+}
+
+#[test]
+fn should_not_mark_a_published_queue_count_as_incomplete() {
+    // Arrange
+    let (fixture, snapshot) = dead_letter_beyond_the_page();
+    let pointer = "/domains/queue/messages_dead_lettered".to_string();
+
+    // Act
+    let stats = build_bounded_global_stats(&fixture.runtime(), &snapshot);
+
+    // Assert
+    assert!(!stats.unavailable_fields.contains(&pointer));
+}
+
+#[test]
+fn should_mark_the_stream_numbers_that_only_a_partial_sample_tells() {
+    // Arrange
+    let model = AdminReadModel::new();
+    model
+        .stream
+        .publish_stream_sample(Vec::new(), std::collections::BTreeSet::from([1]));
+    let runtime = Runtime::with_admin_read_model(Arc::new(Router::new()), model);
+    let snapshot = runtime.admin_read_model().bounded_snapshot(None, 10);
+
+    // Act
+    let stats = build_bounded_global_stats(&runtime, &snapshot);
+
+    // Assert
+    let missing: Vec<_> = [
+        "/domains/stream/streams_active",
+        "/domains/stream/events_total",
+        "/domains/stream/subscriptions_active",
+        "/domains/stream/append_sessions_active",
+    ]
+    .into_iter()
+    .filter(|pointer| !stats.unavailable_fields.iter().any(|item| item == pointer))
+    .collect();
+    assert_eq!(missing, Vec::<&str>::new());
+}

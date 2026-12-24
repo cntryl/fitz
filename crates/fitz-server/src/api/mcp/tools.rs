@@ -201,6 +201,12 @@ fn bounded_global(runtime: &Runtime, name: &str, stats: bool) -> McpToolResult<V
             "/domains/schedule/oldest_pending_claim_age_seconds",
             "/domains/schedule/overdue_normalizations_total"
         ]);
+        // What the answer itself lists, such as counts over a cut page.
+        let listed = value["unavailable_fields"].as_array().cloned();
+        value["_meta"]["unavailable_fields"]
+            .as_array_mut()
+            .expect("array")
+            .extend(listed.into_iter().flatten());
         value["_meta"]["unavailable"].as_array_mut().expect("array").push(serde_json::json!("fields in unavailable_fields use DTO defaults; their values are unknown, not measured zero"));
     } else {
         value["_meta"]["unavailable"].as_array_mut().expect("array").push(serde_json::json!("resource-attributed Schedule claim, retry, age and normalization pressure; aggregate domain latency cannot establish a resource cause"));
