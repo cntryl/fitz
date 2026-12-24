@@ -286,7 +286,14 @@ proptest! {
         // Everything goes to disk, or only what does not fit into memory.
         pool in prop::sample::select(vec![1, 2 * 1024, 64 * 1024]),
     ) {
-        check(&Storage::disk(pool), &steps);
+        // Arrange
+        let storage = Storage::disk(pool);
+
+        // Act
+        let refused = check(&storage, &steps);
+
+        // Assert: `check` compares the rows.
+        prop_assert!(refused <= steps.iter().filter(|step| step.is_full).count());
     }
 }
 

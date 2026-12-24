@@ -133,21 +133,24 @@ fn should_stop_remembering_the_keys_of_a_transaction_that_writes_very_many() {
     crate::testkit::midge::shutdown_test_engine(engine);
 }
 
+/// One kind of write to the given key.
+type Write = fn(&mut KvTransaction, Vec<u8>) -> Result<(), KvError>;
+
 #[test]
 fn should_remember_only_the_writes_that_storage_accepted() {
     // Arrange: storage takes no key of this size.
     let (engine, store, _directory) = local_store();
     let too_long = vec![0; 64 * 1024 * 1024];
-    let writes: [&dyn Fn(&mut KvTransaction) -> Result<(), KvError>; 3] = [
-        &|tx| tx.put(too_long.clone(), Vec::new()),
-        &|tx| tx.delete(too_long.clone()),
-        &|tx| tx.delete_range(Vec::new(), too_long.clone()),
+    let writes: [Write; 3] = [
+        |tx, key| tx.put(key, Vec::new()),
+        KvTransaction::delete,
+        |tx, key| tx.delete_range(Vec::new(), key),
     ];
 
     // Act
     let outcomes = writes.map(|write| {
         let mut tx = store.begin(1, TxMode::ReadWrite).unwrap();
-        (write(&mut tx).is_err(), tx.has_writes())
+        (write(&mut tx, too_long.clone()).is_err(), tx.has_writes())
     });
 
     // Assert
