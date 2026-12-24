@@ -17,10 +17,16 @@ use std::time::{Duration, Instant};
 const NOTICE_MAILBOX_RETRY_TIMEOUT: Duration = Duration::from_millis(5);
 /// Publishes that may queue up behind such a wait before it ends early.
 const NOTICE_PATIENT_PUBLISHES: usize = 64;
-/// Memory that waiting publishes may hold before another one is refused. The
-/// family thread is much faster than delivery, so a low bound would lose bursts
-/// to healthy subscribers.
+/// Memory that the waiting publishes of all families together may hold before
+/// another one is refused. The family threads are much faster than delivery, so
+/// a low bound would lose bursts to healthy subscribers.
 const NOTICE_BACKLOG_BYTES: usize = 64 * 1024 * 1024;
+
+/// The room of each family when a broker has this many. The shares are fixed, so
+/// a busy family cannot take the room of another one.
+pub(super) fn family_backlog_bytes(families: usize) -> usize {
+    NOTICE_BACKLOG_BYTES / families.max(1)
+}
 
 /// One publish and everybody who should get it.
 pub(super) struct NoticeDeliveryJob {
@@ -50,6 +56,16 @@ impl NoticeDeliveryJob {
         self
     }
 
+    /// Copies the parts that still point into the publisher's incoming frame. All
+    /// of a frame counts against the transport budget until nothing points into
+    /// it, so waiting publishes would otherwise use up the budget that the
+    /// publisher, and everybody else, needs for the next request.
+    fn release_frame(&mut self) {
+        self.payload = Bytes::copy_from_slice(&self.payload);
+        let trace_context = self.trace_context.as_deref();
+        self.trace_context = trace_context.map(Bytes::copy_from_slice);
+    }
+
     /// The memory it holds while it waits.
     fn bytes(&self) -> usize {
         let trace_context = self.trace_context.as_ref().map_or(0, Bytes::len);
@@ -65,6 +81,8 @@ impl NoticeDeliveryJob {
 /// backlog when this is dropped.
 pub(super) struct NoticeDeliveryWorker {
     jobs: crossbeam_channel::Sender<NoticeDeliveryJob>,
+    /// How much memory the publishes that wait may hold.
+    backlog_bytes: usize,
     /// The memory of all publishes that wait. Only the family thread adds to it,
     /// so nothing else can fill the room that it just saw.
     waiting_bytes: Arc<AtomicUsize>,
@@ -74,6 +92,7 @@ impl NoticeDeliveryWorker {
     pub(super) fn spawn(
         router: Arc<Router>,
         family: RouteFamily,
+        backlog_bytes: usize,
         metrics: Option<NoticeMetrics>,
     ) -> std::io::Result<Self> {
         // The backlog bounds this channel, because every job holds some memory.
@@ -92,6 +111,7 @@ impl NoticeDeliveryWorker {
             })?;
         Ok(Self {
             jobs,
+            backlog_bytes,
             waiting_bytes,
         })
     }
@@ -101,10 +121,11 @@ impl NoticeDeliveryWorker {
     ///
     /// Its own size does not matter, so an audience larger than the whole backlog
     /// is still served. The backlog exceeds its bound by one publish at most.
-    pub(super) fn accept(&self, job: NoticeDeliveryJob) -> bool {
-        if self.waiting_bytes.load(Ordering::Relaxed) >= NOTICE_BACKLOG_BYTES {
+    pub(super) fn accept(&self, mut job: NoticeDeliveryJob) -> bool {
+        if self.waiting_bytes.load(Ordering::Relaxed) >= self.backlog_bytes {
             return false;
         }
+        job.release_frame();
         self.waiting_bytes.fetch_add(job.bytes(), Ordering::Relaxed);
         self.jobs.send(job).is_ok()
     }

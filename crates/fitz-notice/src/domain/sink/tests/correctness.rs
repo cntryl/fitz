@@ -218,6 +218,7 @@ fn should_log_suppressed_notice_response_when_another_terminal_response_won() {
         admin_read_model: crate::control::admin::AdminReadModel::new(),
         metrics: None,
         active: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        backlog_bytes: 1024,
     };
     let mut state = NoticeFamilyState::new(family, &config);
     let envelope = Envelope::from_route(

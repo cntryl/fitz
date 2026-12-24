@@ -31,6 +31,7 @@ impl NoticeDomain {
             admin_read_model,
             metrics: None,
             active: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            backlog_bytes: super::delivery_worker::family_backlog_bytes(families.len()),
         };
         let family_families = families.to_vec();
         let family_runtime = Self::spawn_family_runtime(&config, &family_families);

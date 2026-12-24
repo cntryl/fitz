@@ -2,7 +2,7 @@
 
 use super::fixture::{job_for, wait_until, Fixture, ROUTE};
 use super::*;
-use crate::domain::sink::delivery_worker::NoticeDeliveryWorker;
+use crate::domain::sink::delivery_worker::{family_backlog_bytes, NoticeDeliveryWorker};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const BUSY: u16 = crate::wire::error_codes::notice::ERR_BUSY;
@@ -170,7 +170,7 @@ fn should_refuse_a_publish_when_the_backlog_is_full() {
         let router = Arc::new(Router::new());
         let (blocked, entered, _release) = blocked_session();
         router.register(address.clone(), blocked);
-        let worker = NoticeDeliveryWorker::spawn(router, family, None).expect("worker");
+        let worker = NoticeDeliveryWorker::spawn(router, family, 64 * MIB, None).expect("worker");
         assert!(worker.accept(job_for(&address, 1, &Bytes::new())));
         let in_progress = entered.recv_timeout(Duration::from_secs(10));
         in_progress.expect("the first delivery blocks");
@@ -195,4 +195,73 @@ fn should_refuse_a_publish_when_the_backlog_is_full() {
     assert_eq!(many_bytes, [true, true, false]);
     assert_eq!(many_deliveries, [true, true, false]);
     assert_eq!(oversized, [true, false], "nothing waited before it");
+}
+
+/// The bound holds for the whole broker, and a busy family leaves the others
+/// their part of it.
+#[test]
+fn should_give_each_family_an_equal_share_of_the_backlog() {
+    // Arrange
+    let mut fixture = Fixture::new();
+    let (blocked, entered, _release) = blocked_session();
+    let large = vec![0; 1024 * 1024];
+    let mut accepted_while_blocked = |family| {
+        fixture.family = RouteFamily::new(family);
+        let _ = fixture.subscribe(7, ROUTE);
+        fixture.connect(7, blocked.clone());
+        fixture.publish(ROUTE, b"event");
+        let in_progress = entered.recv_timeout(Duration::from_secs(10));
+        in_progress.expect("the first delivery blocks");
+        (0..100)
+            .take_while(|_| fixture.publish_acknowledged(ROUTE, &large).is_ok())
+            .count()
+    };
+
+    // Act
+    let accepted = [1, 2].map(&mut accepted_while_blocked);
+
+    // Assert
+    assert_eq!(accepted, [32, 32], "of 64 MiB");
+    assert!(family_backlog_bytes(0) > 0);
+}
+
+/// The frame counts against the transport budget of its session until nothing
+/// refers to it any more.
+#[test]
+fn should_release_the_incoming_frame_while_a_publish_waits() {
+    struct Frame {
+        bytes: &'static [u8],
+        _reservation: Arc<()>,
+    }
+
+    impl AsRef<[u8]> for Frame {
+        fn as_ref(&self) -> &[u8] {
+            self.bytes
+        }
+    }
+
+    // Arrange
+    let family = RouteFamily::new(1);
+    let address = RouteAddress::new(family, Route::new("inbox://session/7"));
+    let router = Arc::new(Router::new());
+    let (blocked, entered, _release) = blocked_session();
+    router.register(address.clone(), blocked);
+    let worker = NoticeDeliveryWorker::spawn(router, family, 1024, None).expect("worker");
+    assert!(worker.accept(job_for(&address, 1, &Bytes::new())));
+    let in_progress = entered.recv_timeout(Duration::from_secs(10));
+    in_progress.expect("the first delivery blocks");
+    let reservation = Arc::new(());
+    let frame = Bytes::from_owner(Frame {
+        bytes: b"event trace",
+        _reservation: reservation.clone(),
+    });
+
+    // Act
+    let job = job_for(&address, 1, &frame.slice(..5)).with_trace_context(Some(&frame.slice(6..)));
+    drop(frame);
+    let accepted = worker.accept(job);
+
+    // Assert
+    assert!(accepted);
+    assert_eq!(Arc::strong_count(&reservation), 1);
 }

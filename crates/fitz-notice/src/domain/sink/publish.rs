@@ -64,8 +64,12 @@ impl NoticeFamilyState {
 
     fn delivery_worker(&mut self) -> Option<&NoticeDeliveryWorker> {
         if self.delivery_worker.is_none() {
-            let spawned =
-                NoticeDeliveryWorker::spawn(self.router.clone(), self.family, self.metrics.clone());
+            let spawned = NoticeDeliveryWorker::spawn(
+                self.router.clone(),
+                self.family,
+                self.backlog_bytes,
+                self.metrics.clone(),
+            );
             match spawned {
                 Ok(worker) => self.delivery_worker = Some(worker),
                 Err(error) => tracing::error!(

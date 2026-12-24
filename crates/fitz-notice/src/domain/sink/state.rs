@@ -16,6 +16,8 @@ pub(super) struct NoticeDomainConfig {
     pub(super) admin_read_model: Arc<crate::control::admin::AdminReadModel>,
     pub(super) metrics: Option<NoticeMetrics>,
     pub(super) active: Arc<AtomicBool>,
+    /// The room of each family for publishes that wait for delivery.
+    pub(super) backlog_bytes: usize,
 }
 
 /// Mutable Notice state owned exclusively by one family worker.
@@ -30,6 +32,7 @@ pub(super) struct NoticeFamilyState {
     pub(super) metrics: Option<NoticeMetrics>,
     pub(super) active: Arc<AtomicBool>,
     pub(super) cleaned_up_sessions: CleanedUpSessions,
+    pub(super) backlog_bytes: usize,
     /// Started by the first publish that matches a subscriber.
     pub(super) delivery_worker: Option<NoticeDeliveryWorker>,
 }
@@ -48,6 +51,7 @@ impl NoticeFamilyState {
             cleaned_up_sessions: CleanedUpSessions::new(
                 fitz_core::domains::DOMAIN_ACTOR_MAILBOX_CAPACITY,
             ),
+            backlog_bytes: config.backlog_bytes,
             delivery_worker: None,
         }
     }

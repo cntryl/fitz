@@ -200,7 +200,7 @@ fn should_give_each_full_session_two_attempts_when_many_publishes_wait() {
         session
     });
     let sessions = sessions.collect::<Vec<_>>();
-    let worker = NoticeDeliveryWorker::spawn(router, family, None).expect("worker");
+    let worker = NoticeDeliveryWorker::spawn(router, family, 1 << 20, None).expect("worker");
     let publish = |number| worker.accept(job_for(&address(number), 1, &Bytes::new()));
     assert!(publish(0));
     let in_progress = blocked.recv_timeout(Duration::from_secs(10));

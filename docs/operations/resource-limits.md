@@ -43,29 +43,36 @@ admission returns any provisional session reservation immediately.
 
 An incoming response-bearing request refused before dispatch receives
 BUSY/NOT_APPLIED when its session is established and the refusal can be queued.
-Unacknowledged Notice publishes may be dropped. Required protocol traffic
-that cannot be buffered, and required outgoing replies that cannot be encoded
-or queued, close the session, leaving outstanding outcomes indeterminate.
-Best-effort live notifications can be dropped. Actors never wait for a slow
-consumer to free byte capacity. Stream notifications include a per-canonical-
-selector sequence so a later delivery can reveal a gap; a dropped final
-notification followed by silence is not signalled immediately. The sequence is
-not replay state, and clients reconcile from their own checkpoints. See the
+The refusal needs room in the same budgets. When a request that is smaller than
+its refusal finds no room, the refusal usually finds none either, and the session
+closes. Unacknowledged Notice publishes may be dropped, which no metric counts.
+Required protocol traffic that cannot be buffered, and required outgoing replies
+that cannot be encoded or queued, close the session, leaving outstanding outcomes
+indeterminate. Best-effort live notifications can be dropped. Actors never wait
+for a slow consumer to free byte capacity. Stream notifications include a
+per-canonical-selector sequence so a later delivery can reveal a gap; a dropped
+final notification followed by silence is not signalled immediately. The sequence
+is not replay state, and clients reconcile from their own checkpoints. See the
 [Stream notification contract](../clients/spec/stream-notifications.md).
 
-A Notice publish that waits for delivery still holds its incoming frame. It
-counts against the publisher's session budget and the shared budget until it
-has been offered to every subscriber. These two bounds are normally reached
-first: 8 MiB of waiting publishes for one session, and 64 MiB for all sessions
-together. Further requests of that session, or of every session, are then
-refused as described above, including requests for other domains.
+A Notice publish leaves these budgets when its route family accepts or refuses
+it, because the broker copies the message of an accepted one out of the incoming
+frame. Publishes that wait for delivery to slow subscribers therefore cost
+notices, not connections. A publish that its family has not looked at yet still
+counts, like any other request.
 
-Each route family has one more bound, which also counts the lists of
-subscribers: while its waiting publishes hold about 64 MiB, a publish is refused
-for all its subscribers and counted in `fitz_notice_delivery_drops_total`. The
-count leaves out the overhead of memory allocation. With very small messages the
-process can use about 1.6 times as much.
+The waiting publishes have a bound of their own, which also counts their lists
+of subscribers: 64 MiB for the whole broker. Every provisioned route family has
+an equal, fixed share, so a busy family does not take the room of another one.
+While the share of a family is full, a publish is refused for all its
+subscribers, adds one to `fitz_notice_delivery_drops_total` for each of them, and
+answers BUSY (3005) if it asked for an acknowledgement. Each family can exceed its
+share by one publish, and holds one more while it delivers it, so the most that
+all families hold is 64 MiB plus two publishes for each family. One publish holds
+its message and up to 16 bytes for each subscriber. The bound leaves out the
+overhead of memory allocation: with very small messages the process can use about
+1.7 times as much.
 
-These bounds cover transport-owned frame bytes. They are not a process RSS
-limit: socket/parser buffers, encoding workspaces, storage, and domain state
-have separate allocation and capacity boundaries.
+These bounds cover transport-owned frame bytes and waiting Notice publishes. They
+are not a process RSS limit: socket/parser buffers, encoding workspaces, storage,
+and domain state have separate allocation and capacity boundaries.
