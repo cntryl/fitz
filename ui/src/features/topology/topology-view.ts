@@ -1,25 +1,6 @@
-import type {
-  MessagingTopologyOverview,
-  TopologyDomain,
-  TopologyLane,
-  TopologyState,
-  TrendDirection,
-} from "./topology-models";
-import { formatNumber } from "@/shared/format";
+import type { MessagingTopologyOverview, TopologyState, TrendDirection } from "./topology-models";
 import { formatFitzRoute } from "@/shared/navigation/domains";
 import { isTopologyDomain, topologyScopeHref } from "./topology-mappers";
-
-export interface BehaviorRow {
-  lane: TopologyLane;
-  primary: string;
-  secondary: string;
-}
-
-export interface BehaviorGroup {
-  description: string;
-  rows: BehaviorRow[];
-  title: string;
-}
 
 export function humanizeSeconds(seconds: number) {
   if (seconds < 60) return `${seconds}s`;
@@ -31,10 +12,6 @@ export function humanizeSeconds(seconds: number) {
   if (hours < 24) return `${hours}h`;
 
   return `${Math.floor(hours / 24)}d`;
-}
-
-export function formatTopologyRate(value: number) {
-  return value.toFixed(2);
 }
 
 export function incidentSeverity(topology: MessagingTopologyOverview) {
@@ -71,94 +48,6 @@ export function trendLabel(direction: TrendDirection) {
   if (direction === "rising") return "Rising";
   if (direction === "falling") return "Falling";
   return "Stable";
-}
-
-function counterValue(lane: TopologyLane, key: string) {
-  return lane.counters.find((counter) => counter.key === key)?.value ?? 0;
-}
-
-function laneById(topology: MessagingTopologyOverview, id: TopologyDomain) {
-  return topology.lanes.find((lane) => lane.id === id)!;
-}
-
-export function topologyBehaviorGroups(topology: MessagingTopologyOverview): BehaviorGroup[] {
-  const queue = laneById(topology, "queue");
-  const schedule = laneById(topology, "schedule");
-  const rpc = laneById(topology, "rpc");
-  const notice = laneById(topology, "notice");
-  const lease = laneById(topology, "lease");
-  const kv = laneById(topology, "kv");
-  const stream = laneById(topology, "stream");
-
-  return [
-    {
-      title: "Work backlog",
-      description: "Durable timing and queued work pressure.",
-      rows: [
-        {
-          lane: queue,
-          primary: `Ready ${formatNumber(counterValue(queue, "ready"))}`,
-          secondary: `Inflight ${formatNumber(counterValue(queue, "inflight"))} / dead letters ${formatNumber(
-            counterValue(queue, "dead_letters"),
-          )}`,
-        },
-        {
-          lane: schedule,
-          primary: `Schedules ${formatNumber(counterValue(schedule, "schedules"))}`,
-          secondary: `Claims ${formatNumber(
-            counterValue(schedule, "pending_claims"),
-          )} / subscriptions ${formatNumber(counterValue(schedule, "subscriptions"))}`,
-        },
-      ],
-    },
-    {
-      title: "Live paths",
-      description: "Current-process delivery, ownership, and request/response activity.",
-      rows: [
-        {
-          lane: rpc,
-          primary: `Pending ${formatNumber(counterValue(rpc, "pending"))}`,
-          secondary: `Workers ${formatNumber(counterValue(rpc, "workers"))} / ops per sec ${formatTopologyRate(
-            rpc.activityPerSecond,
-          )}`,
-        },
-        {
-          lane: notice,
-          primary: `Subscriptions ${formatNumber(counterValue(notice, "subscriptions"))}`,
-          secondary: `Publishes per sec ${formatTopologyRate(
-            notice.activityPerSecond,
-          )} / drops ${formatNumber(counterValue(notice, "delivery_drops"))}`,
-        },
-        {
-          lane: lease,
-          primary: `Active ${formatNumber(counterValue(lease, "leases"))}`,
-          secondary: `Waiters ${formatNumber(counterValue(lease, "waiters"))} / oldest ${humanizeSeconds(
-            counterValue(lease, "oldest_lease_age_seconds"),
-          )}`,
-        },
-      ],
-    },
-    {
-      title: "Durable state/history",
-      description: "Committed state and history surfaces, with live activity counters.",
-      rows: [
-        {
-          lane: kv,
-          primary: `Keys ${formatNumber(counterValue(kv, "keys"))}`,
-          secondary: `Transactions ${formatNumber(
-            counterValue(kv, "transactions"),
-          )} / ops per sec ${formatTopologyRate(kv.activityPerSecond)}`,
-        },
-        {
-          lane: stream,
-          primary: `Events ${formatNumber(counterValue(stream, "events"))}`,
-          secondary: `Streams ${formatNumber(
-            counterValue(stream, "streams"),
-          )} / subscriptions ${formatNumber(counterValue(stream, "subscriptions"))}`,
-        },
-      ],
-    },
-  ];
 }
 
 export function scopeText(scope: {

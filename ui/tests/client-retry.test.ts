@@ -30,6 +30,25 @@ async function purge() {
   return queueService.purgeDeadLetter(resourceRef, 7, 1);
 }
 
+describe("admin client answers", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("reports a search answer without its domain list as an error", async () => {
+    // Arrange
+    const oldAnswer = { query: "a", limit: 1, total: 0, truncated: false, results: [] };
+    stubBroker(() => Response.json(oldAnswer));
+    const { searchService } = await import("@/features/search/search-service");
+
+    // Act
+    const failure = searchService.searchAdminState({ query: "a" });
+
+    // Assert
+    await expect(failure).rejects.toThrow("Unable to search admin state");
+  });
+});
+
 describe("admin client retries", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
