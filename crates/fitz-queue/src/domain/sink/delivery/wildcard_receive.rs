@@ -6,11 +6,10 @@ use crate::domain::protocol::{
     RECEIVED_RESPONSE_HEADER_BYTES, RESERVED_MESSAGE_WIRE_OVERHEAD_BYTES,
     ROUTED_MESSAGE_WIRE_OVERHEAD_BYTES,
 };
-use crate::domain::sink::model::{ReserveRequest, QUEUE_DUE_BATCH_SIZE};
+use crate::domain::sink::model::ReserveRequest;
 use crate::domain::sink::wakeups::{queue_route, write_queue_route};
 use crate::domain::{QueueKey, QueueResponse, RoutedReservedMessage};
 use fitz_core::runtime::matcher::Pattern;
-use std::time::Instant;
 
 /// Queues one request may visit without getting a message from them. A queue
 /// that only looks ready, because its messages expired, may have to be loaded,
@@ -45,8 +44,6 @@ impl QueueFamilyState {
         if self.actor_registry.is_family_closed() {
             return QueueResponse::Unsettled.into();
         }
-        // A delayed message or a lease can have come due since the last sweep.
-        self.run_due_queues(Instant::now(), QUEUE_DUE_BATCH_SIZE);
 
         let mut batch = self.new_routed_batch();
         let mut fruitless_visits = 0;

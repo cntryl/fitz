@@ -39,6 +39,19 @@ counters only observe; they do not enforce any limit.
 
 The number of queues that a wildcard RESERVE matches is not limited.
 
+A queue takes about 34 KB in memory while it is in use and for five minutes
+after that, also when its messages are completed at once. The number of queues
+in memory is not limited, so clients that use ENQUEUE on many names need memory
+for all of them. A RESERVE, COMPLETE, NACK, or EXTEND on a name without messages
+keeps no queue in memory. If a RESERVE waits for one, it counts against the
+limits above.
+
+After a failed attempt to read queues, a family pauses for one to ten seconds
+before the next one. When storage works again, it therefore starts to read these
+queues after ten seconds at most, however many there are, and reads them one
+after the other without further pauses. Each queue that is itself damaged can
+add one pause.
+
 ## Memory for Single Delivery
 
 A schedule with single delivery remembers the turns of its matching

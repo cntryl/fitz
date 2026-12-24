@@ -8,6 +8,7 @@ mod delivery;
 mod facade;
 mod fast_flush;
 mod ingress;
+mod load_retries;
 mod mailbox;
 mod maintenance_clock;
 mod model;
