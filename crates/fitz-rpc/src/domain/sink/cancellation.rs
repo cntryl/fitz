@@ -1,8 +1,8 @@
 //! Cooperative cancellation controls at the RPC family-actor boundary.
 
 use super::state_model::{
-    RpcCancellationDisposition, RpcFamilyRuntime, RpcWorkerCancellation,
-    RPC_CANCELLATION_CLOSE_RETRY_INTERVAL,
+    RpcCancellationAckDisposition, RpcCancellationDisposition, RpcEndedCall, RpcFamilyRuntime,
+    RpcWorkerCancellation, RPC_CANCELLATION_CLOSE_RETRY_INTERVAL,
 };
 use crate::wire::rpc_codec::{
     RpcCancellationMessage, RpcCancellationReason, RpcCancellationResult,
@@ -21,7 +21,7 @@ impl RpcFamilyRuntime<'_> {
             Ok(message) => message,
             Err(error) => {
                 self.counter_inc("rpc_cancellation_malformed_total");
-                tracing::warn!(
+                tracing::debug!(
                     domain = "rpc",
                     session_id = meta.session_id,
                     error = %error,
@@ -59,8 +59,7 @@ impl RpcFamilyRuntime<'_> {
         let result = match disposition {
             RpcCancellationDisposition::QueuedRemoved => {
                 self.release_global_pending(1);
-                let pending_len = self.core.state.live_request_count();
-                self.gauge_set("rpc_pending_requests", pending_len as u64);
+                self.refresh_metrics_gauges();
                 self.schedule_admin_snapshot(false);
                 self.counter_inc("rpc_cancellation_queued_removed_total");
                 RpcCancellationResult::QueuedRemoved
@@ -87,6 +86,11 @@ impl RpcFamilyRuntime<'_> {
                     RpcCancellationResult::WorkerUnsupported
                 }
             }
+            RpcCancellationDisposition::WorkerFinished => {
+                self.counter_inc("rpc_cancellation_worker_finished_total");
+                self.settle_released_call(meta.route_family);
+                RpcCancellationResult::Forwarded
+            }
             RpcCancellationDisposition::AlreadyCancelled => {
                 self.counter_inc("rpc_cancellation_duplicate_total");
                 RpcCancellationResult::AlreadyTerminal
@@ -109,23 +113,63 @@ impl RpcFamilyRuntime<'_> {
         meta: &fitz_core::runtime::ClientFrameMeta,
         correlation_id: Uuid,
     ) {
-        let Some(_) = self.core.state.acknowledge_cancellation(
+        match self.core.state.acknowledge_cancellation(
             meta.route_family,
             &correlation_id,
             meta.session_id,
-        ) else {
-            // Supporting workers acknowledge every completed invocation, even
-            // if the caller completed normally before a late cancellation.
-            self.counter_inc("rpc_cancellation_ack_ignored_total");
-            return;
-        };
+        ) {
+            RpcCancellationAckDisposition::Released => {
+                self.counter_inc("rpc_cancellation_acknowledged_total");
+                self.settle_released_call(meta.route_family);
+            }
+            RpcCancellationAckDisposition::Recorded => {
+                self.counter_inc("rpc_cancellation_acknowledged_total");
+            }
+            RpcCancellationAckDisposition::Rejected => {
+                // Supporting workers acknowledge every completed invocation, even
+                // if the caller completed normally before a late cancellation.
+                self.counter_inc("rpc_cancellation_ack_ignored_total");
+            }
+        }
+    }
 
-        self.counter_inc("rpc_cancellation_acknowledged_total");
+    /// Ends a call whose response stream cannot continue and settles its slot.
+    ///
+    /// A worker that supports cancellation is told to stop. Returns `None` when
+    /// another path already ended the call.
+    pub(super) fn end_broken_stream(
+        &mut self,
+        family: RouteFamily,
+        correlation_id: &Uuid,
+    ) -> Option<RpcEndedCall> {
+        let grace_expires_at = std::time::Instant::now() + self.core.cancellation_grace_period;
+        let ended = self.core.state.end_call(
+            family,
+            correlation_id,
+            RpcCancellationReason::CallerDisconnected,
+            grace_expires_at,
+        )?;
+        self.counter_inc(crate::domain::metrics::METRIC_FAILURE_TOTAL);
+        match &ended {
+            RpcEndedCall::Released => {
+                self.counter_inc("rpc_cleanup_pending_removed_total");
+                self.settle_released_call(family);
+            }
+            RpcEndedCall::Stopping(cancellation) => {
+                self.schedule_admin_snapshot(false);
+                self.forward_worker_cancellation(cancellation);
+            }
+        }
+        Some(ended)
+    }
+
+    /// Accounts for one call that just left the pending table and lets a
+    /// waiting call use the slot it freed.
+    fn settle_released_call(&mut self, family: RouteFamily) {
         self.release_global_pending(1);
-        let pending_len = self.core.state.live_request_count();
-        self.gauge_set("rpc_pending_requests", pending_len as u64);
+        self.refresh_metrics_gauges();
         self.schedule_admin_snapshot(false);
-        self.dispatch_queued_requests_for_family(meta.route_family);
+        self.dispatch_queued_requests_for_family(family);
     }
 
     /// Busy time reported by the transport frame loop behind a worker's inbox.

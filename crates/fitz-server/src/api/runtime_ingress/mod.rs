@@ -1,15 +1,18 @@
 mod auth_session_setup;
 mod blocking_domain_dispatch;
 mod builder_and_sessions;
+mod control_announcements;
 mod dispatch_policy;
 mod domain_error_answers;
 mod domain_frame_dispatcher;
 pub(crate) mod domain_registry;
+mod frame_authorization;
 mod session_authenticator;
 mod session_cleanup_coordinator;
 mod session_registry;
 mod trait_impls;
 mod types_and_helpers;
+mod unreadable_requests;
 
 use crate::observability as obs;
 use crate::protocol::frame::ChannelId;
@@ -21,12 +24,12 @@ use tracing::{debug, trace, warn};
 
 #[cfg(test)]
 use types_and_helpers::{
-    dispatch_session_cleanup, dispatch_session_cleanup_for_domains, is_pattern_authorization_target,
+    dispatch_session_cleanup, dispatch_session_cleanup_for_domains,
+    is_pattern_authorization_target, is_subscription_registration_message,
 };
 use types_and_helpers::{
-    extract_auth_route_for_domain, is_subscription_registration_message, AuthorizationFailure,
-    AuthorizationPolicy, AuthorizationTargets, DomainAuthorizationSpec, DomainDispatchPayload,
-    DomainDispatchRequest, PendingSessionCleanup,
+    extract_auth_route_for_domain, AuthorizationFailure, AuthorizationPolicy, AuthorizationTargets,
+    DomainAuthorizationSpec, DomainDispatchPayload, DomainDispatchRequest, PendingSessionCleanup,
 };
 
 pub use types_and_helpers::{Ingress, IngressDecision, RuntimeIngress, SessionEvent, SessionFrame};

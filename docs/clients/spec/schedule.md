@@ -35,10 +35,12 @@ Schedule client sees most:
   rejects.
 - 7004 `REGISTRATION_LIMIT` when a SUBSCRIBE would exceed 128 wildcard or
   1,024 total registrations for the session. The wildcard check runs first.
-- 7050 `SCHEDULE_NOT_FOUND` for CANCEL or RUN on an unknown definition.
 - 7001 `UNAUTHORIZED`, 7005 `BUSY` (never accepted, safe to resend), and 7007
   `TIMEOUT` (accepted, outcome unknown) are raised by ingress before the
   domain sees the request.
+
+7050 `SCHEDULE_NOT_FOUND` is in the protocol catalog, but no Schedule verb
+sends it today: CANCEL of an unknown definition succeeds.
 
 #### CREATE Request
 
@@ -329,7 +331,7 @@ or wildcard Schedule patterns via `SCHEDULE_SUBSCRIBE` and receiving
 
 #### Error Codes (7xxx)
 
-- 7050 = ERR_SCHEDULE_NOT_FOUND
+- 7050 = ERR_SCHEDULE_NOT_FOUND (in the catalog; no verb sends it)
 - 7051 = ERR_INVALID_CRON
 - 7052 = reserved; brokers do not send it
 - 7008 = ERR_BAD_REQUEST

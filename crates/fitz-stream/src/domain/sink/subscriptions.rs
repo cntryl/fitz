@@ -42,19 +42,38 @@ impl StreamSubscriptionLimits {
     /// # Errors
     /// Returns an error if a configured subscription limit is malformed or out of bounds.
     pub fn from_env() -> Result<Self, String> {
+        Self::from_lookup(|name| std::env::var(name))
+    }
+
+    /// Reads the limits through `lookup` instead of the process environment.
+    ///
+    /// # Errors
+    /// Returns an error if a configured subscription limit is malformed or out of bounds.
+    pub fn from_lookup(
+        lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
+    ) -> Result<Self, String> {
         let defaults = Self::default();
         Ok(Self {
-            per_session: positive_env(
+            per_session: positive_value(
+                &lookup,
                 "FITZ_STREAM_MAX_SUBSCRIPTIONS_PER_SESSION",
                 defaults.per_session,
             )?,
-            bytes: positive_env("FITZ_STREAM_SUBSCRIPTION_BUDGET_BYTES", defaults.bytes)?,
+            bytes: positive_value(
+                &lookup,
+                "FITZ_STREAM_SUBSCRIPTION_BUDGET_BYTES",
+                defaults.bytes,
+            )?,
         })
     }
 }
 
-fn positive_env(name: &str, default: NonZeroUsize) -> Result<NonZeroUsize, String> {
-    match std::env::var(name) {
+fn positive_value(
+    lookup: &impl Fn(&str) -> Result<String, std::env::VarError>,
+    name: &str,
+    default: NonZeroUsize,
+) -> Result<NonZeroUsize, String> {
+    match lookup(name) {
         Err(std::env::VarError::NotPresent) => Ok(default),
         value => value
             .ok()

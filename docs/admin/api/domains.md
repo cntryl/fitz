@@ -11,6 +11,12 @@ In the endpoint examples below, insert `/{route_family}` between `/api/v1` and
 the domain name. Query parameters formerly used only to select a route family
 are no longer accepted as a substitute for that path segment.
 
+Names in the path (realm, area, resource, operation and message ids) are
+percent-encoded, on reads and mutations alike. The broker splits the path first
+and then decodes each segment once, so `%2525` names a literal `%25`, and `+`
+is a plus sign. A malformed escape, a segment that is not UTF-8, an encoded
+slash (`%2F`), or a control character (such as `%00`) answers `400`.
+
 ### KV Domain
 All KV admin responses separate durable committed data from live transaction
 coordination. Committed values persist according to storage commit semantics,
@@ -150,6 +156,11 @@ GET /api/v1/stream/realms/{realm}/areas/{area}/resources/{resource}
 ### Notice Domain
 All Notice admin responses reflect live in-memory broker state only. Notice subscriptions are session-scoped, disappear on disconnect, and are not restored after broker restart.
 
+A realm filter on these views keeps every pattern that can match the realm:
+one whose first segment is the realm, `*` or `**`. It never widens the Route
+Family selection. The resource list names only resources that a pattern spells
+out.
+
 A Notice family that fails closed serves nobody until the broker restarts, and its subscriptions leave all views. For that family, the resource list, the resource detail and the subscription, delivery and event views answer `503` with a message that names the failed family. The MCP tools `inspect_resource_detail` and `inspect_resource_timeline` refuse that family with the same message. The views under `/all/` keep showing the healthy families. Of these, the resource detail and the events have `diagnostics`, which then report `worker_starvation` with severity `critical` and name each failed family. The `/all/` resource and subscription lists only leave out the rows of a failed family and do not say so.
 
 The Notice resource list includes `subscriptions_active`,
@@ -208,22 +219,39 @@ broker observations for active subscriptions and live route counters.
 
 #### Notice Statistics
 ```
-GET /api/v1/notice/stats
+GET /api/v1/{route_family}/notice/stats
 ```
-These values are point-in-time in-memory statistics for the running broker instance.
-`publishes_per_minute` is estimated from one-second buckets, so its rolling-window
-boundary may differ by up to one second; storage remains bounded under high publish rates.
+These values are point-in-time in-memory statistics for the running broker
+instance. `subscriptions_active`, `routes_active` (patterns that have a
+subscriber) and `max_route_subscribers` follow the selected Route Family. The
+counters and the rate are broker-wide: they are reported for `all`, and are zero
+for a single family. `delivery_drops_total` counts each lost delivery, and
+`wildcard_limit_rejects_total` counts wildcard subscriptions rejected by the
+per-session limit. `publishes_per_second` is the number of publishes accepted in
+the last minute, divided by 60.
 
-**Response**:
+**Response** (`all`):
 ```json
 {
   "subscriptions_active": 312,
-  "routes_registered": 67,
-  "publishes_total": 1847392,
-  "publishes_per_second": 95,
-  "fanout_ratio": 4.2
+  "routes_active": 67,
+  "max_route_subscribers": 18,
+  "requests_total": 1848201,
+  "success_total": 1848150,
+  "failure_total": 51,
+  "delivery_drops_total": 12,
+  "unsubscribes_total": 402,
+  "wildcard_limit_rejects_total": 0,
+  "publishes_per_second": 95.3,
+  "diagnostics": {
+    "current_stage": "healthy",
+    "trend": "steady",
+    "severity": "informational"
+  }
 }
 ```
+`diagnostics` is abridged above.
+
 ### Queue Domain
 Queue admin responses reflect only the current broker's warm in-memory actor state unless otherwise noted. Queue persistence is always best effort, so accepted mutations can be lost on a crash, but warm resource counts and live lease rows can disappear after disconnect cleanup, idle actor eviction, or broker restart until traffic rehydrates that queue. A RESERVE on a name without messages does not do that, so a queue that workers only poll is not listed before its first message.
 
@@ -461,22 +489,56 @@ requests and worker registrations into a single near-live diagnostic list.
 ```
 #### RPC Statistics
 ```
-GET /api/v1/rpc/stats
+GET /api/v1/{route_family}/rpc/stats
 ```
 `workers_registered` and `requests_pending` are point-in-time in-memory counts for the running broker process. They reset on restart and should not be interpreted as durable backlog or recovery state.
 Like the worker and pending endpoints, these counters are served from the current broker's coalesced admin snapshot and can lag the latest in-flight mutations briefly.
 
-**Response**:
+`workers_registered`, `requests_pending`,
+`oldest_pending_request_age_seconds` and `pending_routes_active` follow the
+selected Route Family. Everything else is broker-wide: it is reported for `all`,
+and is zero for a single family.
+
+`slowest_worker_average_latency_ms` is the highest average latency of any one
+worker registration, not an average over all calls. `worker_latency_buckets`
+counts the workers by their average latency.
+
+**Response** (`all`):
 ```json
 {
   "workers_registered": 34,
   "requests_pending": 12,
-  "requests_completed_total": 184739,
-  "requests_timed_out_total": 42,
-  "operations_per_second": 42,
-  "average_latency_ms": 125
+  "oldest_pending_request_age_seconds": 3,
+  "pending_routes_active": 5,
+  "slowest_worker_average_latency_ms": 125.4,
+  "worker_latency_buckets": {
+    "under_5ms": 10,
+    "under_25ms": 18,
+    "under_100ms": 4,
+    "over_100ms": 2
+  },
+  "requests_total": 185102,
+  "success_total": 184739,
+  "failure_total": 363,
+  "request_timeouts_total": 42,
+  "backpressure_rejects_total": 7,
+  "duplicate_correlation_rejects_total": 0,
+  "wrong_worker_rejects_total": 0,
+  "responses_dropped_closed_caller_total": 3,
+  "responses_missing_pending_total": 1,
+  "invalid_sequence_responses_total": 0,
+  "invalid_sequence_errors_forwarded_total": 0,
+  "invalid_sequence_errors_dropped_total": 0,
+  "operations_per_second": 42.0,
+  "diagnostics": {
+    "current_stage": "healthy",
+    "trend": "steady",
+    "severity": "informational"
+  }
 }
 ```
+`diagnostics` is abridged above.
+
 ### Lease Domain
 All Lease admin responses reflect live in-memory state for the current broker process only. Lease ownership disappears on disconnect cleanup or broker restart, and `fencing_token` values are process-local rather than durable or cross-node identifiers.
 
@@ -512,6 +574,10 @@ is corrected, while the lease itself is unaffected.
 Fencing tokens are valid only within the running broker process and reset after
 restart. This route requires a concrete route family.
 
+`owner_id` is the owner id that the client sent with its acquire, and
+`owner_session_id` is the broker session that holds or waits for the lease, as
+the sessions list names it. `owner` matches a substring of either one.
+
 **Response**:
 ```json
 {
@@ -536,21 +602,41 @@ restart. This route requires a concrete route family.
 ```
 #### Lease Statistics
 ```
-GET /api/v1/lease/stats
+GET /api/v1/{route_family}/lease/stats
 ```
 These values are point-in-time in-memory counts for the running broker process and should not be interpreted as durable recovery state.
 
-**Response**:
+`leases_active` follows the selected Route Family. Everything else is
+broker-wide: it is reported for `all`, and is zero for a single family.
+`forced_releases_total` counts leases that ended because they expired,
+`acquire_timeouts_total` counts queued acquires whose wait ended, and
+`ownership_churn_total` counts leases handed to a queued waiter.
+
+**Response** (`all`):
 ```json
 {
   "leases_active": 18,
-  "leases_acquired_total": 8456,
-  "leases_expired_total": 342,
-  "operations_per_second": 5
+  "waiter_depth": 3,
+  "oldest_lease_age_seconds": 42,
+  "requests_total": 9120,
+  "success_total": 9101,
+  "failure_total": 19,
+  "acquire_timeouts_total": 4,
+  "forced_releases_total": 2,
+  "invalid_token_rejects_total": 1,
+  "ownership_churn_total": 87,
+  "operations_per_second": 12.5,
+  "diagnostics": {
+    "current_stage": "healthy",
+    "trend": "steady",
+    "severity": "informational"
+  }
 }
 ```
+`diagnostics` is abridged above.
+
 ### Schedule Domain
-Schedule definitions and pending fire claims are durable and authoritative. Definitions are preloaded into per-family Schedule actors during broker boot, so admin schedule views reflect persisted state before schedule-domain traffic reaches that family. `last_run` is the latest acknowledged live handoff timestamp, and `executions_total` counts acknowledged live handoffs. These fields do not imply consumer acknowledgement, retry or execution guarantees, or a historical event log. Subscriptions and consumer delivery remain live session-scoped behavior.
+Schedule definitions and pending fire claims are durable and authoritative. Definitions are preloaded into per-family Schedule actors during broker boot, so admin schedule views reflect persisted state before schedule-domain traffic reaches that family. `last_run` is the latest acknowledged live handoff timestamp, and `executions_total` is a stored count of the occurrences that the broker acknowledged after attempting live handoff, including those no subscriber accepted. These fields do not imply consumer acknowledgement, retry or execution guarantees, or a historical event log. Subscriptions and consumer delivery remain live session-scoped behavior.
 
 Schedule delivery metrics cover two different boundaries. A notification handoff is accepted when
 the in-process router accepts it; this is not a consumer acknowledgement or durable-delivery proof.
@@ -560,7 +646,9 @@ the Schedule-owned claim acknowledgement after handoff attempts. Read the two in
 The admin `runScheduleNow` action is an ephemeral live handoff. A `503` reply
 timeout says the outcome may be unknown, so inspect consumers before trying
 again. An enqueue rejection or disconnected reply channel is also a `503`, but
-is reported as its own cause rather than inferred from message wording.
+is reported as its own cause rather than inferred from message wording. If the family cannot reload its definitions after a storage
+failure, the answer is a `503` and nothing is handed off; `404` means the family
+has no such definition.
 
 The Schedule resource list reports enabled definitions as `schedules_active`,
 durable `pending_claims`, and the earliest enabled `next_run`. Disabled-only
@@ -570,8 +658,11 @@ accessible families.
 
 #### Get Schedule Resource
 ```
-GET /api/v1/schedule/realms/{realm}/areas/{area}/resources/{resource}
+GET /api/v1/{route_family}/schedule/realms/{realm}/areas/{area}/resources/{resource}
 ```
+The route family segment is required; `all` aggregates the families that the
+session may read.
+
 **Response**:
 ```json
 {
@@ -579,10 +670,19 @@ GET /api/v1/schedule/realms/{realm}/areas/{area}/resources/{resource}
   "area": "jobs",
   "resource": "cleanup",
   "enabled": true,
-  "cron": "0 2 * * *",
   "next_run": "2026-02-01T02:00:00Z",
-  "executions_total": 0
+  "executions_total": 12,
+  "diagnostics": {
+    "current_stage": "healthy",
+    "trend": "steady",
+    "severity": "informational"
+  }
 }
 ```
 
-If multiple operations exist under the same resource, `cron` is omitted and `next_run` is the earliest next durable fire among that resource's persisted schedules.
+The values are rolled up over every operation under the resource: `enabled` is
+true when any schedule is enabled, `next_run` is the earliest next run among the
+enabled ones (null when there is none), and `executions_total` is their sum. A
+cron expression belongs to one schedule and is never returned here; the
+`GET .../resources/{resource}/executions` view gives it for each operation.
+`diagnostics` is abridged above.

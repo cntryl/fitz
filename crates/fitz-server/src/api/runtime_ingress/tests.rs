@@ -14,5 +14,7 @@ mod goaway;
 mod golden_contract;
 mod payload_preservation;
 mod real_domain_cleanup;
+mod rpc_completions;
 mod server_hello;
 mod session_metadata;
+mod unreadable_requests;

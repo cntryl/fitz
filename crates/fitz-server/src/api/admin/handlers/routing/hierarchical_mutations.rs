@@ -6,9 +6,7 @@ use crate::api::admin::auth::AdminPrincipal;
 use crate::domains::schedule::{ScheduleRunNowError, ScheduleRunNowOutcome, ScheduleRunNowResult};
 use crate::runtime::routing::RouteFamily;
 use chrono::Utc;
-use percent_encoding::percent_decode_str;
 use serde::Serialize;
-use std::borrow::Cow;
 use std::sync::Arc;
 
 pub(super) async fn handle_hierarchical_post<B>(
@@ -49,8 +47,9 @@ fn handle_hierarchical_post_blocking(
         Ok(parsed) => parsed,
         Err(response) => return *response,
     };
+    let tail: Vec<&str> = tail.iter().map(AsRef::as_ref).collect();
 
-    match tail {
+    match tail.as_slice() {
         ["realms", realm, "areas", area, "resources", resource, "operations", operation, "run"]
             if scheme == "schedule" =>
         {
@@ -63,20 +62,7 @@ fn handle_hierarchical_post_blocking(
                     )
                 }
             };
-            let decoded = [realm, area, resource, operation]
-                .map(|value| decode_schedule_path_segment(value))
-                .into_iter()
-                .collect::<Result<Vec<_>, _>>();
-            let decoded = match decoded {
-                Ok(decoded) => decoded,
-                Err(message) => {
-                    return super::super::error_response(hyper::StatusCode::BAD_REQUEST, message)
-                }
-            };
-            let route = format!(
-                "schedule://{}/{}/{}/{}",
-                decoded[0], decoded[1], decoded[2], decoded[3]
-            );
+            let route = format!("schedule://{realm}/{area}/{resource}/{operation}");
             let result = runtime.schedule_run_now(
                 RouteFamily::try_from(family).expect("validated route family"),
                 route.clone(),
@@ -127,24 +113,6 @@ fn schedule_run_now_error_response(error: &ScheduleRunNowError) -> Response {
     super::super::error_response(hyper::StatusCode::SERVICE_UNAVAILABLE, &message)
 }
 
-fn decode_schedule_path_segment(value: &str) -> Result<Cow<'_, str>, &'static str> {
-    let bytes = value.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%'
-            && (index + 2 >= bytes.len()
-                || !bytes[index + 1].is_ascii_hexdigit()
-                || !bytes[index + 2].is_ascii_hexdigit())
-        {
-            return Err("Schedule route path contains invalid percent encoding");
-        }
-        index += if bytes[index] == b'%' { 3 } else { 1 };
-    }
-    percent_decode_str(value)
-        .decode_utf8()
-        .map_err(|_| "Schedule route path contains invalid UTF-8")
-}
-
 #[cfg(test)]
 mod run_now_error_tests {
     use super::*;
@@ -167,6 +135,18 @@ mod run_now_error_tests {
             body.as_ref(),
             br#"{"error":"schedule route must not contain wildcards"}"#
         );
+    }
+
+    #[tokio::test]
+    async fn should_report_run_now_storage_failure_as_unavailable() {
+        // Arrange
+        let error = ScheduleRunNowError::StorageUnavailable("storage timed out".into());
+
+        // Act
+        let response = schedule_run_now_error_response(&error);
+
+        // Assert
+        assert_eq!(response.status(), hyper::StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[tokio::test]
@@ -295,45 +275,14 @@ fn handle_hierarchical_delete_blocking(
         Ok(parsed) => parsed,
         Err(response) => return *response,
     };
+    let tail: Vec<&str> = tail.iter().map(AsRef::as_ref).collect();
 
-    match tail {
+    match tail.as_slice() {
         ["realms", realm, "areas", area, "resources", resource, "dead-letters", message_id]
             if scheme == "queue" =>
         {
             handle_queue_dead_letter_purge(uri, runtime, scope, realm, area, resource, message_id)
         }
         _ => super::not_found(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::decode_schedule_path_segment;
-
-    #[test]
-    fn should_decode_schedule_route_path_segments_before_lookup() {
-        // Arrange
-        let encoded = "run%20daily%2Bmanual";
-
-        // Act
-        let decoded = decode_schedule_path_segment(encoded);
-
-        // Assert
-        assert_eq!(decoded.as_deref(), Ok("run daily+manual"));
-    }
-
-    #[test]
-    fn should_reject_invalid_schedule_route_percent_encoding() {
-        // Arrange
-        let encoded = "run%2";
-
-        // Act
-        let decoded = decode_schedule_path_segment(encoded);
-
-        // Assert
-        assert_eq!(
-            decoded,
-            Err("Schedule route path contains invalid percent encoding")
-        );
     }
 }

@@ -700,6 +700,16 @@ impl<M: Send + 'static> FamilyActorPoolRuntime<M> {
                 .is_some_and(|flag| flag.load(Ordering::Acquire))
     }
 
+    /// Whether `family`'s handler panicked. Unlike [`Self::is_family_running`],
+    /// a pool that was stopped does not count, so that callers can still report
+    /// work it refuses.
+    #[must_use]
+    pub fn is_family_failed(&self, family: RouteFamily) -> bool {
+        self.family_failed
+            .get(&family.id())
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
+    }
+
     /// Count of provisioned families whose handler has panicked and failed
     /// closed.
     #[cfg(test)]

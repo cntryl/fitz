@@ -274,11 +274,6 @@ function familyCardMetrics(index: Map<string, MetricFamily>) {
     ],
     state: [
       {
-        label: "KV keys",
-        value: familyValue(index, "fitz_kv_keys_total"),
-        caption: "keys",
-      },
-      {
         label: "KV transactions",
         value: familyValue(index, "fitz_kv_transactions_active"),
         caption: "active",

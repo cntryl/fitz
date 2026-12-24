@@ -209,30 +209,6 @@ pub fn extract_auth_route(
     crate::domain::canonical_auth_route(route).map(Some)
 }
 
-/// The error code for a request that has no route to authorize.
-///
-/// A selector that breaks the pattern grammar is an invalid pattern, and
-/// anything else is a bad request. The domain answers with the same codes,
-/// except that it checks the cursor of a LIST before its selector.
-#[must_use]
-pub fn unroutable_request_error_code(msg_type: u16, payload: &[u8]) -> u16 {
-    use crate::wire::error_codes::lease as err;
-
-    let mut dec = PayloadDecoder::new(payload);
-    let selector_decodes = match msg_type {
-        msg_type::SUBSCRIBE | msg_type::UNSUBSCRIBE => {
-            dec.get_string_ref().is_ok() && dec.is_complete()
-        }
-        msg_type::LIST => parse_list(&mut dec, RouteFamily::new(0)).is_ok(),
-        _ => false,
-    };
-    if selector_decodes {
-        err::ERR_INVALID_PATTERN
-    } else {
-        err::ERR_BAD_REQUEST
-    }
-}
-
 /// Encode domain `LeaseResponse` to wire bytes (`CLIENT_SPEC`).
 ///
 /// - ACQUIRE success: status=0, `response_type` (0–3), `fencing_token`

@@ -106,6 +106,18 @@ fn canonical_auth_route(route: &str) -> Result<std::borrow::Cow<'_, str>, String
 ///
 /// Returns an error when the batch payload is malformed or contains trailing data.
 pub fn extract_batch_auth_routes(payload: &[u8]) -> Result<Vec<std::borrow::Cow<'_, str>>, String> {
+    decode_batch_routes(payload)?
+        .into_iter()
+        .map(canonical_auth_route)
+        .collect()
+}
+
+/// The routes a `CREATE_BATCH` names, before any of them is checked.
+///
+/// # Errors
+///
+/// Returns an error when the batch payload is malformed or contains trailing data.
+pub fn decode_batch_routes(payload: &[u8]) -> Result<Vec<&str>, String> {
     let mut dec = PayloadDecoder::new(payload);
     let entry_count = dec.get_u32()? as usize;
     let mut routes = Vec::with_capacity(entry_count.min(256));
@@ -122,7 +134,7 @@ pub fn extract_batch_auth_routes(payload: &[u8]) -> Result<Vec<std::borrow::Cow<
         return Err("Trailing data in message".to_string());
     }
 
-    routes.into_iter().map(canonical_auth_route).collect()
+    Ok(routes)
 }
 
 /// Encode a domain response payload.

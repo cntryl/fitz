@@ -37,6 +37,10 @@ function parseLimit(value: string | null) {
 }
 
 function formatOwner(row: LeaseOwnershipSearchRow) {
+  if (row.ownerId && row.ownerSessionId) {
+    return `${row.ownerId} (session ${row.ownerSessionId})`;
+  }
+
   return row.ownerSessionId ?? row.ownerId ?? "--";
 }
 

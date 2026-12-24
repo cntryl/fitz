@@ -19,6 +19,9 @@ impl SessionScoped for RpcFamilyRuntime<'_> {
     fn release_session_resources(&mut self, session_id: u64) {
         let cleanup_result = self.apply_session_cleanup(session_id);
         self.forward_worker_disconnect_errors(cleanup_result.disconnect_deliveries);
+        // A disconnected caller frees the slots of calls whose workers had
+        // already confirmed cleanup.
+        self.dispatch_queued_requests_for_family(self.core.family);
     }
 }
 
@@ -44,7 +47,7 @@ impl RpcFamilyRuntime<'_> {
             self.forward_worker_cancellation(&cancellation);
         }
 
-        self.gauge_set("rpc_pending_requests", cleanup_result.pending_len as u64);
+        self.refresh_metrics_gauges();
         self.release_global_pending(cleanup_result.removed_pending);
         if cleanup_result.removed_registrations > 0 {
             self.counter_add(
@@ -95,7 +98,7 @@ impl RpcFamilyRuntime<'_> {
             state.unregister_registration(worker_addr, session_id)
         };
 
-        self.gauge_set("rpc_pending_requests", cleanup_result.pending_len as u64);
+        self.refresh_metrics_gauges();
         self.release_global_pending(cleanup_result.removed_pending);
         if cleanup_result.removed_registrations > 0 {
             self.counter_add(

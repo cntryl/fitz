@@ -2,6 +2,30 @@
 
 This guide covers safe upgrades between Fitz releases.
 
+## Metric formats and meanings changed
+
+Review dashboards, alerts and admin API clients before upgrading:
+
+- **Latency histograms are real Prometheus histograms.** `<name>{le="100ms"}`
+  is now `<name>_bucket{le="100"}`, and `<name>_sum` is new. `le` is a number in
+  the unit of the metric: milliseconds for `*_ms`, microseconds for `*_us`
+  (the former `le="1ms"` of a `*_us` metric is `le="1000"`). `<name>_count` is
+  unchanged. OTLP sends the same `le` values and the sum. A value between two
+  bounds now counts under the upper one, also below a millisecond.
+- **Each metric appears once.** Some counters were written twice on `/metrics`.
+- **The KV key count is gone.** It was always zero, because the broker keeps no
+  count of keys. This removes `fitz_kv_keys_total`, `keys_total` from the KV
+  stats of the admin API and MCP, and the `keys` counter of the KV topology lane.
+- **KV, Queue, RPC, Lease and Schedule gauges cover all route families.** KV,
+  Queue and RPC used to show the family served last, so values can be higher.
+  A failed family's counts leave the gauges.
+- **`fitz_notice_publishes_total` counts each publish once** and no longer goes
+  down when subscribers leave. A publish without a subscriber counts; a refused
+  publish does not.
+- **`publishes_per_second` of the Notice stats is the number of publishes in the
+  last minute, divided by 60.** It used to be all Notice requests divided by the
+  uptime.
+
 ## KV transactions expire, and some KV error codes changed
 
 Review KV clients and dashboards before upgrading:
@@ -48,6 +72,46 @@ scheme, an extra leading `/`, and routes over 4,096 bytes. Update clients that
 send one of those forms before upgrading. See the
 [Lease route form](../clients/spec/lease.md) for the error codes.
 
+## Malformed requests are answered instead of closing the connection
+
+A request with a malformed route or payload now receives an error from its
+domain, and the session stays open. Three requests still close the connection: a
+malformed KV BEGIN, an RPC REQUEST without a complete UUID, and, on a broker that
+requires authentication, a Notice PUBLISH that cannot be decoded. Update clients
+that detect a malformed request by the closed connection.
+
+Some codes changed for requests that the broker already answered:
+
+| Request | Before | Now |
+| --- | ---: | ---: |
+| RPC call whose only fault is its route | 6008 | 6002 |
+| Notice PUBLISH within 8 bytes of `max_message_bytes` | accepted, never delivered | 3008 |
+| KV SUBSCRIBE or UNSUBSCRIBE that cannot be decoded | 1002 | 1003 |
+| Queue SUBSCRIBE or UNSUBSCRIBE that cannot be decoded | 4008 | 4003 |
+| Notice SUBSCRIBE that cannot be decoded | 3006 | 3008 |
+| Stream SUBSCRIBE or UNSUBSCRIBE that cannot be decoded | 2006 | 2008 |
+
+The broker no longer logs a warning for each of these requests. It counts them in
+`fitz_ingress_malformed_requests_total`.
+
+## Queue and KV patterns are authorized whole
+
+On a broker that requires authentication, `kv://{realm}/**` and
+`queue://{realm}/**` used to close the connection. They now work for a session
+whose grant covers the whole pattern.
+
+Queue SUBSCRIBE, UNSUBSCRIBE, and RESERVE patterns with more than three segments
+used to be authorized by their first three only, so a grant for
+`queue://acme/*/jobs` also allowed `queue://acme/**/jobs/secret`. Such a pattern
+now needs a grant that covers all queues it matches, and answers 4001 without
+one.
+
+## RPC statistics count calls, not messages
+
+`fitz_rpc_requests_total`, the RPC success total, and the RPC operation rate now
+count one per call. They used to count every response chunk and registration as
+well, so expect lower values, and adjust alerts that use them.
+
 ## Stream clients that follow an empty or caught-up stream
 
 A READ that finds nothing now names the offset before `from_offset` as the last
@@ -80,7 +144,7 @@ after any restart of that broker, and it must start again at its next offset
 without them.
 
 See the [client replay
-contract](../clients/spec/notice-stream.md#client-replay-and-follow-contract).
+contract](../clients/spec/stream.md#client-replay-and-follow-contract).
 
 ## Stream writes need a three-segment route
 
@@ -126,6 +190,43 @@ need an update. Storage failures still answer `2006`.
   Schedule definitions](operations-runbook.md#repair-damaged-schedule-definitions).
 - The `fitz` program now rejects arguments it does not know instead of ignoring
   them and starting the broker.
+
+## Admin path names
+
+- Admin reads and mutations decode each name in a path once. Encode names as
+  path segments: a space is `%20`, and `+` means a plus sign.
+- A malformed escape, invalid UTF-8, an encoded slash, or a control character
+  answers 400.
+- Schedule run-now keeps status 400 for the first three, with new messages that
+  are the same for every domain: `Admin path segment contains an encoded slash`,
+  `Admin path contains invalid percent encoding`, and `Admin path contains
+  invalid UTF-8`.
+
+## Lease holders in admin views
+
+Admin views of a held lease used to give the broker's combined owner string,
+such as `session:1:worker-1`. They now give its two parts:
+
+| Value | Before | Now |
+| ----- | ------ | --- |
+| `owner_id` | `session:1:worker-1` | `worker-1` |
+| `owner_session_id` | `session:1:worker-1` | `1` |
+
+A holder that sent an empty owner id has `owner_id` `""` and `owner_session_id`
+`1`. This applies to `/lease/search`, where a waiter's `owner_id` changes in the
+same way, and to the lease results of `/search`, whose metadata gains
+`owner_id`. The Lease wire protocol is unchanged: QUERY still answers the
+combined string.
+
+In dashboards and scripts:
+
+- Read `owner_id` and `owner_session_id` as they are, and stop splitting either
+  one on `:`. To rebuild the old string, join `session:`, `owner_session_id`,
+  and, when `owner_id` is not empty, `:` and `owner_id`.
+- Change `owner` filters. `owner` matches a substring of the owner id or of the
+  session id, so `session:1` and `session:1:worker-1` now match nothing. Pass
+  `worker-1`, or `1` for a session. Because `1` also matches session `12` and
+  owner `worker-1`, compare `owner_session_id` for an exact session.
 
 ## Midge 0.11.0 to 0.11.2
 
@@ -566,7 +667,7 @@ or COMPLETE. Stream READ now prefixes every event, filtered marker, and filtered
 range with `concrete_route`; mixed broker/client versions cannot decode Stream
 responses. The byte-exact response layouts are defined in
 [the Queue wire contract](../clients/spec/queue-rpc.md) and
-[the Stream wire contract](../clients/spec/notice-stream.md).
+[the Stream wire contract](../clients/spec/stream.md).
 
 Existing Stream stores require an offline event export/replay into a fresh
 store, or an intentional clear and rebuild of persisted Stream state. The

@@ -370,8 +370,8 @@ impl IssuerTrust {
 impl WorkloadIdentityTrust {
     pub(crate) fn from_env() -> Result<Option<Arc<Self>>, String> {
         let path = match (
-            std::env::var_os(TRUST_FILE),
-            std::env::var_os(AWS_TRUST_FILE),
+            crate::process_env::var_os(TRUST_FILE),
+            crate::process_env::var_os(AWS_TRUST_FILE),
         ) {
             (Some(_), Some(_)) => {
                 return Err(format!("set only one of {TRUST_FILE} and {AWS_TRUST_FILE}"))
@@ -379,7 +379,7 @@ impl WorkloadIdentityTrust {
             (Some(path), None) | (None, Some(path)) => Some(path),
             (None, None) => None,
         };
-        let flat = environment::read(|name| match std::env::var(name) {
+        let flat = environment::read(|name| match crate::process_env::var(name) {
             Ok(value) => Ok(Some(value)),
             Err(std::env::VarError::NotPresent) => Ok(None),
             Err(error) => Err(format!("{name}: {error}")),

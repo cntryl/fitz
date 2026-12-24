@@ -1,4 +1,7 @@
 use super::*;
+use crate::api::runtime_ingress::blocking_domain_dispatch::{
+    FrameRole, WAITING_REQUESTS_PER_FAMILY,
+};
 use std::time::Instant;
 
 struct BlockingDomainSink {
@@ -175,22 +178,23 @@ fn assert_rejected_before_enqueue_when_handoff_full(domain: &'static str) {
         }),
     );
     let ingress = RuntimeIngress::new(false).with_router(router);
-    let permits = match domain {
-        "stream" => &ingress.dispatcher.stream_dispatch_permits,
-        "queue" => &ingress.dispatcher.queue_dispatch_permits,
-        "rpc" => &ingress.dispatcher.rpc_dispatch_permits,
-        "notice-subscribe" => &ingress.dispatcher.notice_dispatch_permits,
-        _ => unreachable!("only blocking domains have a handoff"),
-    };
-    let _all_permits = permits
+    let kind = DispatchDomain::ALL
+        .into_iter()
+        .find(|kind| kind.as_str() == sink_domain(domain))
+        .expect("domain kind");
+    let family = ingress
+        .dispatcher
+        .blocking_handoffs
+        .of(kind)
+        .expect("only blocking domains have a handoff")
+        .family(RouteFamily::new(1));
+    let _all_waiting = family
+        .waiting
         .clone()
         .try_acquire_many_owned(
-            u32::try_from(
-                crate::api::runtime_ingress::domain_frame_dispatcher::BLOCKING_DOMAIN_DISPATCH_CONCURRENCY,
-            )
-            .expect("domain handoff capacity fits u32"),
+            u32::try_from(WAITING_REQUESTS_PER_FAMILY).expect("waiting limit fits u32"),
         )
-        .expect("occupy domain blocking handoff");
+        .expect("occupy the family's waiting requests");
 
     // Act
     let decision = rt.block_on(async {
@@ -240,7 +244,7 @@ fn should_reject_notice_subscribe_before_enqueue_when_blocking_handoff_is_full()
 }
 
 #[test]
-fn should_retain_rpc_handoff_permit_after_transport_waiter_is_canceled() {
+fn should_retain_rpc_handoff_thread_after_transport_waiter_is_canceled() {
     // Arrange
     let rt = tokio::runtime::Runtime::new().expect("runtime");
     let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
@@ -254,9 +258,13 @@ fn should_retain_rpc_handoff_permit_after_transport_waiter_is_canceled() {
         }),
     );
     let ingress = Arc::new(RuntimeIngress::new(false).with_router(router.clone()));
-    let permits = ingress.dispatcher.rpc_dispatch_permits.clone();
-    let capacity =
-        crate::api::runtime_ingress::domain_frame_dispatcher::BLOCKING_DOMAIN_DISPATCH_CONCURRENCY;
+    let handoffs = ingress.dispatcher.blocking_handoffs.of(DispatchDomain::Rpc);
+    let threads = handoffs
+        .expect("RPC handoffs")
+        .family(RouteFamily::new(1))
+        .running
+        .clone();
+    let capacity = threads.available_permits();
     let dispatch = {
         let ingress = ingress.clone();
         rt.spawn(async move {
@@ -269,8 +277,9 @@ fn should_retain_rpc_handoff_permit_after_transport_waiter_is_canceled() {
                 .route_client_domain(
                     &router,
                     DispatchDomain::Rpc,
+                    FrameRole::Request,
                     Envelope::new(destination, ()),
-                    Instant::now(),
+                    Instant::now().into(),
                 )
                 .await
         })
@@ -281,10 +290,10 @@ fn should_retain_rpc_handoff_permit_after_transport_waiter_is_canceled() {
 
     // Act
     dispatch.abort();
-    let held_while_sink_blocked = permits.available_permits();
+    let held_while_sink_blocked = threads.available_permits();
     release_tx.send(()).expect("release RPC sink");
     let deadline = Instant::now() + Duration::from_secs(2);
-    while permits.available_permits() != capacity && Instant::now() < deadline {
+    while threads.available_permits() != capacity && Instant::now() < deadline {
         std::thread::yield_now();
     }
 
@@ -294,5 +303,5 @@ fn should_retain_rpc_handoff_permit_after_transport_waiter_is_canceled() {
         capacity - 1,
         "cancelling the transport waiter must not recycle an active RPC handoff"
     );
-    assert_eq!(permits.available_permits(), capacity);
+    assert_eq!(threads.available_permits(), capacity);
 }

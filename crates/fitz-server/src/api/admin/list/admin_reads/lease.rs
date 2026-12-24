@@ -94,7 +94,7 @@ fn collect_owned_leases<F, G>(
             &lease.realm,
             &lease.area,
             &lease.resource,
-        ) || !owner_matches(&lease.owner_session_id)
+        ) || !(owner_matches(&lease.owner_id) || owner_matches(&lease.owner_session_id))
         {
             continue;
         }
@@ -120,7 +120,7 @@ fn collect_owned_leases<F, G>(
             } else {
                 "owned".to_string()
             },
-            owner_id: Some(lease.owner_session_id.clone()),
+            owner_id: Some(lease.owner_id.clone()),
             owner_session_id: Some(lease.owner_session_id.clone()),
             queued_token: Some(lease.fencing_token),
             expires_at: Some(lease.expires_at.clone()),

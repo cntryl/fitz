@@ -246,7 +246,6 @@ export const domainOverviewData: Record<string, DomainOverviewFixture> = {
     stats: {
       commits_failed_total: 0,
       invalid_transaction_rejects_total: 0,
-      keys_total: 1280,
       operations_per_second: 2.75,
       transactions_active: 22,
     },

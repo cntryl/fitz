@@ -12,10 +12,13 @@ A request is valid **only if**:
 
 ## Global Route Rules (Normative)
 
-- Routes are opaque strings with a fixed, domain-defined shape
+- Routes are opaque strings with a domain-defined shape. KV, Stream, Queue, and
+  Lease routes have three segments and Schedule routes have four. Notice and RPC
+  routes have any depth
+- No route is longer than 4096 bytes or 64 segments
 - `{realm}` may be a whole-segment wildcard for registration operations that support patterns
 - `*` MAY appear only in positions explicitly allowed by the domain
-- Extra path segments are **forbidden**
+- Where the depth is fixed, extra path segments are **forbidden**
 - Route shape validation occurs **before** permission or dispatch checks
 
 ### Wildcard Support by Domain
@@ -28,14 +31,18 @@ A request is valid **only if**:
 - **Notice:** Full wildcard support in SUBSCRIBE patterns (`notice://realm/area/*`, `notice://realm/**`)
 - **RPC:** Worker registrations accept `*` and `**`; calls remain concrete
 - **Schedule:** SUBSCRIBE and UNSUBSCRIBE accept patterns capable of matching a four-segment route; CREATE and CANCEL remain concrete
+- **Lease:** SUBSCRIBE, UNSUBSCRIBE, and LIST accept patterns capable of
+  matching a three-segment route; ownership operations remain concrete
 
 **Domains requiring concrete routes only (no wildcards):**
-- **Lease:** All operations use concrete routes only (`lease://realm/area/resource`)
+- **Lease ownership:** ACQUIRE, RENEW, RELEASE, and QUERY use concrete routes only
+  (`lease://realm/area/resource`)
 - **KV mutations:** use concrete routes only (`kv://realm/area/resource`)
 - **Queue mutations:** ENQUEUE, EXTEND, and COMPLETE use concrete routes only
   (`queue://realm/area/resource`)
 - **Stream writes:** use concrete routes only (`stream://realm/area/resource`)
-- **RPC calls:** use concrete routes only (`rpc://realm/area/resource/operation`)
+- **RPC calls:** use concrete routes only, of any depth (commonly
+  `rpc://realm/area/resource/operation`)
 - **Schedule definitions:** `CREATE` and `CANCEL` use concrete routes only (`schedule://realm/area/resource/operation`)
 
 **Pattern matching semantics:**
@@ -47,7 +54,7 @@ A request is valid **only if**:
   together, plus at most 128 wildcard registrations per session. Stream
   permits 10,000 per session by default, with no separate wildcard cap, and
   also charges a broker-wide byte budget (see the Stream SUBSCRIBE section of
-  `notice-stream.md`). Duplicate `(session, original registration string)`
+  `stream.md`). Duplicate `(session, original registration string)`
   requests are checked before any limit
 - Wildcards never cross `RouteFamily` or permission boundaries, and overlapping registrations have no exact-pattern precedence
 - Notifications carry the matching `subscription_id` and the exact concrete
@@ -137,7 +144,11 @@ request containing a whole-segment wildcard returns the matched concrete route
 before each item. The client always knows which decoder to use from the request
 it sent.
 
-**Lease expiry:** Servers process lease expiry lazily (e.g. when the next RESERVE or other operation runs). A reserved message whose lease has expired is returned to the ready queue on the next operation that touches that queue. Clients that rely on lease expiry (e.g. to re-reserve) should allow for this delay (e.g. wait a few seconds after lease TTL before re-reserving).
+**Lease expiry:** Expiry needs no client request. Every 50 ms the broker checks
+up to 64 loaded queues in each Route Family, in turn, and returns reserved
+messages whose lease has expired to the ready queue. With more loaded queues, one
+pass takes several sweeps, so a message can become ready shortly after its lease
+TTL. A RESERVE that reaches the queue first returns expired reservations itself.
 
   **Method Acceptance:**
   | Method | Accepted Route Shapes |
@@ -200,15 +211,21 @@ mutation operations change ownership.
 
 **Valid Route Shapes:**
 
+Notice routes have no fixed depth, within the limits of 4096 bytes and 64
+segments. For example:
+
 - `notice://{realm}/{area}/{resource}`
+- `notice://{realm}/{area}/{resource}/{detail}`
 - `notice://{realm}/{area}/*`
-- `notice://{realm}/*/*`
-  **Method Acceptance:**
-  | Method | Accepted Route Shapes |
-  | ------------- | -------------------------------------------------------------- |
-  | `SUBSCRIBE` | `{realm}/{area}/{resource}`, `{realm}/{area}/*`, `{realm}/*/*` |
-  | `UNSUBSCRIBE` | same as `SUBSCRIBE` |
-  | `PUBLISH` | `{realm}/{area}/{resource}` |
+- `notice://{realm}/**`
+
+**Method Acceptance:**
+
+| Method | Request names |
+| ------------- | --------------------------------------------------------------- |
+| `SUBSCRIBE` | a route of any depth, or a pattern with whole-segment `*`/`**` |
+| `UNSUBSCRIBE` | the `subscription_id` that `SUBSCRIBE` returned, not a route |
+| `PUBLISH` | a concrete route of any depth, without wildcards |
 
 ### RPC Domain
 
@@ -221,8 +238,8 @@ mutation operations change ownership.
 - Ready concrete routes rotate fairly within one `RouteFamily`; matching never
   crosses a family boundary.
 - A session may retain at most 1,024 RPC registrations total and 128 wildcard
-  registrations. Duplicate `(session, pattern)` registration is idempotent and
-  retains its original credit.
+  registrations. Duplicate `(session, pattern)` registration keeps the one
+  registration and replaces its credit limit.
 - The common operation-style form is `rpc://{realm}/{area}/{resource}/{operation}`.
   **Method Acceptance:**
   | Method | Accepted Route Shapes |

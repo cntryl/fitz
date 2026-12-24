@@ -1,6 +1,6 @@
 use super::response_forwarder::RpcResponseForwarder;
 use super::state_model::{
-    RpcDeliveryOutcome as DeliveryOutcome, RpcFamilyRuntime, RpcPendingDispatchInfo,
+    RpcDeliveryOutcome as DeliveryOutcome, RpcEndedCall, RpcFamilyRuntime, RpcPendingDispatchInfo,
     RpcPendingErrorDelivery, RpcPendingResponseDisposition, RpcResponseState,
     RPC_CORRELATION_NOT_FOUND_ERROR, RPC_INVALID_SEQUENCE_ERROR, RPC_RESPONSE_UNDELIVERABLE_ERROR,
     RPC_WRONG_WORKER_ERROR,
@@ -204,12 +204,11 @@ impl RpcFamilyRuntime<'_> {
                 caller_info,
                 Some(completion_latency_us),
             );
-            let live_request_count = RpcResponseState::live_count(&*state);
             let _ = state;
             self.release_global_pending(1);
             self.histogram_observe_us("rpc_pending_route_remove_us", pending_route_lookup_us);
             self.histogram_observe_us("rpc_pending_untrack_us", pending_route_lookup_us);
-            self.gauge_set("rpc_pending_requests", live_request_count as u64);
+            self.refresh_metrics_gauges();
             state_changed = true;
         } else {
             let _ = state;
@@ -320,7 +319,9 @@ impl RpcFamilyRuntime<'_> {
     /// Backpressure may reject or terminate an RPC, but it must never drop a
     /// chunk and keep forwarding later ones. Both sides are told: the caller
     /// so it sees a terminated stream instead of a sequence gap, and the
-    /// worker so it stops producing into a stream that no longer exists.
+    /// worker so it stops producing into a stream that no longer exists. A
+    /// worker without cancellation support learns it from a terminal error on
+    /// its own correlation.
     fn terminate_undeliverable_stream(
         &mut self,
         meta: &fitz_core::runtime::ClientFrameMeta,
@@ -328,32 +329,10 @@ impl RpcFamilyRuntime<'_> {
         caller_info: &RpcPendingDispatchInfo,
         worker_inbox_addr: fitz_core::runtime::routing::RouteAddress,
     ) {
-        {
-            let state = &mut self.core.state;
-            if RpcResponseState::abandon_pending(
-                &mut *state,
-                meta.route_family,
-                &resp.correlation_id,
-            )
-            .is_none()
-            {
-                // Another path already ended this request.
-                return;
-            }
-            RpcResponseState::release_dispatch(&mut *state, caller_info, None);
-            let live_request_count = RpcResponseState::live_count(&*state);
-            self.gauge_set("rpc_pending_requests", live_request_count as u64);
-        }
-        self.release_global_pending(1);
+        let Some(ended) = self.end_broken_stream(meta.route_family, &resp.correlation_id) else {
+            return;
+        };
         self.counter_inc("rpc_streams_terminated_undeliverable_total");
-        self.counter_inc("rpc_cleanup_pending_removed_total");
-        self.schedule_admin_snapshot(false);
-        self.dispatch_queued_requests_for_family(
-            caller_info
-                .caller_inbox_addr
-                .as_ref()
-                .map_or(caller_info.family, |addr| *addr.family()),
-        );
 
         // This path is only reached after the worker has already produced at
         // least one response chunk, so the call may have partially executed.
@@ -380,17 +359,19 @@ impl RpcFamilyRuntime<'_> {
             self.counter_inc("rpc_undeliverable_stream_errors_dropped_total");
         }
 
-        self.forward_pending_error_deliveries(
-            vec![RpcPendingErrorDelivery {
-                correlation_id: caller_info.worker_correlation_id,
-                caller_session_id: meta.session_id,
-                caller_inbox_addr: worker_inbox_addr,
-            }],
-            crate::wire::error_codes::rpc::ERR_BACKEND_ERROR,
-            RPC_RESPONSE_UNDELIVERABLE_ERROR,
-            "rpc_worker_stream_cancels_forwarded_total",
-            "rpc_worker_stream_cancels_dropped_total",
-        );
+        if matches!(ended, RpcEndedCall::Released) {
+            self.forward_pending_error_deliveries(
+                vec![RpcPendingErrorDelivery {
+                    correlation_id: caller_info.worker_correlation_id,
+                    caller_session_id: meta.session_id,
+                    caller_inbox_addr: worker_inbox_addr,
+                }],
+                crate::wire::error_codes::rpc::ERR_BACKEND_ERROR,
+                RPC_RESPONSE_UNDELIVERABLE_ERROR,
+                "rpc_worker_stream_cancels_forwarded_total",
+                "rpc_worker_stream_cancels_dropped_total",
+            );
+        }
 
         tracing::warn!(
             domain = "rpc",
@@ -415,12 +396,7 @@ impl RpcFamilyRuntime<'_> {
             state_hold_start,
             pending_route_lookup_us,
         } = context;
-        let live_request_count = {
-            let state = &mut self.core.state;
-            RpcResponseState::release_dispatch(state, caller_info, None);
-            RpcResponseState::live_count(state)
-        };
-        self.release_global_pending(1);
+        self.end_broken_stream(meta.route_family, &resp.correlation_id);
         let state_hold_us = elapsed_micros_optional(state_hold_start);
 
         self.histogram_observe_us("rpc_pending_route_lookup_us", pending_route_lookup_us);
@@ -428,16 +404,7 @@ impl RpcFamilyRuntime<'_> {
         self.histogram_observe_us("rpc_pending_untrack_us", pending_route_lookup_us);
         self.histogram_observe_us("rpc_response_state_wait_us", state_wait_us);
         self.histogram_observe_us("rpc_response_state_hold_us", state_hold_us);
-        self.gauge_set("rpc_pending_requests", live_request_count as u64);
         self.counter_inc("rpc_response_invalid_sequence_total");
-        self.counter_inc("rpc_cleanup_pending_removed_total");
-        self.schedule_admin_snapshot(false);
-        self.dispatch_queued_requests_for_family(
-            caller_info
-                .caller_inbox_addr
-                .as_ref()
-                .map_or(caller_info.family, |addr| *addr.family()),
-        );
 
         if let Some(caller_inbox_addr) = caller_info.caller_inbox_addr.clone() {
             self.forward_pending_error_deliveries(

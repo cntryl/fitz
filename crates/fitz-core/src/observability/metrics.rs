@@ -12,9 +12,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-pub const HISTOGRAM_BUCKET_BOUNDS: [&str; 9] = [
-    "1ms", "5ms", "10ms", "50ms", "100ms", "500ms", "1s", "5s", "+Inf",
-];
+pub use super::gauge_share::GaugeShare;
+pub use super::histogram::{
+    append_histogram_samples, histogram_le_labels, histogram_sum_text, Histogram,
+};
 
 fn u128_to_u64_saturating(value: u128) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
@@ -43,11 +44,6 @@ pub struct MetricsCollector {
     gauges: Arc<DashMap<String, Arc<AtomicU64>>>,
     histograms: Arc<DashMap<String, Arc<Histogram>>>,
     listener: Arc<OnceLock<MetricListener>>,
-}
-
-/// Simple histogram with buckets (1ms, 5ms, 10ms, 50ms, 100ms, 500ms, 1s, +inf).
-pub struct Histogram {
-    buckets: [AtomicU64; 9], // 8 buckets + one for infinity
 }
 
 #[derive(Clone)]
@@ -121,65 +117,16 @@ impl DomainMetricSet {
         self.collector.histogram_observe_ms(name, value_ms);
     }
 
+    /// This domain's part of a gauge that covers every route family.
+    #[must_use]
+    pub fn gauge_share(&self, name: &'static str) -> GaugeShare {
+        GaugeShare::new(self.collector.clone(), name)
+    }
+
     fn observe_latency_ms(&self, started_at: Instant) {
-        let elapsed_ms = u128_to_u64_saturating(started_at.elapsed().as_millis());
+        let elapsed_us = u128_to_u64_saturating(started_at.elapsed().as_micros());
         self.collector
-            .histogram_observe_ms(self.latency_ms, elapsed_ms);
-    }
-}
-
-impl Histogram {
-    fn new() -> Self {
-        Self {
-            buckets: [
-                AtomicU64::new(0),
-                AtomicU64::new(0),
-                AtomicU64::new(0),
-                AtomicU64::new(0),
-                AtomicU64::new(0),
-                AtomicU64::new(0),
-                AtomicU64::new(0),
-                AtomicU64::new(0),
-                AtomicU64::new(0),
-            ],
-        }
-    }
-
-    /// Record a value in milliseconds.
-    pub fn observe_ms(&self, value_ms: u64) {
-        let bucket = match value_ms {
-            0..=1 => 0,
-            2..=5 => 1,
-            6..=10 => 2,
-            11..=50 => 3,
-            51..=100 => 4,
-            101..=500 => 5,
-            501..=1000 => 6,
-            1001..=5000 => 7,
-            _ => 8,
-        };
-        self.buckets[bucket].fetch_add(1, Ordering::Relaxed);
-    }
-
-    /// Record a value in microseconds (converts to milliseconds).
-    pub fn observe_us(&self, value_us: u64) {
-        let millis = value_us / 1000;
-        self.observe_ms(millis);
-    }
-
-    /// Get all bucket counts (for Prometheus export).
-    pub fn get_buckets(&self) -> [u64; 9] {
-        [
-            self.buckets[0].load(Ordering::Relaxed),
-            self.buckets[1].load(Ordering::Relaxed),
-            self.buckets[2].load(Ordering::Relaxed),
-            self.buckets[3].load(Ordering::Relaxed),
-            self.buckets[4].load(Ordering::Relaxed),
-            self.buckets[5].load(Ordering::Relaxed),
-            self.buckets[6].load(Ordering::Relaxed),
-            self.buckets[7].load(Ordering::Relaxed),
-            self.buckets[8].load(Ordering::Relaxed),
-        ]
+            .histogram_observe_us(self.latency_ms, elapsed_us);
     }
 }
 
@@ -277,6 +224,21 @@ impl MetricsCollector {
         self.announce(MetricKind::Gauge, name);
     }
 
+    /// Add `delta` to a gauge, wrapping, so that a negative change subtracts.
+    pub(super) fn gauge_adjust(&self, name: &str, delta: u64) {
+        if let Some(gauge) = self.gauges.get(name) {
+            gauge.fetch_add(delta, Ordering::Relaxed);
+            return;
+        }
+        let gauge = self
+            .gauges
+            .entry(name.to_string())
+            .or_insert_with(|| Arc::new(AtomicU64::new(0)))
+            .clone();
+        gauge.fetch_add(delta, Ordering::Relaxed);
+        self.announce(MetricKind::Gauge, name);
+    }
+
     /// Increment a gauge.
     pub fn gauge_inc(&self, name: &str) {
         if let Some(gauge) = self.gauges.get(name) {
@@ -355,6 +317,12 @@ impl MetricsCollector {
         self.histograms.get(name).map(|h| h.get_buckets())
     }
 
+    /// The sum of a histogram's observations, in microseconds.
+    #[must_use]
+    pub fn histogram_sum_us(&self, name: &str) -> Option<u64> {
+        self.histograms.get(name).map(|h| h.sum_us())
+    }
+
     // ========================================================================
     // Export/Snapshot Operations (for Prometheus)
     // ========================================================================
@@ -415,12 +383,8 @@ impl MetricsCollector {
 
         for (name, buckets) in self.export_histograms() {
             append_metric_metadata(&mut output, &name, "histogram", "Fitz histogram metric");
-            let mut cumsum = 0u64;
-            for (i, bucket_bound) in HISTOGRAM_BUCKET_BOUNDS.iter().enumerate() {
-                cumsum += buckets[i];
-                let _ = writeln!(output, "{name}{{le=\"{bucket_bound}\"}} {cumsum}");
-            }
-            let _ = writeln!(output, "{name}\u{005f}count {cumsum}");
+            let sum_us = self.histogram_sum_us(&name).unwrap_or_default();
+            append_histogram_samples(&mut output, &name, buckets, sum_us);
             output.push('\n');
         }
 

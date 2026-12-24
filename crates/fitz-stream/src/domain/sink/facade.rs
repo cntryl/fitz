@@ -304,6 +304,12 @@ impl StreamDomain {
             .map(RouteFamily::as_u64)
             .collect();
         for family in families {
+            // A failed family is logged once when it fails and serves nothing.
+            if u32::try_from(family)
+                .is_ok_and(|id| self.family_runtime.is_family_failed(RouteFamily::new(id)))
+            {
+                continue;
+            }
             // A late DROP can reset metadata without queuing payload cleanup.
             // The family polls its durable revision even when otherwise idle.
             let command = StreamDomainCommand::RunMaintenance {
@@ -734,6 +740,9 @@ impl StreamDomain {
         {
             let mut total = StreamLiveCounts::default();
             for family in self.family_families.iter().copied() {
+                if self.family_runtime.is_family_failed(family) {
+                    continue;
+                }
                 let counts = self.dispatch_family_command(
                     Some(family),
                     "live-count query",

@@ -502,3 +502,40 @@ async fn should_reject_disallowed_route_family_filter() {
     // Assert
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
+
+#[test]
+fn should_name_only_the_session_for_a_lease_without_an_owner_id() {
+    // Arrange
+    let read_model = AdminReadModel::new();
+    read_model.upsert_lease(crate::control::admin::LeaseInfo::snapshot(
+        1,
+        "acme",
+        "locks",
+        "job",
+        "7",
+        "2026-07-31T12:00:00Z",
+        "2036-07-31T12:00:00Z".to_string(),
+        0,
+        1,
+    ));
+    let runtime = runtime_with_read_model(read_model);
+    let options = SearchOptions {
+        query: "job".to_string(),
+        route_family: None,
+        domain: Some("lease".to_string()),
+        realm: None,
+        area: None,
+        resource: None,
+        operation: None,
+        limit: 10,
+    };
+
+    // Act
+    let response = search_runtime(runtime.as_ref(), &options, &wildcard_access());
+
+    // Assert
+    assert_eq!(
+        response.results[0].summary,
+        "Owned by session 7 until 2036-07-31T12:00:00+00:00"
+    );
+}

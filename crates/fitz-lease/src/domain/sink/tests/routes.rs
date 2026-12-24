@@ -2,7 +2,7 @@
 //! `lease://`, then non-empty segments, within the shared route bounds.
 
 use super::*;
-use crate::lease_codec::{extract_auth_route, msg_type, unroutable_request_error_code};
+use crate::lease_codec::{extract_auth_route, msg_type};
 use crate::wire::error_codes::lease::{ERR_BAD_REQUEST, ERR_INVALID_PATTERN};
 use fitz_core::utils::route_shape::MAX_ROUTE_BYTES;
 
@@ -151,7 +151,7 @@ fn should_refuse_malformed_routes_without_touching_lease_state() {
                     }
                     _ => ERR_BAD_REQUEST,
                 };
-                if code != Ok(expected) || unroutable_request_error_code(id, &payload) != expected {
+                if code != Ok(expected) {
                     unexpected.push((id, prepared, route.clone(), code));
                 }
             }
@@ -165,7 +165,7 @@ fn should_refuse_malformed_routes_without_touching_lease_state() {
 }
 
 #[test]
-fn should_answer_undecodable_requests_with_the_code_ingress_uses() {
+fn should_answer_undecodable_requests_as_bad_requests() {
     // Arrange
     let fixture = Fixture::new();
     let truncated = requests("acme/locks/free", 1).map(|(id, mut payload)| {
@@ -177,13 +177,12 @@ fn should_answer_undecodable_requests_with_the_code_ingress_uses() {
     let codes = truncated.map(|(id, payload)| {
         let reply = fixture.send(true, id, &payload);
         let code = crate::wire::error_codes::decode_error_body(&reply).map(|body| body.0);
-        (id, code, unroutable_request_error_code(id, &payload))
+        (id, code)
     });
 
     // Assert
-    for (id, domain_code, ingress_code) in codes {
-        assert_eq!(domain_code, Ok(ERR_BAD_REQUEST), "message type {id}");
-        assert_eq!(ingress_code, ERR_BAD_REQUEST, "message type {id}");
+    for (id, code) in codes {
+        assert_eq!(code, Ok(ERR_BAD_REQUEST), "message type {id}");
     }
 }
 

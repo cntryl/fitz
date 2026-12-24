@@ -156,3 +156,39 @@ fn should_keep_session_open_when_a_best_effort_notification_is_dropped() {
     assert!(matches!(result, Err(DeliveryError::MailboxFull { .. })));
     assert!(signal.borrow().is_none());
 }
+
+/// Such a call is refused to its caller. The worker is healthy and has other
+/// calls to finish.
+#[test]
+fn should_keep_the_worker_connected_when_a_call_exceeds_the_message_limit() {
+    // Arrange
+    let (tx, _data) = mpsc::channel(8);
+    let (sink, close) = SessionOutboundSink::with_close_signal(tx);
+    let sink = sink.with_max_message_bytes(16);
+
+    // Act
+    let result = sink.send_message(1, 302, None, &[0; 2]);
+
+    // Assert
+    assert!(matches!(result, Err(DeliveryError::InvalidPayload { .. })));
+    assert_eq!(*close.borrow(), None);
+}
+
+/// Otherwise nothing would ever end the session of a worker that stopped
+/// reading, and a worker without its cancellation would keep running the call.
+#[test]
+fn should_close_the_worker_session_when_its_queue_is_full() {
+    for (message, message_type) in [("call", 302), ("cancellation", 305)] {
+        // Arrange
+        let (tx, _data) = mpsc::channel(1);
+        tx.try_send(Bytes::from_static(b"pending")).unwrap();
+        let (sink, close) = SessionOutboundSink::with_close_signal(tx);
+
+        // Act
+        let refused = sink.send_message(1, message_type, None, &[2; 18]);
+
+        // Assert
+        assert!(matches!(refused, Err(DeliveryError::MailboxFull { .. })));
+        assert!(close.borrow().is_some(), "{message}");
+    }
+}

@@ -259,6 +259,7 @@ fn should_release_queued_dispatch_credit_on_timeout() {
         router,
         admin_read_model: crate::control::admin::AdminReadModel::new(),
         request_timeout: Duration::from_secs(30),
+        max_message_bytes: fitz_core::protocol::wire2::DEFAULT_MAX_MESSAGE_BYTES as usize,
         cancellation_grace_period: Duration::from_secs(5),
         route_pending_capacity: 32,
         global_pending_capacity: super::RPC_MAX_PENDING_REQUESTS,
@@ -297,7 +298,6 @@ fn should_release_queued_dispatch_credit_on_timeout() {
     runtime.forward_queued_dispatch(&RpcQueuedDispatch {
         request,
         registration,
-        live_request_count: 1,
         expires_at: deadline,
     });
     let available = runtime

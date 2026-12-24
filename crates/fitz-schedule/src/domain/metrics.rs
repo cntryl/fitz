@@ -1,4 +1,4 @@
-use fitz_core::observability::metrics::{DomainMetricSet, MetricsCollector};
+use fitz_core::observability::metrics::{DomainMetricSet, GaugeShare, MetricsCollector};
 use std::time::Instant;
 
 pub const METRIC_REQUESTS_TOTAL: &str = "fitz_schedule_requests_total";
@@ -23,19 +23,24 @@ pub const METRIC_RUN_NOW_ZERO_ACCEPT_TOTAL: &str = "fitz_schedule_run_now_zero_a
 #[derive(Clone)]
 pub struct ScheduleMetrics {
     metrics: DomainMetricSet,
+    active: GaugeShare,
+    pending: GaugeShare,
 }
 
 impl ScheduleMetrics {
     #[must_use]
     pub fn new(collector: MetricsCollector) -> Self {
+        let metrics = DomainMetricSet::new(
+            collector,
+            METRIC_REQUESTS_TOTAL,
+            METRIC_SUCCESS_TOTAL,
+            METRIC_FAILURE_TOTAL,
+            METRIC_LATENCY_MS,
+        );
         Self {
-            metrics: DomainMetricSet::new(
-                collector,
-                METRIC_REQUESTS_TOTAL,
-                METRIC_SUCCESS_TOTAL,
-                METRIC_FAILURE_TOTAL,
-                METRIC_LATENCY_MS,
-            ),
+            active: metrics.gauge_share(METRIC_ACTIVE_GAUGE),
+            pending: metrics.gauge_share(METRIC_PENDING_GAUGE),
+            metrics,
         }
     }
 
@@ -53,11 +58,11 @@ impl ScheduleMetrics {
     }
 
     pub fn set_schedule_count(&self, count: usize) {
-        self.metrics.gauge_set(METRIC_ACTIVE_GAUGE, count as u64);
+        self.active.set(count as u64);
     }
 
     pub fn set_pending_fire_count(&self, count: usize) {
-        self.metrics.gauge_set(METRIC_PENDING_GAUGE, count as u64);
+        self.pending.set(count as u64);
     }
 
     pub fn record_create_persistence_failure(&self) {

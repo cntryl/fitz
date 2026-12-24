@@ -389,9 +389,10 @@ returns the next offset in that scope. A well-formed selector outside
 GET_METADATA's accepted set returns `INVALID_ROUTE`; for example,
 `stream://*/orders/created` is valid for READ and SUBSCRIBE but unsupported by
 GET_METADATA, so it returns `2002 INVALID_ROUTE`. Malformed wildcard syntax
-(including partial segments and disallowed `**` placement) may be rejected at
-ingress before a domain response is available. SUBSCRIBE and UNSUBSCRIBE return
-`2003 INVALID_PATTERN` when malformed selectors reach Stream domain validation.
+(including partial segments and disallowed `**` placement) returns
+`2003 INVALID_PATTERN` from SUBSCRIBE and UNSUBSCRIBE. Ingress answers most of
+them, because it reads the selector for the permission check before the domain
+sees the request.
 See the [Stream metadata wire layout](../clients/spec/stream-metadata.md) and
 [notification selector details](../clients/spec/stream-notifications.md#selector-validation).
 
@@ -593,7 +594,7 @@ returned cursor cannot skip a record. Area, realm, and global leave the axis
 absent at offset 0. `last_resource_offset` has no presence byte, so an exact
 resource page reports 0 there and the client recognizes it by the absent area
 offset. See the [client replay
-contract](../clients/spec/notice-stream.md#client-replay-and-follow-contract).
+contract](../clients/spec/stream.md#client-replay-and-follow-contract).
 
 ### 11.2 Global structured cursor and wire boundary
 

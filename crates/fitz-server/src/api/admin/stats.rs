@@ -47,7 +47,6 @@ pub struct DomainStats {
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct KvStats {
     pub transactions_active: usize,
-    pub keys_total: usize,
     pub commits_failed_total: u64,
     pub invalid_transaction_rejects_total: u64,
     pub operations_per_second: f64,
@@ -367,7 +366,6 @@ fn build_broker_stats(runtime: &Runtime) -> BrokerStats {
 fn build_kv_stats(runtime: &Runtime, diagnostics: troubleshooting::DomainDiagnostics) -> KvStats {
     KvStats {
         transactions_active: runtime.kv_transactions_active(),
-        keys_total: runtime.kv_keys_total(),
         commits_failed_total: runtime.kv_commits_failed_total(),
         invalid_transaction_rejects_total: runtime.kv_invalid_transaction_rejects_total(),
         operations_per_second: runtime.kv_operations_per_second(),
@@ -608,7 +606,6 @@ pub(crate) fn build_snapshot_stats(
         domains: DomainStats {
             kv: KvStats {
                 transactions_active: kv_transactions.len(),
-                keys_total: 0,
                 commits_failed_total: 0,
                 invalid_transaction_rejects_total: 0,
                 operations_per_second: 0.0,

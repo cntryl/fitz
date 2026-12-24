@@ -188,6 +188,56 @@ impl Harness {
         );
     }
 
+    /// Acknowledge cleanup of `invocation` from any session.
+    fn ack_as(&self, session_id: u64, invocation: uuid::Uuid) {
+        let frame = encode_cancel_ack_frame(&invocation);
+        let (message_type, payload) = crate::testkit::extract_single_tlv_field(&frame);
+        self.sink
+            .deliver(Envelope::from_route(
+                session_inbox_address(self.family, session_id),
+                RouteAddress::new(self.family, self.route.clone()),
+                rpc_frame(session_id, self.family, message_type, payload),
+            ))
+            .expect("deliver cleanup acknowledgment");
+    }
+
+    fn complete(&self, id: uuid::Uuid) {
+        deliver_worker_completion(
+            &self.sink,
+            self.family,
+            &self.route,
+            session_inbox_address(self.family, 42),
+            id,
+        );
+    }
+
+    /// Send one non-terminal response chunk from the assigned worker.
+    fn chunk(&self, id: uuid::Uuid, seq: u64) {
+        let response = crate::domain::protocol::RpcResponse::chunk(
+            self.sink.worker_correlation_for_tests(self.family, id),
+            seq,
+            Bytes::from_static(b"chunk"),
+            false,
+        );
+        let payload = crate::wire::rpc_codec::encode_response_message(&response);
+        self.sink
+            .deliver(Envelope::from_route(
+                session_inbox_address(self.family, 42),
+                RouteAddress::new(self.family, self.route.clone()),
+                rpc_frame(42, self.family, 303, Bytes::from(payload)),
+            ))
+            .expect("deliver response chunk");
+    }
+
+    fn disconnect(&self, session_id: u64) {
+        self.sink
+            .deliver(Envelope::new(
+                RouteAddress::new(self.family, Route::new("rpc://cleanup")),
+                fitz_core::runtime::SessionCleanup { session_id },
+            ))
+            .expect("deliver session cleanup");
+    }
+
     fn capacity(&self) -> usize {
         self.sink
             .config
@@ -521,4 +571,7 @@ fn should_retry_failed_worker_close_without_releasing_cancelled_capacity() {
     assert_eq!(h.capacity(), 0);
 }
 
+mod broken_stream;
+mod early_ack;
+mod slot_accounting;
 mod state_model;

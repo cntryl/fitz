@@ -51,7 +51,7 @@ impl AudienceParameter {
 impl Settings {
     pub(super) fn from_env() -> Result<Option<Self>, String> {
         Self::from_lookup(|name| {
-            std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
+            crate::process_env::var_os(name).map(|value| value.to_string_lossy().into_owned())
         })
     }
 

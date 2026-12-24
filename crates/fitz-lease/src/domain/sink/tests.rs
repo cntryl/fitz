@@ -53,6 +53,7 @@ use std::time::{Duration, Instant};
 mod admin;
 mod contention;
 mod correctness;
+mod failed_families;
 mod fault_injection;
 mod list;
 mod list_limits;
@@ -538,10 +539,7 @@ fn should_clear_session_state_given_session_cleanup() {
     assert_eq!(sink.lease_count(), 1);
     assert_eq!(sink.subscription_count(), 1);
     assert_eq!(admin_read_model.leases(None).len(), 1);
-    assert_eq!(
-        admin_read_model.leases(None)[0].owner_session_id,
-        "session:7"
-    );
+    assert_eq!(admin_read_model.leases(None)[0].owner_session_id, "7");
     drain_mailbox(&subscriber_mailbox);
 
     // Act
@@ -665,7 +663,7 @@ fn should_preserve_other_session_leases_given_session_cleanup() {
     assert_eq!(sink.lease_count(), 1);
     assert_eq!(leases.len(), 1);
     assert_eq!(leases[0].resource, "resource-b");
-    assert_eq!(leases[0].owner_session_id, "session:8");
+    assert_eq!(leases[0].owner_session_id, "8");
 }
 
 #[test]

@@ -295,10 +295,17 @@ pub(crate) fn session_scoped_owner_id(session_id: u64, owner_id: &str) -> String
 /// is the inverse of that scoping.
 #[must_use]
 pub(crate) fn logical_owner_id(scoped: &str) -> &str {
+    session_scoped_parts(scoped).1
+}
+
+/// The session id and the logical `owner_id` of a session-scoped owner string.
+/// A string without the session prefix names only a session.
+pub(crate) fn session_scoped_parts(scoped: &str) -> (&str, &str) {
     scoped
         .strip_prefix("session:")
-        .and_then(|rest| rest.split_once(':'))
-        .map_or("", |(_session_digits, owner)| owner)
+        .map_or((scoped, ""), |rest| {
+            rest.split_once(':').unwrap_or((rest, ""))
+        })
 }
 
 /// Derive an opaque, per-live-session identifier for Lease `LIST` from a raw

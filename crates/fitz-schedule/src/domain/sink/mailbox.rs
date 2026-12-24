@@ -79,7 +79,7 @@ impl ScheduleDomainRuntime<'_> {
                 if std::time::Instant::now() >= deadline {
                     let _ = reply.send(Err(super::model::ScheduleRunNowError::CommandExpired));
                 } else {
-                    let _ = reply.send(Ok(self.run_now(&route)));
+                    let _ = reply.send(self.run_now(&route));
                 }
             }
             ScheduleDomainCommand::PanicForFailpoint => {

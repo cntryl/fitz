@@ -45,7 +45,7 @@ fn should_identify_unavailable_global_stat_fields() {
 
     // Assert
     let pointers = stats["_meta"]["unavailable_fields"].as_array().unwrap();
-    assert_eq!(pointers.len(), 10);
+    assert_eq!(pointers.len(), 9);
     assert!(pointers
         .iter()
         .all(|pointer| stats.pointer(pointer.as_str().unwrap()).is_some()));

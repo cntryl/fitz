@@ -16,6 +16,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod exposition;
+mod notice_publishes;
+
 fn current_epoch_ms() -> u64 {
     u64::try_from(
         SystemTime::now()
@@ -219,12 +222,12 @@ fn should_export_schedule_metrics_given_preloaded_schedule_runtime() {
     assert!(metrics.contains("fitz_schedule_notify_failures_total 0"));
     assert!(metrics.contains("fitz_schedule_ack_failures_total 0"));
     assert!(metrics.contains("fitz_schedule_overdue_normalizations_total 0"));
-    assert!(metrics.contains("fitz_schedule_latency_ms{le=\"100ms\"}"));
     assert!(metrics.contains(&format!(
-        "fitz_schedule_latency_ms{{le=\"100ms\"}} {}",
-        latency_before[0] + 1
+        "fitz_schedule_latency_ms_bucket{{le=\"100\"}} {}",
+        latency_before[..5].iter().sum::<u64>() + 1
     )));
     assert!(metrics.contains("fitz_schedule_latency_ms_count"));
+    assert!(metrics.contains("fitz_schedule_latency_ms_sum"));
     assert_metric_exported(&metrics, "fitz_notice_delivery_drops_total");
     assert_metric_exported(&metrics, "fitz_notice_response_drops_total");
     assert_metric_exported(&metrics, "fitz_stream_notify_drops_total");
