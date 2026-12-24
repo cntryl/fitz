@@ -145,6 +145,13 @@ durability contract.
 - **Sync (mode=1)**: COMMIT uses the broker's sync write policy before success is returned. Stronger crash durability.
 - **Buffered (mode=0)**: COMMIT uses the broker's buffered write policy. Best-effort durability until the buffered write is persisted.
 
+**COMMIT after a refused APPEND:** Send COMMIT only after every APPEND of the
+session was answered with success. A refused APPEND does not stop COMMIT, which
+stores the events accepted before it and answers success. The APPENDs sent after
+it answer `2050`, because their `expected_offset` no longer matches, so the
+stored events have no gap, but the end of the batch is missing. If no APPEND was
+accepted, COMMIT answers `2008`.
+
 #### ROLLBACK Request
 
 ```
