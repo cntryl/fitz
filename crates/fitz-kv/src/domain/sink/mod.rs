@@ -9,14 +9,18 @@ mod inventory_repair;
 mod lifecycle;
 mod locks;
 mod mailbox;
+mod maintenance;
 mod observability;
 mod operations;
+mod parked_commits;
 mod responses;
 mod state;
 mod subscriptions;
 #[cfg(test)]
 mod test_support;
 mod transactions;
+mod unsettled_writes;
+mod waiting_requests;
 #[cfg(test)]
 mod write_policy;
 

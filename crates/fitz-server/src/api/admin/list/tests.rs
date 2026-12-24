@@ -15,6 +15,8 @@ use bytes::Bytes;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod kv_inventory_errors;
+mod kv_read_only_transactions;
 mod rpc_metrics;
 mod schedule_detail;
 
@@ -83,7 +85,6 @@ fn runtime_with_preloaded_schedule() -> Arc<Runtime> {
                 delivery_mode: crate::domains::schedule::ScheduleDeliveryMode::Broadcast,
                 payload: &payload,
                 next_fire_ms: now_ms.saturating_add(60_000),
-                previous_fire_ms: None,
                 last_fire_ms: Some(now_ms.saturating_sub(1_000)),
                 executions_total: 7,
             },

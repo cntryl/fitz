@@ -11,7 +11,7 @@ fn should_create_kv_domain_sink() {
     let sink = KvDomain::new(store, router, admin_read_model);
 
     // Assert
-    assert!(sink.is_active_for_tests());
+    assert!(sink.is_active());
     assert!(sink.is_actor_running());
 }
 

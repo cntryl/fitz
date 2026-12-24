@@ -62,6 +62,10 @@ impl BrokerDomains {
         self.stream.subscription_charged_bytes()
     }
     pub(crate) fn maintenance_jobs(&self) -> Vec<super::domain_interfaces::MaintenanceJob> {
+        let kv_active = self.kv.clone();
+        let kv_run = self.kv.clone();
+        let kv_settle_active = self.kv.clone();
+        let kv_settle_run = self.kv.clone();
         let queue_active = self.queue.clone();
         let queue_run = self.queue.clone();
         let rpc_interval = self.rpc.clone();
@@ -74,6 +78,22 @@ impl BrokerDomains {
         let stream_active = self.stream.clone();
         let stream_run = self.stream.clone();
         vec![
+            super::domain_interfaces::MaintenanceJob::new(
+                "kv",
+                true,
+                || std::time::Duration::from_millis(250),
+                move || kv_active.is_active(),
+                move || kv_run.run_maintenance(),
+            ),
+            // Waits for storage, which may be stuck, so it must not share a job
+            // with the maintenance that frees storage memory.
+            super::domain_interfaces::MaintenanceJob::new(
+                "kv-settle",
+                true,
+                || std::time::Duration::from_millis(250),
+                move || kv_settle_active.is_active(),
+                move || kv_settle_run.settle_unknown_writes(),
+            ),
             super::domain_interfaces::MaintenanceJob::new(
                 "queue",
                 true,

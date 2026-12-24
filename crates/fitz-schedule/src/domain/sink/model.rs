@@ -1,12 +1,17 @@
+use super::delivery_strategy::RoundRobinCursor;
 use crate::domain::ScheduleMetrics;
 use fitz_core::runtime::matcher::Pattern;
 use fitz_core::runtime::{Envelope, FamilyActorIngress, Router};
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
 use std::time::Instant;
 
 pub(super) const EXECUTIONS_WINDOW_MS: u64 = 60_000;
+
+/// Scans in a row without a full recipient after which a due burst runs at full
+/// speed again. The timer scans every 250 ms, so this is ten seconds.
+pub(super) const FULL_RECIPIENT_PACED_SCANS: u32 = 40;
 
 pub(super) fn duration_millis(duration: std::time::Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
@@ -22,7 +27,7 @@ pub(super) fn now_epoch_ms() -> u64 {
     .unwrap_or(u64::MAX)
 }
 
-pub(super) type PendingFireKey = (u64, String);
+pub(super) type PendingFireKey = (u64, Arc<str>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PendingFireState {
@@ -59,7 +64,7 @@ impl fitz_core::domains::subscription_state::RoutedSubscription for ScheduleSubs
 pub(super) struct ScheduleSubscriptionSet {
     pub(super) subscriptions:
         fitz_core::domains::subscription_state::RoutedSubscriptionSet<ScheduleSubscription>,
-    pub(super) round_robin_cursors: HashMap<String, usize>,
+    pub(super) round_robin_cursors: HashMap<String, RoundRobinCursor>,
     /// Live registrations per pattern. While one remains, removing another with
     /// the same pattern cannot leave a cursor unmatched.
     pattern_counts: HashMap<String, usize>,
@@ -199,10 +204,12 @@ pub(super) struct ScheduleFamilyState {
     pub(super) ingress: FamilyActorIngress<ScheduleDomainCommand>,
     /// A follow-up scan is waiting in the normal lane.
     pub(super) follow_up_scan_queued: bool,
-    /// A recipient was full during the current due burst, so the timer paces the
-    /// rest of it. Speeding up again before the burst ends would fill the same
+    /// A recipient was full since the last scan began.
+    pub(super) recipient_full: bool,
+    /// How many more scans of the current due burst the timer paces, because a
+    /// recipient was full. Speeding up again at once would fill the same
     /// recipient again and lose more of its notifications.
-    pub(super) burst_recipient_full: bool,
+    pub(super) timer_paced_scans: u32,
 }
 
 /// Runtime body methods intentionally share names with their sink wrapper methods:
@@ -309,23 +316,6 @@ impl ScheduleLiveCounts {
     }
 }
 
-/// The right to have one timer scan queued or running for a family. It travels
-/// inside the command and is given back on drop, so a scan that is refused,
-/// discarded with its queue, or panics can never block later ones.
-pub(super) struct DueScanPermit(Arc<AtomicBool>);
-
-impl DueScanPermit {
-    pub(super) fn try_acquire(taken: &Arc<AtomicBool>) -> Option<Self> {
-        (!taken.swap(true, Ordering::AcqRel)).then(|| Self(taken.clone()))
-    }
-}
-
-impl Drop for DueScanPermit {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
-    }
-}
-
 pub(super) enum ScheduleDomainCommand {
     Deliver(Envelope),
     CleanupSession(u64, crossbeam_channel::Sender<()>),
@@ -336,7 +326,7 @@ pub(super) enum ScheduleDomainCommand {
     ),
     RefreshAdminSnapshotIfDirty(crossbeam_channel::Sender<()>),
     /// Timer scan. At most one per family is queued or running.
-    ScanDueSchedules(DueScanPermit),
+    ScanDueSchedules(fitz_core::runtime::PeriodicPermit),
     /// Follow-up scan that continues a due burst.
     ContinueDueScan,
     PreloadPersistedFamilies(crossbeam_channel::Sender<Result<(), String>>),

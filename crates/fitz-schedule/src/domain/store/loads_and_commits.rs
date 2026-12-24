@@ -1,6 +1,7 @@
 use super::model::{
-    LoadedSchedules, PersistedPendingFireClaim, PersistedSchedule, SchedulePersistenceError,
-    ScheduleStore, BODY_PREFIX, DEFINITION_PREFIX, DUE_PREFIX, PENDING_FIRE_PREFIX,
+    DamagedDefinition, LoadedSchedules, PersistedPendingFireClaim, PersistedSchedule,
+    SchedulePersistenceError, ScheduleStore, BODY_PREFIX, DEFINITION_PREFIX, DUE_PREFIX,
+    PENDING_FIRE_PREFIX,
 };
 use fitz_storage::domains::WritePolicy;
 use fitz_storage::storage::domain_scan::visit_domain_marker_rows;
@@ -8,14 +9,15 @@ use fitz_storage::utils::storage_key::{self, DomainKeyspace};
 use std::collections::BTreeMap;
 
 impl ScheduleStore {
-    /// Load authoritative durable schedule definitions without writing.
+    /// Load a family's definitions, and set those without a body aside.
     ///
     /// # Errors
     ///
-    /// Returns an error when stored schedule rows cannot be read or decoded
-    /// for the current family. Only the current row generation is read; no
-    /// other layout is migrated.
-    pub fn load_all(&self, cf_id: u64) -> Result<LoadedSchedules, SchedulePersistenceError> {
+    /// Returns an error when stored schedule rows cannot be read or decoded.
+    pub(super) fn load_and_find_damage(
+        &self,
+        cf_id: u64,
+    ) -> Result<(LoadedSchedules, Vec<DamagedDefinition>), SchedulePersistenceError> {
         #[cfg(test)]
         if self
             .fail_next_load
@@ -69,10 +71,17 @@ impl ScheduleStore {
         drop(read_tx);
 
         let mut schedules = Vec::with_capacity(metadata.len());
+        let mut damaged = Vec::new();
         for (route, row) in metadata {
-            let (cron, delivery_mode, payload) = bodies.remove(&route).ok_or_else(|| {
-                format!("missing schedule body row for persisted definition: {route}")
-            })?;
+            let Some((cron, delivery_mode, payload)) = bodies.remove(&route) else {
+                damaged.push(DamagedDefinition {
+                    route,
+                    next_fire_ms: row.next_fire_ms,
+                    last_fire_ms: row.last_fire_ms,
+                    executions_total: row.executions_total,
+                });
+                continue;
+            };
             schedules.push(PersistedSchedule {
                 route,
                 cron,
@@ -84,21 +93,17 @@ impl ScheduleStore {
             });
         }
 
-        Ok(LoadedSchedules {
+        let loaded = LoadedSchedules {
             schedules,
             obsolete_due_keys,
-        })
+        };
+        Ok((loaded, damaged))
     }
 
     /// Return once every commit already submitted for this family has applied
     /// or been rejected, so that the next read is authoritative.
     ///
-    /// A commit whose response timed out stays in the engine's queue and can
-    /// apply later, and reads do not wait for it. Commits held in memory run in
-    /// submission order, so this one finishes after them. It can overtake one
-    /// that spilled to disk, but the engine rejects that one once it has timed
-    /// out. An empty commit skips the queue, so this deletes one fixed due-index
-    /// key, which nothing reads.
+    /// Deletes one fixed due-index key, which nothing reads.
     ///
     /// # Errors
     ///
@@ -108,12 +113,14 @@ impl ScheduleStore {
         cf_id: u64,
         write_policy: WritePolicy,
     ) -> Result<(), SchedulePersistenceError> {
+        let family = Self::u64_to_u32_saturating(cf_id)?;
         let key = Self::encode_prefixed_timed_route_key(
             0,
             "schedule://fitz/internal/commit/barrier",
             DUE_PREFIX,
         );
-        self.delete_obsolete_due_keys(cf_id, &[key], write_policy)
+        let db = self.db.clone();
+        self.submit_or_inject(move || db.commit_barrier(family, key, write_policy))
     }
 
     /// Delete due-index rows left by older brokers, in one transaction.
@@ -168,7 +175,7 @@ impl ScheduleStore {
                 let (claimed_at_ms, delivery_mode, payload) =
                     Self::decode_pending_fire_value(value).map_err(invalid)?;
                 pending.push(PersistedPendingFireClaim {
-                    route,
+                    route: route.into(),
                     payload,
                     delivery_mode,
                     claimed_at_ms,
@@ -178,9 +185,8 @@ impl ScheduleStore {
             },
         )?;
 
-        pending.sort_by(|left, right| {
-            (left.fire_ms, left.route.as_str()).cmp(&(right.fire_ms, right.route.as_str()))
-        });
+        pending
+            .sort_by(|left, right| (left.fire_ms, &left.route).cmp(&(right.fire_ms, &right.route)));
         Ok(pending)
     }
 
@@ -233,8 +239,14 @@ impl ScheduleStore {
 
     #[cfg(test)]
     pub fn fail_next_commit_for_tests(&self) {
-        self.fail_next_commit
-            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.fail_commit_after_for_tests(0);
+    }
+
+    /// Let `successes` commits pass, and fail the one after them.
+    #[cfg(test)]
+    pub fn fail_commit_after_for_tests(&self, successes: usize) {
+        self.commits_until_failure
+            .store(successes + 1, std::sync::atomic::Ordering::SeqCst);
     }
 
     #[cfg(test)]
@@ -260,9 +272,8 @@ impl ScheduleStore {
     #[cfg(test)]
     pub(crate) fn apply_delayed_commits_for_tests(&self) {
         let delayed = std::mem::take(&mut *self.delayed_commits.lock().expect("delayed commits"));
-        for (txn, write_policy) in delayed {
-            txn.commit(write_policy.into())
-                .expect("apply delayed commit");
+        for submit in delayed {
+            submit().expect("apply delayed commit");
         }
     }
 
@@ -272,16 +283,25 @@ impl ScheduleStore {
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
-    #[cfg(test)]
     pub(in crate::domain::store) fn commit_or_inject(
         &self,
         txn: cntryl_midge::Transaction,
         write_policy: WritePolicy,
     ) -> Result<(), SchedulePersistenceError> {
-        if self
-            .fail_next_commit
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
-        {
+        self.submit_or_inject(move || txn.commit(write_policy.into()))
+    }
+
+    #[cfg(test)]
+    fn submit_or_inject(
+        &self,
+        submit: impl FnOnce() -> cntryl_midge::MidgeResult<()> + Send + 'static,
+    ) -> Result<(), SchedulePersistenceError> {
+        let commits_left = self.commits_until_failure.try_update(
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+            |count| count.checked_sub(1),
+        );
+        if commits_left == Ok(1) {
             return Err("injected schedule store commit failure".to_string().into());
         }
         if self
@@ -306,7 +326,7 @@ impl ScheduleStore {
             self.delayed_commits
                 .lock()
                 .expect("delayed commits")
-                .push((txn, write_policy));
+                .push(Box::new(submit));
             self.mark_unknown_commit_outcome();
             return Err(SchedulePersistenceError::midge(
                 "commit failed",
@@ -315,7 +335,7 @@ impl ScheduleStore {
         }
         self.apply_delayed_commits_for_tests();
 
-        match txn.commit(write_policy.into()) {
+        match submit() {
             Ok(()) => {
                 if self
                     .unknown_after_apply
@@ -347,12 +367,11 @@ impl ScheduleStore {
     // Keep the receiver so production and test builds share one call shape; test builds
     // use the store-local receiver to inject a commit failure deterministically.
     #[allow(clippy::unused_self)]
-    pub(in crate::domain::store) fn commit_or_inject(
+    fn submit_or_inject(
         &self,
-        txn: cntryl_midge::Transaction,
-        write_policy: WritePolicy,
+        submit: impl FnOnce() -> cntryl_midge::MidgeResult<()>,
     ) -> Result<(), SchedulePersistenceError> {
-        txn.commit(write_policy.into()).map_err(|error| {
+        submit().map_err(|error| {
             if matches!(
                 error,
                 cntryl_midge::MidgeError::OutcomeUnknown(_) | cntryl_midge::MidgeError::Timeout(_)

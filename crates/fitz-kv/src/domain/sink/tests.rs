@@ -11,15 +11,27 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod admin_row_errors;
+mod admin_transactions;
+mod broker;
+mod commit_admission;
 mod configuration;
 mod correctness;
 mod drop;
 mod drop_frames;
+mod family_cleanup;
 mod fault_injection;
+mod idle_expiry;
+mod inventory_estimates;
+mod late_commit;
+mod late_engine_commit;
 mod lifecycle;
 mod metadata_inventory;
 mod metadata_inventory_pages;
+mod parked_commit_rows;
+mod refused_writes;
+mod request_errors;
 mod snapshot;
+mod storage_pressure;
 mod subscriptions;
 
 fn commit_value(

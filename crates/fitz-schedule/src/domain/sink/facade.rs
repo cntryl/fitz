@@ -1,7 +1,7 @@
 //! Public `ScheduleDomain` API and actor lifecycle management.
 
 use super::model::{
-    duration_millis, DueScanPermit, ScheduleDomain, ScheduleDomainCommand, ScheduleDomainConfig,
+    duration_millis, ScheduleDomain, ScheduleDomainCommand, ScheduleDomainConfig,
     ScheduleDomainRuntime, ScheduleFamilyState, ScheduleLiveCounts,
 };
 use crate::domain::ScheduleMetrics;
@@ -40,7 +40,8 @@ impl ScheduleFamilyState {
             metrics: config.metrics.clone(),
             ingress,
             follow_up_scan_queued: false,
-            burst_recipient_full: false,
+            recipient_full: false,
+            timer_paced_scans: 0,
         }
     }
 }
@@ -296,7 +297,7 @@ impl ScheduleDomain {
     /// previous request is skipped, so ticks cannot fill its control lane.
     pub fn scan_due_schedules(&self) {
         for (family, taken) in self.route_families.iter().zip(&self.due_scans_taken) {
-            let Some(permit) = DueScanPermit::try_acquire(taken) else {
+            let Some(permit) = fitz_core::runtime::PeriodicPermit::try_acquire(taken) else {
                 continue;
             };
             if let Err(error) = self.try_send(

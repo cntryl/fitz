@@ -22,6 +22,14 @@ bounds validation. See the [Wire 3 design](wire-format-3-design.md),
 For a wire-generation cutover, qualify all five SDKs, shared conformance,
 exact-candidate performance, and rollback.
 
+## KV inventory estimates
+
+The estimate row of a KV resource keeps its version and length. Its second byte
+was 0 for an incomplete estimate and 1 for a complete one. It can now also be 2:
+the count stopped after 10,000 rows, and counting again cannot improve it until
+the resource changes. Rolling back needs no conversion. An older broker reads 2
+as complete and shows 10,000 rows for the resource until the next write to it.
+
 ## Released wire format 2 (0.3.0; historical contract)
 
 Fitz 0.3.0 uses the fixed 15-byte header, structured CONNECT answered by
@@ -258,6 +266,9 @@ readable. Upgrading in place requires starting from a fresh storage path.
   (definition `V3`, body `V2`, pending-fire `V3`). Inline definition rows and
   the `sched:m` / `sched:idx:` key families are neither read nor rejected —
   they are ignored, so schedules stored that way are lost.
+- **Schedule fire times**: the row format is unchanged. Older brokers could
+  store a time a few milliseconds off its minute. Startup moves such a time onto
+  the minute, and older brokers can read the result.
 - **Schedule due index**: due rows (row marker `0x03`) are no longer read or
   written. Startup deletes the ones an older broker left. The other Schedule
   rows are unchanged, and older brokers rebuild due rows from the definitions

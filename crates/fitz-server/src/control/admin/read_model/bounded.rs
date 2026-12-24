@@ -64,7 +64,9 @@ impl AdminReadModel {
             };
         }
         let sessions = page!(self.sessions.read().scoped(family));
-        let kv_transactions = page!(self.kv.kv_transactions_rows().scoped(family));
+        let mut kv_transactions = self.kv.transaction_page(family, limit.saturating_add(1));
+        truncated |= kv_transactions.len() > limit;
+        kv_transactions.truncate(limit);
         let streams = page!(self.stream.streams_rows().scoped(family));
         let notice_subscriptions = page!(self.notice.notice_subscriptions_rows().scoped(family));
         let notice_routes = page!(self.notice.notice_routes_rows().scoped(family));
@@ -77,23 +79,24 @@ impl AdminReadModel {
         truncated |= leases.len() > limit;
         leases.truncate(limit);
         let (start, end) = family.map_or((0, u64::MAX), |value| (value, value));
-        let schedules = copy_page(
-            self.schedule
-                .schedules_rows()
-                .range(
-                    (
-                        start,
-                        String::new(),
-                        String::new(),
-                        String::new(),
-                        String::new(),
-                    )..,
-                )
-                .take_while(|(key, _)| key.0 <= end)
-                .map(|(_, item)| item),
-            limit,
-            &mut truncated,
-        );
+        let schedule_rows = self.schedule.schedules_rows();
+        let mut schedule_rows = schedule_rows
+            .range(
+                (
+                    start,
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                )..,
+            )
+            .take_while(|(key, _)| key.0 <= end);
+        let schedules = schedule_rows
+            .by_ref()
+            .take(limit)
+            .map(|(key, row)| row.info(key))
+            .collect();
+        truncated |= schedule_rows.next().is_some();
         let pending_fire_claims = family.map_or_else(
             || {
                 let counts = self.schedule.schedule_pending_fire_counts_rows();

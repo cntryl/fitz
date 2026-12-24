@@ -2,6 +2,44 @@
 
 This guide covers safe upgrades between Fitz releases.
 
+## KV transactions expire, and some KV error codes changed
+
+Review KV clients and dashboards before upgrading:
+
+- **Idle transactions end by themselves.** The broker rolls back a transaction,
+  read-only ones included, that gets no request for 20 seconds. Until now, only
+  another writer or the session's own next request ended it. A client that
+  pauses longer within a transaction gets `1050` and must repeat it. Raise
+  `FITZ_KV_IDLE_TRANSACTION_TTL_SECS` if your clients need longer pauses.
+- **Malformed KV requests answer `1008` instead of `1002`.** Examples are a
+  reserved SCAN option bit, an unknown COMMIT persistence value and trailing
+  bytes. A bad route still answers `1002`, and a malformed BEGIN still closes the
+  connection. A malformed DROP used to close it as well. It now answers `1008`,
+  or `1002` when only its pattern is wrong.
+- **A COMMIT that storage had no memory for answers `1057` instead of `1006`.**
+  Nothing was applied, so the client can safely repeat the transaction. The
+  broker now answers other requests while such a COMMIT waits.
+- **Large COMMITs in parallel are refused more often.** The broker used to stop
+  its whole route family until storage had taken each of them. Now those that do
+  not fit answer `1057`. Clients that commit tens of MiB from several sessions at
+  once must repeat such transactions after a backoff, or commit less at a time.
+- **A write BEGIN or DROP can answer `1005`** while the outcome of an earlier
+  write to the resource is unknown. Try again after a backoff.
+- **DROP answers `1005` after half a second** without storage memory. It used to
+  wait 30 seconds and answer `1006`.
+- **SCAN pages can be larger than 64 KiB**, up to the negotiated message size.
+- **`fitz_kv_commits_failed_total` no longer counts a COMMIT for an unknown
+  transaction**, so dashboards show lower values. Those requests are counted by
+  `fitz_kv_invalid_transaction_rejects_total` only.
+- **`fitz_kv_transactions_active` now includes read-only transactions**, and so
+  does `transactions_active` in admin statistics, lists and details. They used to
+  count read-write transactions only, so expect higher values and adjust alerts.
+  Contention diagnostics still count read-write transactions only.
+- **KV admin lists answer 503** when the stored resources cannot be read. They
+  used to be empty.
+
+See [KV](../clients/spec/kv.md) for the full contract.
+
 ## Lease routes must start with `lease://`
 
 The broker now refuses every Lease `route` or `pattern` that does not start with
@@ -49,6 +87,25 @@ one.
 `fitz_rpc_requests_total`, the RPC success total, and the RPC operation rate now
 count one per call. They used to count every response chunk and registration as
 well, so expect lower values, and adjust alerts that use them.
+## Schedule changes
+
+- LIST with a `limit` above 1000 now answers 7008 `BAD_REQUEST`, as documented.
+  It used to answer 7052 `DEFINITION_LIMIT`, which is now reserved.
+- CREATE counts the exact size of the LIST page a definition needs. Definitions
+  with a route over about 110 bytes can now be refused slightly below the old
+  size limit, and those with shorter routes accepted slightly above it. Stored
+  definitions stay valid, and sending one again unchanged is accepted.
+- The first start moves stored fire times that are a few milliseconds off onto
+  their minute. No client or operator action is needed.
+- Subscribers of a `single` schedule that stay connected keep their turns when
+  others disconnect or reconnect. The order of turns can differ from that of older
+  brokers.
+- In cloud mode, many large schedules that are due at once now fire. Older
+  brokers could retry them forever and fire nothing else in their family.
+- If the start fails with `missing schedule body row`, see [Repair damaged
+  Schedule definitions](operations-runbook.md#repair-damaged-schedule-definitions).
+- The `fitz` program now rejects arguments it does not know instead of ignoring
+  them and starting the broker.
 
 ## Midge 0.11.0 to 0.11.2
 
@@ -196,6 +253,13 @@ is now internal to the actor. Use `ScheduleCreateEntry` for creation input and
 `ScheduleListEntry` for list data; embedded applications needing their own
 runtime cache should own that model. These are intentional Rust source changes
 and do not change the wire or persisted Schedule formats.
+
+`CronSchedule::next_fire_time`, `try_next_fire_time`, `next_fire_time_with_clock`
+and `try_next_fire_time_with_clock` were replaced by
+`next_fire_ms(after_epoch_ms)`, which takes and returns milliseconds since the
+UNIX epoch. Converting through `Instant` could put a fire time a millisecond off
+its minute. `ScheduleListEntry::route` and `cron` are now `Arc<str>`, and
+`ScheduleFailureCategory::Limit` was removed because no request answers 7052.
 
 ## Midge 0.5.0
 

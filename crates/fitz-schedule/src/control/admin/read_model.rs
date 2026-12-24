@@ -1,35 +1,8 @@
-use super::model::ScheduleInfo;
+use super::model::{ScheduleIdentity, ScheduleInfo, ScheduleRow};
+use chrono::Utc;
 use parking_lot::{RwLock, RwLockReadGuard};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-type ScheduleIdentity = (u64, String, String, String, String);
-fn schedule_identity_key(
-    route_family: u64,
-    realm: &str,
-    area: &str,
-    resource: &str,
-    operation: &str,
-) -> ScheduleIdentity {
-    (
-        route_family,
-        realm.to_string(),
-        area.to_string(),
-        resource.to_string(),
-        operation.to_string(),
-    )
-}
-
-fn schedule_identity_for(info: &ScheduleInfo) -> ScheduleIdentity {
-    schedule_identity_key(
-        info.route_family,
-        &info.realm,
-        &info.area,
-        &info.resource,
-        &info.operation,
-    )
-}
-
-use chrono::Utc;
 
 fn matches_realm(realm: Option<&str>, value: &str) -> bool {
     realm.is_none_or(|needle| value == needle)
@@ -37,7 +10,7 @@ fn matches_realm(realm: Option<&str>, value: &str) -> bool {
 
 #[derive(Default)]
 pub struct AdminReadModel {
-    schedules: RwLock<BTreeMap<ScheduleIdentity, ScheduleInfo>>,
+    schedules: RwLock<BTreeMap<ScheduleIdentity, ScheduleRow>>,
     schedule_pending_fire_counts: RwLock<BTreeMap<u64, usize>>,
 }
 
@@ -48,20 +21,17 @@ impl AdminReadModel {
     }
 
     pub fn replace_schedules(&self, schedules: Vec<ScheduleInfo>) {
-        *self.schedules.write() = schedules
-            .into_iter()
-            .map(|schedule| (schedule_identity_for(&schedule), schedule))
-            .collect();
+        *self.schedules.write() = schedules.into_iter().map(ScheduleInfo::into_row).collect();
     }
 
-    pub fn replace_schedule_family(&self, route_family: u64, schedules: Vec<ScheduleInfo>) {
+    pub fn replace_schedule_family(
+        &self,
+        route_family: u64,
+        schedules: impl IntoIterator<Item = (ScheduleIdentity, ScheduleRow)>,
+    ) {
         let mut current = self.schedules.write();
         current.retain(|identity, _| identity.0 != route_family);
-        current.extend(
-            schedules
-                .into_iter()
-                .map(|schedule| (schedule_identity_for(&schedule), schedule)),
-        );
+        current.extend(schedules);
     }
 
     pub fn schedule_count(&self) -> usize {
@@ -75,24 +45,12 @@ impl AdminReadModel {
     }
 
     pub fn upsert_schedule(&self, schedule: ScheduleInfo) {
-        let mut schedules = self.schedules.write();
-        let identity = schedule_identity_for(&schedule);
-        if let Some(existing) = schedules.get_mut(&identity) {
-            // Fast path for idempotent create/upsert calls: avoid rewriting
-            // the admin model when durable schedule identity is unchanged.
-            if existing.cron == schedule.cron
-                && existing.delivery_mode == schedule.delivery_mode
-                && existing.next_run == schedule.next_run
-                && existing.last_run == schedule.last_run
-                && existing.executions_total == schedule.executions_total
-                && existing.enabled == schedule.enabled
-            {
-                return;
-            }
-            *existing = schedule;
-        } else {
-            schedules.insert(identity, schedule);
-        }
+        let (identity, row) = schedule.into_row();
+        self.upsert_schedule_row(identity, row);
+    }
+
+    pub(crate) fn upsert_schedule_row(&self, identity: ScheduleIdentity, row: ScheduleRow) {
+        self.schedules.write().insert(identity, row);
     }
 
     pub fn upsert_schedule_fields(
@@ -104,16 +62,17 @@ impl AdminReadModel {
         operation: String,
         cron: String,
     ) {
-        let next_run = Utc::now().to_rfc3339();
-        self.upsert_schedule(ScheduleInfo::enabled_snapshot(
-            route_family,
-            realm,
-            area,
-            resource,
-            operation,
-            cron,
-            &next_run,
-        ));
+        self.upsert_schedule_row(
+            (route_family, realm, area, resource, operation),
+            ScheduleRow {
+                cron: cron.into(),
+                delivery_mode: crate::domain::ScheduleDeliveryMode::Broadcast,
+                next_run: Utc::now(),
+                last_run: None,
+                executions_total: 0,
+                enabled: true,
+            },
+        );
     }
 
     pub fn remove_schedule(
@@ -124,35 +83,39 @@ impl AdminReadModel {
         resource: &str,
         operation: &str,
     ) {
-        self.schedules.write().remove(&schedule_identity_key(
+        self.remove_schedule_row(&(
             route_family,
-            realm,
-            area,
-            resource,
-            operation,
+            realm.to_string(),
+            area.to_string(),
+            resource.to_string(),
+            operation.to_string(),
         ));
     }
 
+    pub(crate) fn remove_schedule_row(&self, identity: &ScheduleIdentity) {
+        self.schedules.write().remove(identity);
+    }
+
     pub fn schedules(&self, realm: Option<&str>) -> Vec<ScheduleInfo> {
-        let schedules = self.schedules.read();
-        schedules
-            .values()
-            .filter(|item| matches_realm(realm, &item.realm))
-            .cloned()
+        self.schedules
+            .read()
+            .iter()
+            .filter(|(identity, _)| matches_realm(realm, &identity.1))
+            .map(|(identity, row)| row.info(identity))
             .collect()
     }
 
     pub fn schedules_for_route_family(&self, route_family: u64) -> Vec<ScheduleInfo> {
-        let schedules = self.schedules.read();
-        schedules
-            .values()
-            .filter(|item| item.route_family == route_family)
-            .cloned()
+        self.schedules
+            .read()
+            .iter()
+            .filter(|(identity, _)| identity.0 == route_family)
+            .map(|(identity, row)| row.info(identity))
             .collect()
     }
 
     #[doc(hidden)]
-    pub fn schedules_rows(&self) -> RwLockReadGuard<'_, BTreeMap<ScheduleIdentity, ScheduleInfo>> {
+    pub fn schedules_rows(&self) -> RwLockReadGuard<'_, BTreeMap<ScheduleIdentity, ScheduleRow>> {
         self.schedules.read()
     }
 

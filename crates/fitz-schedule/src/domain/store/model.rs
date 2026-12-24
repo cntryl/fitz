@@ -1,9 +1,9 @@
 use bytes::Bytes;
+use std::sync::Arc;
 
 use fitz_storage::domains::WritePolicy;
 
 use crate::domain::protocol::ScheduleDeliveryMode;
-use crate::domain::route_grammar::ConcreteScheduleRoute;
 
 pub(super) const DEFINITION_VALUE_VERSION_V3: u8 = 3;
 pub(super) const BODY_VALUE_VERSION_V2: u8 = 2;
@@ -15,17 +15,6 @@ pub(super) const PENDING_FIRE_PREFIX: &[u8] = &[0x04];
 #[cfg(test)]
 pub(super) const DUE_INDEX_VALUE: &[u8] = &[1];
 
-pub struct ScheduleBatchInsert {
-    pub route: String,
-    pub cron: String,
-    pub delivery_mode: ScheduleDeliveryMode,
-    pub payload: Bytes,
-    pub next_fire_ms: u64,
-    pub previous_fire_ms: Option<u64>,
-    pub last_fire_ms: Option<u64>,
-    pub executions_total: u64,
-}
-
 #[derive(Clone, Copy)]
 pub struct ScheduleInsert<'a> {
     pub route: &'a str,
@@ -33,23 +22,12 @@ pub struct ScheduleInsert<'a> {
     pub delivery_mode: ScheduleDeliveryMode,
     pub payload: &'a Bytes,
     pub next_fire_ms: u64,
-    pub previous_fire_ms: Option<u64>,
     pub last_fire_ms: Option<u64>,
     pub executions_total: u64,
 }
 
-pub(super) struct ScheduleDefinitionData<'a> {
-    pub(super) next_fire_ms: u64,
-    pub(super) last_fire_ms: Option<u64>,
-    pub(super) executions_total: u64,
-    pub(super) cron: &'a str,
-    pub(super) delivery_mode: ScheduleDeliveryMode,
-    pub(super) payload: &'a Bytes,
-}
-
 pub struct ScheduleFireClaim<'a> {
     pub route: &'a str,
-    pub route_parts: &'a ConcreteScheduleRoute,
     pub cron: &'a str,
     pub payload: &'a Bytes,
     pub delivery_mode: ScheduleDeliveryMode,
@@ -85,6 +63,16 @@ pub struct PersistedSchedule {
     pub executions_total: u64,
 }
 
+/// A definition whose body row is missing. Its cron expression and payload were
+/// in that row, so the schedule cannot be restored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DamagedDefinition {
+    pub route: String,
+    pub next_fire_ms: u64,
+    pub last_fire_ms: Option<u64>,
+    pub executions_total: u64,
+}
+
 /// One consistent read of a family's schedule rows.
 #[derive(Debug)]
 pub struct LoadedSchedules {
@@ -103,19 +91,22 @@ pub struct ScheduleNormalization {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersistedPendingFireClaim {
-    pub route: String,
+    pub route: Arc<str>,
     pub payload: Bytes,
     pub delivery_mode: ScheduleDeliveryMode,
     pub claimed_at_ms: u64,
     pub fire_ms: u64,
 }
 
+#[cfg(test)]
+pub(super) type DelayedCommit = Box<dyn FnOnce() -> cntryl_midge::MidgeResult<()> + Send>;
+
 #[derive(Clone)]
 pub struct ScheduleStore {
     pub(super) db: fitz_storage::storage::FitzStorageEngine,
     pub(super) unknown_commit_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     #[cfg(test)]
-    pub(super) fail_next_commit: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(super) commits_until_failure: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(test)]
     pub(super) stall_next_commit: std::sync::Arc<std::sync::atomic::AtomicBool>,
     #[cfg(test)]
@@ -125,8 +116,7 @@ pub struct ScheduleStore {
     #[cfg(test)]
     pub(super) commits_to_delay: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(test)]
-    pub(super) delayed_commits:
-        std::sync::Arc<std::sync::Mutex<Vec<(cntryl_midge::Transaction, WritePolicy)>>>,
+    pub(super) delayed_commits: std::sync::Arc<std::sync::Mutex<Vec<DelayedCommit>>>,
 }
 
 #[derive(Debug)]

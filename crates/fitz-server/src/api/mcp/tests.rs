@@ -154,7 +154,7 @@ fn should_execute_summary_tools_given_empty_runtime() {
 #[test]
 fn should_execute_resource_detail_given_kv_scope() {
     // Arrange
-    let runtime = Runtime::with_admin_read_model(Arc::new(Router::new()), AdminReadModel::new());
+    let runtime = crate::testkit::create_domain_runtime_fixture().runtime();
     let registry = McpToolRegistry::read_only();
     let context = authenticated_context(default_anonymous_permissions());
     let policy = McpCapabilityPolicy::read_only();
@@ -164,16 +164,13 @@ fn should_execute_resource_detail_given_kv_scope() {
         "area": "app",
         "resource": "users"
     });
-    let expected = serde_json::to_value(kv_detail(
-        &runtime,
-        &ResourcePath {
-            realm: "acme",
-            area: "app",
-            resource: "users",
-        },
-        None,
-    ))
-    .expect("expected kv detail");
+    let path = ResourcePath {
+        realm: "acme",
+        area: "app",
+        resource: "users",
+    };
+    let detail = kv_detail(&runtime, &path, None).expect("KV detail");
+    let expected = serde_json::to_value(detail).expect("expected kv detail");
 
     // Act
     let output = registry

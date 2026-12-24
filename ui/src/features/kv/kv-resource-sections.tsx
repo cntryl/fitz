@@ -269,7 +269,11 @@ export function KvTransactionsSection({ scope }: { scope: KvResourceScope }) {
             ariaLabel="Active transactions"
             class="domain-resource-data-table"
             columns={transactionColumns}
-            getKey={(transaction, index) => transaction.txId ?? "unknown-" + index}
+            getKey={(transaction, index) =>
+              transaction.txId === undefined
+                ? "unknown-" + index
+                : transaction.mode + ":" + transaction.txId
+            }
             rows={transactions}
           />
         </Show>

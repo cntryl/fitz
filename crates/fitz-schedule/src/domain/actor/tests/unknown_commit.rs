@@ -84,3 +84,22 @@ fn should_retain_startup_normalization_count_when_reloading() {
     assert_eq!(reloaded, Ok(true));
     assert_eq!(restarted.overdue_normalization_count(), 1);
 }
+
+#[test]
+fn should_continue_a_burst_without_waiting_after_a_reload() {
+    // Arrange: the first batch leaves one due definition behind.
+    let clock = Arc::new(MockClock::new(epoch_ms(2026, 6, 1, 8, 59, 59)));
+    let mut actor = make_actor_with_clock(clock.clone());
+    for index in 0..=super::super::MAX_DUE_CLAIMS_PER_SCAN {
+        create_daily(&mut actor, &format!("daily-{index}")).expect("create");
+    }
+    clock.advance(Duration::from_secs(2));
+    let first = actor.claim_due_fires().len();
+    actor.store.mark_unknown_commit_outcome();
+
+    // Act: no time passes, so a scan that starts a new burst is ignored.
+    let second = actor.claim_due_fires().len();
+
+    // Assert
+    assert_eq!((first, second), (super::super::MAX_DUE_CLAIMS_PER_SCAN, 1));
+}

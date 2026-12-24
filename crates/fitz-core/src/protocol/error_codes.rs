@@ -226,6 +226,7 @@ pub mod schedule {
     pub const ERR_UNSUPPORTED: u16 = 7010;
     pub const ERR_SCHEDULE_NOT_FOUND: u16 = 7050;
     pub const ERR_INVALID_CRON: u16 = 7051;
+    /// Reserved. There is no definition cap, and the broker does not send this.
     pub const ERR_DEFINITION_LIMIT: u16 = 7052;
     pub const ERR_INVALID_TARGET: u16 = 7053;
     pub const ERR_INVALID_DELIVERY_MODE: u16 = 7054;
