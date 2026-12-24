@@ -369,7 +369,8 @@ impl Ord for DelayedMessage {
 struct ReadyEntry {
     ready_seq: u64,
     id: MessageId,
-    ready_enqueued_at_ms: u64,
+    /// Unknown for a recovered message until its header has been read.
+    enqueued_at_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -606,6 +607,9 @@ pub struct QueueActor {
     /// Oldest ready-message enqueue timestamp.
     oldest_ready_enqueued_at_ms: Option<u64>,
 
+    /// When to look at the head of the ready queue again. See `ready_head.rs`.
+    ready_check_at: Option<Instant>,
+
     /// Round-robin cursor giving competing consumers fair shard coverage.
     next_ready_shard: usize,
 
@@ -639,9 +643,13 @@ pub struct QueueActor {
     /// Authoritative delayed index entries keyed by message ID.
     persisted_delayed: FastMap<MessageId, u64>,
     persisted_delayed_visibilities: std::collections::BTreeMap<u64, usize>,
+    /// Entries of `persisted_delayed` that came due before recovery. They are
+    /// ready, but their delayed index row still has to be deleted with them.
+    matured_delayed: HashSet<MessageId, FxBuildHasher>,
 
     /// Authoritative dead-letter index entries keyed by message ID.
     persisted_dlq: FastMap<MessageId, u64>,
+    dead_letter_details: dead_letter_details::DeadLetterDetails,
 
     /// Cached minimum delayed visibility across `persisted_delayed`.
     persisted_next_delayed_visibility_ms: Option<u64>,
@@ -652,8 +660,8 @@ pub struct QueueActor {
     /// Which recovery path this actor took at startup, surfaced to admin stats.
     recovery_path: RecoveryPath,
 
-    /// Flag indicating that queue-local waiters should be re-checked.
-    needs_wake_waiters: bool,
+    /// A message became available since `take_ready_arrival` was last called.
+    ready_arrived: bool,
 
     /// Clock for time-based operations
     clock: Box<dyn Clock>,
@@ -685,11 +693,13 @@ pub(in crate::domain) mod ack_timing;
 mod admin_snapshot;
 mod constructors_validation;
 mod dead_letter_admin;
+mod dead_letter_details;
 mod dlq;
 mod enqueue;
 mod inflight_release;
 mod mutation_storage;
 mod nack;
+mod ready_head;
 mod recovery_state;
 mod reservation_batch;
 mod reserve_and_ack;
@@ -697,6 +707,7 @@ mod retention;
 mod retention_cleanup;
 mod startup_reconciliation;
 mod storage_keys;
+pub(crate) mod stored_summary;
 
 #[cfg(test)]
 mod tests;

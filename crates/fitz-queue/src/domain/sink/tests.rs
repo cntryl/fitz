@@ -9,14 +9,21 @@ use std::time::{Duration, Instant};
 
 mod actor_delivery;
 mod admin_observation;
+mod backlog_view;
+mod busy_family;
+mod dead_letter_view;
 mod routing_watch_and_admin;
 use routing_watch_and_admin::*;
 mod cleanup_and_eviction;
+mod client_bench;
 mod correctness;
 mod fault_injection;
+mod lease_answers;
 mod max_attempts;
 mod reply_deadlines;
 mod retention;
+mod wakeups;
+mod wildcard_reserve;
 
 #[test]
 fn should_advance_queue_maintenance_deadlines_only_when_due() {

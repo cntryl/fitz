@@ -251,7 +251,7 @@ impl QueueActor {
             return false;
         }
 
-        if let Err(error) = txn.commit() {
+        if let Err(error) = txn.commit_due_work() {
             tracing::warn!(
                 queue = ?self.queue_key,
                 route_family = self.queue_key.family.as_u64(),
@@ -280,11 +280,12 @@ impl QueueActor {
             return false;
         }
         let now = self.clock.now_instant();
-        let was_empty = self.ready_count == 0;
         let mut mutated = false;
         let mut processed = 0;
 
-        while processed < super::MAX_DUE_ITEMS_PER_PASS {
+        while processed < super::MAX_DUE_ITEMS_PER_PASS
+            && !self.persistence.store.due_work_is_paused()
+        {
             let Some(Reverse(delayed)) = self.delayed.peek() else {
                 break;
             };
@@ -311,9 +312,6 @@ impl QueueActor {
             self.next_delayed_deadline = now + QUEUE_IDLE_HORIZON;
         }
 
-        if was_empty && self.ready_count > 0 {
-            self.needs_wake_waiters = true;
-        }
         mutated
     }
 
@@ -334,6 +332,6 @@ impl QueueActor {
             mutated |= self.process_delayed_messages();
         }
 
-        mutated
+        self.check_ready_head() || mutated
     }
 }

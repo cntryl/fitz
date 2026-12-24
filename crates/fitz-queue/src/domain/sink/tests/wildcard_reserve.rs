@@ -1,0 +1,279 @@
+//! A wildcard RESERVE looks at queues with ready messages, in memory or only
+//! stored, and at no others.
+
+use super::actor_delivery::decode_routed_reserve_response;
+use super::client_bench::*;
+use super::*;
+
+/// Enqueue one message and take it again, so that only the name is left.
+fn use_and_drain(bench: &Bench, client: &Client, route: &str) {
+    bench.call(client, ENQUEUE, encode_queue_send(route, b"x"));
+    let leased = bench.call(client, RESERVE, encode_queue_reserve(route, 30, 1));
+    let (id, token) = receive_response_first_message(&leased);
+    bench.call(client, COMPLETE, encode_queue_ack(route, id, token));
+}
+
+fn reserved_routes(reply: &FrameContext) -> Vec<String> {
+    decode_routed_reserve_response(reply)
+        .into_iter()
+        .map(|(route, _)| route)
+        .collect()
+}
+
+#[test]
+fn should_reserve_with_a_wildcard_after_thousands_of_names_were_drained() {
+    // Arrange
+    let bench = Bench::new();
+    let client = bench.client(2);
+    for index in 0..4_097 {
+        use_and_drain(&bench, &client, &format!("queue://acme/jobs/q{index}"));
+    }
+    bench.call(&client, ENQUEUE, encode_queue_send(ROUTE, b"work"));
+
+    // Act
+    let reply = bench.call(&client, RESERVE, encode_queue_reserve(ANY, 30, 1));
+
+    // Assert
+    assert_eq!(reserved_routes(&reply), [ROUTE]);
+}
+
+#[test]
+fn should_forget_a_drained_queue_that_only_wildcard_reserves_visit() {
+    // Arrange
+    let bench = Bench::new();
+    let client = bench.client(2);
+    use_and_drain(&bench, &client, ROUTE);
+    bench.sweep(1);
+    bench.sink.force_actor_idle_for_tests(bench.family, ROUTE);
+
+    // Act
+    bench.call(&client, RESERVE, encode_queue_reserve(ANY, 30, 1));
+    bench.sweep(1);
+
+    // Assert
+    assert_eq!(bench.sink.known_queue_count_for_tests(), 0);
+}
+
+#[test]
+fn should_reserve_from_every_stored_queue_after_a_restart() {
+    // Arrange
+    let store = crate::testkit::create_test_engine_with_cfs(vec![1]);
+    let before = Bench::on(store.clone());
+    let producer = before.client(2);
+    let mut expected: Vec<_> = (0..100)
+        .map(|index| format!("queue://acme/jobs/q{index}"))
+        .collect();
+    for route in &expected {
+        before.call(&producer, ENQUEUE, encode_queue_send(route, b"work"));
+    }
+    drop(before);
+    let restarted = Bench::on(store);
+    let worker = restarted.client(3);
+
+    // Act
+    let reply = restarted.call(&worker, RESERVE, encode_queue_reserve(ANY, 30, 200));
+
+    // Assert
+    let mut routes = reserved_routes(&reply);
+    routes.sort();
+    expected.sort();
+    assert_eq!(routes, expected);
+}
+
+#[test]
+fn should_reserve_a_message_that_came_due_in_a_queue_the_sweep_has_not_visited() {
+    // Arrange
+    let bench = Bench::new();
+    let client = bench.client(2);
+    bench.call(
+        &client,
+        ENQUEUE,
+        encode_queue_send_with_delay(ROUTE, b"later", 1),
+    );
+    bench.sweep(1);
+    std::thread::sleep(Duration::from_millis(1_050));
+
+    // Act
+    let reply = bench.call(&client, RESERVE, encode_queue_reserve(ANY, 30, 1));
+
+    // Assert
+    assert_eq!(reserved_routes(&reply), [ROUTE]);
+}
+
+#[test]
+fn should_take_turns_between_ready_queues_across_wildcard_reserves() {
+    // Arrange
+    let bench = Bench::new();
+    let client = bench.client(2);
+    let routes = ["a", "b", "c"].map(|name| format!("queue://acme/jobs/{name}"));
+    for route in &routes {
+        for _ in 0..2 {
+            bench.call(&client, ENQUEUE, encode_queue_send(route, b"x"));
+        }
+    }
+
+    // Act
+    let served: Vec<_> = (0..6)
+        .flat_map(|_| {
+            let reply = bench.call(&client, RESERVE, encode_queue_reserve(ANY, 30, 1));
+            reserved_routes(&reply)
+        })
+        .collect();
+
+    // Assert
+    assert_eq!(served, [routes.clone(), routes].concat());
+}
+
+/// Time of one ENQUEUE while 16 workers wait on a wildcard over `queues` queues.
+fn enqueue_time(queues: usize) -> Duration {
+    let bench = Bench::new();
+    let client = bench.client(2);
+    for index in 0..queues {
+        let route = format!("queue://acme/jobs/q{index}");
+        bench.call(&client, ENQUEUE, encode_queue_send(&route, b"x"));
+        bench.call(&client, RESERVE, encode_queue_reserve(&route, 300, 1));
+    }
+    let waiter = bench.client(3);
+    (0..9)
+        .map(|_| {
+            // One waiter is served each time, so the first round adds all.
+            while bench.sink.inspect_family_for_tests(bench.family, |state| {
+                state.reservation_book.pending_count()
+            }) < 16
+            {
+                bench.send(
+                    &waiter,
+                    RESERVE,
+                    encode_queue_reserve_wait(ANY, 300, 1, 300),
+                );
+            }
+            let started = Instant::now();
+            bench.call(
+                &client,
+                ENQUEUE,
+                encode_queue_send("queue://acme/jobs/q0", b"x"),
+            );
+            // Ends after the waiting workers are served.
+            bench.sink.inspect_family_for_tests(bench.family, |_| ());
+            started.elapsed()
+        })
+        .min()
+        .expect("measured")
+}
+
+/// Allowed growth: 8 times slower with 40 times as many queues.
+#[test]
+fn should_wake_wildcard_reserves_without_visiting_every_matching_queue() {
+    // Arrange
+    let few = enqueue_time(100);
+    let many = enqueue_time(4_000);
+
+    // Act
+    let ratio = many.as_secs_f64() / few.as_secs_f64();
+
+    // Assert
+    assert!(
+        ratio < 8.0,
+        "100: {few:?}, 4,000: {many:?}, ratio {ratio:.0}"
+    );
+}
+
+/// Fill 200 queues with messages that have expired. The queues still look ready
+/// until they are visited, and come before any queue that gets a message later.
+fn fill_queues_with_expired_messages(bench: &Bench) {
+    let expired: Vec<_> = (0..200)
+        .map(|index| bench.key(&format!("queue://acme/jobs/q{index}")))
+        .collect();
+    bench
+        .sink
+        .inspect_family_for_tests(bench.family, move |state| {
+            let clock = crate::testkit::clock::MockClock::new();
+            for key in expired {
+                let mut actor = crate::domain::QueueActor::with_clock(
+                    key.family,
+                    key.clone(),
+                    state.store.clone(),
+                    Box::new(clock.clone()),
+                    None,
+                    state.dedup_store.clone(),
+                );
+                actor.handle_send_with_ttl(Bytes::new(), None, std::num::NonZeroU32::new(1));
+                state.actor_registry.insert_for_tests(&key, actor);
+            }
+            state.settle_arrivals(Instant::now());
+            clock.advance(Duration::from_secs(3_601));
+        });
+}
+
+#[test]
+fn should_reach_a_live_message_behind_many_queues_that_only_hold_expired_ones() {
+    // Arrange
+    let bench = Bench::new();
+    let worker = bench.client(2);
+    fill_queues_with_expired_messages(&bench);
+    bench.call(&worker, ENQUEUE, encode_queue_send(ROUTE, b"live"));
+
+    // Act
+    bench.send(&worker, RESERVE, encode_queue_reserve_wait(ANY, 30, 1, 30));
+    bench.sweep(6);
+
+    // Assert
+    let replies = worker.frames();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(reserved_routes(&replies[0]), [ROUTE]);
+}
+
+/// Workers stop at an empty answer until the next NOTIFY, so it must be true.
+#[test]
+fn should_not_answer_empty_before_every_queue_was_tried_given_a_reserve_without_a_wait() {
+    // Arrange
+    let bench = Bench::new();
+    let worker = bench.client(2);
+    fill_queues_with_expired_messages(&bench);
+    bench.call(&worker, ENQUEUE, encode_queue_send(ROUTE, b"live"));
+
+    // Act
+    bench.send(&worker, RESERVE, encode_queue_reserve(ANY, 30, 1));
+    bench.sweep(6);
+
+    // Assert
+    let replies = worker.frames();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(reserved_routes(&replies[0]), [ROUTE]);
+}
+
+#[test]
+fn should_answer_a_reserve_without_a_wait_once_every_queue_was_tried() {
+    // Arrange
+    let bench = Bench::new();
+    let worker = bench.client(2);
+    fill_queues_with_expired_messages(&bench);
+
+    // Act
+    bench.send(&worker, RESERVE, encode_queue_reserve(ANY, 30, 1));
+    bench.sweep(6);
+
+    // Assert
+    let replies = worker.frames();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(reserved_routes(&replies[0]), Vec::<String>::new());
+}
+
+#[test]
+fn should_answer_busy_when_time_runs_out_before_every_queue_was_tried() {
+    // Arrange
+    let bench = Bench::new();
+    let worker = bench.client(2);
+    fill_queues_with_expired_messages(&bench);
+    bench.send(&worker, RESERVE, encode_queue_reserve(ANY, 30, 1));
+
+    // Act
+    bench
+        .sink
+        .sweep_runtime_state_at(Instant::now() + Duration::from_mins(1));
+
+    // Assert
+    let replies = worker.frames();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(error_code(&replies[0]), 4005);
+}

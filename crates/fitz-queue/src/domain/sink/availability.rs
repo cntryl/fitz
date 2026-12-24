@@ -1,0 +1,197 @@
+//! Which queues of a family have messages ready, and which are due for work.
+//!
+//! Every change to a queue in memory ends in `Availability::observe`, whatever
+//! request, timer or cleanup caused it. That makes it the one place that sees
+//! a message become available. `wakeups.rs` tells subscribers and waiting
+//! workers about it.
+
+use super::model::WarmQueueActor;
+use crate::domain::{QueueActorLiveCounts, QueueKey};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// A later due time than the listed one is not recorded: an early visit costs
+/// little, and leases move their due time with every request.
+const DUE_TOLERANCE: Duration = Duration::from_millis(1);
+
+/// Messages became available in one queue.
+pub(super) struct Arrival {
+    pub(super) key: Arc<QueueKey>,
+    pub(super) counts: QueueActorLiveCounts,
+    /// The queue had nothing ready before, so subscribers get a NOTIFY.
+    pub(super) announce: bool,
+}
+
+/// Where a queue is listed. Kept with the queue, so that a request that
+/// changes neither listing does not search the ordered sets.
+#[derive(Default)]
+pub(super) struct Listing {
+    ready: bool,
+    due_at: Option<Instant>,
+}
+
+#[derive(Default)]
+pub(super) struct Availability {
+    pub(super) counts: QueueActorLiveCounts,
+    ready: ReadyQueues,
+    due: BTreeSet<(Instant, Arc<QueueKey>)>,
+    arrivals: Vec<Arrival>,
+    dead_letters_changed: bool,
+}
+
+/// Queues with ready messages, in memory or only stored. The queue that was
+/// served longest ago comes first, so that wildcard workers reach all of them.
+#[derive(Default)]
+struct ReadyQueues {
+    turns: BTreeMap<Arc<QueueKey>, u64>,
+    order: BTreeMap<u64, Arc<QueueKey>>,
+    next_turn: u64,
+}
+
+impl ReadyQueues {
+    fn move_to_end(&mut self, key: &Arc<QueueKey>) {
+        self.next_turn += 1;
+        if let Some(turn) = self.turns.insert(key.clone(), self.next_turn) {
+            self.order.remove(&turn);
+        }
+        self.order.insert(self.next_turn, key.clone());
+    }
+
+    fn remove(&mut self, key: &QueueKey) {
+        if let Some(turn) = self.turns.remove(key) {
+            self.order.remove(&turn);
+        }
+    }
+}
+
+impl Availability {
+    pub(super) fn observe(&mut self, warm: &mut WarmQueueActor, previous: QueueActorLiveCounts) {
+        let WarmQueueActor {
+            key,
+            actor,
+            announced,
+            listing,
+            ..
+        } = warm;
+        let counts = actor.live_counts();
+        self.replace_counts(previous, counts);
+        self.dead_letters_changed |= actor.take_dead_letters_changed();
+        self.list_ready(key, listing, counts.ready > 0);
+        if let Some(due_in) = actor.next_due_in() {
+            self.list_due(key, listing, Instant::now() + due_in);
+        }
+        let arrived = actor.take_ready_arrival();
+        if counts.ready == 0 {
+            *announced = false;
+        } else if arrived {
+            let announce = !std::mem::replace(announced, true);
+            self.arrivals.push(Arrival {
+                key: key.clone(),
+                counts,
+                announce,
+            });
+        }
+    }
+
+    pub(super) fn replace_counts(
+        &mut self,
+        previous: QueueActorLiveCounts,
+        next: QueueActorLiveCounts,
+    ) {
+        let total = &mut self.counts;
+        total.ready = total.ready - previous.ready + next.ready;
+        total.delayed = total.delayed - previous.delayed + next.delayed;
+        total.inflight = total.inflight - previous.inflight + next.inflight;
+        total.dead_letters = total.dead_letters - previous.dead_letters + next.dead_letters;
+    }
+
+    pub(super) fn list_ready(&mut self, key: &Arc<QueueKey>, listing: &mut Listing, ready: bool) {
+        if ready && !listing.ready {
+            self.ready.move_to_end(key);
+        } else if !ready && listing.ready {
+            self.ready.remove(key);
+        }
+        listing.ready = ready;
+    }
+
+    pub(super) fn list_due(&mut self, key: &Arc<QueueKey>, listing: &mut Listing, at: Instant) {
+        if let Some(listed) = listing.due_at {
+            if at + DUE_TOLERANCE >= listed {
+                return;
+            }
+            self.due.remove(&(listed, key.clone()));
+        }
+        self.due.insert((at, key.clone()));
+        listing.due_at = Some(at);
+    }
+
+    pub(super) fn unlist_due(&mut self, key: &Arc<QueueKey>, listing: &mut Listing) {
+        if let Some(listed) = listing.due_at.take() {
+            self.due.remove(&(listed, key.clone()));
+        }
+    }
+
+    /// The queue that has been due longest, if any is due at `now`.
+    pub(super) fn next_due(&self, now: Instant) -> Option<Arc<QueueKey>> {
+        self.due
+            .first()
+            .filter(|(due_at, _)| *due_at <= now)
+            .map(|(_, key)| key.clone())
+    }
+
+    pub(super) fn dead_letters_changed(&mut self) {
+        self.dead_letters_changed = true;
+    }
+
+    pub(super) fn take_dead_letters_changed(&mut self) -> bool {
+        std::mem::take(&mut self.dead_letters_changed)
+    }
+
+    pub(super) fn take_arrivals(&mut self) -> Vec<Arrival> {
+        std::mem::take(&mut self.arrivals)
+    }
+
+    pub(super) fn keep_arrivals(&mut self, arrivals: Vec<Arrival>) {
+        self.arrivals = arrivals;
+    }
+
+    /// Put a queue behind all others for the next wildcard RESERVE.
+    pub(super) fn end_turn(&mut self, key: &Arc<QueueKey>) {
+        if self.ready.turns.contains_key(key) {
+            self.ready.move_to_end(key);
+        }
+    }
+
+    pub(super) fn last_turn(&self) -> u64 {
+        self.ready.next_turn
+    }
+
+    /// Ready queues whose turn comes after `after`, up to `last`.
+    pub(super) fn ready_in_turn(
+        &self,
+        after: u64,
+        last: u64,
+    ) -> impl Iterator<Item = (u64, &Arc<QueueKey>)> {
+        let turns = (after < last).then(|| {
+            self.ready
+                .order
+                .range((Bound::Excluded(after), Bound::Included(last)))
+        });
+        turns.into_iter().flatten().map(|(turn, key)| (*turn, key))
+    }
+
+    /// Ready queues in the order of their names, for a scan in several steps
+    /// that visits each of them once.
+    pub(super) fn ready_by_name<'a>(
+        &'a self,
+        after: Option<&'a QueueKey>,
+    ) -> impl Iterator<Item = &'a Arc<QueueKey>> {
+        let start = after.map_or(Bound::Unbounded, Bound::Excluded);
+        self.ready
+            .turns
+            .range::<QueueKey, _>((start, Bound::Unbounded))
+            .map(|(key, _)| key)
+    }
+}

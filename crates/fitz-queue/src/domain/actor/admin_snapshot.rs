@@ -1,8 +1,29 @@
+#[cfg(any(test, feature = "test-support", feature = "benchkit"))]
+use super::MessageId;
 use super::{
-    DlqReason, MessageId, QueueActor, QueueActorLiveCounts, QueueAdminSnapshot,
-    QueueDeadLetterSnapshot, QueueInflightSnapshot, QueueState,
+    QueueActor, QueueActorLiveCounts, QueueAdminSnapshot, QueueInflightSnapshot, QueueState,
 };
 use crate::control::admin::QueueAgeBuckets;
+
+#[derive(Default)]
+pub(super) struct WaitingAges {
+    pub(super) oldest_ready_at_ms: Option<u64>,
+    /// Oldest message that is ready or delayed.
+    pub(super) oldest_waiting_at_ms: Option<u64>,
+    backlog_buckets: QueueAgeBuckets,
+    delay_buckets: QueueAgeBuckets,
+}
+
+impl WaitingAges {
+    fn see_ready(&mut self, enqueued_at_ms: u64) {
+        super::stored_summary::earliest(&mut self.oldest_ready_at_ms, enqueued_at_ms);
+        self.see_waiting(enqueued_at_ms);
+    }
+
+    fn see_waiting(&mut self, enqueued_at_ms: u64) {
+        super::stored_summary::earliest(&mut self.oldest_waiting_at_ms, enqueued_at_ms);
+    }
+}
 
 impl QueueActor {
     #[must_use]
@@ -14,61 +35,66 @@ impl QueueActor {
     pub(crate) fn live_counts(&self) -> QueueActorLiveCounts {
         QueueActorLiveCounts {
             ready: self.ready_count,
-            delayed: self.persisted_delayed.len(),
+            delayed: self.delayed_count(),
             inflight: self.inflight.len(),
             dead_letters: self.persisted_dlq.len(),
         }
     }
 
-    fn backlog_age_metrics(&self, now_epoch_ms: u64) -> (QueueAgeBuckets, u64) {
-        let mut buckets = QueueAgeBuckets::default();
-        let mut oldest_backlog_age_seconds = 0u64;
-
-        for record in self.records.values() {
-            if matches!(record.state, QueueState::Ready | QueueState::Delayed) {
-                let age_seconds = now_epoch_ms.saturating_sub(record.first_enqueued_at_ms) / 1_000;
-                buckets.record_age_seconds(age_seconds);
-                oldest_backlog_age_seconds = oldest_backlog_age_seconds.max(age_seconds);
-            }
-        }
-
-        (buckets, oldest_backlog_age_seconds)
+    /// Messages that came due before recovery are ready, not delayed.
+    pub(super) fn delayed_count(&self) -> usize {
+        self.persisted_delayed
+            .len()
+            .saturating_sub(self.matured_delayed.len())
     }
 
-    fn delay_age_metrics(&self, now_epoch_ms: u64) -> QueueAgeBuckets {
-        let mut buckets = QueueAgeBuckets::default();
-
-        for record in self.records.values() {
-            if matches!(record.state, QueueState::Delayed) {
-                let age_seconds = now_epoch_ms.saturating_sub(record.first_enqueued_at_ms) / 1_000;
-                buckets.record_age_seconds(age_seconds);
+    /// Ages of the messages that no worker holds, as far as they are known
+    /// without reading storage.
+    pub(super) fn waiting_ages(&self) -> WaitingAges {
+        let now_ms = self.clock.now_epoch_ms();
+        let mut ages = WaitingAges::default();
+        for (id, record) in &self.records {
+            if self.inflight.contains_key(id) {
+                continue;
             }
+            let enqueued_at_ms = record.first_enqueued_at_ms;
+            let age_seconds = now_ms.saturating_sub(enqueued_at_ms) / 1_000;
+            match record.state {
+                QueueState::Ready => ages.see_ready(enqueued_at_ms),
+                QueueState::Delayed => {
+                    ages.see_waiting(enqueued_at_ms);
+                    ages.delay_buckets.record_age_seconds(age_seconds);
+                }
+                QueueState::Inflight | QueueState::Dlq => continue,
+            }
+            ages.backlog_buckets.record_age_seconds(age_seconds);
         }
-
-        buckets
+        if let Some(head_enqueued_at_ms) = self.oldest_ready_enqueued_at_ms {
+            ages.see_ready(head_enqueued_at_ms);
+        }
+        ages
     }
 
     #[must_use]
     pub fn admin_snapshot(&self) -> QueueAdminSnapshot {
         let now_epoch_ms = self.clock.now_epoch_ms();
-        let (backlog_age_buckets, oldest_backlog_age_seconds) =
-            self.backlog_age_metrics(now_epoch_ms);
-        let delay_age_buckets = self.delay_age_metrics(now_epoch_ms);
+        let age_seconds = |enqueued_at_ms: Option<u64>| {
+            enqueued_at_ms.map_or(0, |at| now_epoch_ms.saturating_sub(at) / 1_000)
+        };
+        let ages = self.waiting_ages();
         QueueAdminSnapshot {
             messages_ready: self.ready_count,
-            messages_delayed: self.persisted_delayed.len(),
+            messages_delayed: self.delayed_count(),
             messages_inflight: self.inflight.len(),
             messages_dead_lettered: self.persisted_dlq.len(),
             messages_total: self.ready_count
                 + self.inflight.len()
-                + self.persisted_delayed.len()
+                + self.delayed_count()
                 + self.persisted_dlq.len(),
-            oldest_message_age_seconds: self.oldest_ready_enqueued_at_ms.map_or(0, |timestamp| {
-                now_epoch_ms.saturating_sub(timestamp) / 1_000
-            }),
-            oldest_backlog_age_seconds,
-            backlog_age_buckets,
-            delay_age_buckets,
+            oldest_message_age_seconds: age_seconds(ages.oldest_ready_at_ms),
+            oldest_backlog_age_seconds: age_seconds(ages.oldest_waiting_at_ms),
+            backlog_age_buckets: ages.backlog_buckets,
+            delay_age_buckets: ages.delay_buckets,
             enqueue_success_total: self.enqueue_success_window.total(),
             complete_success_total: self.complete_success_window.total(),
             in_rate_per_second: self.enqueue_success_window.rate_per_second(now_epoch_ms),
@@ -101,90 +127,14 @@ impl QueueActor {
             .collect()
     }
 
-    ///
-    /// # Errors
-    /// Returns an error if the persisted message or its payload cannot be read.
-    pub fn admin_dead_letter(
-        &self,
-        id: MessageId,
-    ) -> Result<Option<QueueDeadLetterSnapshot>, String> {
-        let record = if let Some(record) = self.records.get(&id).cloned() {
-            record
-        } else {
-            match self.load_record_metadata_from_store(id) {
-                Ok(record) => record,
-                Err(error) if error == format!("Message {id} disappeared from storage") => {
-                    return Ok(None)
-                }
-                Err(error) => return Err(error),
-            }
-        };
-        if !matches!(record.state, QueueState::Dlq) || self.record_has_expired(&record) {
-            return Ok(None);
-        }
-        Ok(Some(QueueDeadLetterSnapshot {
-            message_id: id.as_u64(),
-            dead_lettered_at_epoch_ms: record
-                .dead_lettered_at_ms
-                .or_else(|| self.persisted_dlq.get(&id).copied())
-                .unwrap_or(record.first_enqueued_at_ms),
-            attempts: usize::try_from(record.attempts).unwrap_or(usize::MAX),
-            reason: record.dlq_reason.map_or("unknown", DlqReason::as_str),
-        }))
-    }
-
-    #[must_use]
-    pub fn admin_dead_letters(&self) -> Vec<QueueDeadLetterSnapshot> {
-        let mut dead_letters: Vec<_> = self
-            .persisted_dlq
-            .iter()
-            .filter_map(|(id, &dead_lettered_at_epoch_ms)| {
-                let record = self
-                    .records
-                    .get(id)
-                    .cloned()
-                    .filter(|record| matches!(record.state, QueueState::Dlq))
-                    .or_else(|| {
-                        self.load_record_metadata_from_store(*id)
-                            .ok()
-                            .filter(|record| matches!(record.state, QueueState::Dlq))
-                    })?;
-                if self.record_has_expired(&record) {
-                    return None;
-                }
-
-                let attempts = record.attempts as usize;
-                let dead_lettered_at_epoch_ms = record
-                    .dead_lettered_at_ms
-                    .unwrap_or(dead_lettered_at_epoch_ms);
-                let reason = record.dlq_reason.map_or("unknown", DlqReason::as_str);
-
-                Some(QueueDeadLetterSnapshot {
-                    message_id: id.as_u64(),
-                    dead_lettered_at_epoch_ms,
-                    attempts,
-                    reason,
-                })
-            })
-            .collect();
-
-        dead_letters.sort_by(|left, right| {
-            (left.dead_lettered_at_epoch_ms, left.message_id)
-                .cmp(&(right.dead_lettered_at_epoch_ms, right.message_id))
-        });
-        dead_letters
-    }
-
     #[cfg(any(test, feature = "test-support", feature = "benchkit"))]
     #[must_use]
     pub fn ready_contains(&self, id: MessageId) -> bool {
         !self.expired_ready.contains(&id) && self.ready.iter().any(|entry| entry.id == id)
     }
 
-    /// Returns true if queue-local waiters should be re-checked.
-    /// Clears the flag. Used by the domain sink after state-changing operations.
-    #[cfg(any(test, feature = "test-support", feature = "benchkit"))]
-    pub fn take_needs_wake_waiters(&mut self) -> bool {
-        std::mem::take(&mut self.needs_wake_waiters)
+    /// Whether a message became available since the last call.
+    pub fn take_ready_arrival(&mut self) -> bool {
+        std::mem::take(&mut self.ready_arrived)
     }
 }

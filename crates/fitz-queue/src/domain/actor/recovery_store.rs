@@ -10,11 +10,23 @@ use std::collections::VecDeque;
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Longest wait of one write for storage that refuses writes.
+pub(super) const STORAGE_WAIT: Duration = Duration::from_secs(30);
+/// Wait of due work while storage is known to be stalled: long enough to see
+/// that it recovered, short enough not to hold up the family.
+const STALLED_STORAGE_PROBE: Duration = Duration::from_millis(1);
+const STALLED_STORAGE_PAUSE: Duration = Duration::from_secs(1);
+
+/// Set while storage refuses writes: when due work may try again.
+type StorageStall = Arc<parking_lot::Mutex<Option<Instant>>>;
 
 #[derive(Clone)]
 pub struct QueueStore {
     engine: fitz_storage::storage::FitzStorageEngine,
     unknown_commit_outcome: Arc<AtomicBool>,
+    stall: StorageStall,
 }
 
 pub(crate) struct QueueTransaction {
@@ -23,6 +35,7 @@ pub(crate) struct QueueTransaction {
     family: u32,
     read_only: bool,
     unknown_commit_outcome: Arc<AtomicBool>,
+    stall: StorageStall,
 }
 
 #[derive(Clone, Copy)]
@@ -88,17 +101,32 @@ impl QueueStoreError {
 
 impl QueueStore {
     pub(crate) fn new(engine: Arc<cntryl_midge::Engine>) -> Self {
-        Self {
-            engine: fitz_storage::storage::FitzStorageEngine::new(engine),
-            unknown_commit_outcome: Arc::new(AtomicBool::new(false)),
-        }
+        fitz_storage::storage::FitzStorageEngine::new(engine).into()
+    }
+
+    /// The store of one route family. Its queues share what they learn about
+    /// stalled storage, because storage refuses writes per family.
+    pub(crate) fn for_family(&self) -> Self {
+        self.engine.clone().into()
     }
 
     fn for_actor(&self) -> Self {
         Self {
             engine: self.engine.clone(),
             unknown_commit_outcome: Arc::new(AtomicBool::new(false)),
+            stall: self.stall.clone(),
         }
+    }
+
+    /// How long due work has to stay away from stalled storage.
+    pub(crate) fn due_work_pause(&self) -> Duration {
+        self.stall.lock().map_or(Duration::ZERO, |retry_at| {
+            retry_at.saturating_duration_since(Instant::now())
+        })
+    }
+
+    pub(crate) fn due_work_is_paused(&self) -> bool {
+        !self.due_work_pause().is_zero()
     }
 
     pub(crate) fn has_unknown_commit_outcome(&self) -> bool {
@@ -123,6 +151,7 @@ impl QueueStore {
                 family,
                 read_only,
                 unknown_commit_outcome: self.unknown_commit_outcome.clone(),
+                stall: self.stall.clone(),
             })
             .map_err(QueueStoreError::from_midge)
     }
@@ -191,6 +220,7 @@ impl From<fitz_storage::storage::FitzStorageEngine> for QueueStore {
         Self {
             engine,
             unknown_commit_outcome: Arc::new(AtomicBool::new(false)),
+            stall: StorageStall::default(),
         }
     }
 }
@@ -216,19 +246,35 @@ impl QueueTransaction {
     }
 
     pub(super) fn commit(self) -> Result<(), QueueStoreError> {
-        self.commit_with_pressure_wait(std::time::Duration::from_secs(30))
+        self.commit_with_pressure_wait(STORAGE_WAIT)
+    }
+
+    /// Commit work that no client waits for.
+    pub(super) fn commit_due_work(self) -> Result<(), QueueStoreError> {
+        let timeout = self.due_work_wait();
+        self.commit_with_pressure_wait(timeout)
+    }
+
+    /// The first write that meets a stall waits for it. Later ones only probe,
+    /// or a list of expired leases would hold up the family for minutes.
+    pub(super) fn due_work_wait(&self) -> Duration {
+        if self.stall.lock().is_some() {
+            STALLED_STORAGE_PROBE
+        } else {
+            STORAGE_WAIT
+        }
     }
 
     pub(super) fn commit_with_pressure_wait(
         self,
-        timeout: std::time::Duration,
+        timeout: Duration,
     ) -> Result<(), QueueStoreError> {
         self.commit_with_pressure_wait_timed(timeout, false)
     }
 
     pub(super) fn commit_with_pressure_wait_timed(
         self,
-        timeout: std::time::Duration,
+        timeout: Duration,
         ack: bool,
     ) -> Result<(), QueueStoreError> {
         // Wait before mutation submission; never retry an unknown commit outcome.
@@ -239,7 +285,9 @@ impl QueueTransaction {
                         .wait_for_write_stall_clear(self.family, timeout)
                         .map_err(QueueStoreError::from_midge)
                 });
-            if !allowed? {
+            let allowed = allowed?;
+            *self.stall.lock() = (!allowed).then(|| Instant::now() + STALLED_STORAGE_PAUSE);
+            if !allowed {
                 return Err(QueueStoreError {
                     message: format!("Queue storage admission remained stalled for {timeout:?}"),
                     midge_error: None,

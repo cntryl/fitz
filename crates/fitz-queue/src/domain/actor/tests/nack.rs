@@ -143,7 +143,7 @@ fn should_reject_nack_from_a_different_session() {
     let response = actor.handle_nack_for_session(TEST_SESSION_ID + 1, id, token, 0);
 
     // Assert
-    assert_eq!(response, QueueResponse::NotFound);
+    assert_eq!(response, QueueResponse::InflightExpired);
     assert!(actor.inflight.contains_key(&id));
 }
 

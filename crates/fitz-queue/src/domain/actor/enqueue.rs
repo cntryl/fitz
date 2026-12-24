@@ -98,9 +98,6 @@ impl QueueActor {
             };
         }
 
-        // Track empty state before send for notification
-        let was_empty = self.ready_count == 0;
-
         let now_instant = self.clock.now_instant();
         let now_epoch_ms = self.clock.now_epoch_ms();
         let timing = match Self::send_timing(delay_seconds, now_instant, now_epoch_ms) {
@@ -191,12 +188,6 @@ impl QueueActor {
             is_ready,
         );
 
-        // Mark queue-local waiters for wakeup if the queue transitioned from empty to non-empty
-        // (only for immediately visible messages, not delayed ones).
-        if was_empty && is_ready && self.ready_count > 0 {
-            self.needs_wake_waiters = true;
-        }
-
         self.enqueue_success_window.record(now_epoch_ms, 1);
 
         QueueResponse::Sent { id }
@@ -225,7 +216,6 @@ impl QueueActor {
             };
         }
 
-        let was_empty = self.ready_count == 0;
         let now_instant = self.clock.now_instant();
         let now_epoch_ms = self.clock.now_epoch_ms();
         let mut txn = match self.begin_enqueue_tx() {
@@ -301,9 +291,6 @@ impl QueueActor {
         }
         if !self.index_meta_written {
             self.index_meta_written = true;
-        }
-        if was_empty && plan.staged_ready_add > 0 && self.ready_count > 0 {
-            self.needs_wake_waiters = true;
         }
 
         self.enqueue_success_window

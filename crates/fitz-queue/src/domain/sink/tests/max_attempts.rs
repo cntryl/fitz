@@ -44,7 +44,6 @@ fn should_apply_attempt_limit_to_each_route_family_after_builder_rebuilds() {
                     actor.admin_dead_letters().len()
                 })
                 .unwrap()
-                .0
         })
     });
 
@@ -69,7 +68,6 @@ fn should_keep_registry_retries_unlimited_when_limit_is_omitted() {
                 (actor.ready_len(), actor.admin_dead_letters().len())
             })
             .unwrap()
-            .0
     });
 
     // Assert
@@ -98,7 +96,7 @@ fn should_retain_attempt_limit_after_idle_actor_eviction() {
     });
 
     // Act
-    let (dead_letters, created, _) = sink.inspect_family_for_tests(family, move |state| {
+    let dead_letters = sink.inspect_family_for_tests(family, move |state| {
         state
             .with_actor(&key(family), |actor| {
                 expire_one_delivery(actor);
@@ -108,7 +106,6 @@ fn should_retain_attempt_limit_after_idle_actor_eviction() {
     });
 
     // Assert
-    assert!(created);
     assert_eq!(dead_letters, 1);
 }
 
@@ -121,12 +118,14 @@ fn should_retain_attempt_limit_after_unknown_outcome_reconstruction() {
         crate::domain::actor::recovery_store::QueueStore::fail_next_commit_after_apply_for_tests(
             cntryl_midge::MidgeError::OutcomeUnknown("enqueue applied".into()),
         );
-        let (_, _, reconstructed) = state
+        state
             .with_actor(&key(family), |actor| {
-                actor.handle_send(Bytes::from_static(b"job"), None)
+                actor.handle_send(Bytes::from_static(b"job"), None);
+                assert!(actor.storage_outcome_is_unknown());
             })
             .unwrap();
-        assert!(reconstructed);
+        let reloaded = state.actor_registry.get(&key(family)).expect("reloaded");
+        assert!(!reloaded.actor.storage_outcome_is_unknown());
     });
 
     // Act
@@ -137,7 +136,6 @@ fn should_retain_attempt_limit_after_unknown_outcome_reconstruction() {
                 actor.admin_dead_letters().len()
             })
             .unwrap()
-            .0
     });
 
     // Assert
@@ -168,7 +166,6 @@ fn should_complete_a_configured_delivery_before_it_can_be_dead_lettered() {
                 (actor.ready_len(), actor.admin_dead_letters().len())
             })
             .unwrap()
-            .0
     });
 
     // Assert

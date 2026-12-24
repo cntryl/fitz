@@ -2,6 +2,10 @@ use super::*;
 use crate::domain::{retention::QueueRetention, QueueActor};
 use crate::testkit::clock::MockClock;
 
+/// More than one request and the sweep before it clean up together.
+const EXPIRED_BACKLOG: usize = 400;
+const FIRST_LIVE_ID: u64 = EXPIRED_BACKLOG as u64 + 1;
+
 #[test]
 fn should_notify_a_watcher_after_an_empty_reserve_leaves_recovered_ready_heads() {
     // Arrange
@@ -47,11 +51,19 @@ fn should_notify_a_watcher_after_an_empty_reserve_leaves_recovered_ready_heads()
     });
 
     // Act
-    sink.inspect_family_for_tests(family, |state| state.sweep_idle_actors_at(Instant::now()));
+    clean_up_expired_backlog(&sink, family);
 
     // Assert
     let notification = receive_queue_frame(&mailbox, "availability after bounded cleanup");
     assert_eq!(notification.msg_type.as_u16(), 209);
+}
+
+fn clean_up_expired_backlog(sink: &QueueDomain, family: RouteFamily) {
+    for pass in 1..=8 {
+        sink.inspect_family_for_tests(family, move |state| {
+            state.sweep_idle_actors_at(Instant::now() + Duration::from_secs(pass));
+        });
+    }
 }
 
 fn parked_reserve_with_expired_backlog(cold: bool) -> (QueueDomain, RouteFamily, Arc<Mailbox>) {
@@ -81,7 +93,7 @@ fn parked_reserve_with_expired_backlog(cold: bool) -> (QueueDomain, RouteFamily,
             message_seconds: Some(3_600),
             dlq_seconds: None,
         });
-        actor.handle_send_batch(&vec![(Bytes::new(), None); 128]);
+        actor.handle_send_batch(&vec![(Bytes::new(), None); EXPIRED_BACKLOG]);
         actor.handle_send_with_ttl(
             Bytes::from_static(b"live"),
             None,
@@ -99,8 +111,8 @@ fn parked_reserve_with_expired_backlog(cold: bool) -> (QueueDomain, RouteFamily,
                 state.dedup_store.clone(),
             );
         }
-        state.actor_registry.insert_for_tests(key.clone(), actor);
-        state.ready_states.insert(key, true);
+        state.actor_registry.insert_for_tests(&key, actor);
+        state.settle_arrivals(Instant::now());
         let request = FrameContext::new(
             17,
             ChannelId::Sub,
@@ -127,17 +139,14 @@ fn should_wake_a_parked_reserve_after_expired_ready_heads_are_cleaned() {
     let (sink, family, mailbox) = parked_reserve_with_expired_backlog(false);
 
     // Act
-    let pending = sink.inspect_family_for_tests(family, |state| {
-        for pass in 1..=4 {
-            state.sweep_idle_actors_at(Instant::now() + Duration::from_secs(pass));
-        }
-        state.reservation_book.pending_count()
-    });
+    clean_up_expired_backlog(&sink, family);
+    let pending =
+        sink.inspect_family_for_tests(family, |state| state.reservation_book.pending_count());
 
     // Assert
     assert_eq!(pending, 0);
     let response = receive_queue_frame(&mailbox, "woken reserve");
-    assert_eq!(receive_response_first_message(&response).0, 129);
+    assert_eq!(receive_response_first_message(&response).0, FIRST_LIVE_ID);
 }
 
 #[test]
@@ -146,15 +155,12 @@ fn should_wake_a_parked_reserve_behind_recovered_expired_heads() {
     let (sink, family, mailbox) = parked_reserve_with_expired_backlog(true);
 
     // Act
-    let pending = sink.inspect_family_for_tests(family, |state| {
-        for pass in 1..=4 {
-            state.sweep_idle_actors_at(Instant::now() + Duration::from_secs(pass));
-        }
-        state.reservation_book.pending_count()
-    });
+    clean_up_expired_backlog(&sink, family);
+    let pending =
+        sink.inspect_family_for_tests(family, |state| state.reservation_book.pending_count());
 
     // Assert
     assert_eq!(pending, 0);
     let response = receive_queue_frame(&mailbox, "woken reserve");
-    assert_eq!(receive_response_first_message(&response).0, 129);
+    assert_eq!(receive_response_first_message(&response).0, FIRST_LIVE_ID);
 }

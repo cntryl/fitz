@@ -1,138 +1,116 @@
-use super::{Instant, OperationOutcome, QueueFamilyState, QueueOpKind};
-use crate::domain::sink::model::PendingQueueReserve;
-use fitz_core::runtime::routing::RouteFamily;
+//! RESERVE requests that wait for a message.
+
+use super::reserve::ReserveOutcome;
+use super::QueueFamilyState;
+use crate::domain::sink::model::{PendingQueueReserve, ReserveSelector};
+use crate::domain::sink::wakeups::queue_route;
+use crate::domain::QueueKey;
 use std::collections::VecDeque;
+use std::time::Instant;
 
 impl QueueFamilyState {
-    fn pending_reserve_matches_route(
-        message: &crate::domain::protocol::QueueMessage,
-        family: RouteFamily,
-        concrete_route: &fitz_core::runtime::routing::Route,
-    ) -> bool {
-        let crate::domain::protocol::QueueMessage::Receive {
-            family_id, route, ..
-        } = message
-        else {
-            return false;
-        };
-        if *family_id != family {
-            return false;
+    /// Offer the messages of one queue to the requests that wait for it, first
+    /// come first served. Only this queue is tried, so the cost does not depend
+    /// on how many other queues a waiting wildcard matches.
+    pub(in crate::domain::sink) fn serve_waiting_reserves(&mut self, key: &QueueKey, now: Instant) {
+        if self.reservation_book.has_no_pending() {
+            return;
         }
-        if !route.as_str().contains('*') {
-            return route == concrete_route;
-        }
-        Self::wildcard_queue_selector(route).is_ok_and(|pattern| pattern.matches(concrete_route))
-    }
-
-    fn empty_reserve_response(
-        message: &crate::domain::protocol::QueueMessage,
-    ) -> crate::domain::QueueResponse {
-        if matches!(
-            message,
-            crate::domain::protocol::QueueMessage::Receive { route, .. }
-                if route.as_str().contains('*')
-        ) {
-            crate::domain::QueueResponse::ReceivedRouted {
-                messages: Vec::new(),
-            }
-        } else {
-            crate::domain::QueueResponse::Received {
-                messages: Vec::new(),
-            }
-        }
-    }
-
-    fn finish_pending_reserve(&mut self, pending: &PendingQueueReserve, outcome: OperationOutcome) {
-        if outcome.mark_admin_snapshot_dirty {
-            self.mark_admin_snapshot_dirty();
-            if let Some(family_id) = Self::queue_message_family(&pending.message) {
-                self.mark_fast_flush_dirty(family_id);
-            }
-        }
-        for (key, notification) in outcome.ready_notifications {
-            self.route_queue_ready_notification(&key, notification);
-        }
-        let delivered =
-            self.route_queue_response(&pending.envelope, pending.meta, &outcome.response);
-        if !delivered {
-            if let crate::domain::protocol::QueueMessage::Receive {
-                family_id, route, ..
-            } = &pending.message
-            {
-                self.rollback_undeliverable_receive(
-                    *family_id,
-                    route,
-                    pending.meta.session_id,
-                    &outcome.response,
-                );
-            }
-        }
-        self.record_operation_metrics(
-            pending.request_started,
-            &outcome.response,
-            QueueOpKind::Receive,
-        );
-    }
-
-    pub(in crate::domain::sink) fn wake_pending_reserves_for_route(
-        &mut self,
-        family: RouteFamily,
-        concrete_route: &fitz_core::runtime::routing::Route,
-        now: Instant,
-    ) {
-        let mut pending = self.reservation_book.take_pending();
-        let mut still_waiting = VecDeque::new();
-        while let Some(reserve) = pending.pop_front() {
-            if reserve.deadline <= now {
-                let response = Self::empty_reserve_response(&reserve.message);
-                self.route_queue_response(&reserve.envelope, reserve.meta, &response);
-                self.record_operation_metrics(
-                    reserve.request_started,
-                    &response,
-                    QueueOpKind::Receive,
-                );
-                continue;
-            }
-            if !Self::pending_reserve_matches_route(&reserve.message, family, concrete_route) {
-                still_waiting.push_back(reserve);
-                continue;
-            }
-            let Some(outcome) = self.dispatch_actor_operation(
-                &reserve.envelope,
-                reserve.meta,
-                reserve.request_started,
-                reserve.message.clone(),
-            ) else {
-                continue;
-            };
-            let empty = matches!(
-                &outcome.response,
-                crate::domain::QueueResponse::Received { messages } if messages.is_empty()
-            ) || matches!(
-                &outcome.response,
-                crate::domain::QueueResponse::ReceivedRouted { messages } if messages.is_empty()
-            );
-            if empty {
-                still_waiting.push_back(reserve);
+        let route = queue_route(key);
+        // Both kinds of request can differ: a wildcard answer has less room
+        // for each message. One attempt that finds nothing speaks for its kind.
+        let mut exact_found_nothing = false;
+        let mut wildcard_found_nothing = false;
+        self.retry_pending_reserves(now, |state, pending| {
+            let request = &pending.request;
+            let is_wildcard = matches!(request.selector, ReserveSelector::Pattern(_));
+            let found_nothing = if is_wildcard {
+                &mut wildcard_found_nothing
             } else {
-                self.finish_pending_reserve(&reserve, outcome);
+                &mut exact_found_nothing
+            };
+            if *found_nothing
+                || state.actor_registry.counts_of(key).ready == 0
+                || !request.selector.matches(key, &route)
+            {
+                return None;
             }
+            let response = if is_wildcard {
+                state.reserve_routed_from_queue(key, request)
+            } else {
+                state.reserve_from_queue(key, request)
+            };
+            let outcome = ReserveOutcome {
+                scan_unfinished: pending.scan_unfinished,
+                ..response.into()
+            };
+            *found_nothing = outcome.is_empty();
+            Some(outcome)
+        });
+    }
+
+    /// End waits whose time is up, and go on with wildcard scans that stopped
+    /// at their limit. At most one scan reaches the limit again.
+    pub(in crate::domain::sink) fn sweep_pending_reserves_at(&mut self, now: Instant) {
+        let mut limit_reached = false;
+        self.retry_pending_reserves(now, |state, pending| {
+            if !pending.scan_unfinished || limit_reached {
+                return None;
+            }
+            let outcome = state.reserve(&pending.request);
+            limit_reached = outcome.scan_unfinished;
+            Some(outcome)
+        });
+    }
+
+    /// Run `attempt` for each waiting request. It returns `None` to leave the
+    /// request alone; an attempt that finds nothing keeps it waiting if the
+    /// client asked for that or the scan has to go on.
+    fn retry_pending_reserves(
+        &mut self,
+        now: Instant,
+        mut attempt: impl FnMut(&mut Self, &PendingQueueReserve) -> Option<ReserveOutcome>,
+    ) {
+        let waiting = self.reservation_book.take_pending();
+        let mut still_waiting = VecDeque::with_capacity(waiting.len());
+        for mut pending in waiting {
+            if pending.deadline <= now {
+                let response = if pending.scan_unfinished {
+                    // An empty answer would claim that there is no message.
+                    crate::domain::QueueResponse::Busy
+                } else {
+                    pending.request.selector.empty_response()
+                };
+                self.finish_pending_reserve(&pending, &response);
+                continue;
+            }
+            if let Some(outcome) = attempt(self, &pending) {
+                if outcome.state_changed {
+                    self.mark_operation_dirty();
+                }
+                let is_done = !pending.waits && !outcome.scan_unfinished;
+                if is_done || !outcome.is_empty() {
+                    self.finish_pending_reserve(&pending, &outcome.response);
+                    continue;
+                }
+                pending.scan_unfinished = outcome.scan_unfinished;
+            }
+            still_waiting.push_back(pending);
         }
         self.reservation_book.restore_pending(&mut still_waiting);
     }
 
-    pub(in crate::domain::sink) fn expire_pending_reserves_at(&mut self, now: Instant) {
-        let mut pending = self.reservation_book.take_pending();
-        let mut still_waiting = VecDeque::new();
-        while let Some(reserve) = pending.pop_front() {
-            if reserve.deadline > now {
-                still_waiting.push_back(reserve);
-                continue;
-            }
-            let response = Self::empty_reserve_response(&reserve.message);
-            self.route_queue_response(&reserve.envelope, reserve.meta, &response);
-            self.record_operation_metrics(reserve.request_started, &response, QueueOpKind::Receive);
-        }
-        self.reservation_book.restore_pending(&mut still_waiting);
+    fn finish_pending_reserve(
+        &mut self,
+        pending: &PendingQueueReserve,
+        response: &crate::domain::QueueResponse,
+    ) {
+        self.finish_reserve(
+            &pending.envelope,
+            pending.meta,
+            pending.request_started,
+            &pending.request,
+            response,
+        );
     }
 }

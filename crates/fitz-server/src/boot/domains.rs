@@ -477,6 +477,14 @@ impl DomainAdminPorts {
         self.queue.counts().pending
     }
 
+    pub(crate) fn queue_oldest_stored_ready_age_seconds(&self) -> u64 {
+        self.queue.counts().oldest_stored_ready_age_seconds
+    }
+
+    pub(crate) fn queue_oldest_stored_waiting_age_seconds(&self) -> u64 {
+        self.queue.counts().oldest_stored_waiting_age_seconds
+    }
+
     pub(crate) fn queue_dead_letter_count(&self) -> usize {
         self.queue.counts().dead_letters
     }
@@ -497,7 +505,7 @@ impl DomainAdminPorts {
         &self,
         key: &crate::domains::queue::QueueKey,
         message_id: crate::domains::queue::MessageId,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, crate::domains::queue::QueueDeadLetterError> {
         self.queue.replay_dead_letter(key, message_id)
     }
 
@@ -505,7 +513,7 @@ impl DomainAdminPorts {
         &self,
         key: &crate::domains::queue::QueueKey,
         message_id: crate::domains::queue::MessageId,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, crate::domains::queue::QueueDeadLetterError> {
         self.queue.purge_dead_letter(key, message_id)
     }
 

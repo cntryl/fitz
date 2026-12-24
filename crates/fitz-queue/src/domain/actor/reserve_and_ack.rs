@@ -104,10 +104,9 @@ impl QueueActor {
         let mut remaining = *response_bytes_remaining;
         let mut budget_exhausted = false;
         let mut inspected = 0usize;
+        let inspection_limit = batch_size.saturating_add(super::MAX_DUE_ITEMS_PER_PASS);
 
-        while prepared.len() < batch_size
-            && inspected < batch_size.saturating_add(super::MAX_DUE_ITEMS_PER_PASS)
-        {
+        while prepared.len() < batch_size && inspected < inspection_limit {
             let Some(id) = self.ready.front().map(|entry| entry.id) else {
                 break;
             };
@@ -203,6 +202,9 @@ impl QueueActor {
         match self.commit_reservation_batch(prepared) {
             Ok(messages) => {
                 *response_bytes_remaining = remaining;
+                if messages.is_empty() && batch_size > 0 && !budget_exhausted {
+                    self.recheck_after_empty_reserve(inspected >= inspection_limit);
+                }
                 (QueueResponse::Received { messages }, budget_exhausted)
             }
             Err(response) => (response, false),
@@ -301,7 +303,8 @@ impl QueueActor {
             .filter(|entry| entry.id == id)
             .ok_or_else(|| format!("Message {id} is no longer ready"))?;
         let mut record = self.records.get(&id).cloned().unwrap_or_else(|| {
-            QueueRecord::enqueued(id, 0, true, ready_entry.ready_enqueued_at_ms)
+            let enqueued_at_ms = ready_entry.enqueued_at_ms.unwrap_or(dead_lettered_at_ms);
+            QueueRecord::enqueued(id, 0, true, enqueued_at_ms)
         });
         record.state = QueueState::Dlq;
         record.ready_seq = None;
@@ -388,7 +391,7 @@ impl QueueActor {
             Some(inflight) if inflight.owner_session_id == Some(session_id) => {
                 self.handle_extend_authorized(id, token, inflight_seconds)
             }
-            Some(_) | None => QueueResponse::NotFound,
+            Some(_) | None => self.response_without_lease(id),
         }
     }
 
@@ -403,7 +406,7 @@ impl QueueActor {
 
         // Check if message is inflight
         let Some(inflight) = self.inflight.get_mut(&id) else {
-            return QueueResponse::NotFound;
+            return self.response_without_lease(id);
         };
 
         // Validate token
@@ -479,7 +482,7 @@ impl QueueActor {
             Some(inflight) if inflight.owner_session_id == Some(session_id) => {
                 self.handle_ack_authorized(session_id, id, token)
             }
-            Some(_) => QueueResponse::NotFound,
+            Some(_) => self.response_without_lease(id),
             // A missing live entry may be a retry of an already-completed acknowledgement;
             // intentionally fall through so the dedup cache can return the original response.
             None => self.handle_ack_authorized(session_id, id, token),
@@ -564,8 +567,8 @@ impl QueueActor {
             }
         }
         let now = self.clock.now_instant();
-        let Some(inflight) = self.load_inflight_for_ack(id, &dedup_key) else {
-            return QueueResponse::NotFound;
+        let Some(inflight) = self.inflight.get(&id).cloned() else {
+            return self.response_without_lease(id);
         };
 
         if let Err(rejection) = validate_ack_authorization(&inflight, token, now) {
@@ -711,17 +714,23 @@ impl QueueActor {
         }
     }
 
-    fn load_inflight_for_ack(&mut self, id: MessageId, dedup_key: &DedupKey) -> Option<Inflight> {
-        if let Some(inflight) = self.inflight.get(&id) {
-            return Some(inflight.clone());
+    /// Answer a COMPLETE, EXTEND or NACK whose session holds no lease on the
+    /// message. The answer is not remembered: a retry gets the same one, and
+    /// clients can name any number of messages.
+    pub(super) fn response_without_lease(&self, id: MessageId) -> QueueResponse {
+        if id.as_u64() >= self.next_id {
+            // The queue never handed out this ID.
+            return QueueResponse::InvalidToken;
         }
-
-        let response = QueueResponse::NotFound;
-        if let Some(bytes) = encode_cached_response(&response) {
-            self.dedup_store.record(dedup_key.clone(), bytes);
+        match self.current_record(id) {
+            Ok(Some(record))
+                if record.state != QueueState::Dlq && !self.record_has_expired(&record) =>
+            {
+                QueueResponse::InflightExpired
+            }
+            Ok(_) => QueueResponse::NotFound,
+            Err(message) => QueueResponse::Error { message },
         }
-
-        None
     }
 
     fn commit_ack_delete(

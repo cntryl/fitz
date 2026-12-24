@@ -273,7 +273,7 @@ pub(super) fn handle_queue_dead_letter_replay(
     ) {
         Ok(true) => no_content_response(),
         Ok(false) => super::not_found(),
-        Err(message) => super::error_response(StatusCode::INTERNAL_SERVER_ERROR, &message),
+        Err(error) => queue_dead_letter_error_response(&error),
     }
 }
 
@@ -313,8 +313,15 @@ pub(super) fn handle_queue_dead_letter_purge(
     ) {
         Ok(true) => no_content_response(),
         Ok(false) => super::not_found(),
-        Err(message) => super::error_response(StatusCode::INTERNAL_SERVER_ERROR, &message),
+        Err(error) => queue_dead_letter_error_response(&error),
     }
+}
+
+/// The message tells whether the command can still take effect.
+fn queue_dead_letter_error_response(
+    error: &crate::domains::queue::QueueDeadLetterError,
+) -> Response {
+    super::error_response(StatusCode::SERVICE_UNAVAILABLE, &error.to_string())
 }
 
 pub(super) fn no_content_response() -> Response {
@@ -322,4 +329,45 @@ pub(super) fn no_content_response() -> Response {
         .status(StatusCode::NO_CONTENT)
         .body(Body::default())
         .unwrap()
+}
+
+#[cfg(test)]
+mod queue_dead_letter_error_tests {
+    use super::*;
+    use crate::domains::queue::QueueDeadLetterError;
+
+    async fn answer(error: QueueDeadLetterError) -> (StatusCode, String) {
+        let response = queue_dead_letter_error_response(&error);
+        let status = response.status();
+        let body = crate::testkit::to_bytes(response.into_body())
+            .await
+            .expect("body");
+        (status, String::from_utf8(body.to_vec()).expect("text"))
+    }
+
+    #[tokio::test]
+    async fn should_answer_503_with_an_unknown_outcome_given_a_reply_timeout() {
+        // Arrange
+        let error = QueueDeadLetterError::OutcomeUnknown;
+
+        // Act
+        let (status, body) = answer(error).await;
+
+        // Assert
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(body.contains("outcome is unknown"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn should_answer_503_without_a_change_given_a_family_that_is_full() {
+        // Arrange
+        let error = QueueDeadLetterError::NotStarted(crate::runtime::DeliveryError::ActorStopped);
+
+        // Act
+        let (status, body) = answer(error).await;
+
+        // Assert
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(body.contains("nothing changed"), "{body}");
+    }
 }

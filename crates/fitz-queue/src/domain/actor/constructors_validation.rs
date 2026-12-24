@@ -111,6 +111,7 @@ impl QueueActor {
             ready_count: 0,
             dlq_count: 0,
             oldest_ready_enqueued_at_ms: None,
+            ready_check_at: None,
             next_ready_shard: 0,
             records: HashMap::with_capacity_and_hasher(128, FxBuildHasher),
             record_cache_fifo: VecDeque::with_capacity(128),
@@ -122,11 +123,13 @@ impl QueueActor {
             delayed: BinaryHeap::new(),
             persisted_delayed: HashMap::with_capacity_and_hasher(64, FxBuildHasher),
             persisted_delayed_visibilities: std::collections::BTreeMap::new(),
+            matured_delayed: HashSet::with_hasher(FxBuildHasher),
             persisted_dlq: HashMap::with_capacity_and_hasher(32, FxBuildHasher),
+            dead_letter_details: super::dead_letter_details::DeadLetterDetails::default(),
             persisted_next_delayed_visibility_ms: None,
             index_meta_written: false,
             recovery_path: RecoveryPath::Empty,
-            needs_wake_waiters: false,
+            ready_arrived: false,
             clock,
             max_attempts,
             retention: super::super::retention::QueueRetention::default(),
@@ -140,6 +143,7 @@ impl QueueActor {
         };
 
         actor.recover_from_store()?;
+        actor.learn_oldest_times();
         Ok(actor)
     }
 }

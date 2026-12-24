@@ -370,6 +370,9 @@ fn parse_reserve(family_id: RouteFamily, payload: &[u8]) -> Result<QueueMessage,
                 payload[offset + 3],
             ]) as usize;
             offset += 4;
+            if size == 0 {
+                return Err("Queue reserve batch_size must be >= 1".to_string());
+            }
             if size > crate::domain::protocol::MAX_RESERVE_BATCH_SIZE {
                 return Err(format!(
                     "Queue reserve batch_size must be <= {}",

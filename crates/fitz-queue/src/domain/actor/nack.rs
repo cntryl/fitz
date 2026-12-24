@@ -23,12 +23,14 @@ impl QueueActor {
         }) {
             return QueueResponse::Nacked;
         }
-        let Some(inflight) = self.inflight.get(&id).cloned() else {
-            return QueueResponse::NotFound;
+        let Some(inflight) = self
+            .inflight
+            .get(&id)
+            .filter(|inflight| inflight.owner_session_id == Some(session_id))
+            .cloned()
+        else {
+            return self.response_without_lease(id);
         };
-        if inflight.owner_session_id != Some(session_id) {
-            return QueueResponse::NotFound;
-        }
         if inflight.token != token {
             return QueueResponse::InvalidToken;
         }
@@ -111,7 +113,6 @@ impl QueueActor {
             self.next_delayed_deadline = self.next_delayed_deadline.min(visible_at);
         } else {
             self.push_ready(id);
-            self.needs_wake_waiters = true;
         }
         self.finish_nack(dedup_key)
     }

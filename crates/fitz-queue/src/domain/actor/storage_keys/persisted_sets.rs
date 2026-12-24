@@ -29,6 +29,7 @@ impl QueueActor {
         id: MessageId,
         visible_at_ms: u64,
     ) {
+        self.matured_delayed.remove(&id);
         let previous = self.persisted_delayed.insert(id, visible_at_ms);
         if previous != Some(visible_at_ms) {
             if let Some(previous) = previous {
@@ -47,6 +48,7 @@ impl QueueActor {
         id: MessageId,
     ) -> Option<u64> {
         let removed = self.persisted_delayed.remove(&id);
+        self.matured_delayed.remove(&id);
         if let Some(timestamp) = removed {
             self.remove_delayed_visibility(timestamp);
             self.refresh_delayed_visibility();
@@ -92,6 +94,7 @@ impl QueueActor {
 
     pub(in crate::domain::actor) fn clear_persisted_delayed(&mut self) {
         self.persisted_delayed.clear();
+        self.matured_delayed.clear();
         self.persisted_delayed_visibilities.clear();
         self.persisted_next_delayed_visibility_ms = None;
     }
@@ -102,17 +105,22 @@ impl QueueActor {
         dead_lettered_at_ms: u64,
     ) {
         self.persisted_dlq.insert(id, dead_lettered_at_ms);
+        self.dead_letter_details.add(id);
         self.dlq_count = self.persisted_dlq.len();
     }
 
     pub(in crate::domain::actor) fn remove_persisted_dlq(&mut self, id: MessageId) -> Option<u64> {
         let removed = self.persisted_dlq.remove(&id);
+        if removed.is_some() {
+            self.dead_letter_details.remove(id);
+        }
         self.dlq_count = self.persisted_dlq.len();
         removed
     }
 
     pub(in crate::domain::actor) fn clear_persisted_dlq(&mut self) {
         self.persisted_dlq.clear();
+        self.dead_letter_details.clear();
         self.dlq_count = 0;
     }
 }

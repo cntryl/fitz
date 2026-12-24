@@ -76,10 +76,10 @@ physical reclamation follows compaction. Shared index bookkeeping is cleaned
 in bounded passes or lazily during access. No TTL, attempt count, or timestamp
 is added to the RESERVE response core.
 
-Parked reserves are rechecked during bounded runtime sweeps while ready work
-is reported, so recovered expired heads cannot strand a waiting worker.
-An empty bounded read with unverified ready heads rearms availability hints
-for watchers, allowing them to continue draining after the next sweep.
+Expired messages cannot strand a waiting worker. When a bounded read finds
+only expired messages at the head of a queue, runtime sweeps remove them in
+bounded steps. As soon as a live message is at the head, waiting reserves get
+it, and subscribers get another NOTIFY.
 Delayed messages are promoted in visibility order, with enqueue order breaking
 equal-deadline ties. Reservation timers likewise process the earliest deadline
 first. Maintenance bounds stale timer storage as messages expire or leave
@@ -94,7 +94,7 @@ positive delay defers the next worker. Only a current session owner with the
 current live token may change the message. The first successful NACK for a
 reservation wins; duplicate retries return success without changing its delay
 or touching any newer reservation. This deduplication is ephemeral and does
-not survive a broker restart.
+not survive a broker restart. See [Repeated COMPLETE and NACK](#repeated-complete-and-nack).
 
 ```
 [u32 BE] route_len
@@ -152,7 +152,7 @@ Response (status=1):
 [bytes]   route (concrete route or whole-segment wildcard pattern capable of matching 3 segments)
 [u64 BE]  lease_seconds
 [u8]      has_batch_size
-[u32 BE]  batch_size (if present, maximum 1024)
+[u32 BE]  batch_size (if present, 1 to 1024; default 1)
 [u8]      has_wait_seconds
 [u64 BE]  wait_seconds (if present)
 Response (status=0):
@@ -236,6 +236,29 @@ Response (status=1):
   [bytes]  error_msg
 ```
 
+#### Requests Without a Valid Lease
+
+COMPLETE, EXTEND, and NACK need the session's current lease. Without it, they
+change nothing and return:
+
+| Situation | Code |
+|---|---|
+| The session has a lease on the message, but the token is a different one | 4050 |
+| The queue has never assigned the `message_id` | 4050 |
+| The message is still in the queue, but the session's lease ended, or it never had one. The message may be redelivered, or another worker may have it | 4051 |
+| The message is gone: completed, dead-lettered, expired, or purged | 4052 |
+
+A broker restart ends all leases. It can also skip message IDs; a skipped ID
+returns 4052.
+
+##### Repeated COMPLETE and NACK
+
+A repeated COMPLETE or NACK from the same session with the same token returns
+success again. The broker remembers successful requests for five minutes, at
+most 65,536 per route family; the oldest make room for new ones. After that, a
+repeated request returns an error from the table above. Failed requests are not
+remembered.
+
 #### Error Codes (4xxx range)
 
 - 4050 = ERR_INVALID_TOKEN
@@ -296,7 +319,14 @@ The success response uses the "optional u64" encoding pattern: a 1-byte flag fol
   4004
 - Matching is isolated by `RouteFamily`. Overlapping registrations remain
   independent and exact registrations have no precedence
-- Notifications are sent when messages become available in matching queues
+- Notifications are sent when messages become available in matching queues.
+  This includes messages that return to a queue because a lease or a delay
+  ended, and queues that are only in storage, for example after a restart
+- After SUBSCRIBE, the subscriber gets one NOTIFY for each matching queue that
+  has ready messages already. For a pattern that matches many queues, they are
+  spread over a longer time and wait while the client's inbox is full
+- While a queue has ready messages, further messages cause no NOTIFY. A worker
+  should therefore reserve until a RESERVE returns nothing
 
 #### Queue UNSUBSCRIBE (208)
 
@@ -403,7 +433,7 @@ Every operation includes route:
 #### Semantics
 
 - **Route-Carrying Operations**: Every request includes its selector or concrete queue route. Wildcard RESERVE items also return their matched concrete route; concrete RESERVE items retain the established route-less response and use the request route. The broker still maintains live lease ownership in memory for the running process
-- **Wildcard Reservation**: RESERVE accepts exact routes and whole-segment `*`/`**` patterns capable of matching a concrete three-segment queue route. Matching is isolated by `RouteFamily` and persisted queue routes are discovered after broker restart.
+- **Wildcard Reservation**: RESERVE accepts exact routes and whole-segment `*`/`**` patterns capable of matching a concrete three-segment queue route. Matching is isolated by `RouteFamily` and persisted queue routes are discovered after broker restart. The number of matching queues is not limited. Matching queues with ready messages take turns: the one that was served longest ago comes first. If the broker first has to remove expired messages from many queues, the answer can take a few seconds, also without a requested wait. If it cannot look at every queue in time, it returns ERR_BUSY; nothing was reserved, and the client can retry.
 - **At-Least-Once**: Messages delivered until completed; expired inflight reservations requeue them
 - **FIFO-ish**: Generally delivered in enqueue order; leasing can cause out-of-order
 - **Visibility Timeout**: Reserved messages are invisible to other consumers until expiry
@@ -419,17 +449,19 @@ Every operation includes route:
 - `message_id`: Unique identifier assigned at ENQUEUE time
 - `lease_token`: Ephemeral fencing token generated at RESERVE time for one live lease instance only
 - `lease_token` becomes invalid after COMPLETE, lease expiry, disconnect cleanup, or broker restart
-- Sending wrong `message_id` or `lease_token`: ERR_INVALID_TOKEN
+- Sending a `message_id` that was never assigned, or a wrong `lease_token`: ERR_INVALID_TOKEN
+- Sending a lease that ended: ERR_INFLIGHT_EXPIRED while the message is still in the queue, ERR_MESSAGE_NOT_FOUND afterwards. See [Requests Without a Valid Lease](#requests-without-a-valid-lease)
 
 ##### RESERVE Long Polling
 
 **`wait_seconds` behavior:**
 
-- If messages available: Return immediately (up to `batch_size`, maximum 1024)
+- `batch_size` must be 1 to 1024. Other values return ERR_BAD_REQUEST at once
+- If messages available: Return immediately (up to `batch_size`)
 - If no messages available:
   - `wait_seconds=0` or omitted: Return empty immediately
   - `wait_seconds>0`: Block up to `wait_seconds` waiting for message
-    - Returns as soon as message available
+    - Returns as soon as message available. Waiting requests on the same queue are served in the order in which they arrived
     - Returns empty if timeout expires
 - Long polling pattern: Set `wait_seconds=30`, client loops
 

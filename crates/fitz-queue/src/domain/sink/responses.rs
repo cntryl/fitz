@@ -4,6 +4,7 @@ use super::model::QueueFamilyState;
 #[cfg(test)]
 use crate::wire::frame_context::FrameContext;
 use fitz_core::runtime::Envelope;
+#[cfg(feature = "benchkit")]
 use std::time::Instant;
 
 impl QueueFamilyState {
@@ -96,36 +97,43 @@ impl QueueFamilyState {
         delivered
     }
 
-    pub(super) fn route_queue_recovery_error(
-        &mut self,
-        request_envelope: &Envelope,
-        meta: fitz_core::runtime::ClientFrameMeta,
-        request_started: Option<Instant>,
+    pub(super) fn queue_recovery_error(
+        key: &crate::domain::QueueKey,
         message: String,
-    ) {
+    ) -> crate::domain::QueueResponse {
         tracing::error!(
             domain = "queue",
-            family = meta.route_family.as_u64(),
+            queue = ?key,
             error = %message,
             "Queue actor recovery failed"
         );
-        let response = crate::domain::QueueResponse::Error { message };
-        self.route_queue_response(request_envelope, meta, &response);
-        if let (Some(metrics), Some(started_at)) = (self.metrics.as_ref(), request_started) {
-            metrics.record_failure(started_at);
-        }
+        crate::domain::QueueResponse::Error { message }
     }
 
+    /// Exhaustive, so that a new response has to be classified here.
     pub(super) fn queue_response_is_failure(response: &crate::domain::QueueResponse) -> bool {
-        matches!(
-            response,
-            crate::domain::QueueResponse::InvalidToken
-                | crate::domain::QueueResponse::InflightExpired
-                | crate::domain::QueueResponse::NotFound
-                | crate::domain::QueueResponse::QueueNotFound
-                | crate::domain::QueueResponse::Busy
-                | crate::domain::QueueResponse::BadRequest { .. }
-                | crate::domain::QueueResponse::Error { .. }
-        )
+        use crate::domain::QueueResponse;
+
+        match response {
+            QueueResponse::Sent { .. }
+            | QueueResponse::SentBatch { .. }
+            | QueueResponse::Received { .. }
+            | QueueResponse::ReceivedRouted { .. }
+            | QueueResponse::Extended
+            | QueueResponse::Acked
+            | QueueResponse::Nacked
+            | QueueResponse::WatchOk { .. }
+            | QueueResponse::UnwatchOk => false,
+            QueueResponse::InvalidToken
+            | QueueResponse::InflightExpired
+            | QueueResponse::NotFound
+            | QueueResponse::QueueNotFound
+            | QueueResponse::Busy
+            | QueueResponse::Timeout { .. }
+            | QueueResponse::BadRequest { .. }
+            | QueueResponse::InvalidSubscriptionPattern { .. }
+            | QueueResponse::SubscriptionLimit
+            | QueueResponse::Error { .. } => true,
+        }
     }
 }

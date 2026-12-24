@@ -83,7 +83,11 @@ impl QueueActor {
         let mut mutated = false;
         let mut processed = 0;
 
-        while processed < super::MAX_DUE_ITEMS_PER_PASS {
+        // Storage that is stalled refuses every write of the family. One wait
+        // is enough; the other leases stay in the timer list.
+        while processed < super::MAX_DUE_ITEMS_PER_PASS
+            && !self.persistence.store.due_work_is_paused()
+        {
             let Some(Reverse(expiry)) = self.timers.peek() else {
                 break;
             };

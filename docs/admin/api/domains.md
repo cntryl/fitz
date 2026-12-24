@@ -211,6 +211,8 @@ boundary may differ by up to one second; storage remains bounded under high publ
 ### Queue Domain
 Queue admin responses reflect only the current broker's warm in-memory actor state unless otherwise noted. Queue persistence is always best effort, so accepted mutations can be lost on a crash, but warm resource counts and live lease rows can disappear after disconnect cleanup, idle actor eviction, or broker restart until traffic rehydrates that queue.
 
+The broker-wide metrics `fitz_queue_messages_pending`, `fitz_queue_oldest_message_age_seconds`, and `fitz_queue_oldest_backlog_age_seconds` also cover queues that are only stored. The age buckets, and metrics that are filtered to one route family, cover queues in memory only.
+
 #### List Queue Resources Under An Area
 ```
 GET /api/v1/queue/realms/{realm}/areas/{area}/resources
@@ -295,6 +297,8 @@ GET /api/v1/queue/realms/{realm}/areas/{area}/resources/{resource}/dead-letters?
 POST /api/v1/queue/realms/{realm}/areas/{area}/resources/{resource}/dead-letters/{message_id}/replay?family={family}
 ```
 `family` is required for destructive queue actions because queue identity includes route family. On success the retained DLQ row is moved back to ready state, its attempts counter resets, and the endpoint returns `204 No Content`.
+
+Replay and purge return `503` when they have no result, and the message says which case it is. If the outcome is unknown, the queue did not answer in time and may still carry out the command: check the message before you repeat it, because a second replay can deliver it twice. If the command was not started, nothing changed.
 
 #### Purge Queue Dead Letter
 ```

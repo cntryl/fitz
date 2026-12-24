@@ -1,6 +1,8 @@
 mod actor_registry;
 mod actors;
+mod availability;
 mod cleanup;
+mod dead_letter_commands;
 mod delivery;
 mod facade;
 mod fast_flush;
@@ -12,7 +14,9 @@ mod observability;
 mod reservation_book;
 mod responses;
 mod subscriptions;
+mod wakeups;
 
+pub use dead_letter_commands::QueueDeadLetterError;
 pub use model::QueueDomain;
 
 #[cfg(test)]

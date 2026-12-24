@@ -172,9 +172,9 @@ before a request reaches a domain.
 | 4008 | BAD_REQUEST | 8 | NOT_APPLIED | 4006 | |
 | 4009 | NOT_FOUND | 9 | NOT_APPLIED | new | |
 | 4010 | UNSUPPORTED | 10 | NOT_APPLIED | new | |
-| 4050 | INVALID_TOKEN | 8 | NOT_APPLIED | 4001 | Inflight token invalid or wrong |
-| 4051 | INFLIGHT_EXPIRED | 0 | NOT_APPLIED | 4002 | The reservation lapsed; the message may be redelivered |
-| 4052 | MESSAGE_NOT_FOUND | 9 | NOT_APPLIED | 4003 | |
+| 4050 | INVALID_TOKEN | 8 | NOT_APPLIED | 4001 | Inflight token wrong, or a message ID that was never assigned |
+| 4051 | INFLIGHT_EXPIRED | 0 | NOT_APPLIED | 4002 | The session holds no reservation on a message that is still queued; it may be redelivered |
+| 4052 | MESSAGE_NOT_FOUND | 9 | NOT_APPLIED | 4003 | The message is no longer in the queue |
 | 4053 | QUEUE_NOT_FOUND | 9 | NOT_APPLIED | 4004 | |
 
 ## Lease (5xxx)
