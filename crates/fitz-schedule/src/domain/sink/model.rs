@@ -1,4 +1,4 @@
-use super::delivery_strategy::RoundRobinCursor;
+use super::delivery_strategy::{RoundRobinCursor, SharedPlaces};
 use crate::domain::ScheduleMetrics;
 use fitz_core::runtime::matcher::Pattern;
 use fitz_core::runtime::{Envelope, FamilyActorIngress, Router};
@@ -65,6 +65,8 @@ pub(super) struct ScheduleSubscriptionSet {
     pub(super) subscriptions:
         fitz_core::domains::subscription_state::RoutedSubscriptionSet<ScheduleSubscription>,
     pub(super) round_robin_cursors: HashMap<String, RoundRobinCursor>,
+    /// The turn order that routes with many matching registrations share.
+    pub(super) places: SharedPlaces,
     /// Live registrations per pattern. While one remains, removing another with
     /// the same pattern cannot leave a cursor unmatched.
     pattern_counts: HashMap<String, usize>,
@@ -75,6 +77,7 @@ impl ScheduleSubscriptionSet {
         Self {
             subscriptions: fitz_core::domains::subscription_state::RoutedSubscriptionSet::new(),
             round_robin_cursors: HashMap::new(),
+            places: SharedPlaces::default(),
             pattern_counts: HashMap::new(),
         }
     }
@@ -100,6 +103,8 @@ impl ScheduleSubscriptionSet {
             .pattern_counts
             .entry(subscription.pattern.route().to_string())
             .or_insert(0) += 1;
+        self.places
+            .join(subscription.subscription_id, subscription.pattern.route());
         self.subscriptions.insert(family, subscription);
     }
 
@@ -109,10 +114,14 @@ impl ScheduleSubscriptionSet {
         session_id: u64,
         route: &str,
     ) -> usize {
+        let id = self.find_existing_id(session_id, route);
         let removed = self
             .subscriptions
             .remove_session_pattern(family, session_id, route);
         if removed > 0 {
+            if let Some(id) = id {
+                self.places.leave(id, route);
+            }
             self.release_pattern(family, &Pattern::new(route));
         }
         removed
@@ -123,13 +132,14 @@ impl ScheduleSubscriptionSet {
         family: fitz_core::runtime::routing::RouteFamily,
         session_id: u64,
     ) -> usize {
-        let patterns: Vec<Pattern> = self
+        let patterns: Vec<(u64, Pattern)> = self
             .subscriptions
             .values_for_session(session_id)
-            .map(|subscription| subscription.pattern.clone())
+            .map(|subscription| (subscription.subscription_id, subscription.pattern.clone()))
             .collect();
         let removed = self.subscriptions.remove_session(family, session_id);
-        for pattern in &patterns {
+        for (id, pattern) in &patterns {
+            self.places.leave(*id, pattern.route());
             self.release_pattern(family, pattern);
         }
         removed
@@ -146,6 +156,9 @@ impl ScheduleSubscriptionSet {
     /// Drop the fairness cursor of a cancelled schedule.
     pub(super) fn forget_cursor(&mut self, route: &str) {
         self.round_robin_cursors.remove(route);
+        if !self.pattern_counts.contains_key(route) {
+            self.places.forget_pattern(route);
+        }
     }
 
     /// Account for one removed registration of `pattern`, and drop the cursors
@@ -165,13 +178,28 @@ impl ScheduleSubscriptionSet {
 
         let subscriptions = &self.subscriptions;
         let unmatched = |route: &str| subscriptions.matching_ids(family, route).is_empty();
-        if pattern.is_wildcard() {
-            self.round_robin_cursors
-                .retain(|route, _| !pattern.matches_str(route) || !unmatched(route));
-        } else if self.round_robin_cursors.contains_key(pattern.route())
-            && unmatched(pattern.route())
-        {
-            self.round_robin_cursors.remove(pattern.route());
+        let watched = if pattern.is_wildcard() {
+            let mut watched = false;
+            self.round_robin_cursors.retain(|route, _| {
+                if !pattern.matches_str(route) {
+                    return true;
+                }
+                let keep = !unmatched(route);
+                watched |= keep;
+                keep
+            });
+            watched
+        } else {
+            if self.round_robin_cursors.contains_key(pattern.route()) && unmatched(pattern.route())
+            {
+                self.round_robin_cursors.remove(pattern.route());
+            }
+            self.round_robin_cursors.contains_key(pattern.route())
+        };
+        if self.subscriptions.is_empty() {
+            self.places = SharedPlaces::default();
+        } else if !watched {
+            self.places.forget_pattern(pattern.route());
         }
     }
 }

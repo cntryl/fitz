@@ -133,9 +133,8 @@ fn should_refuse_create_given_a_wildcard_inside_a_segment() {
     let harness = Harness::start(empty_store());
 
     // Act
-    let replies = WILDCARD_ROUTES.map(|route| {
-        harness.request(CREATE, encode_schedule_create(route, CRON, b"new"))
-    });
+    let replies = WILDCARD_ROUTES
+        .map(|route| harness.request(CREATE, encode_schedule_create(route, CRON, b"new")));
 
     // Assert
     assert_eq!(replies, [Err(INVALID_TARGET); 6]);

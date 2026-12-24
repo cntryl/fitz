@@ -375,7 +375,7 @@ impl ScheduleDomainRuntime<'_> {
             ),
         };
         let recipients = match cursor.as_mut() {
-            Some(cursor) => cursor.next_turns(&subscription_ids),
+            Some(cursor) => cursor.turns(&mut state.places, &subscription_ids),
             None => subscription_ids,
         };
         let mut accepted_handoffs = 0;
@@ -404,7 +404,7 @@ impl ScheduleDomainRuntime<'_> {
             let accepted = handoff.is_ok();
             accepted_handoffs += usize::from(accepted);
             if let Some(cursor) = cursor.as_mut().filter(|_| accepted) {
-                cursor.move_to_back(&recipients[..=index]);
+                cursor.take_turns(&state.places, &recipients[..=index]);
                 return ScheduleRunNowResult {
                     delivery_mode,
                     matched_subscriptions: recipients.len(),
@@ -415,7 +415,7 @@ impl ScheduleDomainRuntime<'_> {
             }
         }
         if let Some(cursor) = cursor {
-            cursor.move_to_back(&recipients[..1]);
+            cursor.take_turns(&state.places, &recipients[..1]);
         }
         if attempted_handoffs > 0 && accepted_handoffs == 0 {
             self.core.live_publish_failures = self.core.live_publish_failures.saturating_add(1);

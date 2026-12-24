@@ -104,6 +104,10 @@ need an update. Storage failures still answer `2006`.
 
 ## Schedule changes
 
+- A `single` schedule that more than 16 registrations match shares its turn order
+  with the others, so broker memory for turns no longer grows with schedules times
+  subscribers. A client that is connected only some of the time can miss more
+  turns than before. See the [Schedule spec](../clients/spec/schedule.md).
 - CREATE and CREATE_BATCH refuse a `*` inside a route segment, such as `us*rs`,
   with 7053 `INVALID_TARGET`. Older brokers stored it as part of the name.
   Schedules that have one keep working and can be cancelled, and sending one

@@ -295,6 +295,20 @@ would have. For example, with the order A, B, C, and A just served: if B leaves
 for good and A reconnects before the next occurrence, A can be served again before
 C.
 
+Once more than 16 registrations have matched a route, the broker no longer keeps
+a queue for that route alone, until none matches it. All such routes go round one
+order, in which each registration has a place. A registration that stays still
+gets its turn, once in every round, but the changes above show in these ways:
+
+- A new registration takes over a place only from a removed registration with the
+  same pattern. Otherwise its place is after all others.
+- A registration that is away when its place comes up misses that round. One that
+  is connected only some of the time can miss several in a row.
+- N in the guarantee above counts each matching pattern by the most registrations
+  it had at one time, and the patterns are added up.
+- The move to the shared order can delay one turn of a registration by up to a
+  further N occurrences.
+
 | Mode | Live subscriber result | Occurrence result |
 |---|---|---|
 | `broadcast` | none | No notification; acknowledge and advance. |
