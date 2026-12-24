@@ -333,7 +333,7 @@ fn should_spread_the_scans_of_many_waiting_workers_over_several_sweeps() {
 #[test]
 fn should_serve_an_exact_route_before_the_scans_of_many_waiting_workers_end() {
     // Arrange
-    let (bench, worker) = bench_with_many_scans(&route(0));
+    let (bench, worker) = bench_with_many_scans("queue://acme/other/q7");
 
     // Act
     bench.sweep(1);

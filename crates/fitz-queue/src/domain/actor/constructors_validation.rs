@@ -155,8 +155,6 @@ impl QueueActor {
 
         actor.recover_from_store()?;
         actor.learn_oldest_times();
-        // A wildcard can have been refused before the queue left memory.
-        actor.refused_head = actor.first_ready();
         Ok(actor)
     }
 }

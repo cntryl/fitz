@@ -351,6 +351,26 @@ fn should_serve_busy_queues_in_turn_when_a_message_fits_no_wildcard_answer() {
     assert!(times.values().all(|count| *count >= 8), "{times:?}");
 }
 
+#[test]
+fn should_find_a_message_that_came_due_since_the_last_sweep() {
+    // Arrange
+    let bench = Bench::new();
+    let client = bench.client(2);
+    let request = encode_queue_send_with_delay(ROUTE, b"delayed", 1);
+    bench.call(&client, ENQUEUE, request);
+    std::thread::sleep(Duration::from_millis(1_100));
+    bench.sink.inspect_family_for_tests(bench.family, |state| {
+        // The next sweep is not due yet.
+        state.maintenance_clock.idle_sweep_due(Instant::now());
+    });
+
+    // Act
+    let answer = bench.call(&client, RESERVE, encode_queue_reserve(ANY, 300, 1));
+
+    // Assert
+    assert_eq!(decode_routed_reserve_response(&answer)[0].1, b"delayed");
+}
+
 /// The operator lowered the message limit, so the second message only fits the
 /// answer to an exact route. A wildcard worker waits behind it.
 fn wildcard_worker_behind_a_large_message(large_expires_in: Duration) -> (Bench, Client) {
