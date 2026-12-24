@@ -4473,6 +4473,7 @@ components:
           description: Count of live append sessions currently tracked by the broker process. This is ephemeral and resets on disconnect cleanup or broker restart.
         events_total:
           type: integer
+          description: Committed events of the Stream resources that exist now. DROP lowers it and event expiry does not. After a restart, a family with more than 1,024 resources is counted in steps and the value is a lower bound until that is done.
         requests_total:
           type: integer
           x-format: int64

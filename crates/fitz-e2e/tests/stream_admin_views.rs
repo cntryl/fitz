@@ -1,4 +1,4 @@
-//! Stream records as operators see them through the admin API.
+//! Stream totals and records as operators see them through the admin API.
 
 mod fixtures;
 
@@ -20,6 +20,25 @@ async fn get(server: &TestServer, path: &str) -> serde_json::Value {
         .await
         .expect("admin body");
     serde_json::from_str(&body).expect("admin JSON")
+}
+
+/// Totals from the broker stats, the family stats and the metrics endpoint.
+async fn event_totals(server: &TestServer) -> [f64; 3] {
+    let metrics = get(server, "/api/v1/all/metrics").await;
+    let metric = metrics["samples"]
+        .as_array()
+        .expect("samples")
+        .iter()
+        .find(|sample| sample["name"] == "fitz_stream_events_total")
+        .expect("events metric")["value"]
+        .as_f64()
+        .expect("events value");
+    let total = |stats: serde_json::Value| stats["events_total"].as_f64().expect("events_total");
+    [
+        total(get(server, "/api/v1/all/stream/stats").await),
+        total(get(server, "/api/v1/1/stream/stats").await),
+        metric,
+    ]
 }
 
 fn append_with_discriminator(session: u64, offset: u64, discriminator: &str) -> Vec<u8> {
@@ -54,6 +73,42 @@ async fn commit_events(server: &TestServer, route: &str, discriminators: &[&str]
         expect_success(&mut client, &append).await;
     }
     expect_success(&mut client, &build_stream_commit(session)).await;
+}
+
+async fn drop_events(server: &TestServer, selector: &str) {
+    let mut client = TcpStreamConnector::connect(server).await.expect("connect");
+    let frame = fitz::benchkit::build_stream_drop(selector, 1);
+    expect_success(&mut client, &frame).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn should_report_stored_events_in_every_stream_total() {
+    // Arrange
+    std::env::set_var("FITZ_ADMIN_AUTH_MODE", "open");
+    let directory = tempfile::TempDir::new().expect("tempdir");
+    let path = directory.path().join("db").to_string_lossy().to_string();
+    let server = TestServer::start_with_local_storage(path.clone())
+        .await
+        .expect("start");
+    commit_events(&server, "stream://test/events/orders", &["a"; 3]).await;
+    commit_events(&server, "stream://test/events/bills", &["a"; 2]).await;
+
+    // Act
+    let before = event_totals(&server).await;
+    server.shutdown().await.expect("shutdown");
+    let server = TestServer::start_with_local_storage(path)
+        .await
+        .expect("restart");
+    let after_restart = event_totals(&server).await;
+    drop_events(&server, "stream://test/events/bills").await;
+    let after_drop = event_totals(&server).await;
+
+    // Assert
+    assert_eq!(
+        (before, after_restart, after_drop),
+        ([5.0; 3], [5.0; 3], [3.0; 3]),
+        "[broker stats, family stats, metric]"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

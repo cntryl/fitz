@@ -43,6 +43,11 @@ fn u64_to_u32_saturating(value: u64) -> u32 {
 
 impl StreamStore {
     #[cfg(test)]
+    pub(crate) fn engine_for_tests(&self) -> &fitz_storage::storage::FitzStorageEngine {
+        &self.db
+    }
+
+    #[cfg(test)]
     pub(crate) fn delay_next_promotion_frontier_commit_for_tests(&self) {
         self.delay_next_promotion_frontier_commit_ms
             .store(5_000, std::sync::atomic::Ordering::Release);

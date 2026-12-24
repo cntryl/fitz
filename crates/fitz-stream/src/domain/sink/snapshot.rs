@@ -238,7 +238,8 @@ impl StreamFamilyRuntime {
             },
             fence,
         )?;
-        self.core.observability.record_events(events.len());
+        self.core
+            .count_committed_events((realm, area, name), events.len());
         self.core.mark_committed_admin_snapshot_dirty();
         self.enqueue_watermark_commit(WatermarkCommit {
             targets: crate::domain::sink::model::WatermarkTargets::both(),

@@ -476,6 +476,7 @@ mod capacity;
 mod client_mistakes;
 mod commit_deadline;
 mod correctness;
+mod event_totals;
 mod fault_injection;
 mod global_reads;
 mod group_commit;

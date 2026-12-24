@@ -4,6 +4,7 @@ mod commit_group;
 mod compatibility_inventory;
 mod delivery;
 mod drop_scope;
+mod event_count;
 mod facade;
 mod family_commands;
 mod inventory;

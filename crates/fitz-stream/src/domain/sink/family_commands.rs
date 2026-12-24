@@ -105,6 +105,10 @@ impl StreamFamilyRuntime {
                 self.core.refresh_admin_snapshot_if_dirty();
                 let _ = reply.send(());
             }
+            StreamDomainCommand::CountStoredEvents(reply) => {
+                self.core.count_stored_events();
+                let _ = reply.send(());
+            }
             StreamDomainCommand::ContinueMaintenance => {
                 self.maintenance_turn.queued = false;
                 self.run_maintenance_slice();

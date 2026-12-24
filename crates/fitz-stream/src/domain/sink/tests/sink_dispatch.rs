@@ -444,6 +444,7 @@ fn should_keep_sink_alive_given_malformed_filter_payload_on_stream_read() {
 fn should_preserve_append_session_without_notify_given_commit_failure() {
     // Arrange
     let context = setup_test_context();
+    context.sink.initialize_admin_snapshot();
     let route = "stream://bench/events/orders";
     let (subscriber_source, subscriber_inbox) =
         register_session_queue_sink(&context.router, context.family, 2);

@@ -455,27 +455,33 @@ impl Runtime {
 
     #[must_use]
     pub fn stream_watermark_lag_buckets(&self) -> crate::control::admin::StreamLagBuckets {
-        self.admin_read_model
-            .stream_area_watermarks()
-            .into_iter()
-            .fold(
-                crate::control::admin::StreamLagBuckets::default(),
-                |mut buckets, detail| {
-                    let max_watermark = detail
-                        .family_watermarks
-                        .iter()
-                        .map(|watermark| watermark.watermark)
-                        .max()
-                        .unwrap_or(0);
-                    let mut area_buckets = crate::control::admin::StreamLagBuckets::default();
-                    for watermark in detail.family_watermarks {
-                        area_buckets
-                            .record_lag_events(max_watermark.saturating_sub(watermark.watermark));
-                    }
-                    buckets.merge(area_buckets);
-                    buckets
-                },
-            )
+        let area_watermarks = self.admin_read_model.stream_area_watermarks();
+        if area_watermarks.is_empty() {
+            // Only a full listing fills the read model. Until then, use the
+            // observations that the metrics endpoint shows.
+            return self
+                .stream_durable_metrics_snapshot(crate::api::admin::list::MAX_ADMIN_RECORD_LIMIT)
+                .map(|observed| observed.watermark_lag_buckets())
+                .unwrap_or_default();
+        }
+        area_watermarks.into_iter().fold(
+            crate::control::admin::StreamLagBuckets::default(),
+            |mut buckets, detail| {
+                let max_watermark = detail
+                    .family_watermarks
+                    .iter()
+                    .map(|watermark| watermark.watermark)
+                    .max()
+                    .unwrap_or(0);
+                let mut area_buckets = crate::control::admin::StreamLagBuckets::default();
+                for watermark in detail.family_watermarks {
+                    area_buckets
+                        .record_lag_events(max_watermark.saturating_sub(watermark.watermark));
+                }
+                buckets.merge(area_buckets);
+                buckets
+            },
+        )
     }
 
     #[must_use]
