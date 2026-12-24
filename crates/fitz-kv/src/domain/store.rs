@@ -46,6 +46,7 @@ pub(crate) struct KvTransaction {
     store: KvStore,
     family: u32,
     written: detached_writes::WrittenKeys,
+    asserts_values: bool,
 }
 
 impl KvStore {
@@ -91,6 +92,7 @@ impl KvStore {
                 store: self.clone(),
                 family: column_family,
                 written: detached_writes::WrittenKeys::default(),
+                asserts_values: false,
             })
             .map_err(|error| Self::map_error(&error))
     }
@@ -171,7 +173,9 @@ impl KvTransaction {
     ) -> Result<(), KvError> {
         self.inner
             .assert_value(key, expected.map(<[u8]>::to_vec))
-            .map_err(|error| KvStore::map_error(&error))
+            .map_err(|error| KvStore::map_error(&error))?;
+        self.asserts_values = true;
+        Ok(())
     }
 
     pub(crate) fn get(&self, key: &[u8]) -> Result<Option<Bytes>, KvError> {
@@ -184,25 +188,35 @@ impl KvTransaction {
             .map_err(|error| KvStore::map_error(&error))
     }
 
+    // The three operations below remember a write only after storage has staged
+    // it. Midge stages each one entirely or not at all, even when moving earlier
+    // writes to disk fails, so a refused one must leave no trace here either.
+
     pub(crate) fn put(&mut self, key: Vec<u8>, value: Vec<u8>) -> Result<(), KvError> {
-        self.written.add_key(&key, value.len());
+        let (staged, value_len) = (key.clone(), value.len());
         self.inner
             .put(key, value, None)
-            .map_err(|error| KvStore::map_error(&error))
+            .map_err(|error| KvStore::map_error(&error))?;
+        self.written.add_key(staged, value_len);
+        Ok(())
     }
 
     pub(crate) fn delete(&mut self, key: Vec<u8>) -> Result<(), KvError> {
-        self.written.add_key(&key, 0);
+        let staged = key.clone();
         self.inner
             .delete(key)
-            .map_err(|error| KvStore::map_error(&error))
+            .map_err(|error| KvStore::map_error(&error))?;
+        self.written.add_key(staged, 0);
+        Ok(())
     }
 
     pub(crate) fn delete_range(&mut self, start: Vec<u8>, end: Vec<u8>) -> Result<(), KvError> {
-        self.written.add_range(&start, &end);
+        let staged = (start.clone(), end.clone());
         self.inner
             .delete_range(start, end)
-            .map_err(|error| KvStore::map_error(&error))
+            .map_err(|error| KvStore::map_error(&error))?;
+        self.written.add_range(staged);
+        Ok(())
     }
 
     pub(crate) fn scan(

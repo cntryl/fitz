@@ -132,3 +132,46 @@ fn should_stop_remembering_the_keys_of_a_transaction_that_writes_very_many() {
     drop(store);
     crate::testkit::midge::shutdown_test_engine(engine);
 }
+
+#[test]
+fn should_remember_only_the_writes_that_storage_accepted() {
+    // Arrange: storage takes no key of this size.
+    let (engine, store, _directory) = local_store();
+    let too_long = vec![0; 64 * 1024 * 1024];
+    let writes: [&dyn Fn(&mut KvTransaction) -> Result<(), KvError>; 3] = [
+        &|tx| tx.put(too_long.clone(), Vec::new()),
+        &|tx| tx.delete(too_long.clone()),
+        &|tx| tx.delete_range(Vec::new(), too_long.clone()),
+    ];
+
+    // Act
+    let outcomes = writes.map(|write| {
+        let mut tx = store.begin(1, TxMode::ReadWrite).unwrap();
+        (write(&mut tx).is_err(), tx.has_writes())
+    });
+
+    // Assert
+    assert_eq!(outcomes, [(true, false); 3]);
+    drop(store);
+    crate::testkit::midge::shutdown_test_engine(engine);
+}
+
+#[test]
+fn should_not_detach_a_transaction_that_asserts_a_value() {
+    // Arrange: a direct commit of this transaction would conflict.
+    let (engine, store, _directory) = local_store();
+    let mut tx = store.begin(1, TxMode::ReadWrite).unwrap();
+    tx.assert_value(row("a"), None).unwrap();
+    tx.put(row("a"), b"mine".to_vec()).unwrap();
+    let mut other = store.begin(1, TxMode::ReadWrite).unwrap();
+    other.put(row("a"), b"theirs".to_vec()).unwrap();
+    other.commit(WritePolicy::Sync).unwrap();
+
+    // Act
+    let detached = tx.detach(MAX_DETACHED_BYTES).unwrap();
+
+    // Assert
+    assert!(detached.is_none());
+    drop(store);
+    crate::testkit::midge::shutdown_test_engine(engine);
+}

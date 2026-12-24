@@ -27,6 +27,7 @@ mod late_engine_commit;
 mod lifecycle;
 mod metadata_inventory;
 mod metadata_inventory_pages;
+mod parked_commit_rows;
 mod refused_writes;
 mod request_errors;
 mod snapshot;

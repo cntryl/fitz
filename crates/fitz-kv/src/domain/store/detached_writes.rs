@@ -2,6 +2,9 @@
 //!
 //! An open transaction keeps memory that storage has already flushed, so one
 //! that waits for memory could be waiting for its own.
+//!
+//! A parked COMMIT must store exactly what a direct COMMIT stores: the writes
+//! that storage accepted, and nothing of those it refused.
 
 use super::{KvError, KvStore, KvTransaction, TxMode};
 use std::collections::BTreeMap;
@@ -18,7 +21,8 @@ const MAX_REMEMBERED_BYTES: usize = 4 * 1024 * 1024;
 /// Roughly what the broker needs for one remembered key besides its bytes.
 const KEY_OVERHEAD: usize = 64;
 
-/// Which keys and ranges a transaction has written. Values stay in the engine.
+/// Which keys and ranges a transaction has written, without the writes that
+/// storage refused. Values stay in the engine.
 #[derive(Default)]
 pub(super) struct WrittenKeys {
     /// Each key with the size of its last value.
@@ -29,24 +33,25 @@ pub(super) struct WrittenKeys {
 }
 
 impl WrittenKeys {
-    pub(super) fn add_key(&mut self, key: &[u8], value_len: usize) {
+    pub(super) fn add_key(&mut self, key: Vec<u8>, value_len: usize) {
         if !self.are_remembered() {
             return;
         }
         self.value_bytes += value_len;
-        if let Some(last_len) = self.keys.get_mut(key) {
-            self.value_bytes -= std::mem::replace(last_len, value_len);
+        let key_len = key.len();
+        if let Some(last_len) = self.keys.insert(key, value_len) {
+            self.value_bytes -= last_len;
         } else {
-            self.keys.insert(key.to_vec(), value_len);
-            self.add_remembered(key.len());
+            self.add_remembered(key_len);
         }
     }
 
-    pub(super) fn add_range(&mut self, start: &[u8], end: &[u8]) {
+    pub(super) fn add_range(&mut self, (start, end): (Vec<u8>, Vec<u8>)) {
         if self.are_remembered() {
-            self.forget_covered_keys(start, end);
-            self.ranges.push((start.to_vec(), end.to_vec()));
-            self.add_remembered(start.len().saturating_add(end.len()));
+            self.forget_covered_keys(&start, &end);
+            let bytes = start.len().saturating_add(end.len());
+            self.ranges.push((start, end));
+            self.add_remembered(bytes);
         }
     }
 
@@ -110,7 +115,9 @@ impl KvTransaction {
     }
 
     /// Close this transaction and keep only its writes, or return `None` when
-    /// they could need more than `limit` bytes or are too many to remember.
+    /// they could need more than `limit` bytes or are too many to remember. One
+    /// that asserts values cannot be detached either, because only its own
+    /// snapshot can prove them.
     ///
     /// Storage no longer protects what the transaction read, so the caller must
     /// keep other writers away until the writes are committed.
@@ -122,7 +129,7 @@ impl KvTransaction {
         let Some(bytes) = self
             .written
             .detached_bytes()
-            .filter(|bytes| *bytes <= limit)
+            .filter(|bytes| *bytes <= limit && !self.asserts_values)
         else {
             return Ok(None);
         };
@@ -148,7 +155,8 @@ impl KvStore {
     ///
     /// # Errors
     ///
-    /// Returns a storage error. Nothing was submitted.
+    /// Returns a storage error, also when it refuses only one of the writes. The
+    /// new transaction is then discarded, and nothing was submitted.
     pub(crate) fn reattach(&self, writes: &DetachedWrites) -> Result<KvTransaction, KvError> {
         let mut tx = self.begin(writes.family, TxMode::ReadWrite)?;
         for (start, end) in &writes.ranges {
