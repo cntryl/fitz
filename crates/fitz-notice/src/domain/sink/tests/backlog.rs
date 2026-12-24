@@ -7,7 +7,6 @@ use super::*;
 use crate::domain::sink::backlog::NoticeBacklog;
 use crate::domain::sink::delivery_worker::NoticeDeliveryWorker;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Barrier;
 
 const MIB: usize = 1024 * 1024;
 
@@ -17,20 +16,27 @@ fn should_give_the_last_room_to_one_family_when_two_want_it() {
 
     // Arrange
     let broker_bytes = Arc::new(AtomicUsize::new(0));
-    let family = || NoticeBacklog::new(broker_bytes.clone(), 4);
+    let family = || NoticeBacklog::new(broker_bytes.clone());
     let (first, second, third) = (family(), family(), family());
-    // The first two have used more than their 16 MiB, and one byte is left.
+    // One byte more is free than each of the first two holds.
     let _used = [
-        first.reserve(24 * MIB).expect("room"),
-        second.reserve(24 * MIB).expect("room"),
-        third.reserve(16 * MIB - 1).expect("room"),
+        first.reserve(32 * MIB).expect("room"),
+        second.reserve(32 * MIB).expect("room"),
+        third.reserve(32 * MIB - 1).expect("room"),
     ];
-    let turn = Barrier::new(2);
+    // Threads that wake up from a real wait would start too far apart.
+    let arrived = AtomicUsize::new(0);
+    let meet = |times: usize| {
+        arrived.fetch_add(1, Ordering::SeqCst);
+        while arrived.load(Ordering::SeqCst) < 2 * times {
+            std::thread::yield_now();
+        }
+    };
     let wants_last_room = |backlog: Arc<NoticeBacklog>| {
-        let rounds = (0..ROUNDS).map(|_| {
-            turn.wait();
+        let rounds = (0..ROUNDS).map(|round| {
+            meet(2 * round + 1);
             let room = backlog.reserve(1);
-            turn.wait();
+            meet(2 * round + 2);
             room.is_some()
         });
         rounds.collect::<Vec<_>>()
@@ -49,15 +55,58 @@ fn should_give_the_last_room_to_one_family_when_two_want_it() {
     assert_eq!(single, ROUNDS);
 }
 
-/// What a family used earlier does not count against its share, and a publish
-/// that is larger than the share still gets in when nothing else waits.
+/// Each family may hold as much as it leaves free. When the others hold
+/// everything, it still gets one large publish at a time.
+#[test]
+fn should_leave_half_of_the_free_room_when_a_family_takes_all_it_can() {
+    // Arrange
+    let broker_bytes = Arc::new(AtomicUsize::new(0));
+    let families = [0; 10].map(|_| NoticeBacklog::new(broker_bytes.clone()));
+
+    // Act
+    let rooms = families.map(|family| {
+        let rooms = std::iter::from_fn(|| family.reserve(MIB));
+        rooms.collect::<Vec<_>>()
+    });
+
+    // Assert
+    let taken = rooms.each_ref().map(Vec::len);
+    assert_eq!(taken, [64, 32, 16, 8, 4, 2, 1, 1, 1, 1]);
+}
+
+/// The first family holds half of all room when the others start to publish. From
+/// then on, all of them publish as much as they can and deliver at the same speed.
+#[test]
+fn should_give_busy_families_equal_parts_when_one_of_them_was_first() {
+    // Arrange
+    let broker_bytes = Arc::new(AtomicUsize::new(0));
+    let mut families = [0; 3].map(|_| {
+        let backlog = NoticeBacklog::new(broker_bytes.clone());
+        (backlog, std::collections::VecDeque::new())
+    });
+
+    // Act
+    for _ in 0..64 {
+        for (backlog, waiting) in &mut families {
+            waiting.pop_front();
+            waiting.extend(std::iter::from_fn(|| backlog.reserve(MIB)));
+        }
+    }
+
+    // Assert
+    let held = families.each_ref().map(|(_, waiting)| waiting.len());
+    assert_eq!(held, [32, 32, 32]);
+}
+
+/// What a family used earlier does not count against it, and a publish of any
+/// size gets in when nothing else of the family waits.
 #[test]
 fn should_accept_the_next_publish_of_an_emptied_family_when_the_broker_is_full() {
     // Arrange
     let broker_bytes = Arc::new(AtomicUsize::new(0));
-    let family = || NoticeBacklog::new(broker_bytes.clone(), 64);
+    let family = || NoticeBacklog::new(broker_bytes.clone());
     let (busy, quiet) = (family(), family());
-    let _used = busy.reserve(64 * MIB).expect("room");
+    let _used = busy.reserve(128 * MIB).expect("room");
 
     // Act
     let accepted = [0; 3].map(|_| {
@@ -68,6 +117,21 @@ fn should_accept_the_next_publish_of_an_emptied_family_when_the_broker_is_full()
 
     // Assert
     assert_eq!(accepted, [(true, false); 3]);
+}
+
+#[test]
+fn should_accept_small_publishes_of_a_quiet_family_when_the_broker_is_full() {
+    // Arrange
+    let broker_bytes = Arc::new(AtomicUsize::new(0));
+    let family = || NoticeBacklog::new(broker_bytes.clone());
+    let (busy, quiet) = (family(), family());
+    let _used = busy.reserve(128 * MIB).expect("room");
+
+    // Act
+    let rooms = std::iter::from_fn(|| quiet.reserve(1024)).collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(rooms.len(), 64);
 }
 
 /// Every publish waits behind a delivery that blocks until the end is prepared.
@@ -160,7 +224,7 @@ fn should_give_all_room_back_when_the_delivery_thread_dies() {
     };
     router.register(address.clone(), Arc::new(session));
     let waiting_bytes = Arc::new(AtomicUsize::new(0));
-    let backlog = NoticeBacklog::new(waiting_bytes.clone(), 1);
+    let backlog = NoticeBacklog::new(waiting_bytes.clone());
     let worker = NoticeDeliveryWorker::spawn(router, family, backlog, None).expect("worker");
     let publish = || worker.accept(job_for(&address, 1, &Bytes::from_static(b"event")));
     assert!(publish());

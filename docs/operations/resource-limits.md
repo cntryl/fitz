@@ -88,20 +88,24 @@ notices, not connections. A publish that its family has not looked at yet still
 counts, like any other request.
 
 The waiting publishes have a bound of their own, which also counts their lists
-of subscribers. All route families together may use 64 MiB, and a busy family can
-use whatever the others leave free. An equal share of 64 MiB is also reserved for
-each provisioned family, so a quiet family can still publish when a busy one has
-filled the broker. A publish is refused only when its family has used its share
-and the whole broker has used 64 MiB. It is then refused for all its subscribers,
-adds one to `fitz_notice_delivery_drops_total` for each of them, and answers BUSY
-(3005) if it asked for an acknowledgement.
+of subscribers. The whole broker has 128 MiB for them, and each route family may
+hold as much as is still free. A single busy family can therefore use 64 MiB, and
+a quiet one still has room for a burst of 32 MiB beside it. Families that are busy
+for long get equal parts: 43 MiB each with two of them, and 2 MiB with 64. When
+many families send large bursts at the same moment, the last ones get less until
+the first ones have delivered some of theirs.
 
-The most that all families hold is therefore about 128 MiB plus two publishes for
-each family: one that goes over the limit, and one that is being delivered. It
-takes a busy family that fills the broker while every other family fills its
-share. One publish holds its message and up to 16 bytes for each subscriber. The
-bound leaves out the overhead of memory allocation: with very small messages the
-process can use about 1.7 times as much.
+A family that holds less than 64 KiB can always publish, so a burst of small
+publishes gets through even when the others hold everything. Any other publish is
+refused when its family holds as much as is free. It is then refused for all its
+subscribers, adds one to `fitz_notice_delivery_drops_total` for each of them, and
+answers BUSY (3005) if it asked for an acknowledgement.
+
+The most that all families hold is therefore 128 MiB plus, for each family, 64 KiB
+and two publishes: one that goes over the limit, and one that is being delivered.
+One publish holds its message and up to 16 bytes for each subscriber. The bound
+leaves out the overhead of memory allocation: with very small messages the process
+can use about 1.7 times as much.
 
 These bounds cover transport-owned frame bytes and waiting Notice publishes. They
 are not a process RSS limit: socket/parser buffers, encoding workspaces, storage,
