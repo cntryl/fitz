@@ -6,6 +6,18 @@ use std::time::{Duration, Instant};
 #[cfg(test)]
 use std::sync::atomic::Ordering;
 
+/// Starts the error of a commit whose events may have been stored, after the
+/// timeout prefix if there is one.
+const COMMIT_OUTCOME_UNKNOWN: &str = "Stream commit outcome is unknown: ";
+
+/// Whether the events of a failed commit may have been stored.
+pub(in crate::domain) fn commit_outcome_is_unknown(error: &str) -> bool {
+    error
+        .strip_prefix(crate::domain::protocol::ERR_STREAM_TIMEOUT)
+        .unwrap_or(error)
+        .starts_with(COMMIT_OUTCOME_UNKNOWN)
+}
+
 /// One storage operation's budget for waiting out Midge write pressure.
 pub(super) struct StreamWriteAdmission {
     family: u32,
@@ -138,7 +150,7 @@ pub(super) fn override_admission_budget(budget: Duration) -> AdmissionBudgetGuar
 }
 
 #[cfg(test)]
-pub(super) struct CommitOutcomesGuard;
+pub(in crate::domain) struct CommitOutcomesGuard;
 
 #[cfg(test)]
 impl Drop for CommitOutcomesGuard {
@@ -148,7 +160,7 @@ impl Drop for CommitOutcomesGuard {
 }
 
 #[cfg(test)]
-pub(super) fn inject_commit_outcomes(
+pub(in crate::domain) fn inject_commit_outcomes(
     outcomes: impl IntoIterator<Item = Option<cntryl_midge::MidgeError>>,
 ) -> CommitOutcomesGuard {
     COMMIT_OUTCOMES.with(|pending| {
@@ -159,7 +171,7 @@ pub(super) fn inject_commit_outcomes(
 }
 
 #[cfg(test)]
-pub(super) struct CommitOutcomesAfterApplyGuard;
+pub(in crate::domain) struct CommitOutcomesAfterApplyGuard;
 
 #[cfg(test)]
 impl Drop for CommitOutcomesAfterApplyGuard {
@@ -169,7 +181,7 @@ impl Drop for CommitOutcomesAfterApplyGuard {
 }
 
 #[cfg(test)]
-pub(super) fn inject_commit_outcomes_after_apply(
+pub(in crate::domain) fn inject_commit_outcomes_after_apply(
     outcomes: impl IntoIterator<Item = Option<cntryl_midge::MidgeError>>,
 ) -> CommitOutcomesAfterApplyGuard {
     COMMIT_OUTCOMES_AFTER_APPLY.with(|pending| {
@@ -274,7 +286,7 @@ impl StreamStore {
                     ""
                 };
                 PromotionTransactionFailure::Ambiguous(format!(
-                    "{prefix}midge commit error: {error:?}"
+                    "{prefix}{COMMIT_OUTCOME_UNKNOWN}{error:?}"
                 ))
             }
             other if is_pre_wal_rejection(&other, family_to_storage_partition(family)) => {

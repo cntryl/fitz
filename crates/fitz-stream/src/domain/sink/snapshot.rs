@@ -225,7 +225,7 @@ impl StreamFamilyRuntime {
     ) -> Result<u64, String> {
         let (realm, area, name) = parse_stream_resource_route(route)
             .ok_or_else(|| format!("invalid Stream resource route in snapshot: {route}"))?;
-        let commit = self.core.stream_store.commit_records_fenced(
+        let result = self.core.stream_store.commit_records_fenced(
             CommitRecordsParams {
                 family: self.core.family.as_u64(),
                 realm,
@@ -237,7 +237,8 @@ impl StreamFamilyRuntime {
                 mode: crate::domain::protocol::StreamWriteMode::Sync,
             },
             fence,
-        )?;
+        );
+        let commit = result.inspect_err(|error| self.core.recount_after_failed_commit(error))?;
         self.core
             .count_committed_events((realm, area, name), events.len());
         self.core.mark_committed_admin_snapshot_dirty();

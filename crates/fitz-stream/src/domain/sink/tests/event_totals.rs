@@ -1,8 +1,13 @@
 //! The number of committed events that operators see.
 
 use super::*;
+use crate::domain::sink::model::{StreamDomainCommand, StreamFamilyRuntime};
 use crate::domain::storage::{encode_resource_meta_key, ResourceMetaValue};
+use crate::domain::store::write_admission::{
+    inject_commit_outcomes, inject_commit_outcomes_after_apply,
+};
 use crate::domain::store::{CommitRecordsParams, EventPayload, StreamStore};
+use fitz_core::protocol::error_codes::{decode_wire_error, stream};
 
 /// More resources than one part of the count reads.
 const MANY_RESOURCES: u64 = 1_500;
@@ -51,15 +56,151 @@ fn context_with_many_resources() -> TestContext {
     context
 }
 
-fn events_total(context: &TestContext) -> usize {
+pub(super) fn events_total(context: &TestContext) -> usize {
     context.sink.durable_metrics_snapshot(0).events_total
 }
 
 /// Ticks until the count is complete. A tick reads at least one part.
-fn finish_count(context: &TestContext) {
+pub(super) fn finish_count(context: &TestContext) {
     for _ in 0..3 {
         context.sink.run_maintenance_slice_for_tests(context.family);
     }
+}
+
+/// Run `prepare` on the family's actor, whose thread keeps injected outcomes.
+fn on_actor<T>(context: &TestContext, prepare: impl FnOnce() -> T + Send + 'static) {
+    let (sender, done) = crossbeam_channel::bounded(1);
+    let inspect = Box::new(move |_: &mut StreamFamilyRuntime| std::mem::forget(prepare()));
+    context
+        .sink
+        .family_runtime
+        .try_enqueue(
+            context.family,
+            fitz_core::runtime::FamilyActorLane::Normal,
+            StreamDomainCommand::InspectForTests(inspect, sender),
+        )
+        .expect("enqueue on the actor");
+    done.recv().expect("the actor ran it");
+}
+
+/// The next data commit is stored, but its answer is lost.
+pub(super) fn lose_the_next_commit_answer(context: &TestContext) {
+    on_actor(context, || {
+        inject_commit_outcomes_after_apply([Some(cntryl_midge::MidgeError::Timeout(
+            "answer lost".into(),
+        ))])
+    });
+}
+
+/// The next data commit fails without storing anything.
+pub(super) fn refuse_the_next_commit(context: &TestContext) {
+    on_actor(context, || {
+        inject_commit_outcomes([Some(cntryl_midge::MidgeError::WriteConflict(
+            "refused".into(),
+        ))])
+    });
+}
+
+/// Commit once. A failed commit leaves its session open, so end that too.
+fn try_commit(context: &TestContext, route: &str, events: u64) -> Result<(), u16> {
+    let session = begin_stream(context, route);
+    for offset in 0..events {
+        let (kind, payload) = extract_single_tlv_field(&build_stream_append(session, offset, b"x"));
+        assert_eq!(request(context, route, kind, payload)[0], 0);
+    }
+    let (kind, payload) = extract_single_tlv_field(&build_stream_commit(session, 1));
+    let answer = request(context, route, kind, payload);
+    let Ok(error) = decode_wire_error(&answer) else {
+        return Ok(());
+    };
+    let (kind, payload) = extract_single_tlv_field(&crate::testkit::build_stream_rollback(session));
+    request(context, route, kind, payload);
+    Err(error.code)
+}
+
+#[test]
+fn should_count_events_of_a_commit_whose_answer_was_lost() {
+    // Arrange
+    let context = setup_test_context();
+    context.sink.initialize_admin_snapshot();
+    seed_committed_stream_route(&context, "stream://acme/orders/42", 5, b"x");
+    lose_the_next_commit_answer(&context);
+
+    // Act
+    let answer = try_commit(&context, "stream://acme/orders/43", 3);
+    finish_count(&context);
+
+    // Assert
+    assert_eq!(answer, Err(stream::ERR_TIMEOUT));
+    assert_eq!(events_total(&context), 5 + 3);
+}
+
+#[test]
+fn should_drop_events_of_a_commit_whose_answer_was_lost_from_the_total() {
+    // Arrange
+    let context = setup_test_context();
+    context.sink.initialize_admin_snapshot();
+    seed_committed_stream_route(&context, "stream://acme/orders/42", 5, b"x");
+    lose_the_next_commit_answer(&context);
+    try_commit(&context, "stream://acme/orders/43", 3).expect_err("the answer is lost");
+
+    // Act
+    let answer = drop::drop_stream(&context, "stream://acme/orders/43");
+    finish_count(&context);
+
+    // Assert
+    assert_eq!(answer.as_ref(), &[0]);
+    assert_eq!(events_total(&context), 5);
+}
+
+#[test]
+fn should_count_events_of_a_restored_batch_whose_answer_was_lost() {
+    // Arrange
+    let source = setup_test_context();
+    seed_committed_stream_route(&source, "stream://acme/orders/42", 3, b"x");
+    let selector = crate::snapshot::SnapshotSelector::new(
+        crate::snapshot::SnapshotDomain::Stream,
+        source.family,
+        "stream://acme/**",
+    )
+    .expect("a realm selector");
+    let snapshot = source.sink.capture_stream_snapshot(&selector);
+    let context = setup_test_context();
+    context.sink.initialize_admin_snapshot();
+    lose_the_next_commit_answer(&context);
+
+    // Act
+    let restored = context
+        .sink
+        .restore_stream_snapshot(snapshot.expect("capture the realm"));
+    finish_count(&context);
+
+    // Assert
+    restored.expect_err("the answer is lost");
+    assert_eq!(events_total(&context), 3);
+}
+
+#[test]
+fn should_keep_the_count_when_a_commit_definitely_failed() {
+    // Arrange
+    let context = context_with_many_resources();
+    context.sink.initialize_admin_snapshot();
+    finish_count(&context);
+    let complete = events_total(&context);
+    context
+        .sink
+        .config
+        .stream_store
+        .fail_next_promotion_frontier_commit_for_tests();
+
+    // Act
+    let answer = try_commit(&context, "stream://acme/zone/1", 3);
+    // Reads one part, which is less than the family, if the count restarted.
+    context.sink.initialize_admin_snapshot();
+
+    // Assert
+    assert_eq!(answer, Err(stream::ERR_BACKEND_ERROR));
+    assert_eq!(events_total(&context), complete);
 }
 
 #[test]

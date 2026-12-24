@@ -390,6 +390,7 @@ impl StreamFamilyState {
                 }
             }
             Err(error) => {
+                self.recount_after_failed_commit(&error);
                 let removed = self.remove_inactive_append_session(session_id, &owner.key);
                 self.recheck_commit_scopes(&owner.key.realm, &owner.key.area);
                 StreamCommitOutcome {

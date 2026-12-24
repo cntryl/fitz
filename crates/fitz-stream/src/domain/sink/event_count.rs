@@ -6,6 +6,7 @@
 
 use super::model::{StreamFamilyRuntime, StreamFamilyState};
 use crate::domain::storage::encode_resource_meta_key;
+use crate::domain::store::write_admission::commit_outcome_is_unknown;
 use crate::domain::StreamDropScope;
 
 #[derive(Default)]
@@ -74,6 +75,16 @@ impl StreamFamilyState {
             let added = u64::try_from(events).unwrap_or(u64::MAX);
             self.event_count.events = self.event_count.events.saturating_add(added);
             self.publish_events_total();
+        }
+    }
+
+    /// Forget the count when a failed commit may have stored its events. The
+    /// next maintenance tick reads the rows again. Reading them here would
+    /// count the later members of a commit group twice: their events are stored
+    /// already, and [`Self::count_committed_events`] is still to come.
+    pub(super) fn recount_after_failed_commit(&mut self, error: &str) {
+        if commit_outcome_is_unknown(error) {
+            self.event_count = EventCount::default();
         }
     }
 

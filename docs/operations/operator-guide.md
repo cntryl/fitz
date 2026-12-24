@@ -107,7 +107,8 @@ hints. Applications advance their checkpoints from durable reads.
 committed events of the resources that exist now. DROP lowers them. Event expiry
 does not, because an expired event keeps its offset. The broker reads up to
 1,024 resources of each family at startup and the rest during maintenance, so in
-a larger family the total is a lower bound shortly after a restart.
+a larger family the total is a lower bound shortly after a restart. It counts a
+family again in the same way after a COMMIT or DROP whose outcome is unknown.
 
 ## Secure the Operator Surface
 

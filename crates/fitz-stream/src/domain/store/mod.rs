@@ -813,7 +813,7 @@ pub use inventory::{
 };
 mod maintenance;
 mod maintenance_queue;
-mod write_admission;
+pub(in crate::domain) mod write_admission;
 #[cfg(test)]
 pub(super) use maintenance::MaintenanceFailureStage;
 pub(crate) use maintenance::StreamMaintenanceKind;
