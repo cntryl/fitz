@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { ReadonlyPage } from "../readonly";
+import { expect, test } from "@playwright/test";
 import {
   applyLeaseOverride,
   domainOverviewPages,
@@ -21,7 +22,7 @@ const primaryInventoryHeaders: Record<string, string> = {
   queue: "Ready",
 };
 
-async function expectInventoryEvidence(page: Page, domain: string, mobile: boolean) {
+async function expectInventoryEvidence(page: ReadonlyPage, domain: string, mobile: boolean) {
   const primaryHeader = primaryInventoryHeaders[domain];
   const table = page.locator(".domain-resource-data-table").first();
   await expect(table.getByRole("columnheader", { name: primaryHeader })).toBeVisible();

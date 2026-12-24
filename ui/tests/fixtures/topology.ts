@@ -107,12 +107,12 @@ export function topologyAppLane(
   id: TopologyDomain,
   title: string,
   state: TopologyState = "flowing",
-  counters: TopologyCounter[] = [],
+  counters: readonly Readonly<TopologyCounter>[] = [],
 ): TopologyLane {
   return {
     activityPerSecond: 1,
     consumers: 1,
-    counters,
+    counters: [...counters],
     diagnostics: {
       ...healthyDiagnostics,
       current_stage: state === "blocked" ? "dead_letter_pressure" : "healthy",

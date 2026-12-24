@@ -5,6 +5,7 @@ import {
   topologyApiPayload,
 } from "./shell/api-fixtures";
 import { openDashboard } from "./shell/chrome";
+import { inSequence } from "../sequence";
 
 test("uses mobile below 48rem and desktop at 48rem", async ({ page }) => {
   await page.setViewportSize({ width: 767, height: 900 });
@@ -39,11 +40,11 @@ test("lists every provisioned route family and opens a valid idle family", async
   await mockAdminFeatures(page);
   await page.goto("/admin");
 
-  for (const family of ["1", "2", "3", "4", "5"]) {
+  await inSequence(["1", "2", "3", "4", "5"], async (family) => {
     await expect(
       page.getByRole("link", { name: `Open workspace for Route Family ${family}` }),
     ).toBeVisible();
-  }
+  });
 
   await page.getByRole("link", { name: "Open workspace for Route Family 5" }).click();
   await expect(page).toHaveURL(/\/admin\/5$/u);
@@ -53,7 +54,7 @@ test("lists every provisioned route family and opens a valid idle family", async
 test("renders unavailable base and nested route families as SPA 404 pages", async ({ page }) => {
   await mockAdminFeatures(page);
 
-  for (const path of ["/admin/6", "/admin/6/queue"]) {
+  await inSequence(["/admin/6", "/admin/6/queue"], async (path) => {
     await page.goto(path);
 
     await expect(page.getByRole("heading", { name: "Route Family not found" })).toBeVisible();
@@ -63,7 +64,7 @@ test("renders unavailable base and nested route families as SPA 404 pages", asyn
       "/admin",
     );
     await expect(page.getByRole("navigation", { name: "Primary navigation" })).toHaveCount(0);
-  }
+  });
 });
 
 test("shows dashboard refresh while the topology request is pending", async ({
@@ -121,14 +122,15 @@ test("keeps focus on the same queue issue when polling changes its rank", async 
   let resources = ["billing", "events", "orders"];
   await page.route("**/api/v1/1/topology", (route) => {
     const topology = structuredClone(topologyApiPayload);
-    topology.diagnostics.hotspots = resources.map((resource, index) => ({
-      ...topologyApiPayload.diagnostics.hotspots[0],
-      resource,
-      current_stage: "dead_letter_pressure",
-      likely_bottleneck: "dead-letter pressure",
-      dead_letters: resources.length - index,
-      severity: "high",
-    }));
+    topology.diagnostics.hotspots = resources.map((resource, index) =>
+      Object.assign({}, topologyApiPayload.diagnostics.hotspots[0], {
+        resource,
+        current_stage: "dead_letter_pressure",
+        likely_bottleneck: "dead-letter pressure",
+        dead_letters: resources.length - index,
+        severity: "high",
+      }),
+    );
     return route.fulfill({ json: topology });
   });
   await page.goto("/admin/1");

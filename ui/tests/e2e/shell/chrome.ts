@@ -1,4 +1,5 @@
-import { expect, type Page } from "@playwright/test";
+import type { ReadonlyPage } from "../../readonly";
+import { expect } from "@playwright/test";
 import {
   mockDiagnosticsApis,
   mockDomainOverviewApis,
@@ -16,7 +17,7 @@ import {
 } from "./resource-mocks";
 
 export async function openDashboard(
-  page: Page,
+  page: ReadonlyPage,
   theme: "light" | "dark" = "light",
   setupApis = true,
 ) {
@@ -60,22 +61,22 @@ export type RouteChrome = "app" | "auth" | "selector";
 
 export type ThemeMode = "light" | "dark";
 
-export type ViewportPreset = {
+export type ViewportPreset = Readonly<{
   height: number;
   isMobile: boolean;
   key: "desktop" | "mobile" | "tablet";
   width: number;
-};
+}>;
 
-export type RouteScenario = {
+export type RouteScenario = Readonly<{
   path: string;
-  setup: (page: Page) => Promise<void>;
+  setup: (page: ReadonlyPage) => Promise<void>;
   shell: RouteChrome;
-  title: string | RegExp;
-};
+  title: string | Readonly<RegExp>;
+}>;
 
-export function exactHeadingMatcher(title: string | RegExp): string | RegExp {
-  if (title instanceof RegExp) {
+export function exactHeadingMatcher(title: string | Readonly<RegExp>): string | RegExp {
+  if (typeof title !== "string") {
     return title;
   }
 
@@ -118,7 +119,7 @@ export function normalizeRoute(path: string) {
     .replaceAll(/^-|-$/gu, "");
 }
 
-export async function applyTheme(page: Page, theme: ThemeMode) {
+export async function applyTheme(page: ReadonlyPage, theme: ThemeMode) {
   if (theme === "dark") {
     await page.addInitScript(() => {
       localStorage.setItem("fitz-admin-theme", "dark");
@@ -131,29 +132,10 @@ export async function applyTheme(page: Page, theme: ThemeMode) {
   });
 }
 
-export async function expectNoHorizontalOverflow(page: Page) {
+export async function expectNoHorizontalOverflow(page: ReadonlyPage) {
   const visibleOverflow = await page.evaluate(() => {
     const viewportRight = window.innerWidth + 2;
     const viewportLeft = -2;
-    const isClippedByScrollableAncestor = (element: HTMLElement) => {
-      let parent = element.parentElement;
-
-      while (parent && parent !== document.body) {
-        const style = window.getComputedStyle(parent);
-        const clipsInlineOverflow = ["auto", "clip", "hidden", "scroll"].includes(style.overflowX);
-
-        if (clipsInlineOverflow) {
-          const rect = parent.getBoundingClientRect();
-          if (rect.left >= viewportLeft && rect.right <= viewportRight) {
-            return true;
-          }
-        }
-
-        parent = parent.parentElement;
-      }
-
-      return false;
-    };
     const offenders = Array.from(document.body.querySelectorAll<HTMLElement>("*")).filter(
       (element) => {
         const style = window.getComputedStyle(element);
@@ -166,8 +148,17 @@ export async function expectNoHorizontalOverflow(page: Page) {
           return false;
         }
 
-        if (isClippedByScrollableAncestor(element)) {
-          return false;
+        let parent = element.parentElement;
+        while (parent && parent !== document.body) {
+          const { overflowX } = window.getComputedStyle(parent);
+          if (["auto", "clip", "hidden", "scroll"].includes(overflowX)) {
+            const bounds = parent.getBoundingClientRect();
+            if (bounds.left >= viewportLeft && bounds.right <= viewportRight) {
+              return false;
+            }
+          }
+
+          parent = parent.parentElement;
         }
 
         return rect.right > viewportRight || rect.left < viewportLeft;
@@ -180,7 +171,7 @@ export async function expectNoHorizontalOverflow(page: Page) {
   expect(visibleOverflow).toBe(true);
 }
 
-export async function expectReachableScrollableTables(page: Page) {
+export async function expectReachableScrollableTables(page: ReadonlyPage) {
   const unreachable = await page.evaluate(() => {
     const surfaces = Array.from(
       document.querySelectorAll<HTMLElement>('.domain-table-wrap, [data-slot="table-container"]'),
@@ -189,7 +180,8 @@ export async function expectReachableScrollableTables(page: Page) {
     return surfaces.filter((surface) => {
       const style = window.getComputedStyle(surface);
       const inlineBorderWidth =
-        Number.parseFloat(style.borderLeftWidth) + Number.parseFloat(style.borderRightWidth);
+        Number(style.borderLeftWidth.replace("px", "")) +
+        Number(style.borderRightWidth.replace("px", ""));
       const reservedScrollbarGutter = Math.max(
         0,
         surface.offsetWidth - surface.clientWidth - inlineBorderWidth,
@@ -208,7 +200,7 @@ export async function expectReachableScrollableTables(page: Page) {
   expect(unreachable).toBe(0);
 }
 
-export async function expectRouteChrome(page: Page, route: RouteScenario) {
+export async function expectRouteChrome(page: ReadonlyPage, route: RouteScenario) {
   const viewport = page.viewportSize();
   const isMobile = (viewport?.width ?? 0) < 768;
   const primaryNav = page.getByRole("navigation", { name: "Primary navigation" });

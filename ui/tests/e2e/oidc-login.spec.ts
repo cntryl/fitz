@@ -1,8 +1,9 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { ReadonlyPage } from "../readonly";
+import { expect, test } from "@playwright/test";
 
 const providerStart = /\/api\/v1\/session\/oidc\/start\?/u;
 
-async function mockOidc(page: Page) {
+async function mockOidc(page: ReadonlyPage) {
   await page.route("**/api/v1/features", (route) =>
     route.fulfill({
       json: {
