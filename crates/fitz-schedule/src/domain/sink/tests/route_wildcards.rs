@@ -133,9 +133,8 @@ fn should_refuse_create_given_a_wildcard_inside_a_segment() {
     let harness = Harness::start(empty_store());
 
     // Act
-    let replies = WILDCARD_ROUTES.map(|route| {
-        harness.request(CREATE, encode_schedule_create(route, CRON, b"new"))
-    });
+    let replies = WILDCARD_ROUTES
+        .map(|route| harness.request(CREATE, encode_schedule_create(route, CRON, b"new")));
 
     // Assert
     assert_eq!(replies, [Err(INVALID_TARGET); 6]);
@@ -186,7 +185,7 @@ fn should_accept_a_stored_schedule_with_a_wildcard_sent_again_unchanged() {
 }
 
 #[test]
-fn should_fire_and_cancel_a_stored_schedule_with_a_wildcard_after_a_restart() {
+fn should_keep_a_stored_schedule_with_a_wildcard_working_after_a_restart() {
     // Arrange
     let harness = Harness::start(store_with_wildcard_schedule());
     harness
