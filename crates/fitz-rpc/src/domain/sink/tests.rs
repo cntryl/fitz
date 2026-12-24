@@ -12,6 +12,7 @@ mod cancellation;
 mod cleanup_and_worker_errors;
 mod correctness;
 mod fault_injection;
+mod full_worker_queues;
 mod message_limit;
 mod registration_updates;
 mod request_queueing;

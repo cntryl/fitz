@@ -62,7 +62,9 @@ pub(super) use sink::{
 pub(super) use snapshot::rpc_admin_snapshot_due;
 #[cfg(test)]
 pub(super) use state::RpcDispatchState;
-pub(super) use state::{RpcRequestState, RpcResponseState, RpcState, RpcWorkerRegistration};
+pub(super) use state::{
+    RpcReassignment, RpcRequestState, RpcResponseState, RpcState, RpcWorkerRegistration,
+};
 #[cfg(test)]
 pub(super) use worker::ROUTE_CHECKS;
 pub(super) use worker::{RpcRegistrationId, RpcWorker, RpcWorkerDispatch, RpcWorkerKey};

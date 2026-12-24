@@ -97,6 +97,32 @@ async fn should_refuse_only_the_call_a_full_worker_queue_cannot_take() {
     assert_eq!(connected_workers, 1);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn should_serve_calls_next_to_a_worker_that_stopped_reading() {
+    // Arrange
+    const CREDIT: u32 = 60;
+    const CALLS: usize = 10;
+    let server = TestServer::start().await.expect("start server");
+    let route = "rpc://pressure/service/upload";
+    let _stuck = subscribe(&server, route, CREDIT).await;
+    let mut filler = TcpRpcConnector::connect(&server).await.expect("caller");
+    fill_worker_queue(&server, &mut filler, route, CREDIT).await;
+    let healthy = tokio::spawn(serve(subscribe(&server, route, CREDIT).await));
+    let mut caller = TcpRpcConnector::connect(&server).await.expect("caller");
+    let call = build_rpc_request(route, "", &vec![7; 1_000_000]);
+
+    // Act
+    let mut outcomes = Vec::new();
+    for _ in 0..CALLS {
+        let answer = caller.request(&call, 10_000).await.expect("answer");
+        outcomes.push(outcome(&answer));
+    }
+    healthy.abort();
+
+    // Assert
+    assert_eq!(outcomes, vec!["ok"; CALLS]);
+}
+
 /// Refuses more calls than the connection has slots, then fills every slot.
 async fn outcomes_after_refusals(
     server: &TestServer,

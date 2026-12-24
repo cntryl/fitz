@@ -172,7 +172,7 @@ impl RpcDomain {
                             }
                             #[cfg(test)]
                             RpcDomainCommand::ForwardQueuedDispatchForTests(dispatch, reply) => {
-                                runtime.forward_queued_dispatch(&dispatch);
+                                runtime.forward_queued_dispatch(dispatch);
                                 let _ = reply.send(());
                             }
                         }));

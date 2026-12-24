@@ -295,7 +295,7 @@ fn should_release_queued_dispatch_credit_on_timeout() {
     };
 
     // Act
-    runtime.forward_queued_dispatch(&RpcQueuedDispatch {
+    runtime.forward_queued_dispatch(RpcQueuedDispatch {
         request,
         registration,
         live_request_count: 1,

@@ -536,11 +536,19 @@ frames carry header correlation 0 whatever correlation the caller put on its
 | Ingress permission denied | terminal 303, code 6001, `unauthorized: permission denied` | Not enqueued; authorization is fatal until permissions change. |
 | Ingress mailbox backpressure exhausted | terminal 303, code 6005, `domain at capacity: request was not accepted, retry with backoff` | Never enqueued; safe to retry deliberately with backoff. |
 | Enqueued dispatch reply timed out | terminal 303, code 6007, `domain timeout: request outcome unknown, do not blindly retry` | Domain may still execute; indeterminate. No blind retry. |
-| Worker's outbound queue full | terminal 303, code 6005 | The call was not given to the worker, which keeps its session and its other calls. Safe to retry with backoff. |
+| Outbound queue of every worker that could take the call is full | terminal 303, code 6005 | The call was not given to a worker. Safe to retry with backoff. |
 | Domain unavailable at dispatch | terminal 303, code 6006, `domain unavailable: request could not be completed` | Actor may have partially applied the request; treat as indeterminate. |
 | Domain decoded the REQUEST but rejected it | terminal 303, domain-specific RPC code and message (for example 6051, `No workers registered for route`) | One terminal rejection; retry only if that code and the application operation permit it. |
 | REQUEST fits the message size limit, but its delivery to a worker would not | terminal 303, code 6008, `RPC request with its remaining budget exceeds the message size limit` | Never delivered to a worker (effect not applied). Send a smaller body, or state a budget. |
 | Broker failed while handling calls of this route family | terminal 303, code 6006, `RPC handling failed for this route family; the call may have run` | Every waiting call of the family ends this way; a worker may have run it. Indeterminate. |
+
+A call that a worker's full outbound queue cannot take goes to the next worker
+with free credit. If the other workers of the route are only out of credit, the
+call waits for them. The worker keeps its session and its other calls. The
+broker gives its calls to other workers until it sends a RESPONSE or a cleanup
+acknowledgment, or until the next timeout sweep, at most 250 ms later. A worker
+that is offered calls for a whole RPC timeout and neither takes nor answers one
+has stopped reading, and the broker closes its connection.
 
 A REQUEST with a readable UUID whose payload cannot be decoded receives
 terminal 303/code 6008. When the payload decodes and only its route is wrong

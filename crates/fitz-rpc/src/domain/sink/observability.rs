@@ -142,6 +142,7 @@ impl RpcFamilyRuntime<'_> {
     }
 
     pub(super) fn expire_timed_out_requests_at(&mut self, now: Instant) {
+        let offer_again = self.core.state.stop_passing_over(self.core.family);
         let cancellation_grace_period = self.core.cancellation_grace_period;
         let router = &self.core.router;
         let timeout_result = self.core.state.expire_timed_out_with_grace(
@@ -157,6 +158,9 @@ impl RpcFamilyRuntime<'_> {
             && timeout_result.cancellations.is_empty()
             && timeout_result.close_worker_sessions.is_empty()
         {
+            if offer_again {
+                self.dispatch_queued_requests_for_family(self.core.family);
+            }
             return;
         }
 
@@ -182,7 +186,7 @@ impl RpcFamilyRuntime<'_> {
             );
         }
         self.schedule_admin_snapshot(false);
-        if timeout_result.removed_pending > 0 {
+        if offer_again || timeout_result.removed_pending > 0 {
             self.dispatch_all_queued_requests();
         }
 

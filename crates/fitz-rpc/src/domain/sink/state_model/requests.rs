@@ -128,6 +128,14 @@ impl RpcPendingRequest {
         pending
     }
 
+    /// Hands a call that no worker has received yet to another registration.
+    pub(in crate::domain::sink) fn assign_to(&mut self, registration: &RpcWorkerDispatch) {
+        self.dispatch_info.registration_id = registration.registration_id;
+        self.worker_addr = registration.addr.clone();
+        self.worker_session_id = registration.session_id;
+        self.supports_cancellation = registration.supports_cancellation;
+    }
+
     pub(in crate::domain::sink) fn dispatch_info(&self) -> RpcPendingDispatchInfo {
         self.dispatch_info.clone()
     }

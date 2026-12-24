@@ -8,7 +8,7 @@
 use super::state_model::RPC_MSG_TYPE_REQUEST;
 use super::state_model::{
     RpcDeliveryOutcome as DeliveryOutcome, RpcFamilyRuntime, RpcPendingErrorDelivery,
-    RpcPendingRequest, RpcQueuedDispatch, RpcRequestRejection, RpcWorkerDispatch,
+    RpcPendingRequest, RpcQueuedDispatch, RpcReassignment, RpcRequestRejection, RpcWorkerDispatch,
     RPC_BACKPRESSURE_ERROR, RPC_DUPLICATE_CORRELATION_ERROR, RPC_NO_WORKERS_ERROR,
     RPC_REQUEST_TOO_LARGE_ERROR, RPC_WORKER_NOT_FOUND_ERROR,
 };
@@ -18,8 +18,21 @@ use crate::domain::RpcWorkerRequestDelivery;
 #[cfg(test)]
 use crate::wire::frame_context::FrameContext;
 use fitz_core::runtime::routing::session_inbox_address;
-use fitz_core::runtime::{DeliveryError, Envelope};
+use fitz_core::runtime::{DeliveryError, Envelope, RouteError};
 use std::time::Instant;
+
+/// What became of a call that was offered to the workers of its route.
+enum CallOffer {
+    /// `worker` took the call, or is the last one it could be offered to.
+    Settled {
+        worker: RpcWorkerDispatch,
+        result: Result<(), RouteError>,
+        /// Waiting calls may be offered to `worker` again.
+        recovered: bool,
+    },
+    /// The call waits for a worker that is out of credit.
+    Waiting,
+}
 
 struct RejectionSpec {
     metric: &'static str,
@@ -164,7 +177,7 @@ impl RpcFamilyRuntime<'_> {
                 envelope,
                 meta,
                 request,
-                &registration,
+                registration,
                 live_request_count,
                 expires_at,
             ),
@@ -239,7 +252,7 @@ impl RpcFamilyRuntime<'_> {
         envelope: &Envelope,
         meta: &fitz_core::runtime::ClientFrameMeta,
         req: RpcRequest,
-        worker: &RpcWorkerDispatch,
+        worker: RpcWorkerDispatch,
         live_request_count: usize,
         expires_at: Instant,
     ) -> DeliveryOutcome {
@@ -254,12 +267,20 @@ impl RpcFamilyRuntime<'_> {
 
         let metrics_enabled = self.core.metrics.is_some();
         let request_forward_start = metrics_enabled.then(Instant::now);
-        let forward_result = self.forward_request_to_worker(&req, worker, expires_at);
+        let offer = self.offer_call(&req, worker, expires_at);
         if let Some(request_forward_start) = request_forward_start {
             self.histogram_observe_elapsed_us("rpc_request_forward_us", request_forward_start);
         }
+        let CallOffer::Settled {
+            worker,
+            result,
+            recovered,
+        } = offer
+        else {
+            return (None, None, false);
+        };
 
-        match forward_result {
+        match result {
             Ok(()) => {
                 self.counter_inc("rpc_requests_dispatched_total");
                 tracing::debug!(
@@ -268,31 +289,30 @@ impl RpcFamilyRuntime<'_> {
                     route = req.route.as_str(),
                     "Request forwarded to worker"
                 );
+                if recovered {
+                    self.dispatch_queued_requests_for_family(meta.route_family);
+                }
                 (None, Some(false), false)
             }
             Err(
-                fitz_core::runtime::RouteError::RouteNotFound(_)
-                | fitz_core::runtime::RouteError::DeliveryFailed(
+                RouteError::RouteNotFound(_)
+                | RouteError::DeliveryFailed(
                     _,
                     DeliveryError::ActorStopped
                     | DeliveryError::Timeout
                     | DeliveryError::SinkPanicked,
                 ),
             ) => self.handle_disconnected_worker_dispatch(envelope, meta, req, worker.session_id),
-            Err(fitz_core::runtime::RouteError::DeliveryFailed(
-                _,
-                DeliveryError::InvalidPayload { .. },
-            )) => {
+            Err(RouteError::DeliveryFailed(_, DeliveryError::InvalidPayload { .. })) => {
                 // The worker is healthy; only this call does not fit its session.
                 self.counter_inc("rpc_request_forward_errors_total");
                 self.remove_pending_request_for_family(meta.route_family, &req.correlation_id);
                 self.reject_with_spec(envelope, meta, &req, RpcRequestRejection::TooLarge)
             }
-            Err(fitz_core::runtime::RouteError::DeliveryFailed(
-                _,
-                DeliveryError::UnsupportedPayload,
-            )) => self.handle_worker_contract_dispatch_failure(envelope, meta, req),
-            Err(fitz_core::runtime::RouteError::DeliveryFailed(
+            Err(RouteError::DeliveryFailed(_, DeliveryError::UnsupportedPayload)) => {
+                self.handle_worker_contract_dispatch_failure(envelope, meta, req)
+            }
+            Err(RouteError::DeliveryFailed(
                 _,
                 DeliveryError::MailboxFull { .. } | DeliveryError::HighLaneFull { .. },
             )) => self.handle_backpressured_worker_dispatch(envelope, meta, req),
@@ -408,12 +428,81 @@ impl RpcFamilyRuntime<'_> {
         start.elapsed().as_micros().try_into().unwrap_or(u64::MAX)
     }
 
+    /// Offers a call to `worker`, and to the next one as long as sessions
+    /// refuse it because their outbound queue is full.
+    fn offer_call(
+        &mut self,
+        req: &RpcRequest,
+        mut worker: RpcWorkerDispatch,
+        expires_at: Instant,
+    ) -> CallOffer {
+        let family = *worker.addr.family();
+        let mut refused_by = Vec::new();
+        loop {
+            let result = self.forward_request_to_worker(req, &worker, expires_at);
+            if !matches!(
+                result,
+                Err(RouteError::DeliveryFailed(
+                    _,
+                    DeliveryError::MailboxFull { .. } | DeliveryError::HighLaneFull { .. },
+                ))
+            ) {
+                let recovered =
+                    result.is_ok() && self.core.state.clear_refusals(family, worker.session_id);
+                return CallOffer::Settled {
+                    worker,
+                    result,
+                    recovered,
+                };
+            }
+            refused_by.push(worker.session_id);
+            self.note_refusal(family, worker.session_id);
+            match self
+                .core
+                .state
+                .reassign_refused_call(family, req, &refused_by)
+            {
+                Some(RpcReassignment::Worker(next)) => worker = next,
+                Some(RpcReassignment::Waiting) => return CallOffer::Waiting,
+                None => {
+                    return CallOffer::Settled {
+                        worker,
+                        result,
+                        recovered: false,
+                    }
+                }
+            }
+        }
+    }
+
+    /// Passes over a session whose outbound queue is full. One that takes and
+    /// answers no call for a whole call timeout has stopped reading. It is
+    /// closed, because it would otherwise hold its queued bytes forever.
+    fn note_refusal(
+        &mut self,
+        family: fitz_core::runtime::routing::RouteFamily,
+        worker_session_id: u64,
+    ) {
+        let limit = self.core.request_timeout;
+        if self
+            .core
+            .state
+            .record_refusal(worker_session_id, Instant::now(), limit)
+        {
+            self.request_worker_session_close(
+                family,
+                worker_session_id,
+                "RPC worker took no call for a whole call timeout",
+            );
+        }
+    }
+
     pub(super) fn forward_request_to_worker(
         &mut self,
         req: &crate::domain::protocol::RpcRequest,
         worker: &RpcWorkerDispatch,
         expires_at: Instant,
-    ) -> Result<(), fitz_core::runtime::RouteError> {
+    ) -> Result<(), RouteError> {
         #[cfg(not(test))]
         let original_correlation_id = req.correlation_id;
         let mut worker_request = req.clone();
@@ -489,7 +578,7 @@ impl RpcFamilyRuntime<'_> {
             let Some(dispatch) = next_dispatch else {
                 break;
             };
-            self.forward_queued_dispatch(&dispatch);
+            self.forward_queued_dispatch(dispatch);
             snapshot_dirty = true;
         }
         if snapshot_dirty {
@@ -497,23 +586,31 @@ impl RpcFamilyRuntime<'_> {
         }
     }
 
-    pub(super) fn forward_queued_dispatch(&mut self, dispatch: &RpcQueuedDispatch) {
-        if self.finish_expired_undispatched_request(&dispatch.request, dispatch.expires_at) {
+    pub(super) fn forward_queued_dispatch(&mut self, dispatch: RpcQueuedDispatch) {
+        let RpcQueuedDispatch {
+            request,
+            registration,
+            live_request_count,
+            expires_at,
+        } = dispatch;
+        if self.finish_expired_undispatched_request(&request, expires_at) {
             return;
         }
-        self.gauge_set("rpc_pending_requests", dispatch.live_request_count as u64);
+        self.gauge_set("rpc_pending_requests", live_request_count as u64);
+        let family = *registration.addr.family();
 
-        match self.forward_request_to_worker(
-            &dispatch.request,
-            &dispatch.registration,
-            dispatch.expires_at,
-        ) {
+        let CallOffer::Settled { worker, result, .. } =
+            self.offer_call(&request, registration, expires_at)
+        else {
+            return;
+        };
+        match result {
             Ok(()) => {
                 self.counter_inc("rpc_requests_dispatched_total");
             }
             Err(
-                fitz_core::runtime::RouteError::RouteNotFound(_)
-                | fitz_core::runtime::RouteError::DeliveryFailed(
+                RouteError::RouteNotFound(_)
+                | RouteError::DeliveryFailed(
                     _,
                     DeliveryError::ActorStopped
                     | DeliveryError::Timeout
@@ -521,40 +618,38 @@ impl RpcFamilyRuntime<'_> {
                 ),
             ) => {
                 self.counter_inc("rpc_request_forward_errors_total");
-                let cleanup_result = self.apply_session_cleanup(dispatch.registration.session_id);
+                let cleanup_result = self.apply_session_cleanup(worker.session_id);
                 self.forward_worker_disconnect_errors(cleanup_result.disconnect_deliveries);
             }
-            Err(fitz_core::runtime::RouteError::DeliveryFailed(
-                _,
-                DeliveryError::UnsupportedPayload,
-            )) => self.fail_queued_dispatch(
-                dispatch,
-                crate::wire::error_codes::rpc::ERR_BACKEND_ERROR,
-                "worker dispatch contract failure",
-                "rpc_backend_errors_forwarded_total",
-                "rpc_backend_errors_dropped_total",
-            ),
-            Err(fitz_core::runtime::RouteError::DeliveryFailed(
-                _,
-                DeliveryError::InvalidPayload { .. },
-            )) => {
+            Err(RouteError::DeliveryFailed(_, DeliveryError::UnsupportedPayload)) => self
+                .fail_queued_dispatch(
+                    family,
+                    request.correlation_id,
+                    crate::wire::error_codes::rpc::ERR_BACKEND_ERROR,
+                    "worker dispatch contract failure",
+                    "rpc_backend_errors_forwarded_total",
+                    "rpc_backend_errors_dropped_total",
+                ),
+            Err(RouteError::DeliveryFailed(_, DeliveryError::InvalidPayload { .. })) => {
                 let spec = &REJECTION_SPECS[RpcRequestRejection::TooLarge as usize];
                 self.counter_inc(spec.metric);
                 self.fail_queued_dispatch(
-                    dispatch,
+                    family,
+                    request.correlation_id,
                     spec.error_code,
                     spec.message,
                     "rpc_too_large_errors_forwarded_total",
                     "rpc_too_large_errors_dropped_total",
                 );
             }
-            Err(fitz_core::runtime::RouteError::DeliveryFailed(
+            Err(RouteError::DeliveryFailed(
                 _,
                 DeliveryError::MailboxFull { .. } | DeliveryError::HighLaneFull { .. },
             )) => {
                 self.counter_inc(RPC_BACKPRESSURE_REJECTS_METRIC);
                 self.fail_queued_dispatch(
-                    dispatch,
+                    family,
+                    request.correlation_id,
                     crate::wire::error_codes::rpc::ERR_BUSY,
                     RPC_BACKPRESSURE_ERROR,
                     "rpc_backpressure_errors_forwarded_total",
@@ -568,18 +663,16 @@ impl RpcFamilyRuntime<'_> {
     /// registration and gets the slot back.
     fn fail_queued_dispatch(
         &mut self,
-        dispatch: &RpcQueuedDispatch,
+        family: fitz_core::runtime::routing::RouteFamily,
+        correlation_id: uuid::Uuid,
         error_code: u16,
         error_message: &'static str,
         forwarded_counter: &str,
         dropped_counter: &str,
     ) {
         self.counter_inc("rpc_request_forward_errors_total");
-        let correlation_id = dispatch.request.correlation_id;
-        let Some((pending, _)) = self.remove_pending_request_for_family(
-            *dispatch.registration.addr.family(),
-            &correlation_id,
-        ) else {
+        let Some((pending, _)) = self.remove_pending_request_for_family(family, &correlation_id)
+        else {
             return;
         };
         let Some(caller_inbox_addr) = pending.dispatch_info.caller_inbox_addr else {

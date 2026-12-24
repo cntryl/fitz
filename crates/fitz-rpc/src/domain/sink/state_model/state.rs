@@ -219,14 +219,18 @@ impl RpcState {
     }
 
     fn has_available_registration(&self, family: RouteFamily, route: &Route) -> bool {
-        self.available_registration(family, route).is_some()
+        self.available_registration(family, route, &[]).is_some()
     }
 
     /// Selects the next available registration using the route's rotation cursor.
+    ///
+    /// A session that is passed over is selected only when every session of the
+    /// route is. `refused_by` lists the sessions that already refused the call.
     fn available_registration(
         &self,
         family: RouteFamily,
         route: &Route,
+        refused_by: &[u64],
     ) -> Option<(usize, RpcRegistrationId)> {
         let route_state = self.routes.get(&(family, route.clone()))?;
         let registration_ids = route_state.registration_ids();
@@ -234,15 +238,42 @@ impl RpcState {
         if registration_count == 0 {
             return None;
         }
+        let all_passed_over = !self.has_receptive_registration(route_state);
         let start = route_state.next_registration_index() % registration_count;
         (0..registration_count).find_map(|offset| {
             let index = (start + offset) % registration_count;
             let registration_id = registration_ids[index];
-            self.registrations
+            (self
+                .registrations
                 .get(registration_id)
-                .is_some_and(RpcWorker::is_available)
-                .then_some((index, registration_id))
+                .is_some_and(|worker| {
+                    worker.is_available() && !refused_by.contains(&worker.session_id)
+                })
+                && (all_passed_over || !self.registrations.is_passed_over(registration_id)))
+            .then_some((index, registration_id))
         })
+    }
+
+    /// Whether a session serves the route that is not passed over, even if it
+    /// is out of credit.
+    fn has_receptive_registration(&self, route_state: &RpcRouteState) -> bool {
+        route_state
+            .registration_ids()
+            .iter()
+            .any(|registration_id| !self.registrations.is_passed_over(*registration_id))
+    }
+
+    /// Selects a registration for a call that waits in the route's queue.
+    ///
+    /// Waiting calls are never offered to a session that is passed over: it
+    /// would refuse them one after the other.
+    fn registration_for_waiting_call(
+        &self,
+        family: RouteFamily,
+        route: &Route,
+    ) -> Option<(usize, RpcRegistrationId)> {
+        self.available_registration(family, route, &[])
+            .filter(|(_, registration_id)| !self.registrations.is_passed_over(*registration_id))
     }
 
     /// Claims one registration credit and advances fairness only after selection.
@@ -252,8 +283,26 @@ impl RpcState {
         route: &Route,
     ) -> Option<RpcWorkerDispatch> {
         self.ensure_route_state_for_family(family, route);
-        let (registration_index, registration_id) = self.available_registration(family, route)?;
+        let selected = self.available_registration(family, route, &[])?;
+        Some(self.claim_selected(family, route, selected))
+    }
 
+    /// As [`Self::claim_registration`], for a call that waits in the queue.
+    pub(super) fn claim_registration_for_waiting_call(
+        &mut self,
+        family: RouteFamily,
+        route: &Route,
+    ) -> Option<RpcWorkerDispatch> {
+        let selected = self.registration_for_waiting_call(family, route)?;
+        Some(self.claim_selected(family, route, selected))
+    }
+
+    fn claim_selected(
+        &mut self,
+        family: RouteFamily,
+        route: &Route,
+        (registration_index, registration_id): (usize, RpcRegistrationId),
+    ) -> RpcWorkerDispatch {
         let registration = self
             .registrations
             .get_mut(registration_id)
@@ -262,7 +311,7 @@ impl RpcState {
         let dispatch = registration.dispatch_view();
         self.ensure_route_state_for_family(family, route)
             .advance_registration_cursor(registration_index);
-        Some(dispatch)
+        dispatch
     }
 
     fn remove_registration_from_routes(&mut self, registration_id: RpcRegistrationId) {
@@ -282,7 +331,7 @@ impl RpcState {
             .routes
             .get(&(family, route.clone()))
             .is_some_and(RpcRouteState::has_queued_requests)
-            && self.has_available_registration(family, route);
+            && self.registration_for_waiting_call(family, route).is_some();
         if !eligible {
             return;
         }
@@ -738,3 +787,5 @@ impl RpcState {
 mod test_api;
 
 mod cancellation;
+mod refusal;
+pub(in crate::domain::sink) use refusal::RpcReassignment;

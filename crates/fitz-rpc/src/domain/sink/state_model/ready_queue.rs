@@ -88,7 +88,7 @@ impl RpcState {
         {
             return None;
         }
-        let registration = self.claim_registration(family, route)?;
+        let registration = self.claim_registration_for_waiting_call(family, route)?;
         if let Some(route_state) = self.routes.get_mut(&(family, route.clone())) {
             route_state.clear_ready();
         }

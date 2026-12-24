@@ -114,6 +114,7 @@ impl RpcFamilyRuntime<'_> {
         meta: &fitz_core::runtime::ClientFrameMeta,
         correlation_id: Uuid,
     ) {
+        self.note_worker_progress(meta.route_family, meta.session_id);
         match self.core.state.acknowledge_cancellation(
             meta.route_family,
             &correlation_id,
@@ -162,6 +163,14 @@ impl RpcFamilyRuntime<'_> {
             }
         }
         Some(ended)
+    }
+
+    /// A worker that answers reads its queue, so waiting calls may be offered to
+    /// it again.
+    pub(super) fn note_worker_progress(&mut self, family: RouteFamily, worker_session_id: u64) {
+        if self.core.state.clear_refusals(family, worker_session_id) {
+            self.dispatch_queued_requests_for_family(family);
+        }
     }
 
     /// Accounts for one call that just left the pending table and lets a

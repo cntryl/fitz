@@ -1,6 +1,6 @@
 use super::{
-    BTreeMap, FxBuildHasher, HashMap, HashSet, Route, RouteAddress, RouteFamily, RpcFastMap,
-    RpcRegistrationId, RpcWorker, RpcWorkerKey, RpcWorkerRegistration,
+    BTreeMap, Duration, FxBuildHasher, HashMap, HashSet, Instant, Route, RouteAddress, RouteFamily,
+    RpcFastMap, RpcRegistrationId, RpcWorker, RpcWorkerKey, RpcWorkerRegistration,
 };
 use fitz_core::runtime::subscriptions::{SubscriptionId, SubscriptionIndex};
 
@@ -13,6 +13,7 @@ pub(in crate::domain::sink) struct RegistrationTable {
     wildcard_routes: SubscriptionIndex,
     by_session: HashMap<u64, HashSet<RpcWorkerKey>>,
     session_counts: HashMap<u64, SessionRegistrationCount>,
+    refusals: HashMap<u64, Refusal>,
     next_id: RpcRegistrationId,
 }
 
@@ -20,6 +21,15 @@ pub(in crate::domain::sink) struct RegistrationTable {
 struct SessionRegistrationCount {
     total: usize,
     wildcard: usize,
+}
+
+/// A session that did not take a call because its outbound queue was full.
+struct Refusal {
+    /// When the unbroken run of refusals began.
+    since: Instant,
+    last: Instant,
+    /// Whether calls go to other sessions first.
+    passed_over: bool,
 }
 
 impl RegistrationTable {
@@ -31,6 +41,7 @@ impl RegistrationTable {
             wildcard_routes: SubscriptionIndex::new(),
             by_session: HashMap::new(),
             session_counts: HashMap::new(),
+            refusals: HashMap::new(),
             next_id: 1,
         }
     }
@@ -164,6 +175,57 @@ impl RegistrationTable {
         (!was_available && registration.is_available()).then_some(*registration.addr.family())
     }
 
+    /// Notes that a session refused a call and passes it over from now on.
+    /// Returns whether it has refused every call for at least `limit`.
+    pub(in crate::domain::sink) fn record_refusal(
+        &mut self,
+        session_id: u64,
+        now: Instant,
+        limit: Duration,
+    ) -> bool {
+        let refusal = self.refusals.entry(session_id).or_insert(Refusal {
+            since: now,
+            last: now,
+            passed_over: true,
+        });
+        // Nobody asked for so long that the queue may have been empty between.
+        if now.saturating_duration_since(refusal.last) > limit {
+            refusal.since = now;
+        }
+        refusal.last = now;
+        refusal.passed_over = true;
+        now.saturating_duration_since(refusal.since) >= limit
+    }
+
+    /// Forgets the refusals of a session that took or answered a call. Returns
+    /// whether it was passed over.
+    pub(in crate::domain::sink) fn clear_refusals(&mut self, session_id: u64) -> bool {
+        self.refusals
+            .remove(&session_id)
+            .is_some_and(|refusal| refusal.passed_over)
+    }
+
+    /// Lets every session be offered calls again. Returns whether any was
+    /// passed over.
+    pub(in crate::domain::sink) fn stop_passing_over(&mut self) -> bool {
+        let mut changed = false;
+        for refusal in self.refusals.values_mut() {
+            changed |= std::mem::take(&mut refusal.passed_over);
+        }
+        changed
+    }
+
+    pub(in crate::domain::sink) fn is_passed_over(
+        &self,
+        registration_id: RpcRegistrationId,
+    ) -> bool {
+        !self.refusals.is_empty()
+            && self
+                .get(registration_id)
+                .and_then(|registration| self.refusals.get(&registration.session_id))
+                .is_some_and(|refusal| refusal.passed_over)
+    }
+
     pub(in crate::domain::sink) fn insert(
         &mut self,
         key: RpcWorkerKey,
@@ -242,6 +304,7 @@ impl RegistrationTable {
             keys.remove(key);
             if keys.is_empty() {
                 self.by_session.remove(&session_id);
+                self.refusals.remove(&session_id);
             }
         }
         if let Some(counts) = self.session_counts.get_mut(&session_id) {
