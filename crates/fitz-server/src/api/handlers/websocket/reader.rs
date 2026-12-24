@@ -118,12 +118,12 @@ mod tests {
 
         // Act
         read_frames(&mut receiver, context).await.expect("read");
-        let received = queued.recv().await.expect("queued frame");
+        let frame = queued.recv().await.expect("queued frame");
         let taken = sink.unfinished_frames_since();
         drop(sink.begin_frame());
         let ended = sink.unfinished_frames_since();
 
         // Assert
-        assert_eq!([taken, ended], [Some(received.received_at), None]);
+        assert_eq!([taken, ended], [Some(frame.received_at), None]);
     }
 }
