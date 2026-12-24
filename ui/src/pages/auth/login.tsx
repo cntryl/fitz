@@ -214,7 +214,7 @@ export default function Login() {
     },
   );
 
-  const checkingOptions = currentSession.loading;
+  const checkingOptions = currentSession.loading || !confirmed();
   if (checkingOptions || currentSession.error || currentSession.data?.oidcEnabled === true) {
     return renderProviderSignIn({
       failed: Boolean(currentSession.error),
