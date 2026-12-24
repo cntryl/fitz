@@ -9,9 +9,10 @@ use super::{
     ScoredHotspot, StreamInfo, StreamLatencyBuckets,
 };
 
+/// Only read-write transactions hold a resource, so only they are a hotspot.
 pub(crate) fn analyze_kv(transactions: &[KvTransaction], now: DateTime<Utc>) -> DomainAnalysis {
     let mut grouped: HashMap<(String, String, String), Vec<&KvTransaction>> = HashMap::new();
-    for tx in transactions {
+    for tx in transactions.iter().filter(|tx| tx.is_read_write()) {
         grouped
             .entry((tx.realm.clone(), tx.area.clone(), tx.resource.clone()))
             .or_default()

@@ -79,7 +79,7 @@ impl AdminReadModel {
             .collect()
     }
 
-    /// Up to `limit` transactions in resource order, from one family or all.
+    /// Up to `limit` transactions, from one family or all.
     pub fn transaction_page(&self, family: Option<u64>, limit: usize) -> Vec<KvTransaction> {
         let start = (
             family.unwrap_or(0),
@@ -120,18 +120,28 @@ impl AdminReadModel {
         resources
     }
 
+    /// Read-write transactions come first, then read-only ones, each in resource
+    /// order. Many readers must not push a writer off a bounded page, because
+    /// diagnostics look for writers there.
     fn rows_from(
         &self,
         start: ResourceIdentity,
         limit: usize,
         within: impl Fn(&ResourceIdentity) -> bool,
     ) -> Vec<KvTransaction> {
-        self.transactions
-            .read()
-            .range(KvTransactionKey::first_on(start)..)
-            .take_while(|(key, _)| within(&key.resource))
+        let transactions = self.transactions.read();
+        let start = KvTransactionKey::first_on(start);
+        let rows = |read_write: bool| {
+            transactions
+                .range(start.clone()..)
+                .take_while(|(key, _)| within(&key.resource))
+                .map(|(_, row)| row)
+                .filter(move |row| row.begun.is_read_write() == read_write)
+        };
+        rows(true)
+            .chain(rows(false))
             .take(limit)
-            .map(|(_, row)| row.read())
+            .map(KvTransactionRow::read)
             .collect()
     }
 }
@@ -211,6 +221,7 @@ fn session_of(mode: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::TxMode;
 
     fn identity(family: u64, resource: &str) -> ResourceIdentity {
         let [realm, area, resource] = ["acme", "app", resource].map(str::to_string);
@@ -252,6 +263,33 @@ mod tests {
         assert_eq!(family, [1, 2, 3]);
         assert_eq!(limited, [1, 2]);
         assert_eq!(resource, [1, 2]);
+    }
+
+    #[test]
+    fn should_keep_a_writer_on_the_page_when_readers_fill_it() {
+        // Arrange
+        let model = model(&[(1, "a", 9)]);
+        for session_id in 1..=3 {
+            let key = KvTransactionKey {
+                resource: identity(1, "a"),
+                session_id,
+                tx_id: 1,
+            };
+            let reader = KvTransaction::begun(&key, TxMode::ReadOnly);
+            model.upsert_kv_transaction(reader);
+        }
+
+        // Act
+        let pages = [
+            model.transaction_page(None, 2),
+            model.transactions_on(&identity(1, "a"), 2),
+        ];
+
+        // Assert
+        for page in pages {
+            let modes: Vec<_> = page.iter().map(|row| row.mode.as_str()).collect();
+            assert_eq!(modes, ["session:9:readwrite", "session:1:readonly"]);
+        }
     }
 
     #[test]

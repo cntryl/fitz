@@ -17,14 +17,14 @@ pub fn kv_detail(
     path: &ResourcePath<'_>,
     family: Option<u64>,
 ) -> Result<KvResourceDetail, String> {
-    let transactions = runtime
+    let transactions: Vec<_> = runtime
         .kv_list_transactions(Some(path.realm))
         .into_iter()
         .filter(|tx| {
             matches_family(family, tx.route_family)
                 && path.matches(&tx.realm, &tx.area, &tx.resource)
         })
-        .count();
+        .collect();
     let inventory = if let Some(family) = family {
         runtime.kv_inventory_resource(family, path.realm, path.area, path.resource)?
     } else {
@@ -66,14 +66,14 @@ pub fn kv_detail(
                     .iter()
                     .map(|entry| entry.write_latency_p95_ms)
                     .fold(0.0, f64::max),
-                transactions_active: transactions,
+                transactions_active: transactions.len(),
             })
         }
     };
     Ok(KvResourceDetail::from_inventory(
         path,
         inventory,
-        transactions,
+        &transactions,
     ))
 }
 
@@ -482,7 +482,7 @@ pub(crate) fn build_resource_comparison(
 
 pub(crate) fn kv_comparison_metrics(detail: &KvResourceDetail) -> ResourceComparisonMetrics {
     ResourceComparisonMetrics {
-        backlog: Some(detail.transactions_active),
+        backlog: Some(detail.diagnostics.waiter_count),
         inflight: None,
         ready: None,
         delayed: None,

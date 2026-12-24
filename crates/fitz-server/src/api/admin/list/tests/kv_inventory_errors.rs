@@ -5,7 +5,7 @@ use crate::domains::kv::{KvMessage, KvResourceScope, KvResponse, TxMode};
 use crate::testkit::domain_internals::kv::KvActor;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-fn write(actor: &mut KvActor, resource: &str, keys: std::ops::Range<u32>) {
+pub(super) fn write(actor: &mut KvActor, resource: &str, keys: std::ops::Range<u32>) {
     let scope = KvResourceScope::new(
         crate::runtime::routing::RouteFamily::new(1),
         "acme",

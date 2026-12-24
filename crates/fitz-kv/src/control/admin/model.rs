@@ -59,6 +59,13 @@ impl KvTransaction {
         }
     }
 
+    /// Whether the transaction can write, and so holds its resource against
+    /// other writers and DROP. Read-only transactions block nobody.
+    #[must_use]
+    pub fn is_read_write(&self) -> bool {
+        self.mode.rsplit(':').next() == Some("readwrite")
+    }
+
     /// A read-write transaction with fixed figures, for fixtures.
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
