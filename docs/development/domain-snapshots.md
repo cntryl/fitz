@@ -69,6 +69,14 @@ later batch fail, so quiesce writers to the destination scope when restoring
 an artifact. The response reports completed resources and the record
 count committed in the resource that failed. Earlier successful batches stay committed.
 
+An append session on a restored resource, opened before the restore or between
+two batches, stays open. It never holds back restored events: READ, LAST and
+GET_METADATA answer with them. A session that had appended before a batch was
+committed gets `2050` (concurrency conflict) on COMMIT, so it cannot overwrite
+or reorder them; the client rolls it back. A session that had not appended yet
+must pass the new end of the resource as the `expected_offset` of its first
+APPEND. A batch fails if a session committed to the resource before it.
+
 Restore appends the events as new ones. Replay assigns new offsets, and
 `created_at` becomes the time of the restore, because the artifact does not
 hold the original one. An event with a time to live starts it again. An

@@ -158,6 +158,11 @@ need an update. Storage failures still answer `2006`.
 
 ## Schedule changes
 
+- CREATE and CREATE_BATCH refuse a `*` inside a route segment, such as `us*rs`,
+  with 7053 `INVALID_TARGET`. Older brokers stored it as part of the name.
+  Schedules that have one keep working and can be cancelled, and sending one
+  again unchanged succeeds. To change it, cancel it and create it under a route
+  without `*`. A batch that changes one is refused as a whole.
 - LIST with a `limit` above 1000 now answers 7008 `BAD_REQUEST`, as documented.
   It used to answer 7052 `DEFINITION_LIMIT`, which is now reserved.
 - CREATE counts the exact size of the LIST page a definition needs. Definitions

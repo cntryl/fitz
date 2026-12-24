@@ -354,6 +354,8 @@ impl StreamFamilyState {
     ) -> StreamCommitOutcome {
         match commit_result {
             Ok(commit) => {
+                // Storage takes writes, so compaction need not wait any longer.
+                self.tick_recovery.end_compaction_pause();
                 self.session_owners.remove(session_id);
                 self.actors.remove(&owner.key);
                 self.counter_inc("fitz_stream_append_sessions_ended_total");

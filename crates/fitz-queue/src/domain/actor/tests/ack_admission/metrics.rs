@@ -193,12 +193,13 @@ fn should_not_count_unclassified_commit_errors_as_admission_pressure() {
             let stored_before = stored_rows(&actor);
             let before = admission_counters();
             let errors = [
-                cntryl_midge::MidgeError::Timeout("commit outcome unknown".into()),
                 cntryl_midge::MidgeError::WriteConflict("record changed".into()),
                 cntryl_midge::MidgeError::WriteStall("post-write durability is stalled".into()),
                 cntryl_midge::MidgeError::WriteStall(
                     "column family 2 has no free L0 slot (15/14)".into(),
                 ),
+                // Last, because the actor takes no request after it.
+                cntryl_midge::MidgeError::Timeout("commit outcome unknown".into()),
             ];
 
             // Act
@@ -211,8 +212,8 @@ fn should_not_count_unclassified_commit_errors_as_admission_pressure() {
                 .collect();
 
             // Assert
-            assert!(matches!(responses[0], QueueResponse::Timeout { .. }));
-            assert!(responses[1..]
+            assert!(matches!(responses[3], QueueResponse::Timeout { .. }));
+            assert!(responses[..3]
                 .iter()
                 .all(|response| matches!(response, QueueResponse::Error { .. })));
             assert_eq!(admission_counters(), before);

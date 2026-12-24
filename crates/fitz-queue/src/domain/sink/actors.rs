@@ -1,7 +1,14 @@
 //! Per-queue warm actor lifecycle: lookup, idle sweep, fast flush, dead-letter ops.
 
-use super::model::{QueueFamilyState, QUEUE_ACTOR_IDLE_TTL, QUEUE_IDLE_SWEEP_BATCH_SIZE};
-use std::collections::HashSet;
+use super::actor_registry::QueueAccessError;
+use super::model::{
+    QueueFamilyState, StoredQueues, QUEUE_ACTOR_IDLE_TTL, QUEUE_DUE_BATCH_SIZE,
+    QUEUE_IDLE_SWEEP_BATCH_SIZE,
+};
+use super::QueueDeadLetterError;
+use crate::domain::protocol::UNSETTLED_WRITE;
+use crate::domain::{MessageId, QueueActor, QueueKey};
+use std::sync::Arc;
 use std::time::Instant;
 
 impl QueueFamilyState {
@@ -27,29 +34,16 @@ impl QueueFamilyState {
         )
     }
 
-    pub(super) fn matching_queue_keys(
-        &mut self,
-        family: fitz_core::runtime::routing::RouteFamily,
-        pattern: &fitz_core::runtime::matcher::Pattern,
-    ) -> Vec<crate::domain::QueueKey> {
-        self.reservation_book.matching_keys(family, pattern)
-    }
-
-    pub(super) fn matching_queue_key_count(
-        &mut self,
-        family: fitz_core::runtime::routing::RouteFamily,
-        pattern: &fitz_core::runtime::matcher::Pattern,
-    ) -> usize {
-        self.reservation_book.matching_key_count(family, pattern)
-    }
-
-    pub(super) fn inventory_existing_queue_keys(
+    /// Summarize every queue with stored messages, one header at a time.
+    pub(super) fn inventory_stored_queues(
         store: &crate::domain::actor::recovery_store::QueueStore,
-    ) -> Result<HashSet<crate::domain::QueueKey>, String> {
+    ) -> Result<StoredQueues, String> {
         let families = store
             .family_ids()
             .map_err(|error| format!("list queue inventory families failed: {error:?}"))?;
-        let mut known_queue_keys = HashSet::new();
+        let now_ms =
+            fitz_core::runtime::clock::Clock::now_epoch_ms(&fitz_core::runtime::clock::SystemClock);
+        let mut stored = StoredQueues::new();
 
         for family in families {
             if family == 0 {
@@ -66,46 +60,26 @@ impl QueueFamilyState {
                 })?;
             txn.visit_rows(
                 &format!("queue inventory scan failed: family={family}"),
-                |key, _| {
+                |key, value| {
                     if let Some(queue_key) =
                         crate::domain::QueueActor::queue_key_from_authoritative_storage_key(
                             route_family,
                             key,
                         )
                     {
-                        known_queue_keys.insert(queue_key);
+                        stored
+                            .entry(queue_key)
+                            .or_default()
+                            .add_header(value, now_ms);
                     }
                     Ok(())
                 },
             )?;
         }
 
-        Ok(known_queue_keys)
-    }
-
-    pub(super) fn record_ready_state(
-        &mut self,
-        key: &crate::domain::QueueKey,
-        counts: crate::domain::QueueActorLiveCounts,
-    ) -> Option<super::model::QueueReadyNotification> {
-        let is_ready = counts.ready > 0;
-        let ready_states = &mut self.ready_states;
-        let was_ready = ready_states.get(key).copied().unwrap_or(false);
-
-        if counts.total() == 0 {
-            ready_states.remove(key);
-        } else {
-            ready_states.insert(key.clone(), is_ready);
-        }
-
-        if !was_ready && is_ready {
-            Some(super::model::QueueReadyNotification {
-                family_id: key.family,
-                counts,
-            })
-        } else {
-            None
-        }
+        // Expired messages leave nothing to deliver.
+        stored.retain(|_, summary| summary.counts.total() > 0);
+        Ok(stored)
     }
 
     pub(super) fn sweep_runtime_state_at(&mut self, now: Instant) {
@@ -116,8 +90,9 @@ impl QueueFamilyState {
         {
             panic!("test Queue runtime sweep panic");
         }
-        self.expire_pending_reserves_at(now);
+        self.sweep_pending_reserves_at(now);
         self.sweep_idle_actors_at(now);
+        self.continue_all_initial_notifications();
         self.maybe_cleanup_dedup_at(now);
         self.maybe_flush_dirty_fast_families_at(now);
     }
@@ -266,36 +241,39 @@ impl QueueFamilyState {
 
     pub(super) fn maybe_cleanup_dedup_at(&mut self, now: Instant) {
         if self.maintenance_clock.dedup_sweep_due(now) {
-            self.dedup_store.cleanup();
+            self.dedup_store.cleanup_family(self.route_family.as_u64());
         }
     }
 
-    pub(super) fn with_actor<R, F>(
+    pub(super) fn with_actor<R>(
         &mut self,
-        key: &crate::domain::QueueKey,
-        operation: F,
-    ) -> Result<(R, bool, bool), String>
-    where
-        F: FnOnce(&mut crate::domain::QueueActor) -> R,
-    {
+        key: &QueueKey,
+        operation: impl FnOnce(&mut QueueActor) -> R,
+    ) -> Result<R, QueueAccessError> {
         let response_payload_limit = self.response_payload_limit;
-        let ((result, unknown_outcome), created_actor) =
-            self.actor_registry
-                .with_actor(key, &self.store, &self.dedup_store, |actor| {
-                    actor.response_payload_limit = response_payload_limit;
-                    let result = operation(actor);
-                    (result, actor.storage_outcome_is_unknown())
-                })?;
+        self.actor_registry
+            .with_actor(key, &self.store, &self.dedup_store, |actor| {
+                actor.response_payload_limit = response_payload_limit;
+                operation(actor)
+            })
+    }
 
-        if unknown_outcome {
-            self.actor_registry.remove(key);
-            self.mark_fast_flush_dirty(key.family);
-            self.mark_admin_snapshot_dirty();
-            self.actor_registry
-                .with_actor(key, &self.store, &self.dedup_store, |_| ())?;
+    /// Open the queues again whose unconfirmed writes storage has settled.
+    ///
+    /// This is the only place where a closed family opens. What happened in
+    /// its other queues meanwhile did not reach the workers that wait.
+    fn open_settled_queues(&mut self, now: Instant) {
+        let family_was_closed = self.actor_registry.is_family_closed();
+        let opened = self
+            .actor_registry
+            .open_settled(now, &self.store, &self.dedup_store);
+        if opened {
+            // The late writes landed without being counted.
+            self.mark_operation_dirty();
         }
-
-        Ok((result, created_actor, unknown_outcome))
+        if family_was_closed && !self.actor_registry.is_family_closed() {
+            self.reservation_book.restart_scans();
+        }
     }
 
     pub(super) fn maybe_sweep_idle_actors(&mut self) {
@@ -309,117 +287,87 @@ impl QueueFamilyState {
     }
 
     pub(super) fn sweep_idle_actors_at(&mut self, now: Instant) {
-        let mut changed = false;
-        let mut notifications = Vec::new();
-        let mut removed_keys = Vec::new();
-        let mut empty_removed_keys = Vec::new();
-        let mut dirty_families = HashSet::new();
+        self.open_settled_queues(now);
+        self.run_due_queues(now, QUEUE_DUE_BATCH_SIZE);
         let sweep_keys = self
             .actor_registry
             .take_idle_sweep_batch(QUEUE_IDLE_SWEEP_BATCH_SIZE);
-
         for key in sweep_keys {
-            let (last_used, counts, due_work_changed, unknown_outcome) = {
-                let Some(mut warm_actor) = self.actor_registry.get_mut(&key) else {
-                    continue;
-                };
-                let last_used = warm_actor.last_used;
-                let due_work_changed = warm_actor.actor.process_due_work();
-                let counts = warm_actor.actor.live_counts();
-                let unknown_outcome = warm_actor.actor.storage_outcome_is_unknown();
-                (last_used, counts, due_work_changed, unknown_outcome)
-            };
-            if due_work_changed {
-                changed = true;
-                dirty_families.insert(key.family);
-            }
-
-            let notification = self.record_ready_state(&key, counts);
-            if notification.is_some() || (due_work_changed && counts.ready > 0) {
-                notifications.push((key.clone(), notification));
-            }
-
-            if unknown_outcome {
-                self.actor_registry.remove(&key);
-                dirty_families.insert(key.family);
-                changed = true;
-                match self.actor_registry.with_actor(
-                    &key,
-                    &self.store,
-                    &self.dedup_store,
-                    |actor| actor.live_counts(),
-                ) {
-                    Ok((recovered_counts, _)) => {
-                        if recovered_counts.total() > 0 {
-                            self.reservation_book.insert_key(key.clone());
-                        }
-                        if let Some(notification) = self.record_ready_state(&key, recovered_counts)
-                        {
-                            notifications.push((key, Some(notification)));
-                        }
-                    }
-                    Err(error) => {
-                        self.ready_states.remove(&key);
-                        removed_keys.push(key.clone());
-                        tracing::error!(
-                            queue = ?key,
-                            error_reason = %error,
-                            "Failed to reconstruct queue actor after unknown commit outcome"
-                        );
-                    }
-                }
-                continue;
-            }
-
-            let idle_for = now.saturating_duration_since(last_used);
-            let should_keep =
-                idle_for < QUEUE_ACTOR_IDLE_TTL || counts.delayed > 0 || counts.inflight > 0;
-            if should_keep {
+            if self.actor_registry.is_family_closed() {
                 self.actor_registry.requeue_idle_key(key);
-                continue;
+            } else if self.actor_registry.is_warm(&key) && self.run_due_work(&key) {
+                self.evict_if_idle(key, now);
             }
+        }
+        self.settle_arrivals(now);
+    }
 
-            let removed = self.actor_registry.remove(&key).is_some();
-            if removed {
-                changed = true;
-                removed_keys.push(key.clone());
-                if counts.total() == 0 {
-                    empty_removed_keys.push(key);
+    /// Return due messages of the queues that waited longest, loading those
+    /// that are only stored. The visit of one queue can close the family. The
+    /// others stay due then.
+    pub(super) fn run_due_queues(&mut self, now: Instant, limit: usize) {
+        let due = self.actor_registry.availability.due(now);
+        let due: Vec<_> = due.take(limit).cloned().collect();
+        for key in due {
+            if self.actor_registry.is_family_closed() {
+                return;
+            }
+            self.actor_registry.unlist_due(&key);
+            self.run_due_work(&key);
+        }
+    }
+
+    /// Returns whether the queue could be loaded.
+    fn run_due_work(&mut self, key: &QueueKey) -> bool {
+        // This is no use of the queue, so it does not keep the actor warm.
+        let warm = self
+            .actor_registry
+            .get_mut(key)
+            .map(|mut warm_actor| warm_actor.actor.process_due_work());
+        let changed = match warm {
+            Some(changed) => changed,
+            None => match self.with_actor(key, QueueActor::process_due_work) {
+                Ok(_) => true,
+                Err(error) => {
+                    tracing::error!(
+                        queue = ?key,
+                        error_reason = %error,
+                        "Failed to load a queue with due messages"
+                    );
+                    return false;
                 }
-            } else {
-                self.actor_registry.requeue_idle_key(key);
-            }
-        }
-
-        if !removed_keys.is_empty() {
-            let ready_states = &mut self.ready_states;
-            for key in removed_keys {
-                ready_states.remove(&key);
-            }
-        }
-        if !empty_removed_keys.is_empty() {
-            for key in empty_removed_keys {
-                self.reservation_book.remove_key(&key);
-            }
-        }
-        for family in dirty_families {
-            self.mark_fast_flush_dirty(family);
-        }
+            },
+        };
         if changed {
+            self.mark_fast_flush_dirty(key.family);
             self.mark_admin_snapshot_dirty();
         }
-        for (key, notification) in notifications {
-            self.notify_queue_ready_and_wake_reserves(&key, notification, now);
+        true
+    }
+
+    fn evict_if_idle(&mut self, key: Arc<QueueKey>, now: Instant) {
+        let idle = self.actor_registry.get_mut(&key).is_some_and(|warm_actor| {
+            let counts = warm_actor.actor.live_counts();
+            !warm_actor.actor.storage_outcome_is_unknown()
+                && now.saturating_duration_since(warm_actor.last_used) >= QUEUE_ACTOR_IDLE_TTL
+                && counts.delayed == 0
+                && counts.inflight == 0
+        });
+        if idle {
+            self.actor_registry.evict(&key);
+            self.mark_admin_snapshot_dirty();
+        } else {
+            self.actor_registry.requeue_idle_key(key);
         }
     }
 
     pub(super) fn inspect_dead_letter(
         &mut self,
-        key: &crate::domain::QueueKey,
-        id: crate::domain::MessageId,
+        key: &QueueKey,
+        id: MessageId,
     ) -> Result<Option<crate::domain::projection::QueueDeadLetterSnapshot>, String> {
-        let (result, _, _) = self.with_actor(key, |actor| actor.admin_dead_letter(id))?;
-        result
+        self.with_actor(key, |actor| actor.admin_dead_letter(id))
+            .map_err(|error| error.to_string())?
     }
 
     /// Replays a dead-lettered message back into its queue.
@@ -429,36 +377,10 @@ impl QueueFamilyState {
     /// Returns an error when the warm queue actor cannot be recovered or the replay fails.
     pub(super) fn replay_dead_letter(
         &mut self,
-        key: &crate::domain::QueueKey,
-        id: crate::domain::MessageId,
-    ) -> Result<bool, String> {
-        let ((result, counts), created_actor, reconstructed) = self.with_actor(key, |actor| {
-            let result = actor.replay_dead_letter(id);
-            (result, actor.live_counts())
-        })?;
-        let counts = if reconstructed {
-            self.actor_registry
-                .get(key)
-                .map_or(counts, |warm_actor| warm_actor.actor.live_counts())
-        } else {
-            counts
-        };
-
-        if matches!(result, Ok(true)) {
-            self.mark_fast_flush_dirty(key.family);
-            let notification = self.record_ready_state(key, counts);
-            self.mark_admin_snapshot_dirty();
-            self.notify_queue_ready_and_wake_reserves(key, notification, Instant::now());
-        }
-
-        if created_actor && counts.total() == 0 {
-            self.actor_registry.remove(key);
-            self.ready_states.remove(key);
-            self.reservation_book.remove_key(key);
-            self.mark_admin_snapshot_dirty();
-        }
-
-        result
+        key: &QueueKey,
+        id: MessageId,
+    ) -> Result<bool, QueueDeadLetterError> {
+        self.change_dead_letter(key, |actor| actor.replay_dead_letter(id))
     }
 
     /// Permanently removes a dead-lettered message from its queue.
@@ -468,33 +390,46 @@ impl QueueFamilyState {
     /// Returns an error when the warm queue actor cannot be recovered or the purge fails.
     pub(super) fn purge_dead_letter(
         &mut self,
-        key: &crate::domain::QueueKey,
-        id: crate::domain::MessageId,
-    ) -> Result<bool, String> {
-        let ((result, counts), created_actor, reconstructed) = self.with_actor(key, |actor| {
-            let result = actor.purge_dead_letter(id);
-            (result, actor.live_counts())
-        })?;
-        let counts = if reconstructed {
-            self.actor_registry
-                .get(key)
-                .map_or(counts, |warm_actor| warm_actor.actor.live_counts())
-        } else {
-            counts
-        };
+        key: &QueueKey,
+        id: MessageId,
+    ) -> Result<bool, QueueDeadLetterError> {
+        self.change_dead_letter(key, |actor| actor.purge_dead_letter(id))
+    }
 
+    fn change_dead_letter(
+        &mut self,
+        key: &QueueKey,
+        change: impl FnOnce(&mut QueueActor) -> Result<bool, String>,
+    ) -> Result<bool, QueueDeadLetterError> {
+        let was_warm = self.actor_registry.is_warm(key);
+        let result = self
+            .with_actor(key, |actor| {
+                actor.process_due_work();
+                if actor.storage_outcome_is_unknown() {
+                    let reason = UNSETTLED_WRITE.to_string();
+                    return Err(QueueDeadLetterError::NothingChanged(reason));
+                }
+                change(actor).map_err(|error| {
+                    if !actor.storage_outcome_is_unknown() {
+                        return QueueDeadLetterError::NothingChanged(error);
+                    }
+                    tracing::warn!(
+                        queue = ?key,
+                        error_reason = %error,
+                        "Storage did not confirm a dead-letter change"
+                    );
+                    QueueDeadLetterError::OutcomeUnknown
+                })
+            })
+            .unwrap_or_else(|error| Err(QueueDeadLetterError::NothingChanged(error.to_string())));
         if matches!(result, Ok(true)) {
             self.mark_fast_flush_dirty(key.family);
-            self.mark_admin_snapshot_dirty();
         }
-
-        if created_actor && counts.total() == 0 {
-            self.actor_registry.remove(key);
-            self.ready_states.remove(key);
-            self.reservation_book.remove_key(key);
-            self.mark_admin_snapshot_dirty();
+        if !was_warm && self.actor_registry.counts_of(key).total() == 0 {
+            self.actor_registry.evict(key);
         }
-
+        self.mark_admin_snapshot_dirty();
+        self.settle_arrivals(Instant::now());
         result
     }
 }

@@ -86,6 +86,24 @@ impl StreamActor {
         self.active_session.is_some()
     }
 
+    /// Another writer changed the resource, or may have.
+    pub(crate) fn forget_resource_end(&mut self) {
+        self.next_resource_offset = None;
+    }
+
+    /// Read the end of the resource from storage if it is not known.
+    fn load_resource_end(&mut self) -> Result<(), String> {
+        if self.next_resource_offset.is_none() {
+            self.next_resource_offset = Some(self.store.get_next_resource_offset(
+                self.family_id.as_u64(),
+                &self.realm,
+                &self.area,
+                &self.resource,
+            )?);
+        }
+        Ok(())
+    }
+
     /// # Errors
     ///
     /// Returns an error when a live append session is already active for this
@@ -143,6 +161,14 @@ impl StreamActor {
         discriminator: Option<StreamDiscriminator>,
     ) -> Result<u64, String> {
         self.ensure_session_current(owner_session_id, stream_session_id)?;
+        // The first APPEND of a session is checked against the end.
+        if self
+            .active_session
+            .as_ref()
+            .is_some_and(|session| session.expected_offset.is_none())
+        {
+            self.load_resource_end()?;
+        }
         let session = self
             .active_session
             .as_mut()

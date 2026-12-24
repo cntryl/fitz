@@ -6,7 +6,12 @@ use std::time::{Duration, Instant};
 
 pub(super) enum QueueMutationError {
     Preparation(String),
-    Storage { message: String, timed_out: bool },
+    Storage {
+        message: String,
+        timed_out: bool,
+    },
+    /// Nothing was started, because storage may still apply an earlier write.
+    Unsettled,
 }
 
 impl QueueMutationError {
@@ -17,6 +22,7 @@ impl QueueMutationError {
                 message: format!("{context}: {message}"),
                 timed_out,
             },
+            Self::Unsettled => Self::Unsettled,
         }
     }
 
@@ -31,6 +37,7 @@ impl QueueMutationError {
                 message,
                 timed_out: true,
             } => crate::domain::QueueResponse::Timeout { message },
+            Self::Unsettled => crate::domain::QueueResponse::Unsettled,
         }
     }
 }
@@ -41,6 +48,7 @@ impl std::fmt::Display for QueueMutationError {
             Self::Preparation(message) | Self::Storage { message, .. } => {
                 formatter.write_str(message)
             }
+            Self::Unsettled => formatter.write_str(crate::domain::protocol::UNSETTLED_WRITE),
         }
     }
 }
@@ -53,6 +61,9 @@ impl From<String> for QueueMutationError {
 
 impl From<QueueStoreError> for QueueMutationError {
     fn from(error: QueueStoreError) -> Self {
+        if error.is_unsettled() {
+            return Self::Unsettled;
+        }
         let timed_out = error.is_timeout();
         Self::Storage {
             message: error.to_string(),

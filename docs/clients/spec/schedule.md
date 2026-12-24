@@ -66,10 +66,15 @@ Response (error=1):
 
 **Semantics:**
 - Route serves as the unique schedule identifier (upsert behavior)
-- The route must have exactly four non-empty segments and no wildcards. An extra
-  slash makes an empty segment, so `schedule:///realm/area/resource/operation`
-  is rejected with 7053 `INVALID_TARGET`. CANCEL and CREATE_BATCH apply the same
-  rule.
+- The route must have exactly four non-empty segments and no `*` anywhere, also
+  not inside a segment, such as `us*rs`. An extra slash makes an empty segment,
+  so `schedule:///realm/area/resource/operation` is rejected. Both answer 7053
+  `INVALID_TARGET`. CREATE_BATCH applies the same rule to every entry, and one
+  refused entry refuses the batch.
+- Older brokers stored routes with a `*` inside a segment. Such a schedule still
+  loads, fires, appears in LIST and can be cancelled. Sending it again unchanged
+  succeeds. A CREATE that changes it is rejected with 7053: cancel it and create
+  it under a route without `*`.
 - Creating a schedule with an existing route updates that schedule
 - Payload is arbitrary binary data delivered to matching live registrations on notification
 - Delivery mode is required. Unknown values are rejected with 7054 `INVALID_DELIVERY_MODE`.
@@ -108,6 +113,9 @@ Response (error=1):
 
 **Semantics:**
 - Canceling a nonexistent schedule succeeds (idempotent)
+- The route must have four non-empty segments, none of them `*` or `**`. A `*`
+  inside a segment is accepted, so that a schedule from an older broker can be
+  cancelled
 - Cancel prevents all future executions
 - Already-running notifications may still be delivered
 

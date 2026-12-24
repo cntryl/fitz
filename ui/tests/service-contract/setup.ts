@@ -647,7 +647,7 @@ beforeEach(() => {
   mocks.apiv1.listQueueDeadLetters.mockResolvedValue({
     ok: true,
     status: 200,
-    data: { messages: [] },
+    data: { messages: [], truncated: false },
   });
   mocks.apiv1.listQueueResourceEvents.mockResolvedValue({
     ok: true,

@@ -254,15 +254,19 @@ wildcard reservation returns its concrete queue route and remains scoped to
 that queue for token validation, extension, and acknowledgement.
 
 Reserve batch size is capped at 1,024. Exact reserve is a direct actor lookup.
-A wildcard pass inspects a selected queue at most once, asks it for up to the
-remaining batch capacity, skips queues found empty for the rest of the pass,
-and rotates the starting queue to avoid lexical starvation.
+A wildcard pass inspects only queues listed with ready messages, in memory or
+only stored. It inspects a selected queue at most once, asks it for up to the
+remaining batch capacity, and starts with the queue that was served longest
+ago to avoid lexical starvation.
 
-Catalog work is bounded separately from the message batch. Because reserve
-mutates state and its response has no selector continuation, a selector that
-exceeds the matched-queue or inventory work cap is rejected before reserving
-anything. Delayed promotion and inflight expiration run before an inspected
-queue is declared empty. Watches are readiness hints, not delivery or replay.
+Catalog work is bounded separately from the message batch. The number of
+matching queues is not limited, because queues without ready messages cost a
+pass nothing. A pass stops after 64 inspected queues that had only expired
+messages. The request then stays pending and later sweeps go on with it, so an
+empty answer means that every listed queue was tried. If the time of the
+request ends first, the answer is BUSY. Delayed promotion and inflight
+expiration of due queues run before a pass. Watches are readiness hints, not
+delivery or replay.
 
 ### 7.3 Notice
 
@@ -278,16 +282,17 @@ registrations plus delivery cost, and does not depend on other subscriptions.
 The family actor hands each publish, with all its targets, to the family's
 delivery thread and never waits for a subscriber. The backlog in front of that
 thread is bounded by the memory of the waiting publishes, with their messages and
-target lists. All families count it together without a lock. A family refuses a
-publish only when it has used its share, which is 64 MiB divided by the number of
-families, and all families together have used 64 MiB. A burst in one family can
-thus use the room that the others do not need, and a family still gets its share
-when the broker is full, so all of them hold about 128 MiB at most. The message
-is copied out of its incoming frame once per publish, so a waiting publish does
-not count against the
+target lists. All families count it together without a lock, and have 128 MiB for
+it. A family refuses a publish when it holds as much as is still free. A single
+busy family thus stops at 64 MiB and leaves room for a burst of a quiet one, and
+_n_ busy families settle at 128/(_n_+1) MiB each. The rule does not depend on how
+many families are provisioned. A family that holds less than 64 KiB is never
+refused, so together they can exceed the limit by 64 KiB and one publish for each
+family. The message is copied out of its incoming frame once per publish, so a
+waiting publish does not count against the
 [transport budgets](../operations/resource-limits.md#transport-byte-admission)
 that its publisher needs for other requests. A publish is accepted or refused
-for all its targets, whatever their number, so it can exceed a limit by its own
+for all its targets, whatever their number, so it can exceed the limit by its own
 size, and a family without waiting publishes offers one to its whole audience. A
 refused publish adds one to `fitz_notice_delivery_drops_total` for each target,
 and answers `BUSY` when the publisher asked for an acknowledgement.

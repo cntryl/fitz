@@ -414,17 +414,17 @@ fn should_reject_operations_on_expired_inflight() {
     // Since we're calling directly without going through actor receive,
     // the entry still exists but is expired
     let _extend_response = actor.handle_extend_for_session(TEST_SESSION_ID, msg_id, token, 60);
-    // However the logic checks expiration first, so it returns InflightExpired
-    // before being removed, OR it could be NotFound if already cleaned up
-    // Let's process timers explicitly to make this deterministic
+    // The logic checks expiration first, so it returns InflightExpired before
+    // the entry is removed. The answer stays the same afterwards, because the
+    // message is still in the queue.
     actor.process_expired_timers();
 
     // Now the entry is definitely gone
     let extend_response2 = actor.handle_extend_for_session(TEST_SESSION_ID, msg_id, token, 60);
-    assert_eq!(extend_response2, QueueResponse::NotFound);
+    assert_eq!(extend_response2, QueueResponse::InflightExpired);
 
     let complete_response = actor.handle_ack_for_session(TEST_SESSION_ID, msg_id, token);
-    assert_eq!(complete_response, QueueResponse::NotFound);
+    assert_eq!(complete_response, QueueResponse::InflightExpired);
 }
 
 #[test]
@@ -521,7 +521,7 @@ fn should_return_message_to_ready_when_complete_observes_expired_inflight() {
 }
 
 #[test]
-fn should_return_not_found_for_nonexistent_message() {
+fn should_return_invalid_token_for_a_message_id_the_queue_never_assigned() {
     // Arrange
     let store = Arc::new(
         cntryl_midge::Engine::open(
@@ -546,8 +546,8 @@ fn should_return_not_found_for_nonexistent_message() {
     let complete_response = actor.handle_ack_for_session(TEST_SESSION_ID, fake_id, 12345);
 
     // Assert
-    assert_eq!(extend_response, QueueResponse::NotFound);
-    assert_eq!(complete_response, QueueResponse::NotFound);
+    assert_eq!(extend_response, QueueResponse::InvalidToken);
+    assert_eq!(complete_response, QueueResponse::InvalidToken);
 }
 
 #[test]
