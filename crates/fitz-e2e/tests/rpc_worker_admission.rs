@@ -58,29 +58,38 @@ async fn answers(caller: &mut TcpRpcConnector, calls: usize) -> Vec<(String, usi
     outcomes.into_iter().collect()
 }
 
-/// Sends large calls to a worker that does not read until one is refused.
+/// Sends calls to workers that do not read until one is refused.
 /// Returns how many calls were accepted, and the refusal.
+async fn send_until_refused(
+    server: &TestServer,
+    caller: &mut TcpRpcConnector,
+    new_call: impl Fn() -> Vec<u8>,
+) -> (usize, Vec<u8>) {
+    let mut accepted = 0;
+    loop {
+        caller.send_frame(&new_call()).await.expect("send call");
+        // The broker also bounds what it buffers for the caller. One call at a
+        // time keeps that limit out of these tests.
+        let taken = async {
+            while server.runtime.rpc_requests_pending() == accepted {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        tokio::select! {
+            refusal = caller.recv_frame(10_000) => return (accepted, refusal.expect("refusal")),
+            () = taken => accepted += 1,
+        }
+    }
+}
+
+/// Fills the outbound queue of a route's only worker, which does not read.
 async fn fill_worker_queue(
     server: &TestServer,
     caller: &mut TcpRpcConnector,
     route: &str,
-    credit: u32,
 ) -> (usize, Vec<u8>) {
-    let body = vec![7; 1_000_000];
-    for accepted in 0..credit as usize {
-        caller
-            .send_frame(&build_rpc_request(route, "", &body))
-            .await
-            .expect("send call inside the worker's credit");
-        // The broker also bounds what it buffers for the caller. One call at a
-        // time keeps that limit out of this test.
-        while server.runtime.rpc_requests_pending() == accepted {
-            if let Ok(refusal) = caller.recv_frame(20).await {
-                return (accepted, refusal);
-            }
-        }
-    }
-    panic!("the worker's outbound queue never filled");
+    let new_call = || build_rpc_request(route, "", &vec![7; 1_000_000]);
+    send_until_refused(server, caller, new_call).await
 }
 
 /// A worker that stops reading long enough for its outbound queue to fill gets
@@ -95,7 +104,7 @@ async fn should_refuse_only_the_call_a_full_worker_queue_cannot_take() {
     let mut caller = TcpRpcConnector::connect(&server).await.expect("caller");
 
     // Act
-    let (accepted, refusal) = fill_worker_queue(&server, &mut caller, route, CREDIT).await;
+    let (accepted, refusal) = fill_worker_queue(&server, &mut caller, route).await;
     let worker = tokio::spawn(serve(worker));
     let answered = answers(&mut caller, accepted).await;
     let connected_workers = server.runtime.rpc_list_workers(None).len();
@@ -116,7 +125,7 @@ async fn should_serve_calls_next_to_a_worker_that_stopped_reading() {
     let route = "rpc://pressure/service/upload";
     let _stuck = subscribe::<TcpRpcConnector>(&server, route, CREDIT).await;
     let mut filler = TcpRpcConnector::connect(&server).await.expect("caller");
-    fill_worker_queue(&server, &mut filler, route, CREDIT).await;
+    fill_worker_queue(&server, &mut filler, route).await;
     let healthy = tokio::spawn(serve(subscribe(&server, route, CREDIT).await));
     let mut caller = TcpRpcConnector::connect(&server).await.expect("caller");
     let call = build_rpc_request(route, "", &vec![7; 1_000_000]);
@@ -146,7 +155,7 @@ async fn should_close_workers_that_stopped_reading_after_the_last_call() {
     let _ws = subscribe::<WsRpcConnector>(&server, ws_route, CREDIT).await;
     for route in [tcp_route, ws_route] {
         let mut caller = TcpRpcConnector::connect(&server).await.expect("caller");
-        fill_worker_queue(&server, &mut caller, route, CREDIT).await;
+        fill_worker_queue(&server, &mut caller, route).await;
     }
 
     // Act
@@ -171,7 +180,7 @@ async fn should_keep_a_slow_worker_that_still_reads() {
     let route = "rpc://pressure/service/upload";
     let mut worker = subscribe::<TcpRpcConnector>(&server, route, CREDIT).await;
     let mut caller = TcpRpcConnector::connect(&server).await.expect("caller");
-    let (accepted, _) = fill_worker_queue(&server, &mut caller, route, CREDIT).await;
+    let (accepted, _) = fill_worker_queue(&server, &mut caller, route).await;
     let pause = LONGER_THAN_THE_STALL_LIMIT / u32::try_from(accepted / 2).unwrap();
 
     // Act
@@ -221,23 +230,15 @@ async fn should_serve_a_family_next_to_one_whose_workers_stopped_reading() {
         .expect("start server");
     let call = |realm: &str| {
         let route = format!("rpc://{realm}/service/upload");
-        build_rpc_request(&route, "", &vec![7; 1_000_000])
+        // The calls one connection may have in flight must fill 64 MiB.
+        build_rpc_request(&route, "", &vec![7; 2_000_000])
     };
     let mut stuck = Vec::new();
     for _ in 0..4 {
         stuck.push(subscribe_in_realm(&server, "stuck", CREDIT).await);
     }
     let mut filler = connect_to_realm(&server, "stuck").await;
-    let mut accepted = 0;
-    'filling: loop {
-        filler.send_frame(&call("stuck")).await.expect("send call");
-        while server.runtime.rpc_requests_pending() == accepted {
-            if filler.recv_frame(20).await.is_ok() {
-                break 'filling;
-            }
-        }
-        accepted += 1;
-    }
+    let (_, refusal) = send_until_refused(&server, &mut filler, || call("stuck")).await;
     let worker = subscribe_in_realm(&server, "healthy", CREDIT).await;
     let serving = tokio::spawn(serve(worker));
     let mut caller = connect_to_realm(&server, "healthy").await;
@@ -251,6 +252,8 @@ async fn should_serve_a_family_next_to_one_whose_workers_stopped_reading() {
     serving.abort();
 
     // Assert
+    // Not 5: the caller's own limit of calls in flight must not end the filling.
+    assert!(["6005", "6050"].contains(&outcome(&refusal).as_str()));
     assert_eq!(outcomes, vec!["ok"; CALLS]);
 }
 
