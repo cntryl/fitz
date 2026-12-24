@@ -1,3 +1,4 @@
+use super::peer_progress::{is_write_timeout, PeerProgress, PeerSocket};
 use super::{MAX_WRITE_BATCH_BYTES, MAX_WRITE_BATCH_FRAMES};
 use crate::api::ingress::IngressConfig;
 use crate::api::runtime_ingress::Ingress;
@@ -79,9 +80,16 @@ fn spawn_tcp_writer_task(
     runtime: Arc<crate::boot::Runtime>,
     ingress: Arc<dyn Ingress>,
     outbound_sink: Arc<crate::api::outbound::SessionOutboundSink>,
+    write_timeout: std::time::Duration,
 ) -> tokio::task::JoinHandle<Result<(), String>> {
     tokio::spawn(async move {
         tracing::debug!(session_id, "TCP outbound writer task started");
+        let mut peer = PeerProgress::new(
+            Some(PeerSocket::of(write_half.as_ref())),
+            write_timeout,
+            "fitz_write_timeouts_tcp_total",
+            session_id,
+        );
         let mut write_buf = Vec::with_capacity(WRITE_BUF_INIT_CAPACITY);
         while let Some(frame) = outbound_rx.recv().await {
             tracing::debug!(
@@ -89,18 +97,21 @@ fn spawn_tcp_writer_task(
                 frame_len = frame.len(),
                 "TCP outbound: sending frame to wire"
             );
-            let frame_count = write_tcp_frames(
-                &mut write_half,
-                &mut write_buf,
-                frame,
-                &mut outbound_rx,
-                Some(&outbound_sink),
-            )
-            .await
-            .map_err(|error| {
-                tracing::error!(session_id, %error, "TCP outbound write error");
-                format!("TCP outbound write error: {error}")
-            })?;
+            let write = async {
+                write_tcp_frames(
+                    &mut write_half,
+                    &mut write_buf,
+                    frame,
+                    &mut outbound_rx,
+                    Some(&outbound_sink),
+                )
+                .await
+                .map_err(|error| {
+                    tracing::error!(session_id, %error, "TCP outbound write error");
+                    format!("TCP outbound write error: {error}")
+                })
+            };
+            let frame_count = peer.finish(write).await?;
             for _ in 0..frame_count {
                 runtime.increment_messages_sent();
                 ingress.record_frame_sent(session_id);
@@ -412,6 +423,7 @@ pub(super) async fn handle_tcp_connection(
         runtime.clone(),
         ingress.clone(),
         sink.clone(),
+        config.write_timeout,
     );
 
     let frame_handle = spawn_tcp_frame_task(
@@ -445,6 +457,7 @@ pub(super) async fn handle_tcp_connection(
 
     let close_reason = match &run_result {
         Ok(()) => crate::session::CloseReason::ClientClose,
+        Err(reason) if is_write_timeout(reason) => crate::session::CloseReason::Timeout,
         Err(reason) => crate::session::CloseReason::Error(reason.clone()),
     };
     finalizer.finish(close_reason).await;

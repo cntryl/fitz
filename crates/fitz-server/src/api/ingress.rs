@@ -15,6 +15,11 @@ pub const CONNECT_DEADLINE: Duration = Duration::from_secs(10);
 pub const WEBSOCKET_PING_INTERVAL: Duration = Duration::from_secs(5);
 pub const WEBSOCKET_PONG_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long a write may wait while the client takes no byte of it. Twice the longest
+/// time that an RPC call can run, so that a worker may handle one call at a time
+/// and not read meanwhile.
+pub const WRITE_TIMEOUT: Duration = Duration::from_mins(1);
+
 /// Kernel-assisted TCP dead-peer detection interval.
 pub const TCP_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -72,6 +77,8 @@ pub struct IngressConfig {
     pub channel_capacity: usize,
     /// Timeout for backpressure retry
     pub backpressure_timeout: Duration,
+    /// How long a write may wait while the client takes no byte of it
+    pub write_timeout: Duration,
     connection_limiter: Arc<tokio::sync::Semaphore>,
     pending_connect_limiter: Arc<tokio::sync::Semaphore>,
     buffers: Arc<BrokerBudget>,
@@ -85,6 +92,7 @@ impl Default for IngressConfig {
             max_pending_connects: 256,
             channel_capacity: 10_000,
             backpressure_timeout: Duration::from_millis(1),
+            write_timeout: WRITE_TIMEOUT,
             connection_limiter: Arc::new(tokio::sync::Semaphore::new(10_000)),
             pending_connect_limiter: Arc::new(tokio::sync::Semaphore::new(256)),
             buffers: Arc::new(BrokerBudget::new(TransportLimits::for_message_limit(
@@ -161,6 +169,13 @@ impl IngressConfig {
     #[must_use]
     pub fn with_backpressure_timeout(mut self, timeout: Duration) -> Self {
         self.backpressure_timeout = timeout;
+        self
+    }
+
+    /// Create a config with custom write timeout
+    #[must_use]
+    pub fn with_write_timeout(mut self, timeout: Duration) -> Self {
+        self.write_timeout = timeout;
         self
     }
 }
