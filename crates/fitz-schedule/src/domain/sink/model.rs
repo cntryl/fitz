@@ -1,7 +1,7 @@
 use super::delivery_strategy::RoundRobinCursor;
 use crate::domain::ScheduleMetrics;
 use fitz_core::runtime::matcher::Pattern;
-use fitz_core::runtime::{Envelope, FamilyActorIngress, Router};
+use fitz_core::runtime::{FamilyActorIngress, GuardedRequest, LastAnswer, Router};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
@@ -339,7 +339,7 @@ impl ScheduleLiveCounts {
 }
 
 pub(super) enum ScheduleDomainCommand {
-    Deliver(Envelope),
+    Deliver(GuardedRequest),
     CleanupSession(u64, crossbeam_channel::Sender<()>),
     #[cfg(test)]
     ReadLiveCounts(crossbeam_channel::Sender<ScheduleLiveCounts>),
@@ -389,6 +389,7 @@ pub struct ScheduleDomain {
 
 #[derive(Clone)]
 pub(super) struct ScheduleDomainConfig {
+    pub(super) last_answer: Arc<LastAnswer>,
     pub(super) store: crate::domain::ScheduleStore,
     pub(super) router: Arc<Router>,
     pub(super) admin_read_model: Arc<crate::control::admin::AdminReadModel>,

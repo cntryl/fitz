@@ -58,7 +58,25 @@ fn authorize_owned_lease(
 }
 
 impl LeaseFamilyRuntime<'_> {
-    pub(super) fn rollback_undeliverable_acquire(
+    pub(super) fn finish_acquire_delivery(
+        &mut self,
+        key: &LeaseKey,
+        envelope: &fitz_core::runtime::Envelope,
+        meta: fitz_core::runtime::ClientFrameMeta,
+        response: &LeaseResponse,
+        delivered: bool,
+    ) {
+        if !delivered {
+            self.rollback_undeliverable_acquire(key, meta.session_id, response);
+        } else if let LeaseResponse::Queued { fencing_token } = response {
+            let request = self.core.last_answer.hold(envelope, meta);
+            self.core
+                .pending_acquires
+                .hold_request(key, *fencing_token, request);
+        }
+    }
+
+    fn rollback_undeliverable_acquire(
         &mut self,
         key: &LeaseKey,
         session_id: u64,
@@ -247,6 +265,7 @@ impl LeaseFamilyRuntime<'_> {
         self.core.pending_acquires.push(
             request.key,
             PendingAcquire {
+                request: None,
                 correlation: request.correlation,
                 owner_session_id: request.owner_session_id,
                 owner_id: request.owner_id,

@@ -43,6 +43,23 @@ impl WaiterQueues {
     }
 
     /// Remove the waiter at the front of `key`'s queue.
+    pub(super) fn hold_request(
+        &mut self,
+        key: &LeaseKey,
+        token: u64,
+        request: fitz_core::runtime::GuardedRequest,
+    ) {
+        // The family just pushed this waiter and cannot process another command
+        // between sending Queued and assigning the final answer.
+        let waiter = self
+            .queues
+            .get_mut(key)
+            .and_then(VecDeque::back_mut)
+            .filter(|waiter| waiter.queued_token == token)
+            .expect("newly queued ACQUIRE");
+        waiter.request = Some(request);
+    }
+
     pub(super) fn pop(&mut self, key: &LeaseKey) -> Option<PendingAcquire> {
         self.update(key, VecDeque::pop_front).flatten()
     }
@@ -131,6 +148,7 @@ mod tests {
         let family = RouteFamily::new(1);
         let address = RouteAddress::new(family, Route::new("inbox://session/7"));
         PendingAcquire {
+            request: None,
             correlation: None,
             owner_session_id: 7,
             owner_id: format!("owner-{queued_token}"),

@@ -623,10 +623,9 @@ impl<M: Send + 'static> FamilyActorPoolRuntime<M> {
                         // Drop the message without invoking the handler again. A
                         // caller that waits for its reply sees `ActorStopped`,
                         // because the reply sender in the message is dropped too.
-                        // A KV caller does not wait: the `GuardedRequest` in the
-                        // message answers its client. Lease and Schedule callers
-                        // do not wait either, and their clients hear nothing yet
-                        // (#813). Sibling families keep being drained below.
+                        // KV, Lease and Schedule return at admission. The
+                        // `GuardedRequest` in the message answers their clients.
+                        // Sibling families keep being drained below.
                         tracing::warn!(
                             family = work.family.id(),
                             "dropping work for a family that already failed closed"

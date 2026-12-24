@@ -22,6 +22,7 @@ impl LeaseDomainConfig {
     ) -> Self {
         Self {
             next_token: Arc::new(AtomicU64::new(1)),
+            last_answer: super::responses::last_answer(router.clone()),
             router,
             next_sub_id: Arc::new(AtomicU64::new(1)),
             holder_incarnation_hasher: Arc::new(std::collections::hash_map::RandomState::new()),
@@ -52,6 +53,7 @@ impl LeaseFamilyState {
             ),
             next_token: config.next_token.clone(),
             router: config.router.clone(),
+            last_answer: config.last_answer.clone(),
             families: HashMap::new(),
             next_sub_id: config.next_sub_id.clone(),
             holder_incarnation_hasher: config.holder_incarnation_hasher.clone(),
@@ -135,8 +137,14 @@ impl LeaseDomain {
         command: LeaseDomainCommand,
     ) -> Result<(), DeliveryError> {
         self.family_runtime
-            .try_enqueue(family, lane, command)
-            .map_err(fitz_core::runtime::family_actor_enqueue_error_to_delivery_error)
+            .offer(family, lane, command)
+            .map_err(|(error, refused)| {
+                if let LeaseDomainCommand::Deliver(request) = refused {
+                    // The caller retries the request or answers it.
+                    request.release();
+                }
+                fitz_core::runtime::family_actor_enqueue_error_to_delivery_error(error)
+            })
     }
 
     #[must_use]

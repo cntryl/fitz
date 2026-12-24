@@ -2,9 +2,45 @@
 //! queued waiter.
 
 use super::model::LeaseFamilyRuntime;
+use crate::domain::protocol::LeaseResponse;
 #[cfg(test)]
 use crate::wire::frame_context::FrameContext;
-use fitz_core::runtime::Envelope;
+use fitz_core::runtime::{ClientFrameMeta, Envelope, LastAnswer, Router};
+use std::sync::Arc;
+
+pub(super) fn last_answer(router: Arc<Router>) -> Arc<LastAnswer> {
+    LastAnswer::new(
+        router,
+        LeaseFamilyRuntime::request_meta,
+        |envelope, meta| {
+            let response =
+                LeaseResponse::BackendError(fitz_core::runtime::FAMILY_FAILED.to_string());
+            response_to(envelope, meta, &response)
+        },
+    )
+}
+
+fn response_to(
+    envelope: &Envelope,
+    meta: ClientFrameMeta,
+    response: &LeaseResponse,
+) -> Option<Envelope> {
+    let meta = meta.with_response_final(!matches!(response, LeaseResponse::Queued { .. }));
+    #[cfg(test)]
+    let response_ctx = FrameContext::new(
+        meta.session_id,
+        crate::wire::test_support::channel_id_from_client(meta.channel),
+        crate::wire::message::MessageType::new(meta.message_type),
+        bytes::Bytes::from(crate::wire::lease_codec::encode_domain_response(response)),
+        meta.route_family,
+    )
+    .with_correlation(meta.correlation)
+    .with_response_final(meta.response_final);
+
+    #[cfg(not(test))]
+    let response_ctx = crate::domain::LeaseClientResponse::new(meta, response.clone());
+    envelope.try_reply_to(response_ctx)
+}
 
 impl LeaseFamilyRuntime<'_> {
     pub(in crate::domain::sink) fn send_waiter_response(
@@ -12,6 +48,12 @@ impl LeaseFamilyRuntime<'_> {
         waiter: &super::model::PendingAcquire,
         response: &crate::domain::protocol::LeaseResponse,
     ) -> bool {
+        if let Some(request) = &waiter.request {
+            if request.is_closed_session_work(waiter.owner_session_id) || !request.try_claim_reply()
+            {
+                return false;
+            }
+        }
         #[cfg(test)]
         let response_ctx = {
             let mut payload_encoder =
@@ -69,36 +111,11 @@ impl LeaseFamilyRuntime<'_> {
         response: &crate::domain::protocol::LeaseResponse,
         request_started: Option<std::time::Instant>,
     ) -> bool {
-        #[cfg(test)]
-        let response_ctx = || {
-            let response_bytes = crate::wire::lease_codec::encode_domain_response(response);
-            FrameContext::new(
-                meta.session_id,
-                crate::wire::test_support::channel_id_from_client(meta.channel),
-                crate::wire::message::MessageType::new(meta.message_type),
-                bytes::Bytes::from(response_bytes),
-                meta.route_family,
-            )
-            .with_correlation(meta.correlation)
-            .with_response_final(!matches!(
-                response,
-                crate::domain::protocol::LeaseResponse::Queued { .. }
-            ))
-        };
-
-        #[cfg(not(test))]
-        let response_ctx = || {
-            crate::domain::LeaseClientResponse::new(
-                meta.with_response_final(!matches!(
-                    response,
-                    crate::domain::protocol::LeaseResponse::Queued { .. }
-                )),
-                response.clone(),
-            )
-        };
-
+        if !matches!(response, LeaseResponse::Queued { .. }) && !envelope.try_claim_reply() {
+            return false;
+        }
         let mut delivered = false;
-        if let Some(response_envelope) = envelope.try_reply_to(response_ctx()) {
+        if let Some(response_envelope) = response_to(envelope, meta, response) {
             let response_sink = self
                 .core
                 .router
@@ -116,7 +133,7 @@ impl LeaseFamilyRuntime<'_> {
                             fitz_core::runtime::DeliveryError::ActorStopped
                         )
                     ) {
-                        if let Some(retry) = envelope.try_reply_to(response_ctx()) {
+                        if let Some(retry) = response_to(envelope, meta, response) {
                             match self.core.router.route(retry) {
                                 Ok(()) => delivered = true,
                                 Err(retry_error) => self.record_dropped_delivery(

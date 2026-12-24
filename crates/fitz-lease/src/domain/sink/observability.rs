@@ -23,6 +23,8 @@ impl LeaseFamilyRuntime<'_> {
         let family_id = self.core.route_family.as_u64();
         // The pool keeps this state, so drop the watches to stop counting them.
         self.core.families.clear();
+        self.core.session_waiters.clear();
+        self.core.pending_acquires = super::waiter_queues::WaiterQueues::default();
         self.core
             .admin_read_model
             .withdraw_family(self.core.route_family);
@@ -168,6 +170,7 @@ impl LeaseFamilyRuntime<'_> {
                 | crate::domain::protocol::LeaseResponse::Expired
                 | crate::domain::protocol::LeaseResponse::Fenced { .. }
                 | crate::domain::protocol::LeaseResponse::Error(_)
+                | crate::domain::protocol::LeaseResponse::BackendError(_)
                 | crate::domain::protocol::LeaseResponse::InvalidSubscriptionRoute(_)
                 | crate::domain::protocol::LeaseResponse::SubscriptionLimit
                 | crate::domain::protocol::LeaseResponse::InvalidListPattern(_)

@@ -289,6 +289,7 @@ pub fn encode_domain_response_into(
             enc.finish()
         }
         DomainLeaseResponse::Error(_)
+        | DomainLeaseResponse::BackendError(_)
         | DomainLeaseResponse::InvalidSubscriptionRoute(_)
         | DomainLeaseResponse::SubscriptionLimit
         | DomainLeaseResponse::InvalidListPattern(_)
@@ -318,6 +319,7 @@ fn encode_plain_error_response_into(
 
     let (code, message) = match response {
         DomainLeaseResponse::Error(message) => (err::ERR_BAD_REQUEST, message.clone()),
+        DomainLeaseResponse::BackendError(message) => (err::ERR_BACKEND_ERROR, message.clone()),
         DomainLeaseResponse::InvalidSubscriptionRoute(message)
         | DomainLeaseResponse::InvalidListPattern(message) => {
             (err::ERR_INVALID_PATTERN, message.clone())

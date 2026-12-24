@@ -12,7 +12,7 @@ use super::waiter_queues::WaiterQueues;
 use crate::control::admin::LeaseRecord;
 use crate::domain::LeaseMetrics;
 use fitz_core::domains::subscription_state::{RoutedSubscription, RoutedSubscriptionSet};
-use fitz_core::runtime::{ClientChannel, Envelope, Router};
+use fitz_core::runtime::{ClientChannel, GuardedRequest, LastAnswer, Router};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -40,6 +40,7 @@ impl SinkLeaseState {
 }
 
 pub(super) struct PendingAcquire {
+    pub(super) request: Option<GuardedRequest>,
     /// Correlation from the ACQUIRE that queued this waiter. A grant can arrive
     /// long after the request, so without it the client cannot tell which of
     /// its outstanding acquires was satisfied - the reason every client keeps a
@@ -158,6 +159,7 @@ pub(super) struct LeaseFamilyState {
     pub(super) cleaned_up_sessions: fitz_core::runtime::CleanedUpSessions,
     /// Process-local fencing token counter; resets on broker restart.
     pub(super) next_token: Arc<AtomicU64>,
+    pub(super) last_answer: Arc<LastAnswer>,
     pub(super) router: Arc<Router>,
     pub(super) families: HashMap<u64, RoutedSubscriptionSet<LeaseSubscription>>,
     pub(super) next_sub_id: Arc<AtomicU64>,
@@ -187,7 +189,7 @@ pub(super) struct LeaseLiveCounts {
 }
 
 pub(super) enum LeaseDomainCommand {
-    Deliver(Envelope),
+    Deliver(GuardedRequest),
     CleanupSession(u64, crossbeam_channel::Sender<()>),
     #[cfg(any(test, feature = "test-support"))]
     ReadLiveCounts(crossbeam_channel::Sender<LeaseLiveCounts>),
@@ -265,6 +267,7 @@ pub struct LeaseDomain {
 
 #[derive(Clone)]
 pub(super) struct LeaseDomainConfig {
+    pub(super) last_answer: Arc<LastAnswer>,
     pub(super) next_token: Arc<AtomicU64>,
     pub(super) router: Arc<Router>,
     pub(super) next_sub_id: Arc<AtomicU64>,
