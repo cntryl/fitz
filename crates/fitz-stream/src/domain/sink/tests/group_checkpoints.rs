@@ -192,13 +192,20 @@ fn should_not_restore_checkpoints_for_a_realm_dropped_after_its_commits() {
     // Arrange
     let context = setup_test_context();
     seed_committed_stream_route(&context, "stream://acme/logs/events", 1, b"old");
-    let before = checkpoint_writes(&context);
     let family = context.family;
 
     // Act
-    context
+    let (writes, acme_idle) = context
         .sink
         .inspect_family_for_tests(family, move |runtime| {
+            // Read here: the seed's COMMIT is answered before its checkpoints.
+            let counts = |store: &StreamStore| {
+                (
+                    store.area_checkpoint_writes_for_tests(),
+                    store.realm_checkpoint_writes_for_tests(),
+                )
+            };
+            let before = counts(&runtime.core.stream_store);
             for (realm, expected) in [("acme", 1), ("acme", 2), ("zeta", 0)] {
                 let batch = commit_unannounced(
                     &runtime.core.stream_store,
@@ -221,11 +228,29 @@ fn should_not_restore_checkpoints_for_a_realm_dropped_after_its_commits() {
                 .drop_scope(&scope, StreamWriteMode::Sync)
                 .unwrap();
             runtime.service_watermark_timers();
+            let after = counts(&runtime.core.stream_store);
+            // Idle: no range, retry timer or unsent notice is left behind.
+            let area = crate::domain::sink::model::StreamAreaScope {
+                family,
+                realm: "acme".into(),
+                area: "logs".into(),
+            };
+            let realm = crate::domain::sink::model::StreamRealmScope {
+                family,
+                realm: "acme".into(),
+            };
+            (
+                (after.0 - before.0, after.1 - before.1),
+                (
+                    runtime.watermark_coordinators.area[&area].0.is_idle(),
+                    runtime.watermark_coordinators.realm[&realm].0.is_idle(),
+                ),
+            )
         });
 
     // Assert
-    let after = checkpoint_writes(&context);
-    assert_eq!((after.0 - before.0, after.1 - before.1), (1, 1));
+    assert_eq!(writes, (1, 1));
+    assert_eq!(acme_idle, (true, true));
     assert_eq!(area_row(&context, "acme", "logs"), None);
     assert_eq!(realm_row(&context, "acme"), None);
     assert_eq!(area_row(&context, "zeta", "logs"), Some(0));

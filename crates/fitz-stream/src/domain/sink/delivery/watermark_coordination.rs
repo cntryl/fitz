@@ -1,5 +1,5 @@
 use super::super::model::{
-    StreamAreaScope, StreamFamilyRuntime, StreamRealmScope, WatermarkCommit, WatermarkTargets,
+    StreamAreaScope, StreamFamilyRuntime, StreamRealmScope, WatermarkCommit,
 };
 use crate::domain::metrics::{
     METRIC_WATERMARK_COORDINATION_DEFERRALS_TOTAL, METRIC_WATERMARK_COORDINATION_DROPS_TOTAL,
@@ -43,7 +43,7 @@ impl StreamFamilyRuntime {
             realm: realm.to_owned(),
             area: area.to_owned(),
             batch: commit.clone(),
-            targets: WatermarkTargets::both(),
+            targets: super::super::model::WatermarkTargets::both(),
         }]);
     }
 
