@@ -245,17 +245,40 @@ impl QueueFamilyState {
         }
     }
 
+    /// Run `operation` on a queue, loading it when it is not in memory. A queue
+    /// that was loaded for this and has no message afterwards leaves memory
+    /// again, because clients can name any number of queues that do not exist.
     pub(super) fn with_actor<R>(
         &mut self,
         key: &QueueKey,
         operation: impl FnOnce(&mut QueueActor) -> R,
     ) -> Result<R, QueueAccessError> {
         let response_payload_limit = self.response_payload_limit;
-        self.actor_registry
+        let was_warm = self.actor_registry.is_warm(key);
+        let result = self
+            .actor_registry
             .with_actor(key, &self.store, &self.dedup_store, |actor| {
                 actor.response_payload_limit = response_payload_limit;
                 operation(actor)
-            })
+            });
+        if !was_warm && self.actor_registry.counts_of(key).total() == 0 {
+            self.actor_registry.evict(key);
+        }
+        result
+    }
+
+    /// Whether it is certain, without a look into storage, that this queue has
+    /// no message.
+    ///
+    /// The registry knows every queue with a message: the inventory at startup
+    /// lists them, and a queue is only forgotten when it is empty. Not so if the
+    /// inventory failed, or while an unconfirmed write can still land.
+    pub(super) fn is_certainly_empty(&self, key: &QueueKey) -> bool {
+        let registry = &self.actor_registry;
+        !registry.is_known(key)
+            && !registry.is_closed(key)
+            && !registry.is_family_closed()
+            && self.reservation_book.inventory_error().is_none()
     }
 
     /// Open the queues again whose unconfirmed writes storage has settled.
@@ -401,7 +424,6 @@ impl QueueFamilyState {
         key: &QueueKey,
         change: impl FnOnce(&mut QueueActor) -> Result<bool, String>,
     ) -> Result<bool, QueueDeadLetterError> {
-        let was_warm = self.actor_registry.is_warm(key);
         let result = self
             .with_actor(key, |actor| {
                 actor.process_due_work();
@@ -424,9 +446,6 @@ impl QueueFamilyState {
             .unwrap_or_else(|error| Err(QueueDeadLetterError::NothingChanged(error.to_string())));
         if matches!(result, Ok(true)) {
             self.mark_fast_flush_dirty(key.family);
-        }
-        if !was_warm && self.actor_registry.counts_of(key).total() == 0 {
-            self.actor_registry.evict(key);
         }
         self.mark_admin_snapshot_dirty();
         self.settle_arrivals(Instant::now());

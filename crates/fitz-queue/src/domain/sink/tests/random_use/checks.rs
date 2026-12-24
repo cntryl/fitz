@@ -33,6 +33,7 @@ impl World {
                 compare_listings(state, &keys)?;
                 find_forgotten_worker(state, &keys)
             })?;
+        self.find_needless_actor()?;
         self.compare_ready_counts(started)?;
         self.find_missing_notification()
     }
@@ -62,6 +63,25 @@ impl World {
             }
         }
         Ok(())
+    }
+
+    /// Requests on names without a message leave nothing in memory.
+    fn find_needless_actor(&self) -> Result<(), String> {
+        let expected: HashSet<_> = std::iter::zip(self.keys.iter(), &self.queues)
+            .filter(|(_, queue)| queue.may_be_loaded)
+            .map(|(key, _)| key.clone())
+            .collect();
+        let bench = self.bench();
+        let needless = bench
+            .sink
+            .inspect_family_for_tests(bench.family, move |state| {
+                let mut loaded = state.actor_registry.iter().map(|(key, _)| key);
+                loaded.find(|key| !expected.contains(key)).cloned()
+            });
+        match needless {
+            Some(key) => Err(format!("{key:?} is in memory, but it had no message")),
+            None => Ok(()),
+        }
     }
 
     fn find_missing_notification(&self) -> Result<(), String> {

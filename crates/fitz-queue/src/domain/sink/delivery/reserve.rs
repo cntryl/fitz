@@ -6,7 +6,7 @@ use crate::domain::protocol::{
 };
 use crate::domain::sink::model::{PendingQueueReserve, ReserveRequest, ReserveSelector};
 use crate::domain::sink::wakeups::queue_route;
-use crate::domain::{QueueKey, QueueResponse};
+use crate::domain::{QueueActor, QueueKey, QueueResponse};
 use fitz_core::runtime::routing::{Route, RouteFamily};
 use fitz_core::runtime::{ClientFrameMeta, Envelope};
 use std::time::{Duration, Instant};
@@ -149,6 +149,10 @@ impl QueueFamilyState {
     /// Take messages for a request from any queue it names.
     pub(in crate::domain::sink) fn reserve(&mut self, request: &ReserveRequest) -> ReserveOutcome {
         match &request.selector {
+            ReserveSelector::Queue(key) if self.is_certainly_empty(key) => ReserveOutcome {
+                state_changed: false,
+                ..QueueActor::reserve_from_empty_queue(request.inflight_seconds).into()
+            },
             ReserveSelector::Queue(key) => self.reserve_from_queue(key, request).into(),
             ReserveSelector::Pattern(pattern) => self.reserve_from_pattern(pattern, request),
         }

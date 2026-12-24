@@ -38,6 +38,10 @@ counters only observe; they do not enforce any limit.
 
 The number of queues that a wildcard RESERVE matches is not limited.
 
+A queue takes about 25 KB in memory while it is in use and for five minutes
+after that. Requests on a name without messages leave nothing in memory, except
+that a waiting RESERVE counts against the limits above.
+
 ## Transport byte admission
 
 TCP and WebSocket share one frame-byte budget across their listeners. Each

@@ -409,7 +409,6 @@ impl QueueActorRegistry {
         self.actors.len() + self.stored.len()
     }
 
-    #[cfg(test)]
     pub(super) fn is_known(&self, key: &QueueKey) -> bool {
         self.actors.contains_key(key) || self.stored.contains_key(key)
     }

@@ -44,6 +44,10 @@ pub(super) struct QueueView {
     pub(super) passed_over: usize,
     /// It can still count expired messages that nobody has read.
     pub(super) may_hold_expired: bool,
+    /// Storage can still have expired messages of it.
+    pub(super) had_expired: bool,
+    /// It had a message since the start of the broker, so it can be in memory.
+    pub(super) may_be_loaded: bool,
 }
 
 /// A subscriber for all queues.
@@ -242,6 +246,13 @@ impl World {
         // The late writes that did not land by now never do.
         self.bench = None;
         self.end_leases(|_| true);
+        for queue in &mut self.queues {
+            queue.may_be_loaded = queue.had_expired;
+        }
+        for message in self.messages.values() {
+            self.queues[message.queue].may_be_loaded |=
+                message.uncertain || !matches!(message.state, State::Gone);
+        }
         self.start();
     }
 

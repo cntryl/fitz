@@ -235,3 +235,20 @@ fn should_release_an_undelivered_message_when_its_request_closed_the_family() {
     assert_eq!(is_closed, Err(BUSY));
     assert_eq!(bench.sink.counts().inflight, 0);
 }
+
+#[test]
+fn should_give_the_first_message_to_a_worker_that_waits_on_a_new_name_in_a_closed_family() {
+    // Arrange
+    let (bench, client) = stuck_bench(LIMIT + 1);
+    let worker = bench.client(3);
+    bench.wait_for_job(&worker, ROUTE, 300);
+    open_family(&bench);
+    let early = waited_for(&worker, false);
+
+    // Act
+    bench.enqueue(&client, ROUTE, "first").expect("ENQUEUE");
+
+    // Assert
+    assert_eq!(early, None);
+    assert_eq!(waited_for(&worker, false), Some(vec!["first".to_string()]));
+}

@@ -230,6 +230,20 @@ impl QueueStore {
         NEXT_COMMIT_ERROR_AFTER_APPLY.with(|cell| *cell.borrow_mut() = Some(error));
     }
 
+    /// This queue cannot be loaded any more.
+    #[cfg(test)]
+    pub(crate) fn remove_id_reservation_for_tests(&self, key: &QueueKey) {
+        let mut transaction = self
+            .begin(key.family.id(), QueueTransactionMode::ReadWrite)
+            .expect("begin removal of the ID reservation");
+        transaction
+            .delete(QueueActor::meta_key(key))
+            .expect("delete the ID reservation");
+        transaction
+            .commit()
+            .expect("commit removal of the ID reservation");
+    }
+
     /// The next load of this queue has to write its index again.
     #[cfg(test)]
     pub(crate) fn remove_index_for_tests(&self, key: &QueueKey) {
