@@ -493,6 +493,24 @@ fn should_mark_the_stream_numbers_that_only_a_partial_sample_tells() {
     assert_eq!(missing, Vec::<&str>::new());
 }
 
+/// A broker with one ready message in a queue that no page of rows reaches.
+fn ready_message_beyond_the_page() -> (crate::testkit::DomainRuntimeFixture, AdminSnapshot) {
+    let fixture = crate::testkit::create_domain_runtime_fixture();
+    let message_id = fixture.seed_queue_dead_letter("operations", "jobs", "dispatch");
+    let runtime = fixture.runtime();
+    assert!(runtime
+        .queue_replay_dead_letter(
+            RouteFamily::new(1),
+            "operations",
+            "jobs",
+            "dispatch",
+            message_id.as_u64(),
+        )
+        .expect("replay the dead letter"));
+    let snapshot = runtime.refreshed_admin_snapshot(None, 0);
+    (fixture, snapshot)
+}
+
 #[test]
 fn should_mark_the_queue_ages_when_a_loaded_queue_may_be_beyond_the_page() {
     // Arrange
