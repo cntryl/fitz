@@ -81,23 +81,18 @@ impl QueueDomain {
         &self,
         key: &QueueKey,
         build_command: impl FnOnce(
-            crossbeam_channel::Sender<Result<bool, QueueDeadLetterError>>,
+            fitz_core::runtime::AdminReply<Result<bool, QueueDeadLetterError>>,
         ) -> QueueDomainCommand,
     ) -> Result<bool, QueueDeadLetterError> {
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         self.family_runtime
-            .try_enqueue(
-                key.family,
-                fitz_core::runtime::FamilyActorLane::Control,
-                build_command(reply_tx),
-            )
+            .request_change(key.family, build_command)
             .map_err(|error| {
                 QueueDeadLetterError::NotStarted(
                     fitz_core::runtime::family_actor_enqueue_error_to_delivery_error(error),
                 )
             })
-            .and_then(|()| {
-                reply_rx
+            .and_then(|answer| {
+                answer
                     .recv_timeout(QUEUE_ACTOR_REPLY_TIMEOUT)
                     .unwrap_or(Err(QueueDeadLetterError::OutcomeUnknown))
             })

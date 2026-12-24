@@ -182,7 +182,7 @@ mod run_now_error_tests {
             .await
             .unwrap();
         let message = String::from_utf8(body.to_vec()).unwrap();
-        assert!(message.contains("enqueue failed"));
+        assert!(message.contains("no handoff was attempted"));
         assert!(!message.contains("outcome may be unknown"));
     }
 

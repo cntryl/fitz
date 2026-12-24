@@ -294,7 +294,10 @@ impl std::fmt::Display for ScheduleRunNowError {
                 formatter,
                 "schedule storage is unavailable; no handoff was attempted: {error}"
             ),
-            Self::Enqueue(error) => write!(formatter, "schedule run-now enqueue failed: {error}"),
+            Self::Enqueue(error) => write!(
+                formatter,
+                "schedule run-now enqueue failed; no handoff was attempted: {error}"
+            ),
             Self::ReplyTimeout { timeout } => write!(
                 formatter,
                 "schedule run-now reply deadline exceeded after {}ms",
@@ -342,7 +345,7 @@ pub(super) enum ScheduleDomainCommand {
     ReadLiveCounts(crossbeam_channel::Sender<ScheduleLiveCounts>),
     ReadPendingClaims(
         fitz_core::runtime::routing::RouteFamily,
-        fitz_core::runtime::ReadReply<Vec<crate::control::admin::SchedulePendingClaimInfo>>,
+        fitz_core::runtime::AdminReply<Vec<crate::control::admin::SchedulePendingClaimInfo>>,
     ),
     RefreshAdminSnapshotIfDirty(crossbeam_channel::Sender<()>),
     /// Timer scan. At most one per family is queued or running.
@@ -358,7 +361,7 @@ pub(super) enum ScheduleDomainCommand {
     RunNow(
         String,
         Instant,
-        crossbeam_channel::Sender<Result<Option<ScheduleRunNowResult>, ScheduleRunNowError>>,
+        fitz_core::runtime::AdminReply<Result<Option<ScheduleRunNowResult>, ScheduleRunNowError>>,
     ),
     PanicForFailpoint,
     #[cfg(any(test, feature = "test-support"))]
