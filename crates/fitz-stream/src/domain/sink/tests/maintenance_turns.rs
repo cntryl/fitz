@@ -269,3 +269,46 @@ fn should_work_off_the_backlog_after_a_stuck_compaction_works_again() {
     assert!(while_stuck > 0);
     assert!(fragments.values().all(|count| *count <= 8));
 }
+
+/// A family whose compaction has just failed slowly, on storage that works
+/// again. Returns the buckets left.
+fn context_with_paused_compaction() -> (TestContext, usize) {
+    let context = context_with_history(8);
+    on_actor(&context, || {
+        late_writes::get_stuck_for(Duration::from_millis(200));
+    });
+    let left = tick(&context);
+    on_actor(&context, || {
+        late_writes::reject_queued();
+        late_writes::recover();
+    });
+    (context, left)
+}
+
+#[test]
+fn should_compact_in_the_next_tick_after_a_confirmed_commit() {
+    // Arrange: the pause would last several seconds.
+    let (context, while_stuck) = context_with_paused_compaction();
+    let session = staged_session(&context, 0, 1);
+    commit_session(&context, session, 1).expect("COMMIT");
+
+    // Act
+    let left = tick(&context);
+
+    // Assert
+    assert_eq!((while_stuck > 0, left), (true, 0));
+}
+
+#[test]
+fn should_keep_compaction_paused_after_a_read() {
+    // Arrange
+    let (context, while_stuck) = context_with_paused_compaction();
+    ask(&context, &build_stream_read_with_limit(ROUTE, 0, 10)).expect("READ");
+
+    // Act
+    let left = tick(&context);
+
+    // Assert
+    assert!(while_stuck > 0);
+    assert_eq!(left, while_stuck);
+}

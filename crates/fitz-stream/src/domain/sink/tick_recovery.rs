@@ -4,6 +4,11 @@
 //! compaction. While storage is stuck they block the thread until storage
 //! gives up, and with it every other family there. Ticks run once a second and
 //! go before client commands, so they must rarely wait.
+//!
+//! A client COMMIT that storage confirmed shows that writes work again, so it
+//! ends the pause of compaction. A READ or a refused COMMIT does not. While
+//! compaction stays stuck, another thread user pays at most one wait for each
+//! confirmed COMMIT of the family.
 
 use super::model::StreamFamilyState;
 use std::time::{Duration, Instant};
@@ -24,6 +29,11 @@ pub(super) struct TickRecovery {
 }
 
 impl TickRecovery {
+    /// Let the next tick compact again.
+    pub(super) fn end_compaction_pause(&mut self) {
+        self.compaction_not_before = None;
+    }
+
     /// Whether ticks leave compaction alone for now.
     pub(super) fn is_compaction_paused(&self) -> bool {
         self.compaction_not_before
