@@ -45,8 +45,13 @@ enum ClaimCommit {
     Stored,
     /// Storage has no room for a transaction of this size, and stored nothing.
     /// Smaller ones may still fit.
-    TooLarge(String),
-    Failed(String),
+    TooLarge(ClaimFailure),
+    Failed(ClaimFailure),
+}
+
+pub(super) struct ClaimFailure {
+    pub(super) error: String,
+    pub(super) out_of_memory: bool,
 }
 
 /// Starts a list position that is not a route.
@@ -331,7 +336,7 @@ impl ScheduleActor {
         claimed_at_ms: u64,
     ) -> ClaimCommit {
         let store_items = self.store_claims_for(claims, claimed_at_ms);
-        let (mut too_large, mut always) = (false, false);
+        let (mut too_large, mut always, mut out_of_memory) = (false, false, false);
         let result = super::retry_persistence(|| {
             persist_claim_batch(
                 &self.store,
@@ -342,10 +347,15 @@ impl ScheduleActor {
             .inspect_err(|error| {
                 too_large = error.is_refused_for_size();
                 always = error.exceeds_transaction_limit();
+                out_of_memory = error.is_out_of_memory();
             })
         });
         let Err(error) = result else {
             return ClaimCommit::Stored;
+        };
+        let failure = ClaimFailure {
+            error,
+            out_of_memory,
         };
         if always {
             self.max_bytes_per_claim_commit = super::MAX_BYTES_PER_COMMIT;
@@ -353,7 +363,7 @@ impl ScheduleActor {
         if !too_large {
             // A reload has already made the claims due again, if they are.
             if self.reconcile_unknown_commit().unwrap_or(false) {
-                return ClaimCommit::Failed(error);
+                return ClaimCommit::Failed(failure);
             }
         }
         for item in claims {
@@ -361,9 +371,9 @@ impl ScheduleActor {
                 .push((Reverse(item.previous_fire_ms), Arc::clone(&item.route)));
         }
         if too_large {
-            ClaimCommit::TooLarge(error)
+            ClaimCommit::TooLarge(failure)
         } else {
-            ClaimCommit::Failed(error)
+            ClaimCommit::Failed(failure)
         }
     }
 
@@ -418,26 +428,27 @@ impl ScheduleActor {
         loop {
             let limit = super::MAX_DUE_CLAIMS_PER_SCAN - claimed.len();
             let (popped, more_due) = self.pop_due_from_heap(now_ms, limit, max_bytes);
-            if popped.is_empty() {
-                self.claim_outage.clear();
-            }
             let to_reschedule = self.recompute_next_fires(popped, now_ms);
+            if to_reschedule.is_empty() {
+                let now = self.clock.now_instant();
+                self.claim_outage.end(self.family, now);
+            }
             // Schedules whose next fire cannot be computed stay due, and must not
             // keep a burst going.
             let stored = !to_reschedule.is_empty()
                 && match self.persist_claims(&to_reschedule, now_ms) {
                     ClaimCommit::Stored => {
                         let now = self.clock.now_instant();
-                        self.claim_outage.claim_stored(self.family, now);
+                        self.claim_outage.end(self.family, now);
                         true
                     }
                     ClaimCommit::TooLarge(_) if max_bytes > super::MAX_BYTES_PER_COMMIT => {
                         max_bytes = super::MAX_BYTES_PER_COMMIT;
                         continue;
                     }
-                    ClaimCommit::TooLarge(error) | ClaimCommit::Failed(error) => {
+                    ClaimCommit::TooLarge(failure) | ClaimCommit::Failed(failure) => {
                         let now = self.clock.now_instant();
-                        self.claim_outage.claim_failed(self.family, now, &error);
+                        self.claim_outage.claim_failed(self.family, now, &failure);
                         false
                     }
                 };

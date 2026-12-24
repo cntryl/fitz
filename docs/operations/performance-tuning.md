@@ -48,10 +48,11 @@ so all of them are affected.
 
 Schedule retries four times per second and fires again as soon as storage accepts
 writes. After 30 seconds without success it logs `Storage keeps refusing schedule
-claims, so nothing in this family fires`, and it logs when that ends. Queue counts
-such commits in `fitz_queue_admission_budget_exhausted_total`. With
-`OTEL_METRICS_EXPORTER=otlp`, `midge.write.stalls` and
-`midge.compaction.failures` cover the whole engine.
+claims, so nothing in this family fires` with the cause, and names the memory
+budget if memory is short. When no claim is refused any more, it logs `Storage no
+longer refuses schedule claims of this family`. Queue counts such commits in
+`fitz_queue_admission_budget_exhausted_total`. With `OTEL_METRICS_EXPORTER=otlp`,
+`midge.write.stalls` and `midge.compaction.failures` cover the whole engine.
 
 Long schedule routes need more: 512 MiB for 1,000 routes of 1 KiB, and 1 GiB for
 1,000 routes of 4 KiB. To start, and to compact, Midge holds the keys of many data

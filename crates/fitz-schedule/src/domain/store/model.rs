@@ -152,6 +152,16 @@ impl SchedulePersistenceError {
         )
     }
 
+    /// Whether storage had no memory for the write. A full disk is not meant.
+    #[must_use]
+    pub fn is_out_of_memory(&self) -> bool {
+        use cntryl_midge::MidgeError;
+        matches!(
+            self.source,
+            Some(MidgeError::WriteStall(_) | MidgeError::ResourceLimit(_))
+        )
+    }
+
     /// Whether the write is larger than storage ever accepts in one transaction.
     #[must_use]
     pub fn exceeds_transaction_limit(&self) -> bool {
