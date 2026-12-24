@@ -1,5 +1,6 @@
 //! The optional trace context row of an event.
 
+use super::super::trace_contexts::TracedRealms;
 use super::super::write_admission::inject_commit_outcomes;
 use super::*;
 use crate::domain::StreamDropScope;
@@ -470,6 +471,49 @@ fn should_delete_trace_contexts_with_a_dropped_area() {
 #[test]
 fn should_delete_trace_contexts_with_a_dropped_realm() {
     assert_eq!(rows_after_drop("stream://north/*"), 0);
+}
+
+#[test]
+fn should_return_the_first_trace_context_of_a_realm_that_had_none() {
+    // Arrange
+    let store = Fixture::new().store();
+    commit(&store, "created", 0, 1, &[]);
+    let before = listed(&store, &read(&store, "created"));
+    commit(&store, "created", 1, 1, &[0]);
+
+    // Act
+    let after = listed(&store, &read(&store, "created"));
+
+    // Assert
+    assert_eq!(before, None);
+    assert_eq!(after, Some(field(&[1])));
+}
+
+/// A READ that looked before a COMMIT can remember its result after it.
+#[test]
+fn should_not_forget_a_realm_with_trace_contexts() {
+    // Arrange
+    let realms = TracedRealms::default();
+    realms.remember(1, "north", true);
+
+    // Act
+    realms.remember(1, "north", false);
+
+    // Assert
+    assert_eq!(realms.get(1, "north"), Some(true));
+}
+
+#[test]
+fn should_keep_what_is_known_about_a_realm_to_its_family() {
+    // Arrange
+    let realms = TracedRealms::default();
+
+    // Act
+    realms.remember(1, "north", false);
+
+    // Assert
+    assert_eq!(realms.get(1, "north"), Some(false));
+    assert_eq!(realms.get(2, "north"), None);
 }
 
 #[test]

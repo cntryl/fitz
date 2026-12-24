@@ -217,6 +217,7 @@ impl StreamStore {
             global_completion_states: Arc::new(Mutex::new(HashMap::new())),
             recovered_global_families: Arc::new(Mutex::new(std::collections::HashSet::new())),
             pending_global_reservations: Arc::new(Mutex::new(HashMap::new())),
+            traced_realms: super::trace_contexts::TracedRealms::default(),
             maintenance_queues: Mutex::new(HashMap::new()),
             maintenance_metrics: fitz_core::observability::metrics().as_ref().clone(),
             #[cfg(test)]

@@ -427,6 +427,7 @@ pub struct StreamStore {
     global_completion_states: Arc<Mutex<HashMap<u64, GlobalCompletionStateHandle>>>,
     recovered_global_families: Arc<Mutex<HashSet<u64>>>,
     pending_global_reservations: PendingGlobalReservations,
+    traced_realms: trace_contexts::TracedRealms,
     maintenance_queues: Mutex<HashMap<u64, maintenance_queue::MaintenanceQueueState>>,
     maintenance_metrics: fitz_core::observability::metrics::MetricsCollector,
     #[cfg(test)]

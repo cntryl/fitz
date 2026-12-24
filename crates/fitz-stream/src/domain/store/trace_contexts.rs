@@ -12,14 +12,41 @@
 use super::read_support::begin_read_tx;
 use super::{
     bounded_max_bytes, encode_event_trace_context_key, usize_to_u64_saturating, Bytes,
-    CommitPromotionFrontierBatchParams, StreamReadItem, StreamStore,
+    CommitPromotionFrontierBatchParams, KeyPrefix, StreamReadItem, StreamStore,
 };
 use fitz_core::protocol::wire3::extensions::TraceContextList;
 use fitz_core::runtime::routing::{route_exact_triplet, RouteTriplet};
+use fitz_storage::utils::storage_key::{domain_marker_encoder, DomainKeyspace};
+use parking_lot::Mutex;
 use std::collections::HashMap;
 
 const VERSION: u8 = 1;
 const CREATED_AT_LEN: usize = 8;
+/// Realms of one family to remember. READ looks at any other one each time.
+const MAX_KNOWN_REALMS: usize = 10_000;
+
+/// Whether the realms of each family may have a row. A READ learns it with one
+/// look, so that realms without trace contexts cost it nothing more. Only the
+/// store with this record writes rows while the broker runs.
+#[derive(Default)]
+pub(super) struct TracedRealms(Mutex<HashMap<u64, HashMap<String, bool>>>);
+
+impl TracedRealms {
+    pub(super) fn get(&self, family: u64, realm: &str) -> Option<bool> {
+        self.0.lock().get(&family)?.get(realm).copied()
+    }
+
+    /// `true` stays: a READ that looked before a COMMIT must not hide its rows.
+    pub(super) fn remember(&self, family: u64, realm: &str, may_have_rows: bool) {
+        let mut families = self.0.lock();
+        let realms = families.entry(family).or_default();
+        if let Some(known) = realms.get_mut(realm) {
+            *known |= may_have_rows;
+        } else if realms.len() < MAX_KNOWN_REALMS {
+            realms.insert(realm.to_string(), may_have_rows);
+        }
+    }
+}
 
 /// The trace context of the event at `index` in its batch.
 #[derive(Debug, Clone)]
@@ -57,9 +84,12 @@ fn has_rows(
 ) -> Result<bool, String> {
     let query = cntryl_midge::Query::new()
         .start_key(Bytes::from(row_key(resource, first)))
-        .end_key(Bytes::from(row_key(resource, last.saturating_add(1))))
-        .limit(1);
-    txn.count_scan(&query)
+        .end_key(Bytes::from(row_key(resource, last.saturating_add(1))));
+    finds_row(txn, query)
+}
+
+fn finds_row(txn: &cntryl_midge::Transaction, query: cntryl_midge::Query) -> Result<bool, String> {
+    txn.count_scan(&query.limit(1))
         .map(|count| count != 0)
         .map_err(|error| format!("scan Stream trace contexts failed: {error:?}"))
 }
@@ -72,6 +102,11 @@ impl StreamStore {
         params: &CommitPromotionFrontierBatchParams<'_>,
         created_at: u64,
     ) -> Result<(), String> {
+        if !params.trace_contexts.is_empty() {
+            // Before the commit: a READ can find its events right after it.
+            self.traced_realms
+                .remember(params.family, params.realm, true);
+        }
         for trace_context in params.trace_contexts {
             let index = usize_to_u64_saturating(trace_context.index);
             txn.put(
@@ -133,6 +168,13 @@ impl StreamStore {
                     .or_insert((offset, offset));
             }
         }
+        let resources: Vec<_> = resources
+            .into_iter()
+            .filter_map(|(route, offsets)| Some((route, route_exact_triplet(route)?, offsets)))
+            .filter(|(_, resource, _)| {
+                self.traced_realms.get(family, resource.realm) != Some(false)
+            })
+            .collect();
         if resources.is_empty() {
             return Ok(());
         }
@@ -140,11 +182,10 @@ impl StreamStore {
         // Most resources have no trace contexts; one look at each finds out.
         let txn = begin_read_tx(self, family, "Stream trace contexts")?;
         let mut traced = HashMap::new();
-        for (route, offsets) in resources {
-            let Some(resource) = route_exact_triplet(route) else {
-                continue;
-            };
-            if has_rows(&txn, &resource, offsets)? {
+        for (route, resource, offsets) in resources {
+            if self.realm_may_have_rows(&txn, family, resource.realm)?
+                && has_rows(&txn, &resource, offsets)?
+            {
                 traced.insert(route, resource);
             }
         }
@@ -166,5 +207,21 @@ impl StreamStore {
             }
         }
         Ok(())
+    }
+
+    fn realm_may_have_rows(
+        &self,
+        txn: &cntryl_midge::Transaction,
+        family: u64,
+        realm: &str,
+    ) -> Result<bool, String> {
+        if let Some(known) = self.traced_realms.get(family, realm) {
+            return Ok(known);
+        }
+        let kind = KeyPrefix::EventTraceContext as u8;
+        let prefix = domain_marker_encoder(realm, DomainKeyspace::Stream, kind, 0).into_vec();
+        let found = finds_row(txn, cntryl_midge::Query::new().prefix(Bytes::from(prefix)))?;
+        self.traced_realms.remember(family, realm, found);
+        Ok(found)
     }
 }
