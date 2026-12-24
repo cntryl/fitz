@@ -25,6 +25,7 @@ test("operates the mobile navigation disclosure from the keyboard", async ({ pag
 });
 
 test("gives the focus back when Escape closes what it was in", async ({ page }) => {
+  // Arrange
   await page.setViewportSize({ width: 390, height: 844 });
   await openDashboard(page);
   const primaryNav = page.getByRole("navigation", { name: "Primary navigation" });
@@ -34,7 +35,11 @@ test("gives the focus back when Escape closes what it was in", async ({ page }) 
   await navigationToggle.press("Enter");
   await familySelector.press("Enter");
   await expect(page.getByRole("menu")).toBeVisible();
+
+  // Act
   await page.keyboard.press("Escape");
+
+  // Assert
   await expect(page.getByRole("menu")).toBeHidden();
   await expect(familySelector).toBeFocused();
   await expect(navigationToggle).toHaveAttribute("aria-expanded", "true");
