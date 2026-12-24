@@ -26,6 +26,7 @@ import { createKvResourceDetailQuery } from "@/features/kv/kv-query";
 import { formatBytes, formatNumber } from "@/shared/format";
 import { currentRouteFamilySegment, domainResourceHref } from "@/shared/navigation/domains";
 import { parseConcreteRouteFamilyId } from "@/shared/operator-scope";
+import { routeNames } from "@/shared/navigation/route-names";
 
 function parseLimit(value: string | null) {
   if (!value) return DEFAULT_ROWS_LIMIT;
@@ -96,7 +97,7 @@ function RowFilters({
 
 export default function KvResourcePage() {
   const route = currentRoute();
-  const { area, realm, resource } = route.params;
+  const { area, realm, resource } = routeNames(route);
   const scope = { area, realm, resource };
   const startsWith = route.query.get("startsWith") ?? "";
   const cursor = route.query.get("cursor");

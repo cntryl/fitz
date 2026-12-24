@@ -17,6 +17,7 @@ import { createScheduleResourceQuery } from "@/features/schedule/schedule-query"
 import { formatScheduleTimestamp } from "@/features/schedule/schedule-format";
 import { formatNumber, formatRelativeTime } from "@/shared/format";
 import { domainResourceHref } from "@/shared/navigation/domains";
+import { routeNames } from "@/shared/navigation/route-names";
 
 const RESOURCE_SCHEDULE_LIMIT = 50;
 
@@ -82,7 +83,7 @@ function schedulePageHref(
 
 export default function ScheduleResourcePage() {
   const route = currentRoute();
-  const { area, realm, resource } = route.params;
+  const { area, realm, resource } = routeNames(route);
   const ref = { area, realm, resource };
   const offset = parseOffset(route.query.get("offset"));
   const query = createScheduleResourceQuery({

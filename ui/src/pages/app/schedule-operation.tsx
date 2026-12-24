@@ -23,6 +23,7 @@ import ScheduleRunNowResult from "@/features/schedule/schedule-run-now-result";
 import TitledCell from "@/components/shared/titled-cell";
 import { currentRouteFamilySegment } from "@/shared/navigation/domains";
 import { formatDurationSeconds, formatTimestamp } from "@/shared/format";
+import { routeNames } from "@/shared/navigation/route-names";
 
 const RESOURCE_SCHEDULE_LIMIT = 100;
 
@@ -68,7 +69,7 @@ function MissedRows(props: { rows: ScheduleMissedObservation[] }) {
 
 export default function ScheduleOperationPage() {
   const route = currentRoute();
-  const { area, realm, resource, operation } = route.params;
+  const { area, realm, resource, operation } = routeNames(route);
   const ref = { area, realm, resource, operation };
   const query = createScheduleOperationQuery({
     ...ref,
