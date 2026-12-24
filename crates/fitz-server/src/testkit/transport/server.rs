@@ -14,6 +14,7 @@ use tokio::time::{sleep, timeout};
 mod queue_retention;
 #[cfg(test)]
 mod shutdown_tests;
+mod simulated_cloud;
 
 use super::{
     TestClient, TestWebSocketClient, TEST_AUDIENCE, TEST_ISSUER, TEST_RUNTIME_AUTH_SECRET,
