@@ -59,13 +59,11 @@ where
                         // Pongs are not read while the frame waits, but the
                         // client has just shown that it is there.
                         context.client_is_alive();
-                        match context.budget.incoming_later(&frame).await {
-                            Some(frame) => frame,
-                            None => {
-                                reject(&frame, full)?;
-                                continue;
-                            }
-                        }
+                        let Some(frame) = context.budget.incoming_later(&frame).await else {
+                            reject(&frame, full)?;
+                            continue;
+                        };
+                        frame
                     }
                 };
                 context.sink.frame_arrived(received_at);
