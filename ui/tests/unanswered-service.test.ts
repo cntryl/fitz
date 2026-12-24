@@ -65,7 +65,7 @@ describe("the families that did not answer", () => {
 
   it("stay with the structured metrics", () => {
     // Arrange
-    const response = { scope: "family", generated_at: 0, samples: [], unanswered };
+    const response = { scope: "family" as const, generated_at: 0, samples: [], unanswered };
 
     // Act
     const overview = mapStructuredMetrics(response);

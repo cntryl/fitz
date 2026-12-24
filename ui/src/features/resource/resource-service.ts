@@ -145,6 +145,7 @@ export async function getResourceInventory(
       domain,
       nextAfter: page.nextAfter,
       refusedCursor: page.refusedCursor,
+      unanswered: page.unanswered,
       realms: page.entries.map((entry) => ({ realm: entry.realm, areas: [] })),
     };
   }
@@ -156,6 +157,7 @@ export async function getResourceInventory(
       domain,
       nextAfter: page.nextAfter,
       refusedCursor: page.refusedCursor,
+      unanswered: page.unanswered,
       realms: [
         {
           realm,
@@ -176,6 +178,7 @@ export async function getResourceInventory(
     domain,
     nextAfter: page.nextAfter,
     refusedCursor: page.refusedCursor,
+    unanswered: page.unanswered,
     realms: [
       {
         realm,

@@ -1,6 +1,7 @@
 import type { DiagnosticSnapshot, GlobalTroubleshootingDiagnostics } from "@/adapters";
 import type { ActiveSession } from "@/features/session/session-models";
 import type { DeepReadonly } from "@/shared/types";
+import type { Unanswered } from "@/shared/unanswered";
 
 export type TopologyDomain = "queue" | "rpc" | "notice" | "schedule" | "stream" | "lease" | "kv";
 export type TopologyState = "quiet" | "flowing" | "pressure" | "blocked";
@@ -87,6 +88,7 @@ export interface TopologyConnectionPage {
 }
 
 export interface MessagingTopologyOverview {
+  readonly unanswered?: Unanswered;
   readonly broker: TopologyBroker;
   readonly connections: TopologyConnectionPage;
   readonly diagnostics: DeepReadonly<GlobalTroubleshootingDiagnostics>;

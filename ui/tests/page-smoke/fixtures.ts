@@ -797,7 +797,7 @@ export const queueResource = {
     status: "falling_behind",
     subscriptionsActive: 2,
   },
-  inflight: [],
+  inflight: { messages: [] },
   timeline: {
     derived: false,
     events: [],

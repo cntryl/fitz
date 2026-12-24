@@ -25,6 +25,7 @@ import {
 } from "@/shared/navigation/domains";
 import { routeNames } from "@/shared/navigation/route-names";
 import { hasText, isPresent } from "@/shared/present";
+import { renderUnansweredNote } from "./unanswered-note";
 
 export interface DomainInventoryQuery<TInventory extends DomainResourceInventory> {
   readonly data?: TInventory | null;
@@ -221,6 +222,7 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
         />
 
         {renderFirstLoad(inventory, Boolean(shown), loadingDescription, errorTitle, onRefresh)}
+        {renderUnansweredNote(shown?.unanswered)}
 
         <Show when={shown}>
           <Block direction="column" gap="sm">

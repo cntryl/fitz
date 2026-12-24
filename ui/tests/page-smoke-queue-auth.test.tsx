@@ -362,19 +362,21 @@ describe("admin page smoke tests: queue messages", () => {
       queryOptions(),
     );
     mocks.queryStates.queueInflight = mockQuery(
-      [
-        {
-          area: "ops",
-          attempts: 1,
-          expiresAt: "2026-05-21T13:06:00Z",
-          family: 1,
-          inflightToken: "token-1",
-          messageId: 41,
-          realm: "default",
-          resource: "primary",
-          sessionId: "session-1",
-        },
-      ],
+      {
+        messages: [
+          {
+            area: "ops",
+            attempts: 1,
+            expiresAt: "2026-05-21T13:06:00Z",
+            family: 1,
+            inflightToken: "token-1",
+            messageId: 41,
+            realm: "default",
+            resource: "primary",
+            sessionId: "session-1",
+          },
+        ],
+      },
       queryOptions(),
     );
     mocks.queryStates.queueTimeline = mockQuery(
@@ -433,19 +435,21 @@ describe("admin page smoke tests: failed timeline", () => {
     const timelineRetry = vi.fn(async () => {});
     mocks.queryStates.queueResource = mockQuery(queueResource.detail, queryOptions());
     mocks.queryStates.queueInflight = mockQuery(
-      [
-        {
-          area: "ops",
-          attempts: 1,
-          expiresAt: "2026-05-21T13:06:00Z",
-          family: 1,
-          inflightToken: "token-1",
-          messageId: 41,
-          realm: "default",
-          resource: "primary",
-          sessionId: "session-1",
-        },
-      ],
+      {
+        messages: [
+          {
+            area: "ops",
+            attempts: 1,
+            expiresAt: "2026-05-21T13:06:00Z",
+            family: 1,
+            inflightToken: "token-1",
+            messageId: 41,
+            realm: "default",
+            resource: "primary",
+            sessionId: "session-1",
+          },
+        ],
+      },
       queryOptions(),
     );
     mocks.queryStates.queueDeadLetters = mockQuery(
