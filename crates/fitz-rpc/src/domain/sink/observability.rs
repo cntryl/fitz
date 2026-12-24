@@ -260,12 +260,12 @@ impl RpcFamilyRuntime<'_> {
     }
 
     pub(super) fn refresh_admin_snapshot_if_dirty(&mut self) {
-        // Rows carry the age of each waiting call, which goes stale without any
-        // RPC event.
-        if self.core.state.live_request_count() > 0 {
-            self.core.snapshot_dirty.store(true, Ordering::Relaxed);
+        if self.core.snapshot_dirty.load(Ordering::Relaxed) {
+            self.maybe_sync_admin_snapshot(true);
+        } else if self.core.state.live_request_count() > 0 {
+            // The age of a waiting call goes stale without any RPC event.
+            self.sync_admin_pending(Instant::now());
         }
-        self.maybe_sync_admin_snapshot(true);
     }
 
     /// Mark the admin snapshot dirty. Forced calls refresh immediately; regular
@@ -345,30 +345,8 @@ impl RpcFamilyRuntime<'_> {
     /// interval. It is an operational view, not a durable recovery log.
     #[cfg_attr(feature = "bench-no-snapshot", allow(dead_code))]
     pub(super) fn sync_admin_snapshot(&mut self) {
-        let snapshot_now = Instant::now();
-        let mut workers = Vec::new();
-        let mut pending = Vec::new();
-        Self::append_admin_snapshot_for_state(
-            &self.core.state,
-            snapshot_now,
-            &mut workers,
-            &mut pending,
-        );
-        self.core
-            .admin_read_model
-            .replace_rpc_family_workers(self.core.family.as_u64(), workers);
-        self.core
-            .admin_read_model
-            .replace_rpc_family_pending(self.core.family.as_u64(), pending);
-    }
-
-    fn append_admin_snapshot_for_state(
-        state: &RpcState,
-        snapshot_now: Instant,
-        workers: &mut Vec<crate::control::admin::RpcWorker>,
-        pending: &mut Vec<crate::control::admin::RpcPendingRequest>,
-    ) {
-        workers.extend(state.registrations.values().filter_map(|worker| {
+        let registrations = &self.core.state.registrations;
+        let workers = registrations.values().filter_map(|worker| {
             let route = worker.addr.route().as_str();
             let realm = route.strip_prefix("rpc://")?.split('/').next()?;
             let registered_at = worker.registered_at_rfc3339();
@@ -381,36 +359,40 @@ impl RpcFamilyRuntime<'_> {
                 worker.requests_handled,
                 worker.average_latency_ms(),
             ))
+        });
+        self.core
+            .admin_read_model
+            .replace_rpc_family_workers(self.core.family.as_u64(), workers.collect());
+        self.sync_admin_pending(Instant::now());
+    }
+
+    /// Copy the live calls and their current age into the admin read model.
+    #[cfg_attr(feature = "bench-no-snapshot", allow(dead_code))]
+    fn sync_admin_pending(&mut self, snapshot_now: Instant) {
+        let calls = &self.core.state.pending;
+        let mut pending = Vec::new();
+        pending.extend(calls.iter_queued().map(|(correlation_key, queued)| {
+            crate::control::admin::RpcPendingRequest::snapshot(
+                queued.caller_inbox_addr.family().as_u64(),
+                &correlation_key.correlation_id,
+                queued.request.route.as_str(),
+                &queued.submitted_at_rfc3339(),
+                queued.age_seconds(snapshot_now),
+                None,
+            )
         }));
-        pending.extend(
-            state
-                .pending
-                .iter_queued()
-                .map(|(correlation_key, queued)| {
-                    crate::control::admin::RpcPendingRequest::snapshot(
-                        queued.caller_inbox_addr.family().as_u64(),
-                        &correlation_key.correlation_id,
-                        queued.request.route.as_str(),
-                        &queued.submitted_at_rfc3339(),
-                        queued.age_seconds(snapshot_now),
-                        None,
-                    )
-                }),
-        );
-        pending.extend(
-            state
-                .pending
-                .iter_pending()
-                .map(|(correlation_key, pending)| {
-                    crate::control::admin::RpcPendingRequest::snapshot(
-                        pending.worker_addr.family().as_u64(),
-                        &correlation_key.correlation_id,
-                        pending.dispatch_info.route.as_str(),
-                        &pending.submitted_at_rfc3339(),
-                        pending.age_seconds(snapshot_now),
-                        Some(pending.worker_session_id.to_string()),
-                    )
-                }),
-        );
+        pending.extend(calls.iter_pending().map(|(correlation_key, pending)| {
+            crate::control::admin::RpcPendingRequest::snapshot(
+                pending.worker_addr.family().as_u64(),
+                &correlation_key.correlation_id,
+                pending.dispatch_info.route.as_str(),
+                &pending.submitted_at_rfc3339(),
+                pending.age_seconds(snapshot_now),
+                Some(pending.worker_session_id.to_string()),
+            )
+        }));
+        self.core
+            .admin_read_model
+            .replace_rpc_family_pending(self.core.family.as_u64(), pending);
     }
 }
