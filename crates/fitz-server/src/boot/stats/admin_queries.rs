@@ -86,8 +86,7 @@ impl Runtime {
                     .expect("admin route family is validated at the HTTP boundary")
             });
             let (streams, partial) = domains.stream_admin_summary(family, limit);
-            snapshot.streams = streams;
-            snapshot.truncated |= partial;
+            snapshot.replace_streams(streams, partial);
         }
         snapshot
     }

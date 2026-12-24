@@ -1,7 +1,7 @@
 use super::build_bounded_global_stats;
 use crate::api::admin::QueueAgeBuckets;
 use crate::boot::Runtime;
-use crate::control::admin::read_model::AdminReadModel;
+use crate::control::admin::read_model::{AdminReadModel, AdminSnapshot, CutPage};
 use crate::control::admin::NoticeSubscription;
 use crate::control::admin::RpcWorker;
 use crate::control::admin::{QueueInfo, QueueInfoSnapshot};
@@ -351,4 +351,82 @@ fn should_mark_queue_counts_that_are_summed_over_a_cut_page() {
         .unavailable_fields
         .iter()
         .any(|pointer| pointer == "/domains/queue/messages_ready"));
+}
+
+/// The family stats of a snapshot whose listed pages of rows are cut.
+fn family_stats_of_cut_pages(cut_pages: Vec<CutPage>) -> super::GlobalStats {
+    let runtime = Runtime::with_admin_read_model(Arc::new(Router::new()), AdminReadModel::new());
+    let snapshot = AdminSnapshot {
+        cut_pages,
+        ..AdminSnapshot::default()
+    };
+    let mut stats = super::build_snapshot_stats(&snapshot);
+    super::family::measure_family_values(&runtime, 1, &snapshot, &mut stats);
+    stats
+}
+
+#[test]
+fn should_mark_the_counts_of_every_domain_that_are_taken_from_a_cut_page() {
+    // Arrange
+    let cut_pages = vec![
+        CutPage::KvTransactions,
+        CutPage::Streams,
+        CutPage::NoticeSubscriptions,
+        CutPage::NoticeRoutes,
+        CutPage::RpcWorkers,
+        CutPage::RpcPending,
+        CutPage::Leases,
+        CutPage::Schedules,
+    ];
+
+    // Act
+    let stats = family_stats_of_cut_pages(cut_pages);
+
+    // Assert
+    let missing: Vec<_> = [
+        "/domains/kv/transactions_active",
+        "/domains/stream/streams_active",
+        "/domains/stream/append_sessions_active",
+        "/domains/notice/subscriptions_active",
+        "/domains/notice/routes_active",
+        "/domains/notice/max_route_subscribers",
+        "/domains/rpc/workers_registered",
+        "/domains/rpc/requests_pending",
+        "/domains/lease/leases_active",
+        "/domains/schedule/schedules_active",
+    ]
+    .into_iter()
+    .filter(|pointer| !stats.unavailable_fields.iter().any(|item| item == pointer))
+    .collect();
+    assert_eq!(missing, Vec::<&str>::new());
+}
+
+#[test]
+fn should_mark_the_count_of_a_cut_page_of_notice_subscriptions_in_family_stats() {
+    // Arrange
+    let model = AdminReadModel::new();
+    model.replace_notice_subscriptions(
+        (0..101)
+            .map(|id| {
+                NoticeSubscription::snapshot(
+                    1,
+                    id,
+                    id,
+                    "acme",
+                    format!("notice://acme/jobs/job-{id}"),
+                    "2026-10-04T00:00:00Z",
+                )
+            })
+            .collect(),
+    );
+    let runtime = Runtime::with_admin_read_model(Arc::new(Router::new()), model);
+
+    // Act
+    let stats = super::build_family_stats(&runtime, 1);
+
+    // Assert
+    assert!(stats
+        .unavailable_fields
+        .iter()
+        .any(|pointer| pointer == "/domains/notice/subscriptions_active"));
 }

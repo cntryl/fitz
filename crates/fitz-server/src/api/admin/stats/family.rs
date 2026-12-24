@@ -4,6 +4,7 @@ use super::{DomainStats, GlobalStats};
 use crate::api::admin::troubleshooting;
 use crate::api::http::Response;
 use crate::boot::Runtime;
+use crate::control::admin::read_model::CutPage;
 use crate::runtime::DomainKind;
 use serde::Serialize;
 
@@ -199,16 +200,43 @@ fn unmeasured_family_fields() -> Vec<String> {
         .collect()
 }
 
-/// The statistics that are sums over the listed queues.
-const QUEUE_ROW_SUMS: [&str; 7] = [
-    "/domains/queue/messages_ready",
-    "/domains/queue/messages_delayed",
-    "/domains/queue/messages_pending",
-    "/domains/queue/messages_dead_lettered",
-    "/domains/queue/inflight_active",
-    "/domains/queue/backlog_age_buckets",
-    "/domains/queue/delay_age_buckets",
-];
+/// The statistics that are computed from one page of rows. The Queue age
+/// buckets are among them; its oldest ages also come from the published counts.
+fn page_values(page: CutPage) -> &'static [&'static str] {
+    match page {
+        CutPage::KvTransactions => &["/domains/kv/transactions_active"],
+        CutPage::Streams => &[
+            "/domains/stream/streams_active",
+            "/domains/stream/append_sessions_active",
+        ],
+        CutPage::NoticeSubscriptions => &["/domains/notice/subscriptions_active"],
+        CutPage::NoticeRoutes => &[
+            "/domains/notice/routes_active",
+            "/domains/notice/max_route_subscribers",
+        ],
+        CutPage::Queues => &[
+            "/domains/queue/messages_ready",
+            "/domains/queue/messages_delayed",
+            "/domains/queue/messages_pending",
+            "/domains/queue/messages_dead_lettered",
+            "/domains/queue/inflight_active",
+            "/domains/queue/backlog_age_buckets",
+            "/domains/queue/delay_age_buckets",
+        ],
+        CutPage::RpcWorkers => &[
+            "/domains/rpc/workers_registered",
+            "/domains/rpc/slowest_worker_average_latency_ms",
+            "/domains/rpc/worker_latency_buckets",
+        ],
+        CutPage::RpcPending => &[
+            "/domains/rpc/requests_pending",
+            "/domains/rpc/oldest_pending_request_age_seconds",
+            "/domains/rpc/pending_routes_active",
+        ],
+        CutPage::Leases => &["/domains/lease/leases_active"],
+        CutPage::Schedules => &["/domains/schedule/schedules_active"],
+    }
+}
 
 /// Fill in what the family itself, or its own rows, can tell.
 pub(super) fn measure_family_values(
@@ -294,8 +322,8 @@ pub(super) fn measure_family_values(
         ]);
     }
 
-    if snapshot.queues_truncated {
-        unpublished.extend(QUEUE_ROW_SUMS);
+    for page in &snapshot.cut_pages {
+        unpublished.extend_from_slice(page_values(*page));
     }
 
     stats.unavailable_fields = unmeasured_family_fields();

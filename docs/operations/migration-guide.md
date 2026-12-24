@@ -29,6 +29,9 @@ Review dashboards, alerts and admin API clients before upgrading:
   `broker`, lane counters and lane states come from that family, and
   `unavailable_fields` lists what is counted for the whole broker only. Read
   `/api/v1/stats` or `/api/v1/topology` for the totals.
+- **`unavailable_fields` of family stats and topology also lists cut counts.** A
+  count that is taken from a bounded page of rows is listed when the family has
+  more rows than the page holds, in every domain. The value is then too low.
 
 ## KV transactions expire, and some KV error codes changed
 
