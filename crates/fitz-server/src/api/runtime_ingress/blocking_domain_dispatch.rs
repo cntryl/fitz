@@ -13,8 +13,9 @@ use tracing::warn;
 
 /// Requests of one family that may wait for a thread. Any more are refused.
 ///
-/// Waiting holds no thread, only the frame its session already buffered, so
-/// this leaves room for a burst from a few hundred sessions.
+/// Waiting holds no thread, so this leaves room for a burst from a few hundred
+/// sessions. It does hold the buffered bytes of its session, which count against
+/// the transport budget that all families share.
 pub(super) const WAITING_REQUESTS_PER_FAMILY: usize = 256;
 
 /// How long a request waits for a thread before it is refused.
@@ -56,8 +57,9 @@ impl FrameRole {
 
 /// The blocking threads of every domain whose sink waits for a reply.
 ///
-/// The threads of all domains together stay below Tokio's default of 512, so
-/// authentication and maintenance always find one.
+/// The domains hold at most 448 of Tokio's 512 threads. Session cleanup and MCP
+/// may take 32 each, so when every domain is stalled, other blocking work, such
+/// as authentication and admin requests, can have to wait for a thread.
 pub(super) struct BlockingHandoffs {
     stream: DomainHandoffs,
     queue: DomainHandoffs,

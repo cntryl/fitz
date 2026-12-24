@@ -313,10 +313,16 @@ API-edge session management:
 
   At most 256 requests of a family wait for a thread, without holding one. A
   frame takes its family's place before it takes one of the domain's, so one
-  stalled family cannot use up what the others need. Several at once can: two
-  for RPC or Notice, four for Stream, and 64 for Queue. Beyond these limits a
+  stalled family cannot use up the threads the others need. Several at once can:
+  two for RPC or Notice, four for Stream, and 64 for Queue. Beyond these limits a
   request is refused as BUSY before it is enqueued. Waiting is asynchronous, and
   a session waits for one frame at a time, which keeps its frames in order.
+  The limits cover threads, not memory: frames that sessions send behind a
+  stalled one stay buffered and count against the transport byte budget that all
+  sessions share.
+- The domains hold at most 448 of Tokio's 512 blocking threads. Session cleanup
+  and MCP may take 32 each, so when every domain is stalled, authentication and
+  admin requests can have to wait for a thread.
 - Frames that finish RPC work (RESPONSE 303 and a worker's cleanup
   acknowledgment, 304 kind 3) are not refused by the waiting limit, because they
   have no reply that could tell the worker. They wait up to 5 seconds. If the

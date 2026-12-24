@@ -183,7 +183,8 @@ fn should_reject_expired_queue_handoff_before_enqueue() {
     // Arrange
     let rt = tokio::runtime::Runtime::new().unwrap();
     let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
-    let (_release_tx, release_rx) = crossbeam_channel::bounded(1);
+    // Without a sender, a sink that is reached fails instead of blocking.
+    let (_, release_rx) = crossbeam_channel::bounded(1);
     let router = Arc::new(Router::new());
     router.register_domain_pattern(
         "queue",
