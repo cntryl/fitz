@@ -26,6 +26,16 @@ enum ReserveWireBudgetDecision {
     Failed,
 }
 
+/// What became of a ready message that could not be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UnhydratableReady {
+    /// It had expired, or went to the dead letters.
+    Gone,
+    Unreadable,
+    /// It has to go, but storage refused the write.
+    WriteRefused,
+}
+
 fn validate_ack_authorization(
     inflight: &Inflight,
     token: u64,
@@ -66,6 +76,8 @@ impl QueueActor {
         .0
     }
 
+    /// Also returns whether the request must not take more messages from other
+    /// queues, because its answer is full or storage refused a write.
     pub(crate) fn handle_receive_for_session_with_wire_budget(
         &mut self,
         session_id: u64,
@@ -94,6 +106,8 @@ impl QueueActor {
         response_bytes_remaining: &mut usize,
         message_wire_overhead_bytes: usize,
     ) -> (QueueResponse, bool) {
+        // Refuses a time that does not fit before anything is written. The
+        // leases get their end after the last write.
         let now = self.clock.now_instant();
         let now_epoch_ms = self.clock.now_epoch_ms();
         let (expires_at, expires_at_epoch_ms) =
@@ -105,6 +119,7 @@ impl QueueActor {
         let mut prepared = Vec::with_capacity(self.ready.len().min(batch_size));
         let mut remaining = *response_bytes_remaining;
         let mut budget_exhausted = false;
+        let mut storage_refused = false;
         let mut inspected = 0usize;
         let inspection_limit = batch_size.saturating_add(super::MAX_DUE_ITEMS_PER_PASS);
 
@@ -137,32 +152,24 @@ impl QueueActor {
                 || self.hydrate_record_for_receive(id),
             ) {
                 Ok(record) => record,
-                Err(e) => {
-                    if self.recover_unhydratable_ready(id, &e, now_epoch_ms) {
-                        continue;
+                Err(error) => match self.recover_unhydratable_ready(id, &error, now_epoch_ms) {
+                    UnhydratableReady::Gone => continue,
+                    problem => {
+                        storage_refused = problem == UnhydratableReady::WriteRefused;
+                        break;
                     }
-                    break;
-                }
+                },
             };
 
-            if self.max_attempts.is_some_and(|limit| attempts >= limit) {
-                if self.divert_ready_or_log(id, DlqReason::MaxAttemptsExceeded, now_epoch_ms) {
-                    continue;
+            let (next_attempts, inflight_epoch) = match self.next_delivery(id, attempts) {
+                Ok(delivery) => delivery,
+                Err(reason) => {
+                    if self.divert_ready_or_log(id, reason, now_epoch_ms) {
+                        continue;
+                    }
+                    storage_refused = true;
+                    break;
                 }
-                break;
-            }
-            let Some(next_attempts) = attempts.checked_add(1) else {
-                if self.divert_ready_or_log(id, DlqReason::DeliveryAttemptsExhausted, now_epoch_ms)
-                {
-                    continue;
-                }
-                break;
-            };
-            let Some(inflight_epoch) = self.next_reservation_epoch(id) else {
-                if self.divert_ready_or_log(id, DlqReason::InflightEpochExhausted, now_epoch_ms) {
-                    continue;
-                }
-                break;
             };
 
             let message_wire_bytes = match self.reserve_wire_budget_decision(
@@ -176,6 +183,7 @@ impl QueueActor {
                 ReserveWireBudgetDecision::Skip => continue,
                 decision => {
                     budget_exhausted = decision == ReserveWireBudgetDecision::Stop;
+                    storage_refused = decision == ReserveWireBudgetDecision::Failed;
                     break;
                 }
             };
@@ -201,27 +209,91 @@ impl QueueActor {
             ));
         }
 
-        match self.commit_reservation_batch(prepared) {
-            Ok(messages) => {
-                *response_bytes_remaining = remaining;
-                if messages.is_empty() && batch_size > 0 && !budget_exhausted {
-                    self.recheck_after_empty_reserve(inspected >= inspection_limit);
-                }
-                (QueueResponse::Received { messages }, budget_exhausted)
-            }
-            Err(response) => (response, false),
+        let committed = self.commit_reservation_batch(prepared);
+        if committed.is_ok() {
+            *response_bytes_remaining = remaining;
         }
+        self.finish_receive(
+            committed,
+            storage_refused,
+            budget_exhausted,
+            batch_size,
+            inspected >= inspection_limit,
+        )
     }
 
-    fn recover_unhydratable_ready(&mut self, id: MessageId, error: &str, now_ms: u64) -> bool {
+    fn finish_receive(
+        &mut self,
+        committed: Result<(Vec<super::ReservedMessage>, bool), QueueResponse>,
+        storage_refused: bool,
+        budget_exhausted: bool,
+        batch_size: usize,
+        limit_reached: bool,
+    ) -> (QueueResponse, bool) {
+        let (messages, cleanup_failed) = match committed {
+            Ok(result) => result,
+            Err(response) => {
+                // A rejected counter write restored the head. Wake the other
+                // workers once storage has had time to recover.
+                self.recheck_after_empty_reserve(false);
+                return (response, false);
+            }
+        };
+        let storage_refused = storage_refused || cleanup_failed;
+        if storage_refused || (messages.is_empty() && batch_size > 0 && !budget_exhausted) {
+            self.recheck_after_empty_reserve(!storage_refused && limit_reached);
+        }
+        if messages.is_empty() && storage_refused {
+            return (QueueResponse::Busy, true);
+        }
+        (
+            QueueResponse::Received { messages },
+            budget_exhausted || storage_refused,
+        )
+    }
+
+    /// The attempt and the lease epoch of the next delivery, or why this message
+    /// cannot be delivered any more.
+    fn next_delivery(&self, id: MessageId, attempts: u32) -> Result<(u32, u64), DlqReason> {
+        if self.max_attempts.is_some_and(|limit| attempts >= limit) {
+            return Err(DlqReason::MaxAttemptsExceeded);
+        }
+        let next_attempts = attempts
+            .checked_add(1)
+            .ok_or(DlqReason::DeliveryAttemptsExhausted)?;
+        let inflight_epoch = self
+            .next_reservation_epoch(id)
+            .ok_or(DlqReason::InflightEpochExhausted)?;
+        Ok((next_attempts, inflight_epoch))
+    }
+
+    fn recover_unhydratable_ready(
+        &mut self,
+        id: MessageId,
+        error: &str,
+        now_ms: u64,
+    ) -> UnhydratableReady {
         match self.current_record(id) {
             Ok(Some(record)) if !self.record_has_expired(&record) => self.cache_record(id, record),
-            Ok(_) => return self.remove_unavailable_message(id).is_ok(),
-            Err(_) => return false,
+            Ok(_) => {
+                return match self.remove_unavailable_message(id) {
+                    Ok(()) => UnhydratableReady::Gone,
+                    Err(error) => {
+                        tracing::warn!(queue = ?self.queue_key, message_id = id.as_u64(),
+                            error_reason = %error, "Failed to remove an expired queue message");
+                        UnhydratableReady::WriteRefused
+                    }
+                }
+            }
+            Err(_) => return UnhydratableReady::Unreadable,
         }
         tracing::warn!(queue = ?self.queue_key, message_id = id.as_u64(), error_reason = error,
             "Failed to hydrate queue record for receive");
-        self.divert_ready_or_log(id, DlqReason::HydrationFailed, now_ms)
+        if self.divert_ready_or_log(id, DlqReason::HydrationFailed, now_ms) {
+            UnhydratableReady::Gone
+        } else {
+            UnhydratableReady::WriteRefused
+        }
     }
 
     pub(super) fn schedule_inflight_expiration(
@@ -336,10 +408,7 @@ impl QueueActor {
             self.write_index_mutation_plan(txn, id, index_plan, Some(&record))
         };
         prepare(&mut txn)?;
-        txn.commit()
-            .or_else(|error| {
-                self.retry_without_trace_contexts(&error, QueueCommit::Reserve, prepare)
-            })
+        self.commit_prepared_with_admission_retry(txn, QueueCommit::Reserve, prepare)
             .map_err(|error| format!("Failed to commit ready diversion for {id}: {error}"))?;
 
         let popped = self.pop_ready();
@@ -366,7 +435,7 @@ impl QueueActor {
         }
     }
 
-    fn inflight_expiration(
+    pub(super) fn inflight_expiration(
         now: Instant,
         now_epoch_ms: u64,
         inflight_seconds: u64,
@@ -425,11 +494,8 @@ impl QueueActor {
         token: u64,
         inflight_seconds: u64,
     ) -> QueueResponse {
-        let now = self.clock.now_instant();
-        let now_epoch_ms = self.clock.now_epoch_ms();
-
         // Check if message is inflight
-        let Some(inflight) = self.inflight.get_mut(&id) else {
+        let Some(inflight) = self.inflight.get(&id) else {
             return self.response_without_lease(id);
         };
 
@@ -439,57 +505,12 @@ impl QueueActor {
         }
 
         // Check if already expired
-        if inflight.expires_at <= now {
+        if inflight.expires_at <= self.clock.now_instant() {
             self.handle_inflight_expired(id);
             return QueueResponse::InflightExpired;
         }
 
-        // Extend expiration
-        let Some(new_expires_at) = now.checked_add(Duration::from_secs(inflight_seconds)) else {
-            return QueueResponse::BadRequest {
-                reason: "inflight_seconds is too large".to_string(),
-            };
-        };
-        let Some(inflight_duration_ms) = inflight_seconds.checked_mul(1_000) else {
-            return QueueResponse::BadRequest {
-                reason: "inflight_seconds is too large".to_string(),
-            };
-        };
-        let Some(inflight_expires_at_ms) = now_epoch_ms.checked_add(inflight_duration_ms) else {
-            return QueueResponse::BadRequest {
-                reason: "inflight_seconds is too large".to_string(),
-            };
-        };
-        let Some(inflight_epoch) = inflight.inflight_epoch.checked_add(1) else {
-            return QueueResponse::Error {
-                message: "queue inflight epoch exhausted".to_string(),
-            };
-        };
-        inflight.inflight_epoch = inflight_epoch;
-        inflight.expires_at = new_expires_at;
-        inflight.expires_at_epoch_ms = inflight_expires_at_ms;
-
-        // Schedule new timer (old timer will be ignored when it fires)
-        self.timers.push(Reverse(InflightExpiry {
-            id,
-            inflight_epoch,
-            expires_at: new_expires_at,
-            expires_at_ms: inflight_expires_at_ms,
-        }));
-        self.update_cached_inflight_metadata(
-            id,
-            inflight_epoch,
-            Some(token),
-            Some(inflight_expires_at_ms),
-            Some(now_epoch_ms),
-        );
-
-        // Update deadline cache if this expiration is sooner
-        if new_expires_at < self.next_expiration_deadline {
-            self.next_expiration_deadline = new_expires_at;
-        }
-
-        QueueResponse::Extended
+        self.restart_lease(id, inflight_seconds)
     }
 
     /// Handle session-bound acknowledge operation

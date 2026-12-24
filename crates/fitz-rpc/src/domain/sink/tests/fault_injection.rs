@@ -224,9 +224,8 @@ fn should_release_failed_family_pending_capacity_for_healthy_families() {
 /// Sequence: request accepted -> worker slot claimed + pending recorded ->
 /// immediate dispatch to the worker fails `MailboxFull`.
 ///
-/// Invariant: the pending entry is removed, the caller is told, and the
-/// worker's slot is released so a following request can use it again -
-/// exercised here by proving a second request reaches the same worker.
+/// The worker's slot is released so the same call can be dispatched again
+/// once the worker has room.
 #[test]
 fn should_recover_worker_credit_after_immediate_dispatch_hits_mailbox_full() {
     // Arrange
@@ -260,30 +259,13 @@ fn should_recover_worker_credit_after_immediate_dispatch_hits_mailbox_full() {
     ));
 
     // Act
-    // The first request hits the flaky failure on immediate dispatch.
     submit_request(&sink, family, &route, 7);
-    let response = caller_mailbox
-        .receiver()
-        .recv_timeout(Duration::from_secs(1))
-        .expect("caller terminal response")
-        .into_payload::<FrameContext>()
-        .expect("RPC response frame");
-    let response = parse_forwarded_rpc_response(&response);
-    let (code, _) =
-        crate::wire::rpc_codec::decode_error_body(&response.body).expect("RPC error body");
-    let pending_after_rejection = sink.pending_request_count();
-    let workers_after_rejection = sink.worker_count();
-    // A second request must be able to claim the same worker's slot,
-    // proving the failed attempt released its credit instead of leaking it.
-    submit_request(&sink, family, &route, 8);
+    sink.expire_timed_out_requests_at(Instant::now());
 
     // Assert
-    assert_eq!(code, crate::wire::error_codes::rpc::ERR_BUSY);
-    assert_eq!(pending_after_rejection, 0);
-    assert_eq!(
-        workers_after_rejection, 1,
-        "worker registration must survive a full mailbox"
-    );
+    assert!(caller_mailbox.receiver().try_recv().is_err());
+    assert_eq!(sink.worker_count(), 1);
+    assert_eq!(sink.queued_request_count_for_tests(), 0);
     assert_eq!(sink.pending_request_count(), 1);
     assert_eq!(worker_sink.delivered.lock().len(), 1);
 }
@@ -298,11 +280,10 @@ fn should_drop_a_refused_call_from_the_admin_view() {
     let route = Route::new("rpc://acme/work/refused");
     let caller = Arc::new(Mailbox::new(4));
     router.register(session_inbox_address(family, 7), caller.clone());
-    let full = DeliveryError::MailboxFull {
-        capacity: 1,
-        current_len: 1,
-    };
-    let worker = Arc::new(FlakyWorkerSink::new(1, full));
+    let worker = Arc::new(FlakyWorkerSink::new(
+        1,
+        DeliveryError::InvalidPayload { len: 2, max: 1 },
+    ));
     router.register(session_inbox_address(family, 42), worker);
     sink.register_registration_for_tests(test_rpc_worker(family, &route, 42));
     // The view is due for a refresh, so the call is copied before it is offered.

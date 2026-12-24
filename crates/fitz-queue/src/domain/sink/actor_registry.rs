@@ -389,6 +389,14 @@ impl QueueActorRegistry {
         }
     }
 
+    /// Storage failed a RESERVE of this queue, which will report its ready
+    /// messages again.
+    pub(super) fn is_rechecking(&self, key: &QueueKey) -> bool {
+        self.actors
+            .get(key)
+            .is_some_and(|warm| warm.actor.is_rechecking_ready_head())
+    }
+
     pub(super) fn is_family_closed(&self) -> bool {
         self.availability.closed.is_whole_family()
     }

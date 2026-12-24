@@ -157,7 +157,7 @@ const REFUSED: &[Ending] = &[
     (
         "a worker whose queue is full",
         |broker| broker.call_refused_by(FULL),
-        [0, 1, 0, 0],
+        [0, 0, 0, 1],
     ),
     (
         "a worker whose session cannot carry the call",
@@ -172,7 +172,7 @@ const REFUSED: &[Ending] = &[
     (
         "a worker whose queue is full when the call has waited",
         |broker| broker.queued_call_refused_by(FULL),
-        [1, 1, 0, 0],
+        [1, 0, 0, 1],
     ),
     (
         "a worker whose session cannot carry the call that waited",

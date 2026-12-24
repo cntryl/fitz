@@ -76,8 +76,13 @@ impl WriteTracker {
 
     #[cfg(test)]
     fn submit(&self, transaction: Transaction) -> MidgeResult<()> {
-        if let Some(error) = super::NEXT_COMMIT_ERROR.with(|cell| cell.borrow_mut().take()) {
+        if let Some(error) =
+            super::NEXT_COMMIT_ERRORS.with_borrow_mut(std::collections::VecDeque::pop_front)
+        {
             return Err(error);
+        }
+        if let Some(action) = super::DURING_NEXT_COMMIT.take() {
+            action();
         }
         let transaction = self.late_writes.submit(transaction)?;
         transaction.commit(cntryl_midge::WriteOptions::best_effort())?;

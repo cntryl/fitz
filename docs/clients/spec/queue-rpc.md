@@ -7,6 +7,19 @@ can be lost in a crash; lost ACKs can cause redelivery and lost reservations can
 permit ID reuse. Only persisted backlog can recover. Producers must regenerate
 missing work, and consumers must tolerate duplicates.
 
+#### Queue names
+
+Use a fixed set of queue names, not one for each job or user. Put what differs
+into the message.
+
+Storage keeps two small rows for every name that ever had a message, also when
+the queue is empty: a counter, so that message IDs do not repeat, and an index
+row. They do not expire, and no command removes them. Their size is
+`2 x (realm + area + resource) + 56` bytes for each name, without the overhead
+of the storage (calculated). For 100,000 names of 40 bytes that is about 14 MB.
+The broker reads all these rows at each start, so the start gets slower with
+every name that was ever used.
+
 #### Retry limit and dead letters
 
 Set `FITZ_QUEUE_MAX_ATTEMPTS` to a positive `u32` integer to limit reservation
@@ -28,6 +41,13 @@ RESERVE returns an error and no worker gets the messages. The broker takes
 these attempts back once it knows the outcome. They still count if the write
 landed and the broker restarts, or the queue leaves memory, before the next
 RESERVE of the message.
+
+RESERVE moves a message that it cannot deliver to the DLQ first. If storage
+refuses that write or an expiry cleanup, RESERVE returns the live messages
+that it already has. If it has none, it returns ERR_BUSY instead of an empty
+answer. Nothing was reserved, and the client can retry. A RESERVE with a wait
+keeps waiting and returns ERR_BUSY if its last attempt was refused or its scan
+is incomplete when the wait ends.
 
 Dead-letter records and their attempt counts have the same best-effort
 persistence as other Queue state. Only transitions that reached persistent
@@ -282,7 +302,8 @@ usually ten seconds longer at most. Meanwhile:
   ERR_BUSY (4005). They changed nothing, so the client can retry.
 - EXTEND still works, and leases still end at their time.
 - A waiting RESERVE keeps waiting and is tried again when the queue opens. A
-  wildcard RESERVE takes messages from other queues.
+  wildcard RESERVE takes messages from other queues, but one that is running
+  while a queue closes stops there and returns what it has, or ERR_BUSY.
 - A RESERVE that finds no message returns ERR_BUSY instead of an empty answer,
   also when its wait ends, because the closed queue may have one.
 
@@ -504,7 +525,8 @@ Every operation includes route:
   - `wait_seconds=0` or omitted: Return empty immediately
   - `wait_seconds>0`: Block up to `wait_seconds` waiting for message
     - Returns as soon as message available. Waiting requests on the same queue are served in the order in which they arrived
-    - Returns empty if timeout expires
+    - Returns empty at the deadline if the queues were checked and no message was available.
+    - Returns ERR_BUSY if the last attempt encountered a storage refusal or the scan is incomplete.
 - Long polling pattern: Set `wait_seconds=30`, client loops
 
 #### Acceptance Tests
@@ -609,7 +631,8 @@ frames carry header correlation 0 whatever correlation the caller put on its
 | Ingress permission denied | terminal 303, code 6001, `unauthorized: permission denied` | Not enqueued; authorization is fatal until permissions change. |
 | Ingress mailbox backpressure exhausted | terminal 303, code 6005, `domain at capacity: request was not accepted, retry with backoff` | Never enqueued; safe to retry deliberately with backoff. |
 | Enqueued dispatch reply timed out | terminal 303, code 6007, `domain timeout: request outcome unknown, do not blindly retry` | Domain may still execute; indeterminate. No blind retry. |
-| Worker's outbound queue full | terminal 303, code 6005 | The call was not given to the worker. The broker closes that worker's connection, so its running calls end with 6050. The refused call is safe to retry with backoff. |
+| Outbound queue of every worker with credit full | none | The call waits like one that finds no free credit, and its deadline keeps running. The workers stay connected. |
+| Too many calls wait for a worker | terminal 303, code 6005 | The call was not given to a worker. Safe to retry with backoff. |
 | Domain unavailable at dispatch | terminal 303, code 6006, `domain unavailable: request could not be completed` | Actor may have partially applied the request; treat as indeterminate. |
 | Domain decoded the REQUEST but rejected it | terminal 303, domain-specific RPC code and message (for example 6051, `No workers registered for route`) | One terminal rejection; retry only if that code and the application operation permit it. |
 | REQUEST fits the message size limit, but its delivery to a worker would not | terminal 303, code 6008, `RPC request with its remaining budget exceeds the message size limit` | Never delivered to a worker (effect not applied). Send a smaller body, or state a budget. |
@@ -757,7 +780,8 @@ Every operation includes full context:
   until its cleanup acknowledgment or worker-session cleanup; a late terminal
   response or unregister operation does not release it. An acknowledgment that
   arrived before the call ended counts, so the unit is then released at once.
-- **Backpressure**: ERR_BUSY if outbound queue full
+- **Backpressure**: calls wait while no worker has both free credit and room in its
+  outbound queue; ERR_BUSY if too many calls wait
 - **Ordering**: Responses delivered in sequence order
 - **Single-Worker Assignment**: Each accepted request is assigned to at most one live worker while tracked in memory
 
@@ -767,11 +791,14 @@ Every operation includes full context:
 
 - Server selects the first available worker credit before fanning out to another worker
 - This is not least-connections or load-aware routing
+- A worker whose outbound queue has no room for a call is passed over. It is
+  offered calls again when it finishes one, or after about 250 ms
 - Clients should register multiple workers for horizontal scaling
 
-**If all workers busy:**
+**If all workers are busy, or their outbound queues are full:**
 
 - Server queues request (up to backpressure limit)
+- A queued request keeps its deadline and ends with ERR_TIMEOUT if that passes
 - Returns ERR_BUSY if queue full
 - Client should implement retry with backoff
 
@@ -817,7 +844,7 @@ routing, without confirming that a remote handler stopped.
 | ---: | --- | --- | --- |
 | 6007 | ERR_TIMEOUT | The request budget or broker timeout expired before completion, including while queued | Retry with backoff only if the operation is safe to retry; timeout alone does not prove that work was never dispatched |
 | 6050 | ERR_WORKER_NOT_FOUND | The assigned worker disconnected or unregistered before completion; effect INDETERMINATE | The worker may have applied the operation. Retry only idempotent work or verify its outcome first |
-| 6005 | ERR_BUSY | The broker's RPC pending queue is full | Retry with exponential backoff and jitter |
+| 6005 | ERR_BUSY | Too many calls wait for a worker | Retry with exponential backoff and jitter |
 | 6051 | ERR_ROUTE_NOT_REGISTERED | No live worker is registered for the route | Retry with backoff after allowing workers to register |
 | 6052 | ERR_CORRELATION_NOT_FOUND | Response, ACK, or cancellation referenced an unknown or finished correlation | Treat the correlation as invalid or finished; do not blindly retry the same correlation |
 | 6053 | ERR_RPC_INVALID_SEQUENCE | Worker response chunks were out of sequence; the worker may have applied the operation | Retry only idempotent work or verify the outcome first |

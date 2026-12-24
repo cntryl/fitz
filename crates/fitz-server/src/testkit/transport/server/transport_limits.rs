@@ -7,12 +7,14 @@ use crate::boot::runtime::MIN_MAX_MESSAGE_BYTES;
 use crate::runtime::{DeliveryError, Envelope, MailboxSink};
 use parking_lot::Mutex;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// The message limit of a test server, and the byte limits that follow from it
 /// unless the test has its own.
 pub(super) struct FrameLimits {
     pub(super) max_message_bytes: usize,
     transport: Option<TransportLimits>,
+    write_timeout: Option<Duration>,
 }
 
 impl From<usize> for FrameLimits {
@@ -20,14 +22,19 @@ impl From<usize> for FrameLimits {
         Self {
             max_message_bytes,
             transport: None,
+            write_timeout: None,
         }
     }
 }
 
 impl FrameLimits {
     pub(super) fn apply(&self, config: IngressConfig) -> IngressConfig {
-        match self.transport {
+        let config = match self.transport {
             Some(limits) => config.with_transport_limits(limits),
+            None => config,
+        };
+        match self.write_timeout {
+            Some(timeout) => config.with_write_timeout(timeout),
             None => config,
         }
     }
@@ -135,8 +142,39 @@ impl TestServer {
             FrameLimits {
                 max_message_bytes: MIN_MAX_MESSAGE_BYTES.max(session_bytes / 2),
                 transport: Some(TransportLimits::new(session_bytes, shared_bytes)),
+                write_timeout: None,
             },
             crate::domains::queue::retention::QueueRetention::default(),
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// Start a memory server that ends a connection after `write_timeout` when its
+    /// client takes nothing of a waiting write.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the runtime or listeners cannot be initialized.
+    pub async fn start_with_write_timeout(
+        write_timeout: Duration,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::start_with_options_and_message_limit(
+            false,
+            None,
+            crate::boot::runtime::StorageMode::Memory,
+            false,
+            crate::domains::stream::StreamStorageLayout::default(),
+            Vec::new(),
+            vec![1],
+            super::default_test_route_family_mappings(),
+            FrameLimits {
+                write_timeout: Some(write_timeout),
+                ..FrameLimits::from(16_777_216)
+            },
+            crate::domains::queue::retention::QueueRetention::default(),
+            None,
             None,
         )
         .await

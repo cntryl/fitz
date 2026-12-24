@@ -3,7 +3,7 @@
 use super::model::{QueueDomain, QueueDomainCommand};
 use crate::domain::actor::QUEUE_ACTOR_REPLY_TIMEOUT;
 use crate::domain::{MessageId, QueueKey};
-use fitz_core::runtime::DeliveryError;
+use fitz_core::runtime::FamilyActorEnqueueError;
 
 /// Why a replay or purge has no result. The text of each error says whether
 /// the message can have changed.
@@ -11,7 +11,7 @@ use fitz_core::runtime::DeliveryError;
 pub enum QueueDeadLetterError {
     DomainUnavailable,
     /// The family did not take the command, so nothing changed.
-    NotStarted(DeliveryError),
+    NotStarted(FamilyActorEnqueueError),
     /// The family did not answer in time and may still carry out the command,
     /// or storage did not confirm the change.
     OutcomeUnknown,
@@ -81,23 +81,14 @@ impl QueueDomain {
         &self,
         key: &QueueKey,
         build_command: impl FnOnce(
-            crossbeam_channel::Sender<Result<bool, QueueDeadLetterError>>,
+            fitz_core::runtime::AdminReply<Result<bool, QueueDeadLetterError>>,
         ) -> QueueDomainCommand,
     ) -> Result<bool, QueueDeadLetterError> {
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         self.family_runtime
-            .try_enqueue(
-                key.family,
-                fitz_core::runtime::FamilyActorLane::Control,
-                build_command(reply_tx),
-            )
-            .map_err(|error| {
-                QueueDeadLetterError::NotStarted(
-                    fitz_core::runtime::family_actor_enqueue_error_to_delivery_error(error),
-                )
-            })
-            .and_then(|()| {
-                reply_rx
+            .request_change(key.family, build_command)
+            .map_err(QueueDeadLetterError::NotStarted)
+            .and_then(|answer| {
+                answer
                     .recv_timeout(QUEUE_ACTOR_REPLY_TIMEOUT)
                     .unwrap_or(Err(QueueDeadLetterError::OutcomeUnknown))
             })

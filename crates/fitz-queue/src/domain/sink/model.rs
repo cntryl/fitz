@@ -61,6 +61,15 @@ pub(super) struct ReserveRequest {
     pub(super) batch_size: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReserveRetry {
+    Ready,
+    /// A refused write stopped this request for the rest of the sweep.
+    Paused,
+    /// The request can try again, but an empty answer is still unsafe.
+    Refused,
+}
+
 pub(super) struct PendingQueueReserve {
     /// In the order of arrival.
     pub(super) number: u64,
@@ -70,8 +79,9 @@ pub(super) struct PendingQueueReserve {
     pub(super) request: ReserveRequest,
     pub(super) deadline: Instant,
     /// It has not looked at all of its queues. The wildcard scan stopped at its
-    /// limit, or the family was closed.
+    /// limit or at a queue that storage refused, or the family was closed.
     pub(super) scan_unfinished: bool,
+    pub(super) retry: ReserveRetry,
     /// The client asked to wait. Without a wait, the request is only kept
     /// until its scan ends.
     pub(super) waits: bool,
@@ -154,19 +164,19 @@ pub(super) enum QueueDomainCommand {
     ReplayDeadLetter(
         QueueKey,
         MessageId,
-        crossbeam_channel::Sender<Result<bool, super::QueueDeadLetterError>>,
+        fitz_core::runtime::AdminReply<Result<bool, super::QueueDeadLetterError>>,
     ),
     InspectDeadLetter(
         QueueKey,
         MessageId,
-        fitz_core::runtime::ReadReply<
+        fitz_core::runtime::AdminReply<
             Result<Option<crate::domain::projection::QueueDeadLetterSnapshot>, String>,
         >,
     ),
     PurgeDeadLetter(
         QueueKey,
         MessageId,
-        crossbeam_channel::Sender<Result<bool, super::QueueDeadLetterError>>,
+        fitz_core::runtime::AdminReply<Result<bool, super::QueueDeadLetterError>>,
     ),
     PanicForFailpoint,
     #[cfg(any(test, feature = "test-support"))]
@@ -237,7 +247,8 @@ pub(super) struct QueueDomainConfig {
     pub(super) fast_flush_interval: Option<Duration>,
     pub(super) fast_flush_client: Option<super::fast_flush::FastFlushClient>,
     pub(super) published_counts: Arc<fitz_core::runtime::FamilyCounts<QueueLiveCounts>>,
-    pub(super) stored_queues: Arc<StoredQueues>,
+    /// `None` once the families have taken it over.
+    pub(super) stored_queues: Option<Arc<StoredQueues>>,
     pub(super) inventory_error: Option<String>,
     pub(super) delivery_service_us: Arc<std::collections::BTreeMap<u32, ServiceEstimateUs>>,
     pub(super) runtime_sweep_pending: Arc<std::collections::BTreeMap<u32, Arc<AtomicBool>>>,

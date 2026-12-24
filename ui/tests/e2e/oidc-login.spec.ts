@@ -67,6 +67,7 @@ for (const { action, leave, next } of [
   { action: "refreshing the page", leave: "Refresh queue", next: "/admin/1/queue" },
 ]) {
   test(`should open the provider when the session ends before ${action}`, async ({ page }) => {
+    // Arrange
     await mockOidc(page);
     let ended = false;
     await page.route("**/api/v1/session", (route) =>
@@ -83,7 +84,7 @@ for (const { action, leave, next } of [
           }),
     );
     await page.route("**/api/v1/1/**", (route) =>
-      ended ? route.fulfill({ status: 401 }) : route.fulfill({ json: { items: [] } }),
+      ended ? route.fulfill({ status: 401 }) : route.fulfill({ json: { realms: [] } }),
     );
     await page.route(providerStart, (route) =>
       route.fulfill({ contentType: "text/html", body: "<h1>Provider sign-in</h1>" }),
@@ -94,15 +95,20 @@ for (const { action, leave, next } of [
       .or(page.getByRole("button", { name: leave }));
     await expect(control.first()).toBeVisible();
 
+    await expect(page.getByText(/No queue resources are currently visible/u)).toBeVisible();
+
+    // Act
     ended = true;
     await control.first().click();
 
+    // Assert
     await expect(page).toHaveURL(providerStart);
     expect(new URL(page.url()).searchParams.get("next")).toBe(next);
   });
 }
 
 test("should not go back and forth when a valid session is refused", async ({ page }) => {
+  // Arrange
   await mockOidc(page);
   let sessions = 0;
   await page.route("**/api/v1/session", (route) => {
@@ -122,8 +128,10 @@ test("should not go back and forth when a valid session is refused", async ({ pa
     route.fulfill({ contentType: "text/html", body: "<h1>Provider sign-in</h1>" }),
   );
 
+  // Act
   await page.goto("/admin/1/queue");
 
+  // Assert
   await expect(page.getByRole("heading", { name: "Your session was refused" })).toBeVisible();
   const asked = sessions;
   // A page that goes back and forth asks for the session several times a second.

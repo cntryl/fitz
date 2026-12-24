@@ -148,6 +148,7 @@ pending table. The way the call ends decides when that happens:
 | The deadline passes | Canceled, reason 4 | Released at once |
 | A response cannot reach the caller, or arrives out of sequence | Canceled, reason 3 | Released at once |
 | The request cannot be delivered to the worker | Released at once | Released at once |
+| The worker's outbound queue is full | Released at once; the call waits for a worker | Released at once; the call waits for a worker |
 | The worker unregisters the route | Released at once, unless already canceled | Released at once |
 | The worker session ends | Released by session cleanup | Released by session cleanup |
 
@@ -188,9 +189,10 @@ it. Invalid settings log a warning and use the five-second default.
 
 A session reads and processes inbound frames one at a time, so a worker's
 cleanup acknowledgment can wait behind a slow frame on the same connection,
-such as a Stream commit waiting on storage. The grace therefore runs only while
-the worker session's frame loop is free to read the acknowledgment: the TCP or
-WebSocket transport records how long the loop spends processing frames, and
+such as a Stream commit waiting on storage, or behind an RPC response that waits
+for room in the transport buffers. The grace therefore runs only while the worker
+session is free to read the acknowledgment: the TCP or WebSocket transport records
+how long it processes frames or waits for such room, and
 when the grace deadline passes the broker pushes it back by any busy time since
 the grace started or was last extended. Busy time can defer the close request
 up to the fixed ceiling below. Busy time is read from the live session inbox at

@@ -6,6 +6,8 @@ pub const METRIC_SUCCESS_TOTAL: &str = "fitz_rpc_success_total";
 pub const METRIC_FAILURE_TOTAL: &str = "fitz_rpc_failure_total";
 /// Calls whose caller cancelled them or disconnected before the final answer.
 pub const METRIC_CANCELLED_TOTAL: &str = "fitz_rpc_cancelled_total";
+/// How often a call found no room in the outbound queue of a worker with credit.
+pub const METRIC_WORKER_QUEUE_FULL_TOTAL: &str = "fitz_rpc_worker_queue_full_total";
 pub const METRIC_LATENCY_MS: &str = "fitz_rpc_latency_ms";
 pub const METRIC_WORKERS_GAUGE: &str = "fitz_rpc_workers_gauge";
 pub const METRIC_PENDING_GAUGE: &str = "fitz_rpc_pending_gauge";
