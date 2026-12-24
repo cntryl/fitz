@@ -106,6 +106,18 @@ impl AreaActor {
         last_global_offset: u64,
         ctx: &mut Context<Self>,
     ) {
+        self.record_batch_committed(first_area_offset, last_area_offset, last_global_offset);
+        self.persist_checkpoint(ctx);
+    }
+
+    /// Remember a committed range without writing the checkpoint, so that the
+    /// commits waiting together share one [`Self::persist_checkpoint`].
+    pub(super) fn record_batch_committed(
+        &mut self,
+        first_area_offset: u64,
+        last_area_offset: u64,
+        last_global_offset: u64,
+    ) {
         if last_global_offset < self.drop_cutoff.unwrap_or(0) {
             return;
         }
@@ -123,7 +135,11 @@ impl AreaActor {
                 last: last_area_offset,
                 last_global: last_global_offset,
             });
+    }
 
+    /// Write the checkpoint over every recorded range, under the current DROP
+    /// fence. A failed write keeps the ranges and arms the retry timer.
+    pub(super) fn persist_checkpoint(&mut self, ctx: &mut Context<Self>) {
         if self.reconcile_drop(ctx) {
             self.flush_candidate_watermark(ctx);
         }

@@ -7,7 +7,7 @@ const ROUTES: [&str; 3] = [
 ];
 
 /// Begin a session on `route` and stage one event in it.
-fn appended_session(context: &TestContext, route: &str, body: &'static [u8]) -> u64 {
+pub(super) fn appended_session(context: &TestContext, route: &str, body: &'static [u8]) -> u64 {
     let session = begin_stream(context, route);
     let (kind, payload) = extract_single_tlv_field(&build_stream_append(session, 0, body));
     let _ = request(context, route, kind, payload);

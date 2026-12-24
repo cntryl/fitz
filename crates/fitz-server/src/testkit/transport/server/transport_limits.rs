@@ -174,6 +174,7 @@ impl TestServer {
             },
             crate::domains::queue::retention::QueueRetention::default(),
             None,
+            None,
         )
         .await
     }

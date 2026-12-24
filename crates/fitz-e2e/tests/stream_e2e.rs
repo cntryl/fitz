@@ -7,6 +7,7 @@ mod stream_e2e {
     mod common;
     mod event_sourcing;
     mod gap_sequence;
+    mod replay_workload;
     mod restart_storage;
     mod subscriptions_disconnect;
     mod transport_cases;
