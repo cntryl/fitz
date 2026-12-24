@@ -214,15 +214,15 @@ impl RpcFamilyRuntime<'_> {
                 let (error_code, error_message) = match &e {
                     crate::domain::protocol::RpcDecodeError::InvalidCallRoute(_) => (
                         crate::wire::error_codes::rpc::ERR_INVALID_ROUTE,
-                        "Invalid RPC call route",
+                        crate::domain::protocol::RpcDecodeError::CALL_ROUTE_MESSAGE,
                     ),
                     crate::domain::protocol::RpcDecodeError::InvalidRegistrationPattern(_) => (
                         crate::wire::error_codes::rpc::ERR_INVALID_SUBSCRIPTION_PATTERN,
-                        "Invalid RPC registration pattern",
+                        crate::domain::protocol::RpcDecodeError::REGISTRATION_PATTERN_MESSAGE,
                     ),
                     crate::domain::protocol::RpcDecodeError::StructurallyUndecodable(_) => (
                         crate::wire::error_codes::rpc::ERR_BAD_REQUEST,
-                        "RPC message parse failed",
+                        crate::domain::protocol::RpcDecodeError::UNDECODABLE_MESSAGE,
                     ),
                 };
                 if meta.message_type == RPC_MSG_TYPE_REQUEST {

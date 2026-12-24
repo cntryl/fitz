@@ -8,8 +8,11 @@
 
 use super::types_and_helpers::{extract_auth_route_for_domain, ingress_descriptor};
 use super::DispatchDomain;
+use crate::domains::kv::KvError;
+use crate::domains::rpc::protocol::RpcDecodeError;
 use crate::protocol::error_codes::{kv, lease, notice, queue, rpc, schedule, stream};
 use crate::protocol::payload_codec::{PayloadDecoder, PayloadEncoder};
+use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum UnreadableRequestAnswer {
@@ -62,7 +65,7 @@ const UNREADABLE_REQUESTS: &[UnreadableRequest] = &[
     UnreadableRequest {
         message_ids: &[207, 208],
         route: Code(queue::ERR_INVALID_SUBSCRIPTION_PATTERN),
-        payload: Code(queue::ERR_INVALID_SUBSCRIPTION_PATTERN),
+        payload: Code(queue::ERR_BAD_REQUEST),
     },
     // RPC
     UnreadableRequest {
@@ -138,6 +141,53 @@ pub(super) fn unreadable_request_answer(
     } else {
         request.payload
     })
+}
+
+/// What to tell the client along with `code`, in the words its domain uses for
+/// the same fault. `error` is what the route reader made of the request.
+pub(super) fn unreadable_request_message<'a>(
+    domain: DispatchDomain,
+    msg_type: u16,
+    payload: &[u8],
+    code: u16,
+    error: &'a str,
+) -> Cow<'a, str> {
+    let is_call = ingress_descriptor(domain).answers_with_terminal_reply(msg_type);
+    match code {
+        rpc::ERR_INVALID_ROUTE => return RpcDecodeError::CALL_ROUTE_MESSAGE.into(),
+        rpc::ERR_INVALID_SUBSCRIPTION_PATTERN => {
+            return RpcDecodeError::REGISTRATION_PATTERN_MESSAGE.into()
+        }
+        rpc::ERR_BAD_REQUEST if is_call => return "RPC request parse failed".into(),
+        rpc::ERR_BAD_REQUEST => return RpcDecodeError::UNDECODABLE_MESSAGE.into(),
+        _ => {}
+    }
+    let error = refused_pattern(domain, msg_type, payload).map_or(Cow::Borrowed(error), Cow::Owned);
+    if code == kv::ERR_INVALID_SUBSCRIPTION_PATTERN {
+        let message = error.into_owned();
+        return KvError::InvalidSubscriptionPattern(message)
+            .to_string()
+            .into();
+    }
+    error
+}
+
+/// Why the domain does not accept the pattern of a subscription, or `None` when
+/// the pattern is not what is wrong with the request.
+fn refused_pattern(domain: DispatchDomain, msg_type: u16, payload: &[u8]) -> Option<String> {
+    // Lease refuses its patterns in the words of the route reader.
+    if domain == DispatchDomain::Lease
+        || !ingress_descriptor(domain).is_pattern_registration(msg_type)
+        || !only_the_route_is_refused(domain, msg_type, payload)
+    {
+        return None;
+    }
+    let mut decoder = PayloadDecoder::new(payload);
+    let pattern = decoder.get_string_ref().ok()?;
+    domain
+        .descriptor()
+        .compile_registration_pattern(pattern)
+        .err()
 }
 
 /// Whether the payload decodes and nothing but its route is wrong.

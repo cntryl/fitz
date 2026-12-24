@@ -121,6 +121,16 @@ enum Outcome {
     Closed,
 }
 
+/// A refused call is answered with a terminal RESPONSE, whose error envelope
+/// follows its fixed fields.
+fn error_body(frame: &crate::protocol::frame_context::FrameContext) -> &[u8] {
+    if frame.msg_type.as_u16() == 303 {
+        &frame.payload[29..]
+    } else {
+        &frame.payload[..]
+    }
+}
+
 struct Edge {
     ingress: RuntimeIngress,
     domain: Arc<Mailbox>,
@@ -161,9 +171,8 @@ impl Edge {
         }
     }
 
-    async fn send(&self, id: u16, payload: &[u8]) -> Outcome {
-        let decision = self
-            .ingress
+    async fn receive(&self, id: u16, payload: &[u8]) -> IngressDecision {
+        self.ingress
             .on_frame(
                 SESSION,
                 ChannelId::Pub,
@@ -171,7 +180,21 @@ impl Edge {
                 Bytes::copy_from_slice(payload),
                 None,
             )
-            .await;
+            .await
+    }
+
+    /// The code and text that refuse a request.
+    async fn refusal(&self, id: u16, payload: &[u8]) -> (u16, String) {
+        let decision = self.receive(id, payload).await;
+        assert_eq!(decision, IngressDecision::Accept, "message {id}");
+        let answer = self.inbox.receiver().try_recv().expect("answer");
+        let frame =
+            crate::benchkit::live_sink::frame_context_from_envelope(&answer).expect("answer frame");
+        crate::protocol::error_codes::decode_error_body(error_body(&frame)).expect("error body")
+    }
+
+    async fn send(&self, id: u16, payload: &[u8]) -> Outcome {
+        let decision = self.receive(id, payload).await;
         let answer = self.inbox.receiver().try_recv().ok();
         let dispatched = self.domain.receiver().try_recv().is_ok();
         match (decision, answer, dispatched) {
@@ -180,14 +203,7 @@ impl Edge {
             (IngressDecision::Accept, Some(answer), false) => {
                 let frame = crate::benchkit::live_sink::frame_context_from_envelope(&answer)
                     .expect("answer frame");
-                // A refused call is answered with a terminal RESPONSE, whose
-                // error envelope follows its fixed fields.
-                let body = if frame.msg_type.as_u16() == 303 {
-                    &frame.payload[29..]
-                } else {
-                    &frame.payload[..]
-                };
-                Outcome::Answered(decode_domain_error_code(body))
+                Outcome::Answered(decode_domain_error_code(error_body(&frame)))
             }
             other => panic!("message {id}: {other:?}"),
         }
@@ -281,6 +297,85 @@ async fn should_close_only_where_the_contract_documents_it() {
             (true, 500, "payload"),
         ]
     );
+}
+
+/// The domain and ingress refuse the same faults, so a client must not be able
+/// to tell from the text which of them did.
+#[tokio::test]
+async fn should_refuse_a_request_in_the_words_of_its_domain() {
+    // Arrange
+    let edge = Edge::open(false).await;
+    let cut = |id, route| {
+        let mut payload = request(id, route);
+        payload.pop();
+        payload
+    };
+    let cases = [
+        (
+            request(109, "kv://acme/app/us*ers"),
+            (
+                109,
+                1003,
+                "Invalid subscription pattern: wildcards must occupy a complete segment",
+            ),
+        ),
+        (
+            request(110, "queue://acme/app/users"),
+            (
+                110,
+                1003,
+                "Invalid subscription pattern: subscription pattern scheme must be kv",
+            ),
+        ),
+        (
+            request(207, "acme/app/us*ers"),
+            (207, 4003, "subscription pattern must use queue://"),
+        ),
+        (
+            cut(207, "queue://acme/app/users"),
+            (207, 4008, "Route string overflow"),
+        ),
+        (
+            request(300, "rpc://acme/serv*ces/api"),
+            (300, 6003, "Invalid RPC registration pattern"),
+        ),
+        (
+            cut(300, "rpc://acme/app/users"),
+            (300, 6008, "RPC message parse failed"),
+        ),
+        (
+            request(302, "kv://acme/app/users"),
+            (302, 6002, "Invalid RPC call route"),
+        ),
+        (
+            cut(302, "rpc://acme/app/users"),
+            (302, 6008, "RPC request parse failed"),
+        ),
+        (
+            request(407, "kv://acme/app/users"),
+            (407, 5003, "lease route must start with lease://"),
+        ),
+        (
+            request(501, "kv://acme/app/users"),
+            (501, 3003, "subscription pattern scheme must be notice"),
+        ),
+        (
+            request(607, "stream://acme/app/us*ers"),
+            (607, 2003, "wildcards must occupy a complete segment"),
+        ),
+        (
+            request(703, ""),
+            (703, 7003, "subscription pattern must use schedule://"),
+        ),
+    ];
+
+    for (payload, (id, code, text)) in cases {
+        // Act
+        let refusal = edge.refusal(id, &payload).await;
+
+        // Assert
+        assert_eq!(refusal, (code, text.to_string()), "message {id}");
+    }
 }
 
 /// Refusing a pattern the domain accepts would take a documented selector away

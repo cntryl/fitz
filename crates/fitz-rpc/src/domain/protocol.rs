@@ -39,6 +39,12 @@ pub enum RpcDecodeError {
 }
 
 impl RpcDecodeError {
+    /// What a client is told for each kind of failure. Ingress answers requests
+    /// that never reach the domain in the same words.
+    pub const UNDECODABLE_MESSAGE: &'static str = "RPC message parse failed";
+    pub const CALL_ROUTE_MESSAGE: &'static str = "Invalid RPC call route";
+    pub const REGISTRATION_PATTERN_MESSAGE: &'static str = "Invalid RPC registration pattern";
+
     pub(crate) fn invalid_call_route(message: impl Into<String>) -> Self {
         Self::InvalidCallRoute(message.into())
     }

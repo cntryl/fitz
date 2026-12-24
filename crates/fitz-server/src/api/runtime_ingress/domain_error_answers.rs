@@ -6,7 +6,9 @@
 //! timeout for a response that already arrived.
 
 use super::domain_frame_dispatcher::DomainFrameDispatcher;
-use super::unreadable_requests::{unreadable_request_answer, UnreadableRequestAnswer};
+use super::unreadable_requests::{
+    unreadable_request_answer, unreadable_request_message, UnreadableRequestAnswer,
+};
 use super::{DispatchDomain, DomainDispatchRequest, IngressDecision};
 use crate::api::request_telemetry;
 use crate::observability as obs;
@@ -268,7 +270,14 @@ impl DomainFrameDispatcher {
                 )))
             }
         };
-        self.send_domain_error_frame(DomainErrorFrame::for_dispatch(dispatch), code, error)
+        let message = unreadable_request_message(
+            dispatch.domain,
+            dispatch.msg_type.as_u16(),
+            dispatch.payload.as_bytes(),
+            code,
+            error,
+        );
+        self.send_domain_error_frame(DomainErrorFrame::for_dispatch(dispatch), code, &message)
     }
 
     /// Refuse a `PUBLISH` that is too large to be delivered to a subscriber.

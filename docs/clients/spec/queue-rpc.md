@@ -290,7 +290,8 @@ The success response uses the "optional u64" encoding pattern: a 1-byte flag fol
 - `*` matches exactly one segment and `**` matches zero or more complete segments
 - The scheme must be `queue://`, segments must be non-empty, wildcards must be
   whole segments, and the pattern must be capable of matching a concrete
-  three-segment Queue route; invalid SUBSCRIBE or UNSUBSCRIBE input returns 4003
+  three-segment Queue route; SUBSCRIBE and UNSUBSCRIBE answer any other pattern
+  with 4003, and a payload that cannot be decoded with 4008
 - A session may retain at most 1,024 registrations total and 128 wildcard
   registrations. A duplicate is checked before either limit; overflow returns
   4004
