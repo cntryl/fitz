@@ -39,7 +39,8 @@ pub(crate) fn queue_resource_diagnostics(
     oldest_backlog_age_seconds: u64,
     delay_age_buckets: QueueAgeBuckets,
 ) -> DiagnosticSnapshot {
-    let backlog = messages_ready + messages_delayed;
+    // No worker can take a delayed message yet, so it is no sign of trouble.
+    let backlog = messages_ready;
     let has_dead_letters = messages_dead_lettered > 0;
     let has_backlog = backlog > 0;
     let has_inflight = messages_inflight > 0;
