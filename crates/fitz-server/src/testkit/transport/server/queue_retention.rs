@@ -20,6 +20,7 @@ impl TestServer {
             16_777_216.into(),
             retention,
             None,
+            None,
         )
         .await
     }

@@ -138,6 +138,18 @@ counter. An absent counter contributes an exclusive offset of zero. A new
 scope can report its head with point reads in one snapshot. When a checkpoint
 lags after restart, the next queued notice can repair the missing prefix from
 that committed counter under the current DROP fence.
+
+Commits that reach the coordinators together, as the members of a group commit
+(§10.7) do, are all recorded before any checkpoint is written: each area and
+each realm among them gets at most one checkpoint write. A failed write is
+retried over every range it covered.
+
+In a watermark notice, `watermark` is the latest persisted frontier and
+`previous` is the frontier before the last checkpoint write. That step can span
+many commits, and a notice replaced within the debounce interval is not sent,
+so a subscriber must not treat `previous` as the `watermark` of the last notice
+it received.
+
 Coordinator capacity is bounded without evicting live actors. A full
 coordinator pool or mailbox can lose an ephemeral notice; it cannot discard an
 existing coordinator or hide durable history.

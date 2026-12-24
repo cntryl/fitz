@@ -489,6 +489,7 @@ mod event_totals;
 mod fault_injection;
 mod global_continuation;
 mod global_reads;
+mod group_checkpoints;
 mod group_commit;
 mod late_engine_commit;
 mod live_gauges;
