@@ -12,7 +12,7 @@ export function nodeAt(value: unknown, ...path: readonly string[]): SchemaNode |
 }
 
 function nodes(value: unknown): readonly SchemaNode[] {
-  return Array.isArray(value) ? value.filter(isNode) : [];
+  return Array.isArray(value) ? value.filter((one) => isNode(one)) : [];
 }
 
 function typeOf(value: unknown) {
@@ -37,13 +37,14 @@ export function createSchemaCheck(document: unknown) {
   }
 
   function objectProblems(value: SchemaNode, schema: SchemaNode, at: string): string[] {
-    const required: readonly unknown[] = Array.isArray(schema["required"]) ? schema["required"] : [];
+    const required: readonly unknown[] = Array.isArray(schema["required"])
+      ? schema["required"]
+      : [];
     const missing = required
       .filter((key) => typeof key === "string" && value[key] === undefined)
       .map((key) => `${at}.${String(key)} is missing`);
     const fields = Object.entries(value).flatMap(([key, field]) => {
-      const known =
-        nodeAt(schema, "properties", key) ?? nodeAt(schema, "additionalProperties");
+      const known = nodeAt(schema, "properties", key) ?? nodeAt(schema, "additionalProperties");
       return known ? problems(field, known, `${at}.${key}`) : [];
     });
     return [...missing, ...fields];
@@ -57,7 +58,7 @@ export function createSchemaCheck(document: unknown) {
       found.push(`${at} matches none of its choices`);
     }
     if (schema["type"] !== undefined && !hasType(value, schema["type"])) {
-      return [...found, `${at} is ${typeOf(value)}, not ${String(schema["type"])}`];
+      return [...found, `${at} is ${typeOf(value)}, not ${JSON.stringify(schema["type"])}`];
     }
     const allowed = schema["enum"];
     if (Array.isArray(allowed) && !allowed.includes(value)) {
