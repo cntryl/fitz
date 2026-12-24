@@ -15,13 +15,19 @@ const srcDir = fileUrlPath("./src");
 const useMockApi =
   process.env.VITE_FITZ_MOCK_API === "1" || process.env.VITE_FITZ_MOCK_API === "true";
 
+// The preset only warns for some of its rules; every one it names is an error here.
+const askrRules = Object.fromEntries(
+  Object.keys(askrLint.rules).map((name) => [name, "error" as const]),
+);
+
 const config = {
   fmt: {
     ignorePatterns: ["src/adapters/generated/**"],
   },
   lint: {
     ...askrLint,
-    // As strict as clippy::all with clippy::pedantic in the Rust workspace.
+    // Correctness, suspicious, perf and pedantic are on, and `npm run lint` fails on warnings too.
+    // Style is off: it bans ordinary code such as null and conditional expressions.
     categories: {
       correctness: "error",
       suspicious: "error",
@@ -29,7 +35,7 @@ const config = {
       pedantic: "error",
     },
     rules: {
-      ...askrLint.rules,
+      ...askrRules,
       // The limits of the repository: 1,000 lines a file, 100 lines a function.
       "max-lines": ["error", { max: 1000 }],
       "max-lines-per-function": ["error", { max: 100 }],
