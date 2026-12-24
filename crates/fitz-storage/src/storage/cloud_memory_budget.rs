@@ -3,12 +3,12 @@
 //! With every flush, Midge also publishes its metadata to the cloud. For that it
 //! reserves up to 32 times the size of the metadata from a fifth of the memory
 //! budget, and the metadata can pass 1 MiB before Midge compacts it. When a budget
-//! has no room for that, flushes fail. Midge 0.11.3 may then refuse all writes to
-//! a route family until the broker restarts.
+//! has no room for that, flushes fail. Midge may then refuse all writes to a route
+//! family for minutes, or until the broker restarts with a larger budget.
 
 /// Enough for keys of ordinary length. The metadata also holds keys, so long ones
-/// need more in every domain: with keys of 16 KiB, Midge refused the 80th flush
-/// with this budget. `docs/operations/performance-tuning.md` lists measurements.
+/// need more in every domain: with keys of 16 KiB, Midge refused some flushes with
+/// this budget. `docs/operations/performance-tuning.md` lists measurements.
 pub const RECOMMENDED_CLOUD_MEMORY_BUDGET_BYTES: usize = 256 * 1024 * 1024;
 
 /// What an operator has to know when cloud storage opens with this budget.

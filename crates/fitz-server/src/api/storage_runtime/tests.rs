@@ -7,6 +7,7 @@ use tempfile::TempDir;
 
 mod compatibility;
 mod lease_lifecycle;
+mod unclean_stop;
 mod write_admission;
 
 fn write_marker(engine: &cntryl_midge::Engine, cf_id: u32, key: &[u8], value: &[u8]) {

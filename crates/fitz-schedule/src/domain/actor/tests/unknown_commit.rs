@@ -103,3 +103,34 @@ fn should_continue_a_burst_without_waiting_after_a_reload() {
     // Assert
     assert_eq!((first, second), (super::super::MAX_DUE_CLAIMS_PER_SCAN, 1));
 }
+
+/// Only a refusal proves that storage will never apply the write.
+#[test]
+fn should_expect_a_late_write_unless_storage_refused_the_commit() {
+    use cntryl_midge::MidgeError;
+    type Failure = fn(String) -> MidgeError;
+    for (failure, can_apply_late) in [
+        (MidgeError::Closed as Failure, false),
+        (MidgeError::Busy, false),
+        (MidgeError::Fenced, false),
+        (MidgeError::Timeout, true),
+        (MidgeError::Internal, true),
+        (MidgeError::OutcomeUnknown, true),
+    ] {
+        // Arrange
+        let clock = Arc::new(MockClock::new(epoch_ms(2026, 6, 1, 8, 59, 30)));
+        let mut actor = make_actor_with_clock(clock);
+        let before = actor.store.unknown_commit_generation();
+        let error = failure("the answer of storage".to_string());
+        let name = error.to_string();
+        actor.store.refuse_next_commit_for_tests(error);
+
+        // Act
+        let created = create_daily(&mut actor, "daily");
+
+        // Assert
+        assert!(created.is_err(), "{name}");
+        let expects_late_write = actor.store.unknown_commit_generation() != before;
+        assert_eq!(expects_late_write, can_apply_late, "{name}");
+    }
+}
