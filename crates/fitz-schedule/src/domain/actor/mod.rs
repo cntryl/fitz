@@ -1,4 +1,5 @@
 mod claim_and_ack;
+mod claim_outage;
 mod definitions_and_listing;
 mod init_and_create;
 mod model;

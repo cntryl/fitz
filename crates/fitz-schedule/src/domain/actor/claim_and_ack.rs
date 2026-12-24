@@ -46,7 +46,7 @@ enum ClaimCommit {
     /// Storage has no room for a transaction of this size, and stored nothing.
     /// Smaller ones may still fit.
     TooLarge(String),
-    Failed,
+    Failed(String),
 }
 
 /// Starts a list position that is not a route.
@@ -351,9 +351,9 @@ impl ScheduleActor {
             self.max_bytes_per_claim_commit = super::MAX_BYTES_PER_COMMIT;
         }
         if !too_large {
-            warn!("Failed to persist schedule reschedule batch: {error}");
+            // A reload has already made the claims due again, if they are.
             if self.reconcile_unknown_commit().unwrap_or(false) {
-                return ClaimCommit::Failed;
+                return ClaimCommit::Failed(error);
             }
         }
         for item in claims {
@@ -363,7 +363,7 @@ impl ScheduleActor {
         if too_large {
             ClaimCommit::TooLarge(error)
         } else {
-            ClaimCommit::Failed
+            ClaimCommit::Failed(error)
         }
     }
 
@@ -418,21 +418,28 @@ impl ScheduleActor {
         loop {
             let limit = super::MAX_DUE_CLAIMS_PER_SCAN - claimed.len();
             let (popped, more_due) = self.pop_due_from_heap(now_ms, limit, max_bytes);
+            if popped.is_empty() {
+                self.claim_outage.clear();
+            }
             let to_reschedule = self.recompute_next_fires(popped, now_ms);
             // Schedules whose next fire cannot be computed stay due, and must not
             // keep a burst going.
             let stored = !to_reschedule.is_empty()
                 && match self.persist_claims(&to_reschedule, now_ms) {
-                    ClaimCommit::Stored => true,
+                    ClaimCommit::Stored => {
+                        let now = self.clock.now_instant();
+                        self.claim_outage.claim_stored(self.family, now);
+                        true
+                    }
                     ClaimCommit::TooLarge(_) if max_bytes > super::MAX_BYTES_PER_COMMIT => {
                         max_bytes = super::MAX_BYTES_PER_COMMIT;
                         continue;
                     }
-                    ClaimCommit::TooLarge(error) => {
-                        warn!("Storage has no room to claim due schedules: {error}");
+                    ClaimCommit::TooLarge(error) | ClaimCommit::Failed(error) => {
+                        let now = self.clock.now_instant();
+                        self.claim_outage.claim_failed(self.family, now, &error);
                         false
                     }
-                    ClaimCommit::Failed => false,
                 };
             self.due_backlog = stored && more_due;
             if stored {

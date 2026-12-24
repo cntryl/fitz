@@ -111,6 +111,8 @@ pub struct ScheduleActor {
     /// accepts in one transaction. That limit follows from the memory budget, so
     /// later scans split right away.
     pub(super) max_bytes_per_claim_commit: usize,
+    /// Reports when storage keeps refusing claims.
+    pub(super) claim_outage: super::claim_outage::ClaimOutage,
     /// Derived min-heap of due timestamps keyed by route. Stale entries are
     /// tolerated and ignored by comparing each popped timestamp against the
     /// current definition's `next_fire_ms`.
