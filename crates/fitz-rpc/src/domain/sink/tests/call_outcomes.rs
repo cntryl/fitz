@@ -658,6 +658,23 @@ fn should_leave_a_waiting_call_to_ingress_when_its_family_fails() {
 }
 
 #[test]
+fn should_count_only_the_timeouts_that_ingress_has_not_counted() {
+    // Arrange
+    let broker = Broker::with_queue(3);
+    broker.worker(false);
+    broker.call_answered_by_ingress(FIRST);
+    broker.call_answered_by_ingress(SECOND);
+    broker.call(THIRD);
+
+    // Act
+    broker.expire_calls();
+
+    // Assert
+    let timeouts = broker.metrics.counter_get("rpc_request_timeouts_total");
+    assert_eq!(timeouts, 1);
+}
+
+#[test]
 fn should_measure_latency_from_the_request_to_its_final_answer() {
     // Arrange
     let broker = Broker::start();

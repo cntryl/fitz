@@ -563,6 +563,12 @@ impl Runtime {
         metric_counter(crate::domains::rpc::metrics::METRIC_CANCELLED_TOTAL)
     }
 
+    /// Calls refused because no worker served their route.
+    #[must_use]
+    pub fn rpc_calls_without_worker_total(&self) -> u64 {
+        metric_counter("rpc_requests_rejected_no_worker_total")
+    }
+
     /// Calls that ended because their worker disconnected or unregistered.
     #[must_use]
     pub fn rpc_lost_worker_calls_total(&self) -> u64 {

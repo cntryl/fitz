@@ -25,7 +25,7 @@ pub(super) fn add_recent_causes(lanes: &mut [TopologyLane], recent: &PressureTot
 /// Lane, counter key, label and recent increase.
 type Cause = (&'static str, &'static str, &'static str, u64);
 
-fn causes(recent: &PressureTotals) -> [Cause; 19] {
+fn causes(recent: &PressureTotals) -> [Cause; 20] {
     let own = &recent.lanes;
     [
         ("queue", "failures", "Failures", own.queue_failures),
@@ -47,6 +47,12 @@ fn causes(recent: &PressureTotals) -> [Cause; 19] {
             "backpressure",
             "Backpressure",
             recent.rpc_backpressure_rejects,
+        ),
+        (
+            "rpc",
+            "calls_without_worker",
+            "Calls without a worker",
+            own.rpc_calls_without_worker,
         ),
         (
             "rpc",

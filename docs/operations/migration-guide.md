@@ -134,8 +134,13 @@ them. Do not add `fitz_rpc_request_timeouts_total` to the failures, because they
 contain it. See [RPC call outcomes](observability.md#rpc-call-outcomes) for what
 each counter covers.
 
-In the topology, refused calls no longer mark the RPC lane as under pressure.
-Timeouts, lost workers, missing capacity and failed route families still do.
+`fitz_rpc_request_timeouts_total` and `fitz_rpc_backpressure_rejects_total`, and
+the same values in the RPC stats, now also count the calls that a stalled or full
+route family did not take, so they can be higher.
+
+In the topology, a call without permission or one that cannot be read no longer
+marks the RPC lane as under pressure. Timeouts, missing capacity, calls without a
+worker, lost workers and failed route families still do.
 
 ## Stream clients that follow an empty or caught-up stream
 

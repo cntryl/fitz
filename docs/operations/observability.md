@@ -190,8 +190,9 @@ confirms its cleanup.
 The first final answer decides. A caller that waits for a second without its
 route family getting to the call is told that the call timed out, and the call is
 a failure from then on, even if the family still runs it later and the worker
-answers. A caller that disconnects just before the answer arrives can still count
-as a success, because the broker cleans up its session a moment later.
+answers. A call whose caller disconnects just before the answer arrives can count
+as a success or as a failure instead of as cancelled, because the broker cleans up
+the caller's session a moment later.
 
 A cancelled call says nothing about the health of the broker or its workers, so
 it is left out of both other counters. For an error rate, divide failures by the

@@ -25,6 +25,7 @@ pub(in crate::api::admin::topology) fn rpc_lane(
     let pressure = stats.requests_pending
         + saturating_usize(recent.rpc_request_timeouts)
         + saturating_usize(recent.rpc_backpressure_rejects)
+        + saturating_usize(recent.lanes.rpc_calls_without_worker)
         + saturating_usize(recent.lanes.rpc_lost_worker_calls)
         + saturating_usize(recent.lanes.rpc_failed_families)
         + saturating_usize(recent.rpc_responses_missing_pending);

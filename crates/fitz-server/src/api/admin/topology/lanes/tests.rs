@@ -124,8 +124,12 @@ fn should_mark_a_lane_for_work_pending_now() {
 }
 
 #[test]
-fn should_mark_an_rpc_lane_for_each_recent_loss() {
+fn should_mark_an_rpc_lane_for_each_missing_worker_or_family() {
     let causes = [
+        LaneTotals {
+            rpc_calls_without_worker: 1,
+            ..LaneTotals::default()
+        },
         LaneTotals {
             rpc_lost_worker_calls: 1,
             ..LaneTotals::default()

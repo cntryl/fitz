@@ -60,11 +60,17 @@ impl<'a> DomainErrorFrame<'a> {
     }
 
     /// Count the RPC call, if this is one, that ingress ends with an error.
-    fn count_ended_call(&self) {
+    ///
+    /// `cause` is the counter that the RPC domain raises when it ends a call for
+    /// the same reason. The admin pages judge the domain by it.
+    fn count_ended_call(&self, cause: Option<&'static str>) {
         if super::types_and_helpers::ingress_descriptor(self.domain)
             .answers_with_terminal_reply(self.msg_type.as_u16())
         {
             count_call_ended_by_ingress(self.received_at);
+            if let Some(counter) = cause {
+                obs::counter_inc(counter);
+            }
         }
     }
 }
@@ -159,7 +165,7 @@ impl DomainFrameDispatcher {
         &self,
         dispatch: &DomainDispatchRequest<'_>,
     ) -> Result<(), IngressDecision> {
-        DomainErrorFrame::for_dispatch(dispatch).count_ended_call();
+        DomainErrorFrame::for_dispatch(dispatch).count_ended_call(None);
         self.send_domain_error_response(
             dispatch,
             Self::unauthorized_error_code(dispatch.domain),
@@ -285,7 +291,7 @@ impl DomainFrameDispatcher {
         // counter shows it without filling the log.
         obs::counter_inc(obs::METRIC_INGRESS_MALFORMED_REQUESTS);
         let frame = DomainErrorFrame::for_dispatch(dispatch);
-        frame.count_ended_call();
+        frame.count_ended_call(None);
         debug!(
             session_id = dispatch.session_id,
             domain = dispatch.domain.as_str(),
@@ -362,7 +368,7 @@ impl DomainFrameDispatcher {
             );
             return IngressDecision::Accept;
         }
-        frame.count_ended_call();
+        frame.count_ended_call(Some("rpc_request_timeouts_total"));
         warn!(
             session_id = frame.session_id,
             domain = frame.domain.as_str(),
@@ -392,7 +398,7 @@ impl DomainFrameDispatcher {
         backpressure_started_at: Instant,
     ) -> IngressDecision {
         Self::record_backpressure_exhausted(backpressure_started_at);
-        frame.count_ended_call();
+        frame.count_ended_call(Some("rpc_backpressure_rejects_total"));
         warn!(
             session_id = frame.session_id,
             domain = frame.domain.as_str(),
@@ -476,7 +482,7 @@ impl DomainFrameDispatcher {
             );
             return IngressDecision::Accept;
         }
-        frame.count_ended_call();
+        frame.count_ended_call(None);
         self.send_domain_error_frame(
             frame,
             Self::unavailable_error_code(frame.domain),

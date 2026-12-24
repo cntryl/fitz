@@ -262,6 +262,7 @@ pub(in crate::domain::sink) struct RpcPendingTimeoutResult {
     pub(in crate::domain::sink) pending_len: usize,
     pub(in crate::domain::sink) closed_caller_drops: usize,
     pub(in crate::domain::sink) timeout_deliveries: Vec<RpcPendingErrorDelivery>,
+    /// Calls that timed out here. Ingress counts the timeouts that it answers.
     pub(in crate::domain::sink) timed_out_requests: usize,
     pub(in crate::domain::sink) cancellations: Vec<RpcWorkerCancellation>,
     pub(in crate::domain::sink) close_worker_sessions:
