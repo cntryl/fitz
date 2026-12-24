@@ -78,17 +78,64 @@ function inventoryFreshness(
     : undefined;
 }
 
-function renderNextPage(nextAfter: string | null | undefined, searchValue: string, href: string) {
-  return hasText(nextAfter) && !searchValue.trim() ? (
-    <Button
-      variant="outline"
-      onPress={() => {
-        navigate(`${href}?${new URLSearchParams({ after: nextAfter })}`);
-      }}
-    >
-      Next page
-    </Button>
-  ) : null;
+/** A later page can be empty because its names have gone since it was linked. */
+function pageEmptyText(after: string | null, emptyDescription: string) {
+  return hasText(after)
+    ? "Nothing is left on this page. Go back to the first page."
+    : emptyDescription;
+}
+
+/** The way on to the next page of names, and back to the first one. */
+function renderPager(
+  after: string | null,
+  nextAfter: string | undefined,
+  searchValue: string,
+  href: string,
+) {
+  if (searchValue.trim()) return null;
+  return (
+    <Block direction="row" gap="sm">
+      {hasText(after) ? (
+        <Button
+          variant="outline"
+          onPress={() => {
+            navigate(href);
+          }}
+        >
+          First page
+        </Button>
+      ) : null}
+      {hasText(nextAfter) ? (
+        <Button
+          variant="outline"
+          onPress={() => {
+            navigate(`${href}?${new URLSearchParams({ after: nextAfter })}`);
+          }}
+        >
+          Next page
+        </Button>
+      ) : null}
+    </Block>
+  );
+}
+
+/** What stands in for a list that has not arrived yet. */
+function renderFirstLoad(
+  inventory: Readonly<DomainInventoryQuery<DomainResourceInventory>>,
+  loadingDescription: string,
+  errorTitle: string,
+  onRefresh: () => void,
+) {
+  return (
+    <>
+      <Show when={!inventory.data && inventory.loading}>
+        <QueryLoadingState layout="inventory" description={loadingDescription} />
+      </Show>
+      <Show when={!inventory.data && inventory.error}>
+        <QueryErrorState title={errorTitle} error={inventory.error} onRetry={onRefresh} />
+      </Show>
+    </>
+  );
 }
 
 function renderRefreshFailure(error: unknown, onRefresh: () => void) {
@@ -138,6 +185,8 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
   const { realm, area } = routeNames(route);
   const searchValue = route.query.get(ROUTE_SEARCH_QUERY_PARAM) ?? "";
   const searchCursor = route.query.get(SEARCH_CURSOR_QUERY_PARAM) ?? undefined;
+  const after = route.query.get("after");
+  const emptyText = pageEmptyText(after, emptyDescription);
   const serverSearch = (text: string) => (
     <InventorySearch area={area} cursor={searchCursor} domain={domain} realm={realm} text={text} />
   );
@@ -167,13 +216,7 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
           status={hasScopedInventory ? undefined : status}
         />
 
-        <Show when={!inventory.data && inventory.loading}>
-          <QueryLoadingState layout="inventory" description={loadingDescription} />
-        </Show>
-
-        <Show when={!inventory.data && inventory.error}>
-          <QueryErrorState title={errorTitle} error={inventory.error} onRetry={onRefresh} />
-        </Show>
+        {renderFirstLoad(inventory, loadingDescription, errorTitle, onRefresh)}
 
         <Show when={inventory.data}>
           <Block direction="column" gap="sm">
@@ -186,7 +229,7 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
               fallback={
                 <DomainScopeInventoryTable
                   domain={domain}
-                  emptyDescription={emptyDescription}
+                  emptyDescription={emptyText}
                   inventory={inventory.data}
                   metricColumns={metricColumns}
                   onSearchChange={(value) => {
@@ -201,20 +244,22 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
             >
               <DomainResourceInventoryTable
                 domain={domain}
-                emptyDescription={emptyDescription}
+                emptyDescription={emptyText}
                 inventory={inventory.data}
                 metricColumns={metricColumns}
                 serverSearch={serverSearch}
                 title={tableTitle}
               />
             </Show>
-            {renderNextPage(
-              inventory.data?.nextAfter,
-              searchValue,
-              domainScopeHref(domain, { realm, area }),
-            )}
           </Block>
         </Show>
+
+        {renderPager(
+          after,
+          inventory.data?.nextAfter,
+          searchValue,
+          domainScopeHref(domain, { realm, area }),
+        )}
       </Block>
     </DomainPageFrame>
   );

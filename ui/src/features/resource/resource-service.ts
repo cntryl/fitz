@@ -9,6 +9,7 @@ import {
   type InventoryResourceEntry,
 } from "./resource-domain-adapters";
 import type { DomainId, ResourceInventory, ResourceInventoryResource } from "./resource-models";
+import { loadNamePage } from "./name-page";
 import { hasText } from "@/shared/present";
 import type { Mutable } from "@/shared/types";
 
@@ -132,25 +133,41 @@ export async function getResourceInventory(
   }
   const adapter = getResourceInventoryAdapter(domain);
   if (!hasText(realm)) {
-    const realms = await adapter.listRealms(family, requestOptions);
-    return { domain, realms: realms.map((entry) => ({ realm: entry.realm, areas: [] })) };
-  }
-  if (!hasText(area)) {
-    const areas = await adapter.listAreas(realm, family, requestOptions);
+    const page = await loadNamePage(after, (cursor) =>
+      adapter.listRealms(family, requestOptions, cursor),
+    );
     return {
       domain,
+      nextAfter: page.nextAfter,
+      realms: page.entries.map((entry) => ({ realm: entry.realm, areas: [] })),
+    };
+  }
+  if (!hasText(area)) {
+    const page = await loadNamePage(after, (cursor) =>
+      adapter.listAreas(realm, family, requestOptions, cursor),
+    );
+    return {
+      domain,
+      nextAfter: page.nextAfter,
       realms: [
         {
           realm,
-          areas: areas.map((entry) => ({ area: entry.area, resources: [], resourceEntries: [] })),
+          areas: page.entries.map((entry) => ({
+            area: entry.area,
+            resources: [],
+            resourceEntries: [],
+          })),
         },
       ],
     };
   }
-  const entries = await adapter.listResources({ area, realm }, family, requestOptions);
-  const resourceEntries = entries.map((dto) => mapInventoryResource(dto));
+  const page = await loadNamePage(after, (cursor) =>
+    adapter.listResources({ area, realm }, family, requestOptions, cursor),
+  );
+  const resourceEntries = page.entries.map((dto) => mapInventoryResource(dto));
   return {
     domain,
+    nextAfter: page.nextAfter,
     realms: [
       {
         realm,

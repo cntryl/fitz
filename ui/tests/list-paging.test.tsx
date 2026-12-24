@@ -11,7 +11,8 @@ const mocks = vi.hoisted(() => {
   const names = domains.flatMap((domain) =>
     ["Realms", "Areas", "Resources"].map((list) => `list${domain}${list}`),
   );
-  return { apiv1: Object.fromEntries(names.map((name) => [name, vi.fn()])) };
+  const apiv1 = Object.fromEntries(names.map((name) => [name, vi.fn()]));
+  return { apiv1, list: (name: string) => apiv1[name] };
 });
 
 vi.mock("@/adapters", () => ({
@@ -43,9 +44,9 @@ describe("the pages of a name list", () => {
 
   it.each(DOMAINS)("asks %s for one page of realms, areas and resources", async (domain, name) => {
     // Arrange
-    const realms = mocks.apiv1[`list${name}Realms`]!;
-    const areas = mocks.apiv1[`list${name}Areas`]!;
-    const resources = mocks.apiv1[`list${name}Resources`]!;
+    const realms = mocks.list(`list${name}Realms`);
+    const areas = mocks.list(`list${name}Areas`);
+    const resources = mocks.list(`list${name}Resources`);
     realms.mockResolvedValue(answer({ realms: [{ realm: "acme" }], next_cursor: "r2" }));
     areas.mockResolvedValue(answer({ areas: [{ area: "jobs" }], next_cursor: "a2" }));
     resources.mockResolvedValue(answer({ resources: [{ resource: "one" }] }));
@@ -71,16 +72,16 @@ describe("the pages of a name list", () => {
 
   it("asks Queue for one page from the cursor", async () => {
     // Arrange
-    mocks.apiv1.listQueueAreas!.mockResolvedValue(
-      answer({ areas: [{ area: "jobs" }], next_cursor: "a3" }),
-    );
+    mocks
+      .list("listQueueAreas")
+      .mockResolvedValue(answer({ areas: [{ area: "jobs" }], next_cursor: "a3" }));
 
     // Act
     const page = await queueService.listInventory({ realm: "acme", after: "a2" });
 
     // Assert
     expect(page.nextAfter).toBe("a3");
-    expect(mocks.apiv1.listQueueAreas).toHaveBeenCalledWith({
+    expect(mocks.list("listQueueAreas")).toHaveBeenCalledWith({
       params: { family: "7", realm: "acme" },
       query: { cursor: "a2", limit: 50 },
     });
@@ -88,8 +89,9 @@ describe("the pages of a name list", () => {
 
   it("starts from the first page when the cursor in the address is refused", async () => {
     // Arrange
-    mocks.apiv1
-      .listLeaseRealms!.mockResolvedValueOnce({
+    mocks
+      .list("listLeaseRealms")
+      .mockResolvedValueOnce({
         ok: false,
         status: 400,
         kind: "http",
@@ -105,7 +107,7 @@ describe("the pages of a name list", () => {
   });
 });
 
-async function mountPage(url: string, inventory: { nextAfter?: string }) {
+async function mountPage(url: string, inventory: Readonly<{ nextAfter?: string }>) {
   document.body.innerHTML = '<div id="app"></div>';
   window.history.pushState({}, "", url);
   const root = document.querySelector<HTMLElement>("#app")!;
@@ -134,8 +136,8 @@ async function mountPage(url: string, inventory: { nextAfter?: string }) {
   return root;
 }
 
-function buttonLabels(root: HTMLElement) {
-  return Array.from(root.querySelectorAll("button"), (button) => button.textContent?.trim());
+function buttonLabels() {
+  return Array.from(document.querySelectorAll("button"), (button) => button.textContent?.trim());
 }
 
 describe("the pager of a domain page", () => {
@@ -150,11 +152,11 @@ describe("the pager of a domain page", () => {
     const url = "/admin/7/lease";
 
     // Act
-    const root = await mountPage(url, { nextAfter: "r2" });
+    await mountPage(url, { nextAfter: "r2" });
 
     // Assert
-    expect(buttonLabels(root)).toContain("Next page");
-    expect(buttonLabels(root)).not.toContain("First page");
+    expect(buttonLabels()).toContain("Next page");
+    expect(buttonLabels()).not.toContain("First page");
   });
 
   it("leads back from a page that rows have left empty", async () => {
@@ -165,7 +167,7 @@ describe("the pager of a domain page", () => {
     const root = await mountPage(url, {});
 
     // Assert
-    expect(buttonLabels(root)).toContain("First page");
+    expect(buttonLabels()).toContain("First page");
     expect(root.textContent).toContain("Nothing is left on this page.");
   });
 });

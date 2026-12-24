@@ -71,6 +71,23 @@ describe("Vite mock API", () => {
     }
   });
 
+  it("pages a name list from its cursor", () => {
+    // Arrange
+    const list = "/api/v1/2/lease/realms/acme/areas/payments/resources";
+    const first = jsonBody(mockFitzResponse("GET", `${list}?limit=1`));
+    const cursor =
+      typeof first === "object" && first !== null && "next_cursor" in first
+        ? String(first.next_cursor)
+        : "";
+
+    // Act
+    const second = jsonBody(mockFitzResponse("GET", `${list}?limit=1&cursor=${cursor}`));
+
+    // Assert
+    expect(listAt(second, "resources")).toHaveLength(1);
+    expect(listAt(second, "resources")).not.toEqual(listAt(first, "resources"));
+  });
+
   it("reports pending handoffs on schedule observations", () => {
     // Act
     const body = jsonBody(

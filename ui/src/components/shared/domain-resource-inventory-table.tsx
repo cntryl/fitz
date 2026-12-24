@@ -109,6 +109,8 @@ export function setRouteSearchQuery(routeSearchParam: string, value: string) {
       } else {
         params.set(routeSearchParam, value);
       }
+      // The list that a cleared search uncovers starts at its first page.
+      if (value.trim().length === 0) params.delete("after");
       // A cursor only continues the search that it came from.
       params.delete(SEARCH_CURSOR_QUERY_PARAM);
     },

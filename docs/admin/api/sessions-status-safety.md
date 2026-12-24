@@ -187,6 +187,10 @@ row, as before.
 The KV and Stream collections take no paging parameters. Page their names with
 `/inventory`.
 
+The admin UI's Lease, Schedule, Notice, RPC and Queue pages load one page of 50
+names at a time, with **Next page** and **First page**. Sorting a column sorts
+the names of the page shown. The search box searches all names on the server.
+
 The current router does not implement admin commands for forcing KV rollback,
 Notice subscription cancellation, RPC request cancellation, Lease release, or
 Session close.
