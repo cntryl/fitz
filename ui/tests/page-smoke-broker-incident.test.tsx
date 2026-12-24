@@ -192,16 +192,18 @@ describe("whole broker section of diagnostics: retry", () => {
     });
     const root = await mountDiagnostics(true);
     const lanes = () => root.querySelector('[aria-label="Broker lanes under pressure"]');
-    await vi.waitFor(() => expect(lanes()?.textContent).toContain("Key value"));
+    await vi.waitFor(() => {
+      expect(lanes()?.textContent).toContain("Key value");
+    });
     getTopology.mockResolvedValue(draining);
 
     // Act
     click(root.querySelector('button[aria-label="Refresh diagnostics"]')!);
 
     // Assert
-    await vi.waitFor(() =>
-      expect(root.textContent).toContain("What is shown is from the last successful load."),
-    );
+    await vi.waitFor(() => {
+      expect(root.textContent).toContain("What is shown is from the last successful load.");
+    });
     expect(lanes()?.textContent).toContain("Key value");
   });
 });
