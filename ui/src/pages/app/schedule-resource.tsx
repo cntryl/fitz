@@ -105,7 +105,7 @@ export default function ScheduleResourcePage() {
             busy: query.refreshing,
             disabled: query.refreshing,
             label: "Refresh schedule",
-            onPress: () => query.refresh(),
+            onPress: () => void query.refresh(),
           }}
           status={queryHeaderStatus(query)}
         />
@@ -118,7 +118,7 @@ export default function ScheduleResourcePage() {
           <QueryErrorState
             title="Unable to load schedule resource"
             error={query.error}
-            onRetry={() => query.refresh()}
+            onRetry={() => void query.refresh()}
           />
         </Show>
 

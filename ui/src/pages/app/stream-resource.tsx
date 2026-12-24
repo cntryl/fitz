@@ -120,7 +120,7 @@ export default function StreamResourcePage() {
           <QueryErrorState
             title="Unable to load stream state"
             error={detailQuery.error}
-            onRetry={() => detailQuery.refresh()}
+            onRetry={() => void detailQuery.refresh()}
           />
         </Show>
         {detail ? (

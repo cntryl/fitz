@@ -147,7 +147,7 @@ export default function Login() {
             }
           />
         ) : (
-          <Block as="form" direction="column" gap="xl" onSubmit={onSubmit}>
+          <Block as="form" direction="column" gap="xl" onSubmit={(event: Event) => void onSubmit(event)}>
             <Field>
               <Label for="username-field">Username</Label>
               <Input

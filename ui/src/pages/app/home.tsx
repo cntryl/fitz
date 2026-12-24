@@ -159,7 +159,7 @@ export default function Home() {
         <QueryLoadingState layout="overview" description="Loading admin dashboard..." />
       </Show>
       <Show when={session.error && !session.data}>
-        <QueryErrorState error={session.error} onRetry={() => session.refresh()} />
+        <QueryErrorState error={session.error} onRetry={() => void session.refresh()} />
       </Show>
       <Show when={Boolean(session.data)}>
         <Block direction="column" gap="sm">

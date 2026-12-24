@@ -156,7 +156,7 @@ export default function KvResourcePage() {
           <QueryErrorState
             title="Unable to load KV resource measurements"
             error={detailQuery.error}
-            onRetry={() => detailQuery.refresh()}
+            onRetry={() => void detailQuery.refresh()}
           />
         </Show>
         <Show when={detail}>

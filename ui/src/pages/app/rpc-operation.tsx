@@ -110,7 +110,7 @@ export default function RpcOperationPage() {
             busy: query.refreshing,
             disabled: query.refreshing,
             label: "Refresh operation",
-            onPress: () => query.refresh(),
+            onPress: () => void query.refresh(),
           }}
           status={queryHeaderStatus(
             query,
@@ -124,7 +124,7 @@ export default function RpcOperationPage() {
           <QueryErrorState
             title="Unable to load RPC operation"
             error={query.error}
-            onRetry={() => query.refresh()}
+            onRetry={() => void query.refresh()}
           />
         </Show>
         <Show when={detail}>

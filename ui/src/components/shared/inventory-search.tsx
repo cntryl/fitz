@@ -65,7 +65,7 @@ export default function InventorySearch({
         <QueryErrorState
           title="Unable to search"
           error={search.error}
-          onRetry={() => search.refresh()}
+          onRetry={() => void search.refresh()}
         />
       </Show>
       <For each={status?.notes ?? []} by={(note) => note}>

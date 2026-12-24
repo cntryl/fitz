@@ -118,7 +118,7 @@ export default function StreamRecordsSection({
         <QueryErrorState
           title="Unable to read stream records"
           error={recordsQuery.error}
-          onRetry={() => recordsQuery.refresh()}
+          onRetry={() => void recordsQuery.refresh()}
         />
       </Show>
       <Show when={recordsWindow && records.length === 0}>

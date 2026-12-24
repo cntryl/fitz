@@ -52,7 +52,7 @@ export default function SessionsPage() {
             busy: sessionsQuery.refreshing,
             disabled: sessionsQuery.refreshing,
             label: "Refresh sessions",
-            onPress: () => sessionsQuery.refresh(),
+            onPress: () => void sessionsQuery.refresh(),
           }}
           status={headerStatus}
         />
@@ -68,7 +68,7 @@ export default function SessionsPage() {
           <QueryErrorState
             title="Unable to load active sessions"
             error={sessionsQuery.error}
-            onRetry={() => sessionsQuery.refresh()}
+            onRetry={() => void sessionsQuery.refresh()}
           />
         </Show>
 

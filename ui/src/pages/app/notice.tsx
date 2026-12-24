@@ -119,7 +119,7 @@ function NoticeResourcePage(props: { realm: string; area: string; resource: stri
             busy: rowsQuery.refreshing,
             disabled: rowsQuery.refreshing,
             label: "Refresh operations",
-            onPress: () => rowsQuery.refresh(),
+            onPress: () => void rowsQuery.refresh(),
           }}
           status={queryHeaderStatus(rowsQuery)}
         />
@@ -130,7 +130,7 @@ function NoticeResourcePage(props: { realm: string; area: string; resource: stri
           <QueryErrorState
             title="Unable to load notice operation rows"
             error={rowsQuery.error}
-            onRetry={() => rowsQuery.refresh()}
+            onRetry={() => void rowsQuery.refresh()}
           />
         </Show>
 

@@ -70,7 +70,7 @@ export default function RpcResourcePage() {
             busy: query.refreshing,
             disabled: query.refreshing,
             label: "Refresh operations",
-            onPress: () => query.refresh(),
+            onPress: () => void query.refresh(),
           }}
           status={queryHeaderStatus(
             query,
@@ -84,7 +84,7 @@ export default function RpcResourcePage() {
           <QueryErrorState
             title="Unable to load RPC operations"
             error={query.error}
-            onRetry={() => query.refresh()}
+            onRetry={() => void query.refresh()}
           />
         </Show>
         <Show when={data}>

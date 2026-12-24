@@ -9,8 +9,8 @@ export interface QueueDeadLetterTableProps {
   messages: DeadLetterMessage[];
   pendingAction?: "replay" | "purge" | null;
   pendingMessageId?: number | null;
-  onPurge?: (message: DeadLetterMessage) => void | Promise<void>;
-  onReplay?: (message: DeadLetterMessage) => void | Promise<void>;
+  onPurge?: (message: DeadLetterMessage) => void;
+  onReplay?: (message: DeadLetterMessage) => void;
 }
 
 export default function QueueDeadLetterTable({

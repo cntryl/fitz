@@ -630,7 +630,7 @@ export default function MetricsPage() {
             busy: metrics.refreshing,
             disabled: metrics.refreshing,
             label: "Refresh metrics",
-            onPress: () => metrics.refresh(),
+            onPress: () => void metrics.refresh(),
           }}
           status={headerStatus}
         />
@@ -643,7 +643,7 @@ export default function MetricsPage() {
           <QueryErrorState
             title="Unable to load metrics snapshot"
             error={metrics.error}
-            onRetry={() => metrics.refresh()}
+            onRetry={() => void metrics.refresh()}
           />
         </Show>
 

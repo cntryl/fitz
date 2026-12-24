@@ -110,7 +110,7 @@ export default function ScheduleOperationPage() {
             busy: query.refreshing,
             disabled: query.refreshing || runNow.pending,
             label: "Refresh schedule",
-            onPress: () => query.refresh(),
+            onPress: () => void query.refresh(),
           }}
           status={queryHeaderStatus(
             query,
@@ -128,7 +128,7 @@ export default function ScheduleOperationPage() {
           <QueryErrorState
             title="Unable to load schedule"
             error={query.error}
-            onRetry={() => query.refresh()}
+            onRetry={() => void query.refresh()}
           />
         </Show>
 
@@ -187,7 +187,7 @@ export default function ScheduleOperationPage() {
             if (!open && runNow.error) runNow.reset();
             setRunNowOpen(open);
           }}
-          onRunAction={confirmRun}
+          onRunAction={() => void confirmRun()}
         />
       </Block>
     </DomainPageFrame>

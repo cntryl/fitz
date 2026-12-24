@@ -75,7 +75,7 @@ export default function QueueResourceMessages({
           <QueryErrorState
             title="Unable to load dead letters"
             error={deadLettersQuery.error}
-            onRetry={() => deadLettersQuery.refresh()}
+            onRetry={() => void deadLettersQuery.refresh()}
           />
         </Show>
         <Show when={deadLettersQuery.data}>
@@ -83,7 +83,7 @@ export default function QueueResourceMessages({
             <QueueResourceDeadLettersPanel
               messages={list.messages}
               truncated={list.truncated}
-              onReload={() => deadLettersQuery.refresh()}
+              onReload={() => void deadLettersQuery.refresh()}
               reloading={deadLettersQuery.refreshing}
               onReplay={(message) => confirmation.set({ kind: "replay", message })}
               onPurge={(message) => confirmation.set({ kind: "purge", message })}
@@ -105,7 +105,7 @@ export default function QueueResourceMessages({
           <QueryErrorState
             title="Unable to load inflight entries"
             error={inflightQuery.error}
-            onRetry={() => inflightQuery.refresh()}
+            onRetry={() => void inflightQuery.refresh()}
           />
         </Show>
         <Show when={inflightQuery.data}>
@@ -123,7 +123,7 @@ export default function QueueResourceMessages({
             confirmation.set(null);
           }
         }}
-        onRunAction={runDeadLetterAction}
+        onRunAction={() => void runDeadLetterAction()}
         scopeLabel={scopeLabel}
       />
     </Block>

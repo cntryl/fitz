@@ -117,7 +117,7 @@ export default function NoticeOperationPage() {
             busy: rowsQuery.refreshing,
             disabled: rowsQuery.refreshing,
             label: "Refresh operation deliveries",
-            onPress: () => rowsQuery.refresh(),
+            onPress: () => void rowsQuery.refresh(),
           }}
           status={queryHeaderStatus(rowsQuery)}
         />
@@ -132,7 +132,7 @@ export default function NoticeOperationPage() {
           <QueryErrorState
             title="Unable to load notice operation deliveries"
             error={rowsQuery.error}
-            onRetry={() => rowsQuery.refresh()}
+            onRetry={() => void rowsQuery.refresh()}
           />
         </Show>
 

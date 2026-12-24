@@ -56,7 +56,7 @@ function DiagnosticsSearchResults({
         onPage={onPage}
         error={search.error}
         loading={search.loading && !search.data}
-        onRetry={() => search.refresh()}
+        onRetry={() => void search.refresh()}
         routeFamilyId={routeFamilyId}
         routeFamilyLabel={routeFamilyLabel}
         search={search.data}
@@ -246,7 +246,7 @@ export default function DiagnosticsPage() {
           <QueryErrorState
             title="Unable to load diagnostics"
             error={system.error}
-            onRetry={() => system.refresh()}
+            onRetry={() => void system.refresh()}
           />
         </Show>
 
@@ -257,8 +257,8 @@ export default function DiagnosticsPage() {
                 metrics={metrics.data}
                 metricsError={metrics.error}
                 metricsLoading={metrics.loading && !metrics.data}
-                onRetryMetrics={() => metrics.refresh()}
-                onRetryTopology={() => topology.refresh()}
+                onRetryMetrics={() => void metrics.refresh()}
+                onRetryTopology={() => void topology.refresh()}
                 operatorLabel={operator.selectedRouteFamily.label}
                 system={data}
                 topology={topology.data}

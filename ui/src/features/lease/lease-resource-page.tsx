@@ -160,7 +160,7 @@ export default function LeaseResourcePage() {
               busy: rowsQuery.refreshing,
               disabled: rowsQuery.refreshing,
               label: "Refresh ownership rows",
-              onPress: () => rowsQuery.refresh(),
+              onPress: () => void rowsQuery.refresh(),
             }}
             status={queryHeaderStatus(
               rowsQuery,
@@ -174,7 +174,7 @@ export default function LeaseResourcePage() {
             <QueryErrorState
               title="Unable to load lease ownership rows"
               error={rowsQuery.error}
-              onRetry={() => rowsQuery.refresh()}
+              onRetry={() => void rowsQuery.refresh()}
             />
           </Show>
 

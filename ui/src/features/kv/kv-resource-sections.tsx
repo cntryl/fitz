@@ -146,7 +146,7 @@ export function KvRowsSection({
         <QueryErrorState
           title="Unable to load committed KV rows"
           error={rowsQuery.error}
-          onRetry={() => rowsQuery.refresh()}
+          onRetry={() => void rowsQuery.refresh()}
         />
       </Show>
 
@@ -255,7 +255,7 @@ export function KvTransactionsSection({ scope }: { scope: KvResourceScope }) {
           <QueryErrorState
             title="Unable to load active KV transactions"
             error={query.error}
-            onRetry={() => query.refresh()}
+            onRetry={() => void query.refresh()}
           />
         </Show>
         <Show when={query.data && transactions.length === 0}>
@@ -302,7 +302,7 @@ export function KvValueLookupResult({ lookup, routeFamily, scope }: KvValueLooku
         <QueryErrorState
           title="Unable to look up committed KV value"
           error={valueQuery.error}
-          onRetry={() => valueQuery.refresh()}
+          onRetry={() => void valueQuery.refresh()}
         />
       </Show>
       <Show when={valueResult && !valueResult.found}>

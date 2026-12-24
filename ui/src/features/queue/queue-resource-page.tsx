@@ -43,7 +43,7 @@ function QueueResourceTimelineView({ resourceRef }: { resourceRef: QueueResource
         <QueryErrorState
           title="Unable to load transitions"
           error={timelineQuery.error}
-          onRetry={() => timelineQuery.refresh()}
+          onRetry={() => void timelineQuery.refresh()}
         />
       </Show>
       <Show when={timelineQuery.data}>
@@ -114,7 +114,7 @@ export default function QueueResourcePage() {
             <QueryErrorState
               title="Unable to load current values"
               error={resourceQuery.error}
-              onRetry={() => resourceQuery.refresh()}
+              onRetry={() => void resourceQuery.refresh()}
             />
           </Show>
           <Show when={detail}>{(value) => <QueueResourceCurrentValuesPanel detail={value} />}</Show>
