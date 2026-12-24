@@ -1,6 +1,7 @@
+use super::commit_group::DeliveryReply;
 use super::model::{StreamDomainCommand, StreamFamilyRuntime};
 use fitz_core::runtime::routing::RouteFamily;
-use fitz_core::runtime::{DeliveryError, FamilyActorIngress, FamilyActorLane};
+use fitz_core::runtime::{DeliveryError, Envelope, FamilyActorIngress, FamilyActorLane};
 use std::time::{Duration, Instant};
 
 /// Maintenance time one family may use per tick, so at most a fifth of its time.
@@ -54,25 +55,7 @@ impl StreamFamilyRuntime {
         }
         match command {
             StreamDomainCommand::ContinueDelivery => self.continuation_queued = false,
-            StreamDomainCommand::Deliver(envelope, reply) => {
-                let result = if *envelope.destination().family() == family {
-                    self.commit_group.delivery_reply = Some(reply);
-                    self.deliver_envelope(&envelope)
-                } else {
-                    self.flush_staged_commits();
-                    Err(DeliveryError::ActorStopped)
-                };
-                self.core.dispatch_ready_notifications();
-                // A staged COMMIT keeps its delivery reply until it commits.
-                if let Some(reply) = self.commit_group.delivery_reply.take() {
-                    let _ = reply.send(result);
-                }
-                // A continuously busy family never reaches the idle
-                // handler, so service watermark coordination here as
-                // well; otherwise commits queue up, overflow, and the
-                // dropped ranges leave the area watermark stuck.
-                self.service_watermark_timers();
-            }
+            StreamDomainCommand::Deliver(envelope, reply) => self.deliver(family, &envelope, reply),
             StreamDomainCommand::ReadLiveCounts(reply) => {
                 let _ = reply.send(self.core.live_counts());
             }
@@ -149,6 +132,26 @@ impl StreamFamilyRuntime {
         if !is_delivery {
             self.core.dispatch_ready_notifications();
         }
+    }
+
+    fn deliver(&mut self, family: RouteFamily, envelope: &Envelope, reply: DeliveryReply) {
+        let result = if *envelope.destination().family() == family {
+            self.commit_group.delivery_reply = Some(reply);
+            self.deliver_envelope(envelope)
+        } else {
+            self.flush_staged_commits();
+            Err(DeliveryError::ActorStopped)
+        };
+        self.core.dispatch_ready_notifications();
+        // A staged COMMIT keeps its delivery reply until it commits.
+        if let Some(reply) = self.commit_group.delivery_reply.take() {
+            let _ = reply.send(result);
+        }
+        // A continuously busy family never reaches the idle
+        // handler, so service watermark coordination here as
+        // well; otherwise commits queue up, overflow, and the
+        // dropped ranges leave the area watermark stuck.
+        self.service_watermark_timers();
     }
 
     fn run_maintenance_slice(&mut self) {

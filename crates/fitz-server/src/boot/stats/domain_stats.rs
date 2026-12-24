@@ -460,7 +460,7 @@ impl Runtime {
             // Only a full listing fills the read model. Until then, use the
             // observations that the metrics endpoint shows.
             return self
-                .stream_durable_metrics_snapshot(crate::api::admin::list::MAX_ADMIN_RECORD_LIMIT)
+                .stream_durable_metrics_snapshot(crate::api::admin::MAX_ADMIN_RECORD_LIMIT)
                 .map(|observed| observed.watermark_lag_buckets())
                 .unwrap_or_default();
         }
