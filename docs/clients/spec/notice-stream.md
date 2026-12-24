@@ -845,9 +845,9 @@ code from message wording.
 - 2055 = ERR_STREAM_FILTER_UNSUPPORTED_VERSION (read filter marker/version is not supported by this broker)
 - 2056 = ERR_STREAM_FILTER_INVALID_PAYLOAD (read filter payload malformed)
 - 2001 = ERR_UNAUTHORIZED
-- 2002 = ERR_INVALID_ROUTE (BEGIN or DROP names a route the operation does not accept, or GET_METADATA a selector it does not support)
-- 2003 = ERR_INVALID_PATTERN (malformed selector in READ, LAST, GET_METADATA, SUBSCRIBE or UNSUBSCRIBE)
-- 2008 = ERR_BAD_REQUEST (undecodable payload)
+- 2002 = ERR_INVALID_ROUTE (DROP names a scope it does not accept, or GET_METADATA a selector it does not support)
+- 2003 = ERR_INVALID_PATTERN (SUBSCRIBE or UNSUBSCRIBE names a malformed selector)
+- 2008 = ERR_BAD_REQUEST (undecodable BEGIN, READ, LAST, GET_METADATA, SUBSCRIBE, UNSUBSCRIBE, or DROP)
 - 2004 = ERR_SUBSCRIPTION_LIMIT
 - 2006 = ERR_BACKEND_ERROR
 - 2007 = ERR_TIMEOUT (accepted, outcome indeterminate)
@@ -880,9 +880,9 @@ unchanged. Full ACK and notification details are in
 
 Subscriptions are session-scoped. Reconnect creates a fresh registration;
 SUBSCRIBE is not a replay cursor. A well-formed selector unsupported by
-GET_METADATA returns `2002 INVALID_ROUTE`; a malformed selector returns
-`2003 INVALID_PATTERN` from every Stream operation that takes one. Neither
-closes the session.
+GET_METADATA returns `2002 INVALID_ROUTE`. SUBSCRIBE and UNSUBSCRIBE return
+`2003 INVALID_PATTERN` for a malformed selector; READ, LAST, and GET_METADATA
+may return another Stream error for one. None of these closes the session.
 See [Stream notifications](stream-notifications.md) for selector examples and
 sequence recovery limits.
 

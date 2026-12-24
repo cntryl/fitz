@@ -915,10 +915,14 @@ without closing the session. An RPC call that does not fit a worker's outbound
 queue goes to another worker, or is refused to its caller with 6005, and the
 worker stays connected.
 
-A request whose route or payload is malformed receives its domain's documented
-error and leaves the session open. The exceptions are stated where they apply:
-a KV BEGIN, a Notice PUBLISH on a broker that requires authentication, and an
-RPC REQUEST without a complete UUID close the connection.
+A request whose route or payload is malformed receives an error from its domain
+and leaves the session open. There are four exceptions:
+
+- A malformed KV BEGIN closes the connection.
+- A Notice PUBLISH that cannot be decoded closes the connection on a broker that
+  requires authentication.
+- An RPC REQUEST without a complete UUID closes the connection.
+- A malformed RPC cancellation (304) is not answered. The session stays open.
 
 WebSocket PING/PONG reads run independently of ordered domain dispatch. A slow
 backend does not prevent a responsive client from satisfying the heartbeat.
