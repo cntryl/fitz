@@ -43,13 +43,6 @@ impl Runtime {
         }
     }
 
-    fn refresh_notice_admin_snapshot(&self) {
-        let domains = self.domain_admins.read().clone();
-        if let Some(domains) = domains {
-            domains.refresh_notice_admin_snapshot();
-        }
-    }
-
     fn refresh_schedule_admin_snapshot(&self) {
         let domains = self.domain_admins.read().clone();
         if let Some(domains) = domains {
@@ -536,7 +529,6 @@ impl Runtime {
         realm: Option<&str>,
         route_pattern: Option<&str>,
     ) -> Vec<crate::control::admin::NoticeSubscription> {
-        self.refresh_notice_admin_snapshot();
         self.admin_read_model
             .notice_subscriptions(realm, route_pattern)
     }
@@ -546,7 +538,6 @@ impl Runtime {
         &self,
         realm: Option<&str>,
     ) -> Vec<crate::control::admin::NoticeRouteInfo> {
-        self.refresh_notice_admin_snapshot();
         self.admin_read_model.notice_routes(realm)
     }
 

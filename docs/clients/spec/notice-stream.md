@@ -23,7 +23,7 @@
 
 **No success frame by default.** PUBLISH is fire-and-forget. An accepted PUBLISH fans out to matching subscribers and produces no response. The client MUST NOT wait for a response after sending PUBLISH unless it set `ACK_REQUESTED`.
 
-**`ACK_REQUESTED` (header flag bit 0).** A PUBLISH sent with the flag is answered on message type 500 with the common envelope and the request's correlation. Success (`[u8 0]`) means the broker accepted the publish for fan-out; it never means a subscriber received it, and a publish with no matching subscriber is still acknowledged. A rejected publish answers the same error envelope as below. The flag costs one actor round trip per publish, so clients SHOULD leave it clear on hot paths and set it where a publisher needs to observe drops.
+**`ACK_REQUESTED` (header flag bit 0).** A PUBLISH sent with the flag is answered on message type 500 with the common envelope and the request's correlation. Success (`[u8 0]`) means the broker accepted the publish for fan-out; it never means a subscriber received it, and a publish with no matching subscriber is still acknowledged. When too many notifications already wait for delivery, the broker refuses the publish for all subscribers and answers 3005 `BUSY`. No subscriber gets a refused publish, so sending it again after a backoff does not duplicate it. A publish that some subscribers miss, for example because they read too slowly, is still a success, and so is one that all of them miss for such a reason. A rejected publish answers the same error envelope as below. The flag costs one actor round trip per publish, so clients SHOULD leave it clear on hot paths and set it where a publisher needs to observe drops.
 
 A PUBLISH the broker rejects before fan-out is answered with a PUBLISH (500) error frame that uses the coded error envelope:
 
@@ -80,6 +80,7 @@ The success response uses the "optional u64" encoding pattern: a 1-byte flag fol
 - `session_id` is implicit from connection (not sent by client)
 - Duplicate SUBSCRIBE to same pattern is idempotent (returns same `subscription_id`)
 - Client handles local multiplexing (multiple handlers per `subscription_id`)
+- The permission to read is checked when the server handles SUBSCRIBE. When the session's token expires later, the subscription stays: waiting and new messages are delivered until the session disconnects
 
 #### UNSUBSCRIBE Request
 
@@ -99,8 +100,8 @@ Response (status=1):
 **Design Notes:**
 
 - Client sends `subscription_id` returned from SUBSCRIBE
-- Server removes subscription for calling session
 - Idempotent: unsubscribing non-existent subscription_id returns success
+- Server removes subscription for calling session. Messages that still wait for delivery in the broker are discarded, also when the client subscribes to the same pattern again. Messages that were already queued for the connection can arrive after the response, so clients MUST ignore a NOTIFY for a `subscription_id` that they gave up
 
 #### UNSUBSCRIBE_ALL Request
 
@@ -119,7 +120,7 @@ Response (status=1):
 
 **Design Notes:**
 
-- Removes all subscriptions for calling session
+- Removes all subscriptions for calling session, and discards waiting messages as UNSUBSCRIBE does
 - Idempotent: safe to call even if no subscriptions exist
 
 #### NOTIFY (Server Delivery)
@@ -358,8 +359,8 @@ CLIENT → SERVER (second unsubscribe, last handler removed):
 - **Fire-and-Forget PUBLISH**: An accepted PUBLISH produces no response and no delivery confirmation. A PUBLISH rejected before fan-out receives a coded error frame (see PUBLISH Request).
 - **Client-Side Multiplexing**: Server tracks one subscription per `(session, pattern)`. Client tracks multiple handlers per `subscription_id`. Server sends one NOTIFY per pattern match; client demuxes to all local handlers.
 - **Idempotent SUBSCRIBE**: Duplicate SUBSCRIBE to same pattern returns same `subscription_id` (no duplicate server subscription created)
-- **Delivery**: Best-effort; under backpressure, notifications may be dropped
-- **Ordering**: Delivered in publish order per subscription
+- **Delivery**: Best-effort; under backpressure, notifications may be dropped. A subscriber that reads too slowly loses messages, but one such subscriber does not cost the others any. Several of them can fill the memory that all sessions share for frames, and then any subscriber can lose messages
+- **Ordering**: Delivered in publish order per subscription, also when messages in between are lost
 - **Fanout**: Single publish reaches all matching subscriptions
 - **Session-Scoped**: Subscriptions tied to connection; lost on disconnect
 - **Acknowledgements & Retries**: `NOTIFY` frames are never acknowledged by clients and are never retried by the broker. Clients MUST NOT send acknowledgements for `NOTIFY` frames and MUST NOT expect guaranteed replay.
@@ -397,7 +398,7 @@ CLIENT → SERVER (second unsubscribe, last handler removed):
 - 3006 = ERR_BACKEND_ERROR
 - 3005 = ERR_BUSY (retryable)
 
-`ERR_BUSY` means the domain mailbox was full and the request was never accepted. Nothing applied, so re-sending after a backoff is safe. `ERR_BACKEND_ERROR` has an indeterminate effect; retry only when the operation is idempotent or after verifying its outcome.
+`ERR_BUSY` means the domain mailbox was full, or for an `ACK_REQUESTED` PUBLISH that too many notifications wait for delivery, and the request was never accepted. Nothing applied, so re-sending after a backoff is safe. `ERR_BACKEND_ERROR` has an indeterminate effect; retry only when the operation is idempotent or after verifying its outcome.
 - 3001 = ERR_UNAUTHORIZED
 
 #### Acceptance Tests
@@ -406,8 +407,10 @@ CLIENT → SERVER (second unsubscribe, last handler removed):
 - **client-side multiplexing**: two handlers subscribe to same pattern, both receive NOTIFY (client tracks, server sends one)
 - **reference counting**: unsubscribe first handler doesn't send UNSUBSCRIBE to server; unsubscribe second handler (last) sends UNSUBSCRIBE
 - **idempotent subscribe**: second SUBSCRIBE to same pattern returns same `subscription_id`
-- publish with no subscribers returns ok
-- unsubscribe stops delivery
+- publish with no subscribers returns ok; an `ACK_REQUESTED` publish that the broker refuses for every subscriber answers `BUSY`; one that only some subscribers miss returns ok
+- one subscriber that stops reading does not cost another subscriber messages
+- a request that cannot be decoded answers `BAD_REQUEST`
+- unsubscribe stops delivery, except for messages that were already queued for the connection
 - wildcard patterns match correctly (`*` single segment, `**` multi-segment)
 - exact routes work without wildcards
 
