@@ -369,7 +369,8 @@ async fn stop_reading(server: &TestServer, client: &mut Tcp, request: &[u8]) {
 
 /// KV answers out of its mailbox, so the broker accepts many requests before the
 /// first reply shows that the client does not read. Those replies are required:
-/// refusing one costs a session its connection, but never one of another family.
+/// refusing one costs a session its connection, but not one of a family that holds
+/// little.
 #[tokio::test]
 async fn should_serve_another_family_while_clients_read_none_of_their_kv_replies() {
     // Arrange: a family may hold 2 MiB, or 3 MiB with replies, and the broker 4 MiB.

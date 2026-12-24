@@ -47,7 +47,8 @@ pub(crate) struct TransportLimits {
     broker: usize,
     /// By the whole broker, for required frames. Refusing one costs a session its
     /// connection, so `family` and `broker` do not apply to them. One family still
-    /// leaves half of the ceiling free, so it never closes sessions of another.
+    /// leaves half of the ceiling free. It thus closes no session of another family
+    /// that holds less than a quarter of the ceiling.
     ceiling: usize,
 }
 

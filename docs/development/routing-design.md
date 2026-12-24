@@ -305,9 +305,9 @@ loses the message, counts one drop, and is offered later messages without any
 wait until it accepts one again. One session that stops reading therefore loses
 only its own messages. Several of them can use up the transport limit of their
 family, and then other sessions of that family lose messages too, but not those
-of other families. A subscription that ended is skipped, which counts no drop, so
-waiting publishes do not reach it. Delivery remains best-effort. No catalog,
-cursor, watermark, or replay state is created.
+of a family that holds little itself. A subscription that ended is skipped, which
+counts no drop, so waiting publishes do not reach it. Delivery remains
+best-effort. No catalog, cursor, watermark, or replay state is created.
 
 ### 7.4 RPC
 

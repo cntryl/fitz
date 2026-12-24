@@ -1,3 +1,4 @@
+use super::{MAX_WRITE_BATCH_BYTES, MAX_WRITE_BATCH_FRAMES};
 use crate::api::ingress::IngressConfig;
 use crate::api::runtime_ingress::Ingress;
 use bytes::Bytes;
@@ -11,8 +12,6 @@ use tokio::net::TcpStream;
 // Grows automatically for larger frames; the allocation is reused across all frames
 // on the same connection so there is at most one heap allocation per connection.
 const WRITE_BUF_INIT_CAPACITY: usize = 512;
-const MAX_WRITE_BATCH_BYTES: usize = 64 * 1024;
-const MAX_WRITE_BATCH_FRAMES: usize = 64;
 
 #[cfg(test)]
 async fn close_tcp_session_on_frame_error(
