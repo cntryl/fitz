@@ -20,7 +20,7 @@ const TIMEOUT_MS: u64 = 20_000;
 
 enum Client {
     Tcp(TestClient),
-    WebSocket(TestWebSocketClient),
+    WebSocket(Box<TestWebSocketClient>),
 }
 
 impl Client {
@@ -133,5 +133,5 @@ async fn should_count_every_publish_that_a_tcp_session_drops() {
 async fn should_count_every_publish_that_a_websocket_session_drops() {
     let server = start().await;
     let client = server.connect_ws().await.expect("connect");
-    assert_every_publish_is_accounted_for(&server, Client::WebSocket(client)).await;
+    assert_every_publish_is_accounted_for(&server, Client::WebSocket(Box::new(client))).await;
 }
