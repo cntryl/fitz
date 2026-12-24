@@ -594,13 +594,18 @@ async fn should_reject_rpc_registration_exceeding_permission_match_set_at_ingres
 }
 
 #[tokio::test]
-async fn should_close_auth_required_session_before_dispatch_given_unparseable_registration_route() {
+async fn should_answer_invalid_pattern_without_dispatch_given_unparseable_registration_route() {
     // Arrange
     let family = RouteFamily::new(1);
     let session_id = 613;
     let router = Arc::new(crate::runtime::Router::new());
     let domain_mailbox = Arc::new(Mailbox::new(8));
+    let inbox = Arc::new(Mailbox::new(8));
     router.register_domain_pattern("notice", domain_mailbox.clone());
+    router.register(
+        RouteAddress::new(family, Route::new("inbox://session/613")),
+        inbox.clone(),
+    );
     let ingress = runtime_ingress_with_jwks_auth().with_router(router);
     let session = make_authenticated_session_info(
         session_id,
@@ -630,10 +635,13 @@ async fn should_close_auth_required_session_before_dispatch_given_unparseable_re
         .await;
 
     // Assert
-    assert!(matches!(
-        decision,
-        IngressDecision::Close(reason) if reason.contains("authorization parse failed")
-    ));
+    assert_eq!(decision, IngressDecision::Accept);
+    let answer = receive_frame(&inbox, "notice subscribe error");
+    assert_eq!(answer.msg_type.as_u16(), 501);
+    assert_eq!(
+        decode_domain_error_code(answer.payload.as_ref()),
+        crate::protocol::error_codes::notice::ERR_INVALID_PATTERN
+    );
     assert!(domain_mailbox.receiver().try_recv().is_err());
 }
 

@@ -14,7 +14,9 @@ pub(crate) const MAX_IN_FLIGHT: usize = 64;
 enum Request {
     Header(u16, Option<NonZeroU64>),
     Rpc([u8; 16]),
-    Cancel([u8; 16]),
+    /// A cancellation result names the call. An error answer names only the
+    /// correlation, so the slot keeps both.
+    Cancel([u8; 16], Option<NonZeroU64>),
 }
 
 /// Read success or the Fitz error code from a terminal response payload.
@@ -127,7 +129,10 @@ impl ConnectionState {
                 Ok(crate::protocol::rpc_codec::RpcCancellationMessage::CallerCancel {
                     correlation_id,
                     ..
-                }) => Some(Request::Cancel(*correlation_id.as_bytes())),
+                }) => Some(Request::Cancel(
+                    *correlation_id.as_bytes(),
+                    message.correlation,
+                )),
                 _ => None,
             },
             1 | 303 => None,
@@ -172,12 +177,15 @@ impl ConnectionState {
         self.trace_context.store(negotiated, Ordering::Release);
     }
 
-    /// Release the slot `request` holds and end its operation.
-    fn release(&self, request: Request, outcome: Outcome, response_bytes: usize) {
+    /// Release the oldest slot the response answers and end its operation.
+    ///
+    /// Two cancellations of one call are told apart only by their order, so the
+    /// remaining slots keep theirs.
+    fn release(&self, answers: impl Fn(Request) -> bool, outcome: Outcome, response_bytes: usize) {
         let operation = {
             let mut requests = self.requests.lock();
-            let index = requests.iter().position(|(pending, _)| *pending == request);
-            index.and_then(|index| requests.swap_remove(index).1)
+            let index = requests.iter().position(|(pending, _)| answers(*pending));
+            index.and_then(|index| requests.remove(index).1)
         };
         if let Some(operation) = operation {
             operation.add_response_bytes(response_bytes);
@@ -223,28 +231,52 @@ impl ConnectionState {
                 return;
             }
             305 if payload.first() == Some(&4) => {
-                if payload.get(17)
-                    == Some(
-                        &(crate::protocol::rpc_codec::RpcCancellationResult::QueuedRemoved as u8),
-                    )
-                {
-                    if let Some(id) = uuid(&payload[1..]) {
-                        self.release(Request::Cancel(id), Outcome::Ok, payload.len());
-                        self.release(Request::Rpc(id), Outcome::Cancelled, 0);
-                        return;
-                    }
+                if let Some(id) = uuid(&payload[1..]) {
+                    self.cancelled(id, payload.get(17).copied(), payload.len());
                 }
-                uuid(&payload[1..]).map(Request::Cancel)
+                return;
+            }
+            304 => {
+                let refused = header.correlation;
+                self.release(
+                    |pending| matches!(pending, Request::Cancel(_, id) if id == refused),
+                    response_outcome(header.message_type, payload),
+                    payload.len(),
+                );
+                return;
             }
             302 | 305 => return,
             kind => Some(Request::Header(kind, header.correlation)),
         };
         let Some(request) = request else { return };
         self.release(
-            request,
+            |pending| pending == request,
             response_outcome(header.message_type, payload),
             payload.len(),
         );
+    }
+
+    /// Release what the cancellation result for `call` settles.
+    fn cancelled(&self, call: [u8; 16], result: Option<u8>, response_bytes: usize) {
+        use crate::protocol::rpc_codec::RpcCancellationResult as CancelResult;
+        self.release(
+            |pending| matches!(pending, Request::Cancel(id, _) if id == call),
+            Outcome::Ok,
+            response_bytes,
+        );
+        // These results detach the caller, so no response to the call follows.
+        let detaches = [
+            CancelResult::QueuedRemoved,
+            CancelResult::Forwarded,
+            CancelResult::ForwardingFailed,
+        ];
+        if detaches.iter().any(|detach| result == Some(*detach as u8)) {
+            self.release(
+                |pending| pending == Request::Rpc(call),
+                Outcome::Cancelled,
+                0,
+            );
+        }
     }
 
     pub(crate) fn mark_rejection_flushed(&self) {

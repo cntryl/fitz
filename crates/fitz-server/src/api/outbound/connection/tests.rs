@@ -223,58 +223,187 @@ fn should_refuse_acknowledged_publish_at_the_request_limit() {
     assert!(!admitted);
 }
 
-#[test]
-fn should_release_only_the_cancel_slot_for_a_cancellation_result() {
-    // Arrange
+/// A caller's cancellation of `call`.
+fn cancel(correlation: u64, call: uuid::Uuid) -> ChannelMessage {
+    let mut payload = vec![1];
+    payload.extend_from_slice(call.as_bytes());
+    payload.push(1);
+    request(304, correlation, &payload)
+}
+
+/// How many slots are free once `answers` were sent to a connection that holds
+/// nothing but one running call and `cancels` cancellations of it.
+fn free_slots_after(cancels: u64, answers: impl Fn(uuid::Uuid) -> Vec<Bytes>) -> usize {
     let state = ConnectionState::default();
-    fill_leases(&state, MAX_IN_FLIGHT - 2);
-    let id = uuid::Uuid::new_v4();
-    assert!(state.admit(&request(302, 63, id.as_bytes())));
-    let mut cancel = vec![1];
-    cancel.extend_from_slice(id.as_bytes());
-    cancel.push(1);
-    assert!(state.admit(&request(304, 64, &cancel)));
-    // Act
-    state.sent(&crate::protocol::rpc_codec::encode_cancel_result_frame(
-        &id,
-        crate::protocol::rpc_codec::RpcCancellationResult::Forwarded,
-    ));
-    let first = state.admit(&request(400, 65, &[]));
-    let second = state.admit(&request(400, 66, &[]));
-    // Assert
-    assert!(first);
-    assert!(
-        !second,
-        "the canceled call retains capacity until terminal completion"
-    );
+    let call = uuid::Uuid::new_v4();
+    assert!(state.admit(&request(302, 100, call.as_bytes())));
+    for correlation in 1..=cancels {
+        assert!(state.admit(&cancel(correlation, call)));
+    }
+    for answer in answers(call) {
+        state.sent(&answer);
+    }
+    (0..=MAX_IN_FLIGHT as u64)
+        .take_while(|id| state.admit(&request(400, 200 + id, &[])))
+        .count()
+}
+
+fn cancel_refusal(correlation: u64) -> Bytes {
+    let busy = crate::protocol::error_codes::encode_error_body(6_005, "busy");
+    Bytes::from(encode_message(
+        304,
+        HeaderFlags::response_final(),
+        NonZeroU64::new(correlation),
+        &busy,
+    ))
 }
 
 #[test]
-fn should_release_the_rpc_slot_when_queued_cancellation_removes_the_call() {
+fn should_free_a_cancelled_call_only_when_no_response_to_it_can_follow() {
     // Arrange
-    let state = ConnectionState::default();
-    fill_leases(&state, MAX_IN_FLIGHT - 2);
-    let id = uuid::Uuid::new_v4();
-    assert!(state.admit(&request(302, 63, id.as_bytes())));
-    let mut cancel = vec![1];
-    cancel.extend_from_slice(id.as_bytes());
-    cancel.push(1);
-    assert!(state.admit(&request(304, 64, &cancel)));
+    use crate::protocol::rpc_codec::{encode_cancel_result_frame, RpcCancellationResult};
+    let results = [
+        (RpcCancellationResult::QueuedRemoved, 64),
+        (RpcCancellationResult::Forwarded, 64),
+        (RpcCancellationResult::WorkerUnsupported, 63),
+        (RpcCancellationResult::AlreadyTerminal, 63),
+        (RpcCancellationResult::UnauthorizedOrUnknown, 63),
+        (RpcCancellationResult::ForwardingFailed, 64),
+    ];
 
     // Act
-    state.sent(&crate::protocol::rpc_codec::encode_cancel_result_frame(
-        &id,
-        crate::protocol::rpc_codec::RpcCancellationResult::QueuedRemoved,
-    ));
-    let first = state.admit(&request(400, 65, &[]));
-    let second = state.admit(&request(400, 66, &[]));
+    let free = results.map(|(result, _)| {
+        free_slots_after(1, |call| vec![encode_cancel_result_frame(&call, result)])
+    });
 
     // Assert
-    assert!(first);
-    assert!(
-        second,
-        "both cancellation and original RPC slots are retired"
-    );
+    assert_eq!(free, results.map(|(_, expected)| expected));
+}
+
+#[test]
+fn should_free_the_cancel_slot_when_the_cancellation_is_refused() {
+    // Arrange
+    let refusal = |_| vec![cancel_refusal(1)];
+
+    // Act
+    let free = free_slots_after(1, refusal);
+
+    // Assert
+    assert_eq!(free, 63, "only the running call keeps its slot");
+}
+
+#[test]
+fn should_free_every_slot_when_one_of_several_cancellations_of_a_call_is_refused() {
+    // Arrange
+    use crate::protocol::rpc_codec::{encode_cancel_result_frame, RpcCancellationResult};
+    let answers = |call| {
+        vec![
+            encode_cancel_result_frame(&call, RpcCancellationResult::Forwarded),
+            encode_cancel_result_frame(&call, RpcCancellationResult::AlreadyTerminal),
+            cancel_refusal(3),
+        ]
+    };
+
+    // Act
+    let free = free_slots_after(3, answers);
+
+    // Assert
+    assert_eq!(free, MAX_IN_FLIGHT);
+}
+
+/// Sends `frame` on `client` and returns the message type and body answered.
+async fn exchange(
+    client: &mut crate::testkit::transport::TestClient,
+    message: u16,
+    body: &[u8],
+) -> (u16, Vec<u8>) {
+    let answer = client
+        .request(&frame(message, body), 5_000)
+        .await
+        .expect("answer");
+    crate::testkit::transport::FrameParser::new(&answer)
+        .next_field()
+        .expect("field")
+}
+
+fn frame(message: u16, body: &[u8]) -> Vec<u8> {
+    let mut builder = crate::testkit::transport::FrameBuilder::new();
+    builder.encode_field(message, body);
+    builder.build()
+}
+
+/// One connection cancels more running calls than it has slots, then has as
+/// many cancellations refused. Neither may cost it capacity.
+#[tokio::test(flavor = "multi_thread")]
+async fn should_keep_full_connection_capacity_after_many_cancellations() {
+    // Arrange
+    use crate::protocol::payload_codec::PayloadEncoder;
+    use crate::testkit::transport::{TestClient, TestServer};
+    let rounds = MAX_IN_FLIGHT + 1;
+    let server = TestServer::start().await.expect("start server");
+    let mut caller = TestClient::new(server.tcp_addr).await.expect("caller");
+    let mut worker = TestClient::new(server.tcp_addr).await.expect("worker");
+    let mut subscribe = PayloadEncoder::new();
+    subscribe.put_string("rpc://slots/service/run");
+    subscribe.put_u32(u32::try_from(rounds).unwrap());
+    subscribe.put_u8(1);
+    let (_, subscribed) = exchange(&mut worker, 300, &subscribe.finish()).await;
+    assert_eq!(subscribed[0], 0);
+    let cancel_body = |call: uuid::Uuid| cancel(1, call).payload.to_vec();
+    let lease = |owner: usize, wait_seconds: u32| {
+        let mut acquire = PayloadEncoder::new();
+        acquire.put_string("lease://slots/locks/held");
+        acquire.put_string(&format!("owner-{owner}"));
+        acquire.put_u64(60);
+        acquire.put_u32(wait_seconds);
+        acquire.finish()
+    };
+    let (_, held) = exchange(&mut worker, 400, &lease(0, 0)).await;
+    assert_eq!(held[0], 0);
+
+    // Act
+    let mut results = Vec::new();
+    for _ in 0..rounds {
+        let call = uuid::Uuid::new_v4();
+        let mut body = PayloadEncoder::new();
+        body.put_raw(call.as_bytes());
+        body.put_string("rpc://slots/service/run");
+        body.put_bytes(b"");
+        body.put_u8(0);
+        caller
+            .send_frame(&frame(302, &body.finish()))
+            .await
+            .expect("call");
+        worker.recv_frame(5_000).await.expect("delivered call");
+        let (kind, result) = exchange(&mut caller, 304, &cancel_body(call)).await;
+        worker.recv_frame(5_000).await.expect("cancel signal");
+        results.push((kind, result.last().copied()));
+    }
+    server.runtime.panic_rpc_actor_for_failpoint();
+    let mut refusals = Vec::new();
+    for _ in 0..rounds {
+        let answer = exchange(&mut caller, 304, &cancel_body(uuid::Uuid::new_v4())).await;
+        refusals.push((answer.0, answer.1[0]));
+    }
+    // Waiting for a held lease keeps a slot, so exactly one of these is over
+    // the connection's limit.
+    for owner in 1..=rounds {
+        caller
+            .send_frame(&frame(400, &lease(owner, 30)))
+            .await
+            .expect("acquire");
+    }
+    let mut over_limit = 0;
+    for _ in 0..rounds {
+        let answer = caller.recv_frame(5_000).await.expect("acquire answer");
+        let body = decode_message(&answer, u32::MAX).expect("answer").1;
+        over_limit += usize::from(body[0] == 1);
+    }
+
+    // Assert
+    assert_eq!(results, vec![(305, Some(2)); rounds], "cancelled calls");
+    assert_eq!(refusals, vec![(304, 1); rounds], "refused cancellations");
+    assert_eq!(over_limit, 1, "acquires refused for lack of a slot");
 }
 
 #[test]

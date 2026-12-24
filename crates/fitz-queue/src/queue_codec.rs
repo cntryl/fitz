@@ -254,13 +254,29 @@ pub fn extract_auth_route(
     }?;
     route
         .map(|route| {
-            crate::wire::auth_route::canonicalize(
-                "queue",
-                route,
-                crate::domain::canonical_auth_route,
-            )
+            crate::wire::auth_route::canonicalize("queue", route, |route| {
+                if is_pattern(msg_type, route) {
+                    // The whole pattern is authorized. Cut to three segments,
+                    // `realm/**/area/resource` would name other queues than the
+                    // ones the domain matches.
+                    Ok(fitz_core::runtime::auth_route::scheme_prefixed_route(
+                        "queue", route,
+                    ))
+                } else {
+                    crate::domain::canonical_auth_route(route)
+                }
+            })
         })
         .transpose()
+}
+
+/// Whether the domain matches `route` as a pattern instead of naming one queue.
+fn is_pattern(msg_type: u16, route: &str) -> bool {
+    match msg_type {
+        msg_type::WATCH | msg_type::UNWATCH => true,
+        msg_type::RESERVE => route.contains('*'),
+        _ => false,
+    }
 }
 
 fn parse_enqueue(family_id: RouteFamily, payload: &[u8]) -> Result<QueueMessage, String> {

@@ -105,7 +105,9 @@ fn should_reject_invalid_response_sequence_given_rpc_pending_table() {
             assert_eq!(tracked.caller_session_id, 21);
             assert_eq!(tracked.registration_id, 0);
             assert_eq!(expected_seq, 0);
-            assert_eq!(pending.len(), 0);
+            // Inspection leaves the call in place: whether its slot is freed
+            // depends on what the worker can still be told.
+            assert_eq!(pending.len(), 1);
         }
         other => panic!("expected invalid sequence handling, found {other:?}"),
     }
@@ -595,4 +597,32 @@ fn should_terminate_immediately_on_the_first_undeliverable_terminal_chunk() {
         worker_cancels >= 1,
         "the worker must be told the request ended, got {worker_frames:?}"
     );
+}
+
+#[test]
+fn should_advance_pending_age_while_no_other_rpc_activity_occurs() {
+    // Arrange
+    let admin = crate::control::admin::AdminReadModel::new();
+    let sink = RpcDomain::new(Arc::new(Router::new()), admin.clone());
+    let family = RouteFamily::new(1);
+    let route = Route::new("rpc://bench/system/resource/stuck");
+    let correlation_id = uuid::Uuid::new_v4();
+    let expires_at = Instant::now() + Duration::from_secs(30);
+    let call = test_pending_request(family, &route, 1, 42, expires_at);
+    sink.track_pending_request_for_tests(correlation_id, call.clone());
+    sink.sync_admin_snapshot();
+    let first_age = admin.rpc_pending(None)[0].age_seconds;
+
+    // Act
+    // Moving the submission back stands in for time passing: the actor sees
+    // no RPC message in between.
+    let mut older_call = call;
+    older_call.dispatch_info.submitted_at_instant -= Duration::from_secs(5);
+    sink.track_pending_request_for_tests(correlation_id, older_call);
+    sink.refresh_admin_snapshot_if_dirty();
+    let later_age = admin.rpc_pending(None)[0].age_seconds;
+
+    // Assert
+    assert_eq!(first_age, 0);
+    assert_eq!(later_age, 5);
 }

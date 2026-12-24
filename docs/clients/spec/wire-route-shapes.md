@@ -47,7 +47,7 @@ A request is valid **only if**:
   together, plus at most 128 wildcard registrations per session. Stream
   permits 10,000 per session by default, with no separate wildcard cap, and
   also charges a broker-wide byte budget (see the Stream SUBSCRIBE section of
-  `notice-stream.md`). Duplicate `(session, original registration string)`
+  `stream.md`). Duplicate `(session, original registration string)`
   requests are checked before any limit
 - Wildcards never cross `RouteFamily` or permission boundaries, and overlapping registrations have no exact-pattern precedence
 - Notifications carry the matching `subscription_id` and the exact concrete
@@ -221,8 +221,8 @@ mutation operations change ownership.
 - Ready concrete routes rotate fairly within one `RouteFamily`; matching never
   crosses a family boundary.
 - A session may retain at most 1,024 RPC registrations total and 128 wildcard
-  registrations. Duplicate `(session, pattern)` registration is idempotent and
-  retains its original credit.
+  registrations. Duplicate `(session, pattern)` registration keeps the one
+  registration and replaces its credit limit.
 - The common operation-style form is `rpc://{realm}/{area}/{resource}/{operation}`.
   **Method Acceptance:**
   | Method | Accepted Route Shapes |

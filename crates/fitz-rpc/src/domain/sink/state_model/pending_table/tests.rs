@@ -148,8 +148,7 @@ fn should_preserve_legacy_pending_request_when_cancellation_is_unsupported() {
             correlation_id,
         })
         .expect("legacy request remains pending");
-    assert!(!tracked.cancelled);
-    assert!(!tracked.close_requested);
+    assert_eq!(tracked.phase, RpcCallPhase::Live);
     assert_eq!(tracked.dispatch_info.caller_inbox_addr, Some(caller_inbox));
     assert_eq!(tracked.expires_at, expires_at);
 }

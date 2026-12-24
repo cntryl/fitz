@@ -64,23 +64,11 @@ impl RuntimeIngress {
             router: None,
             registry: registry.clone(),
             auth_required,
-            stream_dispatch_permits: Arc::new(tokio::sync::Semaphore::new(
-                super::domain_frame_dispatcher::BLOCKING_DOMAIN_DISPATCH_CONCURRENCY,
-            )),
-            queue_dispatch_permits: Arc::new(tokio::sync::Semaphore::new(
-                super::domain_frame_dispatcher::BLOCKING_DOMAIN_DISPATCH_CONCURRENCY,
-            )),
-            rpc_dispatch_permits: Arc::new(tokio::sync::Semaphore::new(
-                super::domain_frame_dispatcher::BLOCKING_DOMAIN_DISPATCH_CONCURRENCY,
-            )),
-            notice_dispatch_permits: Arc::new(tokio::sync::Semaphore::new(
-                super::domain_frame_dispatcher::BLOCKING_DOMAIN_DISPATCH_CONCURRENCY,
-            )),
-            queue_family_dispatch: Arc::new(DashMap::new()),
+            blocking_handoffs: super::blocking_domain_dispatch::BlockingHandoffs::default(),
             max_message_bytes: crate::protocol::wire2::DEFAULT_MAX_MESSAGE_BYTES,
             registration_limits: advertised_registration_limits(StreamSubscriptionLimits::default()),
             drain_announcements: Arc::new(parking_lot::Mutex::new(
-                super::domain_frame_dispatcher::DrainAnnouncements::default(),
+                super::control_announcements::DrainAnnouncements::default(),
             )),
         };
         Self {

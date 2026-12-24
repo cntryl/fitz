@@ -12,6 +12,8 @@ mod cancellation;
 mod cleanup_and_worker_errors;
 mod correctness;
 mod fault_injection;
+mod message_limit;
+mod registration_updates;
 mod request_queueing;
 mod response_sequence;
 mod timeouts_and_capacity;

@@ -134,10 +134,18 @@ impl QueueFamilyState {
         frame: Result<QueueClientFrame, String>,
         request_started: Option<Instant>,
     ) -> Option<QueueClientFrame> {
+        use crate::wire::queue_codec::msg_type;
+
         let parsed_frame = match frame {
             Ok(frame) => frame,
             Err(reason) => {
-                let response = crate::domain::QueueResponse::BadRequest { reason };
+                // The contract documents one code for any invalid SUBSCRIBE or
+                // UNSUBSCRIBE.
+                let response = if matches!(meta.message_type, msg_type::WATCH | msg_type::UNWATCH) {
+                    crate::domain::QueueResponse::InvalidSubscriptionPattern { reason }
+                } else {
+                    crate::domain::QueueResponse::BadRequest { reason }
+                };
                 self.route_queue_response(envelope, meta, &response);
                 if let (Some(metrics), Some(started_at)) = (self.metrics.as_ref(), request_started)
                 {

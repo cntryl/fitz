@@ -3,6 +3,13 @@ use fitz_core::runtime::matcher::Pattern;
 
 pub(in crate::domain::sink) type RpcRegistrationId = u64;
 
+#[cfg(test)]
+thread_local! {
+    /// Registrations compared with a route on this thread.
+    pub(in crate::domain::sink) static ROUTE_CHECKS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 #[derive(Clone)]
 struct RegistrationCredit {
     in_flight: usize,
@@ -141,6 +148,14 @@ impl RpcWorker {
         self.registration_id = registration_id;
     }
 
+    /// Takes over the credit limit and cancellation support of a repeated
+    /// subscription. Running calls keep their slots, so a lowered limit only
+    /// holds back new calls until enough of them have ended.
+    pub(in crate::domain::sink) fn update_terms(&mut self, repeated: &Self) {
+        self.credit.max_concurrent = repeated.credit.max_concurrent;
+        self.supports_cancellation = repeated.supports_cancellation;
+    }
+
     pub(in crate::domain::sink) fn is_wildcard(&self) -> bool {
         self.pattern.is_wildcard()
     }
@@ -150,7 +165,14 @@ impl RpcWorker {
     }
 
     pub(in crate::domain::sink) fn matches(&self, family: RouteFamily, route: &Route) -> bool {
+        #[cfg(test)]
+        ROUTE_CHECKS.set(ROUTE_CHECKS.get() + 1);
         *self.addr.family() == family && self.pattern.matches(route)
+    }
+
+    #[cfg(test)]
+    pub(in crate::domain::sink) fn slots_in_use(&self) -> usize {
+        self.credit.in_flight
     }
 
     /// Reports whether dispatch may reserve another unit of registration credit.

@@ -48,6 +48,46 @@ scheme, an extra leading `/`, and routes over 4,096 bytes. Update clients that
 send one of those forms before upgrading. See the
 [Lease route form](../clients/spec/lease.md) for the error codes.
 
+## Malformed requests are answered instead of closing the connection
+
+A request with a malformed route or payload now receives an error from its
+domain, and the session stays open. Three requests still close the connection: a
+malformed KV BEGIN, an RPC REQUEST without a complete UUID, and, on a broker that
+requires authentication, a Notice PUBLISH that cannot be decoded. Update clients
+that detect a malformed request by the closed connection.
+
+Some codes changed for requests that the broker already answered:
+
+| Request | Before | Now |
+| --- | ---: | ---: |
+| RPC call whose only fault is its route | 6008 | 6002 |
+| Notice PUBLISH within 8 bytes of `max_message_bytes` | accepted, never delivered | 3008 |
+| KV SUBSCRIBE or UNSUBSCRIBE that cannot be decoded | 1002 | 1003 |
+| Queue SUBSCRIBE or UNSUBSCRIBE that cannot be decoded | 4008 | 4003 |
+| Notice SUBSCRIBE that cannot be decoded | 3006 | 3008 |
+| Stream SUBSCRIBE or UNSUBSCRIBE that cannot be decoded | 2006 | 2008 |
+
+The broker no longer logs a warning for each of these requests. It counts them in
+`fitz_ingress_malformed_requests_total`.
+
+## Queue and KV patterns are authorized whole
+
+On a broker that requires authentication, `kv://{realm}/**` and
+`queue://{realm}/**` used to close the connection. They now work for a session
+whose grant covers the whole pattern.
+
+Queue SUBSCRIBE, UNSUBSCRIBE, and RESERVE patterns with more than three segments
+used to be authorized by their first three only, so a grant for
+`queue://acme/*/jobs` also allowed `queue://acme/**/jobs/secret`. Such a pattern
+now needs a grant that covers all queues it matches, and answers 4001 without
+one.
+
+## RPC statistics count calls, not messages
+
+`fitz_rpc_requests_total`, the RPC success total, and the RPC operation rate now
+count one per call. They used to count every response chunk and registration as
+well, so expect lower values, and adjust alerts that use them.
+
 ## Stream clients that follow an empty or caught-up stream
 
 A READ that finds nothing now names the offset before `from_offset` as the last
@@ -80,7 +120,7 @@ after any restart of that broker, and it must start again at its next offset
 without them.
 
 See the [client replay
-contract](../clients/spec/notice-stream.md#client-replay-and-follow-contract).
+contract](../clients/spec/stream.md#client-replay-and-follow-contract).
 
 ## Stream writes need a three-segment route
 
@@ -566,7 +606,7 @@ or COMPLETE. Stream READ now prefixes every event, filtered marker, and filtered
 range with `concrete_route`; mixed broker/client versions cannot decode Stream
 responses. The byte-exact response layouts are defined in
 [the Queue wire contract](../clients/spec/queue-rpc.md) and
-[the Stream wire contract](../clients/spec/notice-stream.md).
+[the Stream wire contract](../clients/spec/stream.md).
 
 Existing Stream stores require an offline event export/replay into a fresh
 store, or an intentional clear and rebuild of persisted Stream state. The

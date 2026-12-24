@@ -19,6 +19,9 @@ impl SessionScoped for RpcFamilyRuntime<'_> {
     fn release_session_resources(&mut self, session_id: u64) {
         let cleanup_result = self.apply_session_cleanup(session_id);
         self.forward_worker_disconnect_errors(cleanup_result.disconnect_deliveries);
+        // A disconnected caller frees the slots of calls whose workers had
+        // already confirmed cleanup.
+        self.dispatch_queued_requests_for_family(self.core.family);
     }
 }
 

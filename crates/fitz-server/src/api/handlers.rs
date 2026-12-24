@@ -345,19 +345,21 @@ mod tests {
             .expect("blocking task started");
 
         // Act
-        let drain = tokio::spawn(drain_session_tasks_with_timeouts(
-            "test",
-            vec![tasks],
-            Duration::from_millis(20),
-            Duration::from_millis(20),
-        ));
-        tokio::time::sleep(Duration::from_millis(60)).await;
-        let finished_before_release = drain.is_finished();
-        release_tx.send(()).expect("release blocked task");
-        drain.await.expect("drain task");
+        let drain = tokio::time::timeout(
+            Duration::from_secs(10),
+            drain_session_tasks_with_timeouts(
+                "test",
+                vec![tasks],
+                Duration::from_millis(20),
+                Duration::from_millis(20),
+            ),
+        )
+        .await;
+        let still_blocked = release_tx.send(()).is_ok();
 
         // Assert
-        assert!(finished_before_release);
+        assert!(drain.is_ok(), "the drain waited for the blocked task");
+        assert!(still_blocked, "the task ended before the drain did");
     }
 
     struct BlockingCleanupSink {

@@ -351,7 +351,9 @@ impl SessionOutboundSink {
             self.max_message_bytes,
         )
         .inspect_err(|_| {
-            if required_message(msg_type) {
+            // A call that exceeds the message limit fails alone. The RPC domain
+            // answers its caller, and the worker is healthy.
+            if msg_type != RPC_CALL_DELIVERY && required_message(msg_type) {
                 self.signal_delivery_failure();
             }
         })
@@ -480,6 +482,10 @@ impl SessionOutboundSink {
         }
     }
 }
+
+/// A call on its way to a worker. Callers send this type too, but the broker
+/// answers them with a 303.
+const RPC_CALL_DELIVERY: u16 = 302;
 
 /// Live domain notifications may be lost. Replies, RPC lifecycle traffic and
 /// handshake/control messages must either reach the queue or end the session.

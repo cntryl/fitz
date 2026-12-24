@@ -27,7 +27,7 @@ It is what a generic retry policy keys on.
 | 5 | BUSY | The broker declined to accept the request; nothing applied |
 | 6 | BACKEND | Storage or runtime failure after acceptance |
 | 7 | TIMEOUT | Accepted but not finished before its deadline |
-| 8 | BAD_REQUEST | The payload decodes but violates the verb contract |
+| 8 | BAD_REQUEST | The payload does not decode, or violates the verb contract |
 | 9 | NOT_FOUND | The addressed object does not exist |
 | 10 | UNSUPPORTED | Version, capability, option, or flag not negotiated |
 
@@ -153,7 +153,7 @@ before a request reaches a domain.
 | 3005 | BUSY | 5 | NOT_APPLIED | 3006 | Also the answer to an `ACK_REQUESTED` PUBLISH that the broker refused for every subscriber. One that only some subscribers miss is a success |
 | 3006 | BACKEND | 6 | INDETERMINATE | 3005 | |
 | 3007 | TIMEOUT | 7 | INDETERMINATE | new | |
-| 3008 | BAD_REQUEST | 8 | NOT_APPLIED | new | The payload cannot be decoded |
+| 3008 | BAD_REQUEST | 8 | NOT_APPLIED | new | The payload cannot be decoded, or a PUBLISH is too large to be delivered |
 | 3009 | NOT_FOUND | 9 | NOT_APPLIED | new | |
 | 3010 | UNSUPPORTED | 10 | NOT_APPLIED | new | |
 | 3050 | TRANSPORT_CLOSED | 0 | NOT_APPLIED | 3004 | The subscriber's transport closed before delivery |

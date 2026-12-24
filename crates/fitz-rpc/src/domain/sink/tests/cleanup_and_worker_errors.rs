@@ -749,3 +749,40 @@ fn should_remove_pending_request_on_stream_end_given_rpc_pending_table() {
         other => panic!("expected terminal response handling, found {other:?}"),
     }
 }
+
+#[test]
+fn should_forget_a_route_whose_worker_unsubscribed_before_it_disconnected() {
+    // Arrange
+    let sink = RpcDomain::new(
+        Arc::new(Router::new()),
+        crate::control::admin::AdminReadModel::new(),
+    );
+    let family = RouteFamily::new(1);
+    let route = Route::new("rpc://acme/work/other/run");
+    let worker = 44;
+    let grace = Instant::now() + Duration::from_secs(600);
+    sink.register_registration_for_tests(
+        test_rpc_worker(family, &route, worker).with_cancellation_support(true),
+    );
+    let ended = test_pending_request(family, &route, 7, worker, grace);
+    let routes = sink.inspect_primary_state_for_tests(move |state| {
+        state.ensure_route_state_for_family(family, &route);
+        let key = RpcCorrelationKey {
+            family,
+            correlation_id: uuid::Uuid::new_v4(),
+        };
+        state
+            .pending
+            .track_pending_for_family(family, key.correlation_id, ended);
+        state.pending.begin_cancellation(key, grace);
+        state.unregister_registration(&RouteAddress::new(family, route), worker);
+        let before = state.routes.len();
+
+        // Act
+        state.cleanup_session(worker);
+        (before, state.routes.len())
+    });
+
+    // Assert
+    assert_eq!(routes, (1, 0));
+}

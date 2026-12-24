@@ -1,12 +1,16 @@
 use super::{
-    BTreeMap, FxBuildHasher, HashMap, HashSet, Route, RouteFamily, RpcFastMap, RpcRegistrationId,
-    RpcWorker, RpcWorkerKey, RpcWorkerRegistration,
+    BTreeMap, FxBuildHasher, HashMap, HashSet, Route, RouteAddress, RouteFamily, RpcFastMap,
+    RpcRegistrationId, RpcWorker, RpcWorkerKey, RpcWorkerRegistration,
 };
+use fitz_core::runtime::subscriptions::{SubscriptionId, SubscriptionIndex};
 
 /// Owns registration identity, lookup, and lifecycle bookkeeping.
 pub(in crate::domain::sink) struct RegistrationTable {
     by_id: BTreeMap<RpcRegistrationId, RpcWorker>,
     by_registration: RpcFastMap<RpcWorkerKey, RpcRegistrationId>,
+    /// Registrations without a wildcard, by the one route they serve.
+    exact_routes: RpcFastMap<RouteAddress, Vec<RpcRegistrationId>>,
+    wildcard_routes: SubscriptionIndex,
     by_session: HashMap<u64, HashSet<RpcWorkerKey>>,
     session_counts: HashMap<u64, SessionRegistrationCount>,
     next_id: RpcRegistrationId,
@@ -23,6 +27,8 @@ impl RegistrationTable {
         Self {
             by_id: BTreeMap::new(),
             by_registration: HashMap::with_capacity_and_hasher(64, FxBuildHasher),
+            exact_routes: HashMap::with_capacity_and_hasher(64, FxBuildHasher),
+            wildcard_routes: SubscriptionIndex::new(),
             by_session: HashMap::new(),
             session_counts: HashMap::new(),
             next_id: 1,
@@ -35,12 +41,8 @@ impl RegistrationTable {
 
     pub(in crate::domain::sink) fn registration_policy_violation(
         &self,
-        key: &RpcWorkerKey,
         registration: &RpcWorker,
     ) -> Option<RpcWorkerRegistration> {
-        if self.contains_registration(key) {
-            return Some(RpcWorkerRegistration::Existing);
-        }
         let (session_total_count, session_wildcard_count) = self
             .session_counts
             .get(&registration.session_id)
@@ -60,19 +62,76 @@ impl RegistrationTable {
         }
     }
 
+    /// Applies the terms of a repeated subscription to the registration it
+    /// repeats. Returns `false` when `key` is not registered.
+    pub(in crate::domain::sink) fn update_existing(
+        &mut self,
+        key: &RpcWorkerKey,
+        registration: &RpcWorker,
+    ) -> bool {
+        let Some(existing) = self
+            .by_registration
+            .get(key)
+            .and_then(|registration_id| self.by_id.get_mut(registration_id))
+        else {
+            return false;
+        };
+        existing.update_terms(registration);
+        true
+    }
+
+    /// Lists the registrations that serve `route`, oldest first. Worker
+    /// selection rotates in this order.
     pub(in crate::domain::sink) fn matching_ids(
         &self,
         family: RouteFamily,
         route: &Route,
     ) -> Vec<RpcRegistrationId> {
-        self.by_id
-            .iter()
-            .filter_map(|(registration_id, registration)| {
-                registration
-                    .matches(family, route)
-                    .then_some(*registration_id)
-            })
-            .collect()
+        let mut ids = self
+            .exact_routes
+            .get(&RouteAddress::new(family, route.clone()))
+            .cloned()
+            .unwrap_or_default();
+        ids.extend(
+            self.wildcard_routes
+                .match_all(family, route)
+                .into_iter()
+                .map(|id| id.0),
+        );
+        ids.sort_unstable();
+        ids
+    }
+
+    fn index_route(&mut self, registration_id: RpcRegistrationId, registration: &RpcWorker) {
+        let addr = &registration.addr;
+        if registration.is_wildcard() {
+            self.wildcard_routes.insert(
+                *addr.family(),
+                addr.route(),
+                SubscriptionId(registration_id),
+            );
+        } else {
+            self.exact_routes
+                .entry(addr.clone())
+                .or_default()
+                .push(registration_id);
+        }
+    }
+
+    fn unindex_route(&mut self, registration_id: RpcRegistrationId, registration: &RpcWorker) {
+        let addr = &registration.addr;
+        if registration.is_wildcard() {
+            self.wildcard_routes.remove(
+                *addr.family(),
+                addr.route(),
+                SubscriptionId(registration_id),
+            );
+        } else if let Some(ids) = self.exact_routes.get_mut(addr) {
+            ids.retain(|id| *id != registration_id);
+            if ids.is_empty() {
+                self.exact_routes.remove(addr);
+            }
+        }
     }
 
     pub(in crate::domain::sink) fn families_for_session(
@@ -125,6 +184,7 @@ impl RegistrationTable {
             .entry(registration.session_id)
             .or_default()
             .insert(key);
+        self.index_route(registration_id, &registration);
         self.by_id.insert(registration_id, registration);
         fitz_core::domains::subscription_state::record_registration_delta("rpc", true);
         registration_id
@@ -176,6 +236,7 @@ impl RegistrationTable {
             .by_id
             .remove(&registration_id)
             .expect("indexed RPC registration");
+        self.unindex_route(registration_id, &registration);
         let session_id = registration.session_id;
         if let Some(keys) = self.by_session.get_mut(&session_id) {
             keys.remove(key);
@@ -225,3 +286,6 @@ impl Drop for RegistrationTable {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

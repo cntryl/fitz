@@ -457,7 +457,7 @@ impl SessionAuthenticator {
     fn reject_connect(&self, session_id: u64, refusal: &ConnectRefusal) -> IngressDecision {
         if let (Some(router), Some(entry)) = (&self.router, self.registry.sessions.get(&session_id))
         {
-            super::domain_frame_dispatcher::announce_connect_rejected(
+            super::control_announcements::announce_connect_rejected(
                 router,
                 session_id,
                 entry.route_family,

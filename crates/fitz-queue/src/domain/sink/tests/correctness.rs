@@ -196,6 +196,44 @@ fn should_reject_queue_watch_given_empty_pattern() {
 }
 
 #[test]
+fn should_refuse_an_undecodable_subscription_as_an_invalid_pattern() {
+    // Arrange
+    let family = RouteFamily::new(1);
+    let source = RouteAddress::new(family, Route::new("inbox://session/7"));
+    let destination = RouteAddress::new(family, Route::new("queue://inbound"));
+    let mailbox = Arc::new(Mailbox::new(8));
+    let router = Arc::new(Router::new());
+    router.register(source.clone(), mailbox.clone());
+    let sink = new_queue_domain_sink(
+        crate::testkit::create_test_engine_with_cfs(vec![1]),
+        router,
+        crate::control::admin::AdminReadModel::new(),
+    );
+    let mut codes = Vec::new();
+
+    // Act
+    for message_type in [207, 208, 200] {
+        let request = QueueClientRequest::new(
+            ClientFrameMeta::new(7, ClientChannel::Sub, message_type, family),
+            Err("Trailing data".to_string()),
+        );
+        sink.deliver(Envelope::from_route(
+            source.clone(),
+            destination.clone(),
+            request,
+        ))
+        .expect("answer undecodable request");
+        let response = receive_response(&mailbox, "undecodable request");
+        let (code, _) = crate::wire::error_codes::decode_error_body(response.payload.as_ref())
+            .expect("error envelope");
+        codes.push(code);
+    }
+
+    // Assert
+    assert_eq!(codes, [4003, 4003, 4008]);
+}
+
+#[test]
 fn should_reject_queue_operation_given_wildcard_queue_route() {
     // Arrange
     let family = RouteFamily::new(1);

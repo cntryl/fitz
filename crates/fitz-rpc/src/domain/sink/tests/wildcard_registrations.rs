@@ -447,7 +447,7 @@ fn should_keep_exact_plus_wildcard_registration_credit_independent() {
 }
 
 #[test]
-fn should_retain_original_credit_on_duplicate_registration() {
+fn should_replace_credit_on_duplicate_registration() {
     // Arrange
     let family = RouteFamily::new(1);
     let route = "rpc://bench/system/orders/create";
@@ -476,7 +476,7 @@ fn should_retain_original_credit_on_duplicate_registration() {
     // Assert
     assert_eq!(state.registration_count(), 1);
     assert!(matches!(first, RpcRequestDispatch::Immediate { .. }));
-    assert!(matches!(second, RpcRequestDispatch::Queued { .. }));
+    assert!(matches!(second, RpcRequestDispatch::Immediate { .. }));
 }
 
 #[test]

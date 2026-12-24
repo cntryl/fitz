@@ -1,6 +1,6 @@
 # Stream GET_METADATA (606) Response
 
-Request layout and opcode are in [notice-stream.md](notice-stream.md).
+Request layout and opcode are in [stream.md](stream.md).
 
 `route` is a concrete resource, an area pattern, or a realm pattern. The
 `data` layout depends on the shape. Optional values use the one-byte presence

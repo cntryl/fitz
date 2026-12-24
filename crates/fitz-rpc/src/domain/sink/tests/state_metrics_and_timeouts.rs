@@ -115,7 +115,7 @@ fn should_release_worker_credit_after_caller_disconnects() {
         None,
     );
     assert!(matches!(dispatch, RpcRequestDispatch::Immediate { .. }));
-    state.pending.cleanup_session(101);
+    state.cleanup_session(101);
 
     // Act
     let response =

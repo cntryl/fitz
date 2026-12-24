@@ -56,6 +56,16 @@ fn submit_request(
     route: &Route,
     caller_session_id: u64,
 ) -> uuid::Uuid {
+    let (correlation_id, envelope) = request_envelope(family, route, caller_session_id);
+    sink.deliver(envelope).expect("deliver RPC request");
+    correlation_id
+}
+
+fn request_envelope(
+    family: RouteFamily,
+    route: &Route,
+    caller_session_id: u64,
+) -> (uuid::Uuid, Envelope) {
     let correlation_id = uuid::Uuid::new_v4();
     let request = crate::domain::RpcClientRequest::new(
         fitz_core::runtime::ClientFrameMeta::new(
@@ -73,13 +83,47 @@ fn submit_request(
             ),
         )),
     );
-    sink.deliver(Envelope::from_route(
+    let envelope = Envelope::from_route(
         session_inbox_address(family, caller_session_id),
         RouteAddress::new(family, Route::new("rpc://inbound")),
         request,
-    ))
-    .expect("deliver RPC request");
-    correlation_id
+    );
+    (correlation_id, envelope)
+}
+
+/// Ingress answers the call whose handler failed, unless its reply is claimed.
+#[test]
+fn should_answer_a_call_once_when_its_handler_panics() {
+    // Arrange
+    let router = Arc::new(Router::new());
+    let sink = RpcDomain::new(router.clone(), crate::control::admin::AdminReadModel::new());
+    let family = RouteFamily::new(1);
+    let route = Route::new("rpc://acme/work/jobs/run");
+    let caller = Arc::new(Mailbox::new(4));
+    router.register(session_inbox_address(family, 7), caller.clone());
+    sink.register_registration_for_tests(test_rpc_worker(family, &route, 42));
+    let (_, envelope) = request_envelope(family, &route, 7);
+    let ingress_claim = envelope.reply_claim();
+    // A queue entry without its call makes the handler panic once the new call
+    // waits behind it.
+    sink.inspect_primary_state_for_tests(move |state| {
+        state
+            .ensure_route_state_for_family(family, &route)
+            .enqueue_request(uuid::Uuid::new_v4());
+    });
+
+    // Act
+    let delivered = sink.deliver(envelope);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while sink.family_health_snapshot().failed_families.is_empty() && Instant::now() < deadline {
+        std::thread::yield_now();
+    }
+    let answers_by_domain = caller.receiver().try_iter().count();
+    let answers_by_ingress = usize::from(ingress_claim.try_claim());
+
+    // Assert
+    assert!(delivered.is_err(), "the handler must panic");
+    assert_eq!(answers_by_domain + answers_by_ingress, 1);
 }
 
 #[test]
@@ -244,6 +288,35 @@ fn should_recover_worker_credit_after_immediate_dispatch_hits_mailbox_full() {
     assert_eq!(worker_sink.delivered.lock().len(), 1);
 }
 
+#[test]
+fn should_drop_a_refused_call_from_the_admin_view() {
+    // Arrange
+    let router = Arc::new(Router::new());
+    let admin = crate::control::admin::AdminReadModel::new();
+    let sink = RpcDomain::new(router.clone(), admin.clone());
+    let family = RouteFamily::new(1);
+    let route = Route::new("rpc://acme/work/refused");
+    let caller = Arc::new(Mailbox::new(4));
+    router.register(session_inbox_address(family, 7), caller.clone());
+    let full = DeliveryError::MailboxFull {
+        capacity: 1,
+        current_len: 1,
+    };
+    let worker = Arc::new(FlakyWorkerSink::new(1, full));
+    router.register(session_inbox_address(family, 42), worker);
+    sink.register_registration_for_tests(test_rpc_worker(family, &route, 42));
+    // The view is due for a refresh, so the call is copied before it is offered.
+    std::thread::sleep(Duration::from_micros(RPC_ADMIN_SNAPSHOT_INTERVAL_US * 2));
+
+    // Act
+    submit_request(&sink, family, &route, 7);
+    sink.refresh_admin_snapshot_if_dirty();
+
+    // Assert
+    assert_eq!(caller.receiver().try_iter().count(), 1);
+    assert_eq!(admin.rpc_pending(None).len(), 0);
+}
+
 /// Sequence: request accepted -> worker slot claimed + pending recorded ->
 /// immediate dispatch fails `ActorStopped` (worker actually gone).
 ///
@@ -356,4 +429,51 @@ fn should_roll_back_registration_when_register_ack_delivery_fails() {
         0,
         "registration must roll back when its ack cannot be delivered"
     );
+}
+
+/// Sequence: calls are running and queued -> the family's handler panics and
+/// its state is discarded.
+///
+/// Invariant: every caller still gets one terminal answer, because nothing
+/// is left in the broker that could time the call out later. The effect is
+/// reported as unknown: the worker may have run the call.
+#[test]
+fn should_answer_pending_callers_when_their_family_fails_closed() {
+    // Arrange
+    let router = Arc::new(Router::new());
+    let family = RouteFamily::new(1);
+    let route = Route::new("rpc://acme/work/failing-family");
+    let sink = RpcDomain::new_with_families(
+        router.clone(),
+        crate::control::admin::AdminReadModel::new(),
+        &[family],
+    );
+    let running_caller = Arc::new(Mailbox::new(4));
+    let queued_caller = Arc::new(Mailbox::new(4));
+    router.register(session_inbox_address(family, 7), running_caller.clone());
+    router.register(session_inbox_address(family, 8), queued_caller.clone());
+    router.register(session_inbox_address(family, 42), Arc::new(Mailbox::new(4)));
+    sink.register_registration_for_tests(test_rpc_worker(family, &route, 42));
+    let running = submit_request(&sink, family, &route, 7);
+    let queued = submit_request(&sink, family, &route, 8);
+
+    // Act
+    sink.panic_family_actor_for_failpoint(family);
+
+    // Assert
+    for (caller, correlation_id) in [(&running_caller, running), (&queued_caller, queued)] {
+        let answer = caller
+            .receiver()
+            .recv_timeout(Duration::from_secs(2))
+            .expect("terminal answer")
+            .into_payload::<FrameContext>()
+            .expect("RPC response frame");
+        assert_rpc_terminal_code_error(
+            &answer,
+            correlation_id,
+            crate::wire::error_codes::rpc::ERR_BACKEND_ERROR,
+            RPC_FAMILY_FAILED_ERROR,
+        );
+        assert!(caller.receiver().try_recv().is_err());
+    }
 }
