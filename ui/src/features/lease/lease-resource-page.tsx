@@ -23,9 +23,10 @@ import type {
   LeaseOwnershipSearchRow,
 } from "@/features/lease/lease-models";
 import { routeNames } from "@/shared/navigation/route-names";
+import { hasText } from "@/shared/present";
 
 function parseLimit(value: string | null) {
-  if (!value) {
+  if (!hasText(value)) {
     return 50;
   }
 
@@ -38,7 +39,7 @@ function parseLimit(value: string | null) {
 }
 
 function formatOwner(row: LeaseOwnershipSearchRow) {
-  if (row.ownerId && row.ownerSessionId) {
+  if (hasText(row.ownerId) && hasText(row.ownerSessionId)) {
     return `${row.ownerId} (session ${row.ownerSessionId})`;
   }
 
@@ -102,11 +103,15 @@ function LeaseOwnershipTable(props: { limit: number; rows: LeaseOwnershipSearchR
       width: "28%",
       cellComponent: ({ row }) => (
         <TitledCell
-          subtitle={row.expiresAt ? `Expires ${formatTimestamp(row.expiresAt)}` : "No expiry"}
+          subtitle={
+            hasText(row.expiresAt) ? `Expires ${formatTimestamp(row.expiresAt)}` : "No expiry"
+          }
         >
           <span class="lease-remaining-ttl" data-field="remaining-ttl">
             {() =>
-              row.expiresAt ? deriveLeaseRemainingLifetime(row.expiresAt, now()).label : "--"
+              hasText(row.expiresAt)
+                ? deriveLeaseRemainingLifetime(row.expiresAt, now()).label
+                : "--"
             }
           </span>
         </TitledCell>

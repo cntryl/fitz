@@ -5,6 +5,7 @@ import type {
   LoginPayload,
   SessionState,
 } from "./session-models";
+import { isPresent } from "@/shared/present";
 
 // Explicit mapper boundary: snake_case DTO fields stop here.
 export function mapSessionResponse(dto: SessionResponse): SessionState {
@@ -32,7 +33,7 @@ export function mapActiveSession(dto: SessionInfo): ActiveSession {
     dto.remote_addr,
     dto.connected_at,
   ]
-    .filter((value) => value != null && value !== "")
+    .filter((value) => isPresent(value) && value !== "")
     .join(":");
 
   return {

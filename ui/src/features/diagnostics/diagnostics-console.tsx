@@ -31,6 +31,7 @@ import {
   domainScopeHref,
   isDomainSegment,
 } from "@/shared/navigation/domains";
+import { hasText, isPresent } from "@/shared/present";
 
 type DiagnosticsTone = "danger" | "warning" | "success" | "info";
 
@@ -50,7 +51,7 @@ function adminPageHref(domain: string, scope: PageScope, family?: string) {
     return null;
   }
 
-  if (!scope.realm || !scope.area || !scope.resource) {
+  if (!hasText(scope.realm) || !hasText(scope.area) || !hasText(scope.resource)) {
     return domainHref(domain, family);
   }
 
@@ -59,7 +60,8 @@ function adminPageHref(domain: string, scope: PageScope, family?: string) {
     {
       area: scope.area,
       // An RPC route deeper than an operation has no page of its own.
-      operation: scope.operation?.includes("/") ? undefined : (scope.operation ?? undefined),
+      operation:
+        scope.operation?.includes("/") === true ? undefined : (scope.operation ?? undefined),
       realm: scope.realm,
       resource: scope.resource,
     },
@@ -184,9 +186,10 @@ function buildInfrastructureRows(
       detail: "Broker-local message throughput from global stats.",
       href: `${adminChildHref("diagnostics")}#diagnostic-hotspots`,
       signal: "Messages / sec",
-      value: system.unavailableFields?.includes("/broker/messages_per_second")
-        ? "Not measured"
-        : fixedRate(system.broker.messagesPerSecond),
+      value:
+        system.unavailableFields?.includes("/broker/messages_per_second") === true
+          ? "Not measured"
+          : fixedRate(system.broker.messagesPerSecond),
     },
     {
       action: "Review Route Families",
@@ -216,9 +219,10 @@ function buildInfrastructureRows(
       detail: "Cumulative backpressure total exposed by topology diagnostics.",
       href: `${adminChildHref("diagnostics")}#diagnostic-hotspots`,
       signal: "Router backpressure total",
-      value: topology?.unavailableFields?.includes("/broker/router_backpressure_total")
-        ? "Not measured"
-        : (topology?.broker.routerBackpressureTotal ?? missingTopology),
+      value:
+        topology?.unavailableFields?.includes("/broker/router_backpressure_total") === true
+          ? "Not measured"
+          : (topology?.broker.routerBackpressureTotal ?? missingTopology),
     },
   ];
 }
@@ -233,7 +237,7 @@ export function sumMeasured(
   counters: Record<string, number>,
 ) {
   const measured = Object.entries(counters).filter(
-    ([field]) => !system.unavailableFields?.includes(`/domains/${domain}/${field}`),
+    ([field]) => system.unavailableFields?.includes(`/domains/${domain}/${field}`) !== true,
   );
 
   return {
@@ -489,7 +493,7 @@ const domainColumns: readonly DataTableColumn<DomainInternalRow>[] = [
     cellComponent: ({ row }) => (
       <Badge variant="outline">
         {row.cumulativeFailures === null ? "--" : formatNumber(row.cumulativeFailures)}
-        {row.cumulativeIncomplete ? " (incomplete)" : null}
+        {row.cumulativeIncomplete === true ? " (incomplete)" : null}
       </Badge>
     ),
   },
@@ -507,7 +511,7 @@ const hotspotColumns: readonly DataTableColumn<DiagnosticHotspot>[] = [
         <TitledCell
           subtitle={row.explanation_hints[0] ?? row.likely_bottleneck ?? "Review diagnostics"}
         >
-          {href ? (
+          {hasText(href) ? (
             <Link class="text-link" href={href}>
               {label}
             </Link>
@@ -560,7 +564,7 @@ const suggestedColumns: readonly DataTableColumn<SuggestedQuery>[] = [
       const href = endpointPageHref(row.endpoint);
       const label = <code title={row.endpoint}>{row.endpoint}</code>;
 
-      return href ? (
+      return hasText(href) ? (
         <Link class="text-link diagnostics-code-cell" href={href}>
           {label}
         </Link>
@@ -749,7 +753,7 @@ export default function DiagnosticsConsole({
               onRetry={onRetryTopology}
             />
           </Show>
-          <Show when={!topologyLoading && !topologyError}>
+          <Show when={!topologyLoading && !isPresent(topologyError)}>
             <Show
               when={hotspots.length === 0}
               fallback={
@@ -826,7 +830,7 @@ export default function DiagnosticsConsole({
               onRetry={onRetryMetrics}
             />
           </Show>
-          <Show when={!metricsLoading && !metricsError}>
+          <Show when={!metricsLoading && !isPresent(metricsError)}>
             <Show
               when={familyRows.length === 0}
               fallback={

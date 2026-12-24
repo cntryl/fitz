@@ -68,7 +68,7 @@ export default function QueueResourceMessages({
         <Show when={deadLettersQuery.refreshing && deadLettersQuery.data}>
           <QueryRefreshingState description="Refreshing queue dead letters..." />
         </Show>
-        <Show when={deadLettersQuery.loading && !deadLettersQuery.data}>
+        <Show when={deadLettersQuery.loading}>
           <QueryLoadingState description="Loading queue dead letters..." />
         </Show>
         <Show when={deadLettersQuery.error}>
@@ -102,7 +102,7 @@ export default function QueueResourceMessages({
         <Show when={inflightQuery.refreshing && inflightQuery.data}>
           <QueryRefreshingState description="Refreshing queue inflight entries..." />
         </Show>
-        <Show when={inflightQuery.loading && !inflightQuery.data}>
+        <Show when={inflightQuery.loading}>
           <QueryLoadingState description="Loading queue inflight entries..." />
         </Show>
         <Show when={inflightQuery.error}>

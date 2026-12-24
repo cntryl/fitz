@@ -26,6 +26,7 @@ import { formatNumber } from "@/shared/format";
 import { createNoticeOperationRowsQuery } from "@/features/notice/notice-query";
 import type { NoticeDeliveryRow, NoticeDeliveryRows } from "@/features/notice/notice-models";
 import { routeNames } from "@/shared/navigation/route-names";
+import { hasText, isPresent } from "@/shared/present";
 
 function countObservedSubscribers(deliveries: NoticeDeliveryRow[]) {
   return new Set(
@@ -34,7 +35,7 @@ function countObservedSubscribers(deliveries: NoticeDeliveryRow[]) {
 }
 
 function parseLimit(value: string | null) {
-  if (!value) return 50;
+  if (!hasText(value)) return 50;
 
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return 50;
@@ -65,11 +66,11 @@ function NoticeDeliveryList(props: { rows: NoticeDeliveryRows["observations"] })
               </ItemTitle>
               <ItemDescription>
                 <Block direction="row" gap="md" wrap>
-                  {observation.subscriptionId == null ? null : (
+                  {isPresent(observation.subscriptionId) ? (
                     <Text as="span" font="mono" numeric="tabular" size="sm" tone="muted">
                       Subscription: {formatNumber(observation.subscriptionId)}
                     </Text>
-                  )}
+                  ) : null}
                 </Block>
               </ItemDescription>
             </ItemContent>

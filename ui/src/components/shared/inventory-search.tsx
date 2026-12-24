@@ -12,6 +12,7 @@ import {
   formatFitzRoute,
   type DomainSegment,
 } from "@/shared/navigation/domains";
+import { hasText } from "@/shared/present";
 
 export const SEARCH_CURSOR_QUERY_PARAM = "searchCursor";
 const TYPING_PAUSE_MS = 250;
@@ -46,7 +47,7 @@ export default function InventorySearch({
     delayMs: TYPING_PAUSE_MS,
     domain,
     limit: 50,
-    query: route || !resource ? text : `${resource}/${text}`,
+    query: route || !hasText(resource) ? text : `${resource}/${text}`,
     realm: route ? undefined : realm,
     routeFamily: currentRouteFamilySegment(),
   };

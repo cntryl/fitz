@@ -17,6 +17,7 @@ import { createStreamRecordsQuery } from "@/features/stream/stream-query";
 import { formatNumber, formatTimestampMs } from "@/shared/format";
 import { domainResourceHref } from "@/shared/navigation/domains";
 import { rowsRequestQuery } from "@/shared/navigation/rows-request";
+import { hasText } from "@/shared/present";
 
 export const DEFAULT_RECORDS_LIMIT = 50;
 
@@ -37,7 +38,7 @@ export function recordsHref(
   const query = rowsRequestQuery();
 
   if (params.fromOffset > 0) query.set("fromOffset", params.fromOffset.toString());
-  if (params.discriminator) query.set("discriminator", params.discriminator);
+  if (hasText(params.discriminator)) query.set("discriminator", params.discriminator);
   if (params.limit !== DEFAULT_RECORDS_LIMIT) query.set("limit", params.limit.toString());
 
   return `${domainResourceHref("stream", scope)}?${query.toString()}`;
@@ -93,7 +94,7 @@ export default function StreamRecordsSection({
   const recordsQuery = createStreamRecordsQuery({ ...scope, discriminator, fromOffset, limit });
   const recordsWindow = recordsQuery.data;
   const records = recordsWindow?.records ?? [];
-  const nextOffset = recordsWindow?.has_more ? recordsWindow.next_cursor : undefined;
+  const nextOffset = recordsWindow?.has_more === true ? recordsWindow.next_cursor : undefined;
 
   return (
     <Block direction="column" gap="sm">
@@ -124,7 +125,7 @@ export default function StreamRecordsSection({
       <Show when={recordsWindow && records.length === 0}>
         <QueryEmptyState
           description={
-            nextOffset
+            hasText(nextOffset)
               ? "No committed stream records matched on this page. Later records are on the next page."
               : "No committed stream records matched this offset and discriminator."
           }

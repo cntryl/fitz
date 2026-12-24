@@ -8,6 +8,7 @@ import SessionTable from "@/components/shared/session-table";
 import { createActiveSessionsQuery } from "@/features/session/session-query";
 import type { ActiveSession } from "@/features/session/session-models";
 import { formatNumber } from "@/shared/format";
+import { isPresent } from "@/shared/present";
 
 function countTransportKinds(sessions: ActiveSession[]) {
   return new Set(sessions.map((session) => session.transport ?? "Unknown")).size;
@@ -28,7 +29,7 @@ export default function SessionsPage() {
   const transportKinds = countTransportKinds(sessions);
   const longestIdle = longestIdleSeconds(sessions);
   const isInitialLoad = sessionsQuery.loading && !data;
-  const isInitialError = sessionsQuery.error && !data;
+  const isInitialError = !data && isPresent(sessionsQuery.error);
 
   // Session counts are shown below; the badge only reports abnormal data state.
   const headerStatus = isInitialLoad

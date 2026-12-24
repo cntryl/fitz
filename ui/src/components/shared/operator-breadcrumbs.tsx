@@ -21,11 +21,12 @@ import {
   shellLinks,
 } from "@/shared/navigation/domains";
 import { routeNames } from "@/shared/navigation/route-names";
+import { hasText } from "@/shared/present";
 
 const shellTitles = new Map(shellLinks.map((link) => [link.href, link.title]));
 
 function decodeSegment(value: string | undefined) {
-  if (!value) {
+  if (!hasText(value)) {
     return null;
   }
 
@@ -63,16 +64,16 @@ function routeCrumbs(path: string, params: Record<string, string | undefined>, f
     const resource = params.resource ?? decodeSegment(parts[3]);
     const operation = params.operation ?? decodeSegment(parts[4]);
 
-    if (realm) {
+    if (hasText(realm)) {
       crumbs.push({ href: domainScopeHref(first, { realm }, family), label: `Realm: ${realm}` });
     }
-    if (area) {
+    if (hasText(area)) {
       crumbs.push({
         href: domainScopeHref(first, { area, realm: realm ?? undefined }, family),
         label: `Area: ${area}`,
       });
     }
-    if (resource) {
+    if (hasText(resource)) {
       crumbs.push({
         href: domainScopeHref(
           first,
@@ -86,7 +87,7 @@ function routeCrumbs(path: string, params: Record<string, string | undefined>, f
         label: `Resource: ${resource}`,
       });
     }
-    if (operation) crumbs.push({ href: path, label: operation });
+    if (hasText(operation)) crumbs.push({ href: path, label: operation });
 
     return crumbs;
   }

@@ -2,13 +2,14 @@ import { For, Show } from "@askrjs/askr/control";
 import type { ActiveSession } from "@/features/session/session-models";
 import { formatTimestamp } from "@/shared/format";
 import { QueryEmptyState } from "./query-state";
+import { hasText, isPresent } from "@/shared/present";
 
 export interface SessionTableProps {
   sessions: ActiveSession[];
 }
 
 function reportedText(value: string | null | undefined) {
-  return value && value.length > 0 ? value : "Unknown";
+  return hasText(value) ? value : "Unknown";
 }
 
 function messageCounts(session: ActiveSession) {
@@ -20,7 +21,7 @@ function messageCounts(session: ActiveSession) {
 }
 
 function formatDuration(value?: number) {
-  if (value == null) {
+  if (!isPresent(value)) {
     return "Unknown";
   }
 

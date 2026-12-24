@@ -16,11 +16,12 @@ import type {
   LeaseOwnershipSearchResult,
   LeaseOwnershipSearchRow,
 } from "./lease-models";
+import { hasText } from "@/shared/present";
 
 const MS_PER_SECOND = 1000;
 
 function parseExpirySeconds(expiresAt: string | null) {
-  if (!expiresAt) {
+  if (!hasText(expiresAt)) {
     return null;
   }
 
@@ -57,7 +58,7 @@ export function deriveLeaseRemainingLifetime(expiresAt: string | null, now = Dat
 }
 
 function mapLeaseSearchAgeSeconds(acquiredAt: string | null, now = Date.now()) {
-  if (!acquiredAt) {
+  if (!hasText(acquiredAt)) {
     return null;
   }
 

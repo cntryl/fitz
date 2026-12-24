@@ -1,5 +1,6 @@
 import { defineScope, readScope } from "@askrjs/askr";
 import type { SessionState } from "@/features/session/session-models";
+import { isPresent } from "@/shared/present";
 
 const unselectedRouteFamilyId = "";
 const routeFamilyPattern = /^\d+$/;
@@ -79,7 +80,13 @@ export function createOperatorScopeSnapshot(
   const selectedRouteFamily =
     routeFamilies.find((option) => option.id === selectedRouteFamilyId) ?? unselectedRouteFamily;
   const routeFamilyState: RouteFamilyLoadState =
-    routeFamilies.length > 0 ? "ready" : load.loading ? "loading" : load.error ? "error" : "empty";
+    routeFamilies.length > 0
+      ? "ready"
+      : load.loading === true
+        ? "loading"
+        : isPresent(load.error)
+          ? "error"
+          : "empty";
 
   return {
     retryRouteFamilies: load.retry ?? (() => undefined),

@@ -17,6 +17,7 @@ import { createSystemOverviewQuery } from "@/features/system/system-query";
 import { createMessagingTopologyQuery } from "@/features/topology/topology-query";
 import { formatUnknownError } from "@/shared/errors/format";
 import { formatRelativeTime, formatTimestamp } from "@/shared/format";
+import { hasText, isPresent } from "@/shared/present";
 
 function toneVariant(tone: OverviewTone) {
   if (tone === "danger") return "danger";
@@ -37,7 +38,7 @@ function OverviewStatusBand({ overview }: { overview: OverviewStatus }) {
         <p class="domain-header-kicker">Current status</p>
         <h2>{overview.overall.title}</h2>
         <p>{overview.overall.description}</p>
-        {overview.generatedAt ? (
+        {hasText(overview.generatedAt) ? (
           <p class="overview-status-updated">
             Snapshot generated{" "}
             <time dateTime={overview.generatedAt} title={formatTimestamp(overview.generatedAt)}>
@@ -117,7 +118,7 @@ function BrokerVitals({ overview }: { overview: OverviewStatus }) {
             <div>
               <dt>{vital.label}</dt>
               <dd>{vital.value}</dd>
-              {vital.caption ? <small>{vital.caption}</small> : null}
+              {hasText(vital.caption) ? <small>{vital.caption}</small> : null}
             </div>
           )}
         </For>
@@ -135,9 +136,9 @@ export default function Home() {
   const topology = topologyQuery.data;
   const system = systemQuery.data;
   const overview = buildOverviewStatus({ system, topology });
-  const hasOperationalData = Boolean(topology || system);
+  const hasOperationalData = isPresent(topology) || isPresent(system);
   const sourceUnavailable =
-    (!topology && Boolean(topologyQuery.error)) || (!system && Boolean(systemQuery.error));
+    (!topology && isPresent(topologyQuery.error)) || (!system && isPresent(systemQuery.error));
   const refreshState =
     topologyQuery.refreshing || systemQuery.refreshing
       ? "Refreshing"
@@ -151,11 +152,12 @@ export default function Home() {
             ? "Live"
             : "Loading";
   const operationalLoading = !topology && !system && (topologyQuery.loading || systemQuery.loading);
-  const operationalFailure = !topology && !system && topologyQuery.error && systemQuery.error;
+  const operationalFailure =
+    !topology && !system && isPresent(topologyQuery.error) && isPresent(systemQuery.error);
 
   return (
     <DomainPageFrame>
-      <Show when={session.loading && !session.data}>
+      <Show when={session.loading}>
         <QueryLoadingState layout="overview" description="Loading admin dashboard..." />
       </Show>
       <Show when={session.error && !session.data}>

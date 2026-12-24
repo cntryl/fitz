@@ -18,6 +18,7 @@ import { createStreamInventoryQuery } from "@/features/stream/stream-query";
 import { formatBytes, formatNumber } from "@/shared/format";
 import { domainScopeHref, formatFitzRoute } from "@/shared/navigation/domains";
 import { routeNames } from "@/shared/navigation/route-names";
+import { hasText } from "@/shared/present";
 
 const metrics: readonly DomainDrilldownMetricColumn<StreamInventoryEntry>[] = [
   {
@@ -55,7 +56,8 @@ const metrics: readonly DomainDrilldownMetricColumn<StreamInventoryEntry>[] = [
 export default function StreamPage() {
   const route = currentRoute();
   const { realm, area } = routeNames(route);
-  const after = route.query.get("after") || undefined;
+  const afterParam = route.query.get("after");
+  const after = hasText(afterParam) ? afterParam : undefined;
   const inventory = createStreamInventoryQuery({ after, area, realm });
   const page = inventory.data;
   const title = area ? "Resource inventory" : realm ? "Areas" : "Realms";
@@ -70,7 +72,7 @@ export default function StreamPage() {
 
   function openPage(cursor?: string) {
     const href = domainScopeHref("stream", { realm, area });
-    navigate(cursor ? `${href}?${new URLSearchParams({ after: cursor })}` : href);
+    navigate(hasText(cursor) ? `${href}?${new URLSearchParams({ after: cursor })}` : href);
   }
 
   const searchCursor = route.query.get(SEARCH_CURSOR_QUERY_PARAM) ?? undefined;
@@ -133,7 +135,7 @@ export default function StreamPage() {
               id="stream-inventory"
               title={title}
               emptyDescription={
-                page.next_after
+                hasText(page.next_after)
                   ? "No committed streams on this page."
                   : "No stream resources are currently visible."
               }
@@ -155,7 +157,7 @@ export default function StreamPage() {
               serverSearch={serverSearch}
             />
             <Block direction="row" gap="sm">
-              {after ? (
+              {hasText(after) ? (
                 <Button
                   variant="outline"
                   onPress={() => {
@@ -165,7 +167,7 @@ export default function StreamPage() {
                   First page
                 </Button>
               ) : null}
-              {page.next_after ? (
+              {hasText(page.next_after) ? (
                 <Button
                   variant="outline"
                   onPress={() => {

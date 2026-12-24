@@ -4,6 +4,7 @@ import type {
   QueueResourceTimelineEvent,
 } from "@/features/queue/queue-resource-models";
 import { formatDurationSeconds } from "@/shared/format";
+import { hasText, isPresent } from "@/shared/present";
 
 export type QueueStateTone = "info" | "success" | "warning" | "danger";
 
@@ -57,7 +58,7 @@ export function formatQueueScope(
   },
 ) {
   const base = `${scope.realm} / ${scope.area} / ${scope.resource}`;
-  return scope.family == null ? base : `${base} / family ${scope.family}`;
+  return isPresent(scope.family) ? `${base} / family ${scope.family}` : base;
 }
 
 export function describeQueueState(detail: QueueResourceDetail): {
@@ -92,11 +93,11 @@ export function describeQueueState(detail: QueueResourceDetail): {
 export function formatTimelineContext(event: QueueResourceTimelineEvent) {
   return [
     `Scope: ${event.realm} / ${event.area} / ${event.resource}`,
-    event.operation ? `Operation: ${event.operation}` : null,
-    event.messageId != null ? `Message: ${event.messageId}` : null,
-    event.attempts != null ? `Attempts: ${event.attempts}` : null,
-    event.ownerSession ? `Owner session: ${event.ownerSession}` : null,
-    event.workerSession ? `Worker session: ${event.workerSession}` : null,
-    event.correlationId ? `Correlation: ${event.correlationId}` : null,
+    hasText(event.operation) ? `Operation: ${event.operation}` : null,
+    isPresent(event.messageId) ? `Message: ${event.messageId}` : null,
+    isPresent(event.attempts) ? `Attempts: ${event.attempts}` : null,
+    hasText(event.ownerSession) ? `Owner session: ${event.ownerSession}` : null,
+    hasText(event.workerSession) ? `Worker session: ${event.workerSession}` : null,
+    hasText(event.correlationId) ? `Correlation: ${event.correlationId}` : null,
   ].filter((value): value is string => value !== null);
 }

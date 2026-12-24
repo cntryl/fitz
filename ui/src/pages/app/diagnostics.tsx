@@ -22,6 +22,7 @@ import { createSystemOverviewQuery } from "@/features/system/system-query";
 import { createMessagingTopologyQuery } from "@/features/topology/topology-query";
 import { formatRelativeTime } from "@/shared/format";
 import { useOperatorScope } from "@/shared/operator-scope";
+import { isPresent } from "@/shared/present";
 
 function DiagnosticsSearchResults({
   byId,
@@ -55,7 +56,7 @@ function DiagnosticsSearchResults({
         cursor={cursor}
         onPage={onPage}
         error={search.error}
-        loading={search.loading && !search.data}
+        loading={search.loading}
         onRetry={() => void search.refresh()}
         routeFamilyId={routeFamilyId}
         routeFamilyLabel={routeFamilyLabel}
@@ -86,9 +87,10 @@ export default function DiagnosticsPage() {
   const data = system.data;
   const refreshing = system.refreshing || metrics.refreshing || topology.refreshing;
   const stale = system.stale || metrics.stale || topology.stale;
-  const partial = Boolean(
-    data && ((!metrics.data && metrics.error) || (!topology.data && topology.error)),
-  );
+  const partial =
+    data !== null &&
+    ((!isPresent(metrics.data) && isPresent(metrics.error)) ||
+      (!isPresent(topology.data) && isPresent(topology.error)));
 
   onRouteChange((current) => {
     setSearchDraft(current.query.get("q")?.trim() ?? "");
@@ -159,7 +161,7 @@ export default function DiagnosticsPage() {
                   ? "Stale"
                   : data
                     ? "Live"
-                    : system.error
+                    : isPresent(system.error)
                       ? "Unavailable"
                       : "Loading",
             tone: refreshing
@@ -168,7 +170,7 @@ export default function DiagnosticsPage() {
                 ? "warning"
                 : data
                   ? "success"
-                  : system.error
+                  : isPresent(system.error)
                     ? "danger"
                     : "info",
           }}
@@ -256,14 +258,14 @@ export default function DiagnosticsPage() {
               <DiagnosticsConsole
                 metrics={metrics.data}
                 metricsError={metrics.error}
-                metricsLoading={metrics.loading && !metrics.data}
+                metricsLoading={metrics.loading}
                 onRetryMetrics={() => void metrics.refresh()}
                 onRetryTopology={() => void topology.refresh()}
                 operatorLabel={operator.selectedRouteFamily.label}
                 system={data}
                 topology={topology.data}
                 topologyError={topology.error}
-                topologyLoading={topology.loading && !topology.data}
+                topologyLoading={topology.loading}
               />
             </Block>
           )}

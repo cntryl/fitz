@@ -27,9 +27,10 @@ import { formatBytes, formatNumber } from "@/shared/format";
 import { currentRouteFamilySegment, domainResourceHref } from "@/shared/navigation/domains";
 import { parseConcreteRouteFamilyId } from "@/shared/operator-scope";
 import { routeNames } from "@/shared/navigation/route-names";
+import { hasText } from "@/shared/present";
 
 function parseLimit(value: string | null) {
-  if (!value) return DEFAULT_ROWS_LIMIT;
+  if (!hasText(value)) return DEFAULT_ROWS_LIMIT;
   const parsed = Number(value);
 
   return Number.isFinite(parsed) && parsed > 0

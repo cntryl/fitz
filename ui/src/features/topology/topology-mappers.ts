@@ -23,6 +23,7 @@ import {
   domainHref,
   domainResourceHref,
 } from "@/shared/navigation/domains";
+import { hasText } from "@/shared/present";
 
 const LANE_ORDER: TopologyDomain[] = [
   "queue",
@@ -146,7 +147,7 @@ export function topologyScopeHref(
 ): string {
   const family = scope.routeFamily?.toString() ?? requestFamily;
 
-  if (!scope.realm || !scope.area || !scope.resource) {
+  if (!hasText(scope.realm) || !hasText(scope.area) || !hasText(scope.resource)) {
     return domainHref(domain, family);
   }
 

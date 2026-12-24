@@ -30,6 +30,7 @@ import {
   formatTimelineKind,
   humanizeSeconds,
 } from "./queue-resource-presenters";
+import { isPresent } from "@/shared/present";
 
 export function QueueResourceCurrentValuesPanel({ detail }: { detail: QueueResourceDetail }) {
   return (
@@ -193,7 +194,9 @@ function QueueTimelineItem({ event }: { event: QueueResourceTimelineEvent }) {
             <time dateTime={event.observedAt}>{formatTimestamp(event.observedAt)}</time>
           </Text>
           <Text as="span" tone="muted" size="sm">
-            {event.ageSeconds == null ? "Age unknown" : `${humanizeSeconds(event.ageSeconds)} ago`}
+            {isPresent(event.ageSeconds)
+              ? `${humanizeSeconds(event.ageSeconds)} ago`
+              : "Age unknown"}
           </Text>
         </Block>
       </ItemActions>

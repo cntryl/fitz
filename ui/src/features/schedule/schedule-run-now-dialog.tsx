@@ -9,6 +9,7 @@ import {
 } from "@askrjs/ui";
 import { Alert, Block, Button } from "@askrjs/themes/components";
 import { formatUnknownError } from "@/shared/errors/format";
+import { isPresent } from "@/shared/present";
 
 export interface ScheduleRunNowDialogProps {
   actionError?: unknown;
@@ -32,7 +33,7 @@ export default function ScheduleRunNowDialog(props: ScheduleRunNowDialogProps) {
             happen shortly afterward, and broker handoff acceptance is not downstream job
             completion.
           </AlertDialogDescription>
-          {props.actionError ? (
+          {isPresent(props.actionError) ? (
             <Alert
               variant="danger"
               title="Run now failed"

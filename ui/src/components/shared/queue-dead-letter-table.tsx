@@ -20,7 +20,7 @@ export default function QueueDeadLetterTable({
   pendingAction = null,
   pendingMessageId = null,
 }: QueueDeadLetterTableProps) {
-  const hasActions = Boolean(onReplay || onPurge);
+  const hasActions = onReplay !== undefined || onPurge !== undefined;
   const columns: readonly DataTableColumn<DeadLetterMessage>[] = [
     {
       id: "message",

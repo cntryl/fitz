@@ -1,3 +1,4 @@
+import { hasText } from "@/shared/present";
 export interface TitledCellProps {
   children: unknown;
   subtitle?: string | null;
@@ -15,7 +16,7 @@ export default function TitledCell({ children, subtitle, title }: TitledCellProp
       <span class="titled-cell-title" title={title}>
         {children}
       </span>
-      {subtitle ? <span class="titled-cell-subtitle">{subtitle}</span> : null}
+      {hasText(subtitle) ? <span class="titled-cell-subtitle">{subtitle}</span> : null}
     </span>
   );
 }

@@ -16,6 +16,7 @@ import { createRpcResourceQuery } from "@/features/rpc/rpc-query";
 import type { RpcResourceOperationRows } from "@/features/rpc/rpc-models";
 import { formatNumber } from "@/shared/format";
 import { routeNames } from "@/shared/navigation/route-names";
+import { isPresent } from "@/shared/present";
 
 type RpcOperationRow = RpcResourceOperationRows["operations"][number];
 
@@ -39,7 +40,7 @@ const rpcOperationColumns: readonly DomainOperationMetricColumn<RpcOperationRow>
     priority: "secondary",
     header: "Handled by live workers",
     width: "12%",
-    cell: (row) => (row.requestsHandled == null ? "--" : formatNumber(row.requestsHandled)),
+    cell: (row) => (isPresent(row.requestsHandled) ? formatNumber(row.requestsHandled) : "--"),
     sortValue: (row) => row.requestsHandled,
   },
   {
@@ -47,7 +48,7 @@ const rpcOperationColumns: readonly DomainOperationMetricColumn<RpcOperationRow>
     id: "slowest-latency",
     header: "Slowest avg ms",
     width: "18%",
-    cell: (row) => (row.averageLatencyMs == null ? "--" : row.averageLatencyMs.toFixed(1)),
+    cell: (row) => (isPresent(row.averageLatencyMs) ? row.averageLatencyMs.toFixed(1) : "--"),
     sortValue: (row) => row.averageLatencyMs,
   },
 ];

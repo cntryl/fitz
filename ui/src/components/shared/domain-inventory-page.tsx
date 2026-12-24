@@ -22,6 +22,7 @@ import {
   type DomainSegment,
 } from "@/shared/navigation/domains";
 import { routeNames } from "@/shared/navigation/route-names";
+import { hasText, isPresent } from "@/shared/present";
 
 export interface DomainInventoryQuery<TInventory extends DomainResourceInventory> {
   data?: TInventory | null;
@@ -79,19 +80,20 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
   const onRefresh = () => void inventory.refresh();
   const isRefreshing = refreshing ?? inventory.refreshing;
   const hasScopedInventory = Boolean(realm || area);
-  const freshness = isRefreshing
-    ? "Refreshing"
-    : !inventory.data && inventory.loading
-      ? "Loading"
-      : !inventory.data && inventory.error
-        ? "Unavailable"
-        : inventory.data && inventory.error
-          ? "Refresh failed"
-          : inventory.data && inventory.stale
-            ? "Stale"
-            : inventory.data
-              ? "Live"
-              : undefined;
+  const freshness =
+    isRefreshing === true
+      ? "Refreshing"
+      : !inventory.data && inventory.loading === true
+        ? "Loading"
+        : !inventory.data && isPresent(inventory.error)
+          ? "Unavailable"
+          : inventory.data && isPresent(inventory.error)
+            ? "Refresh failed"
+            : inventory.data && inventory.stale === true
+              ? "Stale"
+              : inventory.data
+                ? "Live"
+                : undefined;
   const freshnessBadge =
     freshness && freshness !== "Live"
       ? {
@@ -172,7 +174,7 @@ export default function DomainInventoryPage<TInventory extends DomainResourceInv
                 title={tableTitle}
               />
             </Show>
-            {inventory.data?.nextAfter && !searchValue.trim() ? (
+            {hasText(inventory.data?.nextAfter) && !searchValue.trim() ? (
               <Button
                 variant="outline"
                 onPress={() => {

@@ -46,7 +46,7 @@ async function getCurrentSession(
   const response = await apiv1.getAdminSession(options);
 
   if (response.status === 401) {
-    return features.admin_oidc_enabled
+    return features.admin_oidc_enabled === true
       ? {
           authRequired: true,
           oidcEnabled: true,

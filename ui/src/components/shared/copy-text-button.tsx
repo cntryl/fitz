@@ -7,8 +7,6 @@ export default function CopyTextButton({ label, text }: { label: string; text: s
   const copied = copiedText() === text;
 
   async function copyText() {
-    if (!navigator.clipboard) return;
-
     try {
       await navigator.clipboard.writeText(text);
       copiedText.set(text);

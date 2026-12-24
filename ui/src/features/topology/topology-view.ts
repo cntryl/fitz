@@ -1,6 +1,7 @@
 import type { MessagingTopologyOverview, TopologyState, TrendDirection } from "./topology-models";
 import { formatFitzRoute } from "@/shared/navigation/domains";
 import { isTopologyDomain, topologyScopeHref } from "./topology-mappers";
+import { hasText } from "@/shared/present";
 
 export function humanizeSeconds(seconds: number) {
   if (seconds < 60) return `${seconds}s`;
@@ -57,7 +58,7 @@ export function scopeText(scope: {
   area?: string | null;
   resource?: string | null;
 }) {
-  return scope.domain ? formatFitzRoute(scope.domain, scope) : "";
+  return hasText(scope.domain) ? formatFitzRoute(scope.domain, scope) : "";
 }
 
 export function hotspotHref(hotspot: MessagingTopologyOverview["diagnostics"]["hotspots"][number]) {

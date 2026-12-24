@@ -1,6 +1,7 @@
 import { For, Show } from "@askrjs/askr/control";
 import type { JSXElement } from "@askrjs/askr/foundations/structures";
 import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from "@askrjs/ui";
+import { hasText } from "@/shared/present";
 
 export interface DataTableCellProps<Row> {
   column: DataTableColumn<Row>;
@@ -44,8 +45,8 @@ export default function DataTable<Row>({
 
   return (
     <div
-      class={`domain-table-wrap${className ? ` ${className}` : ""}`}
-      data-has-metrics={dataHasMetrics ? "true" : undefined}
+      class={`domain-table-wrap${hasText(className) ? ` ${className}` : ""}`}
+      data-has-metrics={dataHasMetrics === true ? "true" : undefined}
     >
       <Table id={id} aria-label={ariaLabel}>
         <colgroup>

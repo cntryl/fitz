@@ -1,4 +1,5 @@
 import type { RouteSnapshot } from "@askrjs/askr/router";
+import { hasText } from "@/shared/present";
 
 function decodeOnce(segment: string) {
   try {
@@ -23,7 +24,7 @@ export function routeNames(
 
   pattern.forEach((part, index) => {
     const name = /^\{(.+)\}$/.exec(part)?.[1];
-    if (name && name in names) names[name] = decodeOnce(segments[index]!);
+    if (hasText(name) && name in names) names[name] = decodeOnce(segments[index]!);
   });
 
   return names;

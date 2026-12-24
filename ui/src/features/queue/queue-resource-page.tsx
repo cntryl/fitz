@@ -36,7 +36,7 @@ function QueueResourceTimelineView({ resourceRef }: { resourceRef: QueueResource
       <Show when={timelineQuery.refreshing && timelineQuery.data}>
         <QueryRefreshingState description="Refreshing queue transitions..." />
       </Show>
-      <Show when={timelineQuery.loading && !timelineQuery.data}>
+      <Show when={timelineQuery.loading}>
         <QueryLoadingState layout="list" description="Loading queue transitions..." />
       </Show>
       <Show when={timelineQuery.error}>

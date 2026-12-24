@@ -96,7 +96,7 @@ export function sortDrilldownRows<Row>(
   }
 
   const column = metricColumns.find(
-    (metricColumn) => metricColumn.id === sort.columnId && metricColumn.sortValue,
+    (metricColumn) => metricColumn.id === sort.columnId && metricColumn.sortValue !== undefined,
   );
 
   if (!column) {
@@ -289,28 +289,27 @@ export default function DomainDrilldownTable<Row>({
         </div>
       ) : null}
 
-      {answered ? (
-        answered
-      ) : allRows.length === 0 ? (
-        <QueryCompactEmptyState description={emptyDescription} />
-      ) : rows.length === 0 ? (
-        <QueryCompactEmptyState description="No routes match the current search. Clear filters to show all routes." />
-      ) : (
-        <DataTable<Row>
-          id={tableId}
-          ariaLabel={title}
-          class="domain-resource-data-table"
-          dataHasMetrics={hasMetrics}
-          columns={columns}
-          getKey={rowKey}
-          onRowClick={(row, _rowIndex, _rowKey, event) => {
-            if (!shouldIgnoreRowClick(event)) {
-              onRowOpen(row);
-            }
-          }}
-          rows={rows}
-        />
-      )}
+      {answered ??
+        (allRows.length === 0 ? (
+          <QueryCompactEmptyState description={emptyDescription} />
+        ) : rows.length === 0 ? (
+          <QueryCompactEmptyState description="No routes match the current search. Clear filters to show all routes." />
+        ) : (
+          <DataTable<Row>
+            id={tableId}
+            ariaLabel={title}
+            class="domain-resource-data-table"
+            dataHasMetrics={hasMetrics}
+            columns={columns}
+            getKey={rowKey}
+            onRowClick={(row, _rowIndex, _rowKey, event) => {
+              if (!shouldIgnoreRowClick(event)) {
+                onRowOpen(row);
+              }
+            }}
+            rows={rows}
+          />
+        ))}
     </section>
   );
 }

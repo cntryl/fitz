@@ -14,6 +14,7 @@ import { badgeVariant, stateLabel } from "@/features/topology/topology-view";
 import { formatUnknownError } from "@/shared/errors/format";
 import { createBrokerIncidentQuery, createBrokerLanesQuery } from "./broker-incident-query";
 import { laneReasons, lanesUnderPressure } from "./broker-lanes";
+import { isPresent } from "@/shared/present";
 
 /** Names the part that failed and gives the broker's reason, also over older values. */
 function BrokerFailure({
@@ -87,7 +88,7 @@ export default function BrokerIncident() {
           <BrokerFailure
             title="Unable to load broker diagnostics"
             errors={[incident.error, lanes.error]}
-            stale={Boolean(incident.data || lanes.data)}
+            stale={isPresent(incident.data) || isPresent(lanes.data)}
             onRetry={() => {
               void incident.refresh();
               void lanes.refresh();

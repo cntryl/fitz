@@ -9,6 +9,7 @@ import {
   type InventoryResourceEntry,
 } from "./resource-domain-adapters";
 import type { DomainId, ResourceInventory, ResourceInventoryResource } from "./resource-models";
+import { hasText } from "@/shared/present";
 
 export type InventoryScope = { realm?: string; area?: string; after?: string };
 
@@ -85,14 +86,14 @@ export async function getResourceInventory(
       "Unable to load KV inventory",
     );
     const nextAfter = page.next_after ?? undefined;
-    if (!realm) {
+    if (!hasText(realm)) {
       return {
         domain,
         nextAfter,
         realms: page.entries.map((entry) => ({ realm: entry.resource, areas: [] })),
       };
     }
-    if (!area) {
+    if (!hasText(area)) {
       return {
         domain,
         nextAfter,
@@ -123,11 +124,11 @@ export async function getResourceInventory(
     };
   }
   const adapter = getResourceInventoryAdapter(domain);
-  if (!realm) {
+  if (!hasText(realm)) {
     const realms = await adapter.listRealms(family, requestOptions);
     return { domain, realms: realms.map(({ realm }) => ({ realm, areas: [] })) };
   }
-  if (!area) {
+  if (!hasText(area)) {
     const areas = await adapter.listAreas(realm, family, requestOptions);
     return {
       domain,

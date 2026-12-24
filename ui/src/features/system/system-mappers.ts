@@ -1,12 +1,13 @@
 import type { GlobalStats } from "@/adapters";
 import type { SystemOverview } from "./system-models";
+import { isPresent } from "@/shared/present";
 
 function normalizeMetricsValue(value: unknown) {
   if (typeof value === "string") {
     return value;
   }
 
-  if (value == null) {
+  if (!isPresent(value)) {
     return "";
   }
 

@@ -21,6 +21,7 @@ import { createResourceInventoryQuery } from "@/features/resource/resource-query
 import { formatNumber } from "@/shared/format";
 import NoticeOperationPage from "./notice-operation";
 import { routeNames } from "@/shared/navigation/route-names";
+import { hasText } from "@/shared/present";
 
 const noticeMetricColumns: readonly DomainResourceMetricColumn[] = [
   {
@@ -51,7 +52,7 @@ const noticeMetricColumns: readonly DomainResourceMetricColumn[] = [
 ];
 
 function parseLimit(value: string | null) {
-  if (!value) return 50;
+  if (!hasText(value)) return 50;
 
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return 50;

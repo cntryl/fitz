@@ -2,6 +2,7 @@ import { For, Show } from "@askrjs/askr/control";
 import { Block, Button } from "@askrjs/themes/components";
 import type { AdminSearchDomain, AdminSearchResults } from "./search-models";
 import { searchDomainLabel } from "./search-status";
+import { hasText } from "@/shared/present";
 
 /** Moves through the pages of one domain. No domain goes back to the start. */
 export type SearchPageHandler = (domain?: AdminSearchDomain, cursor?: string) => void;
@@ -15,7 +16,7 @@ export default function SearchPager({
   onPage: SearchPageHandler;
   search?: AdminSearchResults | null;
 }) {
-  const more = (search?.domains ?? []).filter((domain) => domain.nextCursor);
+  const more = (search?.domains ?? []).filter((domain) => hasText(domain.nextCursor));
 
   return (
     <Block direction="row" gap="sm" wrap={true}>

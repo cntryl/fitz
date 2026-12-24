@@ -289,27 +289,28 @@ export function buildOverviewStatus({
   const issues = withoutRedundantLaneIssues(Array.from(issueMap.values())).sort(issueSort);
   const topIssue = issues[0];
   const complete = Boolean(system && topology);
-  const overall = topIssue
-    ? {
-        description: `${issues.length} actionable signal${issues.length === 1 ? "" : "s"} detected. Start with ${topIssue.scope}.`,
-        label: topIssue.severity,
-        title: topIssue.title,
-        tone: topIssue.tone,
-      }
-    : !complete
+  const overall =
+    issues.length > 0
       ? {
-          description: `${system ? "System counters are available" : "System counters are unavailable"}; ${topology ? "topology signals are available" : "topology signals are unavailable"}. Health cannot be confirmed from a partial snapshot.`,
-          label: "Partial",
-          title: "Incomplete snapshot",
-          tone: "warning" as const,
+          description: `${issues.length} actionable signal${issues.length === 1 ? "" : "s"} detected. Start with ${topIssue.scope}.`,
+          label: topIssue.severity,
+          title: topIssue.title,
+          tone: topIssue.tone,
         }
-      : {
-          description:
-            "No actionable pressure, failure, backlog, or contention signals are active in the current snapshot.",
-          label: "Healthy",
-          title: "No active issues",
-          tone: "success" as const,
-        };
+      : !complete
+        ? {
+            description: `${system ? "System counters are available" : "System counters are unavailable"}; ${topology ? "topology signals are available" : "topology signals are unavailable"}. Health cannot be confirmed from a partial snapshot.`,
+            label: "Partial",
+            title: "Incomplete snapshot",
+            tone: "warning" as const,
+          }
+        : {
+            description:
+              "No actionable pressure, failure, backlog, or contention signals are active in the current snapshot.",
+            label: "Healthy",
+            title: "No active issues",
+            tone: "success" as const,
+          };
 
   return {
     complete,

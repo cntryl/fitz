@@ -28,6 +28,7 @@ import type {
   QueueRealmDetail,
   QueueResourceRef,
 } from "./queue-models";
+import { hasText, isPresent } from "@/shared/present";
 
 export type { DeadLetterFilters, DeadLetterMessage, QueueResourceRef } from "./queue-models";
 
@@ -75,7 +76,7 @@ async function listDeadLetters(
     apiParams(
       {
         area: resourceRef.area,
-        family: filters.family == null ? family : apiRouteFamilySegment(filters.family),
+        family: isPresent(filters.family) ? apiRouteFamilySegment(filters.family) : family,
         realm: resourceRef.realm,
         resource: resourceRef.resource,
       },
@@ -92,14 +93,14 @@ async function listInventory(
 ): Promise<QueueInventory> {
   const { realm, area, after: _after, ...request } = options;
   const { family, requestOptions } = routeFamilyRequest(request);
-  if (!realm) {
+  if (!hasText(realm)) {
     const { realms } = unwrapResponse(
       await apiv1.listQueueRealms(apiParams({ family }, requestOptions)),
       "Unable to load queue realms for inventory",
     );
     return { domain: "queue", realms: realms.map(({ realm }) => ({ realm, areas: [] })) };
   }
-  if (!area) {
+  if (!hasText(area)) {
     const { areas } = unwrapResponse(
       await apiv1.listQueueAreas(apiParams({ family, realm }, requestOptions)),
       `Unable to load queue areas for ${realm}`,

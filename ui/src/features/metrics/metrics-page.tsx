@@ -87,7 +87,7 @@ function buildFamilyIndex(families: MetricFamily[]) {
 function observedFamilyValue(index: Map<string, MetricFamily>, name: string) {
   const family = index.get(name);
 
-  return family?.samples.length
+  return family !== undefined && family.samples.length > 0
     ? family.samples.reduce((sum, sample) => sum + sample.value, 0)
     : null;
 }

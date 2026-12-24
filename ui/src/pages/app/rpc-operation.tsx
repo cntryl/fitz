@@ -19,6 +19,7 @@ import type { RpcCallObservation } from "@/adapters";
 import { createRpcOperationQuery } from "@/features/rpc/rpc-query";
 import { formatDisplayValue, formatNumber, formatTimestamp } from "@/shared/format";
 import { routeNames } from "@/shared/navigation/route-names";
+import { hasText, isPresent } from "@/shared/present";
 
 function parseLimit(value: string | null) {
   const parsed = Number(value ?? 50);
@@ -26,7 +27,7 @@ function parseLimit(value: string | null) {
 }
 
 function formatLatency(value: number | null | undefined) {
-  return value == null ? "--" : `${formatNumber(value)} ms`;
+  return isPresent(value) ? `${formatNumber(value)} ms` : "--";
 }
 
 function formatObservationState(value: string) {
@@ -38,8 +39,8 @@ function formatObservationState(value: string) {
 }
 
 function formatObservedAt(row: RpcCallObservation) {
-  if (row.submitted_at) return `Submitted ${formatTimestamp(row.submitted_at)}`;
-  if (row.registered_at) return `Registered ${formatTimestamp(row.registered_at)}`;
+  if (hasText(row.submitted_at)) return `Submitted ${formatTimestamp(row.submitted_at)}`;
+  if (hasText(row.registered_at)) return `Registered ${formatTimestamp(row.registered_at)}`;
   return "Observed at --";
 }
 
@@ -80,7 +81,7 @@ function RpcCallEvidenceList(props: { rows: RpcCallObservation[] }) {
       columns={callColumns}
       getKey={(row, index) =>
         row.correlation_id ??
-        (row.worker_session_id
+        (hasText(row.worker_session_id)
           ? JSON.stringify([row.worker_session_id, row.registered_at])
           : "anonymous-" + index)
       }
@@ -114,7 +115,7 @@ export default function RpcOperationPage() {
           }}
           status={queryHeaderStatus(
             query,
-            detail?.requests_pending ? { label: "Pending calls", tone: "info" } : {},
+            (detail?.requests_pending ?? 0) > 0 ? { label: "Pending calls", tone: "info" } : {},
           )}
         />
         <Show when={!data && query.loading}>

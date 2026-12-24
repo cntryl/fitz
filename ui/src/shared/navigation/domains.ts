@@ -12,6 +12,7 @@ import {
   Rows3Icon,
   TimerResetIcon,
 } from "@askrjs/lucide";
+import { hasText } from "@/shared/present";
 
 export type DomainSegment = "stream" | "kv" | "schedule" | "queue" | "lease" | "notice" | "rpc";
 export type GenericResourceDomainSegment = Exclude<DomainSegment, "queue">;
@@ -230,7 +231,12 @@ export function domainScopeHref(
     domainDefinitions[segment].routes.scopeLevels;
   const hasScopeLevel = (level: DomainRouteScopeLevel) => scopeLevels.includes(level);
 
-  if (hasScopeLevel("resource") && scope.realm && scope.area && scope.resource) {
+  if (
+    hasScopeLevel("resource") &&
+    hasText(scope.realm) &&
+    hasText(scope.area) &&
+    hasText(scope.resource)
+  ) {
     const base = domainResourceHref(
       segment,
       {
@@ -246,17 +252,17 @@ export function domainScopeHref(
       : base;
   }
 
-  if (hasScopeLevel("area") && scope.realm && scope.area) {
+  if (hasScopeLevel("area") && hasText(scope.realm) && hasText(scope.area)) {
     return `${domainHref(segment, family)}/${encodeURIComponent(scope.realm)}/${encodeURIComponent(
       scope.area,
     )}`;
   }
 
-  if (hasScopeLevel("realm") && scope.realm) {
+  if (hasScopeLevel("realm") && hasText(scope.realm)) {
     return `${domainHref(segment, family)}/${encodeURIComponent(scope.realm)}`;
   }
 
-  if (scope.realm && scope.area && scope.resource) {
+  if (hasText(scope.realm) && hasText(scope.area) && hasText(scope.resource)) {
     return domainResourceHref(
       segment,
       {
@@ -270,9 +276,9 @@ export function domainScopeHref(
 
   const query = new URLSearchParams();
 
-  if (scope.realm) query.set("realm", scope.realm);
-  if (scope.area) query.set("area", scope.area);
-  if (scope.resource) query.set("resource", scope.resource);
+  if (hasText(scope.realm)) query.set("realm", scope.realm);
+  if (hasText(scope.area)) query.set("area", scope.area);
+  if (hasText(scope.resource)) query.set("resource", scope.resource);
 
   const queryString = query.toString();
 

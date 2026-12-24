@@ -10,6 +10,7 @@ import {
   Text,
 } from "@askrjs/themes/components";
 import { formatDisplayValue } from "@/shared/format";
+import { hasText } from "@/shared/present";
 
 export interface DomainMetric {
   label: string;
@@ -34,7 +35,7 @@ export default function DomainMetricTable({
     <Card padding="sm" variant="default">
       <CardHeader>
         <CardTitle titleAs={titleAs}>{title}</CardTitle>
-        {description ? <CardDescription>{description}</CardDescription> : null}
+        {hasText(description) ? <CardDescription>{description}</CardDescription> : null}
       </CardHeader>
       <CardContent>
         <div class="domain-table-wrap domain-metric-table-wrap">
@@ -60,7 +61,7 @@ export default function DomainMetricTable({
                       >
                         {formatDisplayValue(metric.value)}
                       </Text>
-                      {metric.caption ? (
+                      {hasText(metric.caption) ? (
                         <span class="domain-metric-caption">{metric.caption}</span>
                       ) : null}
                     </TableCell>

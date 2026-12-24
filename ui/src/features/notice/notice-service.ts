@@ -141,9 +141,10 @@ async function searchOperationRows(
   options: ServiceRequestOptions = {},
 ): Promise<NoticeDeliveryRows> {
   const prefix = `notice://${request.realm}/${request.area}/${request.resource}/`;
-  const operation = request.operation?.startsWith(prefix)
-    ? request.operation.slice(prefix.length)
-    : (request.operation ?? "");
+  const operation =
+    request.operation?.startsWith(prefix) === true
+      ? request.operation.slice(prefix.length)
+      : (request.operation ?? "");
   const response = await searchDeliveries(
     {
       ...request,

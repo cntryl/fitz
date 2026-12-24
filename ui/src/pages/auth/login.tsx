@@ -18,7 +18,7 @@ import { manageRoutePageContext } from "@/components/shared/domain-page-frame";
 import { formatUnknownError } from "@/shared/errors/format";
 
 function resolveNextTarget(next: string | null) {
-  if (!next?.startsWith("/") || next.startsWith("//") || next.includes("\\")) {
+  if (next?.startsWith("/") !== true || next.startsWith("//") || next.includes("\\")) {
     return "/";
   }
   for (const character of next) {
@@ -75,8 +75,8 @@ export default function Login() {
     },
   );
 
-  const checkingOptions = currentSession.loading && !currentSession.data;
-  if (checkingOptions || currentSession.error || currentSession.data?.oidcEnabled) {
+  const checkingOptions = currentSession.loading;
+  if (checkingOptions || currentSession.error || currentSession.data?.oidcEnabled === true) {
     const title = currentSession.error
       ? "Could not verify your session"
       : callbackFailed

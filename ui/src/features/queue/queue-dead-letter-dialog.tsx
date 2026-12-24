@@ -10,6 +10,7 @@ import {
 import { Alert, Button, Block } from "@askrjs/themes/components";
 import type { DeadLetterAction } from "./queue-actions";
 import { formatUnknownError } from "@/shared/errors/format";
+import { isPresent } from "@/shared/present";
 
 export interface QueueDeadLetterDialogProps {
   actionError?: unknown;
@@ -53,7 +54,7 @@ export default function QueueDeadLetterDialog({
     : null;
 
   return (
-    <AlertDialog open={confirmation != null} onOpenChange={onOpenChange}>
+    <AlertDialog open={isPresent(confirmation)} onOpenChange={onOpenChange}>
       <AlertDialogPortal>
         <AlertDialogOverlay />
         {confirmation && copy ? (
@@ -62,7 +63,7 @@ export default function QueueDeadLetterDialog({
 
             <AlertDialogDescription>{copy.description}</AlertDialogDescription>
 
-            {actionError ? (
+            {isPresent(actionError) ? (
               <Alert
                 variant="danger"
                 title={`${confirmation.kind === "replay" ? "Replay" : "Purge"} failed`}

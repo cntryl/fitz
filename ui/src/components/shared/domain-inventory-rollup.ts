@@ -1,4 +1,5 @@
 import type { ResourceInventoryResource } from "@/features/resource/resource-models";
+import { hasText } from "@/shared/present";
 
 /**
  * Any row a domain metric column can read. Resource rows carry their own values;
@@ -79,7 +80,7 @@ function earliestNextRun(rows: readonly DomainMetricRow[]) {
     if (!("nextRun" in row)) continue;
     reported = true;
 
-    const parsed = row.nextRun ? Date.parse(row.nextRun) : Number.NaN;
+    const parsed = hasText(row.nextRun) ? Date.parse(row.nextRun) : Number.NaN;
     if (!Number.isNaN(parsed) && parsed < earliestMs) {
       earliestMs = parsed;
       earliest = row.nextRun ?? null;

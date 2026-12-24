@@ -2,6 +2,7 @@ import { watch } from "@askrjs/askr/resources";
 import { RefreshCwIcon } from "@askrjs/lucide";
 import { Badge, Block, Button, PageHeader, Text } from "@askrjs/themes/components";
 import { setPageTitle } from "./domain-page-frame";
+import { hasText } from "@/shared/present";
 
 export interface DomainHeaderProps {
   compact?: boolean;
@@ -72,7 +73,7 @@ export default function DomainHeader({
         title={
           <span class="domain-header-title-row">
             <span>{title}</span>
-            {status?.label ? (
+            {hasText(status?.label) ? (
               <Badge role="status" aria-live="polite" variant={status.tone ?? "info"}>
                 {status.label}
               </Badge>
@@ -95,8 +96,8 @@ export default function DomainHeader({
                 <Button
                   variant="outline"
                   aria-label={secondaryAction.label}
-                  aria-busy={secondaryAction.busy ? "true" : undefined}
-                  disabled={secondaryAction.disabled || secondaryAction.busy}
+                  aria-busy={secondaryAction.busy === true ? "true" : undefined}
+                  disabled={secondaryAction.disabled === true || secondaryAction.busy === true}
                   title={secondaryAction.label}
                   onPress={secondaryAction.onPress}
                 >
@@ -108,8 +109,8 @@ export default function DomainHeader({
                 <Button
                   variant={secondaryAction ? undefined : "outline"}
                   aria-label={action.label}
-                  aria-busy={action.busy ? "true" : undefined}
-                  disabled={action.disabled || action.busy}
+                  aria-busy={action.busy === true ? "true" : undefined}
+                  disabled={action.disabled === true || action.busy === true}
                   title={action.label}
                   onPress={action.onPress}
                 >
@@ -122,12 +123,12 @@ export default function DomainHeader({
           ) : undefined
         }
       />
-      {!compact && description ? (
+      {!compact && hasText(description) ? (
         <Text as="p" class="domain-header-description" tone="muted">
           {description}
         </Text>
       ) : null}
-      {!compact && status?.detail ? (
+      {!compact && hasText(status?.detail) ? (
         <Text as="p" class="domain-header-detail" tone="muted">
           {status.detail}
         </Text>

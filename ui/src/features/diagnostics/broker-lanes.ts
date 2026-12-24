@@ -1,4 +1,5 @@
 import type { MessagingTopology } from "@/adapters";
+import { hasText } from "@/shared/present";
 
 type Lane = MessagingTopology["lanes"][number];
 
@@ -25,5 +26,5 @@ export function laneReasons(lane: Lane): string[] {
     .map((counter) => `${counter.label}: ${counter.value}`);
   const bottleneck = lane.diagnostics.likely_bottleneck;
 
-  return bottleneck ? [bottleneck, ...counters] : counters;
+  return hasText(bottleneck) ? [bottleneck, ...counters] : counters;
 }

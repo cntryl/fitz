@@ -345,7 +345,7 @@ export default function Layout({ children }: { children?: unknown }) {
                   lightIcon={<SunIcon size={16} />}
                   darkIcon={<MoonIcon size={16} />}
                 />
-                {currentSession.data?.authenticated &&
+                {currentSession.data?.authenticated === true &&
                 currentSession.data.authRequired !== false ? (
                   <Button asChild variant="ghost" size="icon">
                     <Link href="/logout" aria-label="Sign out" title="Sign out">

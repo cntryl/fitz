@@ -18,7 +18,9 @@ export default function Logout() {
     if (signOut.pending) return;
     try {
       const result = await signOut.execute(undefined);
-      navigate(result?.oidcEnabled ? "/login?signed_out=1" : "/login", { history: "replace" });
+      navigate(result?.oidcEnabled === true ? "/login?signed_out=1" : "/login", {
+        history: "replace",
+      });
     } catch {
       // The mutation exposes the error and clears it on retry.
     }

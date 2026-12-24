@@ -18,6 +18,7 @@ import { formatScheduleTimestamp } from "@/features/schedule/schedule-format";
 import { formatNumber, formatRelativeTime } from "@/shared/format";
 import { domainResourceHref } from "@/shared/navigation/domains";
 import { routeNames } from "@/shared/navigation/route-names";
+import { hasText } from "@/shared/present";
 
 const RESOURCE_SCHEDULE_LIMIT = 50;
 
@@ -54,8 +55,8 @@ const scheduleOperationColumns: readonly DomainOperationMetricColumn<ScheduleExe
       priority: "secondary",
       header: "Last handoff",
       width: "16%",
-      cell: (row) => (row.last_run ? formatRelativeTime(row.last_run) : "--"),
-      sortValue: (row) => (row.last_run ? Date.parse(row.last_run) : null),
+      cell: (row) => (hasText(row.last_run) ? formatRelativeTime(row.last_run) : "--"),
+      sortValue: (row) => (hasText(row.last_run) ? Date.parse(row.last_run) : null),
       title: (row) => formatScheduleTimestamp(row.last_run),
     },
     {

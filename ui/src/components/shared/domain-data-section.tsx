@@ -1,5 +1,6 @@
 import type { JSXElement } from "@askrjs/askr/foundations/structures";
 import { Block, Section, Text } from "@askrjs/themes/components";
+import { hasText } from "@/shared/present";
 
 export interface DomainDataSectionProps {
   actions?: JSXElement | null;
@@ -20,7 +21,7 @@ export default function DomainDataSection({
 }: DomainDataSectionProps) {
   return (
     <Section
-      class={`domain-data-section${className ? ` ${className}` : ""}`}
+      class={`domain-data-section${hasText(className) ? ` ${className}` : ""}`}
       aria-labelledby={id}
       direction="column"
       gap="sm"
@@ -29,7 +30,7 @@ export default function DomainDataSection({
       <Block as="header" class="domain-section-header">
         <Block direction="column" gap="xs">
           <h2 id={id}>{title}</h2>
-          {description ? (
+          {hasText(description) ? (
             <Text tone="muted" size="sm">
               {description}
             </Text>

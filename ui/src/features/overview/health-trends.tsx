@@ -86,7 +86,7 @@ export default function HealthTrends({
 
   const samples = history();
   const latest = samples[samples.length - 1];
-  if (!latest || latest.family !== family) return null;
+  if (samples.length === 0 || latest.family !== family) return null;
   const readings = metrics.map((metric) => ({
     metric,
     count: latest[metric.key],
