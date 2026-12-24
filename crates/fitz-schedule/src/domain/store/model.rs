@@ -101,20 +101,20 @@ pub struct PersistedPendingFireClaim {
 #[derive(Clone)]
 pub struct ScheduleStore {
     pub(super) db: fitz_storage::storage::FitzStorageEngine,
-    pub(super) unknown_commit_generation: Arc<std::sync::atomic::AtomicU64>,
+    pub(super) unknown_commit_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     #[cfg(test)]
-    pub(super) fail_next_commit: Arc<std::sync::atomic::AtomicBool>,
+    pub(super) fail_next_commit: std::sync::Arc<std::sync::atomic::AtomicBool>,
     #[cfg(test)]
-    pub(super) stall_next_commit: Arc<std::sync::atomic::AtomicBool>,
+    pub(super) stall_next_commit: std::sync::Arc<std::sync::atomic::AtomicBool>,
     #[cfg(test)]
-    pub(super) unknown_after_apply: Arc<std::sync::atomic::AtomicBool>,
+    pub(super) unknown_after_apply: std::sync::Arc<std::sync::atomic::AtomicBool>,
     #[cfg(test)]
-    pub(super) fail_next_load: Arc<std::sync::atomic::AtomicBool>,
+    pub(super) fail_next_load: std::sync::Arc<std::sync::atomic::AtomicBool>,
     #[cfg(test)]
-    pub(super) commits_to_delay: Arc<std::sync::atomic::AtomicUsize>,
+    pub(super) commits_to_delay: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(test)]
     pub(super) delayed_commits:
-        Arc<std::sync::Mutex<Vec<(cntryl_midge::Transaction, WritePolicy)>>>,
+        std::sync::Arc<std::sync::Mutex<Vec<(cntryl_midge::Transaction, WritePolicy)>>>,
 }
 
 #[derive(Debug)]
