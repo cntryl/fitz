@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { cleanupApp, createSPA } from "@askrjs/askr/boot";
-import { createRouteRegistry, route } from "@askrjs/askr/router";
+import { createRouteRegistry, currentRoute, route } from "@askrjs/askr/router";
 import DomainInventoryPage from "@/components/shared/domain-inventory-page";
 import { setRouteSearchQuery } from "@/components/shared/domain-resource-inventory-table";
 import { queueService } from "@/features/queue/queue-service";
 import { resourceService } from "@/features/resource/resource-service";
+import { routeFamilyLinks } from "@/shared/navigation/domains";
 import { mockFitzResponse } from "../dev/mock-api";
 
 const mocks = vi.hoisted(() => {
@@ -105,6 +106,7 @@ describe("the pages of a name list", () => {
 
     // Assert
     expect(page.realms.map((entry) => entry.realm)).toEqual(["acme"]);
+    expect(page.refusedCursor).toBe("other-family");
   });
 });
 
@@ -205,6 +207,35 @@ function mockPage(query: string): MockPage {
   if (!isMockPage(body)) throw new Error("Expected a page of resources");
   return body;
 }
+
+describe("choosing another Route Family", () => {
+  afterEach(() => {
+    cleanupApp("app");
+    document.body.innerHTML = "";
+    window.history.pushState({}, "", "/");
+  });
+
+  it("leaves the page position of the list behind", async () => {
+    // Arrange
+    document.body.innerHTML = '<div id="app"></div>';
+    window.history.pushState({}, "", "/admin/7/lease?after=r2&routeSearch=or");
+    const root = document.querySelector<HTMLElement>("#app")!;
+
+    // Act
+    await createSPA({
+      root,
+      registry: createRouteRegistry(() => {
+        route("/admin/7/lease", () => <output>{routeFamilyLinks(currentRoute())("8")}</output>);
+      }),
+    });
+    await new Promise<void>((resolve) => {
+      queueMicrotask(resolve);
+    });
+
+    // Assert
+    expect(root.textContent).toBe("/admin/8/lease?routeSearch=or");
+  });
+});
 
 describe("the mock broker", () => {
   it("pages a name list from its cursor", () => {

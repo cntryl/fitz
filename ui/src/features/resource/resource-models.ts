@@ -48,6 +48,7 @@ export interface ResourceInventoryRealm {
 
 export interface ResourceInventory {
   readonly nextAfter?: string;
+  readonly refusedCursor?: string;
   readonly domain: DomainId;
   readonly realms: readonly ResourceInventoryRealm[];
 }

@@ -105,5 +105,6 @@ export interface QueueInventoryRealm {
 export interface QueueInventory {
   readonly domain: "queue";
   readonly nextAfter?: string;
+  readonly refusedCursor?: string;
   readonly realms: readonly QueueInventoryRealm[];
 }
