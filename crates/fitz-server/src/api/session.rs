@@ -212,7 +212,7 @@ async fn process_frame(
             return Err(SessionError::IngressClose(reason.to_owned()));
         }
         let admitted = outbound.admit(&message);
-        telemetry = request_telemetry::begin(&message);
+        telemetry = request_telemetry::begin(&message, outbound.connection.trace_context());
         let operation = telemetry
             .as_ref()
             .and_then(|context| context.operation.as_ref());

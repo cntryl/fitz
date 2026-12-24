@@ -6,5 +6,6 @@ mod otel_operation_spans {
     mod harness;
     mod privacy;
     mod spans;
+    mod stored_trace_context;
     mod trace_context;
 }

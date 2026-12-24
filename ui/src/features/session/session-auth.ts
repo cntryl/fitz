@@ -8,13 +8,14 @@ export const sessionRouteAuth: RouteAuthOptions = {
 
       return {
         authenticated: Boolean(session?.authenticated),
-        principal: session?.authenticated
-          ? {
-              id: session.username || "open-access",
-              subject: session.username || "open-access",
-              username: session.username || undefined,
-            }
-          : null,
+        principal:
+          session?.authenticated === true
+            ? {
+                id: session.username || "open-access",
+                subject: session.username || "open-access",
+                username: session.username || undefined,
+              }
+            : null,
         session: null,
         tenant: null,
       };

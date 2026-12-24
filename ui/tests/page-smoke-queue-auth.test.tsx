@@ -1,3 +1,4 @@
+import { inSequence } from "./sequence";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cleanupApp } from "@askrjs/askr/boot";
 import { click, mockQuery, submit, type } from "@askrjs/askr/testing";
@@ -38,7 +39,7 @@ describe("admin page smoke tests", () => {
     );
     const table = root.querySelector<HTMLTableElement>("#queue-inventory-table");
 
-    expect(root.textContent).toMatch(/Live subscriptions\s*3/);
+    expect(root.textContent).toMatch(/Live subscriptions\s*3/u);
     expect(table?.querySelector('th[data-column-id="subscriptions"]')).toBeTruthy();
     expect(
       Array.from(table?.querySelectorAll('tbody td[data-column-id="subscriptions"]') ?? []).map(
@@ -51,7 +52,9 @@ describe("admin page smoke tests", () => {
     );
     expect(sort).toBeTruthy();
     click(sort!);
-    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    await new Promise<void>((resolve) => {
+      queueMicrotask(resolve);
+    });
 
     expect(
       root.querySelector('button[aria-label="Sort by Live subscriptions, descending"]'),
@@ -67,7 +70,9 @@ describe("admin page smoke tests", () => {
     cleanupApp(root);
     document.body.innerHTML = "";
   });
+});
 
+describe("admin page smoke tests: explicit row loading", () => {
   it("waits for an explicit request before loading data rows on detail pages", async () => {
     const pages = [
       {
@@ -93,7 +98,7 @@ describe("admin page smoke tests", () => {
       },
     ];
 
-    for (const page of pages) {
+    await inSequence(pages, async (page) => {
       // Arrange
       const { default: Component } = await page.module();
 
@@ -109,7 +114,7 @@ describe("admin page smoke tests", () => {
 
       cleanupApp(root);
       document.body.innerHTML = "";
-    }
+    });
   });
 
   it("creates no data-row query until the operator asks for rows", async () => {
@@ -131,14 +136,18 @@ describe("admin page smoke tests", () => {
     ].map((factory) => vi.mocked(factory));
     for (const factory of factories) factory.mockClear();
     const pages = [
-      ["@/pages/app/queue-resource", "/admin/1/queue/default/ops/primary", "queue"],
-      ["@/pages/app/kv-resource", "/admin/1/kv/default/ops/primary", "kv"],
-      ["@/pages/app/stream-resource", "/admin/1/stream/default/ops/primary", "stream"],
+      [() => import("@/pages/app/queue-resource"), "/admin/1/queue/default/ops/primary", "queue"],
+      [() => import("@/pages/app/kv-resource"), "/admin/1/kv/default/ops/primary", "kv"],
+      [
+        () => import("@/pages/app/stream-resource"),
+        "/admin/1/stream/default/ops/primary",
+        "stream",
+      ],
     ] as const;
 
     // Act
-    for (const [module, path, domain] of pages) {
-      const { default: Component } = await import(module);
+    await inSequence(pages, async ([load, path, domain]) => {
+      const { default: Component } = await load();
       const root = await mountRoute(
         path,
         `/admin/{family}/${domain}/{realm}/{area}/{resource}`,
@@ -146,12 +155,14 @@ describe("admin page smoke tests", () => {
       );
       cleanupApp(root);
       document.body.innerHTML = "";
-    }
+    });
 
     // Assert
     expect(factories.map((factory) => factory.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0]);
   });
+});
 
+describe("admin page smoke tests: queue layout", () => {
   it("fits queue realms without structural columns or a scroll hint", async () => {
     // Arrange
     const { default: QueuePage } = await import("@/pages/app/queue");
@@ -177,17 +188,16 @@ describe("admin page smoke tests", () => {
     const root = await mountRoute("/admin/1/queue", "/admin/{family}/queue", QueuePage);
     const table = root.querySelector<HTMLTableElement>("#queue-inventory-table");
     const secondary = Array.from(
-      table?.querySelectorAll('th[data-priority="secondary"]') ?? [],
-    ).map((cell) => cell.getAttribute("data-column-id"));
+      table?.querySelectorAll<HTMLElement>('th[data-priority="secondary"]') ?? [],
+    ).map((cell) => cell.dataset.columnId);
 
     // Assert
     expect(secondary).toEqual(["delayed", "inflight", "subscriptions"]);
-    expect(
-      table?.querySelector('th[data-column-id="dead-lettered"]')?.hasAttribute("data-priority"),
-    ).toBe(false);
+    const deadLettered = table?.querySelector<HTMLElement>('th[data-column-id="dead-lettered"]');
+    expect("priority" in deadLettered!.dataset).toBe(false);
     expect(
       table?.querySelector('tbody td[data-column-id="route"] .domain-row-detail')?.textContent,
-    ).toMatch(/^Delayed \S+ · In flight \S+ · Live subscriptions \S+$/);
+    ).toMatch(/^Delayed \S+ · In flight \S+ · Live subscriptions \S+$/u);
 
     cleanupApp(root);
     document.body.innerHTML = "";
@@ -238,6 +248,9 @@ describe("admin page smoke tests", () => {
     ).toContain("queue://default/ops/primary");
     expect(root.textContent).not.toContain("queue://globex/support/tickets");
   });
+});
+
+describe("admin page smoke tests: queue resources", () => {
   it("removes queue comparison controls and preserves generic resource flows", async () => {
     const { default: QueueResourcePage } = await import("@/pages/app/queue-resource");
     let root = await mountRoute(
@@ -296,7 +309,9 @@ describe("admin page smoke tests", () => {
     }
     const exactKeyForm = root.querySelector<HTMLInputElement>("#kv-exact-key")?.closest("form");
     if (exactKeyForm) submit(exactKeyForm);
-    await new Promise<void>((resolve) => queueMicrotask(() => resolve()));
+    await new Promise<void>((resolve) => {
+      queueMicrotask(resolve);
+    });
 
     expect(root.textContent).toContain("Exact key result");
     expect(root.querySelector('button[aria-label="Copy exact key"]')).toBeTruthy();
@@ -324,6 +339,9 @@ describe("admin page smoke tests", () => {
     ).map((header) => header.textContent?.trim());
     expect(headers).toEqual(["Offset", "Body", "Action"]);
   });
+});
+
+describe("admin page smoke tests: queue messages", () => {
   it("uses tables for queue message state and a list for timeline evidence", async () => {
     mocks.queryStates.queueDeadLetters = mockQuery(
       {
@@ -398,7 +416,7 @@ describe("admin page smoke tests", () => {
       ),
     ).map((header) => header.textContent?.trim());
     expect(queueHeaders).toEqual(["Message", "Attempts", "Actions", "Message", "Attempts"]);
-    expect(root.textContent).not.toMatch(/horizontally/i);
+    expect(root.textContent).not.toMatch(/horizontally/iu);
     expect(
       root.querySelector(
         'table[aria-label="Inflight queue messages"] td[data-column-id="message"] .titled-cell-subtitle',
@@ -408,8 +426,11 @@ describe("admin page smoke tests", () => {
     expect(timeline?.querySelectorAll('[data-slot="item"]')).toHaveLength(1);
     expect(root.querySelector("#queue-timeline [data-slot='table']")).toBeNull();
   });
+});
+
+describe("admin page smoke tests: failed timeline", () => {
   it("keeps queue backlog and dead-letter actions usable when the timeline fails", async () => {
-    const timelineRetry = vi.fn(async () => undefined);
+    const timelineRetry = vi.fn(async () => {});
     mocks.queryStates.queueResource = mockQuery(queueResource.detail, queryOptions());
     mocks.queryStates.queueInflight = mockQuery(
       [
@@ -472,6 +493,9 @@ describe("admin page smoke tests", () => {
     retry?.click();
     expect(timelineRetry).toHaveBeenCalledTimes(1);
   });
+});
+
+describe("admin page smoke tests: dialogs and login", () => {
   it("opens an accessible queue dead-letter confirmation dialog", async () => {
     const { default: QueueResourcePage } = await import("@/pages/app/queue-resource");
     mocks.queryStates.queueDeadLetters = mockQuery(
@@ -502,7 +526,9 @@ describe("admin page smoke tests", () => {
     expect(replay).toBeDefined();
 
     replay?.click();
-    await new Promise<void>((resolve) => queueMicrotask(() => resolve()));
+    await new Promise<void>((resolve) => {
+      queueMicrotask(resolve);
+    });
 
     expect(root.textContent).toContain("Replay dead-letter message?");
     expect(root.textContent).toContain("Replay message 42 in default / ops / primary.");
@@ -515,7 +541,9 @@ describe("admin page smoke tests", () => {
     expect(mocks.mutation.inputs).toMatchObject([{ kind: "replay", message: { messageId: 42 } }]);
     expect(root.querySelector('[role="alertdialog"]')?.textContent).toContain("Replaying...");
     mocks.mutation.fail(new Error("Replay service unavailable"));
-    await vi.waitFor(() => expect(root.textContent).toContain("Replay failed"));
+    await vi.waitFor(() => {
+      expect(root.textContent).toContain("Replay failed");
+    });
 
     expect(root.querySelector('[role="alertdialog"]')).toBeTruthy();
     expect(root.textContent).toContain("Replay failed");
@@ -539,10 +567,14 @@ describe("admin page smoke tests", () => {
     expect(mocks.mutation.inputs).toEqual([{ username: "root", password: "test only" }]);
     expect(root.textContent).toContain("Signing in...");
     mocks.mutation.fail(new Error("Bad credentials"));
-    await vi.waitFor(() => expect(root.textContent).toContain("Bad credentials"));
+    await vi.waitFor(() => {
+      expect(root.textContent).toContain("Bad credentials");
+    });
     expect(password.value).toBe("test only");
   });
+});
 
+describe("admin page smoke tests: logout", () => {
   it("starts logout on entry and retries a failed sign-out", async () => {
     // Arrange
     const { default: Logout } = await import("@/pages/auth/logout");
@@ -552,7 +584,9 @@ describe("admin page smoke tests", () => {
 
     // Act
     mocks.mutation.fail(new Error("Logout failed"));
-    await vi.waitFor(() => expect(root.textContent).toContain("Sign out failed"));
+    await vi.waitFor(() => {
+      expect(root.textContent).toContain("Sign out failed");
+    });
     expect(root.textContent).toContain("Logout failed");
     click(root.querySelector("button")!);
 

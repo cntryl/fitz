@@ -23,9 +23,10 @@ import type {
   LeaseOwnershipSearchRow,
 } from "@/features/lease/lease-models";
 import { routeNames } from "@/shared/navigation/route-names";
+import { hasText } from "@/shared/present";
 
 function parseLimit(value: string | null) {
-  if (!value) {
+  if (!hasText(value)) {
     return 50;
   }
 
@@ -38,23 +39,18 @@ function parseLimit(value: string | null) {
 }
 
 function formatOwner(row: LeaseOwnershipSearchRow) {
-  if (row.ownerId && row.ownerSessionId) {
+  if (hasText(row.ownerId) && hasText(row.ownerSessionId)) {
     return `${row.ownerId} (session ${row.ownerSessionId})`;
   }
 
   return row.ownerSessionId ?? row.ownerId ?? "--";
 }
 
-function formatState(state: LeaseOwnershipRowState) {
-  switch (state) {
-    case "owned":
-      return "Owned";
-    case "owned_with_waiters":
-      return "Owned with waiters";
-    case "waiting":
-      return "Waiting";
-  }
-}
+const STATE_LABELS: Record<LeaseOwnershipRowState, string> = {
+  owned: "Owned",
+  owned_with_waiters: "Owned with waiters",
+  waiting: "Waiting",
+};
 
 function formatTokenDetail(row: LeaseOwnershipSearchRow) {
   return `${row.state === "waiting" ? "Queued token" : "Fencing token"} ${row.queuedToken ?? "--"}`;
@@ -66,9 +62,18 @@ function formatStateDetail(row: LeaseOwnershipSearchRow) {
   return row.state === "waiting" ? age : `${formatNumber(row.pendingWaiters)} waiters · ${age}`;
 }
 
-function LeaseOwnershipTable(props: { limit: number; rows: LeaseOwnershipSearchRow[] }) {
+function LeaseOwnershipTable(props: {
+  readonly limit: number;
+  readonly rows: readonly LeaseOwnershipSearchRow[];
+}) {
   const now = state(Date.now());
-  timer(1000, () => now.set(Date.now()), { when: documentVisible() });
+  timer(
+    1000,
+    () => {
+      now.set(Date.now());
+    },
+    { when: documentVisible() },
+  );
 
   // Detail folds under each value so the table fits every width without scrolling.
   const columns: readonly DataTableColumn<LeaseOwnershipSearchRow>[] = [
@@ -87,7 +92,7 @@ function LeaseOwnershipTable(props: { limit: number; rows: LeaseOwnershipSearchR
       header: "State",
       width: "27%",
       cellComponent: ({ row }) => (
-        <TitledCell subtitle={formatStateDetail(row)}>{formatState(row.state)}</TitledCell>
+        <TitledCell subtitle={formatStateDetail(row)}>{STATE_LABELS[row.state]}</TitledCell>
       ),
     },
     {
@@ -96,11 +101,15 @@ function LeaseOwnershipTable(props: { limit: number; rows: LeaseOwnershipSearchR
       width: "28%",
       cellComponent: ({ row }) => (
         <TitledCell
-          subtitle={row.expiresAt ? `Expires ${formatTimestamp(row.expiresAt)}` : "No expiry"}
+          subtitle={
+            hasText(row.expiresAt) ? `Expires ${formatTimestamp(row.expiresAt)}` : "No expiry"
+          }
         >
           <span class="lease-remaining-ttl" data-field="remaining-ttl">
             {() =>
-              row.expiresAt ? deriveLeaseRemainingLifetime(row.expiresAt, now()).label : "--"
+              hasText(row.expiresAt)
+                ? deriveLeaseRemainingLifetime(row.expiresAt, now()).label
+                : "--"
             }
           </span>
         </TitledCell>
@@ -160,7 +169,7 @@ export default function LeaseResourcePage() {
               busy: rowsQuery.refreshing,
               disabled: rowsQuery.refreshing,
               label: "Refresh ownership rows",
-              onPress: () => rowsQuery.refresh(),
+              onPress: () => void rowsQuery.refresh(),
             }}
             status={queryHeaderStatus(
               rowsQuery,
@@ -174,7 +183,7 @@ export default function LeaseResourcePage() {
             <QueryErrorState
               title="Unable to load lease ownership rows"
               error={rowsQuery.error}
-              onRetry={() => rowsQuery.refresh()}
+              onRetry={() => void rowsQuery.refresh()}
             />
           </Show>
 

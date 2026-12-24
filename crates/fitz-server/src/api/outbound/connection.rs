@@ -1,7 +1,8 @@
 //! Connection admission and the `CONNECT_REJECTED` write barrier.
 
 use crate::protocol::mux::ChannelMessage;
-use crate::protocol::wire3::header::decode_message;
+use crate::protocol::wire3::extensions::{decode_core_payload, ExtensionDirection};
+use crate::protocol::wire3::header::{decode_message, MessageHeader};
 use fitz_core::observability::operation::{Operation, Outcome};
 use parking_lot::Mutex;
 use std::num::NonZeroU64;
@@ -19,7 +20,20 @@ enum Request {
     Cancel([u8; 16], Option<NonZeroU64>),
 }
 
-/// Read success or the Fitz error code from a terminal response payload.
+/// The core of an answer, which may have extension fields.
+fn answer_core<'a>(header: &MessageHeader, payload: &'a [u8]) -> &'a [u8] {
+    decode_core_payload(
+        payload,
+        header.message_type,
+        ExtensionDirection::BrokerToClient,
+        header.flags.is_extensions_present(),
+    )
+    .ok()
+    .and_then(|core| core.get(payload))
+    .unwrap_or(payload)
+}
+
+/// Read success or the Fitz error code from the core of a terminal response.
 fn response_outcome(message_type: u16, payload: &[u8]) -> Outcome {
     let code = |body: &[u8]| {
         crate::protocol::error_codes::decode_error_body(body)
@@ -177,8 +191,8 @@ impl ConnectionState {
         }
     }
 
-    /// Whether this session may receive `trace_context` on live deliveries.
-    pub(super) fn trace_context(&self) -> bool {
+    /// Whether this session may receive `trace_context` values.
+    pub(crate) fn trace_context(&self) -> bool {
         self.trace_context.load(Ordering::Acquire)
     }
 
@@ -249,7 +263,7 @@ impl ConnectionState {
                 let refused = header.correlation;
                 self.release(
                     |pending| matches!(pending, Request::Cancel(_, id) if id == refused),
-                    response_outcome(header.message_type, payload),
+                    response_outcome(header.message_type, answer_core(&header, payload)),
                     payload.len(),
                 );
                 return;
@@ -260,7 +274,7 @@ impl ConnectionState {
         let Some(request) = request else { return };
         self.release(
             |pending| pending == request,
-            response_outcome(header.message_type, payload),
+            response_outcome(header.message_type, answer_core(&header, payload)),
             payload.len(),
         );
     }

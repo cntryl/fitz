@@ -19,6 +19,9 @@ import StreamRecordsSection, {
 } from "@/features/stream/stream-records-section";
 import { formatBytes, formatNumber } from "@/shared/format";
 import { routeNames } from "@/shared/navigation/route-names";
+import { inputValue } from "@/shared/form-events";
+import type { StreamResourceDetail } from "@/adapters";
+import type { DeepReadonly } from "@/shared/types";
 
 function parsePositiveInt(value: string | null, fallback: number) {
   const parsed = Number(value ?? fallback);
@@ -30,7 +33,7 @@ function RecordFilters({ scope, fromOffset, limit, discriminator }: StreamRecord
   const [limitDraft, setLimitDraft] = state(limit.toString());
   const [discriminatorDraft, setDiscriminatorDraft] = state(discriminator);
 
-  function applyFilters(event: Event) {
+  function applyFilters(event: Readonly<Event>) {
     event.preventDefault();
     navigate(
       recordsHref(scope, {
@@ -56,7 +59,9 @@ function RecordFilters({ scope, fromOffset, limit, discriminator }: StreamRecord
             min={0}
             type="number"
             value={() => fromOffsetDraft()}
-            onInput={(event: Event) => setFromOffsetDraft((event.target as HTMLInputElement).value)}
+            onInput={(event: Readonly<Event>) => {
+              setFromOffsetDraft(inputValue(event));
+            }}
           />
         </Block>
         <Block direction="column" gap="xs" width={{ base: "full", sm: "auto" }}>
@@ -64,9 +69,9 @@ function RecordFilters({ scope, fromOffset, limit, discriminator }: StreamRecord
           <Input
             id="stream-discriminator"
             value={() => discriminatorDraft()}
-            onInput={(event: Event) =>
-              setDiscriminatorDraft((event.target as HTMLInputElement).value)
-            }
+            onInput={(event: Readonly<Event>) => {
+              setDiscriminatorDraft(inputValue(event));
+            }}
           />
         </Block>
         <Block direction="column" gap="xs" width={{ base: "full", sm: "auto" }}>
@@ -76,12 +81,48 @@ function RecordFilters({ scope, fromOffset, limit, discriminator }: StreamRecord
             min={1}
             type="number"
             value={() => limitDraft()}
-            onInput={(event: Event) => setLimitDraft((event.target as HTMLInputElement).value)}
+            onInput={(event: Readonly<Event>) => {
+              setLimitDraft(inputValue(event));
+            }}
           />
         </Block>
         <Button type="submit">Apply filters</Button>
       </Block>
     </Form>
+  );
+}
+
+function renderStreamState(detail: DeepReadonly<StreamResourceDetail>) {
+  return (
+    <DomainFacts
+      id="stream-current-state"
+      title="Stream state"
+      items={[
+        {
+          label: "Latest committed offset",
+          value: formatNumber(detail.offset),
+          title:
+            "Latest committed offset available for replay; this does not report a subscriber cursor.",
+        },
+        {
+          label: "Committed watermark",
+          value: formatNumber(detail.watermark),
+          title: "Durable committed boundary; this does not report subscriber progress.",
+        },
+        {
+          label: "Storage",
+          value: formatBytes(detail.size_bytes),
+        },
+        {
+          label: "Live append sessions",
+          value: formatNumber(detail.sessions_active),
+        },
+        {
+          label: "Active subscriptions",
+          value: formatNumber(detail.subscriptions_active),
+        },
+      ]}
+    />
   );
 }
 
@@ -120,40 +161,10 @@ export default function StreamResourcePage() {
           <QueryErrorState
             title="Unable to load stream state"
             error={detailQuery.error}
-            onRetry={() => detailQuery.refresh()}
+            onRetry={() => void detailQuery.refresh()}
           />
         </Show>
-        {detail ? (
-          <DomainFacts
-            id="stream-current-state"
-            title="Stream state"
-            items={[
-              {
-                label: "Latest committed offset",
-                value: formatNumber(detail.offset),
-                title:
-                  "Latest committed offset available for replay; this does not report a subscriber cursor.",
-              },
-              {
-                label: "Committed watermark",
-                value: formatNumber(detail.watermark),
-                title: "Durable committed boundary; this does not report subscriber progress.",
-              },
-              {
-                label: "Storage",
-                value: formatBytes(detail.size_bytes),
-              },
-              {
-                label: "Live append sessions",
-                value: formatNumber(detail.sessions_active),
-              },
-              {
-                label: "Active subscriptions",
-                value: formatNumber(detail.subscriptions_active),
-              },
-            ]}
-          />
-        ) : null}
+        {detail ? renderStreamState(detail) : null}
         <DomainDataSection
           id="stream-record-filters"
           title="Record filters"

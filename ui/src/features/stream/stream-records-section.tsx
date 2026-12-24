@@ -17,27 +17,28 @@ import { createStreamRecordsQuery } from "@/features/stream/stream-query";
 import { formatNumber, formatTimestampMs } from "@/shared/format";
 import { domainResourceHref } from "@/shared/navigation/domains";
 import { rowsRequestQuery } from "@/shared/navigation/rows-request";
+import { hasText } from "@/shared/present";
 
 export const DEFAULT_RECORDS_LIMIT = 50;
 
 export interface StreamRecordsScope {
-  area: string;
-  realm: string;
-  resource: string;
+  readonly area: string;
+  readonly realm: string;
+  readonly resource: string;
 }
 
 export function recordsHref(
   scope: StreamRecordsScope,
   params: {
-    discriminator?: string;
-    fromOffset: number;
-    limit: number;
+    readonly discriminator?: string;
+    readonly fromOffset: number;
+    readonly limit: number;
   },
 ) {
   const query = rowsRequestQuery();
 
   if (params.fromOffset > 0) query.set("fromOffset", params.fromOffset.toString());
-  if (params.discriminator) query.set("discriminator", params.discriminator);
+  if (hasText(params.discriminator)) query.set("discriminator", params.discriminator);
   if (params.limit !== DEFAULT_RECORDS_LIMIT) query.set("limit", params.limit.toString());
 
   return `${domainResourceHref("stream", scope)}?${query.toString()}`;
@@ -74,10 +75,10 @@ const recordColumns: readonly DataTableColumn<StreamAdminRecord>[] = [
 ];
 
 export interface StreamRecordsSectionProps {
-  discriminator: string;
-  fromOffset: number;
-  limit: number;
-  scope: StreamRecordsScope;
+  readonly discriminator: string;
+  readonly fromOffset: number;
+  readonly limit: number;
+  readonly scope: StreamRecordsScope;
 }
 
 /**
@@ -93,7 +94,7 @@ export default function StreamRecordsSection({
   const recordsQuery = createStreamRecordsQuery({ ...scope, discriminator, fromOffset, limit });
   const recordsWindow = recordsQuery.data;
   const records = recordsWindow?.records ?? [];
-  const nextOffset = recordsWindow?.has_more ? recordsWindow.next_cursor : undefined;
+  const nextOffset = recordsWindow?.has_more === true ? recordsWindow.next_cursor : undefined;
 
   return (
     <Block direction="column" gap="sm">
@@ -118,13 +119,13 @@ export default function StreamRecordsSection({
         <QueryErrorState
           title="Unable to read stream records"
           error={recordsQuery.error}
-          onRetry={() => recordsQuery.refresh()}
+          onRetry={() => void recordsQuery.refresh()}
         />
       </Show>
       <Show when={recordsWindow && records.length === 0}>
         <QueryEmptyState
           description={
-            nextOffset
+            hasText(nextOffset)
               ? "No committed stream records matched on this page. Later records are on the next page."
               : "No committed stream records matched this offset and discriminator."
           }

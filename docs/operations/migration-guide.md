@@ -53,6 +53,34 @@ sessions that had done nothing wrong and refused new ones. The limits are now:
   the publishes without an acknowledgement that did not fit. No metric counted
   them before.
 
+## Queue messages and Stream events keep their trace context
+
+This affects only clients that negotiate capability 5 (`trace_context`). Until
+now the broker dropped the value that came with an ENQUEUE or a Stream APPEND.
+
+- **The broker stores it** in a row of its own, with up to 1,024 bytes for each
+  message or event. Producers that already send trace contexts use more storage
+  after the upgrade. To avoid that, do not send the field with ENQUEUE and
+  APPEND. Messages and events without one are stored exactly as before.
+- **RESERVE and READ answers and Stream NOTIFY can have an extension field** for
+  sessions that negotiated the capability. A client must skip extension fields
+  that it does not know, as Wire 3 requires. Other sessions get the same bytes as
+  before.
+- **Existing data needs no migration.** Messages and events from before the
+  upgrade have no trace context.
+- **Going back to 0.5.4 is possible** without a conversion, also after trace
+  contexts were stored. 0.5.4 ignores the additional rows and returns the
+  messages and events without them. When 0.5.4 deletes a message, or drops a
+  stream resource or area, these rows stay behind and take space until their TTL
+  ends, if they have one. After the next upgrade, the broker deletes leftover
+  Queue rows at startup. If storage refuses that, the broker logs a warning,
+  starts, and tries again at the next start. Leftover Stream rows stay until that
+  resource, area or realm is dropped again. They are never returned for another
+  event.
+
+See the [extension registry](../clients/spec/extension-registry.md#stored-trace-contexts)
+for the field and its limits.
+
 ## Metric formats and meanings changed
 
 Review dashboards, alerts and admin API clients before upgrading:

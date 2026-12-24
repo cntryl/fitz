@@ -4,19 +4,19 @@ import { formatCount } from "@/shared/format";
 import { domainSegments, type DomainSegment } from "@/shared/navigation/domains";
 
 export interface OverviewDomainIssueDescriptor {
-  description: string;
-  id: string;
-  severity: DiagnosticSeverity;
-  title: string;
+  readonly description: string;
+  readonly id: string;
+  readonly severity: DiagnosticSeverity;
+  readonly title: string;
 }
 
 export interface OverviewDomainIssue extends OverviewDomainIssueDescriptor {
-  domain: DomainSegment;
+  readonly domain: DomainSegment;
 }
 
 export interface OverviewDomainRule {
-  domain: DomainSegment;
-  issues(domains: SystemDomainStatsSummary): OverviewDomainIssueDescriptor[];
+  readonly domain: DomainSegment;
+  issues(domains: SystemDomainStatsSummary): readonly OverviewDomainIssueDescriptor[];
 }
 
 const queueRule: OverviewDomainRule = {
@@ -124,6 +124,8 @@ export function overviewDomainIssueDescriptors(
   domains: SystemDomainStatsSummary,
 ): OverviewDomainIssue[] {
   return domainSegments.flatMap((domain) =>
-    overviewDomainRules[domain].issues(domains).map((issue) => ({ ...issue, domain })),
+    overviewDomainRules[domain]
+      .issues(domains)
+      .map((issue) => Object.assign({}, issue, { domain })),
   );
 }

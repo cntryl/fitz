@@ -272,7 +272,11 @@ impl StreamFamilyRuntime {
                         .get(&staged.owner.key)
                         .expect("staged commit keeps its Stream actor")
                         .commit_params(&staged.pending, StreamWriteMode::Sync);
-                    GroupCommitItem { params, drop_fence }
+                    GroupCommitItem {
+                        params,
+                        trace_contexts: staged.pending.trace_contexts(),
+                        drop_fence,
+                    }
                 })
                 .collect();
             let _commit_span = enter_commit_span(&staged);
@@ -300,6 +304,7 @@ impl StreamFamilyRuntime {
                 staged.request_started,
                 false,
                 &response,
+                None,
             );
             if let Some(reply) = staged.delivery_reply {
                 let _ = reply.send(Ok(()));

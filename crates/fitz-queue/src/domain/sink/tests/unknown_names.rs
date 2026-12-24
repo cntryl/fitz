@@ -26,15 +26,6 @@ fn name(number: usize) -> String {
     format!("queue://acme/jobs/n{number}")
 }
 
-/// Send a message and complete it, so that the queue is empty.
-fn use_queue(bench: &Bench, client: &Client, route: &str) {
-    bench.call(client, ENQUEUE, encode_queue_send(route, b"work"));
-    let reserved = bench.call(client, RESERVE, encode_queue_reserve(route, 30, 1));
-    let (id, token) = receive_response_first_message(&reserved);
-    let completed = bench.call(client, COMPLETE, encode_queue_ack(route, id, token));
-    assert_eq!(completed.payload[0], 0);
-}
-
 fn unload(bench: &Bench, route: &str) {
     bench.sink.force_actor_idle_for_tests(bench.family, route);
     bench.sweep(2);

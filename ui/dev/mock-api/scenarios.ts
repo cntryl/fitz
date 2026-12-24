@@ -1,17 +1,24 @@
-import type { Domain, MockResponse } from "./fixtures.ts";
-import { domains, json, now } from "./fixtures.ts";
+import type { Domain, JsonObject, MockResponse } from "./fixtures.ts";
+import { asArray, asObject, domains, isDomain, isJsonObject, json, now } from "./fixtures.ts";
 
 export type MockDomainState = "idle" | "healthy" | "unhealthy" | "chaos";
 
-type FamilyScenario = {
-  domainStates: Record<Domain, MockDomainState>;
+type FamilyScenario = Readonly<{
+  domainStates: Readonly<Record<Domain, MockDomainState>>;
   family: number;
   label: string;
   state: MockDomainState;
-};
+}>;
 
-const allDomains = (state: MockDomainState): Record<Domain, MockDomainState> =>
-  Object.fromEntries(domains.map((domain) => [domain, state])) as Record<Domain, MockDomainState>;
+const allDomains = (state: MockDomainState): Record<Domain, MockDomainState> => ({
+  kv: state,
+  queue: state,
+  stream: state,
+  lease: state,
+  schedule: state,
+  notice: state,
+  rpc: state,
+});
 
 export const familyScenarios: Record<number, FamilyScenario> = {
   1: {
@@ -55,9 +62,9 @@ export const familyScenarios: Record<number, FamilyScenario> = {
 };
 
 const issueKeyPattern =
-  /(backpressure|conflict|dead.?letter|delayed|drop|fail|invalid|oldest|overdue|pending|pressure|reject|retr(?:y|ies)|timeout|waiter|wrong)/i;
+  /(backpressure|conflict|dead.?letter|delayed|drop|fail|invalid|oldest|overdue|pending|pressure|reject|retr(?:y|ies)|timeout|waiter|wrong)/iu;
 const preservedNumberKeyPattern =
-  /(^family$|route_family|_id$|^id$|^limit$|offset|cursor|len_bytes|generated_at|_at_ms$|fire_ms|uptime|subscription_id|message_id|tx_id|token$)/i;
+  /(^family$|route_family|_id$|^id$|^limit$|offset|cursor|len_bytes|generated_at|_at_ms$|fire_ms|uptime|subscription_id|message_id|tx_id|token$)/iu;
 const emptyCollectionKeys = new Set([
   "areas",
   "events",
@@ -80,11 +87,7 @@ const emptyCollectionKeys = new Set([
 ]);
 
 function scenarioForFamily(family: number) {
-  return familyScenarios[family] ?? familyScenarios[2]!;
-}
-
-function isDomain(value: unknown): value is Domain {
-  return typeof value === "string" && domains.some((domain) => domain === value);
+  return familyScenarios[family] ?? familyScenarios[2];
 }
 
 function stateForDomain(scenario: FamilyScenario, domain: Domain | undefined) {
@@ -105,11 +108,7 @@ function scaleNumber(value: number, key: string, state: MockDomainState) {
   return Number.isInteger(value) ? Math.round(scaled) : Number(scaled.toFixed(2));
 }
 
-function diagnosticForState(
-  diagnostic: Record<string, unknown>,
-  state: MockDomainState,
-  domain?: Domain,
-) {
+function diagnosticForState(diagnostic: JsonObject, state: MockDomainState, domain?: Domain) {
   if (state === "idle" || state === "healthy") {
     return {
       ...diagnostic,
@@ -172,7 +171,7 @@ function diagnosticForState(
   };
 }
 
-function looksLikeDiagnostic(value: Record<string, unknown>) {
+function looksLikeDiagnostic(value: JsonObject) {
   return (
     typeof value.current_stage === "string" &&
     typeof value.severity === "string" &&
@@ -182,8 +181,8 @@ function looksLikeDiagnostic(value: Record<string, unknown>) {
 
 function transformString(value: string, key: string, family: number, state: MockDomainState) {
   const scoped = value
-    .replace(/\/api\/v1\/\d+\//g, `/api/v1/${family}/`)
-    .replace(/\/admin\/\d+\//g, `/admin/${family}/`);
+    .replaceAll(/\/api\/v1\/\d+\//gu, `/api/v1/${family}/`)
+    .replaceAll(/\/admin\/\d+\//gu, `/admin/${family}/`);
 
   if (key === "health") {
     return state === "healthy" ? "healthy" : state === "idle" ? "idle" : "pressure";
@@ -195,6 +194,29 @@ function transformString(value: string, key: string, family: number, state: Mock
   }
 
   return scoped;
+}
+
+function transformObject(
+  object: JsonObject,
+  family: number,
+  scenario: FamilyScenario,
+  inheritedDomain?: Domain,
+): JsonObject {
+  const objectDomain = isDomain(object.domain) ? object.domain : inheritedDomain;
+
+  if (looksLikeDiagnostic(object)) {
+    return diagnosticForState(object, stateForDomain(scenario, objectDomain), objectDomain);
+  }
+
+  return Object.fromEntries(
+    Object.entries(object).map(([childKey, childValue]) => {
+      if (childKey === "route_family" || childKey === "family") {
+        return [childKey, typeof childValue === "string" ? family.toString() : family];
+      }
+
+      return [childKey, transformValue(childValue, childKey, family, scenario, objectDomain)];
+    }),
+  );
 }
 
 function transformValue(
@@ -211,43 +233,27 @@ function transformValue(
     return value.map((entry) => transformValue(entry, key, family, scenario, inheritedDomain));
   }
 
-  if (value && typeof value === "object") {
-    const object = value as Record<string, unknown>;
-    const objectDomain = isDomain(object.domain) ? object.domain : inheritedDomain;
-    const objectState = stateForDomain(scenario, objectDomain);
-
-    if (looksLikeDiagnostic(object)) {
-      return diagnosticForState(object, objectState, objectDomain);
-    }
-
-    return Object.fromEntries(
-      Object.entries(object).map(([childKey, childValue]) => {
-        if (childKey === "route_family" || childKey === "family") {
-          return [childKey, typeof childValue === "string" ? family.toString() : family];
-        }
-
-        return [childKey, transformValue(childValue, childKey, family, scenario, objectDomain)];
-      }),
-    );
-  }
-
+  if (isJsonObject(value)) return transformObject(value, family, scenario, inheritedDomain);
   if (typeof value === "number") return scaleNumber(value, key, state);
   if (typeof value === "string") return transformString(value, key, family, state);
   return value;
 }
 
-function sessionsForScenario(body: Record<string, unknown>, scenario: FamilyScenario) {
+function sessionsForScenario(
+  body: JsonObject,
+  scenario: FamilyScenario,
+): JsonObject & { readonly sessions: readonly unknown[] } {
   if (scenario.state === "idle") return { ...body, sessions: [] };
 
-  const source = Array.isArray(body.sessions) ? body.sessions : [];
-  const countByFamily = { 2: 3, 3: 4, 4: 5, 5: 8 } as Record<number, number>;
+  const source = asArray(body.sessions);
+  const countByFamily: Readonly<Partial<Record<number, number>>> = { 2: 3, 3: 4, 4: 5, 5: 8 };
   const count = countByFamily[scenario.family] ?? 2;
   const sessions = Array.from({ length: count }, (_, index) => {
-    const base = (source[index % Math.max(source.length, 1)] ?? {}) as Record<string, unknown>;
+    const base = asObject(source[index % Math.max(source.length, 1)]);
     const state = scenario.state;
 
     return {
-      ...(transformValue(base, "session", scenario.family, scenario) as Record<string, unknown>),
+      ...transformObject(base, scenario.family, scenario),
       idle_seconds: state === "chaos" ? index * 19 : index * 7,
       messages_received: state === "chaos" ? 20_000 + index * 1_337 : 900 + index * 211,
       messages_sent: state === "chaos" ? 31_000 + index * 1_733 : 1_200 + index * 233,
@@ -259,7 +265,7 @@ function sessionsForScenario(body: Record<string, unknown>, scenario: FamilyScen
   return { ...body, sessions };
 }
 
-function globalDiagnostics(body: Record<string, unknown>, scenario: FamilyScenario) {
+function globalDiagnostics(body: JsonObject, scenario: FamilyScenario) {
   if (scenario.state === "idle" || scenario.state === "healthy") {
     return {
       ...body,
@@ -278,7 +284,7 @@ function globalDiagnostics(body: Record<string, unknown>, scenario: FamilyScenar
         title: scenario.state === "idle" ? "Idle Route Family" : "Healthy activity",
       },
       last_significant_transition_at: scenario.state === "idle" ? null : now,
-      top_bottleneck: undefined,
+      top_bottleneck: null,
     };
   }
 
@@ -286,12 +292,9 @@ function globalDiagnostics(body: Record<string, unknown>, scenario: FamilyScenar
     (domain) =>
       scenario.domainStates[domain] === "unhealthy" || scenario.domainStates[domain] === "chaos",
   );
-  const sourceHotspots = Array.isArray(body.hotspots) ? body.hotspots : [];
+  const sourceHotspots = asArray(body.hotspots);
   const hotspots = affectedDomains.map((domain, index) => {
-    const source = (sourceHotspots[index % Math.max(sourceHotspots.length, 1)] ?? {}) as Record<
-      string,
-      unknown
-    >;
+    const source = asObject(sourceHotspots[index % Math.max(sourceHotspots.length, 1)]);
 
     return {
       ...diagnosticForState(source, scenario.domainStates[domain], domain),
@@ -337,17 +340,14 @@ function globalDiagnostics(body: Record<string, unknown>, scenario: FamilyScenar
   };
 }
 
-function statsForScenario(body: Record<string, unknown>, scenario: FamilyScenario) {
-  const transformed = transformValue(body, "stats", scenario.family, scenario) as Record<
-    string,
-    unknown
-  >;
-  const sourceDomains = (body.domains ?? {}) as Record<string, unknown>;
+function statsForScenario(body: JsonObject, scenario: FamilyScenario) {
+  const transformed = transformObject(body, scenario.family, scenario);
+  const sourceDomains = asObject(body.domains);
 
   return {
     ...transformed,
     broker: transformValue(body.broker, "broker", scenario.family, scenario),
-    diagnostics: globalDiagnostics((body.diagnostics ?? {}) as Record<string, unknown>, scenario),
+    diagnostics: globalDiagnostics(asObject(body.diagnostics), scenario),
     domains: Object.fromEntries(
       domains.map((domain) => [
         domain,
@@ -364,61 +364,47 @@ function topologyStateFor(state: MockDomainState) {
   return "pressure";
 }
 
-function topologyForScenario(body: Record<string, unknown>, scenario: FamilyScenario) {
-  const transformed = transformValue(body, "topology", scenario.family, scenario) as Record<
-    string,
-    unknown
-  >;
-  const sourceLanes = Array.isArray(body.lanes) ? body.lanes : [];
+function laneForScenario(entry: unknown, scenario: FamilyScenario) {
+  const lane = asObject(entry);
+  const domain = isDomain(lane.id) ? lane.id : "queue";
+  const state = scenario.domainStates[domain];
+  const topologyState = topologyStateFor(state);
+  const scopedLane = transformObject(lane, scenario.family, scenario, domain);
+
+  return {
+    ...scopedLane,
+    diagnostics: diagnosticForState(asObject(lane.diagnostics), state, domain),
+    state: topologyState,
+    top_scoped_resources:
+      state === "idle"
+        ? []
+        : asArray(scopedLane.top_scoped_resources).map((resource) =>
+            Object.assign({}, resource, { state: topologyState }),
+          ),
+  };
+}
+
+function connectionForScenario(entry: unknown, scenario: FamilyScenario) {
+  const connection = asObject(entry);
+  const source = typeof connection.source === "string" ? connection.source : "";
+  const domain = domains.find((candidate) => source === `domain:${candidate}`);
+
+  return { ...connection, state: topologyStateFor(stateForDomain(scenario, domain)) };
+}
+
+function topologyForScenario(body: JsonObject, scenario: FamilyScenario) {
+  const transformed = transformObject(body, scenario.family, scenario);
+  const firstGroup = asObject(asArray(body.session_groups)[0]);
   const scopedSessions = sessionsForScenario(
-    {
-      sessions: Array.isArray(body.session_groups)
-        ? ((body.session_groups[0] as Record<string, unknown> | undefined)
-            ?.representative_sessions ?? [])
-        : [],
-    },
+    { sessions: firstGroup.representative_sessions ?? [] },
     scenario,
-  ).sessions as unknown[];
+  ).sessions;
 
-  const lanes = sourceLanes.map((entry) => {
-    const lane = entry as Record<string, unknown>;
-    const domain = isDomain(lane.id) ? lane.id : "queue";
-    const state = scenario.domainStates[domain];
-    const topologyState = topologyStateFor(state);
-    const scopedLane = transformValue(lane, "lane", scenario.family, scenario, domain) as Record<
-      string,
-      unknown
-    >;
-
-    return {
-      ...scopedLane,
-      diagnostics: diagnosticForState(
-        (lane.diagnostics ?? {}) as Record<string, unknown>,
-        state,
-        domain,
-      ),
-      state: topologyState,
-      top_scoped_resources:
-        state === "idle"
-          ? []
-          : ((scopedLane.top_scoped_resources ?? []) as Record<string, unknown>[]).map(
-              (resource) => ({ ...resource, state: topologyState }),
-            ),
-    };
-  });
-  const sourceConnections = (transformed.connections ?? {}) as Record<string, unknown>;
-  const connectionItems = Array.isArray(sourceConnections.items)
-    ? sourceConnections.items.map((entry) => {
-        const connection = entry as Record<string, unknown>;
-        const source = typeof connection.source === "string" ? connection.source : "";
-        const domain = domains.find((candidate) => source === `domain:${candidate}`);
-
-        return {
-          ...connection,
-          state: topologyStateFor(stateForDomain(scenario, domain)),
-        };
-      })
-    : [];
+  const lanes = asArray(body.lanes).map((entry) => laneForScenario(entry, scenario));
+  const sourceConnections = asObject(transformed.connections);
+  const connectionItems = asArray(sourceConnections.items).map((entry) =>
+    connectionForScenario(entry, scenario),
+  );
   const connections =
     scenario.state === "idle"
       ? { items: [], limit: 20, total: 0, truncated: false }
@@ -432,7 +418,7 @@ function topologyForScenario(body: Record<string, unknown>, scenario: FamilyScen
   return {
     ...transformed,
     connections,
-    diagnostics: globalDiagnostics((body.diagnostics ?? {}) as Record<string, unknown>, scenario),
+    diagnostics: globalDiagnostics(asObject(body.diagnostics), scenario),
     lanes,
     session_groups:
       scenario.state === "idle"
@@ -451,39 +437,35 @@ function topologyForScenario(body: Record<string, unknown>, scenario: FamilyScen
   };
 }
 
-function metricsForScenario(body: Record<string, unknown>, scenario: FamilyScenario) {
-  const samples = Array.isArray(body.samples) ? body.samples : [];
+function metricsForScenario(body: JsonObject, scenario: FamilyScenario) {
+  const samples = asArray(body.samples);
 
   return {
     ...body,
     family: scenario.family,
     samples: samples.map((entry) => {
-      const sample = entry as Record<string, unknown>;
+      const sample = asObject(entry);
       const name = typeof sample.name === "string" ? sample.name : "";
       const domain = domains.find((candidate) => name.includes(`_${candidate}_`));
       const state = stateForDomain(scenario, domain);
 
-      return {
-        ...sample,
-        labels: { ...((sample.labels ?? {}) as object), family: scenario.family.toString() },
+      return Object.assign({}, sample, {
+        labels: { ...asObject(sample.labels), family: scenario.family.toString() },
         value:
           typeof sample.value === "number" ? scaleNumber(sample.value, name, state) : sample.value,
-      };
+      });
     }),
   };
 }
 
 function domainBodyForScenario(
-  body: Record<string, unknown>,
+  body: JsonObject,
   scenario: FamilyScenario,
   domain: Domain,
   path: string,
 ) {
   const state = scenario.domainStates[domain];
-  const transformed = transformValue(body, domain, scenario.family, scenario, domain) as Record<
-    string,
-    unknown
-  >;
+  const transformed = transformObject(body, scenario.family, scenario, domain);
 
   if (state === "idle") {
     return transformed;
@@ -497,7 +479,7 @@ function domainBodyForScenario(
       return {
         ...transformed,
         observations: transformed.observations.filter(
-          (entry) => (entry as Record<string, unknown>).state !== "pending",
+          (entry) => asObject(entry).state !== "pending",
         ),
       };
     }
@@ -523,32 +505,28 @@ export function applyFamilyScenario(
     return response;
   }
 
-  if (!body || typeof body !== "object" || Array.isArray(body)) return response;
+  if (!isJsonObject(body)) return response;
 
   const scenario = scenarioForFamily(family);
-  const object = body as Record<string, unknown>;
-  let scenarioBody: Record<string, unknown>;
+  let scenarioBody: JsonObject;
 
-  if (path.endsWith("/stats") && !domain) {
-    scenarioBody = statsForScenario(object, scenario);
+  if (path.endsWith("/stats") && domain === undefined) {
+    scenarioBody = statsForScenario(body, scenario);
   } else if (path.endsWith("/topology")) {
-    scenarioBody = topologyForScenario(object, scenario);
+    scenarioBody = topologyForScenario(body, scenario);
   } else if (path.endsWith("/troubleshooting")) {
-    scenarioBody = globalDiagnostics(object, scenario);
+    scenarioBody = globalDiagnostics(body, scenario);
   } else if (path.endsWith("/sessions")) {
-    scenarioBody = sessionsForScenario(object, scenario);
+    scenarioBody = sessionsForScenario(body, scenario);
   } else if (path.endsWith("/metrics")) {
-    scenarioBody = metricsForScenario(object, scenario);
-  } else if (domain) {
-    scenarioBody = domainBodyForScenario(object, scenario, domain, path);
-  } else {
-    scenarioBody = transformValue(object, "response", scenario.family, scenario) as Record<
-      string,
-      unknown
-    >;
+    scenarioBody = metricsForScenario(body, scenario);
+  } else if (domain === undefined) {
+    scenarioBody = transformObject(body, scenario.family, scenario);
     if (scenario.state === "idle" && Array.isArray(scenarioBody.results)) {
       scenarioBody = { ...scenarioBody, results: [] };
     }
+  } else {
+    scenarioBody = domainBodyForScenario(body, scenario, domain, path);
   }
 
   return json(scenarioBody, response.status);

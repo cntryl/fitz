@@ -10,15 +10,15 @@ import type {
 import { domainScopeHref, formatFitzRoute, type DomainSegment } from "@/shared/navigation/domains";
 
 export interface DomainScopeInventoryTableProps {
-  domain: DomainSegment;
-  emptyDescription: string;
-  metricColumns?: readonly DomainResourceMetricColumn[];
-  inventory?: DomainResourceInventory | null;
-  onSearchChange: (value: string) => void;
-  realm?: string;
-  rows: readonly DomainResourceInventoryRow[];
-  searchValue: string;
-  serverSearch?: (text: string) => JSXElement;
+  readonly domain: DomainSegment;
+  readonly emptyDescription: string;
+  readonly metricColumns?: readonly DomainResourceMetricColumn[];
+  readonly inventory?: DomainResourceInventory | null;
+  readonly onSearchChange: (value: string) => void;
+  readonly realm?: string;
+  readonly rows: readonly DomainResourceInventoryRow[];
+  readonly searchValue: string;
+  readonly serverSearch?: (text: string) => JSXElement;
 }
 
 export default function DomainScopeInventoryTable({
@@ -45,7 +45,9 @@ export default function DomainScopeInventoryTable({
       emptyDescription={emptyDescription}
       id={`${domain}-inventory`}
       metricColumns={rows.length > 0 ? metricColumns : []}
-      onRowOpen={(row) => navigate(scopeHref(row))}
+      onRowOpen={(row) => {
+        navigate(scopeHref(row));
+      }}
       onSearchChange={onSearchChange}
       primaryHeader="Route"
       primaryText={(row) => formatFitzRoute(domain, { area: row.area, realm: row.realm })}

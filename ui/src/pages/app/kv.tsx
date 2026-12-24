@@ -7,13 +7,16 @@ import {
 import { createResourceInventoryQuery } from "@/features/resource/resource-query";
 import { formatNumber } from "@/shared/format";
 
-type AvailableMetricColumn = DomainResourceMetricColumn & { available: boolean };
+type AvailableMetricColumn = DomainResourceMetricColumn & { readonly available: boolean };
 
 function formatMaybeNumber(value: number | undefined) {
   return value === undefined ? "--" : formatNumber(value);
 }
 
-function formatRecordCount(row: { estimatedRecordCount?: number; estimateComplete?: boolean }) {
+function formatRecordCount(row: {
+  readonly estimatedRecordCount?: number;
+  readonly estimateComplete?: boolean;
+}) {
   const count = formatMaybeNumber(row.estimatedRecordCount);
   return row.estimateComplete === false && count !== "--" ? `${count}+` : count;
 }

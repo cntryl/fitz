@@ -5,9 +5,11 @@ import type {
   LoginPayload,
   SessionState,
 } from "./session-models";
+import { isPresent } from "@/shared/present";
+import type { DeepReadonly } from "@/shared/types";
 
 // Explicit mapper boundary: snake_case DTO fields stop here.
-export function mapSessionResponse(dto: SessionResponse): SessionState {
+export function mapSessionResponse(dto: DeepReadonly<SessionResponse>): SessionState {
   return {
     authRequired: true,
     authenticated: dto.authenticated,
@@ -24,7 +26,7 @@ export function mapLoginPayload(payload: LoginPayload): LoginRequest {
   };
 }
 
-export function mapActiveSession(dto: SessionInfo): ActiveSession {
+export function mapActiveSession(dto: Readonly<SessionInfo>): ActiveSession {
   const key = [
     dto.session_id,
     dto.route_family,
@@ -32,7 +34,7 @@ export function mapActiveSession(dto: SessionInfo): ActiveSession {
     dto.remote_addr,
     dto.connected_at,
   ]
-    .filter((value) => value != null && value !== "")
+    .filter((value) => isPresent(value) && value !== "")
     .join(":");
 
   return {
@@ -52,8 +54,10 @@ export function mapActiveSession(dto: SessionInfo): ActiveSession {
   };
 }
 
-export function mapActiveSessionsOverview(sessions: SessionInfo[]): ActiveSessionsOverview {
+export function mapActiveSessionsOverview(
+  sessions: DeepReadonly<readonly SessionInfo[]>,
+): ActiveSessionsOverview {
   return {
-    sessions: sessions.map(mapActiveSession),
+    sessions: sessions.map((dto) => mapActiveSession(dto)),
   };
 }

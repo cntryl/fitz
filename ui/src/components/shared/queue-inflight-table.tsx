@@ -4,7 +4,7 @@ import type { QueueInflightMessage } from "@/features/queue/queue-resource-model
 import { formatTimestamp } from "@/shared/format";
 
 export interface QueueInflightTableProps {
-  messages: QueueInflightMessage[];
+  readonly messages: readonly QueueInflightMessage[];
 }
 
 const columns: readonly DataTableColumn<QueueInflightMessage>[] = [

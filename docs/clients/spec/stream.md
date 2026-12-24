@@ -279,7 +279,8 @@ permission, and `3` means projection. Optional flags are exactly `0` or `1`.
 Clients MAY expose the raw page or flatten event-only results, but every public
 item and record MUST retain its concrete route and cursor progress. All fields
 above are inside the single length-prefixed `read_page_data` value; one READ
-request produces one response page.
+request produces one response page. An extension field can add the
+[stored trace contexts](extension-registry.md#stored-trace-contexts) to it.
 
 READ and SUBSCRIBE accept the same finite selector matrix:
 `stream://{realm}/{area}/{resource}`, `stream://{realm}/{area}/*`,

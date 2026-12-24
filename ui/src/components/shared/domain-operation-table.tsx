@@ -5,25 +5,25 @@ import InventorySearch, { SEARCH_CURSOR_QUERY_PARAM } from "./inventory-search";
 import { domainScopeHref, formatFitzRoute, type DomainSegment } from "@/shared/navigation/domains";
 
 export interface DomainOperationRow {
-  operation: string;
+  readonly operation: string;
 }
 
 export type DomainOperationMetricColumn<Row extends DomainOperationRow> =
   DomainDrilldownMetricColumn<Row>;
 
 export interface DomainOperationScope {
-  area: string;
-  realm: string;
-  resource: string;
+  readonly area: string;
+  readonly realm: string;
+  readonly resource: string;
 }
 
 export interface DomainOperationTableProps<Row extends DomainOperationRow> {
-  domain: DomainSegment;
-  emptyDescription: string;
-  metricColumns?: readonly DomainOperationMetricColumn<Row>[];
-  rows: readonly Row[];
-  scope: DomainOperationScope;
-  title: string;
+  readonly domain: DomainSegment;
+  readonly emptyDescription: string;
+  readonly metricColumns?: readonly DomainOperationMetricColumn<Row>[];
+  readonly rows: readonly Row[];
+  readonly scope: DomainOperationScope;
+  readonly title: string;
 }
 
 /**
@@ -56,8 +56,12 @@ export default function DomainOperationTable<Row extends DomainOperationRow>({
       emptyDescription={emptyDescription}
       id={`${domain}-operations`}
       metricColumns={metricColumns}
-      onRowOpen={(row) => navigate(operationHref(row))}
-      onSearchChange={(value) => setRouteSearchQuery(ROUTE_SEARCH_QUERY_PARAM, value)}
+      onRowOpen={(row) => {
+        navigate(operationHref(row));
+      }}
+      onSearchChange={(value) => {
+        setRouteSearchQuery(ROUTE_SEARCH_QUERY_PARAM, value);
+      }}
       primaryHeader="Route"
       primaryText={routeText}
       rowHref={operationHref}

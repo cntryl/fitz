@@ -7,10 +7,10 @@ import { currentRouteFamilySegment } from "@/shared/navigation/domains";
 const streamQueries = queryScope("stream");
 
 interface StreamInventoryInput {
-  after?: string;
-  area?: string;
-  family: string;
-  realm?: string;
+  readonly after?: string;
+  readonly area?: string;
+  readonly family: string;
+  readonly realm?: string;
 }
 
 const streamInventoryQuery = defineQuery<StreamInventoryInput, StreamInventoryPage>({
@@ -38,12 +38,12 @@ export function streamAreaQueryKey(
 
 export function streamResourceQueryKey(
   request: {
-    area: string;
-    discriminator?: string;
-    fromOffset?: number;
-    limit?: number;
-    realm: string;
-    resource: string;
+    readonly area: string;
+    readonly discriminator?: string;
+    readonly fromOffset?: number;
+    readonly limit?: number;
+    readonly realm: string;
+    readonly resource: string;
   },
   family = currentRouteFamilySegment(),
 ) {
@@ -80,13 +80,13 @@ const streamAreaQuery = defineQuery<
 });
 
 interface StreamRecordsQueryInput {
-  area: string;
-  discriminator?: string;
-  family: string;
-  fromOffset?: number;
-  limit: number;
-  realm: string;
-  resource: string;
+  readonly area: string;
+  readonly discriminator?: string;
+  readonly family: string;
+  readonly fromOffset?: number;
+  readonly limit: number;
+  readonly realm: string;
+  readonly resource: string;
 }
 
 const streamResourceDetailQuery = defineQuery<
@@ -118,21 +118,21 @@ export function createStreamAreaQuery(realm: string, area: string) {
 }
 
 export function createStreamResourceQuery(scope: {
-  area: string;
-  realm: string;
-  resource: string;
+  readonly area: string;
+  readonly realm: string;
+  readonly resource: string;
 }) {
   return createQuery(streamResourceDetailQuery, { ...scope, family: currentRouteFamilySegment() });
 }
 
 /** Records are data rows; create this query only once the operator asks for them. */
 export function createStreamRecordsQuery(request: {
-  area: string;
-  discriminator?: string;
-  fromOffset?: number;
-  limit?: number;
-  realm: string;
-  resource: string;
+  readonly area: string;
+  readonly discriminator?: string;
+  readonly fromOffset?: number;
+  readonly limit?: number;
+  readonly realm: string;
+  readonly resource: string;
 }) {
   return createQuery(streamRecordsQuery, {
     ...request,

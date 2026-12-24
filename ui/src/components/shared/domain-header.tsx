@@ -2,41 +2,42 @@ import { watch } from "@askrjs/askr/resources";
 import { RefreshCwIcon } from "@askrjs/lucide";
 import { Badge, Block, Button, PageHeader, Text } from "@askrjs/themes/components";
 import { setPageTitle } from "./domain-page-frame";
+import { hasText } from "@/shared/present";
 
 export interface DomainHeaderProps {
-  compact?: boolean;
-  description?: string;
-  eyebrow?: string;
-  domain?: string;
-  primaryAction?: {
-    busy?: boolean;
-    disabled?: boolean;
-    icon?: unknown;
-    label: string;
-    onPress: () => void;
+  readonly compact?: boolean;
+  readonly description?: string;
+  readonly eyebrow?: string;
+  readonly domain?: string;
+  readonly primaryAction?: {
+    readonly busy?: boolean;
+    readonly disabled?: boolean;
+    readonly icon?: unknown;
+    readonly label: string;
+    readonly onPress: () => void;
   };
-  secondaryAction?: {
-    busy?: boolean;
-    disabled?: boolean;
-    icon?: unknown;
-    label: string;
-    onPress: () => void;
+  readonly secondaryAction?: {
+    readonly busy?: boolean;
+    readonly disabled?: boolean;
+    readonly icon?: unknown;
+    readonly label: string;
+    readonly onPress: () => void;
   };
-  freshness?: {
-    label: string;
-    tone?: "default" | "info" | "success" | "warning" | "danger";
+  readonly freshness?: {
+    readonly label: string;
+    readonly tone?: "default" | "info" | "success" | "warning" | "danger";
   };
-  status?: {
-    detail?: string;
-    freshness?: {
-      label: string;
-      tone?: "default" | "info" | "success" | "warning" | "danger";
+  readonly status?: {
+    readonly detail?: string;
+    readonly freshness?: {
+      readonly label: string;
+      readonly tone?: "default" | "info" | "success" | "warning" | "danger";
     };
-    label?: string;
-    tone?: "default" | "info" | "success" | "warning" | "danger";
+    readonly label?: string;
+    readonly tone?: "default" | "info" | "success" | "warning" | "danger";
   };
-  title: string;
-  onRefresh?: () => void;
+  readonly title: string;
+  readonly onRefresh?: () => void;
 }
 
 export default function DomainHeader({
@@ -72,7 +73,7 @@ export default function DomainHeader({
         title={
           <span class="domain-header-title-row">
             <span>{title}</span>
-            {status?.label ? (
+            {hasText(status?.label) ? (
               <Badge role="status" aria-live="polite" variant={status.tone ?? "info"}>
                 {status.label}
               </Badge>
@@ -95,8 +96,8 @@ export default function DomainHeader({
                 <Button
                   variant="outline"
                   aria-label={secondaryAction.label}
-                  aria-busy={secondaryAction.busy ? "true" : undefined}
-                  disabled={secondaryAction.disabled || secondaryAction.busy}
+                  aria-busy={secondaryAction.busy === true ? "true" : undefined}
+                  disabled={secondaryAction.disabled === true || secondaryAction.busy === true}
                   title={secondaryAction.label}
                   onPress={secondaryAction.onPress}
                 >
@@ -108,8 +109,8 @@ export default function DomainHeader({
                 <Button
                   variant={secondaryAction ? undefined : "outline"}
                   aria-label={action.label}
-                  aria-busy={action.busy ? "true" : undefined}
-                  disabled={action.disabled || action.busy}
+                  aria-busy={action.busy === true ? "true" : undefined}
+                  disabled={action.disabled === true || action.busy === true}
                   title={action.label}
                   onPress={action.onPress}
                 >
@@ -122,12 +123,12 @@ export default function DomainHeader({
           ) : undefined
         }
       />
-      {!compact && description ? (
+      {!compact && hasText(description) ? (
         <Text as="p" class="domain-header-description" tone="muted">
           {description}
         </Text>
       ) : null}
-      {!compact && status?.detail ? (
+      {!compact && hasText(status?.detail) ? (
         <Text as="p" class="domain-header-detail" tone="muted">
           {status.detail}
         </Text>

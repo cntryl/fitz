@@ -18,6 +18,7 @@ import { formatScheduleTimestamp } from "@/features/schedule/schedule-format";
 import { formatNumber, formatRelativeTime } from "@/shared/format";
 import { domainResourceHref } from "@/shared/navigation/domains";
 import { routeNames } from "@/shared/navigation/route-names";
+import { hasText } from "@/shared/present";
 
 const RESOURCE_SCHEDULE_LIMIT = 50;
 
@@ -54,8 +55,8 @@ const scheduleOperationColumns: readonly DomainOperationMetricColumn<ScheduleExe
       priority: "secondary",
       header: "Last handoff",
       width: "16%",
-      cell: (row) => (row.last_run ? formatRelativeTime(row.last_run) : "--"),
-      sortValue: (row) => (row.last_run ? Date.parse(row.last_run) : null),
+      cell: (row) => (hasText(row.last_run) ? formatRelativeTime(row.last_run) : "--"),
+      sortValue: (row) => (hasText(row.last_run) ? Date.parse(row.last_run) : null),
       title: (row) => formatScheduleTimestamp(row.last_run),
     },
     {
@@ -74,7 +75,7 @@ function parseOffset(value: string | null) {
 }
 
 function schedulePageHref(
-  scope: { area: string; realm: string; resource: string },
+  scope: { readonly area: string; readonly realm: string; readonly resource: string },
   offset: number,
 ) {
   const href = domainResourceHref("schedule", scope);
@@ -105,7 +106,7 @@ export default function ScheduleResourcePage() {
             busy: query.refreshing,
             disabled: query.refreshing,
             label: "Refresh schedule",
-            onPress: () => query.refresh(),
+            onPress: () => void query.refresh(),
           }}
           status={queryHeaderStatus(query)}
         />
@@ -118,7 +119,7 @@ export default function ScheduleResourcePage() {
           <QueryErrorState
             title="Unable to load schedule resource"
             error={query.error}
-            onRetry={() => query.refresh()}
+            onRetry={() => void query.refresh()}
           />
         </Show>
 

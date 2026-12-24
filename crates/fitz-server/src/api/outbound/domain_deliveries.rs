@@ -8,14 +8,32 @@
 
 use super::{DeliveryError, SessionOutboundSink, OUTBOUND_BEST_EFFORT_RETRIES};
 use crate::protocol::wire3::extensions::{
-    encode_payload, ExtensionDirection, ExtensionField, TRACE_CONTEXT_FIELD_ID,
+    encode_payload, ExtensionDirection, ExtensionField, TRACE_CONTEXTS_FIELD_ID,
+    TRACE_CONTEXT_FIELD_ID,
 };
 use crate::protocol::wire3::header::{HeaderFlags, HEADER_LEN};
+use fitz_core::runtime::ClientFrameMeta;
 use tracing::debug;
 
 impl SessionOutboundSink {
-    /// Send a live delivery, adding the caller's `trace_context` when this
-    /// session negotiated it and the frame still fits the message limit.
+    /// `core` with one trace context field, when there is a value, this session
+    /// negotiated the capability and the frame still fits the message limit.
+    fn with_trace_field(
+        &self,
+        msg_type: u16,
+        core: &[u8],
+        field_id: u16,
+        value: Option<&[u8]>,
+    ) -> Option<Vec<u8>> {
+        let value = value.filter(|_| self.connection.trace_context())?;
+        let field = ExtensionField { field_id, value };
+        encode_payload(core, msg_type, ExtensionDirection::BrokerToClient, &[field])
+            .ok()
+            .map(|encoded| encoded.value.into_owned())
+            .filter(|payload| payload.len().saturating_add(HEADER_LEN) <= self.max_message_bytes)
+    }
+
+    /// Send a live delivery with the `trace_context` of the request behind it.
     fn send_delivery(
         &self,
         session_id: u64,
@@ -23,26 +41,42 @@ impl SessionOutboundSink {
         core: &[u8],
         trace_context: Option<&[u8]>,
     ) -> Result<(), DeliveryError> {
-        if let Some(value) = trace_context.filter(|_| self.connection.trace_context()) {
-            let field = ExtensionField {
-                field_id: TRACE_CONTEXT_FIELD_ID,
-                value,
-            };
-            let encoded =
-                encode_payload(core, msg_type, ExtensionDirection::BrokerToClient, &[field]);
-            if let Ok(encoded) = encoded {
-                if encoded.value.len().saturating_add(HEADER_LEN) <= self.max_message_bytes {
-                    let bytes = self.encode_frame_with_flags(
-                        msg_type,
-                        None,
-                        HeaderFlags::extensions_present(),
-                        &encoded.value,
-                    )?;
-                    return self.send_encoded_frame(session_id, &bytes);
-                }
-            }
-        }
-        self.send_message(session_id, msg_type, None, core)
+        let Some(payload) =
+            self.with_trace_field(msg_type, core, TRACE_CONTEXT_FIELD_ID, trace_context)
+        else {
+            return self.send_message(session_id, msg_type, None, core);
+        };
+        let flags = HeaderFlags::extensions_present();
+        let bytes = self.encode_frame_with_flags(msg_type, None, flags, &payload)?;
+        self.send_encoded_frame(session_id, &bytes)
+    }
+
+    /// Send the final answer to a request with the `trace_contexts` of the
+    /// stored messages or events in it.
+    fn send_answer(
+        &self,
+        meta: ClientFrameMeta,
+        core: &[u8],
+        trace_contexts: Option<&[u8]>,
+    ) -> Result<(), DeliveryError> {
+        let ClientFrameMeta {
+            session_id,
+            message_type,
+            correlation,
+            ..
+        } = meta;
+        let Some(payload) =
+            self.with_trace_field(message_type, core, TRACE_CONTEXTS_FIELD_ID, trace_contexts)
+        else {
+            return self.send_message(session_id, message_type, correlation, core);
+        };
+        let flags = if correlation.is_some() {
+            HeaderFlags::response_final().with_extensions_present()
+        } else {
+            HeaderFlags::extensions_present()
+        };
+        let bytes = self.encode_frame_with_flags(message_type, correlation, flags, &payload)?;
+        self.send_encoded_frame(session_id, &bytes)
     }
 
     pub(super) fn deliver_rpc_client_response(
@@ -316,12 +350,7 @@ impl SessionOutboundSink {
             &response.response,
         );
         Self::observe_encode_latency(encode_start);
-        self.send_message(
-            response.meta.session_id,
-            response.meta.message_type,
-            response.meta.correlation,
-            &payload,
-        )
+        self.send_answer(response.meta, &payload, response.trace_contexts.as_deref())
     }
 
     pub(super) fn deliver_stream_notification(
@@ -340,7 +369,12 @@ impl SessionOutboundSink {
             &notification.payload,
         );
         Self::observe_encode_latency(encode_start);
-        self.send_message(notification.session_id, 609, None, &payload)
+        self.send_delivery(
+            notification.session_id,
+            609,
+            &payload,
+            notification.trace_context.as_deref(),
+        )
     }
 
     pub(super) fn deliver_queue_client_response(
@@ -359,12 +393,7 @@ impl SessionOutboundSink {
             &response.response,
         );
         Self::observe_encode_latency(encode_start);
-        self.send_message(
-            response.meta.session_id,
-            response.meta.message_type,
-            response.meta.correlation,
-            &payload,
-        )
+        self.send_answer(response.meta, &payload, response.trace_contexts.as_deref())
     }
 
     pub(super) fn deliver_queue_notification(
@@ -404,3 +433,6 @@ impl SessionOutboundSink {
         )
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -14,7 +14,7 @@ use super::storage::{
     decode_staging_value, encode_area_counter_key, encode_compact_area_page_key,
     encode_compact_global_page_key, encode_compact_resource_page_key,
     encode_compressed_compact_realm_page_key, encode_cursor_state_key,
-    encode_family_writer_epoch_key, encode_global_area_posting_key,
+    encode_event_trace_context_key, encode_family_writer_epoch_key, encode_global_area_posting_key,
     encode_global_area_resource_posting_key, encode_global_counter_key,
     encode_global_discriminator_key, encode_global_resource_posting_key,
     encode_global_watermark_key, encode_payload_blob_key, encode_realm_counter_key,
@@ -189,6 +189,8 @@ impl From<String> for PromotionWriteFailure {
 
 enum PromotionTransactionFailure {
     AdmissionRejected,
+    /// Storage never accepts a transaction of this size.
+    TooLarge(String),
     WriteConflict,
     Ambiguous(String),
     Other(String),
@@ -308,6 +310,7 @@ struct CommitPromotionFrontierBatchParams<'a> {
     global: GlobalReservation,
     expected_drop_fence: DropFence,
     events: &'a [EventPayload],
+    trace_contexts: &'a [EventTraceContext],
     committed_size_before: u64,
     ingest_metadata: Option<IngestMetadata>,
     mode: StreamWriteMode,
@@ -424,6 +427,7 @@ pub struct StreamStore {
     global_completion_states: Arc<Mutex<HashMap<u64, GlobalCompletionStateHandle>>>,
     recovered_global_families: Arc<Mutex<HashSet<u64>>>,
     pending_global_reservations: PendingGlobalReservations,
+    traced_realms: trace_contexts::TracedRealms,
     maintenance_queues: Mutex<HashMap<u64, maintenance_queue::MaintenanceQueueState>>,
     maintenance_metrics: fitz_core::observability::metrics::MetricsCollector,
     #[cfg(test)]
@@ -831,6 +835,8 @@ mod read_support;
 mod reads;
 mod resource_guards;
 mod sequence_and_filters;
+mod trace_contexts;
+pub(crate) use trace_contexts::EventTraceContext;
 mod watermarks_and_metadata;
 
 #[cfg(test)]

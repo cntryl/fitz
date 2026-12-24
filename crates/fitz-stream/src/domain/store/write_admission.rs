@@ -1,7 +1,7 @@
 use super::{
     family_to_storage_partition, PromotionTransactionFailure, StreamStore, StreamWriteMode,
 };
-use fitz_storage::storage::write_admission::is_commit_refusal;
+use fitz_storage::storage::write_admission::{is_commit_refusal, is_transaction_size_rejection};
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
@@ -293,6 +293,9 @@ impl StreamStore {
             }
             other if is_pre_wal_rejection(&other, family_to_storage_partition(family)) => {
                 PromotionTransactionFailure::AdmissionRejected
+            }
+            other if is_transaction_size_rejection(&other) => {
+                PromotionTransactionFailure::TooLarge(format!("midge commit error: {other:?}"))
             }
             other if is_commit_refusal(&other) => {
                 PromotionTransactionFailure::Other(format!("midge commit error: {other:?}"))

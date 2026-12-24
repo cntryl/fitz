@@ -28,7 +28,7 @@ import {
 } from "@/shared/navigation/rows-request";
 import { routeNames } from "@/shared/navigation/route-names";
 
-function QueueResourceTimelineView({ resourceRef }: { resourceRef: QueueResourceRef }) {
+function QueueResourceTimelineView({ resourceRef }: { readonly resourceRef: QueueResourceRef }) {
   const timelineQuery = createQueueResourceTimelineQuery(resourceRef);
 
   return (
@@ -36,14 +36,14 @@ function QueueResourceTimelineView({ resourceRef }: { resourceRef: QueueResource
       <Show when={timelineQuery.refreshing && timelineQuery.data}>
         <QueryRefreshingState description="Refreshing queue transitions..." />
       </Show>
-      <Show when={timelineQuery.loading && !timelineQuery.data}>
+      <Show when={timelineQuery.loading}>
         <QueryLoadingState layout="list" description="Loading queue transitions..." />
       </Show>
       <Show when={timelineQuery.error}>
         <QueryErrorState
           title="Unable to load transitions"
           error={timelineQuery.error}
-          onRetry={() => timelineQuery.refresh()}
+          onRetry={() => void timelineQuery.refresh()}
         />
       </Show>
       <Show when={timelineQuery.data}>
@@ -114,7 +114,7 @@ export default function QueueResourcePage() {
             <QueryErrorState
               title="Unable to load current values"
               error={resourceQuery.error}
-              onRetry={() => resourceQuery.refresh()}
+              onRetry={() => void resourceQuery.refresh()}
             />
           </Show>
           <Show when={detail}>{(value) => <QueueResourceCurrentValuesPanel detail={value} />}</Show>

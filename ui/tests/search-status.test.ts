@@ -3,14 +3,18 @@ import type { AdminSearchResults } from "@/features/search/search-models";
 import { describeSearch } from "@/features/search/search-status";
 import { domainDefinitions } from "@/shared/navigation/domains";
 
-function results(domains: AdminSearchResults["domains"]): AdminSearchResults {
+type SearchedDomain = Readonly<AdminSearchResults["domains"][number]>;
+
+function results(domains: readonly SearchedDomain[]): AdminSearchResults {
   return {
-    domains,
+    domains: [...domains],
     limit: 20,
     query: "prod/ord",
     results: [],
     total: 0,
-    truncated: domains.some((domain) => domain.nextCursor || domain.unavailable),
+    truncated: domains.some(
+      (domain) => domain.nextCursor !== undefined || domain.unavailable !== undefined,
+    ),
   };
 }
 
@@ -72,7 +76,7 @@ describe("domains with operation pages", () => {
     const withOperations = definitions
       .filter((domain) => (domain.routes.scopeLevels as readonly string[]).includes("operation"))
       .map((domain) => domain.segment)
-      .sort();
+      .toSorted();
 
     // Assert
     // The broker side: crates/fitz-server/src/api/admin/search/sources.rs.

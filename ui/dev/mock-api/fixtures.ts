@@ -1,8 +1,23 @@
-export type MockResponse = {
+export type MockResponse = Readonly<{
   body: string;
-  headers: Record<string, string>;
+  headers: Readonly<Record<string, string>>;
   status: number;
-};
+}>;
+
+export type JsonObject = Readonly<Record<string, unknown>>;
+
+export function isJsonObject(value: unknown): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The value if it is an object, otherwise an empty one. */
+export function asObject(value: unknown): JsonObject {
+  return isJsonObject(value) ? value : {};
+}
+
+export function asArray(value: unknown): readonly unknown[] {
+  return Array.isArray(value) ? value : [];
+}
 
 export const routeFamilies = ["1", "2", "3", "4", "5"];
 export const mockAdminCredentials = {
@@ -17,6 +32,10 @@ export const now = new Date().toISOString();
 
 export const domains = ["kv", "queue", "stream", "lease", "schedule", "notice", "rpc"] as const;
 export type Domain = (typeof domains)[number];
+
+export function isDomain(value: unknown): value is Domain {
+  return domains.some((domain) => domain === value);
+}
 
 export function domainUsesOperationSegment(domain: Domain) {
   return domain === "notice" || domain === "rpc" || domain === "schedule";
@@ -259,7 +278,6 @@ export const domainStats = {
     success_total: 9211,
   },
   rpc: {
-    acks_rejected_wrong_worker_total: 1,
     backpressure_rejects_total: 4,
     cancelled_total: 2,
     diagnostics: diagnostic("medium", "rpc_pending"),
@@ -534,7 +552,7 @@ export const topology = {
   },
   diagnostics,
   generated_at: now,
-  lanes: domains.map(topologyLane),
+  lanes: domains.map((domain, index) => topologyLane(domain, index)),
   session_groups: [
     {
       max_idle_seconds: 37,
@@ -621,10 +639,7 @@ export function familyMetrics(family: string) {
     generated_at: structuredMetrics.generated_at,
     samples: structuredMetricSamples
       .filter((sample) => sample.name !== "fitz_uptime_seconds")
-      .map((sample) => ({
-        ...sample,
-        labels: { ...sample.labels, family },
-      })),
+      .map((sample) => Object.assign({}, sample, { labels: { ...sample.labels, family } })),
     scope: "family" as const,
   };
 }
@@ -642,26 +657,24 @@ export function resourceCollection(realm: string, area: string, domain?: Domain)
   return {
     area,
     realm,
-    resources: resources.map((resource, index) => ({
-      ...resourceEntry(resource, index, domain),
-      area,
-      realm,
-      resource,
-    })),
+    resources: resources.map((resource, index) =>
+      Object.assign(resourceEntry(resource, index, domain), { area, realm, resource }),
+    ),
   };
 }
 
 export function queueRealm(realm: string) {
-  const queues = resourceEntries().map((entry) => ({ ...entry, realm }));
+  const queues = resourceEntries().map((entry) => Object.assign(entry, { realm }));
   return {
     ...domainStats.queue,
     area_count: areas.length,
-    areas: areas.map((area, index) => ({
-      ...resourceEntry(resources[index % resources.length], index),
-      area,
-      queue_count: resources.length,
-      realm,
-    })),
+    areas: areas.map((area, index) =>
+      Object.assign(resourceEntry(resources[index % resources.length], index), {
+        area,
+        queue_count: resources.length,
+        realm,
+      }),
+    ),
     queue_count: queues.length,
     queues,
     realm,
@@ -680,6 +693,23 @@ export function queueArea(realm: string, area: string) {
     status: "falling_behind",
   };
 }
+
+export const rpcOperationSummaries = [
+  {
+    operation: "ReconcileInvoice",
+    workers_registered: 1,
+    requests_pending: 3,
+    requests_handled_by_live_workers: 1480,
+    slowest_worker_average_latency_ms: 84.2,
+  },
+  {
+    operation: "RefreshProjection",
+    workers_registered: 0,
+    requests_pending: 1,
+    requests_handled_by_live_workers: 0,
+    slowest_worker_average_latency_ms: null,
+  },
+];
 
 export function resourceDetail(
   domain: Domain,
@@ -764,22 +794,7 @@ export function resourceDetail(
 
   return {
     area,
-    operations: [
-      {
-        operation: "ReconcileInvoice",
-        workers_registered: 1,
-        requests_pending: 3,
-        requests_handled_by_live_workers: 1480,
-        slowest_worker_average_latency_ms: 84.2,
-      },
-      {
-        operation: "RefreshProjection",
-        workers_registered: 0,
-        requests_pending: 1,
-        requests_handled_by_live_workers: 0,
-        slowest_worker_average_latency_ms: null,
-      },
-    ],
+    operations: rpcOperationSummaries,
     realm,
     resource,
     workers_registered: 1,
