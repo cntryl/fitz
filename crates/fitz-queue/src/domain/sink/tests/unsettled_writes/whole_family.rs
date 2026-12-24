@@ -252,3 +252,72 @@ fn should_give_the_first_message_to_a_worker_that_waits_on_a_new_name_in_a_close
     assert_eq!(early, None);
     assert_eq!(waited_for(&worker, false), Some(vec!["first".to_string()]));
 }
+
+/// The work of one sweep does not grow with the number of waiting workers.
+#[test]
+fn should_visit_one_batch_of_due_queues_in_the_sweep_after_an_opening() {
+    // Arrange
+    let store = crate::testkit::create_test_engine_with_cfs(vec![1]);
+    let earlier = Bench::on(store.clone());
+    let producer = earlier.client(2);
+    for queue in 0..3 * LIMIT {
+        let route = format!("queue://acme/due/q{queue}");
+        let request = encode_queue_send_with_delay(&route, b"delayed", 2);
+        earlier.call(&producer, ENQUEUE, request);
+    }
+    let bench = Bench::on(store);
+    let (client, worker) = (bench.client(3), bench.client(4));
+    close_queues(&bench, &client, LIMIT + 1);
+    for _ in 0..8 {
+        bench.wait_for_job(&worker, ANY, 300);
+    }
+    std::thread::sleep(Duration::from_millis(2_100));
+    let due = bench.sink.counts().delayed;
+    bench.late_writes().recover();
+    bench.settle();
+    let after_the_opening = bench.sink.counts().delayed;
+
+    // Act
+    bench.sweep(1);
+
+    // Assert
+    assert_eq!((due, after_the_opening), (3 * LIMIT, 2 * LIMIT));
+    assert_eq!(bench.sink.counts().delayed, LIMIT);
+}
+
+/// Each scan compares the names of all ready queues, so many scans take turns.
+#[test]
+fn should_spread_the_scans_of_many_waiting_workers_over_several_sweeps() {
+    // Arrange
+    let bench = Bench::new();
+    let client = bench.client_with_inbox(2, 4_096);
+    for queue in 0..1_024 {
+        let route = format!("queue://acme/other/q{queue}");
+        bench.enqueue(&client, &route, "other").expect("ENQUEUE");
+    }
+    close_queues(&bench, &client, LIMIT + 1);
+    let workers: Vec<_> = (0..8).map(|index| bench.client(10 + index)).collect();
+    for index in 0..127 {
+        bench.wait_for_job(
+            &workers[index / 16],
+            &format!("queue://none/a{index}/*"),
+            300,
+        );
+    }
+    bench.wait_for_job(&workers[7], "queue://acme/many/*", 300);
+    bench.late_writes().recover();
+    bench.settle();
+
+    // Act
+    let unfinished = [1, 1, 1].map(|sweeps| {
+        bench.sweep(sweeps);
+        bench.sink.inspect_family_for_tests(bench.family, |state| {
+            state.reservation_book.unfinished_scan_count()
+        })
+    });
+
+    // Assert
+    assert!(unfinished[0] >= 63, "{unfinished:?}");
+    assert_eq!(unfinished[2], 0, "{unfinished:?}");
+    assert_eq!(workers[7].frames().len(), 1);
+}

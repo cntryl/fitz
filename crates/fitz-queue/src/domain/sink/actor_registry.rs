@@ -2,6 +2,7 @@
 //! bounded idle-sweep rotation.
 
 use super::availability::{Availability, Listing};
+use super::load_retries::LoadRetries;
 use super::model::{WarmQueueActor, QUEUE_LOAD_RETRY_INTERVAL};
 use super::stored_ages::StoredAges;
 use crate::domain::actor::recovery_store::QueueStore;
@@ -12,7 +13,7 @@ use crate::utils::idempotency::DedupStore;
 use std::collections::{HashMap, VecDeque};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub(super) struct QueueActorRegistry {
@@ -23,6 +24,7 @@ pub(super) struct QueueActorRegistry {
     stored_ages: StoredAges,
     pub(super) availability: Availability,
     idle_sweep_keys: VecDeque<Arc<QueueKey>>,
+    load_retries: LoadRetries,
 }
 
 /// Why a queue cannot be used.
@@ -115,9 +117,9 @@ impl QueueActorRegistry {
             return Ok(operation(&mut actor.actor));
         }
 
-        let actor = self
-            .load(key, store, dedup_store)
-            .inspect_err(|_| self.retry_load_later(key))?;
+        let actor = self.load(key, store, dedup_store).inspect_err(|_| {
+            self.relist_due(key, Instant::now() + QUEUE_LOAD_RETRY_INTERVAL);
+        })?;
         self.insert(key, actor);
         let mut actor = self
             .get_mut(key)
@@ -176,6 +178,7 @@ impl QueueActorRegistry {
             .closed
             .settled(store.settled_writes(), now);
         for key in &settled {
+            let started = Instant::now();
             if let Err(error) = self.open(key, store, dedup_store) {
                 tracing::error!(
                     domain = "queue",
@@ -183,9 +186,10 @@ impl QueueActorRegistry {
                     error_reason = %error,
                     "Failed to read a queue again after an unconfirmed write"
                 );
-                self.availability
-                    .closed
-                    .retry_at(key, now + QUEUE_LOAD_RETRY_INTERVAL);
+                let retry_at = self
+                    .load_retries
+                    .schedule(Instant::now(), started.elapsed());
+                self.availability.closed.retry_at(key, retry_at);
             }
         }
         !settled.is_empty()
@@ -250,15 +254,20 @@ impl QueueActorRegistry {
         );
     }
 
-    fn retry_load_later(&mut self, key: &QueueKey) {
+    /// The due work of this queue could not be done, because reading it failed
+    /// after `took`.
+    pub(super) fn retry_due_work_later(&mut self, key: &QueueKey, took: Duration) {
+        let retry_at = self.load_retries.schedule(Instant::now(), took);
+        self.relist_due(key, retry_at);
+    }
+
+    fn relist_due(&mut self, key: &QueueKey, at: Instant) {
         let Some((key, mut stored)) = self.stored.remove_entry(key) else {
             return;
         };
         self.availability.unlist_due(&key, &mut stored.listing);
         if !self.availability.closed.contains(&key) {
-            let retry_at = Instant::now() + QUEUE_LOAD_RETRY_INTERVAL;
-            self.availability
-                .list_due(&key, &mut stored.listing, retry_at);
+            self.availability.list_due(&key, &mut stored.listing, at);
         }
         self.stored.insert(key, stored);
     }

@@ -69,6 +69,12 @@ impl ReservationBook {
     }
 
     #[cfg(test)]
+    pub(super) fn unfinished_scan_count(&self) -> usize {
+        let pending = self.pending_reserves.iter();
+        pending.filter(|pending| pending.scan_unfinished).count()
+    }
+
+    #[cfg(test)]
     pub(super) fn pending_count(&self) -> usize {
         self.pending_reserves.len()
     }

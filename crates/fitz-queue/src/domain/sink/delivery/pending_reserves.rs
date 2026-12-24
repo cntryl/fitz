@@ -8,6 +8,9 @@ use crate::domain::QueueKey;
 use std::collections::VecDeque;
 use std::time::Instant;
 
+/// Names that the scans of one sweep compare. The last scan can take more.
+const MAX_NAMES_PER_SWEEP: usize = 65_536;
+
 impl QueueFamilyState {
     /// Offer the messages of one queue to the requests that wait for it, first
     /// come first served. Only this queue is tried, so the cost does not depend
@@ -50,15 +53,27 @@ impl QueueFamilyState {
     }
 
     /// End waits whose time is up, and let requests go on that have not looked
-    /// at all of their queues. At most one scan reaches its limit again.
+    /// at all of their queues. Wildcards compare the names of all ready queues,
+    /// so they take turns over several sweeps. An exact route is one queue.
     pub(in crate::domain::sink) fn sweep_pending_reserves_at(&mut self, now: Instant) {
-        let mut limit_reached = false;
+        let mut names_left = MAX_NAMES_PER_SWEEP;
         self.retry_pending_reserves(now, |state, pending| {
-            if !pending.scan_unfinished || limit_reached {
+            if !pending.scan_unfinished {
                 return None;
             }
+            if matches!(pending.request.selector, ReserveSelector::Queue(_)) {
+                return Some(state.reserve(&pending.request));
+            }
+            if names_left == 0 {
+                return None;
+            }
+            let ready = state.actor_registry.availability.ready_count();
             let outcome = state.reserve(&pending.request);
-            limit_reached = outcome.scan_unfinished;
+            names_left = if outcome.scan_unfinished {
+                0
+            } else {
+                names_left.saturating_sub(ready)
+            };
             Some(outcome)
         });
     }

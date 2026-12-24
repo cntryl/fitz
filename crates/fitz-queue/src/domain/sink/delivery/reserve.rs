@@ -4,7 +4,9 @@ use super::{QueueFamilyState, QueueOpKind};
 use crate::domain::protocol::{
     RECEIVED_RESPONSE_HEADER_BYTES, RESERVED_MESSAGE_WIRE_OVERHEAD_BYTES,
 };
-use crate::domain::sink::model::{PendingQueueReserve, ReserveRequest, ReserveSelector};
+use crate::domain::sink::model::{
+    PendingQueueReserve, ReserveRequest, ReserveSelector, QUEUE_DUE_BATCH_SIZE,
+};
 use crate::domain::sink::wakeups::queue_route;
 use crate::domain::{QueueActor, QueueKey, QueueResponse};
 use fitz_core::runtime::routing::{Route, RouteFamily};
@@ -108,6 +110,11 @@ impl QueueFamilyState {
                 return;
             }
         };
+        if matches!(request.selector, ReserveSelector::Pattern(_)) {
+            // A delayed message or a lease can have come due since the last
+            // sweep. Requests that wait leave this to the sweeps.
+            self.run_due_queues(Instant::now(), QUEUE_DUE_BATCH_SIZE);
+        }
         let outcome = self.reserve(&request);
         if let (true, ReserveSelector::Queue(key)) = (outcome.is_empty(), &request.selector) {
             self.actor_registry.announce_next_arrival(key);

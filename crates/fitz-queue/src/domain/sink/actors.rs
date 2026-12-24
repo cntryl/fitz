@@ -347,6 +347,7 @@ impl QueueFamilyState {
             .actor_registry
             .get_mut(key)
             .map(|mut warm_actor| warm_actor.actor.process_due_work());
+        let started = Instant::now();
         let changed = match warm {
             Some(changed) => changed,
             None => match self.with_actor(key, QueueActor::process_due_work) {
@@ -357,6 +358,8 @@ impl QueueFamilyState {
                         error_reason = %error,
                         "Failed to load a queue with due messages"
                     );
+                    self.actor_registry
+                        .retry_due_work_later(key, started.elapsed());
                     return false;
                 }
             },
