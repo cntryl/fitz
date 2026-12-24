@@ -14,8 +14,8 @@ export function createSignInMutation() {
 }
 
 export function createSignOutMutation() {
-  return createMutation<undefined, SignOutResult>({
-    action: async (_input, { signal }) => {
+  return createMutation<void, SignOutResult>({
+    action: (_input, { signal }) => {
       return sessionService.signOut({ signal });
     },
     affects: () => [SESSION_QUERY_PREFIX],

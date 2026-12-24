@@ -12,25 +12,25 @@ import { formatUnknownError } from "@/shared/errors/format";
 import { AppApiError } from "@/shared/errors/api";
 
 export interface QueryStateProps {
-  class?: string;
-  description: string;
-  title?: string;
+  readonly class?: string;
+  readonly description: string;
+  readonly title?: string;
 }
 
 export interface QueryErrorStateProps {
-  class?: string;
-  error: unknown;
-  onRetry?: () => void;
-  retryLabel?: string;
-  title?: string;
+  readonly class?: string;
+  readonly error: unknown;
+  readonly onRetry?: () => void;
+  readonly retryLabel?: string;
+  readonly title?: string;
 }
 
 function QueryStateCard({
   children,
   className = "domain-state",
 }: {
-  children?: unknown;
-  className?: string;
+  readonly children?: unknown;
+  readonly className?: string;
 }) {
   return (
     <div class={className}>
@@ -44,7 +44,7 @@ function QueryStateCard({
 export function QueryLoadingState({
   description,
   ...skeleton
-}: { description: string } & QuerySkeletonProps) {
+}: { readonly description: string } & QuerySkeletonProps) {
   return (
     <div>
       <VisuallyHidden role="status">{description}</VisuallyHidden>

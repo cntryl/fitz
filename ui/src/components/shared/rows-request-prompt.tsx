@@ -2,9 +2,9 @@ import { Link } from "@askrjs/askr/router";
 import { Button } from "@askrjs/themes/components";
 
 export interface RowsRequestPromptProps {
-  description: string;
-  href: string;
-  label: string;
+  readonly description: string;
+  readonly href: string;
+  readonly label: string;
 }
 
 /** Stands in for a data-row table until the operator explicitly asks to load it. */

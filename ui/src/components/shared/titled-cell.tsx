@@ -1,8 +1,9 @@
+import { hasText } from "@/shared/present";
 export interface TitledCellProps {
-  children: unknown;
-  subtitle?: string | null;
+  readonly children: unknown;
+  readonly subtitle?: string | null;
   /** Full text on hover when the title is clamped. */
-  title?: string;
+  readonly title?: string;
 }
 
 /**
@@ -15,7 +16,7 @@ export default function TitledCell({ children, subtitle, title }: TitledCellProp
       <span class="titled-cell-title" title={title}>
         {children}
       </span>
-      {subtitle ? <span class="titled-cell-subtitle">{subtitle}</span> : null}
+      {hasText(subtitle) ? <span class="titled-cell-subtitle">{subtitle}</span> : null}
     </span>
   );
 }

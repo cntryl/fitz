@@ -1,4 +1,6 @@
 import type { RouteSnapshot } from "@askrjs/askr/router";
+import { hasText } from "@/shared/present";
+import type { DeepReadonly } from "@/shared/types";
 
 function decodeOnce(segment: string) {
   try {
@@ -15,15 +17,15 @@ function decodeOnce(segment: string) {
  * encoded and writes it in upper case, so `%2f` and `%2F` arrive the same.
  */
 export function routeNames(
-  route: Pick<RouteSnapshot, "matches" | "params" | "path">,
+  route: DeepReadonly<Pick<RouteSnapshot, "matches" | "params" | "path">>,
 ): RouteSnapshot["params"] {
   const segments = route.path.split("/");
-  const pattern = route.matches[route.matches.length - 1]?.path.split("/") ?? [];
+  const pattern = route.matches.at(-1)?.path.split("/") ?? [];
   const names: Record<string, string> = { ...route.params };
 
   pattern.forEach((part, index) => {
-    const name = /^\{(.+)\}$/.exec(part)?.[1];
-    if (name && name in names) names[name] = decodeOnce(segments[index]!);
+    const name = /^\{(.+)\}$/u.exec(part)?.[1];
+    if (hasText(name) && name in names) names[name] = decodeOnce(segments[index]);
   });
 
   return names;

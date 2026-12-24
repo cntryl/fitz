@@ -1,18 +1,19 @@
 import { Link } from "@askrjs/askr/router";
 import { For, Show } from "@askrjs/askr/control";
 import { Button } from "@askrjs/themes/components";
+import { hasText } from "@/shared/present";
 
 export interface PageActionItem {
-  href?: string;
-  label: string;
-  onPress?: () => void;
-  variant?: "primary" | "outline" | "ghost";
+  readonly href?: string;
+  readonly label: string;
+  readonly onPress?: () => void;
+  readonly variant?: "primary" | "outline" | "ghost";
 }
 
 export interface PageActionBarProps {
-  actions: readonly PageActionItem[];
-  description?: string;
-  label?: string;
+  readonly actions: readonly PageActionItem[];
+  readonly description?: string;
+  readonly label?: string;
 }
 
 export default function PageActionBar({
@@ -23,12 +24,12 @@ export default function PageActionBar({
   return (
     <Show when={actions.length > 0 || Boolean(description)}>
       <section class="page-action-bar" aria-label={label}>
-        {description ? <p>{description}</p> : null}
+        {hasText(description) ? <p>{description}</p> : null}
         <Show when={actions.length > 0}>
           <div class="page-action-bar-actions">
             <For each={actions} by={(action) => `${action.label}:${action.href ?? "button"}`}>
               {(action) =>
-                action.href ? (
+                hasText(action.href) ? (
                   <Link class="page-action-link" href={action.href}>
                     {action.label}
                   </Link>
@@ -36,7 +37,7 @@ export default function PageActionBar({
                   <Button
                     type="button"
                     variant={action.variant ?? "outline"}
-                    onPress={action.onPress ?? (() => undefined)}
+                    onPress={action.onPress ?? (() => {})}
                   >
                     {action.label}
                   </Button>

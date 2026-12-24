@@ -26,15 +26,16 @@ import { formatNumber } from "@/shared/format";
 import { createNoticeOperationRowsQuery } from "@/features/notice/notice-query";
 import type { NoticeDeliveryRow, NoticeDeliveryRows } from "@/features/notice/notice-models";
 import { routeNames } from "@/shared/navigation/route-names";
+import { hasText, isPresent } from "@/shared/present";
 
-function countObservedSubscribers(deliveries: NoticeDeliveryRow[]) {
+function countObservedSubscribers(deliveries: readonly NoticeDeliveryRow[]) {
   return new Set(
     deliveries.map((row) => `${row.subscriptionId ?? "session"}:${row.sessionId ?? "session"}`),
   ).size;
 }
 
 function parseLimit(value: string | null) {
-  if (!value) return 50;
+  if (!hasText(value)) return 50;
 
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return 50;
@@ -42,7 +43,7 @@ function parseLimit(value: string | null) {
   return Math.max(1, Math.min(200, Math.floor(parsed)));
 }
 
-function NoticeDeliveryList(props: { rows: NoticeDeliveryRows["observations"] }) {
+function NoticeDeliveryList(props: { readonly rows: NoticeDeliveryRows["observations"] }) {
   return (
     <ItemGroup
       as="ul"
@@ -65,11 +66,11 @@ function NoticeDeliveryList(props: { rows: NoticeDeliveryRows["observations"] })
               </ItemTitle>
               <ItemDescription>
                 <Block direction="row" gap="md" wrap>
-                  {observation.subscriptionId == null ? null : (
+                  {isPresent(observation.subscriptionId) ? (
                     <Text as="span" font="mono" numeric="tabular" size="sm" tone="muted">
                       Subscription: {formatNumber(observation.subscriptionId)}
                     </Text>
-                  )}
+                  ) : null}
                 </Block>
               </ItemDescription>
             </ItemContent>
@@ -82,6 +83,60 @@ function NoticeDeliveryList(props: { rows: NoticeDeliveryRows["observations"] })
         )}
       </For>
     </ItemGroup>
+  );
+}
+
+function renderDeliveryEvidence(loaded: Readonly<NoticeDeliveryRows>, refreshing: boolean) {
+  const deliveries = loaded.observations;
+  const observedSubscribers = countObservedSubscribers(deliveries);
+  const publishesPerMinute = deliveries.reduce(
+    (maximum, row) => Math.max(maximum, row.publishesPerMinute),
+    0,
+  );
+
+  return (
+    <Block direction="column" gap="sm">
+      <Show when={refreshing}>
+        <QueryRefreshingState description="Refreshing notice operation deliveries..." />
+      </Show>
+
+      <DomainFacts
+        id="notice-operation-facts"
+        title="Current route"
+        items={[
+          { label: "Subscribers observed", value: formatNumber(observedSubscribers) },
+          {
+            label: "Publishes/min",
+            value: deliveries.length === 0 ? "--" : formatNumber(publishesPerMinute),
+          },
+          {
+            label: "Delivery rows",
+            value: `${deliveries.length}${loaded.observationsReturned >= loaded.limit ? ` (limit ${loaded.limit})` : ""}`,
+            title: "Bounded live observations, not delivery history.",
+          },
+        ]}
+      />
+
+      <DomainDataSection
+        id="notice-delivery-evidence"
+        title="Delivery evidence"
+        actions={
+          loaded.observationsReturned >= loaded.limit ? (
+            <Badge variant="warning">Observation sample reached {loaded.limit}</Badge>
+          ) : undefined
+        }
+      >
+        <Show
+          when={loaded.observations.length === 0}
+          fallback={<NoticeDeliveryList rows={loaded.observations} />}
+        >
+          <QueryCompactEmptyState
+            title="No delivery evidence"
+            description="No matching notice deliveries are currently visible."
+          />
+        </Show>
+      </DomainDataSection>
+    </Block>
   );
 }
 
@@ -99,12 +154,6 @@ export default function NoticeOperationPage() {
   });
 
   const data = rowsQuery.data;
-  const deliveries = data?.observations ?? [];
-  const observedSubscribers = countObservedSubscribers(deliveries);
-  const publishesPerMinute = deliveries.reduce(
-    (maximum, row) => Math.max(maximum, row.publishesPerMinute),
-    0,
-  );
   return (
     <DomainPageFrame>
       <Block direction="column" gap="sm">
@@ -117,7 +166,7 @@ export default function NoticeOperationPage() {
             busy: rowsQuery.refreshing,
             disabled: rowsQuery.refreshing,
             label: "Refresh operation deliveries",
-            onPress: () => rowsQuery.refresh(),
+            onPress: () => void rowsQuery.refresh(),
           }}
           status={queryHeaderStatus(rowsQuery)}
         />
@@ -132,56 +181,11 @@ export default function NoticeOperationPage() {
           <QueryErrorState
             title="Unable to load notice operation deliveries"
             error={rowsQuery.error}
-            onRetry={() => rowsQuery.refresh()}
+            onRetry={() => void rowsQuery.refresh()}
           />
         </Show>
 
-        <Show when={data}>
-          {(data) => (
-            <Block direction="column" gap="sm">
-              <Show when={rowsQuery.refreshing}>
-                <QueryRefreshingState description="Refreshing notice operation deliveries..." />
-              </Show>
-
-              <DomainFacts
-                id="notice-operation-facts"
-                title="Current route"
-                items={[
-                  { label: "Subscribers observed", value: formatNumber(observedSubscribers) },
-                  {
-                    label: "Publishes/min",
-                    value: deliveries.length === 0 ? "--" : formatNumber(publishesPerMinute),
-                  },
-                  {
-                    label: "Delivery rows",
-                    value: `${deliveries.length}${data.observationsReturned >= data.limit ? ` (limit ${data.limit})` : ""}`,
-                    title: "Bounded live observations, not delivery history.",
-                  },
-                ]}
-              />
-
-              <DomainDataSection
-                id="notice-delivery-evidence"
-                title="Delivery evidence"
-                actions={
-                  data.observationsReturned >= data.limit ? (
-                    <Badge variant="warning">Observation sample reached {data.limit}</Badge>
-                  ) : undefined
-                }
-              >
-                <Show
-                  when={data.observations.length === 0}
-                  fallback={<NoticeDeliveryList rows={data.observations} />}
-                >
-                  <QueryCompactEmptyState
-                    title="No delivery evidence"
-                    description="No matching notice deliveries are currently visible."
-                  />
-                </Show>
-              </DomainDataSection>
-            </Block>
-          )}
-        </Show>
+        <Show when={data}>{(loaded) => renderDeliveryEvidence(loaded, rowsQuery.refreshing)}</Show>
       </Block>
     </DomainPageFrame>
   );

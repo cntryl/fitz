@@ -2,12 +2,12 @@ import { mockFitzResponse } from "./mock-api/responses.ts";
 
 export { mockFitzResponse };
 
-type MockRequest = {
+type MockRequest = Readonly<{
   method?: string;
   url?: string;
   on(event: "data", listener: (chunk: unknown) => void): void;
   on(event: "end" | "error", listener: () => void): void;
-};
+}>;
 
 type MockServerResponse = {
   end(body?: string): void;
@@ -15,8 +15,23 @@ type MockServerResponse = {
   statusCode: number;
 };
 
+type MockServer = Readonly<{
+  config: Readonly<{ logger: Readonly<{ info(message: string): void }> }>;
+  middlewares: Readonly<{
+    use(
+      handler: (
+        request: MockRequest,
+        response: Readonly<MockServerResponse>,
+        next: () => void,
+      ) => void,
+    ): void;
+  }>;
+}>;
+
 function sendMockResponse(
-  mock: ReturnType<typeof mockFitzResponse>,
+  mock: Readonly<ReturnType<typeof mockFitzResponse>>,
+  // The server takes the status only as a property that is written here.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types
   response: MockServerResponse,
   next: () => void,
 ) {
@@ -35,14 +50,7 @@ function sendMockResponse(
 export function fitzMockApiPlugin() {
   return {
     name: "fitz-mock-api",
-    configureServer(server: {
-      config: { logger: { info(message: string): void } };
-      middlewares: {
-        use(
-          handler: (request: MockRequest, response: MockServerResponse, next: () => void) => void,
-        ): void;
-      };
-    }) {
+    configureServer(server: MockServer) {
       server.config.logger.info("Fitz Vite mock API enabled");
       server.middlewares.use((request, response, next) => {
         if (request.method === "POST" && request.url?.split("?")[0] === "/api/v1/session") {

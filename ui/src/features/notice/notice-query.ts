@@ -86,11 +86,11 @@ const noticeAreaQuery = defineQuery<
 });
 
 interface NoticeResourceRowsQueryInput {
-  area: string;
-  family: string;
-  limit: number;
-  realm: string;
-  resource: string;
+  readonly area: string;
+  readonly family: string;
+  readonly limit: number;
+  readonly realm: string;
+  readonly resource: string;
 }
 
 const noticeResourceRowsQuery = defineQuery<
@@ -107,7 +107,7 @@ const noticeResourceRowsQuery = defineQuery<
 });
 
 interface NoticeOperationRowsQueryInput extends NoticeResourceRowsQueryInput {
-  operation: string;
+  readonly operation: string;
 }
 
 const noticeOperationRowsQuery = defineQuery<NoticeOperationRowsQueryInput, NoticeDeliveryRows>({
@@ -133,10 +133,10 @@ export function createNoticeAreaQuery(realm: string, area: string) {
 }
 
 export function createNoticeResourceRowsQuery(request: {
-  realm: string;
-  area: string;
-  resource: string;
-  limit?: number;
+  readonly realm: string;
+  readonly area: string;
+  readonly resource: string;
+  readonly limit?: number;
 }) {
   const limit = request.limit ?? 50;
   return createQuery(noticeResourceRowsQuery, {
@@ -147,11 +147,11 @@ export function createNoticeResourceRowsQuery(request: {
 }
 
 export function createNoticeOperationRowsQuery(request: {
-  realm: string;
-  area: string;
-  resource: string;
-  operation: string;
-  limit?: number;
+  readonly realm: string;
+  readonly area: string;
+  readonly resource: string;
+  readonly operation: string;
+  readonly limit?: number;
 }) {
   const limit = request.limit ?? 50;
   return createQuery(noticeOperationRowsQuery, {

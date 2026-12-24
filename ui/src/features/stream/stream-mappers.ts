@@ -1,13 +1,14 @@
 import type { RealmEntry, StreamStats } from "@/adapters";
 import type { StreamOverview, StreamRealmSummary, StreamStatsSummary } from "./stream-models";
+import type { DeepReadonly } from "@/shared/types";
 
-export function mapStreamRealm(dto: RealmEntry): StreamRealmSummary {
+export function mapStreamRealm(dto: Readonly<RealmEntry>): StreamRealmSummary {
   return {
     realm: dto.realm,
   };
 }
 
-export function mapStreamStats(dto: StreamStats): StreamStatsSummary {
+export function mapStreamStats(dto: DeepReadonly<StreamStats>): StreamStatsSummary {
   return {
     eventsTotal: dto.events_total,
     operationsPerSecond: dto.operations_per_second,
@@ -22,9 +23,12 @@ export function mapStreamStats(dto: StreamStats): StreamStatsSummary {
   };
 }
 
-export function mapStreamOverview(realms: RealmEntry[], stats: StreamStats): StreamOverview {
+export function mapStreamOverview(
+  realms: DeepReadonly<readonly RealmEntry[]>,
+  stats: DeepReadonly<StreamStats>,
+): StreamOverview {
   return {
-    realms: realms.map(mapStreamRealm),
+    realms: realms.map((dto) => mapStreamRealm(dto)),
     stats: mapStreamStats(stats),
   };
 }

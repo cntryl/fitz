@@ -1,25 +1,26 @@
 import { defineScope, readScope } from "@askrjs/askr";
 import type { SessionState } from "@/features/session/session-models";
+import { isPresent } from "@/shared/present";
 
 const unselectedRouteFamilyId = "";
-const routeFamilyPattern = /^\d+$/;
+const routeFamilyPattern = /^\d+$/u;
 
 export interface RouteFamilyOption {
-  description: string;
-  id: string;
-  label: string;
+  readonly description: string;
+  readonly id: string;
+  readonly label: string;
 }
 
 export type RouteFamilyLoadState = "loading" | "error" | "empty" | "ready";
 
 export interface OperatorScopeSnapshot {
-  retryRouteFamilies: () => void;
-  routeFamilies: RouteFamilyOption[];
-  routeFamilyError: unknown;
-  routeFamilyState: RouteFamilyLoadState;
-  routeFamiliesWildcard: boolean;
-  selectedRouteFamily: RouteFamilyOption;
-  selectedRouteFamilyId: string;
+  readonly retryRouteFamilies: () => void;
+  readonly routeFamilies: readonly RouteFamilyOption[];
+  readonly routeFamilyError: unknown;
+  readonly routeFamilyState: RouteFamilyLoadState;
+  readonly routeFamiliesWildcard: boolean;
+  readonly selectedRouteFamily: RouteFamilyOption;
+  readonly selectedRouteFamilyId: string;
 }
 
 const unselectedRouteFamily: RouteFamilyOption = {
@@ -42,7 +43,7 @@ function optionFromSessionRouteFamily(routeFamily: string, openAccess: boolean):
   };
 }
 
-function uniqueOptions(options: RouteFamilyOption[]) {
+function uniqueOptions(options: readonly RouteFamilyOption[]) {
   const seen = new Set<string>();
 
   return options.filter((option) => {
@@ -64,9 +65,9 @@ export function createOperatorScopeSnapshot(
   session: SessionState | null | undefined,
   selectedRouteFamilyId: string,
   load: {
-    error?: unknown;
-    loading?: boolean;
-    retry?: () => void;
+    readonly error?: unknown;
+    readonly loading?: boolean;
+    readonly retry?: () => void;
   } = {},
 ): OperatorScopeSnapshot {
   const openAccess = session?.authRequired === false;
@@ -79,10 +80,16 @@ export function createOperatorScopeSnapshot(
   const selectedRouteFamily =
     routeFamilies.find((option) => option.id === selectedRouteFamilyId) ?? unselectedRouteFamily;
   const routeFamilyState: RouteFamilyLoadState =
-    routeFamilies.length > 0 ? "ready" : load.loading ? "loading" : load.error ? "error" : "empty";
+    routeFamilies.length > 0
+      ? "ready"
+      : load.loading === true
+        ? "loading"
+        : isPresent(load.error)
+          ? "error"
+          : "empty";
 
   return {
-    retryRouteFamilies: load.retry ?? (() => undefined),
+    retryRouteFamilies: load.retry ?? (() => {}),
     routeFamilies,
     routeFamilyError: load.error ?? null,
     routeFamilyState,
@@ -93,7 +100,7 @@ export function createOperatorScopeSnapshot(
 }
 
 const defaultOperatorScope: OperatorScopeSnapshot = {
-  retryRouteFamilies: () => undefined,
+  retryRouteFamilies: () => {},
   routeFamilies: [],
   routeFamilyError: null,
   routeFamilyState: "empty",

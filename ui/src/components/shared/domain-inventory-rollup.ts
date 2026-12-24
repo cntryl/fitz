@@ -1,4 +1,6 @@
 import type { ResourceInventoryResource } from "@/features/resource/resource-models";
+import { hasText } from "@/shared/present";
+import type { Mutable } from "@/shared/types";
 
 /**
  * Any row a domain metric column can read. Resource rows carry their own values;
@@ -8,15 +10,15 @@ import type { ResourceInventoryResource } from "@/features/resource/resource-mod
 export type DomainMetricRow = Partial<ResourceInventoryResource>;
 
 export interface DomainScopeRow extends DomainMetricRow {
-  area?: string;
-  areaCount?: number;
-  realm: string;
-  resourceCount: number;
+  readonly area?: string;
+  readonly areaCount?: number;
+  readonly realm: string;
+  readonly resourceCount: number;
 }
 
 export interface DomainRealmScope {
-  areas: readonly { area: string }[];
-  realm: string;
+  readonly areas: readonly { readonly area: string }[];
+  readonly realm: string;
 }
 
 type NumericField = {
@@ -79,7 +81,7 @@ function earliestNextRun(rows: readonly DomainMetricRow[]) {
     if (!("nextRun" in row)) continue;
     reported = true;
 
-    const parsed = row.nextRun ? Date.parse(row.nextRun) : Number.NaN;
+    const parsed = hasText(row.nextRun) ? Date.parse(row.nextRun) : Number.NaN;
     if (!Number.isNaN(parsed) && parsed < earliestMs) {
       earliestMs = parsed;
       earliest = row.nextRun ?? null;
@@ -94,7 +96,7 @@ function earliestNextRun(rows: readonly DomainMetricRow[]) {
  * child reported it, so a domain that reports no metrics still renders no columns.
  */
 export function aggregateDomainMetricRows(rows: readonly DomainMetricRow[]): DomainMetricRow {
-  const rollup: DomainMetricRow = {};
+  const rollup: Mutable<DomainMetricRow> = {};
 
   for (const field of SUM_FIELDS) {
     let total = 0;
@@ -151,8 +153,8 @@ function groupBy<Row>(rows: readonly Row[], key: (row: Row) => string) {
   return groups;
 }
 
-export function realmRollupRows<Row extends DomainMetricRow & { area: string; realm: string }>(
-  rows: readonly Row[],
+export function realmRollupRows(
+  rows: readonly (DomainMetricRow & { readonly area: string; readonly realm: string })[],
   realms?: readonly DomainRealmScope[],
 ): DomainScopeRow[] {
   const rowsByRealm = groupBy(rows, (row) => row.realm);
@@ -166,18 +168,17 @@ export function realmRollupRows<Row extends DomainMetricRow & { area: string; re
   return scopes.map(({ areas, realm }) => {
     const realmRows = rowsByRealm.get(realm) ?? [];
 
-    return {
-      ...aggregateDomainMetricRows(realmRows),
+    return Object.assign(aggregateDomainMetricRows(realmRows), {
       areaCount: areas.length,
       realm,
       resourceCount: realmRows.length,
-    };
+    });
   });
 }
 
-export function areaRollupRows<Row extends DomainMetricRow & { area: string; realm: string }>(
-  rows: readonly Row[],
-  areas?: readonly { area: string }[],
+export function areaRollupRows(
+  rows: readonly (DomainMetricRow & { readonly area: string; readonly realm: string })[],
+  areas?: readonly { readonly area: string }[],
   realm?: string,
 ): DomainScopeRow[] {
   const rowsByArea = groupBy(rows, (row) => row.area);
@@ -186,11 +187,10 @@ export function areaRollupRows<Row extends DomainMetricRow & { area: string; rea
   return scopes.map(({ area }) => {
     const areaRows = rowsByArea.get(area) ?? [];
 
-    return {
-      ...aggregateDomainMetricRows(areaRows),
+    return Object.assign(aggregateDomainMetricRows(areaRows), {
       area,
       realm: realm ?? areaRows[0]?.realm ?? "",
       resourceCount: areaRows.length,
-    };
+    });
   });
 }

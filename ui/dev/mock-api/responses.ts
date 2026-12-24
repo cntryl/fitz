@@ -8,10 +8,11 @@ import {
   diagnostic,
   diagnostics,
   domainStats,
-  domains,
   empty,
   fitzRoute,
   globalStats,
+  isDomain,
+  isJsonObject,
   json,
   kvByte,
   familyMetrics,
@@ -26,6 +27,7 @@ import {
   resources,
   routeFamilies,
   routeFamilyFrom,
+  rpcOperationSummaries,
   sessions,
   structuredMetrics,
   text,
@@ -34,99 +36,13 @@ import {
 } from "./fixtures.ts";
 import { applyFamilyScenario } from "./scenarios.ts";
 
-export function domainResponse(
-  familyValue: string,
-  domain: Domain,
-  rest: string[],
-  query: URLSearchParams,
+type ResourcePath = Readonly<{ area: string; family: number; realm: string; resource: string }>;
+
+function kvEntriesResponse(
+  view: string,
+  { area, family, realm, resource }: ResourcePath,
 ): MockResponse | null {
-  const family = routeFamilyFrom(familyValue);
-
-  if (rest[0] === "stats") return json(domainStats[domain]);
-  if (rest[0] === "deliveries") return json(noticeDeliveries(family));
-  if (rest[0] === "calls") return json(rpcCalls(family));
-  if (rest[0] === "pending") return json({ requests: rpcPending(family) });
-  if (rest[0] === "search") return json(leaseSearch(family));
-  if (rest[0] === "missed") return json(scheduleMissed(family));
-  if (domain === "kv" && rest[0] === "inventory") {
-    const realm = query.get("realm");
-    const area = query.get("area");
-    const after = query.get("after");
-    const limit = Number(query.get("limit") || 50);
-    const entries =
-      realm && area
-        ? resources.map((resource) => ({
-            resource,
-            estimated_record_count: 1280,
-            estimated_storage_bytes: 65536,
-          }))
-        : (realm ? areas : realms).map((resource) => ({ resource }));
-    const remaining = entries
-      .filter((entry) => after === null || entry.resource > after)
-      .sort((left, right) => left.resource.localeCompare(right.resource));
-    return json({
-      entries: remaining.slice(0, limit),
-      next_after: remaining.length > limit ? remaining[limit - 1]?.resource : null,
-    });
-  }
-
-  if (domain === "stream" && rest[0] === "inventory") {
-    const realm = query.get("realm");
-    const area = query.get("area");
-    const after = query.get("after");
-    const entries =
-      realm && area
-        ? resources.map((name) => ({ name, committed_event_count: 384, size_bytes: 65536 }))
-        : (realm ? areas : realms).map((name) => ({ name }));
-
-    return json({
-      entries: entries.filter((entry) => after === null || entry.name > after),
-      next_after: null,
-    });
-  }
-
-  if (rest[0] !== "realms") return null;
-  if (rest.length === 1) return json({ realms: realms.map((realm) => ({ realm })) });
-
-  const realm = rest[1] ?? realms[0];
-  if (rest.length === 2) return domain === "queue" ? json(queueRealm(realm)) : json({ realm });
-  if (domain === "stream" && rest[2] === "watermarks") {
-    return json({
-      area_count: areas.length,
-      family_watermarks: routeFamilies.map((family) => ({
-        family: routeFamilyFrom(family),
-        watermark: 92000 + routeFamilyFrom(family),
-      })),
-      realm,
-      resource_count: resources.length,
-    });
-  }
-  if (rest[2] !== "areas") return null;
-  if (rest.length === 3) return json(areaCollection(realm));
-
-  const area = rest[3] ?? areas[0];
-  if (rest.length === 4)
-    return domain === "queue" ? json(queueArea(realm, area)) : json({ area, realm });
-  if (domain === "stream" && rest[4] === "watermarks") {
-    return json({
-      area,
-      family_watermarks: routeFamilies.map((family) => ({
-        family: routeFamilyFrom(family),
-        watermark: 92000 + routeFamilyFrom(family),
-      })),
-      realm,
-      resource_count: resources.length,
-    });
-  }
-  if (rest[4] !== "resources") return null;
-  if (rest.length === 5) return json(resourceCollection(realm, area, domain));
-
-  const resource = rest[5] ?? resources[0];
-  const tail = rest.slice(6);
-  if (tail.length === 0) return json(resourceDetail(domain, family, realm, area, resource));
-  if (tail[0] === "compare") return json(comparison(domain, family, realm, area, resource));
-  if (tail[0] === "events") return json(timeline(domain, family, realm, area, resource));
-  if (tail[0] === "rows") {
+  if (view === "rows") {
     return json({
       area,
       has_more: false,
@@ -142,7 +58,7 @@ export function domainResponse(
       starts_with: kvByte(""),
     });
   }
-  if (tail[0] === "value") {
+  if (view === "value") {
     return json({
       area,
       found: true,
@@ -153,7 +69,7 @@ export function domainResponse(
       value: kvByte('{"status":"queued","amount":12800}'),
     });
   }
-  if (tail[0] === "prefix") {
+  if (view === "prefix") {
     return json({
       area,
       has_more: false,
@@ -165,6 +81,121 @@ export function domainResponse(
       route_family: family,
     });
   }
+  return null;
+}
+
+/** Whether a query parameter or match was sent with a value. */
+function present(value: string | null | undefined): value is string {
+  return value !== null && value !== undefined && value !== "";
+}
+
+function kvInventory(query: Readonly<URLSearchParams>) {
+  const realm = query.get("realm");
+  const area = query.get("area");
+  const after = query.get("after");
+  const requested = query.get("limit");
+  const limit = Number(present(requested) ? requested : 50);
+  const entries =
+    present(realm) && present(area)
+      ? resources.map((resource) => ({
+          resource,
+          estimated_record_count: 1280,
+          estimated_storage_bytes: 65536,
+        }))
+      : (present(realm) ? areas : realms).map((resource) => ({ resource }));
+  const remaining = entries
+    .filter((entry) => after === null || entry.resource > after)
+    .toSorted((left, right) => left.resource.localeCompare(right.resource));
+  return json({
+    entries: remaining.slice(0, limit),
+    next_after: remaining.length > limit ? remaining[limit - 1]?.resource : null,
+  });
+}
+
+function streamInventory(query: Readonly<URLSearchParams>) {
+  const realm = query.get("realm");
+  const area = query.get("area");
+  const after = query.get("after");
+  const entries =
+    present(realm) && present(area)
+      ? resources.map((name) => ({ name, committed_event_count: 384, size_bytes: 65536 }))
+      : (present(realm) ? areas : realms).map((name) => ({ name }));
+
+  return json({
+    entries: entries.filter((entry) => after === null || entry.name > after),
+    next_after: null,
+  });
+}
+
+function familyWatermarks() {
+  return routeFamilies.map((id) => ({
+    family: routeFamilyFrom(id),
+    watermark: 92000 + routeFamilyFrom(id),
+  }));
+}
+
+export function domainResponse(
+  familyValue: string,
+  domain: Domain,
+  rest: readonly string[],
+  query: Readonly<URLSearchParams>,
+): MockResponse | null {
+  const family = routeFamilyFrom(familyValue);
+
+  if (rest[0] === "stats") return json(domainStats[domain]);
+  if (rest[0] === "deliveries") return json(noticeDeliveries(family));
+  if (rest[0] === "calls") return json(rpcCalls(family));
+  if (rest[0] === "pending") return json({ requests: rpcPending(family) });
+  if (rest[0] === "search") return json(leaseSearch(family));
+  if (rest[0] === "missed") return json(scheduleMissed(family));
+  if (domain === "kv" && rest[0] === "inventory") return kvInventory(query);
+  if (domain === "stream" && rest[0] === "inventory") return streamInventory(query);
+
+  if (rest[0] !== "realms") return null;
+  if (rest.length === 1) return json({ realms: realms.map((realm) => ({ realm })) });
+
+  const realm = rest[1] ?? realms[0];
+  if (rest.length === 2) return domain === "queue" ? json(queueRealm(realm)) : json({ realm });
+  if (domain === "stream" && rest[2] === "watermarks") {
+    return json({
+      area_count: areas.length,
+      family_watermarks: familyWatermarks(),
+      realm,
+      resource_count: resources.length,
+    });
+  }
+  if (rest[2] !== "areas") return null;
+  if (rest.length === 3) return json(areaCollection(realm));
+
+  const area = rest[3] ?? areas[0];
+  if (rest.length === 4)
+    return domain === "queue" ? json(queueArea(realm, area)) : json({ area, realm });
+  if (domain === "stream" && rest[4] === "watermarks") {
+    return json({
+      area,
+      family_watermarks: familyWatermarks(),
+      realm,
+      resource_count: resources.length,
+    });
+  }
+  if (rest[4] !== "resources") return null;
+  if (rest.length === 5) return json(resourceCollection(realm, area, domain));
+
+  const resource = rest[5] ?? resources[0];
+  return resourceResponse(domain, { area, family, realm, resource }, rest.slice(6));
+}
+
+function resourceResponse(
+  domain: Domain,
+  path: ResourcePath,
+  tail: readonly string[],
+): MockResponse | null {
+  const { area, family, realm, resource } = path;
+  if (tail.length === 0) return json(resourceDetail(domain, family, realm, area, resource));
+  if (tail[0] === "compare") return json(comparison(domain, family, realm, area, resource));
+  if (tail[0] === "events") return json(timeline(domain, family, realm, area, resource));
+  const kvResponse = kvEntriesResponse(tail[0], path);
+  if (kvResponse !== null) return kvResponse;
   if (tail[0] === "transactions")
     return json({ transactions: kvTransactions(realm, area, resource) });
   if (tail[0] === "records") return json(streamRecords(family, realm, area, resource));
@@ -172,22 +203,7 @@ export function domainResponse(
   if (tail[0] === "operations" && tail.length === 1) {
     return json({
       area,
-      operations: [
-        {
-          operation: "ReconcileInvoice",
-          workers_registered: 1,
-          requests_pending: 3,
-          requests_handled_by_live_workers: 1480,
-          slowest_worker_average_latency_ms: 84.2,
-        },
-        {
-          operation: "RefreshProjection",
-          workers_registered: 0,
-          requests_pending: 1,
-          requests_handled_by_live_workers: 0,
-          slowest_worker_average_latency_ms: null,
-        },
-      ],
+      operations: rpcOperationSummaries,
       realm,
       resource,
       workers_registered: 1,
@@ -510,7 +526,7 @@ export function scheduleExecutions(family: number, realm: string, area: string, 
   };
 }
 
-export function search(url: URL) {
+export function search(url: Readonly<URL>) {
   const query = url.searchParams.get("q") ?? "mock";
   return {
     domain: url.searchParams.get("domain"),
@@ -556,26 +572,59 @@ export function search(url: URL) {
   };
 }
 
-export function apiResponse(method: string, url: URL, requestBody?: unknown): MockResponse | null {
+function scheduleRunResponse(url: Readonly<URL>): MockResponse | null {
   const runNowMatch = url.pathname.match(
-    /^\/api\/v1\/(\d+)\/schedule\/realms\/([^/]+)\/areas\/([^/]+)\/resources\/([^/]+)\/operations\/([^/]+)\/run$/,
+    /^\/api\/v1\/(\d+)\/schedule\/realms\/([^/]+)\/areas\/([^/]+)\/resources\/([^/]+)\/operations\/([^/]+)\/run$/u,
   );
-  if (method === "POST" && runNowMatch) {
-    const [, family, realm, area, resource, operation] = runNowMatch;
-    const outcome = url.searchParams.get("outcome") ?? "handoff_accepted";
-    const accepted = outcome === "handoff_accepted" ? 1 : 0;
-    const matched = outcome === "no_live_subscriptions" ? 0 : 2;
-    return json({
-      accepted_handoffs: accepted,
-      attempted_handoffs: accepted > 0 ? 1 : matched,
-      delivery_mode: "single",
-      matched_subscriptions: matched,
-      outcome,
-      route: `schedule://${decodeURIComponent(realm)}/${decodeURIComponent(area)}/${decodeURIComponent(resource)}/${decodeURIComponent(operation)}`,
-      route_family: Number(family),
-      triggered_at: new Date().toISOString(),
-    });
+  if (runNowMatch === null) return null;
+
+  const [, family, realm, area, resource, operation] = runNowMatch;
+  const outcome = url.searchParams.get("outcome") ?? "handoff_accepted";
+  const accepted = outcome === "handoff_accepted" ? 1 : 0;
+  const matched = outcome === "no_live_subscriptions" ? 0 : 2;
+  return json({
+    accepted_handoffs: accepted,
+    attempted_handoffs: accepted > 0 ? 1 : matched,
+    delivery_mode: "single",
+    matched_subscriptions: matched,
+    outcome,
+    route: `schedule://${decodeURIComponent(realm)}/${decodeURIComponent(area)}/${decodeURIComponent(resource)}/${decodeURIComponent(operation)}`,
+    route_family: Number(family),
+    triggered_at: new Date().toISOString(),
+  });
+}
+
+function familyScopedResponse(view: string): MockResponse | null {
+  switch (view) {
+    case "sessions":
+      return json(sessions);
+    case "stats":
+      return json(globalStats);
+    case "topology":
+      return json({
+        ...topology,
+        unavailable_fields: [
+          "/broker/uptime_seconds",
+          "/broker/messages_per_second",
+          "/broker/router_backpressure_total",
+          "/broker/router_high_lane_backpressure_total",
+        ],
+      });
+    case "troubleshooting":
+      return json(diagnostics);
+    default:
+      return null;
   }
+}
+
+export function apiResponse(
+  method: string,
+  url: Readonly<URL>,
+  requestBody?: unknown,
+): MockResponse | null {
+  const runNow = method === "POST" ? scheduleRunResponse(url) : null;
+  if (runNow !== null) return runNow;
+
   if (method === "POST" && url.pathname === "/api/v1/runtime/drain") {
     return json({
       active_sessions: broker.sessions,
@@ -588,9 +637,9 @@ export function apiResponse(method: string, url: URL, requestBody?: unknown): Mo
   }
 
   if (method === "POST" && url.pathname === "/api/v1/session") {
-    const credentials = requestBody as { password?: unknown; username?: unknown } | undefined;
+    const credentials = isJsonObject(requestBody) ? requestBody : {};
     const authenticated =
-      credentials?.username === mockAdminCredentials.username &&
+      credentials.username === mockAdminCredentials.username &&
       credentials.password === mockAdminCredentials.password;
 
     return authenticated ? empty() : json({ error: "Invalid username or password" }, 401);
@@ -613,40 +662,23 @@ export function apiResponse(method: string, url: URL, requestBody?: unknown): Mo
     });
   }
   const familyScopedRoute = url.pathname.match(
-    /^\/api\/v1\/(\d+)\/(sessions|stats|topology|troubleshooting)$/,
+    /^\/api\/v1\/(\d+)\/(sessions|stats|topology|troubleshooting)$/u,
   );
-  if (familyScopedRoute) {
-    switch (familyScopedRoute[2]) {
-      case "sessions":
-        return json(sessions);
-      case "stats":
-        return json(globalStats);
-      case "topology":
-        return json({
-          ...topology,
-          unavailable_fields: [
-            "/broker/uptime_seconds",
-            "/broker/messages_per_second",
-            "/broker/router_backpressure_total",
-            "/broker/router_high_lane_backpressure_total",
-          ],
-        });
-      case "troubleshooting":
-        return json(diagnostics);
-      default:
-        return null;
-    }
-  }
+  if (familyScopedRoute) return familyScopedResponse(familyScopedRoute[2]);
+
   if (url.pathname === "/api/v1/sessions") return json(sessions);
   if (url.pathname === "/api/v1/stats") return json(globalStats);
   if (url.pathname === "/api/v1/topology") return json(topology);
   if (url.pathname === "/api/v1/troubleshooting") return json(diagnostics);
   if (url.pathname === "/api/v1/search") return json(search(url));
 
-  const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
-  const domain = parts[3] as Domain | undefined;
+  const parts = url.pathname
+    .split("/")
+    .filter(Boolean)
+    .map((part) => decodeURIComponent(part));
+  const domain = parts[3];
 
-  if (parts[0] === "api" && parts[1] === "v1" && domain && domains.includes(domain)) {
+  if (parts[0] === "api" && parts[1] === "v1" && isDomain(domain)) {
     return domainResponse(parts[2] ?? "7", domain, parts.slice(4), url.searchParams);
   }
 
@@ -662,12 +694,12 @@ export function mockFitzResponse(
   const url = new URL(requestUrl ?? "/", "http://fitz.mock");
 
   if (requestMethod === "OPTIONS") return text("", 204);
-  const concreteFamily = url.pathname.match(/^\/api\/v1\/(\d+)(?:\/|$)/)?.[1];
-  if (concreteFamily && !routeFamilies.includes(concreteFamily)) {
+  const concreteFamily = url.pathname.match(/^\/api\/v1\/(\d+)(?:\/|$)/u)?.[1];
+  if (concreteFamily !== undefined && !routeFamilies.includes(concreteFamily)) {
     return json({ error: "Route family is not provisioned" }, 404);
   }
   if (url.pathname === "/api/v1/all/metrics") return json(structuredMetrics);
-  const familyMetricsMatch = url.pathname.match(/^\/api\/v1\/(\d+)\/metrics$/);
+  const familyMetricsMatch = url.pathname.match(/^\/api\/v1\/(\d+)\/metrics$/u);
   if (familyMetricsMatch) {
     const family = routeFamilyFrom(familyMetricsMatch[1]);
     return applyFamilyScenario(json(familyMetrics(familyMetricsMatch[1])), family, url.pathname);
@@ -675,17 +707,19 @@ export function mockFitzResponse(
 
   const response = apiResponse(requestMethod, url, requestBody);
   if (response) {
-    const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
-    const pathFamily = url.pathname.match(/^\/api\/v1\/(\d+)(?:\/|$)/)?.[1];
+    const parts = url.pathname
+      .split("/")
+      .filter(Boolean)
+      .map((part) => decodeURIComponent(part));
+    const pathFamily = url.pathname.match(/^\/api\/v1\/(\d+)(?:\/|$)/u)?.[1];
     const queryFamily =
       url.pathname === "/api/v1/search" ? url.searchParams.get("route_family") : null;
     const familyValue = pathFamily ?? queryFamily;
     const domainValue =
       parts[3] ?? (url.pathname === "/api/v1/search" ? url.searchParams.get("domain") : null);
-    const domain =
-      domainValue && domains.includes(domainValue as Domain) ? (domainValue as Domain) : undefined;
+    const domain = isDomain(domainValue) ? domainValue : undefined;
 
-    return familyValue
+    return present(familyValue)
       ? applyFamilyScenario(response, routeFamilyFrom(familyValue), url.pathname, domain)
       : response;
   }

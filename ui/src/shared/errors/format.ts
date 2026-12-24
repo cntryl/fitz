@@ -1,3 +1,4 @@
+import { isPresent } from "@/shared/present";
 export function formatUnknownError(value: unknown) {
   if (value instanceof Error) {
     return value.message;
@@ -11,7 +12,7 @@ export function formatUnknownError(value: unknown) {
     return `${value}`;
   }
 
-  if (value == null) {
+  if (!isPresent(value)) {
     return "Unknown error";
   }
 

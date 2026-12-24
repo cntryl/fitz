@@ -1,18 +1,44 @@
-import type { Page } from "@playwright/test";
 import type {
   DiagnosticSnapshot,
   GlobalStats,
   MessagingTopology,
   StructuredMetricsResponse,
 } from "@/adapters";
+import type { DeepReadonly, ReadonlyPage } from "../../readonly";
 import { dashboardDiagnostics, topologyDtoLane, topologyOverview } from "../../fixtures/topology";
 
-export type DomainOverviewFixture = {
+export type DomainOverviewFixture = DeepReadonly<{
   realms: (Record<string, unknown> & {
     realm: string;
   })[];
   stats: Record<string, unknown>;
-};
+}>;
+
+/** Whether a query parameter was sent with a value. */
+export function present(value: string | null | undefined): value is string {
+  return value !== null && value !== undefined && value !== "";
+}
+
+export function numberOr(value: string | null, fallback: number) {
+  return Number(present(value) ? value : fallback);
+}
+
+/** Answers admin API requests; a null answer sends the request on to the network. */
+export async function serveAdminApi(
+  page: ReadonlyPage,
+  answer: (segments: readonly string[], url: Readonly<URL>) => object | null,
+) {
+  await page.route("**/api/v1/**", async (route) => {
+    const url = new URL(route.request().url());
+    const json = answer(normalizedAdminApiSegments(url.pathname), url);
+    if (json === null) {
+      await route.continue();
+      return;
+    }
+
+    await route.fulfill({ json });
+  });
+}
 
 export const scenarioNow = Date.now();
 
@@ -27,7 +53,7 @@ export const adminFeatures = {
   route_families_wildcard: true,
 };
 
-export async function mockAdminFeatures(page: Page) {
+export async function mockAdminFeatures(page: ReadonlyPage) {
   await page.route("**/api/v1/features", async (route) => {
     await route.fulfill({
       json: adminFeatures,
@@ -51,7 +77,7 @@ export async function mockAdminFeatures(page: Page) {
   });
 }
 
-export async function mockCredentialLogin(page: Page) {
+export async function mockCredentialLogin(page: ReadonlyPage) {
   await page.route("**/api/v1/features", async (route) => {
     await route.fulfill({
       json: {
@@ -68,7 +94,7 @@ export async function mockCredentialLogin(page: Page) {
   });
 }
 
-export async function mockPendingLogout(page: Page) {
+export async function mockPendingLogout(page: ReadonlyPage) {
   await mockCredentialLogin(page);
   await page.route("**/api/v1/session", async (route) => {
     if (route.request().method() === "DELETE") {
@@ -84,7 +110,7 @@ export const topologyApiPayload: MessagingTopology = {
   broker: {
     connections: topologyOverview.broker.connections,
     messages_per_second: topologyOverview.broker.messagesPerSecond,
-    realms: topologyOverview.broker.realms,
+    realms: [...topologyOverview.broker.realms],
     router_backpressure_total: topologyOverview.broker.routerBackpressureTotal,
     router_high_lane_backpressure_total: topologyOverview.broker.routerHighLaneBackpressureTotal,
     sessions: topologyOverview.broker.sessions,
@@ -233,7 +259,7 @@ export function queueAreaDetailFixture(realm = "default", area = "ops") {
   };
 }
 
-export const domainOverviewData: Record<string, DomainOverviewFixture> = {
+export const domainOverviewData = {
   kv: {
     realms: [
       {
@@ -331,7 +357,10 @@ export const domainOverviewData: Record<string, DomainOverviewFixture> = {
       },
     },
   },
-};
+} satisfies Record<string, DomainOverviewFixture>;
+
+const overviewByDomain: Readonly<Partial<Record<string, DomainOverviewFixture>>> =
+  domainOverviewData;
 
 export type DomainOverviewOverride = Partial<DomainOverviewFixture>;
 
@@ -423,14 +452,16 @@ export function domainResourcesByArea(domain: string, realm: string, area: strin
   );
 }
 
-export function noticeDeliveriesFixture(options: {
-  area?: string;
-  limit?: number;
-  operation?: string | null;
-  routeFamily?: number;
-  realm?: string;
-  resource?: string;
-}) {
+export function noticeDeliveriesFixture(
+  options: Readonly<{
+    area?: string;
+    limit?: number;
+    operation?: string | null;
+    routeFamily?: number;
+    realm?: string;
+    resource?: string;
+  }>,
+) {
   const realm = options.realm ?? "default";
   const area = options.area ?? "ops";
   const resource = options.resource ?? "primary";
@@ -464,7 +495,7 @@ export function noticeDeliveriesFixture(options: {
     },
   ];
 
-  const observations = options.operation
+  const observations = present(options.operation)
     ? rows.filter((row) => row.route.slice(routePrefix.length) === options.operation)
     : rows;
 
@@ -478,35 +509,26 @@ export function noticeDeliveriesFixture(options: {
 }
 
 export async function mockDomainOverviewApis(
-  page: Page,
-  overrides: Partial<Record<string, DomainOverviewOverride>> = {},
+  page: ReadonlyPage,
+  overrides: Readonly<Partial<Record<string, DomainOverviewOverride>>> = {},
 ) {
   await mockAdminFeatures(page);
 
-  await page.route("**/api/v1/**", async (route) => {
-    const parsed = new URL(route.request().url());
-    const segments = normalizedAdminApiSegments(parsed.pathname);
+  await serveAdminApi(page, (segments, url) => {
     if (segments.length === 3 && segments[2] === "topology") {
-      await route.fulfill({
-        json: topologyApiPayload,
-      });
-      return;
+      return topologyApiPayload;
     }
 
     if (segments.length < 3) {
-      await route.continue();
-      return;
+      return null;
     }
 
     const domain = segments[2] ?? "";
     if (domain === "features") {
-      await route.fulfill({
-        json: adminFeatures,
-      });
-      return;
+      return adminFeatures;
     }
 
-    const baseFixture = domainOverviewData[domain as keyof typeof domainOverviewData];
+    const baseFixture = overviewByDomain[domain];
     const override = overrides[domain];
     const domainFixture = baseFixture
       ? {
@@ -520,158 +542,20 @@ export async function mockDomainOverviewApis(
         }
       : null;
     if (!domainFixture) {
-      await route.continue();
-      return;
+      return null;
     }
 
-    const detail = segments[segments.length - 1];
-    if (domain === "kv" && segments.length === 4 && detail === "inventory") {
-      const realm = parsed.searchParams.get("realm");
-      const area = parsed.searchParams.get("area");
-      const entries =
-        realm && area
-          ? domainResourcesByArea(domain, realm, area).map((entry) => ({
-              resource: entry.resource,
-              estimated_record_count:
-                "estimated_record_count" in entry ? entry.estimated_record_count : 0,
-              estimated_storage_bytes:
-                "estimated_storage_bytes" in entry ? entry.estimated_storage_bytes : 0,
-            }))
-          : (realm
-              ? domainAreasByRealm(domain, realm)
-              : domainFixture.realms.map((entry) => entry.realm)
-            ).map((resource) => ({ resource }));
-      await route.fulfill({ json: { entries, next_after: null } });
-      return;
-    }
-    if (domain === "stream" && segments.length === 4 && detail === "inventory") {
-      const realm = parsed.searchParams.get("realm");
-      const area = parsed.searchParams.get("area");
-      const after = parsed.searchParams.get("after");
-      let page = {
-        entries: [] as Array<{ name: string; committed_event_count?: number; size_bytes?: number }>,
-        next_after: null as string | null,
-      };
-      if (realm && area) {
-        const entries = domainResourcesByArea(domain, realm, area).map((entry) => ({
-          name: entry.resource,
-          committed_event_count: "committed_event_count" in entry ? entry.committed_event_count : 0,
-          size_bytes: "size_bytes" in entry ? entry.size_bytes : 0,
-        }));
-        page = after
-          ? { entries: entries.slice(1), next_after: null }
-          : {
-              entries: entries.slice(0, 1),
-              next_after: entries.length > 1 ? (entries[0]?.name ?? null) : null,
-            };
-      } else {
-        const names = realm
-          ? domainAreasByRealm(domain, realm)
-          : domainFixture.realms.map((entry) => entry.realm);
-        page.entries = names.map((name) => ({ name }));
-      }
-      await route.fulfill({ json: page });
-      return;
-    }
-    if (segments.length === 4 && detail === "stats") {
-      await route.fulfill({
-        json: domainFixture.stats,
-      });
-      return;
-    }
-
-    if (segments.length === 4 && detail === "realms") {
-      await route.fulfill({
-        json: { realms: domainFixture.realms },
-      });
-      return;
-    }
-
-    if (segments.length === 4 && detail === "deliveries") {
-      const realm = parsed.searchParams.get("realm") ?? "";
-      const area = parsed.searchParams.get("area") ?? "";
-      const resource = parsed.searchParams.get("resource") ?? "";
-      const operation = parsed.searchParams.get("q");
-      const limit = Number(parsed.searchParams.get("limit") || 50);
-
-      await route.fulfill({
-        json: noticeDeliveriesFixture({
-          area,
-          limit,
-          operation,
-          routeFamily: Number(parsed.pathname.split("/").filter(Boolean)[2]) || 1,
-          realm,
-          resource,
-        }),
-      });
-      return;
-    }
-
-    if (domain === "queue" && segments[3] === "realms") {
-      const realm = decodeURIComponent(segments[4] ?? "default");
-
-      if (segments.length === 5) {
-        await route.fulfill({
-          json: queueRealmDetailFixture(realm),
-        });
-        return;
-      }
-
-      if (segments.length === 6 && detail === "areas") {
-        await route.fulfill({
-          json: { areas: [queueAreaFixture(realm)], realm },
-        });
-        return;
-      }
-
-      if (segments.length === 7 && segments[5] === "areas") {
-        const area = decodeURIComponent(segments[6] ?? "ops");
-        await route.fulfill({
-          json: queueAreaDetailFixture(realm, area),
-        });
-        return;
-      }
-
-      if (segments.length === 8 && detail === "resources") {
-        const area = decodeURIComponent(segments[6] ?? "ops");
-        await route.fulfill({
-          json: {
-            area,
-            realm,
-            resources: [queueResourceFixture(realm, area)],
-          },
-        });
-        return;
-      }
-    }
-
-    if (segments.length === 6 && detail === "areas") {
-      const realm = decodeURIComponent(segments[4] ?? "");
-      const areas = domainAreasByRealm(domain, realm).map((entry) => ({ area: entry }));
-      await route.fulfill({
-        json: { areas, realm },
-      });
-      return;
-    }
-
-    if (segments.length === 8 && detail === "resources") {
-      const realm = decodeURIComponent(segments[4] ?? "");
-      const area = decodeURIComponent(segments[6] ?? "");
-      await route.fulfill({
-        json: {
-          area,
-          realm,
-          resources: domainResourcesByArea(domain, realm, area),
-        },
-      });
-      return;
-    }
-
-    await route.continue();
+    const request = { domain, fixture: domainFixture, segments, url };
+    return (
+      inventoryAnswer(request) ??
+      summaryAnswer(request) ??
+      (domain === "queue" ? queueTreeAnswer(segments) : null) ??
+      resourceTreeAnswer(domain, segments)
+    );
   });
 }
 
-export type SessionsPayload = {
+export type SessionsPayload = DeepReadonly<{
   sessions: Array<{
     connected_at?: string;
     idle_seconds?: number;
@@ -685,7 +569,7 @@ export type SessionsPayload = {
     subject?: string;
     transport?: string;
   }>;
-};
+}>;
 
 export const sessionsWithData: SessionsPayload = {
   sessions: [
@@ -751,7 +635,7 @@ export const structuredMetricsPayload: StructuredMetricsResponse = {
   ],
 };
 
-export async function mockSessionsApi(page: Page, payload: SessionsPayload) {
+export async function mockSessionsApi(page: ReadonlyPage, payload: SessionsPayload) {
   await mockAdminFeatures(page);
 
   await page.route("**/api/v1/*/sessions", async (route) => {
@@ -762,8 +646,8 @@ export async function mockSessionsApi(page: Page, payload: SessionsPayload) {
 }
 
 export async function mockMetricsApi(
-  page: Page,
-  payload: StructuredMetricsResponse = structuredMetricsPayload,
+  page: ReadonlyPage,
+  payload: DeepReadonly<StructuredMetricsResponse> = structuredMetricsPayload,
 ) {
   await mockAdminFeatures(page);
 
@@ -773,8 +657,8 @@ export async function mockMetricsApi(
 }
 
 export function makeDiagnosticSnapshot(
-  overrides: Partial<DiagnosticSnapshot> = {},
-): DiagnosticSnapshot {
+  overrides: DeepReadonly<Partial<DiagnosticSnapshot>> = {},
+): DeepReadonly<DiagnosticSnapshot> {
   return {
     age_seconds: overrides.age_seconds ?? 12,
     confidence: 1,
@@ -819,7 +703,7 @@ export const emptyLatencyBuckets = {
   under_5s: 0,
 };
 
-export function makeGlobalStatsPayload(): GlobalStats {
+export function makeGlobalStatsPayload(): DeepReadonly<GlobalStats> {
   const diagnostics = makeDiagnosticSnapshot();
 
   return {
@@ -913,10 +797,10 @@ export function makeGlobalStatsPayload(): GlobalStats {
         success_total: 12,
       },
     },
-  } as GlobalStats;
+  };
 }
 
-export async function mockDiagnosticsApis(page: Page) {
+export async function mockDiagnosticsApis(page: ReadonlyPage) {
   await mockAdminFeatures(page);
 
   await page.route("**/api/v1/*/stats", async (route) => {
@@ -936,7 +820,7 @@ export async function mockDiagnosticsApis(page: Page) {
   });
 }
 
-export async function mockHomeRouteApis(page: Page) {
+export async function mockHomeRouteApis(page: ReadonlyPage) {
   await mockAdminFeatures(page);
 
   await page.route("**/api/v1/*/topology", async (route) => {
@@ -944,4 +828,149 @@ export async function mockHomeRouteApis(page: Page) {
       json: topologyApiPayload,
     });
   });
+}
+
+type OverviewRequest = Readonly<{
+  domain: string;
+  fixture: DomainOverviewFixture;
+  segments: readonly string[];
+  url: Readonly<URL>;
+}>;
+
+function kvInventoryAnswer({ domain, fixture, url }: OverviewRequest) {
+  const realm = url.searchParams.get("realm");
+  const area = url.searchParams.get("area");
+  const entries =
+    present(realm) && present(area)
+      ? domainResourcesByArea(domain, realm, area).map((entry) => ({
+          resource: entry.resource,
+          estimated_record_count:
+            "estimated_record_count" in entry ? entry.estimated_record_count : 0,
+          estimated_storage_bytes:
+            "estimated_storage_bytes" in entry ? entry.estimated_storage_bytes : 0,
+        }))
+      : (present(realm)
+          ? domainAreasByRealm(domain, realm)
+          : fixture.realms.map((entry) => entry.realm)
+        ).map((resource) => ({ resource }));
+  return { entries, next_after: null };
+}
+
+function streamInventoryAnswer({ domain, fixture, url }: OverviewRequest) {
+  const realm = url.searchParams.get("realm");
+  const area = url.searchParams.get("area");
+  const after = url.searchParams.get("after");
+  let body = {
+    entries: [] as Array<{ name: string; committed_event_count?: number; size_bytes?: number }>,
+    next_after: null as string | null,
+  };
+  if (present(realm) && present(area)) {
+    const entries = domainResourcesByArea(domain, realm, area).map((entry) => ({
+      name: entry.resource,
+      committed_event_count: "committed_event_count" in entry ? entry.committed_event_count : 0,
+      size_bytes: "size_bytes" in entry ? entry.size_bytes : 0,
+    }));
+    body = present(after)
+      ? { entries: entries.slice(1), next_after: null }
+      : {
+          entries: entries.slice(0, 1),
+          next_after: entries.length > 1 ? (entries[0]?.name ?? null) : null,
+        };
+  } else {
+    const names = present(realm)
+      ? domainAreasByRealm(domain, realm)
+      : fixture.realms.map((entry) => entry.realm);
+    body.entries = names.map((name) => ({ name }));
+  }
+  return body;
+}
+
+function inventoryAnswer(request: OverviewRequest) {
+  const { domain, segments } = request;
+  if (segments.length !== 4 || segments.at(-1) !== "inventory") return null;
+  if (domain === "kv") return kvInventoryAnswer(request);
+  if (domain === "stream") return streamInventoryAnswer(request);
+  return null;
+}
+
+function summaryAnswer({ fixture, segments, url }: OverviewRequest) {
+  const detail = segments.at(-1);
+  if (segments.length === 4 && detail === "stats") {
+    return fixture.stats;
+  }
+
+  if (segments.length === 4 && detail === "realms") {
+    return { realms: fixture.realms };
+  }
+
+  if (segments.length === 4 && detail === "deliveries") {
+    const realm = url.searchParams.get("realm") ?? "";
+    const area = url.searchParams.get("area") ?? "";
+    const resource = url.searchParams.get("resource") ?? "";
+    const operation = url.searchParams.get("q");
+    const limit = numberOr(url.searchParams.get("limit"), 50);
+
+    return noticeDeliveriesFixture({
+      area,
+      limit,
+      operation,
+      routeFamily: Number(url.pathname.split("/").filter(Boolean)[2]) || 1,
+      realm,
+      resource,
+    });
+  }
+
+  return null;
+}
+
+function queueTreeAnswer(segments: readonly string[]) {
+  const detail = segments.at(-1);
+  if (segments[3] !== "realms") return null;
+
+  const realm = decodeURIComponent(segments[4] ?? "default");
+
+  if (segments.length === 5) {
+    return queueRealmDetailFixture(realm);
+  }
+
+  if (segments.length === 6 && detail === "areas") {
+    return { areas: [queueAreaFixture(realm)], realm };
+  }
+
+  if (segments.length === 7 && segments[5] === "areas") {
+    const area = decodeURIComponent(segments[6] ?? "ops");
+    return queueAreaDetailFixture(realm, area);
+  }
+
+  if (segments.length === 8 && detail === "resources") {
+    const area = decodeURIComponent(segments[6] ?? "ops");
+    return {
+      area,
+      realm,
+      resources: [queueResourceFixture(realm, area)],
+    };
+  }
+
+  return null;
+}
+
+function resourceTreeAnswer(domain: string, segments: readonly string[]) {
+  const detail = segments.at(-1);
+  if (segments.length === 6 && detail === "areas") {
+    const realm = decodeURIComponent(segments[4] ?? "");
+    const areas = domainAreasByRealm(domain, realm).map((entry) => ({ area: entry }));
+    return { areas, realm };
+  }
+
+  if (segments.length === 8 && detail === "resources") {
+    const realm = decodeURIComponent(segments[4] ?? "");
+    const area = decodeURIComponent(segments[6] ?? "");
+    return {
+      area,
+      realm,
+      resources: domainResourcesByArea(domain, realm, area),
+    };
+  }
+
+  return null;
 }

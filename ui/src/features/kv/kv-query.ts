@@ -10,8 +10,8 @@ const kvOverviewQuery = defineQuery<{ family: string }, KvOverview>({
 });
 
 interface KvResourceQueryInput {
-  family: string;
-  scope: KvResourceScope;
+  readonly family: string;
+  readonly scope: KvResourceScope;
 }
 
 const kvResourceDetailQuery = defineQuery<KvResourceQueryInput, KvResourceDetail>({

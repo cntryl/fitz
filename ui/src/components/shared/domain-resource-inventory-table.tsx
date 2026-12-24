@@ -12,24 +12,24 @@ import {
 import { routeNames } from "@/shared/navigation/route-names";
 
 export interface DomainResourceInventoryArea {
-  area: string;
-  resourceEntries?: ResourceInventoryResource[];
-  resources: string[];
+  readonly area: string;
+  readonly resourceEntries?: readonly ResourceInventoryResource[];
+  readonly resources: readonly string[];
 }
 
 export interface DomainResourceInventoryRealm {
-  areas: DomainResourceInventoryArea[];
-  realm: string;
+  readonly areas: readonly DomainResourceInventoryArea[];
+  readonly realm: string;
 }
 
 export interface DomainResourceInventory {
-  nextAfter?: string;
-  realms: DomainResourceInventoryRealm[];
+  readonly nextAfter?: string;
+  readonly realms: readonly DomainResourceInventoryRealm[];
 }
 
 export interface DomainResourceInventoryRow extends ResourceInventoryResource {
-  area: string;
-  realm: string;
+  readonly area: string;
+  readonly realm: string;
 }
 
 /**
@@ -41,32 +41,32 @@ export type DomainResourceMetricColumn = DomainDrilldownMetricColumn<DomainMetri
 export const ROUTE_SEARCH_QUERY_PARAM = "routeSearch";
 
 export interface DomainResourceInventoryScope {
-  area?: string;
-  realm?: string;
+  readonly area?: string;
+  readonly realm?: string;
 }
 
 export interface DomainResourceInventoryTableProps {
-  serverSearch?: (text: string) => JSXElement;
-  domain: DomainSegment;
-  emptyDescription: string;
-  inventory?: DomainResourceInventory | null;
-  metricColumns?: readonly DomainResourceMetricColumn[];
-  routeSearchParam?: string;
-  scope?: DomainResourceInventoryScope;
-  title: string;
+  readonly serverSearch?: (text: string) => JSXElement;
+  readonly domain: DomainSegment;
+  readonly emptyDescription: string;
+  readonly inventory?: DomainResourceInventory | null;
+  readonly metricColumns?: readonly DomainResourceMetricColumn[];
+  readonly routeSearchParam?: string;
+  readonly scope?: DomainResourceInventoryScope;
+  readonly title: string;
 }
 
 export interface PureDomainResourceInventoryTableProps {
-  serverSearch?: (text: string) => JSXElement;
-  domain: DomainSegment;
-  emptyDescription: string;
-  metricColumns?: readonly DomainResourceMetricColumn[];
-  onRowOpen: (row: DomainResourceInventoryRow) => void;
-  onSearchChange: (value: string) => void;
-  rowHref: (row: DomainResourceInventoryRow) => string;
-  rows: readonly DomainResourceInventoryRow[];
-  searchValue: string;
-  title: string;
+  readonly serverSearch?: (text: string) => JSXElement;
+  readonly domain: DomainSegment;
+  readonly emptyDescription: string;
+  readonly metricColumns?: readonly DomainResourceMetricColumn[];
+  readonly onRowOpen: (row: DomainResourceInventoryRow) => void;
+  readonly onSearchChange: (value: string) => void;
+  readonly rowHref: (row: DomainResourceInventoryRow) => string;
+  readonly rows: readonly DomainResourceInventoryRow[];
+  readonly searchValue: string;
+  readonly title: string;
 }
 
 export function domainResourceInventoryRows(
@@ -81,11 +81,9 @@ export function domainResourceInventoryRows(
             ? entries
             : area.resources.map((resource) => ({ resource }));
 
-        return resourceEntries.map((resource) => ({
-          area: area.area,
-          realm: realm.realm,
-          ...resource,
-        }));
+        return resourceEntries.map((resource) =>
+          Object.assign({ area: area.area, realm: realm.realm }, resource),
+        );
       }),
     ) ?? []
   );
@@ -180,8 +178,12 @@ export default function DomainResourceInventoryTable({
       domain={domain}
       emptyDescription={emptyDescription}
       metricColumns={metricColumns}
-      onRowOpen={(row) => navigate(resourceHref(row))}
-      onSearchChange={(value) => setRouteSearchQuery(routeSearchParam, value)}
+      onRowOpen={(row) => {
+        navigate(resourceHref(row));
+      }}
+      onSearchChange={(value) => {
+        setRouteSearchQuery(routeSearchParam, value);
+      }}
       rowHref={resourceHref}
       rows={rows}
       searchValue={searchQuery}

@@ -7,52 +7,57 @@ import { Button, Text } from "@askrjs/themes/components";
 import DataTable, { type DataTableColumn } from "./data-table";
 import { QueryCompactEmptyState } from "./query-state";
 import { formatNumber } from "@/shared/format";
+import { inputValue } from "@/shared/form-events";
+import type { RowClickEvent } from "./data-table";
 
 export type DomainDrilldownSortDirection = "asc" | "desc";
 
 export interface DomainDrilldownSortState {
-  columnId: string;
-  direction: DomainDrilldownSortDirection;
+  readonly columnId: string;
+  readonly direction: DomainDrilldownSortDirection;
 }
 
 export interface DomainDrilldownMetricColumn<Row> {
-  cell: (row: Row) => unknown;
-  header: string;
-  id: string;
+  readonly cell: (row: Row) => unknown;
+  readonly header: string;
+  readonly id: string;
   /** Secondary metrics fold into the route cell instead of forcing sideways scroll. */
-  priority?: "secondary";
+  readonly priority?: "secondary";
   /**
    * How a rollup row aggregates this column when it is not a sum: "worst" shows
    * the worst child, "earliest" the soonest. Mirrors the aggregation in
    * domain-inventory-rollup.ts.
    */
-  rollup?: "worst" | "earliest";
-  sortValue?: (row: Row) => number | null | undefined;
-  title?: (row: Row) => string | undefined;
-  width?: string;
+  readonly rollup?: "worst" | "earliest";
+  readonly sortValue?: (row: Row) => number | null | undefined;
+  readonly title?: (row: Row) => string | undefined;
+  readonly width?: string;
 }
 
 export interface DomainDrilldownTableProps<Row> {
-  emptyDescription: string;
-  id: string;
-  metricColumns?: readonly DomainDrilldownMetricColumn<Row>[];
-  onRowOpen: (row: Row) => void;
-  onSearchChange?: (value: string) => void;
-  primaryHeader: string;
-  primaryText: (row: Row) => string;
-  primaryWidth?: string;
-  rowHref: (row: Row) => string;
-  rowKey: (row: Row) => string;
-  rows: readonly Row[];
-  searchLabel?: string;
-  searchText?: (row: Row) => string;
-  searchValue?: string;
+  readonly emptyDescription: string;
+  readonly id: string;
+  readonly metricColumns?: readonly DomainDrilldownMetricColumn<Row>[];
+  readonly onRowOpen: (row: Row) => void;
+  readonly onSearchChange?: (value: string) => void;
+  readonly primaryHeader: string;
+  readonly primaryText: (row: Row) => string;
+  readonly primaryWidth?: string;
+  readonly rowHref: (row: Row) => string;
+  readonly rowKey: (row: Row) => string;
+  readonly rows: readonly Row[];
+  readonly searchLabel?: string;
+  readonly searchText?: (row: Row) => string;
+  readonly searchValue?: string;
   /** Answers the search box from the server, in place of filtering `rows`. */
-  serverSearch?: (text: string) => JSXElement;
-  title: string;
+  readonly serverSearch?: (text: string) => JSXElement;
+  readonly title: string;
 }
 
-export function DomainDrilldownMetricText(props: { children: unknown; title?: string }) {
+export function DomainDrilldownMetricText(props: {
+  readonly children: unknown;
+  readonly title?: string;
+}) {
   return (
     <Text
       as="span"
@@ -96,16 +101,17 @@ export function sortDrilldownRows<Row>(
   }
 
   const column = metricColumns.find(
-    (metricColumn) => metricColumn.id === sort.columnId && metricColumn.sortValue,
+    (metricColumn) => metricColumn.id === sort.columnId && metricColumn.sortValue !== undefined,
   );
 
   if (!column) {
     return rows;
   }
 
-  return rows
-    .map((row, index) => ({ index, row, value: metricSortValue(column, row) }))
-    .sort((first, second) => {
+  const entries = rows.map((row, index) => ({ index, row, value: metricSortValue(column, row) }));
+
+  return entries
+    .toSorted((first, second) => {
       if (first.value === null && second.value === null) {
         return first.index - second.index;
       }
@@ -127,7 +133,7 @@ export function sortDrilldownRows<Row>(
 /** Offers a line break after each `/` so routes wrap between segments, not mid-word. */
 function routeWithBreaks(label: string) {
   return label
-    .split(/(?<=\/)/)
+    .split(/(?<=\/)/u)
     .flatMap((segment, index) => (index === 0 ? [segment] : [<wbr />, segment]));
 }
 
@@ -135,15 +141,157 @@ function routeWithBreaks(label: string) {
 function foldedMetricText<Row>(columns: readonly DomainDrilldownMetricColumn<Row>[], row: Row) {
   return columns
     .map((column) => ({ header: column.header, value: column.cell(row) }))
-    .filter(({ value }) => typeof value === "string" || typeof value === "number")
-    .map(({ header, value }) => `${header} ${value as string | number}`)
+    .flatMap(({ header, value }) =>
+      typeof value === "string" || typeof value === "number" ? [`${header} ${value}`] : [],
+    )
     .join(" · ");
 }
 
-function shouldIgnoreRowClick(event: MouseEvent) {
+function shouldIgnoreRowClick(event: RowClickEvent) {
   if (event.defaultPrevented) return true;
   const target = event.target;
   return target instanceof Element && target.closest("a,button,input,select,textarea") !== null;
+}
+
+function sortHeader<Row>(
+  column: Readonly<DomainDrilldownMetricColumn<Row>>,
+  currentSort: DomainDrilldownSortState | null,
+  onSort: (next: DomainDrilldownSortState) => void,
+) {
+  if (!column.sortValue) {
+    return column.header;
+  }
+
+  const active = currentSort?.columnId === column.id;
+  const nextDirection: DomainDrilldownSortDirection =
+    active && currentSort.direction === "desc" ? "asc" : "desc";
+  const directionLabel = active
+    ? currentSort.direction === "desc"
+      ? "descending"
+      : "ascending"
+    : "not sorted";
+  const SortIcon = active
+    ? currentSort.direction === "desc"
+      ? ArrowDownIcon
+      : ArrowUpIcon
+    : ArrowUpDownIcon;
+
+  return (
+    <button
+      type="button"
+      class="domain-sort-button"
+      aria-label={`Sort by ${column.header}, ${directionLabel}`}
+      title={`Sort by ${column.header}`}
+      onClick={() => {
+        onSort({ columnId: column.id, direction: nextDirection });
+      }}
+    >
+      <span>{column.header}</span>
+      <SortIcon class="domain-sort-indicator" size={14} aria-hidden="true" />
+    </button>
+  );
+}
+interface SearchToolbar {
+  readonly inputId: string;
+  readonly tableId: string;
+  readonly label: string;
+  readonly value: string;
+  readonly placeholder: string;
+  readonly canClear: boolean;
+  readonly onSearchChange: ((value: string) => void) | undefined;
+}
+
+function renderSearchToolbar({
+  inputId,
+  tableId,
+  label,
+  value,
+  placeholder,
+  canClear,
+  onSearchChange,
+}: SearchToolbar) {
+  return (
+    <div class="domain-inventory-toolbar">
+      <div class="domain-inventory-search-shell">
+        <SearchIcon class="domain-inventory-search-icon" size={16} aria-hidden="true" />
+        <Input
+          id={inputId}
+          aria-label={label}
+          aria-controls={tableId}
+          class="domain-inventory-search"
+          type="search"
+          value={value}
+          onInput={(event: Readonly<Event>) => onSearchChange?.(inputValue(event))}
+          placeholder={placeholder}
+        />
+      </div>
+      {canClear ? (
+        <Button
+          variant="ghost"
+          onPress={() => {
+            onSearchChange?.("");
+            queueMicrotask(() => document.querySelector<HTMLElement>(`#${inputId}`)?.focus());
+          }}
+        >
+          <XIcon size={16} aria-hidden="true" />
+          Clear search
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+function drilldownColumns<Row>(
+  {
+    primaryHeader,
+    primaryText,
+    primaryWidth,
+    rowHref,
+    metricColumns,
+  }: Readonly<
+    Pick<
+      DomainDrilldownTableProps<Row>,
+      "primaryHeader" | "primaryText" | "primaryWidth" | "rowHref"
+    > & { metricColumns: readonly DomainDrilldownMetricColumn<Row>[] }
+  >,
+  currentSort: DomainDrilldownSortState | null,
+  onSort: (next: DomainDrilldownSortState) => void,
+): readonly DataTableColumn<Row>[] {
+  const hasMetrics = metricColumns.length > 0;
+  const secondaryColumns = metricColumns.filter((column) => column.priority === "secondary");
+
+  return [
+    {
+      id: "route",
+      header: primaryHeader,
+      width: primaryWidth ?? (hasMetrics ? "28%" : "100%"),
+      cellComponent: ({ row }) => {
+        const label = primaryText(row);
+
+        return (
+          <>
+            <Link class="domain-link-cell" href={rowHref(row)} title={label}>
+              {routeWithBreaks(label)}
+            </Link>
+            {secondaryColumns.length > 0 ? (
+              <span class="domain-row-detail">{foldedMetricText(secondaryColumns, row)}</span>
+            ) : null}
+          </>
+        );
+      },
+    },
+    ...metricColumns.map((column): DataTableColumn<Row> => ({
+      id: column.id,
+      header: sortHeader(column, currentSort, onSort),
+      priority: column.priority,
+      width: column.width,
+      cellComponent: ({ row }) => (
+        <DomainDrilldownMetricText title={column.title?.(row)}>
+          {column.cell(row)}
+        </DomainDrilldownMetricText>
+      ),
+    })),
+  ];
 }
 
 export default function DomainDrilldownTable<Row>({
@@ -174,75 +322,14 @@ export default function DomainDrilldownTable<Row>({
     searchable && !serverSearch ? filterDrilldownRows(allRows, searchValue, rowText) : allRows;
   const rows = sortDrilldownRows(filteredRows, metricColumns, currentSort);
   const hasMetrics = metricColumns.length > 0;
-  const secondaryColumns = metricColumns.filter((column) => column.priority === "secondary");
   const searchInputId = `${id}-search`;
   const tableId = `${id}-table`;
 
-  function sortHeader(column: DomainDrilldownMetricColumn<Row>) {
-    if (!column.sortValue) {
-      return column.header;
-    }
-
-    const active = currentSort?.columnId === column.id;
-    const nextDirection: DomainDrilldownSortDirection =
-      active && currentSort.direction === "desc" ? "asc" : "desc";
-    const directionLabel = active
-      ? currentSort.direction === "desc"
-        ? "descending"
-        : "ascending"
-      : "not sorted";
-    const SortIcon = active
-      ? currentSort.direction === "desc"
-        ? ArrowDownIcon
-        : ArrowUpIcon
-      : ArrowUpDownIcon;
-
-    return (
-      <button
-        type="button"
-        class="domain-sort-button"
-        aria-label={`Sort by ${column.header}, ${directionLabel}`}
-        title={`Sort by ${column.header}`}
-        onClick={() => setSortState({ columnId: column.id, direction: nextDirection })}
-      >
-        <span>{column.header}</span>
-        <SortIcon class="domain-sort-indicator" size={14} aria-hidden="true" />
-      </button>
-    );
-  }
-
-  const columns: readonly DataTableColumn<Row>[] = [
-    {
-      id: "route",
-      header: primaryHeader,
-      width: primaryWidth ?? (hasMetrics ? "28%" : "100%"),
-      cellComponent: ({ row }) => {
-        const label = primaryText(row);
-
-        return (
-          <>
-            <Link class="domain-link-cell" href={rowHref(row)} title={label}>
-              {routeWithBreaks(label)}
-            </Link>
-            {secondaryColumns.length > 0 ? (
-              <span class="domain-row-detail">{foldedMetricText(secondaryColumns, row)}</span>
-            ) : null}
-          </>
-        );
-      },
-    },
-    ...metricColumns.map((column): DataTableColumn<Row> => ({
-      id: column.id,
-      header: sortHeader(column),
-      priority: column.priority,
-      width: column.width,
-      cellComponent: ({ row }) => (
-        <DomainDrilldownMetricText title={column.title?.(row)}>
-          {column.cell(row)}
-        </DomainDrilldownMetricText>
-      ),
-    })),
-  ];
+  const columns = drilldownColumns<Row>(
+    { primaryHeader, primaryText, primaryWidth, rowHref, metricColumns },
+    currentSort,
+    setSortState,
+  );
 
   return (
     <section class="domain-section domain-resource-inventory" aria-labelledby={id}>
@@ -257,58 +344,39 @@ export default function DomainDrilldownTable<Row>({
         ) : null}
       </div>
 
-      {searchable ? (
-        <div class="domain-inventory-toolbar">
-          <div class="domain-inventory-search-shell">
-            <SearchIcon class="domain-inventory-search-icon" size={16} aria-hidden="true" />
-            <Input
-              id={searchInputId}
-              aria-label={searchLabel ?? `Search ${title}`}
-              aria-controls={tableId}
-              class="domain-inventory-search"
-              type="search"
-              value={searchValue}
-              onInput={(event: Event) => onSearchChange?.((event.target as HTMLInputElement).value)}
-              placeholder={serverSearch ? "Name starts with" : "Search routes"}
-            />
-          </div>
-          {routeFilter ? (
-            <Button
-              variant="ghost"
-              onPress={() => {
-                onSearchChange?.("");
-                queueMicrotask(() => document.getElementById(searchInputId)?.focus());
-              }}
-            >
-              <XIcon size={16} aria-hidden="true" />
-              Clear search
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
+      {searchable
+        ? renderSearchToolbar({
+            inputId: searchInputId,
+            tableId,
+            label: searchLabel ?? `Search ${title}`,
+            value: searchValue,
+            placeholder: serverSearch ? "Name starts with" : "Search routes",
+            canClear: routeFilter !== "",
+            onSearchChange,
+          })
+        : null}
 
-      {answered ? (
-        answered
-      ) : allRows.length === 0 ? (
-        <QueryCompactEmptyState description={emptyDescription} />
-      ) : rows.length === 0 ? (
-        <QueryCompactEmptyState description="No routes match the current search. Clear filters to show all routes." />
-      ) : (
-        <DataTable<Row>
-          id={tableId}
-          ariaLabel={title}
-          class="domain-resource-data-table"
-          dataHasMetrics={hasMetrics}
-          columns={columns}
-          getKey={rowKey}
-          onRowClick={(row, _rowIndex, _rowKey, event) => {
-            if (!shouldIgnoreRowClick(event)) {
-              onRowOpen(row);
-            }
-          }}
-          rows={rows}
-        />
-      )}
+      {answered ??
+        (allRows.length === 0 ? (
+          <QueryCompactEmptyState description={emptyDescription} />
+        ) : rows.length === 0 ? (
+          <QueryCompactEmptyState description="No routes match the current search. Clear filters to show all routes." />
+        ) : (
+          <DataTable<Row>
+            id={tableId}
+            ariaLabel={title}
+            class="domain-resource-data-table"
+            dataHasMetrics={hasMetrics}
+            columns={columns}
+            getKey={rowKey}
+            onRowClick={(row, _rowIndex, _rowKey, event) => {
+              if (!shouldIgnoreRowClick(event)) {
+                onRowOpen(row);
+              }
+            }}
+            rows={rows}
+          />
+        ))}
     </section>
   );
 }
