@@ -128,7 +128,7 @@ fn should_write_one_checkpoint_per_scope_for_a_group_in_one_area() {
 }
 
 #[test]
-fn should_write_one_checkpoint_for_each_area_and_realm_in_a_group() {
+fn should_write_one_checkpoint_for_each_scope_of_a_group_across_areas() {
     // Arrange
     let context = setup_test_context();
     let commits = waiting_commits(
@@ -258,7 +258,7 @@ fn should_not_restore_checkpoints_for_a_realm_dropped_after_its_commits() {
 }
 
 #[test]
-fn should_recover_positions_after_a_stop_between_commit_and_checkpoint() {
+fn should_recover_positions_after_a_stop_before_the_checkpoint() {
     // Arrange
     let engine = fitz_storage::testkit::create_test_engine_with_cfs(vec![1, 2]);
     let stopped = setup_test_context_on_engine(
