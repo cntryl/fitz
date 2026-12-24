@@ -24,7 +24,7 @@ pub(super) struct QueueActorRegistry {
     stored_ages: StoredAges,
     pub(super) availability: Availability,
     idle_sweep_keys: VecDeque<Arc<QueueKey>>,
-    load_retries: LoadRetries,
+    pub(super) load_retries: LoadRetries,
 }
 
 /// Why a queue cannot be used.

@@ -39,26 +39,52 @@ fn should_deliver_a_message_after_many_reserves_without_confirmation() {
     assert_eq!(bench.sink.counts().dead_letters, 0);
 }
 
-/// Two workers get the message, which is the limit. The RESERVE between them
-/// makes no difference.
+/// How often workers get the message until it is a dead letter.
+fn deliveries(bench: &Bench, client: &Client) -> usize {
+    let jobs = std::iter::from_fn(|| bench.reserve(client, ROUTE).expect("RESERVE").pop());
+    jobs.inspect(|job| bench.nack(client, job, 0).expect("NACK"))
+        .count()
+}
+
 #[test]
-fn should_count_deliveries_before_and_after_a_reserve_without_confirmation() {
+fn should_count_earlier_deliveries_after_a_reserve_without_confirmation() {
     // Arrange
-    let results = [true, false].map(|lands| {
-        let (bench, client) = bench_with_attempt_limit(2);
+    let left = [true, false].map(|lands| {
+        let (bench, client) = bench_with_attempt_limit(3);
         let first = bench.lease(&client, "work");
-        bench.nack(&client, &first, 0).expect("first NACK");
+        bench.nack(&client, &first, 0).expect("NACK");
         reserve_without_confirmation(&bench, &client, lands);
 
         // Act
-        let second = bench.reserve(&client, ROUTE).expect("RESERVE");
-        let dead_letters = bench.sink.counts().dead_letters;
-        if let Some(second) = second.first() {
-            bench.nack(&client, second, 0).expect("second NACK");
-        }
-        (second.len(), dead_letters, bench.sink.counts().dead_letters)
+        deliveries(&bench, &client)
     });
 
     // Assert
-    assert_eq!(results, [(1, 0, 1); 2]);
+    assert_eq!(left, [2, 2]);
+}
+
+/// The queue is read again twice: after the RESERVE, and after an ENQUEUE that
+/// has nothing to do with the message.
+#[test]
+fn should_count_only_deliveries_when_the_queue_closes_a_second_time() {
+    // Arrange
+    let in_all = [0, 1].map(|deliveries_between| {
+        let (bench, client) = bench_with_attempt_limit(2);
+        bench.enqueue(&client, ROUTE, "work").expect("ENQUEUE");
+        reserve_without_confirmation(&bench, &client, true);
+        for _ in 0..deliveries_between {
+            let job = bench.reserve(&client, ROUTE).expect("RESERVE").remove(0);
+            bench.nack(&client, &job, 0).expect("NACK");
+        }
+        bench.delay_next_commit();
+        bench.enqueue(&client, ROUTE, "lost").expect_err("late");
+        bench.late_writes().reject();
+        bench.settle();
+
+        // Act
+        deliveries_between + deliveries(&bench, &client)
+    });
+
+    // Assert
+    assert_eq!(in_all, [2, 2]);
 }

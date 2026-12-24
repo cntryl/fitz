@@ -285,10 +285,9 @@ fn should_visit_one_batch_of_due_queues_in_the_sweep_after_an_opening() {
     assert_eq!(bench.sink.counts().delayed, LIMIT);
 }
 
-/// Each scan compares the names of all ready queues, so many scans take turns.
-#[test]
-fn should_spread_the_scans_of_many_waiting_workers_over_several_sweeps() {
-    // Arrange
+/// The family opened, and 126 wildcards look at more than a thousand ready
+/// queues that none of them matches. `last` waits behind them.
+fn bench_with_many_scans(last: &str) -> (Bench, Client) {
     let bench = Bench::new();
     let client = bench.client_with_inbox(2, 4_096);
     for queue in 0..1_024 {
@@ -296,21 +295,30 @@ fn should_spread_the_scans_of_many_waiting_workers_over_several_sweeps() {
         bench.enqueue(&client, &route, "other").expect("ENQUEUE");
     }
     close_queues(&bench, &client, LIMIT + 1);
-    let workers: Vec<_> = (0..8).map(|index| bench.client(10 + index)).collect();
-    for index in 0..127 {
+    let mut workers: Vec<_> = (0..8).map(|index| bench.client(10 + index)).collect();
+    for index in 0..126 {
         bench.wait_for_job(
             &workers[index / 16],
             &format!("queue://none/a{index}/*"),
             300,
         );
     }
-    bench.wait_for_job(&workers[7], "queue://acme/many/*", 300);
+    let worker = workers.remove(7);
+    bench.wait_for_job(&worker, last, 300);
     bench.late_writes().recover();
     bench.settle();
+    (bench, worker)
+}
+
+/// Each scan compares the names of all ready queues, so many scans take turns.
+#[test]
+fn should_spread_the_scans_of_many_waiting_workers_over_several_sweeps() {
+    // Arrange
+    let (bench, worker) = bench_with_many_scans("queue://acme/many/*");
 
     // Act
-    let unfinished = [1, 1, 1].map(|sweeps| {
-        bench.sweep(sweeps);
+    let unfinished = [(); 3].map(|()| {
+        bench.sweep(1);
         bench.sink.inspect_family_for_tests(bench.family, |state| {
             state.reservation_book.unfinished_scan_count()
         })
@@ -319,5 +327,17 @@ fn should_spread_the_scans_of_many_waiting_workers_over_several_sweeps() {
     // Assert
     assert!(unfinished[0] >= 63, "{unfinished:?}");
     assert_eq!(unfinished[2], 0, "{unfinished:?}");
-    assert_eq!(workers[7].frames().len(), 1);
+    assert_eq!(worker.frames().len(), 1);
+}
+
+#[test]
+fn should_serve_an_exact_route_before_the_scans_of_many_waiting_workers_end() {
+    // Arrange
+    let (bench, worker) = bench_with_many_scans(&route(0));
+
+    // Act
+    bench.sweep(1);
+
+    // Assert
+    assert_eq!(worker.frames().len(), 1);
 }
