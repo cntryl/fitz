@@ -159,7 +159,7 @@ impl LeaseFamilyRuntime<'_> {
             ));
         }
 
-        let prepared_count_changed = self.prepare_acquire_key(&request.key, now);
+        let prepared_count_changed = self.settle_expired_lease(&request.key, now);
 
         let response = match self.core.leases.get(&request.key) {
             None => {
@@ -203,8 +203,9 @@ impl LeaseFamilyRuntime<'_> {
         response
     }
 
-    /// Ends the key's lease if it has expired. Returns whether any count changed.
-    fn prepare_acquire_key(&mut self, key: &LeaseKey, now: Instant) -> bool {
+    /// Ends the key's lease if it has expired, and hands the key to its next
+    /// waiter. Returns whether any count changed.
+    fn settle_expired_lease(&mut self, key: &LeaseKey, now: Instant) -> bool {
         match self.core.leases.get(key) {
             Some(state) if state.expiry > now => return false,
             Some(_) => {}
@@ -323,11 +324,13 @@ impl LeaseFamilyRuntime<'_> {
         }
     }
 
-    pub(super) fn handle_query(&self, key: &LeaseKey) -> LeaseResponse {
+    pub(super) fn handle_query(&mut self, key: &LeaseKey) -> LeaseResponse {
         let now = Instant::now();
+        if self.settle_expired_lease(key, now) {
+            self.refresh_metrics_gauges();
+        }
         match self.core.leases.get(key) {
             None => LeaseResponse::NotFound,
-            Some(state) if state.expiry <= now => LeaseResponse::Expired,
             Some(state) => LeaseResponse::Status {
                 owner_id: state.record.owner_id.clone(),
                 fencing_token: state.record.fencing_token,

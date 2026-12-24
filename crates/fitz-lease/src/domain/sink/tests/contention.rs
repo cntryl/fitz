@@ -3,6 +3,7 @@
 use super::*;
 
 const ERR_WAIT_EXPIRED: u16 = crate::wire::error_codes::lease::ERR_ACQUIRE_WAIT_EXPIRED;
+const CONTENDED: &str = "lease://acme/locks/contended";
 
 struct Contended {
     sink: LeaseDomain,
@@ -15,7 +16,7 @@ struct Contended {
 /// Session 7 holds the key, sessions 8 and 9 wait for it, and session 6 watches it.
 fn contended(wait_seconds: u32) -> Contended {
     let family = RouteFamily::new(1);
-    let route = "lease://acme/locks/contended";
+    let route = CONTENDED;
     let router = Arc::new(Router::new());
     let inbox =
         |session: u64| RouteAddress::new(family, Route::new(format!("inbox://session/{session}")));
@@ -64,6 +65,34 @@ fn contended(wait_seconds: u32) -> Contended {
         metrics,
         key: lease_key(family, route),
         inboxes,
+    }
+}
+
+impl Contended {
+    /// The answer to a QUERY from session 6.
+    fn query(&self) -> Bytes {
+        let family = self.key.family;
+        let frame = FrameContext::new(
+            6,
+            ChannelId::Lease,
+            MessageType::new(403),
+            encode_lease_query(CONTENDED),
+            family,
+        );
+        self.sink
+            .deliver(Envelope::from_route(
+                RouteAddress::new(family, Route::new("inbox://session/6")),
+                RouteAddress::new(family, Route::new(CONTENDED)),
+                frame,
+            ))
+            .expect("deliver query");
+        self.sink.await_normal_lane_for_tests(family);
+        let messages = self.inboxes[0].receiver().try_iter();
+        let mut frames = messages.filter_map(Envelope::into_payload::<FrameContext>);
+        let answer = frames
+            .find(|frame| frame.msg_type.as_u16() == 403)
+            .expect("query answer");
+        answer.payload
     }
 }
 
@@ -341,4 +370,41 @@ fn should_count_a_success_when_a_free_lease_is_queried() {
     assert_eq!(payload[..2], [0, 0], "status 0, no holder");
     assert_eq!(metrics.counter_get("fitz_lease_failure_total"), 0);
     assert_eq!(metrics.counter_get("fitz_lease_success_total"), 1);
+}
+
+/// Nothing has looked at the key since its lease expired.
+#[test]
+fn should_name_the_next_holder_when_an_expired_lease_is_queried() {
+    // Arrange
+    let lease = contended(30);
+    assert!(lease.sink.expire_lease_for_tests(&lease.key));
+
+    // Act
+    let answer = lease.query();
+
+    // Assert
+    let owner = b"session:8:o";
+    assert_eq!(answer[..2], [0, 1], "status 0 with a holder");
+    assert_eq!(answer[6..6 + owner.len()], *owner);
+    assert_eq!(answer[answer.len() - 4..], [0, 0, 0, 1], "one waiter left");
+    assert_eq!(answer_to_waiter(&lease.inboxes[2]), Ok(2));
+    assert_eq!(lease.metrics.counter_get("fitz_lease_failure_total"), 0);
+}
+
+#[test]
+fn should_report_a_free_key_when_an_expired_lease_without_waiters_is_queried() {
+    // Arrange
+    let lease = contended(30);
+    let ago = Duration::from_millis;
+    lease
+        .sink
+        .backdate_for_tests(&lease.key, ago(20), &[ago(30), ago(25)]);
+
+    // Act
+    let answer = lease.query();
+
+    // Assert
+    assert_eq!(answer[..], [0, 0, 0, 0, 0, 0], "status 0, free, no waiters");
+    assert_eq!(lease.sink.lease_count(), 0);
+    assert_eq!(lease.metrics.counter_get("fitz_lease_failure_total"), 0);
 }

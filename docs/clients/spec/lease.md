@@ -415,7 +415,7 @@ event log.
 | `QueueFull` | Too many waiters | >100 pending acquirers on lease | Back off; DoS prevention limit reached |
 | `NotHeld` (5053) | Not lease owner | Renew of a free lease, or Renew/Release of another holder's lease with a token that is not older than theirs | Stop work under the lease; acquire it again if needed |
 | `Fenced` (5051) | Token is out of date | Renew/Release while the lease is held with a newer token, or by the holder itself with a wrong token | Stop work under the lease; acquire it again if needed |
-| `Expired` (5052) | Lease expired | Renew after the TTL ran out, or Query at that moment | Stop work under the lease; acquire it again if needed |
+| `Expired` (5052) | Lease expired | Renew after the TTL ran out | Stop work under the lease; acquire it again if needed |
 | `RegistrationLimit` (5004) | Too many subscriptions | SUBSCRIBE beyond 1,024 subscriptions, or 128 wildcard subscriptions, for one session | Unsubscribe from something, or use a wildcard selector in place of many exact ones |
 | `BadRequest` (5008) | Malformed request | Payload does not decode, or an ACQUIRE, RENEW, RELEASE, or QUERY route is not an exact `lease://{realm}/{area}/{resource}` | Fix the request; no lease state was changed |
 | `InvalidPattern` (5003) | Malformed SUBSCRIBE, UNSUBSCRIBE, or LIST selector | Partial wildcard, missing or wrong scheme, wrong depth, empty segment, over 4,096 bytes | Fix the selector; no state was retained and no inventory was scanned |
@@ -668,6 +668,10 @@ elif response.type in ("Fenced", "Expired", "NotHeld"):
 **`fencing_token` is server-generated opaque `u64` value:**
 - Prevents stale commands from affecting current holder or leaked state
 - Clients MUST treat as cookie (no prediction, caching, or reuse)
+- Is not a secret and proves nothing by itself. The answers to RENEW and RELEASE
+  tell any caller whether its token is older than the current one, so the current
+  token can be guessed. The broker accepts it only from the session and
+  `owner_id` that hold the lease
 - Generated fresh at ACQUIRE time
 - Stable across successful RENEW; unchanged for the life of the ownership epoch
 - Restart resets the token lineage; tokens are not durable or cluster-wide
