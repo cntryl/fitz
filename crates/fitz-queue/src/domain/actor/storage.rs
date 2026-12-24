@@ -1,3 +1,4 @@
+use super::recovery_store::STORAGE_WAIT;
 use super::{
     Bytes, DlqReason, Instant, MessageId, QueueActor, QueueCommit, QueueRecord, QueueState,
 };
@@ -252,7 +253,11 @@ impl QueueActor {
         txn: super::recovery_store::QueueTransaction,
         commit: QueueCommit,
     ) -> Result<(), super::recovery_store::QueueStoreError> {
-        Self::commit_transaction_with_pressure_wait(txn, commit, std::time::Duration::from_secs(30))
+        let timeout = match commit {
+            QueueCommit::Redelivery => txn.due_work_wait(),
+            QueueCommit::Ack | QueueCommit::Enqueue | QueueCommit::Reserve => STORAGE_WAIT,
+        };
+        Self::commit_transaction_with_pressure_wait(txn, commit, timeout)
     }
 
     pub(super) fn commit_transaction_with_pressure_wait(
@@ -299,7 +304,7 @@ impl QueueActor {
     }
 
     #[cfg(test)]
-    pub(super) fn fail_next_record_load_for_tests() {
+    pub(crate) fn fail_next_record_load_for_tests() {
         FAIL_NEXT_RECORD_LOAD.with(|cell| cell.set(true));
     }
 }

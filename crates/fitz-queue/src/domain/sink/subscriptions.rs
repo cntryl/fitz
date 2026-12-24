@@ -8,17 +8,9 @@ use fitz_core::runtime::Envelope;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-type SubscriptionOutcome = (
-    crate::domain::QueueResponse,
-    Option<(
-        RouteFamily,
-        fitz_core::runtime::matcher::Pattern,
-        u64,
-        u64,
-        fitz_core::runtime::routing::RouteAddress,
-    )>,
-    bool,
-);
+/// The answer, the ID of a new or repeated subscription, and whether the
+/// subscriptions changed.
+type SubscriptionOutcome = (crate::domain::QueueResponse, Option<u64>, bool);
 
 impl QueueFamilyState {
     pub(super) fn handle_subscription_frame(
@@ -28,7 +20,7 @@ impl QueueFamilyState {
         request_started: Option<Instant>,
         sub_msg: QueueSubscriptionMessage,
     ) {
-        let (response, initial_watch_snapshot, state_changed) = match sub_msg {
+        let (response, subscription_id, state_changed) = match sub_msg {
             QueueSubscriptionMessage::Watch {
                 family_id,
                 pattern,
@@ -53,26 +45,17 @@ impl QueueFamilyState {
         };
 
         let delivered = self.route_queue_response(envelope, meta, &response);
-        if !delivered && state_changed {
-            if let Some((family_id, _, session_id, subscription_id, _)) =
-                initial_watch_snapshot.as_ref()
-            {
-                self.rollback_undeliverable_watch(*family_id, *session_id, *subscription_id);
-            }
-        }
         if state_changed {
             self.mark_admin_snapshot_dirty();
         }
-        if delivered {
-            if let Some((family_id, pattern, session_id, subscription_id, subscriber)) =
-                initial_watch_snapshot
-            {
-                self.emit_current_ready_notifications_for_watch(
-                    family_id,
-                    &pattern,
-                    session_id,
+        if let Some(subscription_id) = subscription_id {
+            if delivered {
+                self.begin_initial_notifications(subscription_id);
+            } else if state_changed {
+                self.rollback_undeliverable_watch(
+                    meta.route_family,
+                    meta.session_id,
                     subscription_id,
-                    &subscriber,
                 );
             }
         }
@@ -162,10 +145,10 @@ impl QueueFamilyState {
                 state.insert(
                     family_id,
                     QueueSubscription {
-                        pattern: parsed_pattern.clone(),
+                        pattern: parsed_pattern,
                         session_id,
                         subscription_id: id,
-                        subscriber: subscriber.clone(),
+                        subscriber,
                     },
                 );
                 (id, true)
@@ -174,13 +157,7 @@ impl QueueFamilyState {
 
         (
             crate::domain::QueueResponse::WatchOk { subscription_id },
-            Some((
-                family_id,
-                parsed_pattern,
-                session_id,
-                subscription_id,
-                subscriber,
-            )),
+            Some(subscription_id),
             state_changed,
         )
     }

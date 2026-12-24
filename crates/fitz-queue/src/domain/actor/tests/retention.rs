@@ -158,7 +158,7 @@ fn should_preserve_native_dead_letter_index_expiry_after_index_rebuild() {
         .unwrap();
     transaction.commit().unwrap();
     drop(actor);
-    let actor = QueueActor::new(
+    let mut actor = QueueActor::new(
         key.family,
         key,
         store,

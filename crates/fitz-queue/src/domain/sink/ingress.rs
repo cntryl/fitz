@@ -1,7 +1,7 @@
 //! Envelope intake: cleanup/request extraction, frame parsing, and operation
 //! dispatch entry point.
 
-use super::model::{PendingQueueReserve, QueueFamilyState};
+use super::model::{QueueFamilyState, ReserveRequest, ReserveSelector};
 use crate::domain::{QueueClientFrame, QueueClientRequest};
 #[cfg(test)]
 use crate::wire::frame_context::FrameContext;
@@ -87,19 +87,14 @@ impl QueueFamilyState {
         match parsed_frame {
             QueueClientFrame::Sub(sub_msg) => {
                 self.handle_subscription_frame(envelope, meta, request_started, sub_msg);
-                Ok(())
             }
             QueueClientFrame::Op(queue_msg) => {
-                self.handle_actor_operation_frame(
-                    envelope,
-                    meta,
-                    request_started,
-                    route_family,
-                    queue_msg,
-                );
-                Ok(())
+                self.handle_actor_operation_frame(envelope, meta, request_started, queue_msg);
             }
         }
+        // After the reply, so that a waiting worker does not delay it.
+        self.settle_arrivals(Instant::now());
+        Ok(())
     }
 
     fn ensure_active(&mut self) -> Result<(), DeliveryError> {
@@ -167,7 +162,6 @@ impl QueueFamilyState {
         envelope: &Envelope,
         meta: fitz_core::runtime::ClientFrameMeta,
         request_started: Option<Instant>,
-        route_family: RouteFamily,
         queue_msg: crate::domain::protocol::QueueMessage,
     ) {
         if Self::queue_message_family(&queue_msg)
@@ -183,87 +177,40 @@ impl QueueFamilyState {
             return;
         }
 
-        let op_kind = Self::classify_operation(&queue_msg);
-        let wait_seconds = match &queue_msg {
-            crate::domain::protocol::QueueMessage::Receive { wait_seconds, .. } => *wait_seconds,
-            _ => None,
-        };
-        let wake_route = match &queue_msg {
-            crate::domain::protocol::QueueMessage::Send { route, .. }
-            | crate::domain::protocol::QueueMessage::Nack { route, .. } => Some(route.clone()),
-            _ => None,
-        };
-        let receive_route = match &queue_msg {
-            crate::domain::protocol::QueueMessage::Receive { route, .. } => Some(route.clone()),
-            _ => None,
-        };
-        let pending_message = queue_msg.clone();
-        let Some(outcome) =
-            self.dispatch_actor_operation(envelope, meta, request_started, queue_msg)
-        else {
-            return;
-        };
-
-        if outcome.mark_admin_snapshot_dirty {
-            self.mark_admin_snapshot_dirty();
-            self.mark_fast_flush_dirty(route_family);
-        }
-
-        for (key, notification) in &outcome.ready_notifications {
-            self.route_queue_ready_notification(key, *notification);
-        }
-
-        if matches!(
-            &outcome.response,
-            crate::domain::QueueResponse::Received { messages } if messages.is_empty()
-        ) || matches!(
-            &outcome.response,
-            crate::domain::QueueResponse::ReceivedRouted { messages } if messages.is_empty()
-        ) {
-            if let Some(wait_seconds) = wait_seconds.filter(|seconds| *seconds > 0) {
-                if envelope.source().is_some() {
-                    if !self.reservation_book.can_enqueue(meta.session_id) {
-                        let response = crate::domain::QueueResponse::Busy;
-                        self.route_queue_response(envelope, meta, &response);
-                        self.record_operation_metrics(request_started, &response, op_kind);
-                        return;
-                    }
-                    let mut message = pending_message;
-                    if let crate::domain::protocol::QueueMessage::Receive { wait_seconds, .. } =
-                        &mut message
-                    {
-                        *wait_seconds = None;
-                    }
-                    let deadline = Instant::now()
-                        .checked_add(Duration::from_secs(wait_seconds))
-                        .unwrap_or_else(Instant::now);
-                    self.reservation_book.enqueue(PendingQueueReserve {
-                        envelope: envelope.clone_for_deferred_reply(),
-                        meta,
-                        request_started,
-                        message,
-                        deadline,
+        let queue_msg = match queue_msg {
+            crate::domain::protocol::QueueMessage::Receive {
+                family_id,
+                route,
+                inflight_seconds,
+                batch_size,
+                wait_seconds,
+            } => {
+                let request =
+                    ReserveSelector::from_route(family_id, &route).map(|selector| ReserveRequest {
+                        selector,
+                        session_id: meta.session_id,
+                        inflight_seconds,
+                        batch_size: batch_size.unwrap_or(1),
                     });
-                    return;
-                }
+                let wait = wait_seconds.map(Duration::from_secs);
+                self.handle_reserve(envelope, meta, request_started, request, wait);
+                return;
             }
-        }
+            other => other,
+        };
 
-        let delivered = self.route_queue_response(envelope, meta, &outcome.response);
-        if !delivered {
-            if let Some(route) = receive_route.as_ref() {
-                self.rollback_undeliverable_receive(
-                    meta.route_family,
-                    route,
-                    meta.session_id,
-                    &outcome.response,
-                );
-            }
-        }
-        self.record_operation_metrics(request_started, &outcome.response, op_kind);
-        if let Some(route) = wake_route.as_ref() {
-            self.wake_pending_reserves_for_route(meta.route_family, route, Instant::now());
-        }
+        let op_kind = Self::classify_operation(&queue_msg);
+        let response = self.dispatch_queue_operation(meta.session_id, queue_msg);
+        self.mark_operation_dirty();
+        self.announce_arrivals();
+        self.route_queue_response(envelope, meta, &response);
+        self.record_operation_metrics(request_started, &response, op_kind);
+    }
+
+    /// The admin view and the storage of this family changed.
+    pub(in crate::domain::sink) fn mark_operation_dirty(&mut self) {
+        self.mark_admin_snapshot_dirty();
+        self.mark_fast_flush_dirty(self.route_family);
     }
 
     pub(in crate::domain::sink) fn queue_message_family(

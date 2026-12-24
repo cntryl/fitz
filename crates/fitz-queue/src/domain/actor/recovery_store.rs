@@ -8,13 +8,24 @@ use bytes::Bytes;
 use cntryl_midge::Query;
 use std::collections::VecDeque;
 use std::ops::ControlFlow;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Longest wait of one write for storage that refuses writes.
+pub(super) const STORAGE_WAIT: Duration = Duration::from_secs(30);
+/// Wait of due work while storage is known to be stalled: long enough to see
+/// that it recovered, short enough not to hold up the family.
+const STALLED_STORAGE_PROBE: Duration = Duration::from_millis(1);
+const STALLED_STORAGE_PAUSE: Duration = Duration::from_secs(1);
+
+/// Set while storage refuses writes: when due work may try again.
+type StorageStall = Arc<parking_lot::Mutex<Option<Instant>>>;
 
 #[derive(Clone)]
 pub struct QueueStore {
     engine: fitz_storage::storage::FitzStorageEngine,
-    unknown_commit_outcome: Arc<AtomicBool>,
+    writes: unsettled_writes::WriteTracker,
+    stall: StorageStall,
 }
 
 pub(crate) struct QueueTransaction {
@@ -22,7 +33,8 @@ pub(crate) struct QueueTransaction {
     engine: fitz_storage::storage::FitzStorageEngine,
     family: u32,
     read_only: bool,
-    unknown_commit_outcome: Arc<AtomicBool>,
+    writes: unsettled_writes::WriteTracker,
+    stall: StorageStall,
 }
 
 #[derive(Clone, Copy)]
@@ -37,6 +49,8 @@ pub struct QueueStoreError {
     midge_error: Option<cntryl_midge::MidgeError>,
     /// The pre-commit wait for Midge to clear its write stall timed out.
     admission_stalled: bool,
+    /// Storage may still apply an earlier write, so this one was not started.
+    unsettled: bool,
 }
 
 #[cfg(test)]
@@ -59,7 +73,21 @@ impl QueueStoreError {
             message: error.to_string(),
             midge_error: Some(error),
             admission_stalled: false,
+            unsettled: false,
         }
+    }
+
+    fn unsettled() -> Self {
+        Self {
+            message: crate::domain::protocol::UNSETTLED_WRITE.to_string(),
+            midge_error: None,
+            admission_stalled: false,
+            unsettled: true,
+        }
+    }
+
+    pub(super) fn is_unsettled(&self) -> bool {
+        self.unsettled
     }
 
     /// Matches Midge's pre-WAL `WriteStall` rejection for a missing L0 slot.
@@ -88,29 +116,50 @@ impl QueueStoreError {
 
 impl QueueStore {
     pub(crate) fn new(engine: Arc<cntryl_midge::Engine>) -> Self {
+        fitz_storage::storage::FitzStorageEngine::new(engine).into()
+    }
+
+    /// The store of one route family. Its queues share what they learn about
+    /// stalled storage, because storage refuses writes per family.
+    pub(crate) fn for_family(&self) -> Self {
         Self {
-            engine: fitz_storage::storage::FitzStorageEngine::new(engine),
-            unknown_commit_outcome: Arc::new(AtomicBool::new(false)),
+            engine: self.engine.clone(),
+            writes: self.writes.for_family(),
+            stall: StorageStall::default(),
         }
     }
 
     fn for_actor(&self) -> Self {
         Self {
             engine: self.engine.clone(),
-            unknown_commit_outcome: Arc::new(AtomicBool::new(false)),
+            writes: self.writes.for_queue(),
+            stall: self.stall.clone(),
         }
     }
 
-    pub(crate) fn has_unknown_commit_outcome(&self) -> bool {
-        self.unknown_commit_outcome.load(Ordering::Acquire)
+    /// How long due work has to stay away from stalled storage.
+    pub(crate) fn due_work_pause(&self) -> Duration {
+        self.stall.lock().map_or(Duration::ZERO, |retry_at| {
+            retry_at.saturating_duration_since(Instant::now())
+        })
     }
 
+    pub(crate) fn due_work_is_paused(&self) -> bool {
+        !self.due_work_pause().is_zero()
+    }
+
+    /// # Errors
+    /// Returns the storage error, or refuses a write while storage may still
+    /// apply an earlier one of this queue.
     pub(crate) fn begin(
         &self,
         family: u32,
         mode: QueueTransactionMode,
     ) -> Result<QueueTransaction, QueueStoreError> {
         let read_only = matches!(mode, QueueTransactionMode::ReadOnly);
+        if !read_only && self.unsettled_write().is_some() {
+            return Err(QueueStoreError::unsettled());
+        }
         let mode = match mode {
             QueueTransactionMode::ReadOnly => cntryl_midge::TransactionMode::ReadOnly,
             QueueTransactionMode::ReadWrite => cntryl_midge::TransactionMode::ReadWrite,
@@ -122,7 +171,8 @@ impl QueueStore {
                 engine: self.engine.clone(),
                 family,
                 read_only,
-                unknown_commit_outcome: self.unknown_commit_outcome.clone(),
+                writes: self.writes.clone(),
+                stall: self.stall.clone(),
             })
             .map_err(QueueStoreError::from_midge)
     }
@@ -144,6 +194,7 @@ impl QueueStore {
                 message: "Injected queue fast flush failure".to_string(),
                 midge_error: None,
                 admission_stalled: false,
+                unsettled: false,
             });
         }
         let families = self
@@ -178,6 +229,18 @@ impl QueueStore {
     pub(crate) fn fail_next_commit_after_apply_for_tests(error: cntryl_midge::MidgeError) {
         NEXT_COMMIT_ERROR_AFTER_APPLY.with(|cell| *cell.borrow_mut() = Some(error));
     }
+
+    /// The next load of this queue has to write its index again.
+    #[cfg(test)]
+    pub(crate) fn remove_index_for_tests(&self, key: &QueueKey) {
+        let mut transaction = self
+            .begin(key.family.id(), QueueTransactionMode::ReadWrite)
+            .expect("begin removal of the index");
+        transaction
+            .delete(QueueActor::index_meta_key(key))
+            .expect("delete the index");
+        transaction.commit().expect("commit removal of the index");
+    }
 }
 
 impl From<Arc<cntryl_midge::Engine>> for QueueStore {
@@ -190,7 +253,8 @@ impl From<fitz_storage::storage::FitzStorageEngine> for QueueStore {
     fn from(engine: fitz_storage::storage::FitzStorageEngine) -> Self {
         Self {
             engine,
-            unknown_commit_outcome: Arc::new(AtomicBool::new(false)),
+            writes: unsettled_writes::WriteTracker::default(),
+            stall: StorageStall::default(),
         }
     }
 }
@@ -216,19 +280,35 @@ impl QueueTransaction {
     }
 
     pub(super) fn commit(self) -> Result<(), QueueStoreError> {
-        self.commit_with_pressure_wait(std::time::Duration::from_secs(30))
+        self.commit_with_pressure_wait(STORAGE_WAIT)
+    }
+
+    /// Commit work that no client waits for.
+    pub(super) fn commit_due_work(self) -> Result<(), QueueStoreError> {
+        let timeout = self.due_work_wait();
+        self.commit_with_pressure_wait(timeout)
+    }
+
+    /// The first write that meets a stall waits for it. Later ones only probe,
+    /// or a list of expired leases would hold up the family for minutes.
+    pub(super) fn due_work_wait(&self) -> Duration {
+        if self.stall.lock().is_some() {
+            STALLED_STORAGE_PROBE
+        } else {
+            STORAGE_WAIT
+        }
     }
 
     pub(super) fn commit_with_pressure_wait(
         self,
-        timeout: std::time::Duration,
+        timeout: Duration,
     ) -> Result<(), QueueStoreError> {
         self.commit_with_pressure_wait_timed(timeout, false)
     }
 
     pub(super) fn commit_with_pressure_wait_timed(
         self,
-        timeout: std::time::Duration,
+        timeout: Duration,
         ack: bool,
     ) -> Result<(), QueueStoreError> {
         // Wait before mutation submission; never retry an unknown commit outcome.
@@ -239,43 +319,22 @@ impl QueueTransaction {
                         .wait_for_write_stall_clear(self.family, timeout)
                         .map_err(QueueStoreError::from_midge)
                 });
-            if !allowed? {
+            let allowed = allowed?;
+            *self.stall.lock() = (!allowed).then(|| Instant::now() + STALLED_STORAGE_PAUSE);
+            if !allowed {
                 return Err(QueueStoreError {
                     message: format!("Queue storage admission remained stalled for {timeout:?}"),
                     midge_error: None,
                     admission_stalled: true,
+                    unsettled: false,
                 });
             }
         }
-        #[cfg(test)]
-        if let Some(error) = NEXT_COMMIT_ERROR.with(|cell| cell.borrow_mut().take()) {
-            return Err(QueueStoreError::from_midge(error));
-        }
-        let result = super::ack_timing::measure(ack, super::ack_timing::Phase::Commit, || {
-            self.inner
-                .commit(cntryl_midge::WriteOptions::best_effort())
+        super::ack_timing::measure(ack, super::ack_timing::Phase::Commit, || {
+            self.writes
+                .commit(self.inner)
                 .map_err(QueueStoreError::from_midge)
-        });
-        if result.as_ref().is_err_and(|error| {
-            matches!(
-                error.midge_error.as_ref(),
-                Some(
-                    cntryl_midge::MidgeError::OutcomeUnknown(_)
-                        | cntryl_midge::MidgeError::Timeout(_)
-                )
-            )
-        }) {
-            self.unknown_commit_outcome.store(true, Ordering::Release);
-        }
-        #[cfg(test)]
-        if result.is_ok() {
-            if let Some(error) = NEXT_COMMIT_ERROR_AFTER_APPLY.with(|cell| cell.borrow_mut().take())
-            {
-                self.unknown_commit_outcome.store(true, Ordering::Release);
-                return Err(QueueStoreError::from_midge(error));
-            }
-        }
-        result
+        })
     }
 
     // Queue row kinds follow the queue identity, so every owned marker is relevant.
@@ -607,4 +666,7 @@ fn decode_header(
 }
 
 #[cfg(test)]
+pub(crate) mod late_writes;
+#[cfg(test)]
 mod tests;
+mod unsettled_writes;

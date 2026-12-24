@@ -68,6 +68,8 @@ impl BrokerDomains {
         let kv_settle_run = self.kv.clone();
         let queue_active = self.queue.clone();
         let queue_run = self.queue.clone();
+        let queue_settle_active = self.queue.clone();
+        let queue_settle_run = self.queue.clone();
         let rpc_interval = self.rpc.clone();
         let rpc_active = self.rpc.clone();
         let rpc_run = self.rpc.clone();
@@ -100,6 +102,14 @@ impl BrokerDomains {
                 || std::time::Duration::from_millis(50),
                 move || queue_active.is_active(),
                 move || queue_run.sweep_runtime_state(),
+            ),
+            // Waits for storage too.
+            super::domain_interfaces::MaintenanceJob::new(
+                "queue-settle",
+                true,
+                || std::time::Duration::from_millis(250),
+                move || queue_settle_active.is_active(),
+                move || queue_settle_run.settle_unknown_writes(),
             ),
             super::domain_interfaces::MaintenanceJob::new(
                 "rpc",
@@ -489,6 +499,14 @@ impl DomainAdminPorts {
         self.queue.counts().pending
     }
 
+    pub(crate) fn queue_oldest_stored_ready_age_seconds(&self) -> u64 {
+        self.queue.counts().oldest_stored_ready_age_seconds
+    }
+
+    pub(crate) fn queue_oldest_stored_waiting_age_seconds(&self) -> u64 {
+        self.queue.counts().oldest_stored_waiting_age_seconds
+    }
+
     pub(crate) fn queue_dead_letter_count(&self) -> usize {
         self.queue.counts().dead_letters
     }
@@ -509,7 +527,7 @@ impl DomainAdminPorts {
         &self,
         key: &crate::domains::queue::QueueKey,
         message_id: crate::domains::queue::MessageId,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, crate::domains::queue::QueueDeadLetterError> {
         self.queue.replay_dead_letter(key, message_id)
     }
 
@@ -517,7 +535,7 @@ impl DomainAdminPorts {
         &self,
         key: &crate::domains::queue::QueueKey,
         message_id: crate::domains::queue::MessageId,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, crate::domains::queue::QueueDeadLetterError> {
         self.queue.purge_dead_letter(key, message_id)
     }
 

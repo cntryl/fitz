@@ -582,6 +582,7 @@ export async function mockQueueResourceApis(page: Page, routeScope: ResourceScop
               session_id: "session-queue-2",
             },
           ],
+          truncated: false,
         },
       });
       return;

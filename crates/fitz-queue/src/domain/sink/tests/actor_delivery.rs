@@ -66,7 +66,7 @@ fn queue_snapshot(
     sink.queue_snapshot_for_tests(family, queue_route)
 }
 
-fn decode_routed_reserve_response(frame: &FrameContext) -> Vec<(String, Vec<u8>)> {
+pub(super) fn decode_routed_reserve_response(frame: &FrameContext) -> Vec<(String, Vec<u8>)> {
     let mut decoder = crate::wire::payload_codec::PayloadDecoder::new(frame.payload.as_ref());
     assert_eq!(decoder.get_u8().expect("reserve status"), 0);
     let count = decoder.get_u32().expect("reserve count");
@@ -85,7 +85,7 @@ fn decode_routed_reserve_response(frame: &FrameContext) -> Vec<(String, Vec<u8>)
     items
 }
 
-fn decode_concrete_reserve_response(frame: &FrameContext) -> Vec<Vec<u8>> {
+pub(super) fn decode_concrete_reserve_response(frame: &FrameContext) -> Vec<Vec<u8>> {
     let mut decoder = crate::wire::payload_codec::PayloadDecoder::new(frame.payload.as_ref());
     assert_eq!(decoder.get_u8().expect("reserve status"), 0);
     let count = decoder.get_u32().expect("reserve count");
@@ -481,7 +481,7 @@ fn should_stop_wildcard_reserve_after_wire_budget_exhaustion() {
         None,
         crate::utils::idempotency::default_dedup_store(),
     );
-    let first_route = QueueFamilyState::queue_ready_route(&keys[0]);
+    let first_route = crate::domain::sink::wakeups::queue_route(&keys[0]);
     let first_body_bytes = crate::domain::protocol::MAX_QUEUE_RESPONSE_PAYLOAD_BYTES
         - crate::domain::protocol::RECEIVED_RESPONSE_HEADER_BYTES
         - crate::domain::protocol::RESERVED_MESSAGE_WIRE_OVERHEAD_BYTES
@@ -523,13 +523,16 @@ fn should_stop_wildcard_reserve_after_wire_budget_exhaustion() {
 
     // Act
     let response = sink.inspect_family_for_tests(family, move |state| {
-        state.handle_wildcard_receive_for_tests(
-            family,
-            &fitz_core::runtime::matcher::Pattern::new("queue://acme/jobs/*"),
-            8,
-            30,
-            Some(3),
-        )
+        state
+            .reserve(&crate::domain::sink::model::ReserveRequest {
+                selector: crate::domain::sink::model::ReserveSelector::Pattern(
+                    fitz_core::runtime::matcher::Pattern::new("queue://acme/jobs/*"),
+                ),
+                session_id: 8,
+                inflight_seconds: 30,
+                batch_size: 3,
+            })
+            .response
     });
     let untouched_snapshot = queue_snapshot(&sink, family, "queue://acme/jobs/c");
     sink.stop_actor_for_tests();

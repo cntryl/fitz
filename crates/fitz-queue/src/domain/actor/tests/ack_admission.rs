@@ -182,7 +182,7 @@ fn should_not_reuse_message_id_after_enqueue_commit_applied_with_unknown_outcome
 
     // Assert
     assert!(matches!(first_response, QueueResponse::Error { .. }));
-    assert!(matches!(rejected_response, QueueResponse::Error { .. }));
+    assert_eq!(rejected_response, QueueResponse::Unsettled);
     assert_eq!(
         actor.load_body_from_store(first_id).unwrap(),
         Bytes::from_static(b"first")
@@ -223,7 +223,7 @@ fn should_not_reuse_batch_message_ids_after_applied_unknown_commit() {
 
     // Assert
     assert!(matches!(first_response, QueueResponse::Error { .. }));
-    assert!(matches!(rejected_response, QueueResponse::Error { .. }));
+    assert_eq!(rejected_response, QueueResponse::Unsettled);
     assert_eq!(actor.load_body_from_store(first_id).unwrap(), items[0].0);
     assert_eq!(
         actor

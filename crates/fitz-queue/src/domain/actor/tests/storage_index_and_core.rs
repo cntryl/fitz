@@ -474,8 +474,8 @@ pub(super) fn should_wake_waiters_given_batch_send_transitions_empty_queue_to_re
 
     // Assert
     assert!(matches!(response, QueueResponse::SentBatch { .. }));
-    assert!(actor.take_needs_wake_waiters());
-    assert!(!actor.take_needs_wake_waiters());
+    assert!(actor.take_ready_arrival());
+    assert!(!actor.take_ready_arrival());
 }
 
 #[test]
@@ -503,7 +503,7 @@ pub(super) fn should_not_wake_waiters_given_batch_send_only_delayed_messages() {
 
     // Assert
     assert!(matches!(response, QueueResponse::SentBatch { .. }));
-    assert!(!actor.take_needs_wake_waiters());
+    assert!(!actor.take_ready_arrival());
     assert_eq!(actor.ready_len(), 0);
     assert_eq!(actor.delayed.len(), 1);
 }

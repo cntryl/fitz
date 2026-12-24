@@ -94,6 +94,13 @@ fn assert_not_found(frame: &FrameContext) {
     assert_eq!(message, "NotFound");
 }
 
+fn assert_holds_no_lease(frame: &FrameContext) {
+    let (code, message) = crate::wire::error_codes::decode_error_body(frame.payload.as_ref())
+        .expect("queue error envelope");
+    assert_eq!(code, crate::wire::error_codes::queue::ERR_INFLIGHT_EXPIRED);
+    assert_eq!(message, "InflightExpired");
+}
+
 fn assert_success(frame: &FrameContext) {
     assert_eq!(frame.payload[0], 0);
 }
@@ -356,9 +363,9 @@ fn should_reject_queue_inflight_followups_from_non_owner_session() {
     let owner_complete_retry = receive_queue_frame(&worker_mailbox, "owner complete retry");
 
     // Assert
-    assert_not_found(&other_extend);
+    assert_holds_no_lease(&other_extend);
     assert_success(&owner_extend);
-    assert_not_found(&other_complete);
+    assert_holds_no_lease(&other_complete);
     assert_success(&owner_complete);
     assert_not_found(&other_complete_after_owner);
     assert_success(&owner_complete_retry);
@@ -656,7 +663,7 @@ fn should_admit_session_cleanup_even_when_client_admission_is_exhausted() {
     let held = (0..window)
         .map(|_| {
             crate::domain::sink::model::try_admit_queue_delivery(
-                &sink.inflight_client_deliveries,
+                &sink.inflight_client_deliveries[&family.id()],
                 window,
             )
             .expect("slot")

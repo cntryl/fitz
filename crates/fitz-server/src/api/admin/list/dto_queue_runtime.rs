@@ -141,6 +141,8 @@ pub struct QueueInflightList {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueueDeadLettersList {
     pub messages: Vec<QueueDeadLetter>,
+    /// The queue counts more dead letters than `messages` has.
+    pub truncated: bool,
 }
 
 /// Collection of live in-memory RPC worker snapshots for the current broker

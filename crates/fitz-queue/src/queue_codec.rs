@@ -2,6 +2,7 @@
 
 use crate::domain::protocol::{
     MessageId, QueueMessage, QueueNotification, QueueResponse, QueueSubscriptionMessage,
+    UNSETTLED_WRITE,
 };
 use crate::wire::frame_context::FrameContext;
 use bytes::Bytes;
@@ -144,6 +145,7 @@ pub fn encode_response(_message_type: u16, response: &QueueResponse) -> Vec<u8> 
         | QueueResponse::SubscriptionLimit
         | QueueResponse::QueueNotFound
         | QueueResponse::Busy
+        | QueueResponse::Unsettled
         | QueueResponse::Timeout { .. }
         | QueueResponse::Error { .. } => {
             let (code, message) = queue_error_code_and_message(response);
@@ -175,6 +177,7 @@ fn queue_error_code_and_message(response: &QueueResponse) -> (u16, String) {
             queue::ERR_BUSY,
             "queue pending reserve capacity reached".to_string(),
         ),
+        QueueResponse::Unsettled => (queue::ERR_BUSY, UNSETTLED_WRITE.to_string()),
         QueueResponse::Error { message } => (queue::ERR_BACKEND_ERROR, message.clone()),
         QueueResponse::Timeout { message } => (queue::ERR_TIMEOUT, message.clone()),
         _ => unreachable!("queue_error_code_and_message called for success response"),
@@ -370,6 +373,9 @@ fn parse_reserve(family_id: RouteFamily, payload: &[u8]) -> Result<QueueMessage,
                 payload[offset + 3],
             ]) as usize;
             offset += 4;
+            if size == 0 {
+                return Err("Queue reserve batch_size must be >= 1".to_string());
+            }
             if size > crate::domain::protocol::MAX_RESERVE_BATCH_SIZE {
                 return Err(format!(
                     "Queue reserve batch_size must be <= {}",

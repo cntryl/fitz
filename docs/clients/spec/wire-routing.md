@@ -686,7 +686,8 @@ Clients MUST implement queueing, backoff, and bounded concurrency:
 Brokers signal backpressure through **domain error responses**. There is no separate backpressure frame. When a domain's internal queue is full, the broker returns a domain error in the standard response format:
 
 - RPC: `6005 = ERR_BUSY`
-- Queue: `4005 = ERR_BUSY`, including exhausted pending-reserve capacity
+- Queue: `4005 = ERR_BUSY`, including exhausted pending-reserve capacity and
+  queues for which storage has not settled an earlier change
 - Every other domain: its `x005 BUSY` code
 
 Every such error carries class BUSY and effect NOT_APPLIED. The connection

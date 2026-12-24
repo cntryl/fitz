@@ -633,12 +633,12 @@ impl Runtime {
         area: &str,
         resource: &str,
         message_id: u64,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, crate::domains::queue::QueueDeadLetterError> {
         let domains = self
             .domain_admins
             .read()
             .clone()
-            .ok_or_else(|| "Queue domain is not initialized".to_string())?;
+            .ok_or(crate::domains::queue::QueueDeadLetterError::DomainUnavailable)?;
         let key = QueueKey {
             family,
             realm: realm.to_string(),
@@ -661,12 +661,12 @@ impl Runtime {
         area: &str,
         resource: &str,
         message_id: u64,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, crate::domains::queue::QueueDeadLetterError> {
         let domains = self
             .domain_admins
             .read()
             .clone()
-            .ok_or_else(|| "Queue domain is not initialized".to_string())?;
+            .ok_or(crate::domains::queue::QueueDeadLetterError::DomainUnavailable)?;
         let key = QueueKey {
             family,
             realm: realm.to_string(),

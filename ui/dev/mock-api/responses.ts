@@ -201,7 +201,10 @@ export function domainResponse(
   if (tail[0] === "workers")
     return json({ workers: rpcWorkers(family, realm, area, resource, "ReconcileInvoice") });
   if (tail[0] === "dead-letters")
-    return json({ messages: queueDeadLetters(family, realm, area, resource) });
+    return json({
+      messages: queueDeadLetters(family, realm, area, resource),
+      truncated: false,
+    });
   if (tail[0] === "inflight")
     return json({ inflight: queueInflight(family, realm, area, resource) });
   if (tail[0] === "executions") return json(scheduleExecutions(family, realm, area, resource));

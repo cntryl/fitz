@@ -2,14 +2,14 @@
 use super::model::QUEUE_ACTOR_IDLE_TTL;
 use super::model::{
     QueueDomain, QueueDomainCommand, QueueDomainConfig, QueueFamilyRuntime, QueueFamilyState,
-    QueueLiveCounts,
+    QueueLiveCounts, StoredQueues,
 };
 use super::reservation_book::ReservationBook;
 use super::{actor_registry::QueueActorRegistry, maintenance_clock::QueueMaintenanceClock};
 use crate::domain::actor::QUEUE_ACTOR_REPLY_TIMEOUT;
 use crate::domain::{projection::QueueAdminProjection, QueueMetrics};
 use fitz_core::runtime::Router;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,35 +21,42 @@ pub struct QueueCounts {
     pub delayed: usize,
     pub inflight: usize,
     pub dead_letters: usize,
+    /// Age of the oldest ready message among queues without an actor in
+    /// memory. The admin read model has the ages of the others.
+    pub oldest_stored_ready_age_seconds: u64,
+    /// The same for messages that are ready or delayed.
+    pub oldest_stored_waiting_age_seconds: u64,
+}
+
+fn earlier(left: Option<u64>, right: Option<u64>) -> Option<u64> {
+    left.into_iter().chain(right).min()
 }
 
 impl QueueFamilyState {
     fn new(config: &QueueDomainConfig, family: fitz_core::runtime::routing::RouteFamily) -> Self {
-        Self {
+        let stored = config
+            .stored_queues
+            .iter()
+            .filter(|(key, _)| key.family == family)
+            .map(|(key, summary)| (key.clone(), *summary));
+        let mut state = Self {
             response_payload_limit: config.response_payload_limit,
             route_family: family,
             delivery_service_us: config.delivery_service_us[&family.id()].clone(),
-            store: config.store.clone(),
+            store: config.family_stores[&family.id()].clone(),
 
             dedup_store: config.dedup_store.clone(),
-            actor_registry: QueueActorRegistry::new(config.max_attempts, config.retention),
-            reservation_book: ReservationBook::new(
-                config
-                    .known_queue_keys
-                    .iter()
-                    .filter(|key| key.family == family)
-                    .cloned()
-                    .collect(),
-                config.inventory_error.clone(),
-            ),
+            actor_registry: QueueActorRegistry::new(config.max_attempts, config.retention, stored),
+            reservation_book: ReservationBook::new(config.inventory_error.clone()),
             families: HashMap::new(),
             cleaned_up_sessions: fitz_core::runtime::CleanedUpSessions::new(
                 fitz_core::domains::DOMAIN_ACTOR_MAILBOX_CAPACITY,
             ),
             next_sub_id: AtomicU64::new(1),
-            ready_states: HashMap::new(),
+            initial_notifications: VecDeque::new(),
             router: config.router.clone(),
             projection: config.projection.clone(),
+            dead_letter_view: super::observability::DeadLetterView::default(),
             metrics: config.metrics.clone(),
             active: config.active.clone(),
             runtime_sweep_pending: config.runtime_sweep_pending[&family.id()].clone(),
@@ -62,7 +69,10 @@ impl QueueFamilyState {
             dirty_fast_flush_families: HashSet::new(),
             fast_flush_client: config.fast_flush_client.clone(),
             in_flight_fast_flushes: HashMap::new(),
-        }
+        };
+        // Stored messages count from the start, not from their first use.
+        state.refresh_metrics_gauges();
+        state
     }
 }
 
@@ -109,13 +119,13 @@ impl QueueDomain {
     ) -> Result<Self, String> {
         let store = store.into();
         crate::domain::QueueActor::prepare_persisted_state_for_existing_families(store.clone())?;
-        let known_queue_keys = QueueFamilyState::inventory_existing_queue_keys(&store)?;
+        let stored_queues = QueueFamilyState::inventory_stored_queues(&store)?;
         Ok(Self::new_with_storage_and_inventory(
             store,
             router,
             admin_read_model,
             dedup_store,
-            known_queue_keys,
+            stored_queues,
             None,
         ))
     }
@@ -137,16 +147,16 @@ impl QueueDomain {
         dedup_store: Arc<crate::utils::idempotency::DedupStore>,
     ) -> Self {
         let store = store.into();
-        let (known_queue_keys, inventory_error) =
-            match QueueFamilyState::inventory_existing_queue_keys(&store) {
-                Ok(keys) => (keys, None),
+        let (stored_queues, inventory_error) =
+            match QueueFamilyState::inventory_stored_queues(&store) {
+                Ok(stored_queues) => (stored_queues, None),
                 Err(error) => {
                     tracing::warn!(
                         domain = "queue",
                         error = %error,
                         "Queue inventory unavailable during infallible sink construction"
                     );
-                    (HashSet::new(), Some(error))
+                    (StoredQueues::new(), Some(error))
                 }
             };
         Self::new_with_storage_and_inventory(
@@ -154,7 +164,7 @@ impl QueueDomain {
             router,
             admin_read_model,
             dedup_store,
-            known_queue_keys,
+            stored_queues,
             inventory_error,
         )
     }
@@ -165,7 +175,7 @@ impl QueueDomain {
         router: Arc<Router>,
         admin_read_model: Arc<crate::control::admin::AdminReadModel>,
         dedup_store: Arc<crate::utils::idempotency::DedupStore>,
-        known_queue_keys: HashSet<crate::domain::QueueKey>,
+        stored_queues: StoredQueues,
         inventory_error: Option<String>,
     ) -> Self {
         let route_families = store
@@ -196,11 +206,20 @@ impl QueueDomain {
                 .map(|family| (family.id(), Arc::new(AtomicBool::new(false))))
                 .collect(),
         );
+        let family_stores = route_families
+            .iter()
+            .map(|family| (family.id(), store.for_family()))
+            .collect();
+        let inflight_client_deliveries = route_families
+            .iter()
+            .map(|family| (family.id(), Arc::default()))
+            .collect();
         let config = QueueDomainConfig {
             max_attempts: None,
             retention: crate::domain::retention::QueueRetention::default(),
             response_payload_limit: crate::domain::protocol::MAX_QUEUE_RESPONSE_PAYLOAD_BYTES,
             store,
+            family_stores: Arc::new(family_stores),
 
             dedup_store,
             router,
@@ -209,7 +228,7 @@ impl QueueDomain {
             active: active.clone(),
             fast_flush_interval: None,
             fast_flush_client: None,
-            known_queue_keys: Arc::new(known_queue_keys),
+            stored_queues: Arc::new(stored_queues),
             inventory_error,
             delivery_service_us,
             runtime_sweep_pending,
@@ -220,7 +239,7 @@ impl QueueDomain {
             active,
             family_runtime,
             route_families,
-            inflight_client_deliveries: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            inflight_client_deliveries,
             fast_flush_worker: None,
         }
     }
@@ -397,6 +416,23 @@ impl QueueDomain {
         }
     }
 
+    /// Stop the worker of one family with a panic, as a bug would.
+    #[cfg(test)]
+    pub(super) fn fail_family_for_tests(&self, family: fitz_core::runtime::routing::RouteFamily) {
+        self.family_runtime
+            .try_enqueue(
+                family,
+                fitz_core::runtime::FamilyActorLane::Control,
+                QueueDomainCommand::PanicForFailpoint,
+            )
+            .expect("enqueue the failure");
+        let deadline = Instant::now() + crate::domain::QUEUE_CLIENT_REPLY_TIMEOUT;
+        while self.family_runtime.is_family_running(family) {
+            assert!(Instant::now() < deadline, "the family is still running");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn stop_actor_for_tests(&self) {
         self.family_runtime.stop();
@@ -424,9 +460,7 @@ impl QueueDomain {
         self.route_families
             .iter()
             .map(|family| {
-                self.inspect_family_for_tests(*family, |state| {
-                    state.reservation_book.known_key_count()
-                })
+                self.inspect_family_for_tests(*family, |state| state.actor_registry.known_count())
             })
             .sum()
     }
@@ -434,9 +468,7 @@ impl QueueDomain {
     #[cfg(test)]
     pub(super) fn known_queue_contains_for_tests(&self, key: &crate::domain::QueueKey) -> bool {
         let key = key.clone();
-        self.inspect_family_for_tests(key.family, move |state| {
-            state.reservation_book.contains_key(&key)
-        })
+        self.inspect_family_for_tests(key.family, move |state| state.actor_registry.is_known(&key))
     }
 
     #[cfg(test)]
@@ -446,8 +478,7 @@ impl QueueDomain {
         actor: crate::domain::QueueActor,
     ) {
         self.inspect_family_for_tests(key.family, move |state| {
-            state.reservation_book.insert_key(key.clone());
-            state.actor_registry.insert_for_tests(key, actor);
+            state.actor_registry.insert_for_tests(&key, actor);
         });
     }
 
@@ -582,10 +613,10 @@ impl QueueDomain {
             )
             .expect("enqueue Queue family inspection");
         reply_rx
-            .recv_timeout(QUEUE_ACTOR_REPLY_TIMEOUT)
+            .recv_timeout(crate::domain::QUEUE_CLIENT_REPLY_TIMEOUT)
             .expect("complete Queue family inspection");
         result_rx
-            .recv_timeout(QUEUE_ACTOR_REPLY_TIMEOUT)
+            .recv_timeout(crate::domain::QUEUE_CLIENT_REPLY_TIMEOUT)
             .expect("receive Queue family inspection")
     }
 
@@ -616,32 +647,6 @@ impl QueueDomain {
                 tracing::warn!(domain = "queue", operation, error = %error, "Queue actor command reply failed");
                 fitz_core::runtime::reply_wait::map_reply_wait_error(error)
             })
-    }
-
-    fn send_bool_actor_command(
-        &self,
-        family: fitz_core::runtime::routing::RouteFamily,
-        operation: &'static str,
-        build_command: impl FnOnce(
-            crossbeam_channel::Sender<Result<bool, String>>,
-        ) -> QueueDomainCommand,
-    ) -> Result<bool, String> {
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-        if let Err(error) = self.family_runtime.try_enqueue(
-            family,
-            fitz_core::runtime::FamilyActorLane::Control,
-            build_command(reply_tx),
-        ) {
-            tracing::warn!(domain = "queue", operation, error = %error, "Queue actor command enqueue failed");
-            return Err(format!(
-                "Queue actor command enqueue failed for {operation}: {error}"
-            ));
-        }
-
-        reply_rx.recv_timeout(QUEUE_ACTOR_REPLY_TIMEOUT).map_err(|error| {
-            tracing::warn!(domain = "queue", operation, error = %error, "Queue actor command reply failed");
-            format!("Queue actor command reply failed for {operation}: {error}")
-        })?
     }
 
     pub fn refresh_admin_snapshot_if_dirty(&self) {
@@ -677,6 +682,14 @@ impl QueueDomain {
                 total.delayed = total.delayed.saturating_add(counts.delayed);
                 total.inflight = total.inflight.saturating_add(counts.inflight);
                 total.dead_letters = total.dead_letters.saturating_add(counts.dead_letters);
+                total.oldest_stored_ready_at_ms = earlier(
+                    total.oldest_stored_ready_at_ms,
+                    counts.oldest_stored_ready_at_ms,
+                );
+                total.oldest_stored_waiting_at_ms = earlier(
+                    total.oldest_stored_waiting_at_ms,
+                    counts.oldest_stored_waiting_at_ms,
+                );
             }
         }
         total
@@ -684,41 +697,59 @@ impl QueueDomain {
 
     pub fn counts(&self) -> QueueCounts {
         let counts = self.live_counts();
+        let now_ms =
+            fitz_core::runtime::clock::Clock::now_epoch_ms(&fitz_core::runtime::clock::SystemClock);
+        let age_seconds =
+            |at_ms: Option<u64>| at_ms.map_or(0, |at_ms| now_ms.saturating_sub(at_ms) / 1_000);
         QueueCounts {
             pending: counts.pending,
             ready: counts.ready,
             delayed: counts.delayed,
             inflight: counts.inflight,
             dead_letters: counts.dead_letters,
+            oldest_stored_ready_age_seconds: age_seconds(counts.oldest_stored_ready_at_ms),
+            oldest_stored_waiting_age_seconds: age_seconds(counts.oldest_stored_waiting_at_ms),
         }
-    }
-
-    /// Run session cleanup on the actor, reporting whether it completed.
-    ///
-    /// The outcome must reach the caller: swallowing it made a cleanup that
-    /// never ran indistinguishable from one that succeeded, so the ingress
-    /// retry-ticket machinery never saw a queue cleanup failure at all.
-    ///
-    /// # Errors
-    ///
-    /// Returns the delivery failure when the command could not be enqueued, or
-    /// when the actor did not reply before its deadline.
-    #[must_use = "a dropped cleanup failure is indistinguishable from a cleanup that succeeded"]
-    #[cfg(test)]
-    pub fn cleanup_session(
-        &self,
-        session_id: u64,
-    ) -> Result<(), fitz_core::runtime::DeliveryError> {
-        for family in &self.route_families {
-            self.send_unit_actor_command(*family, "cleanup_session", |reply| {
-                QueueDomainCommand::CleanupSession(session_id, reply)
-            })?;
-        }
-        Ok(())
     }
 
     pub fn sweep_runtime_state(&self) {
         self.request_runtime_sweep_at(Instant::now());
+    }
+
+    /// Wait until storage has applied or rejected the writes that it did not
+    /// confirm. The next sweep opens their queues again.
+    ///
+    /// This blocks while storage is stuck, so it must not run together with
+    /// other maintenance.
+    pub fn settle_unknown_writes(&self) {
+        for (family, store) in self.config.family_stores.iter() {
+            match store.settle_unknown_writes(*family) {
+                Ok(false) => {}
+                Ok(true) => tracing::info!(
+                    domain = "queue",
+                    family,
+                    "Queue writes with an unknown outcome are settled; their queues open again"
+                ),
+                Err(error) => tracing::debug!(
+                    domain = "queue",
+                    family,
+                    error = %error,
+                    "Queue storage has not settled earlier writes yet"
+                ),
+            }
+        }
+    }
+
+    /// Act as if storage did not confirm a write of `family`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn add_unsettled_write_for_tests(&self, family: fitz_core::runtime::routing::RouteFamily) {
+        self.config.family_stores[&family.id()].add_unsettled_write_for_tests();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_unsettled_writes_for_tests(&self) -> bool {
+        let mut stores = self.config.family_stores.values();
+        stores.any(|store| store.settled_writes() < store.last_unsettled_write())
     }
 
     #[cfg(test)]
@@ -770,37 +801,5 @@ impl QueueDomain {
         reply_rx
             .recv_timeout(QUEUE_ACTOR_REPLY_TIMEOUT)
             .map_err(|error| format!("Queue point inspection did not complete: {error}"))?
-    }
-
-    /// Replays a dead-lettered message back into its queue.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the queue domain actor cannot process the command or
-    /// the replay fails.
-    pub fn replay_dead_letter(
-        &self,
-        key: &crate::domain::QueueKey,
-        id: crate::domain::MessageId,
-    ) -> Result<bool, String> {
-        self.send_bool_actor_command(key.family, "replay_dead_letter", |reply| {
-            QueueDomainCommand::ReplayDeadLetter(key.clone(), id, reply)
-        })
-    }
-
-    /// Permanently removes a dead-lettered message from its queue.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the queue domain actor cannot process the command or
-    /// the purge fails.
-    pub fn purge_dead_letter(
-        &self,
-        key: &crate::domain::QueueKey,
-        id: crate::domain::MessageId,
-    ) -> Result<bool, String> {
-        self.send_bool_actor_command(key.family, "purge_dead_letter", |reply| {
-            QueueDomainCommand::PurgeDeadLetter(key.clone(), id, reply)
-        })
     }
 }

@@ -121,7 +121,8 @@ fn score_queue_hotspot(
     now: DateTime<Utc>,
     last_changed_at: &mut Option<DateTime<Utc>>,
 ) -> ScoredHotspot {
-    let backlog = queue.messages_ready + queue.messages_delayed;
+    // No worker can take a delayed message yet, so it is no sign of trouble.
+    let backlog = queue.messages_ready;
     let waiters = backlog;
     let dead_letter_count = queue.messages_dead_lettered.max(queue_dead_letters.len());
     let inflight_count = queue.messages_inflight.max(queue_inflight.len());
@@ -260,8 +261,7 @@ fn queue_hotspot_stage(
             DiagnosticSeverity::High,
             Some("worker starvation".to_string()),
         )
-    } else if backlog > 0 && (queue.messages_delayed > 0 || queue.oldest_backlog_age_seconds >= 30)
-    {
+    } else if backlog > 0 && queue.oldest_backlog_age_seconds >= 30 {
         (
             DiagnosisLabel::BacklogGrowth,
             DiagnosticTrend::Growing,

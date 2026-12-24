@@ -126,10 +126,12 @@ fn summarize_queue_timeline(
         summary.delay_age_buckets.merge(queue.delay_age_buckets);
     }
     summary.backlog = summary.messages_ready + summary.messages_delayed;
+    // The rows cover queues in memory and can lag behind the counts.
     summary.dead_letter_count = summary.dead_letter_count.max(
-        summary
-            .messages_delayed
-            .saturating_add(matching_dead_letters.len()),
+        matching_queues
+            .iter()
+            .map(|queue| queue.messages_dead_lettered)
+            .sum(),
     );
     summary.inflight_count = summary.inflight_count.max(matching_inflight.len());
     summary

@@ -43,6 +43,9 @@ impl QueueActor {
     }
 
     pub(super) fn handle_inflight_expired(&mut self, id: MessageId) -> bool {
+        if self.storage_outcome_is_unknown() {
+            return false;
+        }
         let Some(inflight) = self.load_expired_inflight(id) else {
             return false;
         };
@@ -83,7 +86,12 @@ impl QueueActor {
         let mut mutated = false;
         let mut processed = 0;
 
-        while processed < super::MAX_DUE_ITEMS_PER_PASS {
+        // Storage that is stalled refuses every write of the family. One wait
+        // is enough; the other leases stay in the timer list.
+        while processed < super::MAX_DUE_ITEMS_PER_PASS
+            && !self.persistence.store.due_work_is_paused()
+            && !self.storage_outcome_is_unknown()
+        {
             let Some(Reverse(expiry)) = self.timers.peek() else {
                 break;
             };

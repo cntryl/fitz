@@ -326,6 +326,7 @@ impl QueueActor {
             self.retention_schedule.schedule(id, expires_at_ms);
             self.insert_persisted_delayed(id, visible_at_ms);
             if visible_at_ms <= now_epoch_ms {
+                self.matured_delayed.insert(id);
                 stats.matured_delayed_ids.push(id);
             } else {
                 self.push_delayed_message(

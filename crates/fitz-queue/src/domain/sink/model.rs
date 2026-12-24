@@ -1,19 +1,21 @@
 use super::actor_registry::QueueActorRegistry;
 use super::maintenance_clock::QueueMaintenanceClock;
 use super::reservation_book::ReservationBook;
-use crate::domain::{
-    projection::QueueAdminProjection, MessageId, QueueActorLiveCounts, QueueKey, QueueMetrics,
-};
+use crate::domain::{projection::QueueAdminProjection, MessageId, QueueKey, QueueMetrics};
 use fitz_core::domains::subscription_state::{RoutedSubscription, RoutedSubscriptionSet};
 use fitz_core::runtime::{DeliveryError, Envelope, Router};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub(super) struct WarmQueueActor {
+    pub(super) key: Arc<QueueKey>,
     pub(super) actor: crate::domain::QueueActor,
     pub(super) last_used: Instant,
+    /// Subscribers know that the queue has ready messages.
+    pub(super) announced: bool,
+    pub(super) listing: super::availability::Listing,
 }
 
 pub(super) struct QueueSubscription {
@@ -41,23 +43,42 @@ impl RoutedSubscription for QueueSubscription {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct QueueReadyNotification {
-    pub(super) family_id: fitz_core::runtime::routing::RouteFamily,
-    pub(super) counts: QueueActorLiveCounts,
+/// The queues that one RESERVE may take messages from. Compared by queue
+/// identity, because one queue has several accepted route spellings.
+#[derive(Clone)]
+pub(super) enum ReserveSelector {
+    Queue(QueueKey),
+    Pattern(fitz_core::runtime::matcher::Pattern),
+}
+
+#[derive(Clone)]
+pub(super) struct ReserveRequest {
+    pub(super) selector: ReserveSelector,
+    pub(super) session_id: u64,
+    pub(super) inflight_seconds: u64,
+    pub(super) batch_size: usize,
 }
 
 pub(super) struct PendingQueueReserve {
     pub(super) envelope: Envelope,
     pub(super) meta: fitz_core::runtime::ClientFrameMeta,
     pub(super) request_started: Option<Instant>,
-    pub(super) message: crate::domain::protocol::QueueMessage,
+    pub(super) request: ReserveRequest,
     pub(super) deadline: Instant,
+    /// It has not looked at all of its queues. The wildcard scan stopped at its
+    /// limit, or the family was closed.
+    pub(super) scan_unfinished: bool,
+    /// The client asked to wait. Without a wait, the request is only kept
+    /// until its scan ends.
+    pub(super) waits: bool,
 }
 
 pub(super) const QUEUE_ACTOR_IDLE_TTL: Duration = Duration::from_mins(5);
 pub(super) const QUEUE_IDLE_SWEEP_INTERVAL: Duration = Duration::from_secs(1);
 pub(super) const QUEUE_IDLE_SWEEP_BATCH_SIZE: usize = 64;
+/// Queues with due work that one sweep or wildcard RESERVE visits.
+pub(super) const QUEUE_DUE_BATCH_SIZE: usize = 64;
+pub(super) const QUEUE_LOAD_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 pub(super) const QUEUE_DEDUP_SWEEP_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Queue domain runtime core with per-queue `QueueActor` instances.
@@ -88,10 +109,13 @@ pub(super) struct QueueFamilyState {
     /// See `cleanup.rs`.
     pub(super) cleaned_up_sessions: fitz_core::runtime::CleanedUpSessions,
     pub(super) next_sub_id: AtomicU64,
-    pub(super) ready_states: HashMap<crate::domain::QueueKey, bool>,
+    /// Subscriptions that still have to hear about queues that were ready
+    /// before they were made.
+    pub(super) initial_notifications: VecDeque<super::wakeups::InitialNotifications>,
     /// Router for routing response envelopes back
     pub(super) router: Arc<Router>,
     pub(super) projection: Arc<QueueAdminProjection>,
+    pub(super) dead_letter_view: super::observability::DeadLetterView,
     pub(super) metrics: Option<QueueMetrics>,
     pub(super) active: Arc<AtomicBool>,
     pub(super) runtime_sweep_pending: Arc<AtomicBool>,
@@ -114,13 +138,11 @@ pub(super) enum QueueDomainCommand {
     ),
     RefreshAdminSnapshotIfDirty(crossbeam_channel::Sender<()>),
     ReadLiveCounts(crossbeam_channel::Sender<QueueLiveCounts>),
-    #[cfg(test)]
-    CleanupSession(u64, crossbeam_channel::Sender<()>),
     SweepRuntimeStateAt(Instant, Option<crossbeam_channel::Sender<()>>),
     ReplayDeadLetter(
         QueueKey,
         MessageId,
-        crossbeam_channel::Sender<Result<bool, String>>,
+        crossbeam_channel::Sender<Result<bool, super::QueueDeadLetterError>>,
     ),
     InspectDeadLetter(
         QueueKey,
@@ -132,7 +154,7 @@ pub(super) enum QueueDomainCommand {
     PurgeDeadLetter(
         QueueKey,
         MessageId,
-        crossbeam_channel::Sender<Result<bool, String>>,
+        crossbeam_channel::Sender<Result<bool, super::QueueDeadLetterError>>,
     ),
     PanicForFailpoint,
     #[cfg(test)]
@@ -149,6 +171,8 @@ pub(super) struct QueueLiveCounts {
     pub(super) delayed: usize,
     pub(super) inflight: usize,
     pub(super) dead_letters: usize,
+    pub(super) oldest_stored_ready_at_ms: Option<u64>,
+    pub(super) oldest_stored_waiting_at_ms: Option<u64>,
 }
 
 /// Running estimate of how long one delivery takes the actor to serve,
@@ -165,11 +189,18 @@ pub struct QueueDomain {
     pub(super) active: Arc<AtomicBool>,
     pub(super) family_runtime: fitz_core::runtime::FamilyActorPoolRuntime<QueueDomainCommand>,
     pub(super) route_families: Vec<fitz_core::runtime::routing::RouteFamily>,
-    /// Client requests currently blocked on the actor's reply.
-    pub(super) inflight_client_deliveries: Arc<std::sync::atomic::AtomicUsize>,
+    /// Client requests of each family that wait for its actor's reply. The
+    /// limit follows the family's own service time, so it must not count the
+    /// requests of other families.
+    pub(super) inflight_client_deliveries:
+        std::collections::BTreeMap<u32, Arc<std::sync::atomic::AtomicUsize>>,
     /// Joins after the family runtime drops its flush worker senders.
     pub(super) fast_flush_worker: Option<super::fast_flush::FastFlushWorker>,
 }
+
+/// Queues that had stored messages when the domain was built.
+pub(super) type StoredQueues =
+    HashMap<QueueKey, crate::domain::actor::stored_summary::StoredQueueSummary>;
 
 #[derive(Clone)]
 pub(super) struct QueueDomainConfig {
@@ -177,6 +208,9 @@ pub(super) struct QueueDomainConfig {
     pub(super) max_attempts: Option<std::num::NonZeroU32>,
     pub(super) retention: crate::domain::retention::QueueRetention,
     pub(super) store: crate::domain::actor::recovery_store::QueueStore,
+    /// The store of each family's thread, which the maintenance thread shares.
+    pub(super) family_stores:
+        Arc<std::collections::BTreeMap<u32, crate::domain::actor::recovery_store::QueueStore>>,
 
     pub(super) dedup_store: Arc<crate::utils::idempotency::DedupStore>,
     pub(super) router: Arc<Router>,
@@ -185,7 +219,7 @@ pub(super) struct QueueDomainConfig {
     pub(super) active: Arc<AtomicBool>,
     pub(super) fast_flush_interval: Option<Duration>,
     pub(super) fast_flush_client: Option<super::fast_flush::FastFlushClient>,
-    pub(super) known_queue_keys: Arc<HashSet<QueueKey>>,
+    pub(super) stored_queues: Arc<StoredQueues>,
     pub(super) inventory_error: Option<String>,
     pub(super) delivery_service_us: Arc<std::collections::BTreeMap<u32, ServiceEstimateUs>>,
     pub(super) runtime_sweep_pending: Arc<std::collections::BTreeMap<u32, Arc<AtomicBool>>>,

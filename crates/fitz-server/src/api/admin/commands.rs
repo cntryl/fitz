@@ -1,4 +1,5 @@
 use crate::boot::Runtime;
+use crate::domains::queue::QueueDeadLetterError;
 use crate::runtime::routing::RouteFamily;
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -44,9 +45,12 @@ pub(crate) fn queue_dead_letter(
     resource: &str,
     message_id: u64,
     operation: QueueDeadLetterOperation,
-) -> Result<bool, String> {
-    let family = RouteFamily::try_from(family)
-        .map_err(|_| "Route family exceeds the supported u32 range".to_string())?;
+) -> Result<bool, QueueDeadLetterError> {
+    let family = RouteFamily::try_from(family).map_err(|_| {
+        QueueDeadLetterError::NothingChanged(
+            "Route family exceeds the supported u32 range".to_string(),
+        )
+    })?;
     match operation {
         QueueDeadLetterOperation::Replay => {
             runtime.queue_replay_dead_letter(family, realm, area, resource, message_id)

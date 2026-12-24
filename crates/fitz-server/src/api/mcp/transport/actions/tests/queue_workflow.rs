@@ -96,7 +96,7 @@ fn should_replay_real_queue_dead_letter_through_confirmed_shared_admin_command()
         [9; 32],
         &runtime,
     );
-    let recovered = recovered_actor(&fixture);
+    let mut recovered = recovered_actor(&fixture);
 
     // Assert
     assert_eq!(result["outcome"], "completed");
@@ -141,7 +141,7 @@ fn should_purge_real_queue_dead_letter_through_confirmed_shared_admin_command() 
     let result = actions
         .execute(ticket, &context, &policy, [9; 32], &runtime)
         .unwrap();
-    let recovered = recovered_actor(&fixture);
+    let mut recovered = recovered_actor(&fixture);
 
     // Assert
     assert_eq!(result["outcome"], "completed");

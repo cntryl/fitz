@@ -244,6 +244,9 @@ pub struct QueueNotification {
     pub inflight_messages: u64,
 }
 
+/// Why a request was refused with [`QueueResponse::Unsettled`].
+pub(crate) const UNSETTLED_WRITE: &str = "storage has not settled an earlier write to this queue";
+
 /// Queue operation responses
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum QueueResponse {
@@ -309,6 +312,9 @@ pub enum QueueResponse {
 
     /// Capacity was exhausted before this request could be retained.
     Busy,
+
+    /// Refused, because storage may still apply an earlier write to the queue.
+    Unsettled,
 
     /// An accepted queue operation exceeded its deadline.
     Timeout {

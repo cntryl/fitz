@@ -19,20 +19,9 @@ impl SessionScoped for QueueFamilyState {
     fn release_session_resources(&mut self, session_id: u64) {
         self.reservation_book.remove_session(session_id);
         let mut released_any = false;
-        let mut released_counts = Vec::new();
-        self.actor_registry.for_each_mut(|key, warm_actor| {
-            if warm_actor.actor.cleanup_session_inflight(session_id) > 0 {
-                released_any = true;
-                released_counts.push((key.clone(), warm_actor.actor.live_counts()));
-            }
+        self.actor_registry.for_each_mut(|warm_actor| {
+            released_any |= warm_actor.actor.cleanup_session_inflight(session_id) > 0;
         });
-        let notifications = released_counts
-            .into_iter()
-            .filter_map(|(key, counts)| {
-                self.record_ready_state(&key, counts)
-                    .map(|notification| (key, notification))
-            })
-            .collect::<Vec<_>>();
 
         let families = &mut self.families;
         for (family_id, state) in families.iter_mut() {
@@ -48,9 +37,7 @@ impl SessionScoped for QueueFamilyState {
             self.mark_admin_snapshot_dirty();
         }
 
-        for (key, notification) in notifications {
-            self.notify_queue_ready_and_wake_reserves(&key, Some(notification), Instant::now());
-        }
+        self.settle_arrivals(Instant::now());
 
         tracing::debug!(
             domain = "queue",

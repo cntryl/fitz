@@ -8,6 +8,7 @@ mod contracts;
 mod health;
 mod kv_maintenance;
 mod queue_attempts;
+mod queue_maintenance;
 
 fn usize_to_u32_saturating(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)

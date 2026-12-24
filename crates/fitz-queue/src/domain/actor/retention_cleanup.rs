@@ -13,6 +13,12 @@ pub(super) struct RetentionSchedule {
 }
 
 impl RetentionSchedule {
+    pub(super) fn next_check_at_ms(&self) -> Option<u64> {
+        self.events
+            .peek()
+            .map(|Reverse((check_at, _, _))| *check_at)
+    }
+
     pub(super) fn schedule(&mut self, id: MessageId, deadline: Option<u64>) {
         let id = id.as_u64();
         if let Some(deadline) = deadline {
@@ -62,10 +68,14 @@ impl QueueActor {
         may_be_ready: bool,
     ) -> Result<(), QueueMutationError> {
         let plan = self.plan_index_mutation_for_unavailable_message(id);
+        let is_due = if self.persisted_delayed.contains_key(&id) {
+            self.matured_delayed.contains(&id)
+        } else {
+            plan.ready_mutation.is_some()
+        };
         let was_ready = may_be_ready
-            && plan.ready_mutation.is_some()
+            && is_due
             && !self.inflight.contains_key(&id)
-            && !self.persisted_delayed.contains_key(&id)
             && !self.persisted_dlq.contains_key(&id);
         let mut txn = self.persistence.store.begin(
             self.queue_key.family.id(),
@@ -109,6 +119,9 @@ impl QueueActor {
         let now_ms = self.clock.now_epoch_ms();
         let mut mutated = false;
         for _ in 0..MAX_DUE_ITEMS_PER_PASS {
+            if self.persistence.store.due_work_is_paused() {
+                break;
+            }
             let Some(&Reverse((check_at, id, deadline))) = self.retention_schedule.events.peek()
             else {
                 break;

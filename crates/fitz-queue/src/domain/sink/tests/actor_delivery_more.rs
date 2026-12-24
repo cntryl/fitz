@@ -291,7 +291,12 @@ fn should_route_queue_cleanup_through_family_actor() {
 
     // Act
     sink.stop_actor_for_tests();
-    let cleanup_result = sink.cleanup_session(worker_session_id);
+    let cleanup_result = sink.deliver_high_priority(Envelope::new(
+        RouteAddress::new(family, Route::new("queue://inbound")),
+        fitz_core::runtime::SessionCleanup {
+            session_id: worker_session_id,
+        },
+    ));
 
     // Assert
     // The command cannot run against a stopped actor, and the caller is now
@@ -703,7 +708,7 @@ fn should_report_a_stopped_actor_rather_than_admission_backpressure() {
     let held = (0..window)
         .map(|_| {
             crate::domain::sink::model::try_admit_queue_delivery(
-                &sink.inflight_client_deliveries,
+                &sink.inflight_client_deliveries[&family.id()],
                 window,
             )
             .expect("slot")

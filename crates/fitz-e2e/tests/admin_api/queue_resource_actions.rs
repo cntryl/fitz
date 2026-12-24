@@ -37,7 +37,7 @@ async fn should_return_queue_events_with_bounded_timeline() {
     assert!(events.iter().any(|event| {
         event["summary"]
             .as_str()
-            .is_some_and(|summary| summary.contains("3 dead-lettered"))
+            .is_some_and(|summary| summary.contains("4 dead-lettered"))
     }));
     assert!(events.iter().any(|event| {
         event["summary"]

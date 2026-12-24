@@ -764,3 +764,105 @@ fn should_classify_rpc_transport_backpressure() {
         DiagnosticSeverity::Informational
     );
 }
+
+/// A queue whose only messages are scheduled for later.
+fn queue_with_scheduled_messages() -> QueueInfo {
+    QueueInfo {
+        family: 1,
+        realm: "prod".to_string(),
+        area: "jobs".to_string(),
+        resource: "worker".to_string(),
+        subscriptions_active: 0,
+        messages_ready: 0,
+        messages_delayed: 3,
+        messages_inflight: 0,
+        messages_dead_lettered: 0,
+        messages_total: 3,
+        oldest_message_age_seconds: 0,
+        oldest_backlog_age_seconds: 5,
+        backlog_age_buckets: QueueAgeBuckets::default(),
+        delay_age_buckets: QueueAgeBuckets::default(),
+        enqueue_success_total: 3,
+        complete_success_total: 0,
+        in_rate_per_second: 0.0,
+        out_rate_per_second: 0.0,
+        status: "backlogged".to_string(),
+    }
+}
+
+fn queue_timeline(queue: QueueInfo) -> String {
+    let path = crate::api::admin::ResourcePath {
+        realm: "prod",
+        area: "jobs",
+        resource: "worker",
+    };
+    let timeline = super::queue_resource_timeline(&[queue], &[], &[], &path, Some(1), 10);
+    serde_json::to_string(&timeline).expect("timeline JSON")
+}
+
+#[test]
+fn should_not_report_delayed_messages_as_dead_letters_in_the_queue_timeline() {
+    // Arrange
+    let queue = queue_with_scheduled_messages();
+
+    // Act
+    let view = queue_timeline(queue);
+
+    // Assert
+    assert!(view.contains("3 delayed"), "{view}");
+    assert!(view.contains("0 dead-lettered"), "{view}");
+    assert!(!view.contains("dead_letter_pressure"), "{view}");
+}
+
+#[test]
+fn should_report_counted_dead_letters_without_rows_in_the_queue_timeline() {
+    // Arrange
+    let mut queue = queue_with_scheduled_messages();
+    queue.messages_dead_lettered = 2;
+
+    // Act
+    let view = queue_timeline(queue);
+
+    // Assert
+    assert!(view.contains("2 dead-lettered"), "{view}");
+}
+
+#[test]
+fn should_not_diagnose_scheduled_messages_as_worker_starvation() {
+    // Arrange
+    let (ready, delayed, inflight, dead_letters) = (0, 3, 0, 0);
+
+    // Act
+    let snapshot = queue_resource_diagnostics(
+        ready,
+        delayed,
+        inflight,
+        dead_letters,
+        5,
+        QueueAgeBuckets::default(),
+    );
+
+    // Assert
+    assert_eq!(snapshot.current_stage, "healthy", "{snapshot:?}");
+    assert!(snapshot
+        .explanation_hints
+        .iter()
+        .any(|hint| hint == "3 delayed message(s)"));
+}
+
+#[test]
+fn should_not_list_scheduled_messages_as_a_starved_hotspot() {
+    // Arrange
+    let queues = [queue_with_scheduled_messages()];
+
+    // Act
+    let analysis = analyze_queue(&queues, &[], &[], 0, 0, Utc::now());
+
+    // Assert
+    let starved = analysis
+        .hotspots
+        .iter()
+        .filter(|scored| scored.hotspot.snapshot.current_stage == "worker_starvation")
+        .count();
+    assert_eq!(starved, 0);
+}

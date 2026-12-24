@@ -54,6 +54,7 @@ pub enum Domain {
 }
 
 use dashmap::DashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -97,12 +98,60 @@ pub struct DedupRecord {
     pub expires_at: Instant,
 }
 
+/// Answers kept for each route family. Clients cause these records, so their
+/// number needs a limit. The oldest ones make room for new ones.
+pub const MAX_DEDUP_RECORDS_PER_FAMILY: usize = 65_536;
+
 /// Store for tracking and deduplicating context-dependent operations
 ///
 /// Implements expiration with realm-isolated tracking for context-dependent operations.
 pub struct DedupStore {
-    records: DashMap<DedupKey, DedupRecord>,
+    families: DashMap<u64, FamilyRecords>,
     default_ttl: Duration,
+}
+
+/// The records of one route family. All live equally long, so the order in
+/// which they were stored is also the order in which they expire.
+#[derive(Default)]
+struct FamilyRecords {
+    records: HashMap<Arc<DedupKey>, DedupRecord>,
+    order: VecDeque<(Instant, Arc<DedupKey>)>,
+}
+
+impl FamilyRecords {
+    fn remove_oldest(&mut self) {
+        let Some((expires_at, key)) = self.order.pop_front() else {
+            return;
+        };
+        // A key that was stored again has a later entry.
+        if self
+            .records
+            .get(&key)
+            .is_some_and(|record| record.expires_at == expires_at)
+        {
+            self.records.remove(&key);
+        }
+    }
+
+    fn remove_expired(&mut self, now: Instant) {
+        while self
+            .order
+            .front()
+            .is_some_and(|(expires_at, _)| *expires_at <= now)
+        {
+            self.remove_oldest();
+        }
+    }
+}
+
+impl DedupKey {
+    fn family(&self) -> u64 {
+        match self.identifier {
+            DedupIdentifier::QueueComplete { family, .. }
+            | DedupIdentifier::QueueNack { family, .. } => family,
+            DedupIdentifier::RpcRequest(_) => 0,
+        }
+    }
 }
 
 impl DedupStore {
@@ -110,7 +159,7 @@ impl DedupStore {
     #[must_use]
     pub fn new(default_ttl: Duration) -> Self {
         Self {
-            records: DashMap::new(),
+            families: DashMap::new(),
             default_ttl,
         }
     }
@@ -118,42 +167,60 @@ impl DedupStore {
     /// Check if an operation has already been processed and return its cached result
     #[must_use]
     pub fn get(&self, key: &DedupKey) -> Option<Vec<u8>> {
-        if let Some(record) = self.records.get(key) {
-            if record.expires_at > Instant::now() {
-                return Some(record.response_payload.clone());
-            }
-            // Expired - remove it (lazy cleanup)
-            drop(record);
-            self.records.remove(key);
-        }
-        None
+        self.families
+            .get(&key.family())?
+            .records
+            .get(key)
+            .filter(|record| record.expires_at > Instant::now())
+            .map(|record| record.response_payload.clone())
     }
 
     /// Record the result of a context-dependent operation
     pub fn record(&self, key: DedupKey, response_payload: Vec<u8>) {
-        let record = DedupRecord {
-            response_payload,
-            expires_at: Instant::now() + self.default_ttl,
-        };
-        self.records.insert(key, record);
+        let mut family = self.families.entry(key.family()).or_default();
+        let key = Arc::new(key);
+        let expires_at = Instant::now() + self.default_ttl;
+        family.order.push_back((expires_at, key.clone()));
+        family.records.insert(
+            key,
+            DedupRecord {
+                response_payload,
+                expires_at,
+            },
+        );
+        while family.order.len() > MAX_DEDUP_RECORDS_PER_FAMILY {
+            family.remove_oldest();
+        }
     }
 
-    /// Perform maintenance cleanup of all expired records
+    /// Remove the expired records of every family
     pub fn cleanup(&self) {
         let now = Instant::now();
-        self.records.retain(|_, record| record.expires_at > now);
+        for mut family in self.families.iter_mut() {
+            family.remove_expired(now);
+        }
+    }
+
+    /// Remove the expired records of one route family
+    pub fn cleanup_family(&self, family: u64) {
+        if let Some(mut family) = self.families.get_mut(&family) {
+            family.remove_expired(Instant::now());
+        }
     }
 
     /// Get current count of active deduplication records
     #[must_use]
     pub fn len(&self) -> usize {
-        self.records.len()
+        self.families
+            .iter()
+            .map(|family| family.records.len())
+            .sum()
     }
 
     /// Check if deduplication store is empty
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.records.is_empty()
+        self.len() == 0
     }
 }
 
@@ -231,5 +298,61 @@ fn classify_schedule(msg_type: u16) -> Idempotency {
         702 => Idempotency::Idempotent,
         // All other schedule operations are non-idempotent.
         _ => Idempotency::NonIdempotent,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn complete(family: u64, message_id: u64) -> DedupKey {
+        DedupKey {
+            realm: "acme".to_string(),
+            domain: Domain::Queue,
+            identifier: DedupIdentifier::QueueComplete {
+                family,
+                area: "jobs".to_string(),
+                resource: "emails".to_string(),
+                owner_session_id: 7,
+                message_id,
+                token: 1,
+            },
+        }
+    }
+
+    #[test]
+    fn should_keep_only_the_newest_answers_given_more_than_the_family_limit() {
+        // Arrange
+        let store = DedupStore::new(Duration::from_mins(5));
+        let limit = MAX_DEDUP_RECORDS_PER_FAMILY as u64;
+        store.record(complete(2, 0), vec![2]);
+
+        // Act
+        for message_id in 0..limit + 10 {
+            store.record(complete(1, message_id), vec![1]);
+        }
+
+        // Assert
+        assert_eq!(store.len(), MAX_DEDUP_RECORDS_PER_FAMILY + 1);
+        assert_eq!(store.get(&complete(1, 9)), None);
+        assert_eq!(store.get(&complete(1, 10)), Some(vec![1]));
+        assert_eq!(store.get(&complete(1, limit + 9)), Some(vec![1]));
+        assert_eq!(store.get(&complete(2, 0)), Some(vec![2]));
+    }
+
+    #[test]
+    fn should_keep_an_answer_that_was_stored_again_when_its_first_entry_expires() {
+        // Arrange
+        let store = DedupStore::new(Duration::from_millis(400));
+        store.record(complete(1, 5), vec![1]);
+        std::thread::sleep(Duration::from_millis(250));
+        store.record(complete(1, 5), vec![2]);
+        std::thread::sleep(Duration::from_millis(200));
+
+        // Act
+        store.cleanup_family(1);
+
+        // Assert
+        assert_eq!(store.len(), 1);
     }
 }
