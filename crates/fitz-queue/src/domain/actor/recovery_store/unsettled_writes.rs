@@ -81,6 +81,9 @@ impl WriteTracker {
         {
             return Err(error);
         }
+        if let Some(action) = super::DURING_NEXT_COMMIT.take() {
+            action();
+        }
         let transaction = self.late_writes.submit(transaction)?;
         transaction.commit(cntryl_midge::WriteOptions::best_effort())?;
         let lost = super::NEXT_COMMIT_ERROR_AFTER_APPLY.with(|cell| cell.borrow_mut().take());

@@ -687,7 +687,9 @@ Brokers signal backpressure through **domain error responses**. There is no sepa
 
 - RPC: `6005 = ERR_BUSY`
 - Queue: `4005 = ERR_BUSY`, including exhausted pending-reserve capacity and
-  queues for which storage has not settled an earlier change
+  queues for which storage has not settled an earlier change. RESERVE also
+  returns 4005 when a scan is incomplete or storage refuses a dead-letter
+  or expiry write and no messages can be returned.
 - Every other domain: its `x005 BUSY` code
 
 Every such error carries class BUSY and effect NOT_APPLIED. The connection

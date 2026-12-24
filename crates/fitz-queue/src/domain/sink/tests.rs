@@ -30,6 +30,7 @@ mod max_attempts;
 mod random_use;
 mod reply_deadlines;
 mod retention;
+mod startup_list;
 mod stored_ages;
 mod trace_contexts;
 mod unknown_names;

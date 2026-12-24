@@ -17,3 +17,6 @@ pub use model::{
 
 #[cfg(test)]
 use model::*;
+
+#[cfg(test)]
+mod memory_budget_tests;

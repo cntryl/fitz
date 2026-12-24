@@ -47,6 +47,15 @@ comes back later, but it can also last until the broker restarts with a larger
 budget. KV, Queue, Stream and Schedule share the engine, so all of them are
 affected.
 
+A start can need more memory than the run before it. To load its schedules,
+Schedule reads all their rows, and storage holds the index of every data file
+that is not compacted yet while it does. The index grows with the length of the
+routes, and the number of such files at a restart varies. If the budget is too
+small, the start fails with `scan schedule rows failed: Resource limit: SST
+index requires …`. Raise `FITZ_STORAGE_MEMORY_BUDGET_BYTES` and start again; the
+stored schedules are intact. The restart measurements below depend on the
+number of files that overlap at startup.
+
 Schedule retries four times per second and fires again as soon as storage accepts
 writes. After 30 seconds without success it logs `Storage keeps refusing schedule
 claims, so nothing in this family fires` with the cause, and names the memory

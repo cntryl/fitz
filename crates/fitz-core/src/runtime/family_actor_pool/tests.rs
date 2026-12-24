@@ -30,6 +30,26 @@ fn should_construct_non_send_family_state_on_owning_worker() {
 }
 
 #[test]
+fn should_free_what_only_the_state_factory_holds_once_the_families_are_built() {
+    // Arrange
+    let families = [family(1), family(2)];
+    let pool = FamilyActorPool::<u64>::new(&families).expect("pool");
+    let list = Arc::new(vec![1_u32, 2]);
+    let held = Arc::downgrade(&list);
+
+    // Act
+    let _runtime = FamilyActorPoolRuntime::spawn(
+        pool,
+        Arc::new(AtomicBool::new(true)),
+        move |family| list.contains(&family.id()),
+        |_, _, _, _| {},
+    );
+
+    // Assert
+    assert!(held.upgrade().is_none());
+}
+
+#[test]
 fn should_cap_shards_at_provisioned_family_count() {
     // Arrange
     let families = [family(1), family(2)];

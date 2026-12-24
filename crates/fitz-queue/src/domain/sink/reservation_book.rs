@@ -1,6 +1,6 @@
 //! Broker-local waiting reservations.
 
-use super::model::PendingQueueReserve;
+use super::model::{PendingQueueReserve, ReserveRetry};
 use std::collections::VecDeque;
 
 /// Bound retained waiters per family; excess long-polls receive an immediate error.
@@ -64,6 +64,15 @@ impl ReservationBook {
 
     pub(super) fn restore_pending(&mut self, pending: &mut VecDeque<PendingQueueReserve>) {
         self.pending_reserves.append(pending);
+    }
+
+    /// A waiting request that encountered a refused write can try again.
+    pub(super) fn resume_waiters(&mut self) {
+        for pending in &mut self.pending_reserves {
+            if pending.retry == ReserveRetry::Paused {
+                pending.retry = ReserveRetry::Refused;
+            }
+        }
     }
 
     /// Let every waiting request look at all of its queues again.
