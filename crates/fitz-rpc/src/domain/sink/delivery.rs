@@ -294,7 +294,18 @@ impl RpcFamilyRuntime<'_> {
             Err(fitz_core::runtime::RouteError::DeliveryFailed(
                 _,
                 DeliveryError::MailboxFull { .. } | DeliveryError::HighLaneFull { .. },
-            )) => self.handle_backpressured_worker_dispatch(envelope, meta, req),
+            )) => {
+                let held = self.hold_refused_call(&req, worker.session_id);
+                debug_assert!(held, "the caller of a new call waits for it");
+                let live_request_count = self.core.state.live_request_count();
+                self.accept_queued_request(
+                    envelope,
+                    &req.route,
+                    req.family_id,
+                    req.correlation_id,
+                    live_request_count,
+                )
+            }
         }
     }
 
@@ -329,34 +340,28 @@ impl RpcFamilyRuntime<'_> {
         )
     }
 
-    #[allow(clippy::needless_pass_by_value)]
-    fn handle_backpressured_worker_dispatch(
-        &mut self,
-        envelope: &Envelope,
-        meta: &fitz_core::runtime::ClientFrameMeta,
-        req: RpcRequest,
-    ) -> DeliveryOutcome {
-        self.counter_inc("rpc_request_forward_errors_total");
-        // Inline dispatch backpressure counts toward the same aggregate as the
-        // deferred path; previously only the deferred path was visible.
-        self.counter_inc(RPC_BACKPRESSURE_REJECTS_METRIC);
-        let pending_len = self
-            .remove_pending_request_for_family(meta.route_family, &req.correlation_id)
-            .map_or_else(Default::default, |(_, pending_len)| pending_len);
-        tracing::warn!(
-            domain = "rpc",
-            correlation_id = %req.correlation_id,
-            route = req.route.as_str(),
-            pending_len,
-            "Failed to forward request to worker due to backpressure"
-        );
-        self.reject_request_with_terminal_error(
-            envelope,
-            *meta,
-            &req,
-            crate::wire::error_codes::rpc::ERR_BUSY,
-            RPC_BACKPRESSURE_ERROR,
-        )
+    /// Lets a call wait whose worker has a full outgoing queue. Returns `false` if
+    /// no caller waits for it any more.
+    fn hold_refused_call(&mut self, req: &RpcRequest, worker_session_id: u64) -> bool {
+        let held = self.core.state.hold_refused_call(req, worker_session_id);
+        if held {
+            self.counter_inc("rpc_worker_queue_full_total");
+            tracing::debug!(
+                domain = "rpc",
+                correlation_id = %req.correlation_id,
+                worker_session_id,
+                "RPC call waits because the queue of its worker is full"
+            );
+        }
+        held
+    }
+
+    /// Offers waiting calls to workers whose queue was full. Nothing tells the
+    /// domain when a worker that finishes no call has read what waited for it.
+    pub(super) fn retry_full_workers(&mut self) {
+        if self.core.state.retry_full_workers(self.core.family) {
+            self.dispatch_queued_requests_for_family(self.core.family);
+        }
     }
 
     #[allow(clippy::needless_pass_by_value)]
@@ -546,6 +551,10 @@ impl RpcFamilyRuntime<'_> {
                 _,
                 DeliveryError::MailboxFull { .. } | DeliveryError::HighLaneFull { .. },
             )) => {
+                let worker_session_id = dispatch.registration.session_id;
+                if self.hold_refused_call(&dispatch.request, worker_session_id) {
+                    return;
+                }
                 self.counter_inc(RPC_BACKPRESSURE_REJECTS_METRIC);
                 self.fail_queued_dispatch(
                     dispatch,

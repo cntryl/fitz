@@ -18,6 +18,7 @@ use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 /// Each direction of a session may always hold this much, so CONNECT, small
 /// requests and their answers pass when everything else is full. The refusals of
@@ -26,6 +27,9 @@ use std::sync::{Arc, OnceLock};
 ///
 /// These bytes are not in the counts that sessions share.
 pub(crate) const FLOOR_BYTES: usize = 8 * 1024;
+
+/// How long an RPC response or a cancellation waits in its connection for room.
+const RESULT_PATIENCE: Duration = Duration::from_secs(5);
 
 /// Whose limit refuses a frame or a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +62,24 @@ pub(crate) struct TransportLimits {
     ceiling: usize,
 }
 
+/// What a frame is. This decides which limits it has to respect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// It can be refused or dropped.
+    Ordinary,
+    /// A call for a worker. It can wait in the RPC domain. A worker always keeps
+    /// half of its room for the replies to its own requests.
+    Call,
+    /// An RPC response or a cancellation from a client. It can wait in its
+    /// connection. Accepting one leads to a reply of the same size, which must
+    /// find room.
+    Result,
+    /// A cancellation for a worker: a few bytes, and one at most for each call.
+    Stop,
+    /// A reply. Refusing it costs the session its connection.
+    Required,
+}
+
 impl TransportLimits {
     pub(crate) fn for_message_limit(max_message_bytes: usize) -> Self {
         let two_messages = max_message_bytes.saturating_mul(2);
@@ -78,6 +100,20 @@ impl TransportLimits {
             family,
             broker,
             ceiling: broker.saturating_add(family),
+        }
+    }
+
+    /// What a worker may hold before it gets another call.
+    fn calls(&self) -> usize {
+        self.direction / 2
+    }
+
+    /// What the broker may hold before it takes a frame of this kind.
+    fn of_broker(&self, kind: Kind) -> usize {
+        match kind {
+            Kind::Ordinary | Kind::Call => self.broker,
+            Kind::Result => self.broker.saturating_add(self.family / 2),
+            Kind::Stop | Kind::Required => self.ceiling,
         }
     }
 }
@@ -183,7 +219,30 @@ impl BufferBudget {
 
     /// Takes room for a frame from the client.
     pub(crate) fn incoming(&self, frame: Bytes) -> Result<Bytes, Full> {
-        self.hold(Direction::Incoming, frame, finishes_work)
+        let limit = self.0.limits.direction;
+        self.hold(Direction::Incoming, frame, limit, |frame| {
+            if is_result(frame) {
+                Kind::Result
+            } else {
+                Kind::Ordinary
+            }
+        })
+    }
+
+    /// Takes room for a refused frame from the client if that can wait. Its
+    /// connection reads nothing more meanwhile, so waiting costs no memory.
+    pub(crate) async fn incoming_later(&self, frame: &Bytes) -> Option<Bytes> {
+        if !is_result(frame) {
+            return None;
+        }
+        let deadline = tokio::time::Instant::now() + RESULT_PATIENCE;
+        while tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+            if let Ok(frame) = self.incoming(frame.clone()) {
+                return Some(frame);
+            }
+        }
+        None
     }
 
     /// Takes room for a frame to the client. If `required` says so, only the
@@ -193,7 +252,32 @@ impl BufferBudget {
         frame: Bytes,
         required: impl FnOnce(&[u8]) -> bool,
     ) -> Result<Bytes, Full> {
-        self.hold(Direction::Outgoing, frame, required)
+        let limits = &self.0.limits;
+        let limit = match message_type(&frame) {
+            Some(302) => limits.calls(),
+            _ => limits.direction,
+        };
+        self.hold(
+            Direction::Outgoing,
+            frame,
+            limit,
+            |frame| match message_type(frame) {
+                Some(302) => Kind::Call,
+                Some(305) => Kind::Stop,
+                _ if required(frame) => Kind::Required,
+                _ => Kind::Ordinary,
+            },
+        )
+    }
+
+    /// Whether a call for the client would find room now. Encoding it copies it.
+    pub(crate) fn has_room_for_call(&self, bytes: usize) -> bool {
+        let limits = &self.0.limits;
+        let held = self.0.outgoing.load(Relaxed).saturating_add(bytes);
+        let of_family = self.0.share().1.load(Relaxed);
+        let of_broker = self.0.broker.held.load(Relaxed);
+        held <= limits.calls()
+            && (held <= FLOOR_BYTES || of_family + of_broker < limits.of_broker(Kind::Call))
     }
 
     /// Whether the broker should start another request of this session. While
@@ -214,16 +298,17 @@ impl BufferBudget {
         &self,
         direction: Direction,
         frame: Bytes,
-        required: impl FnOnce(&[u8]) -> bool,
+        limit: usize,
+        kind: impl FnOnce(&[u8]) -> Kind,
     ) -> Result<Bytes, Full> {
-        let reservation = self.reserve(direction, frame.len(), || required(&frame))?;
+        let reservation = self.reserve(direction, frame.len(), limit, || kind(&frame))?;
         Ok(Bytes::from_owner(HeldFrame {
             bytes: frame,
             _reservation: reservation,
         }))
     }
 
-    /// Takes `bytes` from the session, its family and the broker.
+    /// Takes `bytes` from the session, up to `limit`, its family and the broker.
     ///
     /// Each count is checked and raised in one step, so it exceeds its own limit
     /// by at most one message, whatever other threads do. The three steps
@@ -238,15 +323,15 @@ impl BufferBudget {
         &self,
         direction: Direction,
         bytes: usize,
-        required: impl FnOnce() -> bool,
+        limit: usize,
+        kind: impl FnOnce() -> Kind,
     ) -> Result<Reservation, Full> {
         let account = &*self.0;
         let limits = &account.limits;
         let held = account
             .held(direction)
             .try_update(Relaxed, Relaxed, |held| {
-                held.checked_add(bytes)
-                    .filter(|total| *total <= limits.direction)
+                held.checked_add(bytes).filter(|total| *total <= limit)
             })
             .map_err(|_| Full::Session)?;
         // From here on, dropping the reservation gives back what was taken.
@@ -259,18 +344,22 @@ impl BufferBudget {
         if held + bytes <= FLOOR_BYTES {
             return Ok(reservation);
         }
+        let kind = kind();
+        if kind == Kind::Stop {
+            return Ok(reservation);
+        }
 
         let (share, family, family_limit) = account.share();
         // Whoever has not authenticated has no outcome that could get lost.
-        let required = matches!(share, Share::Family) && required();
-        let broker_limit = if required {
-            limits.ceiling
-        } else {
-            limits.broker
+        let kind = match share {
+            Share::Family => kind,
+            Share::Floor | Share::Strangers => Kind::Ordinary,
         };
+        let broker_limit = limits.of_broker(kind);
         let of_family = family
             .try_update(Relaxed, Relaxed, |of_family| {
-                (required || held + of_family < family_limit).then_some(of_family + bytes)
+                (kind != Kind::Ordinary || held + of_family < family_limit)
+                    .then_some(of_family + bytes)
             })
             .map_err(|_| Full::Shared)?;
         account
@@ -299,11 +388,12 @@ impl Default for BufferBudget {
 /// Whether the frame reports work that the broker waits for: an RPC RESPONSE
 /// (303), or a cancellation or its acknowledgement (304). Refusing one would
 /// lose a result, and accepting it lets the broker free memory.
-fn finishes_work(frame: &[u8]) -> bool {
-    matches!(
-        frame.first_chunk().map(|kind| u16::from_be_bytes(*kind)),
-        Some(303 | 304)
-    )
+fn is_result(frame: &[u8]) -> bool {
+    matches!(message_type(frame), Some(303 | 304))
+}
+
+fn message_type(frame: &[u8]) -> Option<u16> {
+    frame.first_chunk().map(|kind| u16::from_be_bytes(*kind))
 }
 
 struct HeldFrame {

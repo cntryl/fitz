@@ -178,10 +178,13 @@ impl TcpHandler {
             let frame = record.slice(4..);
             let frame = match self.buffer_budget.incoming(frame.clone()) {
                 Ok(frame) => frame,
-                Err(full) => {
-                    self.reject_unqueued_frame(&frame, received_at, full)?;
-                    continue;
-                }
+                Err(full) => match self.buffer_budget.incoming_later(&frame).await {
+                    Some(frame) => frame,
+                    None => {
+                        self.reject_unqueued_frame(&frame, received_at, full)?;
+                        continue;
+                    }
+                },
             };
 
             if let Some(outbound) = &self.outbound {

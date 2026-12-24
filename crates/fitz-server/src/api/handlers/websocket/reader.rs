@@ -27,6 +27,13 @@ pub(super) struct ReaderContext<'a> {
     pub(super) sink: &'a crate::api::outbound::SessionOutboundSink,
 }
 
+impl ReaderContext<'_> {
+    fn client_is_alive(&self) {
+        let now = monotonic_elapsed_millis(**self.monotonic_origin);
+        self.last_pong.store(now, Ordering::Release);
+    }
+}
+
 pub(super) async fn read_frames<S>(
     receiver: &mut futures_util::stream::SplitStream<hyper_tungstenite::WebSocketStream<S>>,
     context: ReaderContext<'_>,
@@ -49,8 +56,16 @@ where
                 let frame = match context.budget.incoming(frame.clone()) {
                     Ok(frame) => frame,
                     Err(full) => {
-                        reject(&frame, full)?;
-                        continue;
+                        // Pongs are not read while the frame waits, but the
+                        // client has just shown that it is there.
+                        context.client_is_alive();
+                        match context.budget.incoming_later(&frame).await {
+                            Some(frame) => frame,
+                            None => {
+                                reject(&frame, full)?;
+                                continue;
+                            }
+                        }
                     }
                 };
                 context.sink.frame_arrived(received_at);
@@ -73,10 +88,7 @@ where
                 .control
                 .try_send(Message::Pong(payload))
                 .map_err(|_| "WebSocket control queue full or closed".to_owned())?,
-            Ok(Message::Pong(_)) => context.last_pong.store(
-                monotonic_elapsed_millis(**context.monotonic_origin),
-                Ordering::Release,
-            ),
+            Ok(Message::Pong(_)) => context.client_is_alive(),
             Ok(Message::Close(_)) => return Ok(()),
             Ok(_) => {}
             Err(error) if is_normal_websocket_disconnect(&error) => return Ok(()),

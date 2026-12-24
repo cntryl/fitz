@@ -87,10 +87,12 @@ above 4 MiB. Nothing else configures them.
 | --- | --- | --- |
 | Each direction of a session, always free | 8 KiB | 8 KiB |
 | Each direction of a session, at most | 8 MiB | 2 _m_, if that is more |
+| RPC calls that wait for one worker connection | 4 MiB of its 8 MiB | _m_, if that is more |
 | All connections that have not authenticated yet | 32 MiB | _m_, if that is more |
 | All sessions of one route family | 72 MiB | the limit of a direction, plus 64 MiB or, if that is more, 2 _m_ |
 | The broker | 144 MiB | twice the limit of a family |
-| The broker, with replies and RPC messages | 216 MiB, half of it for one family | three times the limit of a family |
+| The broker, with RPC responses and cancellations from clients | 180 MiB, half of it for one family | two and a half times the limit of a family |
+| The broker, with replies | 216 MiB, half of it for one family | three times the limit of a family |
 
 A session takes room only while it holds less than its family has free, and a
 family only while it holds less than the broker has free. One busy family can
@@ -99,10 +101,19 @@ leaves room for its neighbours. The waiting Notice publishes below follow the sa
 rule. The first 8 KiB of each direction do not count in the shared limits, so
 CONNECT, small requests and their answers pass while everything else is full.
 
-Replies, RPC deliveries, RPC responses and cancellations cannot be refused without
-losing an outcome. The limit of the family does not apply to them, only the limit
-of their session and the last row of the table, by the same rule: one family can
-hold 108 MiB with them, and two families 72 MiB each.
+Replies, RPC responses and cancellations cannot be refused without losing an
+outcome. The limit of the family does not apply to them, only the limit of their
+session and the last two rows of the table, by the same rule: one family can hold
+108 MiB with them, and two families 72 MiB each. Responses stop earlier than
+replies, because each one becomes a reply to its caller. Cancellations on their way
+to a worker are a few bytes each and count only for its session.
+
+An RPC call for a worker can wait in the RPC domain instead. It finds no room when
+the family is full, when calls already hold half of what the worker's connection may
+hold, or when half of its message slots are in use. The other half stays free for
+replies and cancellations. Such a call goes to another worker or waits until its
+deadline, and `fitz_rpc_worker_queue_full_total` counts each time a worker had no
+room.
 
 A frame is accepted as a whole, so each shared limit can be exceeded by one
 message. **With 1,000 connections and the default message limit, waiting frames
@@ -133,15 +144,17 @@ When a limit is reached:
   in `fitz_transport_dropped_messages_total{domain="notice"}`. While its session
   is open, every publish reaches Notice, counts there, or is answered with BUSY.
 - A live notification is dropped for that subscriber.
-- A session closes when a reply, an RPC delivery, an RPC response or a cancellation
-  finds no room, which leaves its outstanding outcomes indeterminate. This happens
+- An RPC response or a cancellation from a client waits up to 5 seconds for room.
+  The broker reads nothing else from that connection meanwhile.
+- A session closes when a reply finds no room, or an RPC response or a cancellation
+  still finds none, which leaves its outstanding outcomes indeterminate. This happens
   to a session that holds 8 MiB itself, and to sessions of a family that holds its
   whole part of the 216 MiB. A session also closes when a frame finds no room before
   HELLO was sent.
 
 **Clients that stop reading can get healthy sessions of their own family closed.**
 While they hold the whole part of the family, any other session of it closes when
-its next reply or RPC delivery does not fit into the 8 KiB that are always free,
+its next reply does not fit into the 8 KiB that are always free,
 together with what it has not read yet. A session that reads at once is closed too
 if that message alone is larger. This ends when the clients read again, or when the
 broker closes their connections after 60 seconds, as the next section describes. A

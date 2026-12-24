@@ -609,7 +609,8 @@ frames carry header correlation 0 whatever correlation the caller put on its
 | Ingress permission denied | terminal 303, code 6001, `unauthorized: permission denied` | Not enqueued; authorization is fatal until permissions change. |
 | Ingress mailbox backpressure exhausted | terminal 303, code 6005, `domain at capacity: request was not accepted, retry with backoff` | Never enqueued; safe to retry deliberately with backoff. |
 | Enqueued dispatch reply timed out | terminal 303, code 6007, `domain timeout: request outcome unknown, do not blindly retry` | Domain may still execute; indeterminate. No blind retry. |
-| Worker's outbound queue full | terminal 303, code 6005 | The call was not given to the worker. The broker closes that worker's connection, so its running calls end with 6050. The refused call is safe to retry with backoff. |
+| Outbound queue of every worker with credit full | none | The call waits like one that finds no free credit, and its deadline keeps running. The workers stay connected. |
+| Too many calls wait for a worker | terminal 303, code 6005 | The call was not given to a worker. Safe to retry with backoff. |
 | Domain unavailable at dispatch | terminal 303, code 6006, `domain unavailable: request could not be completed` | Actor may have partially applied the request; treat as indeterminate. |
 | Domain decoded the REQUEST but rejected it | terminal 303, domain-specific RPC code and message (for example 6051, `No workers registered for route`) | One terminal rejection; retry only if that code and the application operation permit it. |
 | REQUEST fits the message size limit, but its delivery to a worker would not | terminal 303, code 6008, `RPC request with its remaining budget exceeds the message size limit` | Never delivered to a worker (effect not applied). Send a smaller body, or state a budget. |
@@ -757,7 +758,8 @@ Every operation includes full context:
   until its cleanup acknowledgment or worker-session cleanup; a late terminal
   response or unregister operation does not release it. An acknowledgment that
   arrived before the call ended counts, so the unit is then released at once.
-- **Backpressure**: ERR_BUSY if outbound queue full
+- **Backpressure**: calls wait while no worker has both free credit and room in its
+  outbound queue; ERR_BUSY if too many calls wait
 - **Ordering**: Responses delivered in sequence order
 - **Single-Worker Assignment**: Each accepted request is assigned to at most one live worker while tracked in memory
 
@@ -767,11 +769,14 @@ Every operation includes full context:
 
 - Server selects the first available worker credit before fanning out to another worker
 - This is not least-connections or load-aware routing
+- A worker whose outbound queue has no room for a call is passed over. It is
+  offered calls again when it finishes one, or after about 250 ms
 - Clients should register multiple workers for horizontal scaling
 
-**If all workers busy:**
+**If all workers are busy, or their outbound queues are full:**
 
 - Server queues request (up to backpressure limit)
+- A queued request keeps its deadline and ends with ERR_TIMEOUT if that passes
 - Returns ERR_BUSY if queue full
 - Client should implement retry with backoff
 
@@ -817,7 +822,7 @@ routing, without confirming that a remote handler stopped.
 | ---: | --- | --- | --- |
 | 6007 | ERR_TIMEOUT | The request budget or broker timeout expired before completion, including while queued | Retry with backoff only if the operation is safe to retry; timeout alone does not prove that work was never dispatched |
 | 6050 | ERR_WORKER_NOT_FOUND | The assigned worker disconnected or unregistered before completion; effect INDETERMINATE | The worker may have applied the operation. Retry only idempotent work or verify its outcome first |
-| 6005 | ERR_BUSY | The broker's RPC pending queue is full | Retry with exponential backoff and jitter |
+| 6005 | ERR_BUSY | Too many calls wait for a worker | Retry with exponential backoff and jitter |
 | 6051 | ERR_ROUTE_NOT_REGISTERED | No live worker is registered for the route | Retry with backoff after allowing workers to register |
 | 6052 | ERR_CORRELATION_NOT_FOUND | Response, ACK, or cancellation referenced an unknown or finished correlation | Treat the correlation as invalid or finished; do not blindly retry the same correlation |
 | 6053 | ERR_RPC_INVALID_SEQUENCE | Worker response chunks were out of sequence; the worker may have applied the operation | Retry only idempotent work or verify the outcome first |

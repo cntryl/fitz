@@ -372,9 +372,7 @@ impl SessionOutboundSink {
             self.max_message_bytes,
         )
         .inspect_err(|_| {
-            // A call that exceeds the message limit fails alone. The RPC domain
-            // answers its caller, and the worker is healthy.
-            if msg_type != RPC_CALL_DELIVERY && required_message(msg_type) {
+            if required_message(msg_type) {
                 self.signal_delivery_failure();
             }
         })
@@ -509,10 +507,12 @@ impl SessionOutboundSink {
 
 /// A call on its way to a worker. Callers send this type too, but the broker
 /// answers them with a 303.
-const RPC_CALL_DELIVERY: u16 = 302;
+pub(super) const RPC_CALL_DELIVERY: u16 = 302;
 
-/// Live domain notifications may be lost. Replies, RPC lifecycle traffic and
-/// handshake/control messages must either reach the queue or end the session.
+/// Live domain notifications may be lost. A call that a worker does not take stays
+/// with the RPC domain, which lets it wait or answers its caller. Replies, other
+/// RPC traffic and handshake/control messages must either reach the queue or end
+/// the session.
 fn required_delivery(frame: &[u8]) -> bool {
     let Ok(header) = crate::protocol::wire3::header::MessageHeader::decode_wire3(frame) else {
         return true;
@@ -522,7 +522,10 @@ fn required_delivery(frame: &[u8]) -> bool {
 
 fn required_message(message_type: u16) -> bool {
     use crate::protocol::manifest::{ManifestDecoder, ManifestDirection};
-    !crate::protocol::manifest::entry(crate::protocol::message::MessageType::new(message_type))
+    message_type != RPC_CALL_DELIVERY
+        && !crate::protocol::manifest::entry(crate::protocol::message::MessageType::new(
+            message_type,
+        ))
         .is_some_and(|entry| {
             entry.direction == ManifestDirection::ServerToClient
                 && !matches!(
