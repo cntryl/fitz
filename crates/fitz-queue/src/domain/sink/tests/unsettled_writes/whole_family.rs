@@ -201,9 +201,9 @@ fn should_submit_no_due_work_while_the_family_is_closed() {
     let bench = Bench::new();
     let (client, worker) = (bench.client(2), bench.client(3));
     bench.enqueue(&client, ROUTE, "held").expect("ENQUEUE");
-    bench.reserve_for(&worker, ROUTE, 1).expect("RESERVE");
+    bench.reserve_for(&worker, ROUTE, 3).expect("RESERVE");
     close_queues(&bench, &client, LIMIT + 1);
-    std::thread::sleep(Duration::from_millis(1_100));
+    std::thread::sleep(Duration::from_millis(3_100));
 
     // Act
     bench.sweep(3);
@@ -260,17 +260,12 @@ fn should_visit_one_batch_of_due_queues_in_the_sweep_after_an_opening() {
     // Arrange
     let bench = Bench::new();
     let (client, worker) = (bench.client(3), bench.client(4));
-    for queue in 0..3 * LIMIT {
-        let route = format!("queue://acme/due/q{queue}");
-        let request = encode_queue_send_with_delay(&route, b"delayed", 2);
-        bench.call(&client, ENQUEUE, request);
-    }
-    bench.unload_queues();
+    let queues = bench.due_queues("due", 3 * LIMIT);
     close_queues(&bench, &client, LIMIT + 1);
+    bench.store_queues(queues);
     for _ in 0..8 {
         bench.wait_for_job(&worker, ANY, 300);
     }
-    std::thread::sleep(Duration::from_millis(2_100));
     let due = bench.sink.counts().delayed;
     bench.late_writes().recover();
     bench.sink.settle_unknown_writes();

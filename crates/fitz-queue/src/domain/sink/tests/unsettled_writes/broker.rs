@@ -3,6 +3,7 @@
 use super::super::client_bench::*;
 use super::super::*;
 use crate::domain::actor::recovery_store::late_writes::LateWrites;
+use crate::domain::QueueActor;
 
 pub(super) const BUSY: u16 = crate::wire::error_codes::queue::ERR_BUSY;
 pub(super) const UNKNOWN: u16 = crate::wire::error_codes::queue::ERR_BACKEND_ERROR;
@@ -59,6 +60,37 @@ impl Bench {
     /// The next commit gets no answer in time.
     pub(super) fn delay_next_commit(&self) {
         self.late_writes().delay_next();
+    }
+
+    /// Queues with a delayed message that is due. The family does not know them
+    /// yet, so nothing can happen to them before the test wants it.
+    pub(super) fn due_queues(&self, area: &str, queues: usize) -> Vec<(QueueKey, QueueActor)> {
+        let written_ago = Duration::from_secs(10);
+        let actors = (0..queues).map(|queue| {
+            let key = self.key(&format!("queue://acme/{area}/q{queue}"));
+            let mut actor = QueueActor::with_clock(
+                self.family,
+                key.clone(),
+                self.sink.config.store.clone(),
+                Box::new(LateClock(written_ago)),
+                None,
+                self.sink.config.dedup_store.clone(),
+            );
+            actor.handle_send_with_ttl(Bytes::from_static(b"delayed"), Some(1), None);
+            (key, actor)
+        });
+        actors.collect()
+    }
+
+    /// Add these queues without keeping them in memory.
+    pub(super) fn store_queues(&self, queues: Vec<(QueueKey, QueueActor)>) {
+        self.sink
+            .inspect_family_for_tests(self.family, move |state| {
+                for (key, actor) in queues {
+                    state.actor_registry.insert_for_tests(&key, actor);
+                    state.actor_registry.evict(&key);
+                }
+            });
     }
 
     /// Take all queues out of memory.

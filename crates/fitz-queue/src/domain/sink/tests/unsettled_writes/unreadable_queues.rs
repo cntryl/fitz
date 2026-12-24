@@ -76,14 +76,7 @@ fn bench_with_closed_queues(queues: usize, faults: ReadFaults) -> Bench {
 /// Stored queues with a delayed message that is due.
 fn bench_with_due_queues(queues: usize) -> Bench {
     let bench = Bench::new();
-    let client = bench.client(2);
-    for queue in 0..queues {
-        let request = encode_queue_send_with_delay(&route(queue), b"delayed", 1);
-        bench.call(&client, ENQUEUE, request);
-    }
-    bench.unload_queues();
-    std::thread::sleep(Duration::from_millis(1_100));
-    bench.take_loads();
+    bench.store_queues(bench.due_queues("many", queues));
     bench
 }
 
