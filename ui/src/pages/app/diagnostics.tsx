@@ -157,16 +157,16 @@ export default function DiagnosticsPage() {
               ? "Refreshing"
               : partial
                 ? "Partial"
-                : stale
-                  ? "Stale"
-                  : data
-                    ? "Live"
-                    : isPresent(system.error)
-                      ? "Unavailable"
-                      : "Loading",
+                : data
+                  ? stale
+                    ? "Stale"
+                    : "Live"
+                  : isPresent(system.error)
+                    ? "Unavailable"
+                    : "Loading",
             tone: refreshing
               ? "info"
-              : partial || stale
+              : partial || (data !== null && stale)
                 ? "warning"
                 : data
                   ? "success"

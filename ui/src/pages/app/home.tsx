@@ -142,12 +142,12 @@ export default function Home() {
   const refreshState =
     topologyQuery.refreshing || systemQuery.refreshing
       ? "Refreshing"
-      : topologyQuery.stale || systemQuery.stale
-        ? "Stale"
-        : sourceUnavailable
-          ? hasOperationalData
-            ? "Partial"
-            : "Unavailable"
+      : sourceUnavailable
+        ? hasOperationalData
+          ? "Partial"
+          : "Unavailable"
+        : topologyQuery.stale || systemQuery.stale
+          ? "Stale"
           : hasOperationalData
             ? "Live"
             : "Loading";
