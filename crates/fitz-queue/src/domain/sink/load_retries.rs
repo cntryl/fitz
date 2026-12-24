@@ -81,7 +81,7 @@ impl LoadRetries {
         self.insert(key, true);
         let pause = took
             .saturating_mul(PAUSE_FACTOR)
-            .clamp(QUEUE_LOAD_RETRY_INTERVAL, LONGEST_PAUSE);
+            .max(QUEUE_LOAD_RETRY_INTERVAL);
         // A new queue can fail while the others still pause.
         let earlier = self.pause.as_ref().map_or(now, |pause| pause.until);
         self.pause = Some(Pause {
