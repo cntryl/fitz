@@ -1,5 +1,8 @@
 use super::env::env_non_empty;
-use super::{BootResult, LocalListenerExposure, DEFAULT_LOCAL_WS_ALLOWED_ORIGIN_VALUES};
+use super::{
+    BootConfig, BootResult, LocalListenerExposure, StorageConfig,
+    DEFAULT_LOCAL_WS_ALLOWED_ORIGIN_VALUES,
+};
 
 /// Return the origins the runtime will enforce, or the error recorded while
 /// parsing them. Env values are parsed into the config at construction, so
@@ -168,4 +171,30 @@ pub(super) fn validate_connection_limit(
         .into());
     }
     Ok(())
+}
+
+impl BootConfig {
+    /// Check what a command needs that opens storage but no listener.
+    pub(crate) fn validate_storage_access(&self) -> BootResult<()> {
+        StorageConfig::from_boot_config(self).validate()?;
+        self.validate_route_families()
+    }
+
+    pub(super) fn validate_route_families(&self) -> BootResult<()> {
+        if self.route_families.is_empty() {
+            return Err("FITZ_ROUTE_FAMILIES must contain at least one family".into());
+        }
+        for (index, family) in self.route_families.iter().copied().enumerate() {
+            let expected = u32::try_from(index + 1).map_err(|_| {
+                "FITZ_ROUTE_FAMILIES contains too many entries to validate contiguity".to_string()
+            })?;
+            if family != expected {
+                return Err(format!(
+                    "FITZ_ROUTE_FAMILIES must be contiguous non-zero values starting at 1; expected {expected}, found {family}"
+                )
+                .into());
+            }
+        }
+        Ok(())
+    }
 }

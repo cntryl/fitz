@@ -1,4 +1,4 @@
-use super::model::{FastSet, PendingScheduleCreate, ScheduleActor, ScheduleDef};
+use super::model::{FastSet, PendingDefinition, ScheduleActor, ScheduleDef};
 use crate::domain::cron::CronSchedule;
 use crate::domain::metrics::{
     METRIC_CANCEL_PERSISTENCE_FAILURES_TOTAL, METRIC_CREATE_PERSISTENCE_FAILURES_TOTAL,
@@ -6,13 +6,10 @@ use crate::domain::metrics::{
 };
 use crate::domain::protocol::{ScheduleCreateEntry, ScheduleDeliveryMode, ScheduleListEntry};
 use crate::domain::route_grammar::parse_concrete_schedule_route;
-use crate::domain::store::ScheduleInsert;
 use bytes::Bytes;
 use rustc_hash::FxBuildHasher;
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
 use std::sync::Arc;
-use std::time::Instant;
 
 impl ScheduleActor {
     pub(crate) fn run_now_definition(
@@ -21,127 +18,110 @@ impl ScheduleActor {
     ) -> Option<(ScheduleDeliveryMode, bytes::Bytes)> {
         self.schedules
             .get(route)
-            .map(|def| (def.delivery_mode, def.payload.clone()))
+            .map(|def| (def.entry.delivery_mode, def.entry.payload.clone()))
     }
+
+    /// The parsed form of `expression`, shared with the schedules that use it.
+    ///
     /// # Errors
     ///
     /// Returns an error when the cron expression is invalid.
-    pub(super) fn parsed_cron_for(&mut self, cron: &str) -> Result<CronSchedule, String> {
-        if let Some(parsed) = self.cron_cache.get(cron).cloned() {
-            if let Some(index) = self.cron_cache_order.iter().position(|entry| entry == cron) {
-                self.cron_cache_order.remove(index);
-            }
-            self.cron_cache_order.push_back(cron.to_string());
-            return Ok(parsed);
+    pub(super) fn parsed_cron_for(&self, expression: &str) -> Result<Arc<CronSchedule>, String> {
+        match self.crons.get(expression) {
+            Some(cron) => Ok(Arc::clone(cron)),
+            None => CronSchedule::parse(expression).map(Arc::new),
         }
-
-        let parsed = CronSchedule::parse(cron)?;
-        if self.cron_cache.len() == super::MAX_CACHED_CRON_EXPRESSIONS {
-            if let Some(oldest) = self.cron_cache_order.pop_front() {
-                self.cron_cache.remove(&oldest);
-            }
-        }
-        self.cron_cache_order.push_back(cron.to_string());
-        self.cron_cache.insert(cron.to_string(), parsed.clone());
-        Ok(parsed)
     }
 
-    /// # Errors
-    ///
-    /// Returns an error when cron parsing fails or the updated definition
-    /// cannot be persisted.
-    pub(super) fn create_schedule_with_mode_at(
-        &mut self,
-        route: String,
-        cron: String,
-        delivery_mode: ScheduleDeliveryMode,
-        payload: Bytes,
-        now: Instant,
-    ) -> Result<bool, String> {
-        let route_parts = parse_concrete_schedule_route(&route)?;
+    /// Drop a parsed cron with the last schedule that used it.
+    fn release_cron(&mut self, removed: ScheduleDef) {
+        let expression = Arc::clone(&removed.entry.cron);
+        drop(removed);
+        if self
+            .crons
+            .get(&expression)
+            .is_some_and(|cron| Arc::strong_count(cron) == 1)
+        {
+            self.crons.remove(&expression);
+        }
+    }
+
+    /// Check a definition and calculate its next fire. `None` when it equals
+    /// the stored one, which then keeps its fire time.
+    fn prepare_definition(
+        &self,
+        entry: ScheduleCreateEntry,
+        now_ms: u64,
+    ) -> Result<Option<PendingDefinition>, String> {
+        parse_concrete_schedule_route(&entry.route)?;
+        let existing = self.schedules.get(entry.route.as_str());
+        if existing.is_some_and(|existing| {
+            *existing.entry.cron == *entry.cron
+                && existing.entry.delivery_mode == entry.delivery_mode
+                && existing.entry.payload == entry.payload
+        }) {
+            return Ok(None);
+        }
         crate::domain::list_wire_budget::validate_listable_definition(
-            &route,
-            &cron,
-            payload.len(),
+            &entry.route,
+            &entry.cron,
+            entry.payload.len(),
         )?;
-        let (
-            previous_next_fire_ms,
-            previous_list_index,
-            previous_last_fire_ms,
-            previous_executions_total,
-        ) = self
-            .schedules
-            .get(&route)
-            .map_or((None, None, None, 0), |existing| {
-                (
-                    Some(existing.next_fire_ms),
-                    Some(existing.list_index),
-                    existing.last_fire_ms,
-                    existing.executions_total,
-                )
-            });
 
-        if let Some(existing) = self.schedules.get(&route) {
-            if existing.cron == cron
-                && existing.delivery_mode == delivery_mode
-                && existing.payload == payload
-            {
-                return Ok(false);
-            }
-        }
-
-        let cron_obj = self.parsed_cron_for(&cron)?;
-        let next_fire_time = cron_obj.try_next_fire_time_with_clock(now, self.clock.as_ref())?;
-        let next_fire_ms =
-            Self::instant_to_ms_at_with_clock(next_fire_time, now, self.clock.as_ref());
-
-        let persistence_result = super::retry_persistence(|| {
-            self.store.insert(
-                self.family.as_u64(),
-                ScheduleInsert {
-                    route: &route,
-                    cron: &cron,
-                    delivery_mode,
-                    payload: &payload,
-                    next_fire_ms,
-                    previous_fire_ms: previous_next_fire_ms,
-                    last_fire_ms: previous_last_fire_ms,
-                    executions_total: previous_executions_total,
-                },
-                self.write_policy,
-            )
-        });
-
-        if let Err(error) = persistence_result {
-            if previous_next_fire_ms.is_some() {
-                fitz_core::observability::counter_inc(METRIC_UPSERT_PERSISTENCE_FAILURES_TOTAL);
-            } else {
-                fitz_core::observability::counter_inc(METRIC_CREATE_PERSISTENCE_FAILURES_TOTAL);
-            }
-            self.reconcile_unknown_commit()?;
-            return Err(error);
-        }
-
-        let list_index =
-            self.upsert_list_entry(previous_list_index, &route, &cron, delivery_mode, &payload);
-        let def = ScheduleDef {
-            route: route.clone(),
-            route_parts,
+        let cron = self.parsed_cron_for(&entry.cron)?;
+        let next_fire_ms = cron.next_fire_ms(now_ms)?;
+        Ok(Some(PendingDefinition {
+            entry,
             cron,
-            delivery_mode,
-            parsed_cron: cron_obj,
-            payload,
-            next_fire_time,
             next_fire_ms,
-            last_fire_ms: previous_last_fire_ms,
-            executions_total: previous_executions_total,
-            list_index,
+            last_fire_ms: existing.and_then(|existing| existing.last_fire_ms),
+            executions_total: existing.map_or(0, |existing| existing.executions_total),
+        }))
+    }
+
+    /// Put a definition into the actor's state, in place of any earlier one
+    /// with the same route. Returns the shared route text.
+    pub(super) fn insert_definition(&mut self, definition: PendingDefinition) -> Arc<str> {
+        let ScheduleCreateEntry {
+            route,
+            cron: expression,
+            delivery_mode,
+            payload,
+        } = definition.entry;
+        let route = self
+            .schedules
+            .get(route.as_str())
+            .map_or_else(|| Arc::from(route), |old| Arc::clone(&old.entry.route));
+        let shared = self
+            .crons
+            .get_key_value(expression.as_str())
+            .map(|(expression, cron)| (Arc::clone(expression), Arc::clone(cron)));
+        let (expression, cron) = shared.unwrap_or_else(|| {
+            let added = (Arc::from(expression), definition.cron);
+            self.crons
+                .insert(Arc::clone(&added.0), Arc::clone(&added.1));
+            added
+        });
+        let schedule = ScheduleDef {
+            entry: Arc::new(ScheduleListEntry {
+                route: Arc::clone(&route),
+                cron: expression,
+                delivery_mode,
+                payload,
+            }),
+            cron,
+            next_fire_ms: definition.next_fire_ms,
+            last_fire_ms: definition.last_fire_ms,
+            executions_total: definition.executions_total,
         };
 
-        self.schedules.insert(route.clone(), def);
-        self.ready_heap.push((Reverse(next_fire_ms), route));
-        self.compact_ready_heap_if_needed();
-        Ok(true)
+        self.ready_heap
+            .push((Reverse(schedule.next_fire_ms), Arc::clone(&route)));
+        self.routes.insert(Arc::clone(&route));
+        if let Some(replaced) = self.schedules.insert(Arc::clone(&route), schedule) {
+            self.release_cron(replaced);
+        }
+        route
     }
 
     /// # Errors
@@ -154,15 +134,16 @@ impl ScheduleActor {
         route: String,
         cron: String,
         payload: Bytes,
-        now: Instant,
+        now_ms: u64,
     ) -> Result<bool, String> {
-        self.create_schedule_with_mode_at(
+        let entry = ScheduleCreateEntry {
             route,
             cron,
-            ScheduleDeliveryMode::Broadcast,
+            delivery_mode: ScheduleDeliveryMode::Broadcast,
             payload,
-            now,
-        )
+        };
+        self.create_schedules_at(vec![entry], now_ms)
+            .map(|changed| changed > 0)
     }
 
     /// # Errors
@@ -175,13 +156,13 @@ impl ScheduleActor {
         delivery_mode: ScheduleDeliveryMode,
         payload: Bytes,
     ) -> Result<bool, String> {
-        self.create_schedule_with_mode_at(
+        self.create_schedules(vec![ScheduleCreateEntry {
             route,
             cron,
             delivery_mode,
             payload,
-            self.clock.now_instant(),
-        )
+        }])
+        .map(|changed| changed > 0)
     }
 
     /// # Errors
@@ -204,7 +185,7 @@ impl ScheduleActor {
     pub(super) fn create_schedules_at(
         &mut self,
         entries: Vec<ScheduleCreateEntry>,
-        now: Instant,
+        now_ms: u64,
     ) -> Result<usize, String> {
         if entries.is_empty() {
             return Err("schedule batch must not be empty".to_string());
@@ -212,7 +193,6 @@ impl ScheduleActor {
 
         let mut seen_routes = FastSet::with_capacity_and_hasher(entries.len(), FxBuildHasher);
         let mut pending = Vec::with_capacity(entries.len());
-
         for entry in entries {
             if !seen_routes.insert(entry.route.clone()) {
                 return Err(format!(
@@ -220,99 +200,26 @@ impl ScheduleActor {
                     entry.route
                 ));
             }
-            crate::domain::list_wire_budget::validate_listable_definition(
-                &entry.route,
-                &entry.cron,
-                entry.payload.len(),
-            )?;
-
-            let (
-                previous_fire_ms,
-                previous_list_index,
-                last_fire_ms,
-                executions_total,
-                should_skip,
-            ) = match self.schedules.get(&entry.route) {
-                Some(existing)
-                    if existing.cron == entry.cron
-                        && existing.delivery_mode == entry.delivery_mode
-                        && existing.payload == entry.payload =>
-                {
-                    (
-                        Some(existing.next_fire_ms),
-                        Some(existing.list_index),
-                        existing.last_fire_ms,
-                        existing.executions_total,
-                        true,
-                    )
-                }
-                Some(existing) => (
-                    Some(existing.next_fire_ms),
-                    Some(existing.list_index),
-                    existing.last_fire_ms,
-                    existing.executions_total,
-                    false,
-                ),
-                None => (None, None, None, 0, false),
-            };
-
-            if should_skip {
-                continue;
-            }
-
-            pending.push(self.build_pending_schedule_create(
-                entry,
-                now,
-                previous_fire_ms,
-                previous_list_index,
-                last_fire_ms,
-                executions_total,
-            )?);
+            pending.extend(self.prepare_definition(entry, now_ms)?);
         }
-
         if pending.is_empty() {
             return Ok(0);
         }
 
-        let store_items = Self::build_schedule_batch_insert_items(&pending);
-
+        let store_items: Vec<_> = pending.iter().map(PendingDefinition::as_insert).collect();
         if let Err(error) = super::retry_persistence(|| {
             self.store
                 .insert_batch(self.family.as_u64(), &store_items, self.write_policy)
         }) {
-            Self::record_batch_persistence_failures(&pending);
-            self.reconcile_unknown_commit()?;
-            return Err(error);
+            self.record_create_failures(&pending);
+            return Err(self.reconcile_after_failed_write(error));
         }
 
         let changed = pending.len();
-        for entry in pending {
-            let list_index = self.upsert_list_entry(
-                entry.previous_list_index,
-                &entry.route,
-                &entry.cron,
-                entry.delivery_mode,
-                &entry.payload,
-            );
-            let def = ScheduleDef {
-                route: entry.route.clone(),
-                route_parts: entry.route_parts,
-                cron: entry.cron,
-                delivery_mode: entry.delivery_mode,
-                parsed_cron: entry.parsed_cron,
-                payload: entry.payload,
-                next_fire_time: entry.next_fire_time,
-                next_fire_ms: entry.next_fire_ms,
-                last_fire_ms: entry.last_fire_ms,
-                executions_total: entry.executions_total,
-                list_index,
-            };
-
-            self.ready_heap
-                .push((Reverse(entry.next_fire_ms), entry.route.clone()));
-            self.schedules.insert(entry.route, def);
+        for definition in pending {
+            let route = self.insert_definition(definition);
+            self.admin_changed_routes.insert(route);
         }
-
         self.compact_ready_heap_if_needed();
 
         Ok(changed)
@@ -323,7 +230,7 @@ impl ScheduleActor {
     /// Returns an error when the batch is empty, contains duplicate routes,
     /// includes an invalid cron expression, or cannot be persisted.
     pub fn create_schedules(&mut self, entries: Vec<ScheduleCreateEntry>) -> Result<usize, String> {
-        self.create_schedules_at(entries, self.clock.now_instant())
+        self.create_schedules_at(entries, self.clock.now_epoch_ms())
     }
 
     /// # Errors
@@ -331,104 +238,53 @@ impl ScheduleActor {
     /// Returns an error when the route cannot be parsed or the deletion cannot
     /// be persisted.
     pub fn delete_schedule(&mut self, route: &str) -> Result<bool, String> {
-        let parsed_route = parse_concrete_schedule_route(route)?;
-
-        let Some(existing) = self.schedules.get(route) else {
+        parse_concrete_schedule_route(route)?;
+        if !self.schedules.contains_key(route) {
             return Ok(false);
-        };
+        }
         let pending_fire_ms = self.pending_fire_times_for_route(route);
 
         if let Err(error) = super::retry_persistence(|| {
-            self.store.delete_current_with_realm(
+            self.store.delete_current(
                 self.family.as_u64(),
-                &parsed_route.realm,
                 route,
-                existing.next_fire_ms,
                 &pending_fire_ms,
                 self.write_policy,
             )
         }) {
             fitz_core::observability::counter_inc(METRIC_CANCEL_PERSISTENCE_FAILURES_TOTAL);
-            self.reconcile_unknown_commit()?;
-            return Err(error);
+            return Err(self.reconcile_after_failed_write(error));
         }
 
-        if let Some(removed_def) = self.schedules.remove(route) {
-            self.remove_pending_claims_for_route(route);
-            self.remove_list_entry(removed_def.list_index);
-            self.compact_ready_heap_if_needed();
-            return Ok(true);
-        }
-
-        Ok(false)
+        let Some(removed) = self.schedules.remove(route) else {
+            return Ok(false);
+        };
+        self.remove_pending_claims_for_route(route);
+        self.routes.remove(route);
+        self.admin_changed_routes
+            .insert(Arc::clone(&removed.entry.route));
+        self.release_cron(removed);
+        self.compact_ready_heap_if_needed();
+        Ok(true)
     }
 
-    fn build_pending_schedule_create(
-        &mut self,
-        entry: ScheduleCreateEntry,
-        now: Instant,
-        previous_fire_ms: Option<u64>,
-        previous_list_index: Option<usize>,
-        last_fire_ms: Option<u64>,
-        executions_total: u64,
-    ) -> Result<PendingScheduleCreate, String> {
-        let route_parts = parse_concrete_schedule_route(&entry.route)?;
-        let parsed_cron = self.parsed_cron_for(&entry.cron)?;
-        let next_fire_time = parsed_cron.try_next_fire_time_with_clock(now, self.clock.as_ref())?;
-        let next_fire_ms =
-            Self::instant_to_ms_at_with_clock(next_fire_time, now, self.clock.as_ref());
-
-        Ok(PendingScheduleCreate {
-            route: entry.route,
-            route_parts,
-            cron: entry.cron,
-            delivery_mode: entry.delivery_mode,
-            parsed_cron,
-            payload: entry.payload,
-            next_fire_time,
-            next_fire_ms,
-            previous_fire_ms,
-            last_fire_ms,
-            executions_total,
-            previous_list_index,
-        })
-    }
-
-    fn build_schedule_batch_insert_items(
-        pending: &[PendingScheduleCreate],
-    ) -> Vec<crate::domain::store::ScheduleBatchInsert> {
-        pending
+    fn record_create_failures(&self, pending: &[PendingDefinition]) {
+        let upserts = pending
             .iter()
-            .map(|entry| crate::domain::store::ScheduleBatchInsert {
-                route: entry.route.clone(),
-                cron: entry.cron.clone(),
-                delivery_mode: entry.delivery_mode,
-                payload: entry.payload.clone(),
-                next_fire_ms: entry.next_fire_ms,
-                previous_fire_ms: entry.previous_fire_ms,
-                last_fire_ms: entry.last_fire_ms,
-                executions_total: entry.executions_total,
-            })
-            .collect()
-    }
-
-    fn record_batch_persistence_failures(pending: &[PendingScheduleCreate]) {
-        let upsert_failures = pending
-            .iter()
-            .filter(|entry| entry.previous_list_index.is_some())
+            .filter(|definition| self.schedules.contains_key(definition.entry.route.as_str()))
             .count() as u64;
-        let create_failures = pending.len() as u64 - upsert_failures;
+        let creates = pending.len() as u64 - upserts;
 
-        if create_failures > 0 {
+        if creates > 0 {
             fitz_core::observability::counter_add(
                 METRIC_CREATE_PERSISTENCE_FAILURES_TOTAL,
-                create_failures,
+                creates,
             );
         }
-        if upsert_failures > 0 {
+        if upserts > 0 {
             fitz_core::observability::counter_add(
                 METRIC_UPSERT_PERSISTENCE_FAILURES_TOTAL,
-                upsert_failures,
+                upserts,
             );
         }
     }
@@ -441,104 +297,36 @@ impl ScheduleActor {
     #[cfg(any(test, feature = "test-support", feature = "benchkit"))]
     #[must_use]
     pub fn list_defs(&self) -> Vec<(String, String, ScheduleDeliveryMode, Bytes)> {
-        self.list_entries
+        self.routes
             .iter()
-            .map(|entry| {
+            .filter_map(|route| self.schedules.get(route))
+            .map(|schedule| {
                 (
-                    entry.route.clone(),
-                    entry.cron.clone(),
-                    entry.delivery_mode,
-                    entry.payload.clone(),
+                    schedule.entry.route.to_string(),
+                    schedule.entry.cron.to_string(),
+                    schedule.entry.delivery_mode,
+                    schedule.entry.payload.clone(),
                 )
             })
             .collect()
     }
 
-    pub(in crate::domain::actor) fn push_list_entry(
-        &mut self,
-        route: &str,
-        cron: &str,
-        delivery_mode: ScheduleDeliveryMode,
-        payload: &Bytes,
-    ) -> usize {
-        let entry = Arc::new(ScheduleListEntry {
-            route: route.to_string(),
-            cron: cron.to_string(),
-            delivery_mode,
-            payload: payload.clone(),
-        });
-        let index = self.list_entries.len();
-        self.list_entries_by_route
-            .insert(entry.route.clone(), entry.clone());
-        self.list_entries.push(entry);
-        index
-    }
-
-    pub(super) fn upsert_list_entry(
-        &mut self,
-        current_index: Option<usize>,
-        route: &str,
-        cron: &str,
-        delivery_mode: ScheduleDeliveryMode,
-        payload: &Bytes,
-    ) -> usize {
-        let entry = Arc::new(ScheduleListEntry {
-            route: route.to_string(),
-            cron: cron.to_string(),
-            delivery_mode,
-            payload: payload.clone(),
-        });
-        self.admin_changed_routes.insert(route.to_string());
-        self.list_entries_by_route
-            .insert(route.to_string(), entry.clone());
-        if let Some(index) = current_index {
-            self.list_entries[index] = entry;
-            index
-        } else {
-            let index = self.list_entries.len();
-            self.list_entries.push(entry);
-            index
-        }
-    }
-
-    pub(super) fn remove_list_entry(&mut self, index: usize) {
-        if index >= self.list_entries.len() {
-            return;
-        }
-
-        let route = &self.list_entries[index].route;
-        self.admin_changed_routes.insert(route.clone());
-        self.list_entries_by_route.remove(route);
-        self.list_entries.swap_remove(index);
-        if let Some(swapped_entry) = self.list_entries.get(index) {
-            if let Some(swapped_def) = self.schedules.get_mut(&swapped_entry.route) {
-                swapped_def.list_index = index;
-            }
-        }
-    }
-
+    /// Rebuild the ready heap once most of it is stale. The threshold grows with
+    /// the family, so the cost per change does not.
     pub(super) fn compact_ready_heap_if_needed(&mut self) {
-        if self.schedules.is_empty() {
-            self.ready_heap.clear();
-            return;
-        }
-
         let live_entries = self.schedules.len();
-        let heap_entries = self.ready_heap.len();
-        let stale_entries = heap_entries.saturating_sub(live_entries);
-
-        if stale_entries >= Self::READY_HEAP_REBUILD_SLACK
-            || heap_entries > live_entries.saturating_mul(2)
+        if live_entries == 0 {
+            self.ready_heap.clear();
+        } else if self.ready_heap.len()
+            > live_entries
+                .saturating_mul(2)
+                .saturating_add(Self::READY_HEAP_REBUILD_SLACK)
         {
-            self.rebuild_ready_heap();
+            self.ready_heap = self
+                .schedules
+                .iter()
+                .map(|(route, schedule)| (Reverse(schedule.next_fire_ms), Arc::clone(route)))
+                .collect();
         }
-    }
-
-    pub(super) fn rebuild_ready_heap(&mut self) {
-        let mut rebuilt = BinaryHeap::with_capacity(self.schedules.len());
-        for schedule in self.schedules.values() {
-            rebuilt.push((Reverse(schedule.next_fire_ms), schedule.route.clone()));
-        }
-        self.ready_heap = rebuilt;
     }
 }

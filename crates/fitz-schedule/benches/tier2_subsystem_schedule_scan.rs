@@ -130,6 +130,7 @@ where
 fn scan_shape(ctx: &mut StressContext, name: &str, count: usize, ready_count: usize) {
     let bench_clock: Arc<dyn Clock> = Arc::new(FixedClock::new(FIXED_BENCH_EPOCH_MS));
     let fixtures = precompute_data(count);
+    let mut claimed = 0;
     let duration = time_with_fresh_actors(
         1,
         || {
@@ -138,15 +139,12 @@ fn scan_shape(ctx: &mut StressContext, name: &str, count: usize, ready_count: us
             actor
         },
         |actor| {
-            black_box(actor.collect_due_occurrences_for_publish());
+            claimed += black_box(actor.collect_due_occurrences_for_publish()).len();
         },
     );
-    tier2_stress::record_duration(
-        ctx,
-        name,
-        duration,
-        (count as u64).saturating_mul(TIMED_BATCH_REPEAT),
-    );
+    assert!(claimed > 0, "a due schedule must be claimed");
+    // One scan claims at most a batch, however many schedules are due.
+    tier2_stress::record_duration(ctx, name, duration, claimed as u64);
 }
 
 #[stress(tier = 2, name = "scan_partial_ready_1000_mixed_crons")]

@@ -1,6 +1,5 @@
 use super::*;
 use crate::domain::protocol::ScheduleDeliveryMode;
-use crate::domain::route_grammar::parse_concrete_schedule_route;
 use crate::testkit::create_test_engine_with_cfs;
 use bytes::Bytes;
 use fitz_storage::domains::WritePolicy;
@@ -101,10 +100,9 @@ fn should_persist_definition_without_due_index_for_inserted_schedule() {
     let route = "schedule://acme/jobs/backup/run";
     let payload = Bytes::from_static(b"payload");
     let next_fire_ms = 1_700_000_001_000_u64;
-    let expected_due_key = ScheduleStore::encode_due_key(next_fire_ms, route);
 
     // Act
-    let stored_due_key = store
+    store
         .insert(
             1,
             ScheduleInsert {
@@ -113,7 +111,6 @@ fn should_persist_definition_without_due_index_for_inserted_schedule() {
                 delivery_mode: crate::domain::ScheduleDeliveryMode::Broadcast,
                 payload: &payload,
                 next_fire_ms,
-                previous_fire_ms: None,
                 last_fire_ms: None,
                 executions_total: 0,
             },
@@ -127,7 +124,6 @@ fn should_persist_definition_without_due_index_for_inserted_schedule() {
     let body_value = read_raw_value(&db, 1, &body_key).expect("body row");
 
     // Assert
-    assert_eq!(stored_due_key, expected_due_key);
     assert_eq!(
         ScheduleStore::decode_definition_value(&definition_value).unwrap(),
         DecodedDefinitionRow {
@@ -154,8 +150,9 @@ fn should_persist_definition_without_due_index_for_inserted_schedule() {
         1,
         "definition metadata row should be persisted"
     );
-    assert!(
-        read_raw_value(&db, 1, &expected_due_key).is_none(),
+    assert_eq!(
+        count_acme_rows(&db, 1, DUE_PREFIX[0]),
+        0,
         "live insert should not persist the derived due index"
     );
 }
@@ -177,7 +174,6 @@ fn should_load_definitions_without_writing_due_rows() {
                 delivery_mode: crate::domain::ScheduleDeliveryMode::Broadcast,
                 payload: &payload,
                 next_fire_ms,
-                previous_fire_ms: None,
                 last_fire_ms: None,
                 executions_total: 0,
             },
@@ -212,7 +208,6 @@ fn should_delete_obsolete_due_rows_across_realms_without_loading_pending_claims(
                     delivery_mode: ScheduleDeliveryMode::Broadcast,
                     payload: &Bytes::from_static(b"body"),
                     next_fire_ms: 42,
-                    previous_fire_ms: None,
                     last_fire_ms: None,
                     executions_total: 0,
                 },
@@ -269,7 +264,7 @@ fn should_preserve_unowned_binary_keys_when_deleting_obsolete_due_rows() {
 }
 
 #[test]
-fn should_remove_definition_with_due_index_when_canceling_schedule() {
+fn should_remove_every_row_of_a_schedule_when_cancelling_it() {
     // Arrange
     let (store, db) = make_store();
     let route = "schedule://acme/jobs/delete/run";
@@ -284,7 +279,6 @@ fn should_remove_definition_with_due_index_when_canceling_schedule() {
                 delivery_mode: crate::domain::ScheduleDeliveryMode::Broadcast,
                 payload: &payload,
                 next_fire_ms,
-                previous_fire_ms: None,
                 last_fire_ms: None,
                 executions_total: 0,
             },
@@ -292,9 +286,24 @@ fn should_remove_definition_with_due_index_when_canceling_schedule() {
         )
         .expect("insert schedule");
 
+    let pending_fire_ms = [next_fire_ms - 120_000, next_fire_ms - 60_000];
+    for fire_ms in pending_fire_ms {
+        put_raw(
+            &db,
+            1,
+            ScheduleStore::encode_pending_fire_key(fire_ms, route),
+            ScheduleStore::encode_pending_fire_value(
+                &payload,
+                fire_ms,
+                ScheduleDeliveryMode::Broadcast,
+            ),
+        )
+        .expect("seed pending claim");
+    }
+
     // Act
     store
-        .delete_current(1, route, next_fire_ms, WritePolicy::Buffered)
+        .delete_current(1, route, &pending_fire_ms, WritePolicy::Buffered)
         .expect("delete schedule");
 
     // Assert
@@ -306,9 +315,10 @@ fn should_remove_definition_with_due_index_when_canceling_schedule() {
         read_raw_value(&db, 1, &ScheduleStore::encode_body_key(route)).is_none(),
         "body row should be deleted"
     );
-    assert!(
-        read_raw_value(&db, 1, &ScheduleStore::encode_due_key(next_fire_ms, route)).is_none(),
-        "due index should be deleted"
+    assert_eq!(
+        count_acme_rows(&db, 1, PENDING_FIRE_PREFIX[0]),
+        0,
+        "pending claims should be deleted"
     );
 }
 
@@ -320,7 +330,6 @@ fn should_persist_pending_fire_given_claimed_due_schedule() {
     let payload = Bytes::from_static(b"payload");
     let original_fire_ms = 1_700_000_020_000_u64;
     let next_fire_ms = 1_700_000_080_000_u64;
-    let route_parts = parse_concrete_schedule_route(route).expect("valid schedule route");
 
     store
         .insert(
@@ -331,7 +340,6 @@ fn should_persist_pending_fire_given_claimed_due_schedule() {
                 delivery_mode: crate::domain::ScheduleDeliveryMode::Broadcast,
                 payload: &payload,
                 next_fire_ms: original_fire_ms,
-                previous_fire_ms: None,
                 last_fire_ms: None,
                 executions_total: 0,
             },
@@ -345,7 +353,6 @@ fn should_persist_pending_fire_given_claimed_due_schedule() {
             1,
             &[ScheduleFireClaim {
                 route,
-                route_parts: &route_parts,
                 cron: "* * * * *",
                 delivery_mode: crate::domain::ScheduleDeliveryMode::Broadcast,
                 payload: &payload,
@@ -366,25 +373,17 @@ fn should_persist_pending_fire_given_claimed_due_schedule() {
     assert_eq!(
         pending,
         vec![PersistedPendingFireClaim {
-            route: route.to_string(),
+            route: route.into(),
             payload: payload.clone(),
             delivery_mode: ScheduleDeliveryMode::Broadcast,
             claimed_at_ms: 1_700_000_020_500_u64,
             fire_ms: original_fire_ms,
         }]
     );
-    assert!(
-        read_raw_value(
-            &db,
-            1,
-            &ScheduleStore::encode_due_key(original_fire_ms, route),
-        )
-        .is_none(),
-        "original due key should be removed after claim"
-    );
-    assert!(
-        read_raw_value(&db, 1, &ScheduleStore::encode_due_key(next_fire_ms, route)).is_none(),
-        "live claim should not persist the next due key"
+    assert_eq!(
+        count_acme_rows(&db, 1, DUE_PREFIX[0]),
+        0,
+        "live claim should not persist a due key"
     );
     assert!(
         read_raw_value(
@@ -418,7 +417,6 @@ fn should_record_acknowledgement_state_given_acknowledged_claimed_due_schedule()
     let original_fire_ms = 1_700_000_020_000_u64;
     let next_fire_ms = 1_700_000_080_000_u64;
     let acknowledged_at_ms = 1_700_000_021_500_u64;
-    let route_parts = parse_concrete_schedule_route(route).expect("valid schedule route");
 
     store
         .insert(
@@ -429,7 +427,6 @@ fn should_record_acknowledgement_state_given_acknowledged_claimed_due_schedule()
                 delivery_mode: crate::domain::ScheduleDeliveryMode::Broadcast,
                 payload: &payload,
                 next_fire_ms: original_fire_ms,
-                previous_fire_ms: None,
                 last_fire_ms: None,
                 executions_total: 0,
             },
@@ -441,7 +438,6 @@ fn should_record_acknowledgement_state_given_acknowledged_claimed_due_schedule()
             1,
             &[ScheduleFireClaim {
                 route,
-                route_parts: &route_parts,
                 cron: "* * * * *",
                 delivery_mode: crate::domain::ScheduleDeliveryMode::Broadcast,
                 payload: &payload,
@@ -506,7 +502,6 @@ fn should_remove_pending_fire_without_recreating_definition_given_missing_schedu
     let original_fire_ms = 1_700_000_020_000_u64;
     let next_fire_ms = 1_700_000_080_000_u64;
     let acknowledged_at_ms = 1_700_000_021_500_u64;
-    let route_parts = parse_concrete_schedule_route(route).expect("valid schedule route");
 
     store
         .insert(
@@ -517,7 +512,6 @@ fn should_remove_pending_fire_without_recreating_definition_given_missing_schedu
                 delivery_mode: crate::domain::ScheduleDeliveryMode::Broadcast,
                 payload: &payload,
                 next_fire_ms: original_fire_ms,
-                previous_fire_ms: None,
                 last_fire_ms: None,
                 executions_total: 0,
             },
@@ -529,7 +523,6 @@ fn should_remove_pending_fire_without_recreating_definition_given_missing_schedu
             1,
             &[ScheduleFireClaim {
                 route,
-                route_parts: &route_parts,
                 cron: "* * * * *",
                 delivery_mode: crate::domain::ScheduleDeliveryMode::Broadcast,
                 payload: &payload,
@@ -543,7 +536,7 @@ fn should_remove_pending_fire_without_recreating_definition_given_missing_schedu
         )
         .expect("claim due schedule");
     store
-        .delete_current(1, route, next_fire_ms, WritePolicy::Buffered)
+        .delete_current(1, route, &[], WritePolicy::Buffered)
         .expect("delete schedule definition");
 
     // Act
@@ -569,7 +562,7 @@ fn should_remove_pending_fire_without_recreating_definition_given_missing_schedu
 
     // Assert
     assert_eq!(recovered.len(), 1);
-    assert_eq!(recovered[0].route, route);
+    assert_eq!(&*recovered[0].route, route);
     assert!(
         pending.is_empty(),
         "pending fire should be removed after ack"
@@ -759,4 +752,39 @@ fn should_submit_a_write_when_committing_a_barrier() {
         current_sequence() > before,
         "a commit without writes would skip the engine's commit queue"
     );
+}
+
+#[test]
+fn should_remove_a_definition_only_while_its_body_is_missing() {
+    // Arrange
+    let (store, _db) = make_store();
+    let routes = ["schedule://acme/jobs/a/run", "schedule://acme/jobs/b/run"];
+    for route in routes {
+        let definition = ScheduleInsert {
+            route,
+            cron: "0 9 * * *",
+            delivery_mode: ScheduleDeliveryMode::Broadcast,
+            payload: &Bytes::new(),
+            next_fire_ms: 1_700_000_000_000,
+            last_fire_ms: None,
+            executions_total: 0,
+        };
+        store
+            .insert(1, definition, WritePolicy::Buffered)
+            .expect("insert definition");
+    }
+    store.lose_body_for_tests(1, routes[1]).expect("lose body");
+
+    // Act
+    let removed = [routes[0], routes[1], "schedule://acme/jobs/unknown/run"].map(|route| {
+        store
+            .remove_damaged_definition(1, route, WritePolicy::Buffered)
+            .expect("remove")
+    });
+
+    // Assert
+    assert_eq!(removed, [false, true, false]);
+    let left = store.load_all(1).expect("load").schedules;
+    let left: Vec<_> = left.iter().map(|schedule| &schedule.route).collect();
+    assert_eq!(left, [routes[0]]);
 }

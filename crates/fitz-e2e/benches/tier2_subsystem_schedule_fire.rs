@@ -142,7 +142,7 @@ fn claim_due_repeat_count(count: usize, ready_count: usize) -> u64 {
     }
 }
 
-fn claim_due_deliveries(actor: &mut ScheduleActor, ready_count: usize) -> Vec<(u64, String)> {
+fn claim_due_deliveries(actor: &mut ScheduleActor, ready_count: usize) -> Vec<(u64, Arc<str>)> {
     actor.bench_prepare_scan(ready_count);
     actor
         .bench_claim_due_fires()
@@ -207,6 +207,7 @@ fn claim_due(ctx: &mut StressContext, name: &str, count: usize, ready_count: usi
     let bench_clock: Arc<dyn Clock> = Arc::new(FixedClock::new(FIXED_BENCH_EPOCH_MS));
     let fixtures = precompute_data(count);
     let repeat_count = claim_due_repeat_count(count, ready_count);
+    let mut claimed = 0;
     let duration = time_with_fresh_inputs(
         repeat_count,
         || {
@@ -215,20 +216,18 @@ fn claim_due(ctx: &mut StressContext, name: &str, count: usize, ready_count: usi
             actor
         },
         |actor| {
-            black_box(actor.bench_claim_due_fires());
+            claimed += black_box(actor.bench_claim_due_fires()).len();
         },
     );
-    tier2_stress::record_duration(
-        ctx,
-        name,
-        duration,
-        (ready_count as u64).saturating_mul(repeat_count),
-    );
+    assert!(claimed > 0, "a due schedule must be claimed");
+    // One scan claims at most a batch, however many schedules are due.
+    tier2_stress::record_duration(ctx, name, duration, claimed as u64);
 }
 
 fn ack_claims(ctx: &mut StressContext, name: &str, count: usize, ready_count: usize) {
     let bench_clock: Arc<dyn Clock> = Arc::new(FixedClock::new(FIXED_BENCH_EPOCH_MS));
     let fixtures = precompute_data(count);
+    let mut acknowledged = 0;
     let duration = time_with_fresh_inputs(
         TIMED_BATCH_REPEAT,
         || {
@@ -237,19 +236,16 @@ fn ack_claims(ctx: &mut StressContext, name: &str, count: usize, ready_count: us
             (actor, deliveries)
         },
         |(actor, deliveries)| {
-            black_box(
+            let (count, _) = black_box(
                 actor
                     .bench_ack_pending_fire_claims(deliveries)
                     .expect("ack pending fire claims"),
             );
+            acknowledged += count;
         },
     );
-    tier2_stress::record_duration(
-        ctx,
-        name,
-        duration,
-        (ready_count as u64).saturating_mul(TIMED_BATCH_REPEAT),
-    );
+    assert!(acknowledged > 0, "a claim must be acknowledged");
+    tier2_stress::record_duration(ctx, name, duration, acknowledged as u64);
 }
 
 fn publish_exact_route(ctx: &mut StressContext, name: &str, subscriber_count: usize) {

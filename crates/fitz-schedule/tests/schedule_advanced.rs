@@ -127,10 +127,10 @@ fn should_calculate_next_fire_time_for_every_minute() {
     let expected = chrono::Utc.with_ymd_and_hms(2025, 1, 6, 2, 48, 0).unwrap();
 
     // Act
-    let next_fire = cron.next_fire_time_with_clock(clock.now_instant(), &clock);
+    let next_fire = cron.next_fire_ms(clock.now_epoch_ms()).expect("next fire");
 
     // Assert
-    assert_eq!(resolve_fire_time(&clock, next_fire), expected);
+    assert_eq!(resolve_fire_time(next_fire), expected);
 }
 
 #[test]
@@ -141,10 +141,10 @@ fn should_calculate_next_fire_at_specific_utc_hour_on_following_day() {
     let expected = chrono::Utc.with_ymd_and_hms(2025, 1, 7, 3, 0, 0).unwrap();
 
     // Act
-    let next_fire = cron.next_fire_time_with_clock(clock.now_instant(), &clock);
+    let next_fire = cron.next_fire_ms(clock.now_epoch_ms()).expect("next fire");
 
     // Assert
-    assert_eq!(resolve_fire_time(&clock, next_fire), expected);
+    assert_eq!(resolve_fire_time(next_fire), expected);
 }
 
 // ========== Complex Scheduling Scenarios ==========
@@ -219,15 +219,10 @@ fn should_allow_creating_schedule_with_complex_cron() {
     ));
 }
 
-/// Resolve a `next_fire_time` result computed against a fixed [`MockClock`] back
-/// into a real calendar date/time, so tests can assert the *specific* day the
-/// scheduler landed on rather than just "some time in the future".
-fn resolve_fire_time(clock: &MockClock, next_fire: Instant) -> chrono::DateTime<chrono::Utc> {
-    let next_ms = fitz_core::runtime::instant_to_epoch_ms_with_reference(
-        next_fire,
-        clock.now_instant(),
-        clock.now_epoch_ms(),
-    );
+/// Resolve a fire time into a real calendar date/time, so tests can assert the
+/// *specific* day the scheduler landed on rather than just "some time in the
+/// future".
+fn resolve_fire_time(next_ms: u64) -> chrono::DateTime<chrono::Utc> {
     chrono::Utc
         .timestamp_millis_opt(i64::try_from(next_ms).expect("epoch ms fits in i64"))
         .single()
@@ -243,8 +238,8 @@ fn should_find_next_fire_for_business_hours_schedule() {
     let cron = CronSchedule::parse("0 9-17 * * 1-5").unwrap(); // 9-5 weekdays
 
     // Act
-    let next_fire = cron.next_fire_time_with_clock(clock.now_instant(), &clock);
-    let resolved = resolve_fire_time(&clock, next_fire);
+    let next_fire = cron.next_fire_ms(clock.now_epoch_ms()).expect("next fire");
+    let resolved = resolve_fire_time(next_fire);
 
     // Assert: fires the same day at 9am, still within the Mon-Fri window.
     assert_eq!(resolved.year(), 2025);
@@ -269,8 +264,8 @@ fn should_handle_leap_year_february() {
     let cron = CronSchedule::parse("0 0 29 2 *").unwrap(); // Feb 29
 
     // Act
-    let next_fire = cron.next_fire_time_with_clock(clock.now_instant(), &clock);
-    let resolved = resolve_fire_time(&clock, next_fire);
+    let next_fire = cron.next_fire_ms(clock.now_epoch_ms()).expect("next fire");
+    let resolved = resolve_fire_time(next_fire);
 
     // Assert: lands on the next actual leap day, not just "later".
     assert_eq!(resolved.month(), 2);
@@ -292,8 +287,8 @@ fn should_handle_month_end_schedule() {
     let cron = CronSchedule::parse("0 0 31 * *").unwrap(); // 31st of month
 
     // Act
-    let next_fire = cron.next_fire_time_with_clock(clock.now_instant(), &clock);
-    let resolved = resolve_fire_time(&clock, next_fire);
+    let next_fire = cron.next_fire_ms(clock.now_epoch_ms()).expect("next fire");
+    let resolved = resolve_fire_time(next_fire);
 
     // Assert: lands specifically on the 31st, skipping any shorter months.
     assert_eq!(resolved.day(), 31);
@@ -310,8 +305,8 @@ fn should_handle_weekend_only_schedule() {
     let cron = CronSchedule::parse("0 0 * * 0,6").unwrap(); // Saturday and Sunday
 
     // Act
-    let next_fire = cron.next_fire_time_with_clock(clock.now_instant(), &clock);
-    let resolved = resolve_fire_time(&clock, next_fire);
+    let next_fire = cron.next_fire_ms(clock.now_epoch_ms()).expect("next fire");
+    let resolved = resolve_fire_time(next_fire);
 
     // Assert: actually lands on a Saturday or Sunday, not just "later".
     assert!(
@@ -332,8 +327,8 @@ fn should_handle_year_end_schedule() {
     let cron = CronSchedule::parse("0 0 31 12 *").unwrap(); // New Year's Eve
 
     // Act
-    let next_fire = cron.next_fire_time_with_clock(clock.now_instant(), &clock);
-    let resolved = resolve_fire_time(&clock, next_fire);
+    let next_fire = cron.next_fire_ms(clock.now_epoch_ms()).expect("next fire");
+    let resolved = resolve_fire_time(next_fire);
 
     // Assert: lands specifically on December 31st of the same year.
     assert_eq!(resolved.year(), 2025);
@@ -468,7 +463,7 @@ fn should_replace_schedule_preserving_ordering() {
     match list_response {
         fitz_schedule::domain::ScheduleResponse::ListPage { entries, .. } => {
             assert_eq!(entries.len(), 1);
-            assert_eq!(entries[0].cron, "0 3 * * *");
+            assert_eq!(&*entries[0].cron, "0 3 * * *");
         }
         _ => panic!("Expected ListPage"),
     }
@@ -507,7 +502,7 @@ fn should_maintain_independence_between_schedules() {
     match list_response {
         fitz_schedule::domain::ScheduleResponse::ListPage { entries, .. } => {
             assert_eq!(entries.len(), 1);
-            assert_eq!(entries[0].route, "schedule://acme/jobs/job2/run");
+            assert_eq!(&*entries[0].route, "schedule://acme/jobs/job2/run");
         }
         _ => panic!("Expected ListPage"),
     }

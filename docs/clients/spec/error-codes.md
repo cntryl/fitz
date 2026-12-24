@@ -248,7 +248,7 @@ production clients matched on map as follows:
 | 7010 | UNSUPPORTED | 10 | NOT_APPLIED | new | |
 | 7050 | SCHEDULE_NOT_FOUND | 9 | NOT_APPLIED | 7001 | |
 | 7051 | INVALID_CRON | 8 | NOT_APPLIED | 7002 | |
-| 7052 | DEFINITION_LIMIT | 4 | NOT_APPLIED | 7003 | Was SCHEDULE_LIMIT |
+| 7052 | DEFINITION_LIMIT | 4 | NOT_APPLIED | 7003 | Reserved. There is no definition cap, so brokers do not send this code. Was SCHEDULE_LIMIT |
 | 7053 | INVALID_TARGET | 8 | NOT_APPLIED | 7005 | |
 | 7054 | INVALID_DELIVERY_MODE | 8 | NOT_APPLIED | 7008 | |
 

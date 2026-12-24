@@ -9,9 +9,7 @@ use fitz_schedule::domain::protocol::{
 };
 use fitz_schedule::testkit::create_bench_store;
 use fitz_schedule::testkit::domain_internals::ScheduleActor;
-use fitz_schedule::testkit::domain_internals::{
-    ScheduleBatchInsert, ScheduleInsert, ScheduleStore,
-};
+use fitz_schedule::testkit::domain_internals::{ScheduleInsert, ScheduleStore};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const CREATE_BATCH_SIZE: usize = 32;
@@ -54,7 +52,7 @@ struct ScheduleCreateFixtures {
     hourly_cron: String,
     hourly_schedule: CronSchedule,
     daily_schedule: CronSchedule,
-    next_fire_start: Instant,
+    next_fire_start_ms: u64,
 }
 
 struct StoreInsertCase {
@@ -72,23 +70,11 @@ struct ActorCreateCase {
     cron: String,
 }
 
-fn instant_to_epoch_ms(instant: Instant) -> u64 {
-    let now_instant = Instant::now();
-    let now_ms = SystemTime::now()
+fn epoch_ms_after(delay: Duration) -> u64 {
+    let since_epoch = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            (elapsed.as_secs() * 1000) + u64::from(elapsed.subsec_millis())
-        });
-
-    if instant >= now_instant {
-        now_ms.saturating_add(u128_to_u64_saturating(
-            instant.duration_since(now_instant).as_millis(),
-        ))
-    } else {
-        now_ms.saturating_sub(u128_to_u64_saturating(
-            now_instant.duration_since(instant).as_millis(),
-        ))
-    }
+        .expect("clock is after 1970");
+    u128_to_u64_saturating((since_epoch + delay).as_millis())
 }
 
 fn build_route(index: usize) -> String {
@@ -108,19 +94,18 @@ fn create_fixtures() -> ScheduleCreateFixtures {
         hourly_schedule: CronSchedule::parse(&hourly_cron).expect("valid hourly cron"),
         daily_schedule: CronSchedule::parse("15 6 * * *").expect("valid daily cron"),
         hourly_cron,
-        next_fire_start: Instant::now() + Duration::from_mins(1),
+        next_fire_start_ms: epoch_ms_after(Duration::from_mins(1)),
     }
 }
 
 fn create_store_insert_case(fixtures: &ScheduleCreateFixtures) -> StoreInsertCase {
     let store = ScheduleStore::new(create_bench_store());
-    let next_fire_time = Instant::now() + Duration::from_hours(1);
 
     StoreInsertCase {
         store,
         routes: fixtures.routes[..CREATE_BATCH_SIZE].to_vec(),
         payloads: fixtures.payloads[..CREATE_BATCH_SIZE].to_vec(),
-        next_fire_ms: instant_to_epoch_ms(next_fire_time),
+        next_fire_ms: epoch_ms_after(Duration::from_hours(1)),
         cron: fixtures.hourly_cron.clone(),
     }
 }
@@ -170,9 +155,8 @@ fn should_next_fire_hourly_32(ctx: &mut StressContext) {
         || {
             for _ in 0..NEXT_FIRE_REPEAT_COUNT {
                 for offset in 0..CREATE_BATCH_SIZE {
-                    black_box(fixtures.hourly_schedule.next_fire_time(
-                        fixtures.next_fire_start
-                            + Duration::from_secs(usize_to_u64_saturating(offset)),
+                    let _ = black_box(fixtures.hourly_schedule.next_fire_ms(
+                        fixtures.next_fire_start_ms + usize_to_u64_saturating(offset) * 1_000,
                     ));
                 }
             }
@@ -192,9 +176,8 @@ fn should_next_fire_daily_32(ctx: &mut StressContext) {
         || {
             for _ in 0..NEXT_FIRE_REPEAT_COUNT {
                 for offset in 0..CREATE_BATCH_SIZE {
-                    black_box(fixtures.daily_schedule.next_fire_time(
-                        fixtures.next_fire_start
-                            + Duration::from_secs(usize_to_u64_saturating(offset) * 60),
+                    let _ = black_box(fixtures.daily_schedule.next_fire_ms(
+                        fixtures.next_fire_start_ms + usize_to_u64_saturating(offset) * 60_000,
                     ));
                 }
             }
@@ -216,24 +199,21 @@ fn should_store_insert_unique_inmemory_32(ctx: &mut StressContext) {
         || {
             for case in &cases {
                 for index in 0..CREATE_BATCH_SIZE {
-                    black_box(
-                        case.store
-                            .insert(
-                                1,
-                                ScheduleInsert {
-                                    route: &case.routes[index],
-                                    cron: &case.cron,
-                                    delivery_mode: ScheduleDeliveryMode::Broadcast,
-                                    payload: &case.payloads[index],
-                                    next_fire_ms: case.next_fire_ms,
-                                    previous_fire_ms: None,
-                                    last_fire_ms: None,
-                                    executions_total: 0,
-                                },
-                                fitz_storage::domains::WritePolicy::Buffered,
-                            )
-                            .expect("schedule insert"),
-                    );
+                    case.store
+                        .insert(
+                            1,
+                            ScheduleInsert {
+                                route: &case.routes[index],
+                                cron: &case.cron,
+                                delivery_mode: ScheduleDeliveryMode::Broadcast,
+                                payload: &case.payloads[index],
+                                next_fire_ms: case.next_fire_ms,
+                                last_fire_ms: None,
+                                executions_total: 0,
+                            },
+                            fitz_storage::domains::WritePolicy::Buffered,
+                        )
+                        .expect("schedule insert");
                 }
             }
         },
@@ -250,13 +230,12 @@ fn should_store_insert_batch_unique_inmemory_32(ctx: &mut StressContext) {
         .iter()
         .map(|case| {
             (0..CREATE_BATCH_SIZE)
-                .map(|index| ScheduleBatchInsert {
-                    route: case.routes[index].clone(),
-                    cron: case.cron.clone(),
+                .map(|index| ScheduleInsert {
+                    route: &case.routes[index],
+                    cron: &case.cron,
                     delivery_mode: ScheduleDeliveryMode::Broadcast,
-                    payload: case.payloads[index].clone(),
+                    payload: &case.payloads[index],
                     next_fire_ms: case.next_fire_ms,
-                    previous_fire_ms: None,
                     last_fire_ms: None,
                     executions_total: 0,
                 })

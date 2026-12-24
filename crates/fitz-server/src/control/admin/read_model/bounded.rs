@@ -79,23 +79,24 @@ impl AdminReadModel {
         truncated |= leases.len() > limit;
         leases.truncate(limit);
         let (start, end) = family.map_or((0, u64::MAX), |value| (value, value));
-        let schedules = copy_page(
-            self.schedule
-                .schedules_rows()
-                .range(
-                    (
-                        start,
-                        String::new(),
-                        String::new(),
-                        String::new(),
-                        String::new(),
-                    )..,
-                )
-                .take_while(|(key, _)| key.0 <= end)
-                .map(|(_, item)| item),
-            limit,
-            &mut truncated,
-        );
+        let schedule_rows = self.schedule.schedules_rows();
+        let mut schedule_rows = schedule_rows
+            .range(
+                (
+                    start,
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                )..,
+            )
+            .take_while(|(key, _)| key.0 <= end);
+        let schedules = schedule_rows
+            .by_ref()
+            .take(limit)
+            .map(|(key, row)| row.info(key))
+            .collect();
+        truncated |= schedule_rows.next().is_some();
         let pending_fire_claims = family.map_or_else(
             || {
                 let counts = self.schedule.schedule_pending_fire_counts_rows();

@@ -120,6 +120,9 @@ not automatically storage-compatible. Upgrade the broker and connected SDKs
 coherently, keep a tested rollback path, and validate probes plus one
 authenticated client round trip after replacement.
 
+If a start fails with `missing schedule body row`, follow [Repair damaged
+Schedule definitions](operations-runbook.md#repair-damaged-schedule-definitions).
+
 ## Operational References
 
 - [Operations runbook](operations-runbook.md): startup, steady-state signals,

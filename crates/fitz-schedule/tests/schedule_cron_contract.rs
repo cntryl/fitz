@@ -1,22 +1,10 @@
-use fitz_schedule::domain::protocol::{Clock, CronField, CronSchedule};
-use std::time::{Duration, Instant};
+use fitz_schedule::domain::protocol::{CronField, CronSchedule};
 
-struct FixedClock(Instant);
-
-impl Clock for FixedClock {
-    fn now_instant(&self) -> Instant {
-        self.0
-    }
-
-    fn now_epoch_ms(&self) -> u64 {
-        0
-    }
-}
+const FOUR_DAYS_MS: u64 = 4 * 24 * 60 * 60 * 1_000;
 
 #[test]
 fn should_preserve_compiled_weekdays_when_changing_an_inspected_field_copy() {
     // Arrange
-    let clock = FixedClock(Instant::now());
     let schedule: fitz_schedule::domain::CronSchedule =
         CronSchedule::parse("0 0 * * 1,3").expect("valid weekday expression");
     let mut inspected = schedule.day_of_week().clone();
@@ -27,28 +15,24 @@ fn should_preserve_compiled_weekdays_when_changing_an_inspected_field_copy() {
     } else {
         panic!("expected a parsed weekday list");
     }
-    let next = schedule
-        .try_next_fire_time_with_clock(clock.0, &clock)
-        .expect("validated schedule has a next occurrence");
+    // The epoch was a Thursday, so the next Monday is four days later.
+    let next = schedule.next_fire_ms(0);
 
     // Assert
     assert!(matches!(inspected, CronField::List(days) if days.is_empty()));
-    assert_eq!(next.duration_since(clock.0), Duration::from_hours(96));
+    assert_eq!(next, Ok(FOUR_DAYS_MS));
 }
 
 #[test]
 fn should_apply_a_new_weekday_expression_after_replacing_a_parsed_schedule() {
     // Arrange
-    let clock = FixedClock(Instant::now());
     let original = CronSchedule::parse("0 0 * * *").expect("valid daily expression");
     let mut schedules = [original];
 
     // Act
     schedules[0] = CronSchedule::parse("0 0 * * 1").expect("valid Monday expression");
-    let next = schedules[0]
-        .try_next_fire_time_with_clock(clock.0, &clock)
-        .expect("validated schedule has a next occurrence");
+    let next = schedules[0].next_fire_ms(0);
 
     // Assert
-    assert_eq!(next.duration_since(clock.0), Duration::from_hours(96));
+    assert_eq!(next, Ok(FOUR_DAYS_MS));
 }

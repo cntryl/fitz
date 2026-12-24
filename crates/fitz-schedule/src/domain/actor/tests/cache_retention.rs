@@ -1,50 +1,84 @@
+//! A parsed cron expression lives exactly as long as a schedule that uses it.
+
 use super::*;
 
 fn expression(index: usize) -> String {
     format!("{} {} * * *", index % 60, index / 60)
 }
 
-#[test]
-fn should_bound_cron_cache_after_create_delete_churn() {
-    // Arrange
-    let mut actor = make_actor();
-    let route = "schedule://acme/jobs/churn/run";
-
-    // Act
-    for index in 0..256 {
-        actor
-            .create_schedule(route.to_string(), expression(index), Bytes::new())
-            .expect("create");
-        actor.delete_schedule(route).expect("delete");
+fn entry(name: &str, cron: String) -> ScheduleCreateEntry {
+    ScheduleCreateEntry {
+        route: format!("schedule://acme/jobs/{name}/run"),
+        cron,
+        delivery_mode: crate::domain::ScheduleDeliveryMode::Broadcast,
+        payload: Bytes::new(),
     }
-
-    // Assert
-    assert!(actor.schedules.is_empty());
-    assert!(
-        actor.cron_cache.len() <= 128,
-        "retained {} expressions",
-        actor.cron_cache.len()
-    );
 }
 
 #[test]
-fn should_bound_cron_cache_after_rejected_batch() {
+fn should_share_one_parsed_cron_between_schedules_with_the_same_expression() {
     // Arrange
     let mut actor = make_actor();
-    let mut entries: Vec<_> = (0..256)
-        .map(|index| ScheduleCreateEntry {
-            route: format!("schedule://acme/jobs/batch-{index}/run"),
-            cron: expression(index),
-            delivery_mode: crate::domain::ScheduleDeliveryMode::Broadcast,
-            payload: Bytes::new(),
-        })
+    actor
+        .create_schedules(vec![
+            entry("a", expression(1)),
+            entry("b", expression(1)),
+            entry("c", expression(2)),
+        ])
+        .expect("create batch");
+    actor
+        .create_schedules(vec![entry("d", expression(1))])
+        .expect("create later");
+
+    // Act
+    let restarted = ScheduleActor::new(actor.family, actor.store.clone(), actor.write_policy);
+
+    // Assert
+    for actor in [actor, restarted] {
+        let cron = |name: &str| &actor.schedules[&*format!("schedule://acme/jobs/{name}/run")].cron;
+        assert!(Arc::ptr_eq(cron("a"), cron("b")));
+        assert!(Arc::ptr_eq(cron("a"), cron("d")));
+        assert!(!Arc::ptr_eq(cron("a"), cron("c")));
+        assert_eq!(actor.crons.len(), 2);
+    }
+}
+
+#[test]
+fn should_release_parsed_crons_with_their_last_schedule() {
+    // Arrange
+    let mut actor = make_actor();
+    actor
+        .create_schedules(vec![entry("kept", expression(0))])
+        .expect("create");
+
+    // Act: replacing a schedule and cancelling it both end the use of a cron.
+    for index in 0..256 {
+        actor
+            .create_schedules(vec![entry("churn", expression(index))])
+            .expect("create");
+        if index % 2 == 0 {
+            actor
+                .delete_schedule("schedule://acme/jobs/churn/run")
+                .expect("cancel");
+        }
+    }
+    actor
+        .delete_schedule("schedule://acme/jobs/churn/run")
+        .expect("cancel");
+
+    // Assert
+    let retained: Vec<_> = actor.crons.keys().map(ToString::to_string).collect();
+    assert_eq!(retained, [expression(0)]);
+}
+
+#[test]
+fn should_not_retain_parsed_crons_of_a_rejected_batch() {
+    // Arrange
+    let mut actor = make_actor();
+    let entries = (0..256)
+        .map(|index| entry(&format!("batch-{index}"), expression(index)))
+        .chain([entry("invalid", "invalid".to_string())])
         .collect();
-    entries.push(ScheduleCreateEntry {
-        route: "schedule://acme/jobs/invalid/run".to_string(),
-        cron: "invalid".to_string(),
-        delivery_mode: crate::domain::ScheduleDeliveryMode::Broadcast,
-        payload: Bytes::new(),
-    });
 
     // Act
     let result = actor.create_schedules(entries);
@@ -52,62 +86,21 @@ fn should_bound_cron_cache_after_rejected_batch() {
     // Assert
     assert!(result.is_err());
     assert!(actor.schedules.is_empty());
-    assert!(
-        actor.cron_cache.len() <= 128,
-        "retained {} expressions",
-        actor.cron_cache.len()
-    );
+    assert!(actor.crons.is_empty());
 }
 
 #[test]
 #[serial]
-fn should_bound_cron_cache_after_failed_persistence_churn() {
+fn should_not_retain_parsed_crons_of_a_create_that_was_not_stored() {
     // Arrange
     let mut actor = make_actor();
+    actor.store.fail_next_commit_for_tests();
 
     // Act
-    for index in 0..256 {
-        actor.store.fail_next_commit_for_tests();
-        assert!(actor
-            .create_schedule(
-                "schedule://acme/jobs/failure/run".to_string(),
-                expression(index),
-                Bytes::new()
-            )
-            .is_err());
-    }
+    let result = actor.create_schedules(vec![entry("failure", expression(1))]);
 
     // Assert
+    assert!(result.is_err());
     assert!(actor.schedules.is_empty());
-    assert!(actor.cron_cache.len() <= 128);
-}
-
-#[test]
-fn should_bound_preloaded_cron_cache_without_losing_live_definitions() {
-    // Arrange
-    let mut actor = make_actor();
-    let entries = (0..256)
-        .map(|index| ScheduleCreateEntry {
-            route: format!("schedule://acme/jobs/live-{index}/run"),
-            cron: expression(index),
-            delivery_mode: crate::domain::ScheduleDeliveryMode::Broadcast,
-            payload: Bytes::new(),
-        })
-        .collect();
-    actor
-        .create_schedules(entries)
-        .expect("persist definitions");
-    let first_due = actor.schedules["schedule://acme/jobs/live-0/run"].next_fire_ms;
-
-    // Act
-    let recovered = ScheduleActor::try_new(actor.family, actor.store.clone(), actor.write_policy)
-        .expect("recover");
-
-    // Assert
-    assert_eq!(recovered.schedules.len(), 256);
-    assert!(recovered.cron_cache.len() <= 128);
-    assert_eq!(
-        recovered.schedules["schedule://acme/jobs/live-0/run"].next_fire_ms,
-        first_due
-    );
+    assert!(actor.crons.is_empty());
 }

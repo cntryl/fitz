@@ -2,19 +2,19 @@
 
 use fitz_core::runtime::routing::{route_exact_quad, split_scheme};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConcreteScheduleRoute {
-    pub realm: String,
-    pub area: String,
-    pub resource: String,
-    pub operation: String,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConcreteScheduleRoute<'a> {
+    pub realm: &'a str,
+    pub area: &'a str,
+    pub resource: &'a str,
+    pub operation: &'a str,
 }
 
 /// # Errors
 ///
 /// Returns an error when `route` is not a concrete `schedule://` route with
 /// non-empty realm, area, resource, and operation segments.
-pub fn parse_concrete_schedule_route(route: &str) -> Result<ConcreteScheduleRoute, String> {
+pub fn parse_concrete_schedule_route(route: &str) -> Result<ConcreteScheduleRoute<'_>, String> {
     let Some((scheme, path)) = split_scheme(route) else {
         return Err(
             "schedule route must be schedule://{realm}/{area}/{resource}/{operation}".to_string(),
@@ -52,10 +52,10 @@ pub fn parse_concrete_schedule_route(route: &str) -> Result<ConcreteScheduleRout
     }
 
     Ok(ConcreteScheduleRoute {
-        realm: parts.realm.to_string(),
-        area: parts.area.to_string(),
-        resource: parts.resource.to_string(),
-        operation: parts.operation.to_string(),
+        realm: parts.realm,
+        area: parts.area,
+        resource: parts.resource,
+        operation: parts.operation,
     })
 }
 

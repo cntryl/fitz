@@ -266,6 +266,9 @@ readable. Upgrading in place requires starting from a fresh storage path.
   (definition `V3`, body `V2`, pending-fire `V3`). Inline definition rows and
   the `sched:m` / `sched:idx:` key families are neither read nor rejected —
   they are ignored, so schedules stored that way are lost.
+- **Schedule fire times**: the row format is unchanged. Older brokers could
+  store a time a few milliseconds off its minute. Startup moves such a time onto
+  the minute, and older brokers can read the result.
 - **Schedule due index**: due rows (row marker `0x03`) are no longer read or
   written. Startup deletes the ones an older broker left. The other Schedule
   rows are unchanged, and older brokers rebuild due rows from the definitions

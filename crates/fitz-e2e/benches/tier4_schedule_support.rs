@@ -141,7 +141,7 @@ impl DirectLifecycleState {
         self.fixture.actor.bench_prepare_scan(1);
         let claims = self.fixture.actor.bench_claim_due_fires();
         assert_eq!(claims.len(), 1, "Schedule lifecycle must claim one fire");
-        assert_eq!(claims[0].route, CANONICAL_ROUTE);
+        assert_eq!(&*claims[0].route, CANONICAL_ROUTE);
         assert_eq!(claims[0].payload, payload);
         let delivered = [(claims[0].fire_ms, claims[0].route.clone())];
         let (acked, _) = self
@@ -216,7 +216,7 @@ impl EncodedLifecycleState {
         self.fixture.actor.bench_prepare_scan(1);
         let claims = self.fixture.actor.bench_claim_due_fires();
         assert_eq!(claims.len(), 1, "Schedule lifecycle must claim one fire");
-        assert_eq!(claims[0].route, CANONICAL_ROUTE);
+        assert_eq!(&*claims[0].route, CANONICAL_ROUTE);
         assert_eq!(claims[0].payload, expected_payload);
         let delivered = [(claims[0].fire_ms, claims[0].route.clone())];
         let (acked, _) = self

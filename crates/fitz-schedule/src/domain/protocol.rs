@@ -166,7 +166,6 @@ pub enum ScheduleResponse {
 pub enum ScheduleFailureCategory {
     NotFound,
     InvalidCron,
-    Limit,
     Parse,
     InvalidTarget,
     InvalidSubscriptionPattern,
@@ -183,7 +182,6 @@ impl ScheduleFailureCategory {
         match self {
             Self::NotFound => 7050,
             Self::InvalidCron => 7051,
-            Self::Limit => 7052,
             Self::Parse => 7008,
             Self::InvalidTarget => 7053,
             Self::InvalidSubscriptionPattern => 7003,
@@ -252,8 +250,8 @@ impl From<&str> for ScheduleFailure {
 /// Single schedule entry in LIST response
 #[derive(Debug, Clone)]
 pub struct ScheduleListEntry {
-    pub route: String,
-    pub cron: String,
+    pub route: Arc<str>,
+    pub cron: Arc<str>,
     pub delivery_mode: ScheduleDeliveryMode,
     pub payload: Bytes,
 }

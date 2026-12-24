@@ -1,6 +1,7 @@
 //! A round-robin cursor lives as long as its schedule exists and at least one
 //! live registration matches it, and it costs unrelated disconnects nothing.
 
+use super::super::delivery_strategy::RoundRobinCursor;
 use super::super::model::{ScheduleSubscription, ScheduleSubscriptionSet};
 use super::*;
 use fitz_core::runtime::matcher::Pattern;
@@ -72,7 +73,7 @@ proptest! {
         for (id, step) in steps.into_iter().enumerate() {
             let fired: Vec<_> = ROUTES.into_iter().filter(|route| is_matched(&live, route)).collect();
             for route in &fired {
-                set.round_robin_cursors.insert((*route).to_string(), 0);
+                set.round_robin_cursors.insert((*route).to_string(), RoundRobinCursor::default());
             }
 
             // Act
@@ -108,8 +109,10 @@ fn should_disconnect_quickly_while_another_session_shares_the_pattern() {
         subscribe(&mut set, session_id, "schedule://**", session_id);
     }
     for index in 0..2_000 {
-        set.round_robin_cursors
-            .insert(format!("schedule://acme/jobs/job-{index}/run"), 0);
+        set.round_robin_cursors.insert(
+            format!("schedule://acme/jobs/job-{index}/run"),
+            RoundRobinCursor::default(),
+        );
     }
 
     // Act
@@ -123,9 +126,8 @@ fn should_disconnect_quickly_while_another_session_shares_the_pattern() {
     assert!(elapsed < Duration::from_secs(1), "took {elapsed:?}");
 }
 
-#[test]
-fn should_drop_the_cursor_of_a_cancelled_schedule() {
-    // Arrange
+/// Whether the route has a cursor before and after a client cancels it.
+fn cursor_around_cancel(cancel_is_stored: bool) -> (bool, bool) {
     let client = RouteAddress::new(family(), Route::new("inbox://session/1"));
     let mailbox = Arc::new(Mailbox::new(4));
     let router = Arc::new(Router::new());
@@ -148,15 +150,24 @@ fn should_drop_the_cursor_of_a_cancelled_schedule() {
         .expect("create schedule");
     let mut subscriptions = ScheduleSubscriptionSet::new();
     subscribe(&mut subscriptions, 1, "schedule://**", 1);
-    let sink = ScheduleDomain::new(store, router, crate::control::admin::AdminReadModel::new());
+    let sink = ScheduleDomain::new(
+        store.clone(),
+        router,
+        crate::control::admin::AdminReadModel::new(),
+    );
     sink.insert_actor_for_tests(family(), actor);
     sink.insert_subscriptions_for_tests(family(), subscriptions);
     sink.run_now(family(), ROUTES[0].to_string(), Duration::from_secs(1))
         .expect("hand off once");
     receive_envelope(&mailbox, "notification");
-    let before = sink.round_robin_cursor_for_tests(family(), ROUTES[0]);
-
-    // Act
+    let has_cursor = || {
+        sink.round_robin_cursor_for_tests(family(), ROUTES[0])
+            .is_some()
+    };
+    let before = has_cursor();
+    if !cancel_is_stored {
+        store.fail_next_commit_for_tests();
+    }
     sink.deliver(Envelope::from_route(
         client,
         RouteAddress::new(family(), Route::new(ROUTES[0])),
@@ -170,8 +181,29 @@ fn should_drop_the_cursor_of_a_cancelled_schedule() {
     ))
     .expect("deliver cancel");
     receive_envelope(&mailbox, "cancel reply");
+    (before, has_cursor())
+}
+
+#[test]
+fn should_drop_the_cursor_of_a_cancelled_schedule() {
+    // Arrange
+    let cancel_is_stored = true;
+
+    // Act
+    let cursors = cursor_around_cancel(cancel_is_stored);
 
     // Assert
-    let after = sink.round_robin_cursor_for_tests(family(), ROUTES[0]);
-    assert_eq!((before, after), (Some(0), None));
+    assert_eq!(cursors, (true, false));
+}
+
+#[test]
+fn should_keep_the_cursor_of_a_schedule_whose_cancel_failed() {
+    // Arrange
+    let cancel_is_stored = false;
+
+    // Act
+    let cursors = cursor_around_cancel(cancel_is_stored);
+
+    // Assert
+    assert_eq!(cursors, (true, true));
 }

@@ -248,10 +248,9 @@ fn parse_list(dec: &mut PayloadDecoder) -> Result<ScheduleMessage, ScheduleFailu
     let cursor = dec.get_optional_string()?;
     let limit = dec.get_optional_u64()?.unwrap_or(100);
     if limit > MAX_SCHEDULE_LIST_LIMIT {
-        return Err(ScheduleFailure::new(
-            ScheduleFailureCategory::Limit,
-            format!("schedule LIST limit must be at most {MAX_SCHEDULE_LIST_LIMIT}"),
-        ));
+        return Err(ScheduleFailure::parse(format!(
+            "schedule LIST limit must be at most {MAX_SCHEDULE_LIST_LIMIT}"
+        )));
     }
     if !dec.is_complete() {
         return Err(ScheduleFailure::parse("Trailing data in message"));

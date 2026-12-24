@@ -5,7 +5,6 @@ use crate::domains::lease::LeaseDomain;
 use crate::domains::notice::NoticeDomain;
 use crate::domains::queue::QueueDomain;
 use crate::domains::rpc::RpcDomain;
-use crate::domains::schedule::protocol::parse_concrete_schedule_route;
 use crate::domains::schedule::ScheduleDomain;
 use crate::domains::stream::StreamDomain;
 use crate::runtime::Router;
@@ -64,7 +63,6 @@ fn runtime_with_preloaded_schedule_metrics() -> Arc<Runtime> {
     let claimed_fire_ms = now_ms.saturating_sub(30_000);
     let next_fire_ms = now_ms.saturating_add(30_000);
     let last_fire_ms = Some(now_ms.saturating_sub(1_000));
-    let route_parts = parse_concrete_schedule_route(route).expect("valid schedule route");
 
     schedule_store
         .insert(
@@ -75,7 +73,6 @@ fn runtime_with_preloaded_schedule_metrics() -> Arc<Runtime> {
                 delivery_mode: crate::domains::schedule::ScheduleDeliveryMode::Broadcast,
                 payload: &payload,
                 next_fire_ms: claimed_fire_ms,
-                previous_fire_ms: None,
                 last_fire_ms,
                 executions_total: 4,
             },
@@ -87,7 +84,6 @@ fn runtime_with_preloaded_schedule_metrics() -> Arc<Runtime> {
             1,
             &[ScheduleFireClaim {
                 route,
-                route_parts: &route_parts,
                 cron: "* * * * *",
                 delivery_mode: crate::domains::schedule::ScheduleDeliveryMode::Broadcast,
                 payload: &payload,

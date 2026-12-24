@@ -8,7 +8,7 @@ use crate::domain::store::{ScheduleInsert, SchedulePersistenceError, ScheduleSto
 use crate::testkit::{create_in_memory_test_engine_with_cfs, create_test_engine_with_cfs};
 use bytes::Bytes;
 use chrono::TimeZone;
-use fitz_core::runtime::clock::Clock;
+use fitz_core::runtime::clock::{Clock, SystemClock};
 use fitz_core::runtime::routing::RouteFamily;
 use serial_test::serial;
 use std::cmp::Reverse;
@@ -98,7 +98,9 @@ fn should_normalize_overdue_persisted_schedule_forward_on_preload() {
     let store = ScheduleStore::new(db.clone());
     let route = "schedule://acme/jobs/normalize/run";
     let payload = Bytes::from_static(b"payload");
-    let overdue_ms = ScheduleActor::current_epoch_ms().saturating_sub(4 * 60 * 60 * 1000);
+    let overdue_ms = SystemClock
+        .now_epoch_ms()
+        .saturating_sub(4 * 60 * 60 * 1000);
 
     store
         .insert(
@@ -109,7 +111,6 @@ fn should_normalize_overdue_persisted_schedule_forward_on_preload() {
                 delivery_mode: crate::domain::ScheduleDeliveryMode::Broadcast,
                 payload: &payload,
                 next_fire_ms: overdue_ms,
-                previous_fire_ms: None,
                 last_fire_ms: None,
                 executions_total: 0,
             },
@@ -149,8 +150,7 @@ fn should_fail_closed_given_impossible_persisted_cron() {
                 cron,
                 delivery_mode: crate::domain::ScheduleDeliveryMode::Broadcast,
                 payload: &payload,
-                next_fire_ms: ScheduleActor::current_epoch_ms(),
-                previous_fire_ms: None,
+                next_fire_ms: SystemClock.now_epoch_ms(),
                 last_fire_ms: None,
                 executions_total: 0,
             },
@@ -186,9 +186,8 @@ fn should_skip_missed_execution_given_overdue_schedule_on_preload() {
     let store = ScheduleStore::new(db.clone());
     let route = "schedule://acme/jobs/skip/run";
     let payload = Bytes::from_static(b"payload");
-    let now = Instant::now();
-    let overdue_at = now.checked_sub(Duration::from_mins(2)).unwrap();
-    let overdue_ms = ScheduleActor::instant_to_ms_at(overdue_at, now);
+    let clock = Arc::new(MockClock::new(epoch_ms(2026, 3, 31, 6, 2, 0)));
+    let overdue_ms = epoch_ms(2026, 3, 31, 6, 0, 0);
 
     store
         .insert(
@@ -199,7 +198,6 @@ fn should_skip_missed_execution_given_overdue_schedule_on_preload() {
                 delivery_mode: crate::domain::ScheduleDeliveryMode::Broadcast,
                 payload: &payload,
                 next_fire_ms: overdue_ms,
-                previous_fire_ms: None,
                 last_fire_ms: None,
                 executions_total: 0,
             },
@@ -207,26 +205,26 @@ fn should_skip_missed_execution_given_overdue_schedule_on_preload() {
         )
         .expect("insert overdue schedule");
 
-    let mut actor = ScheduleActor::try_new_at(
+    let mut actor = ScheduleActor::try_new_with_clock(
         RouteFamily::new(1),
         store,
         fitz_storage::domains::WritePolicy::Buffered,
-        now,
+        clock.clone(),
     )
     .expect("load actor");
-    actor.last_scan_time = now
-        .checked_sub(actor.scan_dedup_window + Duration::from_millis(1))
-        .unwrap();
 
     // Act
-    let fired = actor.collect_due_occurrences_for_publish_at(now);
+    let fired = actor.collect_due_occurrences_for_publish_at(clock.now_epoch_ms());
 
     // Assert
     assert!(
         fired.is_empty(),
         "overdue schedules should normalize forward instead of replaying missed executions"
     );
-    assert!(actor.schedules.get(route).expect("schedule").next_fire_time > now);
+    assert_eq!(
+        actor.schedules[route].next_fire_ms,
+        epoch_ms(2026, 3, 31, 6, 3, 0)
+    );
 }
 
 #[test]
@@ -236,17 +234,21 @@ fn should_preserve_pending_due_occurrence_given_identical_create_retry_at_due_bo
     let route = "schedule://acme/jobs/retry/run".to_string();
     let cron = "* * * * *".to_string();
     let payload = Bytes::from_static(b"payload");
-    let created_at = Instant::now();
+    let created_at = SystemClock.now_epoch_ms();
 
     actor
         .create_schedule_at(route.clone(), cron.clone(), payload.clone(), created_at)
         .expect("create schedule");
 
-    let original = actor.schedules.get(&route).expect("schedule").clone();
+    let original = actor
+        .schedules
+        .get(route.as_str())
+        .expect("schedule")
+        .clone();
 
     // Act
     let changed = actor
-        .create_schedule_at(route.clone(), cron, payload, original.next_fire_time)
+        .create_schedule_at(route.clone(), cron, payload, original.next_fire_ms)
         .expect("retry identical create");
 
     // Assert
@@ -254,9 +256,8 @@ fn should_preserve_pending_due_occurrence_given_identical_create_retry_at_due_bo
         !changed,
         "identical retry should remain idempotent at due time"
     );
-    let schedule = actor.schedules.get(&route).expect("schedule");
+    let schedule = actor.schedules.get(route.as_str()).expect("schedule");
     assert_eq!(schedule.next_fire_ms, original.next_fire_ms);
-    assert_eq!(schedule.next_fire_time, original.next_fire_time);
 }
 
 #[test]
@@ -266,13 +267,17 @@ fn should_preserve_pending_due_occurrence_given_identical_batch_retry_at_due_bou
     let route = "schedule://acme/jobs/batch-retry/run".to_string();
     let cron = "* * * * *".to_string();
     let payload = Bytes::from_static(b"payload");
-    let created_at = Instant::now();
+    let created_at = SystemClock.now_epoch_ms();
 
     actor
         .create_schedule_at(route.clone(), cron.clone(), payload.clone(), created_at)
         .expect("create schedule");
 
-    let original = actor.schedules.get(&route).expect("schedule").clone();
+    let original = actor
+        .schedules
+        .get(route.as_str())
+        .expect("schedule")
+        .clone();
     let entries = vec![ScheduleCreateEntry {
         route: route.clone(),
         cron,
@@ -282,7 +287,7 @@ fn should_preserve_pending_due_occurrence_given_identical_batch_retry_at_due_bou
 
     // Act
     let changed = actor
-        .create_schedules_at(entries, original.next_fire_time)
+        .create_schedules_at(entries, original.next_fire_ms)
         .expect("retry identical batch create");
 
     // Assert
@@ -290,9 +295,8 @@ fn should_preserve_pending_due_occurrence_given_identical_batch_retry_at_due_bou
         changed, 0,
         "identical batch retry should not rewrite the schedule"
     );
-    let schedule = actor.schedules.get(&route).expect("schedule");
+    let schedule = actor.schedules.get(route.as_str()).expect("schedule");
     assert_eq!(schedule.next_fire_ms, original.next_fire_ms);
-    assert_eq!(schedule.next_fire_time, original.next_fire_time);
 }
 
 #[test]
@@ -338,15 +342,12 @@ fn should_report_execution_state_given_acknowledged_pending_fire() {
         .expect("create schedule");
     actor.bench_prepare_scan(1);
     let claimed_fire_ms = actor.schedules.get(route).expect("schedule").next_fire_ms;
-    let now = Instant::now();
-    actor.last_scan_time = now
-        .checked_sub(actor.scan_dedup_window + Duration::from_millis(1))
-        .unwrap();
+    let now = SystemClock.now_epoch_ms();
 
     // Act
     let fired = actor.collect_due_occurrences_for_publish_at(now);
     actor
-        .ack_pending_fire_claims(&[(claimed_fire_ms, route.to_string())])
+        .ack_pending_fire_claims(&[(claimed_fire_ms, route.into())])
         .expect("ack pending fire");
     let snapshot = actor.admin_snapshot();
 
@@ -369,7 +370,7 @@ fn should_report_oldest_pending_claim_age_given_pending_fire() {
             route.clone(),
             "* * * * *".to_string(),
             Bytes::from_static(b"payload"),
-            clock.now_instant(),
+            clock.now_epoch_ms(),
         )
         .expect("create schedule");
     actor.bench_prepare_scan(1);
@@ -397,7 +398,7 @@ fn should_claim_every_due_route_once_across_bounded_scans() {
                 format!("schedule://acme/storm/jobs/job-{sequence:02}"),
                 "* * * * *".to_string(),
                 Bytes::from_static(b"payload"),
-                clock.now_instant(),
+                clock.now_epoch_ms(),
             )
             .expect("create storm schedule");
     }
@@ -418,7 +419,7 @@ fn should_claim_every_due_route_once_across_bounded_scans() {
     let routes: std::collections::HashSet<_> = first
         .iter()
         .chain(&second)
-        .map(|claim| claim.route.as_str())
+        .map(|claim| claim.route.clone())
         .collect();
     assert_eq!(routes.len(), 33, "every due route must be claimed once");
 }
@@ -428,41 +429,22 @@ fn should_compact_ready_heap_given_repeated_schedule_upserts() {
     // Arrange
     let mut actor = make_actor();
     let route = "schedule://acme/jobs/compact/run".to_string();
-    let now = Instant::now();
-    actor
-        .create_schedule_at(
-            route.clone(),
-            "0 2 * * *".to_string(),
-            Bytes::from_static(b"one"),
-            now,
-        )
-        .expect("create schedule");
-    actor
-        .create_schedule_at(
-            route.clone(),
-            "0 3 * * *".to_string(),
-            Bytes::from_static(b"two"),
-            now,
-        )
-        .expect("first upsert");
 
     // Act
-    actor
-        .create_schedule_at(
-            route.clone(),
-            "0 4 * * *".to_string(),
-            Bytes::from_static(b"three"),
-            now,
-        )
-        .expect("second upsert");
+    for minute in 0..60 {
+        actor
+            .create_schedule(route.clone(), format!("{minute} 2 * * *"), Bytes::new())
+            .expect("upsert schedule");
+    }
 
     // Assert
     assert_eq!(actor.schedule_count(), 1);
-    assert_eq!(actor.ready_heap.len(), 1);
-    assert_eq!(
-        actor.schedules.get(&route).expect("schedule").cron,
-        "0 4 * * *"
+    assert!(
+        actor.ready_heap.len() <= 2 + ScheduleActor::READY_HEAP_REBUILD_SLACK,
+        "{} heap entries for one schedule",
+        actor.ready_heap.len()
     );
+    assert_eq!(&*actor.schedules[&*route].entry.cron, "59 2 * * *");
 }
 
 #[test]
@@ -500,23 +482,18 @@ fn should_ignore_stale_heap_entries_left_by_upsert() {
         )
         .expect("create schedule");
 
-    let now = Instant::now();
-    let stale_fire_ms = ScheduleActor::instant_to_ms_at(now, now).saturating_sub(1);
-    let current_fire_ms =
-        ScheduleActor::instant_to_ms_at(now.checked_add(Duration::from_mins(1)).unwrap(), now);
-
-    {
-        let schedule = actor.schedules.get_mut(route).expect("schedule");
-        schedule.next_fire_time = now.checked_add(Duration::from_mins(1)).unwrap();
-        schedule.next_fire_ms = current_fire_ms;
-    }
+    let now = SystemClock.now_epoch_ms();
+    let stale_fire_ms = now - 1;
+    let current_fire_ms = now + 60_000;
+    actor
+        .schedules
+        .get_mut(route)
+        .expect("schedule")
+        .next_fire_ms = current_fire_ms;
     actor.ready_heap.clear();
     actor
         .ready_heap
-        .push((Reverse(stale_fire_ms), route.to_string()));
-    actor.last_scan_time = now
-        .checked_sub(actor.scan_dedup_window + Duration::from_millis(1))
-        .unwrap();
+        .push((Reverse(stale_fire_ms), route.into()));
 
     // Act
     let fired = actor.collect_due_occurrences_for_publish_at(now);
@@ -547,10 +524,7 @@ fn should_not_fire_deleted_schedule_given_stale_ready_heap_entry() {
     actor.bench_prepare_scan(1);
     actor.delete_schedule(route).expect("delete schedule");
 
-    let now = Instant::now();
-    actor.last_scan_time = now
-        .checked_sub(actor.scan_dedup_window + Duration::from_millis(1))
-        .unwrap();
+    let now = SystemClock.now_epoch_ms();
 
     // Act
     let fired = actor.collect_due_occurrences_for_publish_at(now);
@@ -577,19 +551,13 @@ fn should_not_fire_future_occurrence_given_cancel_after_due_scan() {
         .expect("create schedule");
     actor.bench_prepare_scan(1);
 
-    let first_scan_at = Instant::now();
-    actor.last_scan_time = first_scan_at
-        .checked_sub(actor.scan_dedup_window + Duration::from_millis(1))
-        .unwrap();
+    let first_scan_at = SystemClock.now_epoch_ms();
 
     // Act
     let first_fired = actor.collect_due_occurrences_for_publish_at(first_scan_at);
-    let next_fire_time = actor.schedules.get(route).expect("schedule").next_fire_time;
+    let next_fire_ms = actor.schedules.get(route).expect("schedule").next_fire_ms;
     actor.delete_schedule(route).expect("delete schedule");
-    actor.last_scan_time = next_fire_time
-        .checked_sub(actor.scan_dedup_window + Duration::from_millis(1))
-        .unwrap();
-    let second_fired = actor.collect_due_occurrences_for_publish_at(next_fire_time);
+    let second_fired = actor.collect_due_occurrences_for_publish_at(next_fire_ms);
 
     // Assert
     assert_eq!(
@@ -617,10 +585,7 @@ fn should_delete_pending_occurrence_given_cancel_after_due_claim() {
         )
         .expect("create schedule");
     actor.bench_prepare_scan(1);
-    let scan_at = Instant::now();
-    actor.last_scan_time = scan_at
-        .checked_sub(actor.scan_dedup_window + Duration::from_millis(1))
-        .expect("scan time");
+    let scan_at = SystemClock.now_epoch_ms();
     let claimed = actor.collect_due_occurrences_for_publish_at(scan_at);
     assert_eq!(claimed.len(), 1);
     assert_eq!(actor.pending_fire_count(), 1);
@@ -645,9 +610,19 @@ include!("tests/more.rs");
 
 mod cache_retention;
 
+mod claim_size;
+
+mod future_clock;
+
+mod heap_compaction;
+
 mod invariants;
 
 mod late_commit;
+
+mod listing;
+
+mod minute_alignment;
 
 mod route_alias;
 

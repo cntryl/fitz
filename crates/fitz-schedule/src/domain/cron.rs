@@ -1,9 +1,10 @@
 //! Validated cron expressions and deterministic next-occurrence calculation.
 
-use fitz_core::runtime::clock::{
-    epoch_ms_to_instant_with_reference, instant_to_epoch_ms_with_reference, Clock, SystemClock,
-};
-use std::time::Instant;
+use chrono::{DateTime, Datelike, Months, NaiveDate, Timelike, Utc};
+
+const MS_PER_MINUTE: u64 = 60_000;
+/// Days in each month, with February in a leap year.
+const LONGEST_MONTHS: [u32; 12] = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 /// A validated cron expression whose compiled matchers stay consistent with its fields.
 ///
@@ -47,11 +48,11 @@ pub struct CronSchedule {
     day_of_month: CronField,
     month: CronField,
     day_of_week: CronField,
-    minute_matcher: FieldMatcher,
-    hour_matcher: FieldMatcher,
-    day_of_month_matcher: FieldMatcher,
-    month_matcher: FieldMatcher,
-    day_of_week_matcher: FieldMatcher,
+    minutes: ValueSet,
+    hours: ValueSet,
+    days: ValueSet,
+    months: ValueSet,
+    weekdays: ValueSet,
 }
 
 /// Represents a single field in a cron expression (e.g., hour, minute)
@@ -68,45 +69,32 @@ impl CronField {
     fn is_any(&self) -> bool {
         matches!(self, CronField::Any)
     }
-
-    fn as_single(&self) -> Option<u32> {
-        match self {
-            CronField::Single(value) => Some(*value),
-            _ => None,
-        }
-    }
 }
 
-#[derive(Debug, Clone)]
-struct FieldMatcher {
-    values: Vec<u32>,
-}
+/// The values a field matches, one bit each. A parsed field is never empty.
+#[derive(Debug, Clone, Copy)]
+struct ValueSet(u64);
 
-impl FieldMatcher {
-    fn from_field(field: &CronField, min: u32, max: u32) -> Self {
-        let mut values = Vec::with_capacity((max - min + 1) as usize);
-        for value in min..=max {
-            if matches_field(field, value) {
-                values.push(value);
-            }
-        }
-        Self { values }
+impl ValueSet {
+    fn of(field: &CronField, min: u32, max: u32) -> Self {
+        Self(
+            (min..=max)
+                .filter(|value| matches_field(field, *value))
+                .fold(0, |bits, value| bits | (1 << value)),
+        )
     }
 
-    fn matches(&self, value: u32) -> bool {
-        self.values.binary_search(&value).is_ok()
+    fn contains(self, value: u32) -> bool {
+        self.0 & (1 << value) != 0
     }
 
-    fn next_at_or_after(&self, current: u32) -> Option<(u32, bool)> {
-        if self.values.is_empty() {
-            return None;
-        }
+    fn first(self) -> u32 {
+        self.0.trailing_zeros()
+    }
 
-        match self.values.binary_search(&current) {
-            Ok(index) => Some((self.values[index], false)),
-            Err(index) if index < self.values.len() => Some((self.values[index], false)),
-            Err(_) => Some((self.values[0], true)),
-        }
+    fn at_or_after(self, value: u32) -> Option<u32> {
+        let rest = self.0 >> value;
+        (rest != 0).then(|| value + rest.trailing_zeros())
     }
 }
 
@@ -160,11 +148,11 @@ impl CronSchedule {
         let day_of_week = parse_cron_field(fields[4], 0, 6)?;
 
         let schedule = CronSchedule {
-            minute_matcher: FieldMatcher::from_field(&minute, 0, 59),
-            hour_matcher: FieldMatcher::from_field(&hour, 0, 23),
-            day_of_month_matcher: FieldMatcher::from_field(&day_of_month, 1, 31),
-            month_matcher: FieldMatcher::from_field(&month, 1, 12),
-            day_of_week_matcher: FieldMatcher::from_field(&day_of_week, 0, 6),
+            minutes: ValueSet::of(&minute, 0, 59),
+            hours: ValueSet::of(&hour, 0, 23),
+            days: ValueSet::of(&day_of_month, 1, 31),
+            months: ValueSet::of(&month, 1, 12),
+            weekdays: ValueSet::of(&day_of_week, 0, 6),
             minute,
             hour,
             day_of_month,
@@ -177,307 +165,84 @@ impl CronSchedule {
         Ok(schedule)
     }
 
-    /// Calculate next fire time from current time.
-    ///
-    /// # Panics
-    ///
-    /// Panics if a schedule not produced by [`Self::parse`] violates the
-    /// validated-schedule invariant or the next occurrence exceeds the clock's
-    /// representable range.
-    #[must_use]
-    pub fn next_fire_time(&self, from: Instant) -> Instant {
-        self.try_next_fire_time(from)
-            .expect("validated cron schedule must have a next fire time")
-    }
-
-    /// Calculate the next fire time, returning an error rather than fabricating
-    /// an occurrence if the validated schedule invariant cannot be satisfied.
+    /// The first matching UTC minute after `after_epoch_ms`, in epoch
+    /// milliseconds. Always a whole minute, so a caller that needs `Instant`s
+    /// must not store the result of converting one back.
     ///
     /// # Errors
     ///
-    /// Returns an error if no occurrence can be found across a full Gregorian
-    /// calendar cycle.
-    pub fn try_next_fire_time(&self, from: Instant) -> Result<Instant, String> {
-        self.try_next_fire_time_with_clock(from, &SystemClock)
+    /// Returns an error if no occurrence is left in the supported calendar.
+    pub fn next_fire_ms(&self, after_epoch_ms: u64) -> Result<u64, String> {
+        self.next_minute_after(after_epoch_ms)
+            .and_then(|fire| u64::try_from(fire.timestamp_millis()).ok())
+            .ok_or_else(|| "Cron schedule has no next fire time in the calendar".to_string())
     }
 
-    #[must_use]
-    /// Calculate the next fire time using an injected clock.
-    ///
-    /// # Panics
-    ///
-    /// Panics if a schedule not produced by [`Self::parse`] violates the
-    /// validated-schedule invariant or the next occurrence exceeds the clock's
-    /// representable range.
-    pub fn next_fire_time_with_clock(&self, from: Instant, clock: &dyn Clock) -> Instant {
-        self.try_next_fire_time_with_clock(from, clock)
-            .expect("validated cron schedule must have a next fire time")
+    fn next_minute_after(&self, after_epoch_ms: u64) -> Option<DateTime<Utc>> {
+        let next_minute_ms = (after_epoch_ms / MS_PER_MINUTE + 1).checked_mul(MS_PER_MINUTE)?;
+        let start = DateTime::from_timestamp_millis(i64::try_from(next_minute_ms).ok()?)?;
+        let today = start.date_naive();
+
+        let rest_of_today = self
+            .matches_date(today)
+            .then(|| self.time_at_or_after(start.hour(), start.minute()))
+            .flatten();
+        let (date, (hour, minute)) = match rest_of_today {
+            Some(time) => (today, time),
+            None => (
+                self.next_matching_date(today)?,
+                (self.hours.first(), self.minutes.first()),
+            ),
+        };
+        Some(date.and_hms_opt(hour, minute, 0)?.and_utc())
     }
 
-    /// Calculate the next fire time using an injected clock.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if no occurrence can be found across a full Gregorian
-    /// calendar cycle.
-    pub fn try_next_fire_time_with_clock(
-        &self,
-        from: Instant,
-        clock: &dyn Clock,
-    ) -> Result<Instant, String> {
-        let reference_instant = clock.now_instant();
-        let reference_epoch_ms = clock.now_epoch_ms();
-        let from_epoch_ms =
-            instant_to_epoch_ms_with_reference(from, reference_instant, reference_epoch_ms);
-        let seconds = from_epoch_ms / 1_000;
-
-        if let Some(candidate_secs) = self.simple_candidate_seconds(seconds) {
-            if candidate_secs > seconds && candidate_secs != u64::MAX {
-                return Ok(instant_from_epoch_seconds(
-                    candidate_secs,
-                    from,
-                    from_epoch_ms,
-                ));
+    fn time_at_or_after(&self, hour: u32, minute: u32) -> Option<(u32, u32)> {
+        if self.hours.contains(hour) {
+            if let Some(minute) = self.minutes.at_or_after(minute) {
+                return Some((hour, minute));
             }
         }
-
-        // Start from next minute (round up). We then jump between matching
-        // month/day/hour/minute candidates instead of scanning minute-by-minute.
-        let mut candidate_secs = seconds
-            .checked_div(60)
-            .and_then(|minute| minute.checked_add(1))
-            .and_then(|minute| minute.checked_mul(60))
-            .ok_or_else(|| "Cron next-fire calculation overflowed".to_string())?;
-        let (start_year, _, _, _, _, _) = seconds_to_datetime(candidate_secs);
-        let end_year = start_year.saturating_add(400);
-
-        // A Gregorian calendar repeats every 400 years. The iteration cap is
-        // defensive; normal paths jump by month, day, hour, or minute.
-        for _ in 0..(401 * 366 * 4) {
-            let (year, month, day, hour, minute, _) = seconds_to_datetime(candidate_secs);
-            if year > end_year {
-                break;
-            }
-
-            let Some((target_month, wrapped_month)) = self.month_matcher.next_at_or_after(month)
-            else {
-                break;
-            };
-            if wrapped_month || target_month != month {
-                let target_year = if wrapped_month {
-                    year.saturating_add(1)
-                } else {
-                    year
-                };
-                candidate_secs = datetime_to_seconds(target_year, target_month, 1, 0, 0);
-                continue;
-            }
-
-            let Some(target_day) = self.next_matching_day(year, month, day) else {
-                let (next_year, next_month) = increment_month(year, month);
-                candidate_secs = datetime_to_seconds(next_year, next_month, 1, 0, 0);
-                continue;
-            };
-            if target_day != day {
-                candidate_secs = datetime_to_seconds(year, month, target_day, 0, 0);
-                continue;
-            }
-
-            let Some((target_hour, wrapped_hour)) = self.hour_matcher.next_at_or_after(hour) else {
-                break;
-            };
-            if wrapped_hour {
-                candidate_secs = datetime_to_seconds(year, month, day, 0, 0) + 86_400;
-                continue;
-            }
-            if target_hour != hour {
-                candidate_secs = datetime_to_seconds(year, month, day, target_hour, 0);
-                continue;
-            }
-
-            let Some((target_minute, wrapped_minute)) =
-                self.minute_matcher.next_at_or_after(minute)
-            else {
-                break;
-            };
-            if wrapped_minute {
-                candidate_secs = datetime_to_seconds(year, month, day, hour, 0) + 3_600;
-                continue;
-            }
-            if target_minute != minute {
-                candidate_secs = datetime_to_seconds(year, month, day, hour, target_minute);
-                continue;
-            }
-
-            return Ok(instant_from_epoch_seconds(
-                candidate_secs,
-                from,
-                from_epoch_ms,
-            ));
-        }
-
-        Err("Cron schedule has no next fire time within a Gregorian cycle".to_string())
+        let hour = self.hours.at_or_after(hour + 1)?;
+        Some((hour, self.minutes.first()))
     }
 
-    fn simple_candidate_seconds(&self, current_secs: u64) -> Option<u64> {
-        if !self.month.is_any() || !self.day_of_week.is_any() {
-            return None;
-        }
-
-        if !self.day_of_month.is_any() {
-            return self.monthly_candidate_seconds(current_secs);
-        }
-
-        if self.hour.is_any() && self.minute.is_any() {
-            return Some(next_minute_start_seconds(current_secs));
-        }
-
-        if self.hour.is_any() {
-            let target_minute = u64::from(self.minute.as_single()?);
-            let hour_start = current_secs - (current_secs % 3_600);
-            let target = hour_start + (target_minute * 60);
-            return Some(if target > current_secs {
-                target
+    fn next_matching_date(&self, after: NaiveDate) -> Option<NaiveDate> {
+        let mut date = after.succ_opt()?;
+        while !self.matches_date(date) {
+            date = if self.months.contains(date.month()) {
+                date.succ_opt()?
             } else {
-                target + 3_600
-            });
+                date.with_day(1)?.checked_add_months(Months::new(1))?
+            };
         }
+        Some(date)
+    }
 
-        let target_hour = u64::from(self.hour.as_single()?);
-        let target_minute = u64::from(self.minute.as_single()?);
-        let day_start = current_secs - (current_secs % 86_400);
-        let target = day_start + (target_hour * 3_600) + (target_minute * 60);
-
-        Some(if target > current_secs {
-            target
+    fn matches_date(&self, date: NaiveDate) -> bool {
+        let day = self.days.contains(date.day());
+        let weekday = self
+            .weekdays
+            .contains(date.weekday().num_days_from_sunday());
+        let matches_day = if self.day_of_month.is_any() || self.day_of_week.is_any() {
+            // `*` contains every value, so only the other field decides.
+            day && weekday
         } else {
-            target + 86_400
-        })
+            day || weekday
+        };
+        matches_day && self.months.contains(date.month())
     }
 
-    fn monthly_candidate_seconds(&self, current_secs: u64) -> Option<u64> {
-        const MONTH_SEARCH_LIMIT: usize = 48;
-
-        let target_day = self.day_of_month.as_single()?;
-        let target_hour = self.hour.as_single()?;
-        let target_minute = self.minute.as_single()?;
-        let (mut year, mut month, current_day, _, _, _) = seconds_to_datetime(current_secs);
-        let seconds_into_day = current_secs % 86_400;
-        let current_day_start = current_secs - seconds_into_day;
-        let mut month_start = current_day_start
-            .saturating_sub(u64::from(current_day.saturating_sub(1)).saturating_mul(86_400));
-
-        if let Some(candidate) = candidate_in_month(
-            month_start,
-            year,
-            month,
-            target_day,
-            target_hour,
-            target_minute,
-        ) {
-            if candidate > current_secs {
-                return Some(candidate);
-            }
-        }
-
-        for _ in 0..MONTH_SEARCH_LIMIT {
-            month_start = month_start
-                .saturating_add(u64::from(days_in_month(year, month)).saturating_mul(86_400));
-            (year, month) = increment_month(year, month);
-            if let Some(candidate) = candidate_in_month(
-                month_start,
-                year,
-                month,
-                target_day,
-                target_hour,
-                target_minute,
-            ) {
-                return Some(candidate);
-            }
-        }
-
-        None
-    }
-
-    fn matches_day_of_month(&self, day: u32) -> bool {
-        self.day_of_month_matcher.matches(day)
-    }
-
-    fn matches_day_of_week(&self, day_of_week: u32) -> bool {
-        self.day_of_week_matcher.matches(day_of_week)
-    }
-
-    fn next_matching_day(&self, year: u32, month: u32, start_day: u32) -> Option<u32> {
-        let end_day = days_in_month(year, month);
-        for day in start_day..=end_day {
-            let day_of_week = day_of_week_for_date(year, month, day);
-            if self.matches_day(day, day_of_week) {
-                return Some(day);
-            }
-        }
-        None
-    }
-
-    fn matches_day(&self, day: u32, day_of_week: u32) -> bool {
-        match (self.day_of_month.is_any(), self.day_of_week.is_any()) {
-            (true, true) => true,
-            (true, false) => self.matches_day_of_week(day_of_week),
-            (false, true) => self.matches_day_of_month(day),
-            (false, false) => {
-                self.matches_day_of_month(day) || self.matches_day_of_week(day_of_week)
-            }
-        }
-    }
-
+    /// Whether any date can match. Every month contains each weekday, so only
+    /// a day of month on its own can be impossible, by being too late for all
+    /// of the chosen months.
     fn is_satisfiable(&self) -> bool {
-        (2000..2400).any(|year| {
-            (1..=12).any(|month| {
-                self.month_matcher.matches(month)
-                    && (1..=days_in_month(year, month))
-                        .any(|day| self.matches_day(day, day_of_week_for_date(year, month, day)))
-            })
-        })
+        self.day_of_month.is_any()
+            || !self.day_of_week.is_any()
+            || (1..=12)
+                .zip(LONGEST_MONTHS)
+                .any(|(month, longest)| self.months.contains(month) && self.days.first() <= longest)
     }
-}
-
-fn next_minute_start_seconds(current_secs: u64) -> u64 {
-    current_secs
-        .checked_div(60)
-        .and_then(|minute| minute.checked_add(1))
-        .and_then(|minute| minute.checked_mul(60))
-        .unwrap_or(u64::MAX)
-}
-
-fn candidate_in_month(
-    month_start: u64,
-    year: u32,
-    month: u32,
-    target_day: u32,
-    target_hour: u32,
-    target_minute: u32,
-) -> Option<u64> {
-    if target_day > days_in_month(year, month) {
-        return None;
-    }
-
-    Some(
-        month_start
-            .saturating_add(u64::from(target_day.saturating_sub(1)).saturating_mul(86_400))
-            .saturating_add(u64::from(target_hour).saturating_mul(3_600))
-            .saturating_add(u64::from(target_minute).saturating_mul(60)),
-    )
-}
-
-fn instant_from_epoch_seconds(
-    candidate_secs: u64,
-    anchor_instant: Instant,
-    anchor_epoch_ms: u64,
-) -> Instant {
-    epoch_ms_to_instant_with_reference(
-        candidate_secs.saturating_mul(1_000),
-        anchor_instant,
-        anchor_epoch_ms,
-    )
 }
 
 /// Check if a value matches a cron field
@@ -502,115 +267,6 @@ fn matches_field(field: &CronField, value: u32) -> bool {
             }
         }
     }
-}
-
-/// Convert Unix timestamp (seconds) to calendar components
-/// Returns (year, month (1-12), day (1-31), hour (0-23), minute (0-59), `day_of_week` (0-6, 0=Sunday))
-fn seconds_to_datetime(seconds: u64) -> (u32, u32, u32, u32, u32, u32) {
-    // Days since Unix epoch
-    let mut days = i32::try_from(seconds / 86_400).unwrap_or(i32::MAX);
-
-    // Calculate time of day
-    let seconds_in_day = seconds % 86_400;
-    let hour = u32::try_from(seconds_in_day / 3_600).unwrap_or(u32::MAX);
-    let minute = u32::try_from((seconds_in_day % 3_600) / 60).unwrap_or(u32::MAX);
-
-    // Day of week (1970-01-01 was Thursday, so add 4)
-    let day_of_week = ((days + 4) % 7).cast_unsigned();
-
-    // Calculate year
-    let mut year = 1970;
-    loop {
-        let days_in_year = if is_leap_year(year) { 366 } else { 365 };
-        if days < days_in_year {
-            break;
-        }
-        days -= days_in_year;
-        year += 1;
-    }
-
-    // Calculate month and day
-    let days_in_month = [
-        31,                                       // Jan
-        if is_leap_year(year) { 29 } else { 28 }, // Feb
-        31,                                       // Mar
-        30,                                       // Apr
-        31,                                       // May
-        30,                                       // Jun
-        31,                                       // Jul
-        31,                                       // Aug
-        30,                                       // Sep
-        31,                                       // Oct
-        30,                                       // Nov
-        31,                                       // Dec
-    ];
-
-    let mut month = 1;
-    for &days_in_this_month in &days_in_month {
-        if days < days_in_this_month {
-            break;
-        }
-        days -= days_in_this_month;
-        month += 1;
-    }
-
-    let day = (days + 1).cast_unsigned();
-
-    (year, month, day, hour, minute, day_of_week)
-}
-
-fn datetime_to_seconds(year: u32, month: u32, day: u32, hour: u32, minute: u32) -> u64 {
-    let mut days = 0_u64;
-
-    for current_year in 1970..year {
-        days += u64::from(if is_leap_year(current_year) {
-            366_u32
-        } else {
-            365_u32
-        });
-    }
-
-    for current_month in 1..month {
-        days += u64::from(days_in_month(year, current_month));
-    }
-
-    days += u64::from(day.saturating_sub(1));
-
-    (days * 86_400) + (u64::from(hour) * 3_600) + (u64::from(minute) * 60)
-}
-
-fn days_in_month(year: u32, month: u32) -> u32 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        2 => {
-            if is_leap_year(year) {
-                29
-            } else {
-                28
-            }
-        }
-        4 | 6 | 9 | 11 => 30,
-        _ => unreachable!("month should be in 1..=12"),
-    }
-}
-
-fn day_of_week_for_date(year: u32, month: u32, day: u32) -> u32 {
-    let (_, _, _, _, _, day_of_week) =
-        seconds_to_datetime(datetime_to_seconds(year, month, day, 0, 0));
-    day_of_week
-}
-
-fn increment_month(year: u32, month: u32) -> (u32, u32) {
-    if month == 12 {
-        (year.saturating_add(1), 1)
-    } else {
-        (year, month + 1)
-    }
-}
-
-fn is_leap_year(year: u32) -> bool {
-    // Use `is_multiple_of` for clarity and to satisfy clippy
-    (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400)
 }
 
 fn parse_cron_field(field: &str, min: u32, max: u32) -> Result<CronField, String> {

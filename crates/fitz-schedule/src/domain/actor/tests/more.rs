@@ -5,7 +5,7 @@ fn should_not_fire_original_due_occurrence_given_batch_reschedule_before_due_sca
     let route = "schedule://acme/jobs/batch-reschedule/run".to_string();
     let original_payload = Bytes::from_static(b"original");
     let replacement_payload = Bytes::from_static(b"replacement");
-    let created_at = Instant::now();
+    let created_at = SystemClock.now_epoch_ms();
 
     actor
         .create_schedule_at(
@@ -16,7 +16,7 @@ fn should_not_fire_original_due_occurrence_given_batch_reschedule_before_due_sca
         )
         .expect("create schedule");
 
-    let original = actor.schedules.get(&route).expect("schedule").clone();
+    let original = actor.schedules.get(route.as_str()).expect("schedule").clone();
     let entries = vec![ScheduleCreateEntry {
         route: route.clone(),
         cron: "0 2 * * *".to_string(),
@@ -26,13 +26,9 @@ fn should_not_fire_original_due_occurrence_given_batch_reschedule_before_due_sca
 
     // Act
     let changed = actor
-        .create_schedules_at(entries, original.next_fire_time)
+        .create_schedules_at(entries, original.next_fire_ms)
         .expect("batch reschedule");
-    actor.last_scan_time = original
-        .next_fire_time
-        .checked_sub(actor.scan_dedup_window + Duration::from_millis(1))
-        .unwrap();
-    let fired = actor.collect_due_occurrences_for_publish_at(original.next_fire_time);
+    let fired = actor.collect_due_occurrences_for_publish_at(original.next_fire_ms);
 
     // Assert
     assert_eq!(changed, 1, "batch reschedule should rewrite the schedule");
@@ -40,10 +36,10 @@ fn should_not_fire_original_due_occurrence_given_batch_reschedule_before_due_sca
         fired.is_empty(),
         "reschedule before the due scan should suppress the original occurrence"
     );
-    let schedule = actor.schedules.get(&route).expect("schedule");
-    assert_eq!(schedule.cron, "0 2 * * *");
-    assert_eq!(schedule.payload, replacement_payload);
-    assert!(schedule.next_fire_time > original.next_fire_time);
+    let schedule = actor.schedules.get(route.as_str()).expect("schedule");
+    assert_eq!(&*schedule.entry.cron, "0 2 * * *");
+    assert_eq!(schedule.entry.payload, replacement_payload);
+    assert!(schedule.next_fire_ms > original.next_fire_ms);
 }
 
 #[test]
@@ -53,7 +49,7 @@ fn should_not_fire_original_due_occurrence_given_single_reschedule_before_due_sc
     let route = "schedule://acme/jobs/reschedule/run".to_string();
     let original_payload = Bytes::from_static(b"original");
     let replacement_payload = Bytes::from_static(b"replacement");
-    let created_at = Instant::now();
+    let created_at = SystemClock.now_epoch_ms();
 
     actor
         .create_schedule_at(
@@ -64,7 +60,7 @@ fn should_not_fire_original_due_occurrence_given_single_reschedule_before_due_sc
         )
         .expect("create schedule");
 
-    let original = actor.schedules.get(&route).expect("schedule").clone();
+    let original = actor.schedules.get(route.as_str()).expect("schedule").clone();
 
     // Act
     let changed = actor
@@ -72,14 +68,10 @@ fn should_not_fire_original_due_occurrence_given_single_reschedule_before_due_sc
             route.clone(),
             "0 2 * * *".to_string(),
             replacement_payload.clone(),
-            original.next_fire_time,
+            original.next_fire_ms,
         )
         .expect("reschedule before due scan");
-    actor.last_scan_time = original
-        .next_fire_time
-        .checked_sub(actor.scan_dedup_window + Duration::from_millis(1))
-        .unwrap();
-    let fired = actor.collect_due_occurrences_for_publish_at(original.next_fire_time);
+    let fired = actor.collect_due_occurrences_for_publish_at(original.next_fire_ms);
 
     // Assert
     assert!(changed, "single reschedule should rewrite the schedule");
@@ -87,10 +79,10 @@ fn should_not_fire_original_due_occurrence_given_single_reschedule_before_due_sc
         fired.is_empty(),
         "reschedule before the due scan should suppress the original occurrence"
     );
-    let schedule = actor.schedules.get(&route).expect("schedule");
-    assert_eq!(schedule.cron, "0 2 * * *");
-    assert_eq!(schedule.payload, replacement_payload);
-    assert!(schedule.next_fire_time > original.next_fire_time);
+    let schedule = actor.schedules.get(route.as_str()).expect("schedule");
+    assert_eq!(&*schedule.entry.cron, "0 2 * * *");
+    assert_eq!(schedule.entry.payload, replacement_payload);
+    assert!(schedule.next_fire_ms > original.next_fire_ms);
 }
 
 #[test]
@@ -107,16 +99,14 @@ fn should_allow_claimed_due_occurrence_given_single_reschedule_after_due_scan() 
             route.clone(),
             "* * * * *".to_string(),
             original_payload.clone(),
-            clock.now_instant(),
+            clock.now_epoch_ms(),
         )
         .expect("create schedule");
 
-    let original = actor.schedules.get(&route).expect("schedule").clone();
-    clock.advance(original.next_fire_time.duration_since(clock.now_instant()));
-    actor.last_scan_time = clock
-        .now_instant()
-        .checked_sub(actor.scan_dedup_window + Duration::from_millis(1))
-        .unwrap();
+    let original = actor.schedules.get(route.as_str()).expect("schedule").clone();
+    clock.advance(Duration::from_millis(
+        original.next_fire_ms - clock.now_epoch_ms(),
+    ));
 
     // Act
     let first_fired = actor.collect_due_occurrences_for_publish();
@@ -125,14 +115,10 @@ fn should_allow_claimed_due_occurrence_given_single_reschedule_after_due_scan() 
             route.clone(),
             "0 2 * * *".to_string(),
             replacement_payload.clone(),
-            clock.now_instant(),
+            clock.now_epoch_ms(),
         )
         .expect("reschedule after due scan");
-    clock.advance(Duration::from_millis(1));
-    actor.last_scan_time = clock
-        .now_instant()
-        .checked_sub(actor.scan_dedup_window + Duration::from_millis(1))
-        .unwrap();
+    clock.advance(actor.scan_dedup_window);
     let second_fired = actor.collect_due_occurrences_for_publish();
 
     // Assert
@@ -155,41 +141,34 @@ fn should_allow_claimed_due_occurrence_given_single_reschedule_after_due_scan() 
         .schedules
         .get("schedule://acme/jobs/reschedule-after-scan/run")
         .expect("schedule");
-    assert_eq!(schedule.cron, "0 2 * * *");
-    assert_eq!(schedule.payload, replacement_payload);
-    assert!(schedule.next_fire_time > original.next_fire_time);
+    assert_eq!(&*schedule.entry.cron, "0 2 * * *");
+    assert_eq!(schedule.entry.payload, replacement_payload);
+    assert!(schedule.next_fire_ms > original.next_fire_ms);
 }
 
 #[test]
-fn should_not_fire_twice_given_repeated_scan_within_dedup_window() {
+fn should_ignore_a_scan_within_the_dedup_window_of_the_last_one() {
     // Arrange
-    let mut actor = make_actor();
-    let route = "schedule://acme/jobs/dedup/run";
+    let clock = Arc::new(MockClock::new(epoch_ms(2026, 6, 1, 8, 59, 30)));
+    let mut actor = make_actor_with_clock(clock.clone());
     actor
         .create_schedule(
-            route.to_string(),
-            "* * * * *".to_string(),
-            Bytes::from_static(b"payload"),
+            "schedule://acme/jobs/dedup/run".to_string(),
+            "0 9 * * *".to_string(),
+            Bytes::new(),
         )
         .expect("create schedule");
-    actor.bench_prepare_scan(1);
-
-    let now = Instant::now();
-    actor.last_scan_time = now
-        .checked_sub(actor.scan_dedup_window + Duration::from_millis(1))
-        .unwrap();
+    clock.advance(Duration::from_millis(29_995));
+    let mut scan_after = |elapsed| {
+        clock.advance(Duration::from_millis(elapsed));
+        actor.collect_due_occurrences_for_publish().len()
+    };
 
     // Act
-    let first = actor.collect_due_occurrences_for_publish_at(now);
-    let second = actor
-        .collect_due_occurrences_for_publish_at(now.checked_add(Duration::from_millis(1)).unwrap());
+    let fired = [scan_after(0), scan_after(5), scan_after(5), scan_after(10)];
 
     // Assert
-    assert_eq!(first.len(), 1, "first due scan should emit one fire");
-    assert!(
-        second.is_empty(),
-        "repeated scans inside the dedup window should not emit a duplicate fire"
-    );
+    assert_eq!(fired, [0, 0, 1, 0]);
 }
 
 #[test]
@@ -232,11 +211,11 @@ fn should_not_advance_schedule_state_given_persistence_failure() {
         "schedule must not be inserted into in-memory map on persist failure"
     );
     assert!(
-        !actor.ready_heap.iter().any(|(_, r)| r == route),
+        !actor.ready_heap.iter().any(|(_, heap_route)| **heap_route == *route),
         "ready heap must not contain the route on persist failure"
     );
     assert!(
-        actor.list_entries.iter().all(|e| e.route != route),
+        actor.routes.iter().all(|listed| **listed != *route),
         "list index must not contain the route on persist failure"
     );
 }
@@ -324,7 +303,7 @@ fn should_retry_schedule_claim_given_runtime_queue_backpressure() {
 
     // Assert
     assert_eq!(claimed.len(), 1);
-    assert_eq!(claimed[0].route, route);
+    assert_eq!(&*claimed[0].route, route);
 }
 
 #[test]
@@ -344,7 +323,7 @@ fn should_retry_schedule_ack_given_runtime_queue_backpressure() {
     actor.store.stall_next_commit_for_tests();
 
     // Act
-    let result = actor.ack_pending_fire_claims(&[(claimed[0].fire_ms, route.to_string())]);
+    let result = actor.ack_pending_fire_claims(&[(claimed[0].fire_ms, route.into())]);
 
     // Assert
     assert_eq!(result.map(|(count, _)| count), Ok(1));
@@ -364,8 +343,7 @@ fn should_not_update_schedule_given_upsert_persistence_failure() {
             Bytes::from_static(b"original"),
         )
         .expect("create schedule");
-    let original_cron = actor.schedules.get(route).expect("schedule").cron.clone();
-    let original_next_fire_ms = actor.schedules.get(route).expect("schedule").next_fire_ms;
+    let original = actor.schedules[route].clone();
     let create_before = metric_counter(METRIC_CREATE_PERSISTENCE_FAILURES_TOTAL);
     let upsert_before = metric_counter(METRIC_UPSERT_PERSISTENCE_FAILURES_TOTAL);
     let cancel_before = metric_counter(METRIC_CANCEL_PERSISTENCE_FAILURES_TOTAL);
@@ -397,16 +375,16 @@ fn should_not_update_schedule_given_upsert_persistence_failure() {
     );
     let schedule = actor.schedules.get(route).expect("schedule still present");
     assert_eq!(
-        schedule.cron, original_cron,
+        schedule.entry.cron, original.entry.cron,
         "cron must not change on upsert persist failure"
     );
     assert_eq!(
-        schedule.payload,
+        schedule.entry.payload,
         Bytes::from_static(b"original"),
         "payload must not change on upsert persist failure"
     );
     assert_eq!(
-        schedule.next_fire_ms, original_next_fire_ms,
+        schedule.next_fire_ms, original.next_fire_ms,
         "next_fire_ms must not change on upsert persist failure"
     );
 }
@@ -454,11 +432,11 @@ fn should_not_remove_schedule_given_cancel_persistence_failure() {
         "schedule must not be removed from in-memory map on cancel persist failure"
     );
     assert!(
-        actor.ready_heap.iter().any(|(_, r)| r == route),
+        actor.ready_heap.iter().any(|(_, heap_route)| **heap_route == *route),
         "ready heap must still contain the route on cancel persist failure"
     );
     assert!(
-        actor.list_entries.iter().any(|e| e.route == route),
+        actor.routes.contains(route),
         "list index must still contain the route on cancel persist failure"
     );
 }
@@ -517,7 +495,7 @@ fn should_recover_claimed_occurrence_after_claim_commit_outcome_is_unknown() {
     // Assert
     assert!(returned_claims.is_empty(), "unknown claims are not delivered inline");
     assert_eq!(actor.pending_fire_count(), 1);
-    assert_eq!(actor.pending_claimed_occurrences_for_publish()[0].route, route);
+    assert_eq!(&*actor.pending_claimed_occurrences_for_publish()[0].route, route);
 }
 
 #[test]
@@ -539,7 +517,7 @@ fn should_reconcile_acknowledged_occurrence_after_ack_commit_outcome_is_unknown(
     actor.store.report_unknown_after_next_applied_commit_for_tests();
 
     // Act
-    let result = actor.ack_pending_fire_claims(&[(claimed[0].fire_ms, route.to_string())]);
+    let result = actor.ack_pending_fire_claims(&[(claimed[0].fire_ms, route.into())]);
 
     // Assert
     assert!(result.is_err(), "ACK should report the ambiguous outcome");
@@ -612,7 +590,7 @@ fn should_continue_after_deleted_schedule_list_cursor_anchor() {
     }
     let (first_page, has_more, cursor) = actor.list_entries(None, 2).expect("first page");
     assert!(has_more);
-    assert_eq!(first_page[1].route, routes[1]);
+    assert_eq!(&*first_page[1].route, routes[1]);
     let cursor = cursor.expect("continuation cursor");
     actor.delete_schedule(routes[1]).expect("cancel cursor route");
 
@@ -623,7 +601,7 @@ fn should_continue_after_deleted_schedule_list_cursor_anchor() {
 
     // Assert
     assert_eq!(next_page.len(), 1);
-    assert_eq!(next_page[0].route, routes[2]);
+    assert_eq!(&*next_page[0].route, routes[2]);
     assert!(!has_more);
 }
 
@@ -658,7 +636,7 @@ fn should_return_first_schedule_list_page_given_unusable_cursor() {
 
     // Assert
     for (route, has_more, continuation) in pages {
-        assert_eq!(route, routes[0]);
+        assert_eq!(&*route, routes[0]);
         assert!(has_more);
         assert_eq!(
             continuation.as_deref(),
@@ -668,7 +646,7 @@ fn should_return_first_schedule_list_page_given_unusable_cursor() {
 }
 
 #[test]
-fn should_keep_route_order_index_in_sync_with_schedule_mutations() {
+fn should_list_current_schedules_in_route_order_after_mutations() {
     // Arrange
     let mut actor = make_actor();
     let routes = [
@@ -691,21 +669,14 @@ fn should_keep_route_order_index_in_sync_with_schedule_mutations() {
         )
         .expect("update schedule");
     actor.delete_schedule(routes[0]).expect("delete schedule");
+    let (entries, has_more, _) = actor.list_entries(None, 10).expect("list entries");
 
     // Assert
-    let indexed_routes: Vec<_> = actor
-        .list_entries_by_route
-        .keys()
-        .map(String::as_str)
-        .collect();
-    assert_eq!(indexed_routes, [routes[1], routes[2]]);
-    let updated = actor
-        .list_entries_by_route
-        .get(routes[1])
-        .expect("updated route is indexed");
-    assert_eq!(updated.cron, "0 2 * * *");
-    assert_eq!(updated.payload, Bytes::from_static(b"updated"));
-    assert_eq!(actor.list_entries_by_route.len(), actor.schedules.len());
+    let listed: Vec<_> = entries.iter().map(|entry| &*entry.route).collect();
+    assert_eq!(listed, [routes[1], routes[2]]);
+    assert_eq!(&*entries[0].cron, "0 2 * * *");
+    assert_eq!(entries[0].payload, Bytes::from_static(b"updated"));
+    assert!(!has_more);
 }
 
 #[test]
@@ -753,108 +724,5 @@ fn should_bound_list_response_to_one_wire_frame() {
     assert!(
         entries.len() < 250,
         "an oversized listing must be truncated into a page, not returned whole"
-    );
-}
-
-#[test]
-fn should_keep_list_continuation_inside_one_wire_frame() {
-    // Arrange
-    // ListPage's continuation cursor duplicates the last returned route as a
-    // separate wire field (`family_prefix + route`), on top of that same
-    // route already being encoded once inside the entry itself. A page filled
-    // right up to the byte ceiling using only the entry's own cost therefore
-    // produces a response the continuation field pushes past u16::MAX - a
-    // legal definition can silently become unencodable purely because of
-    // where the page boundary happened to land.
-    let mut actor = make_actor();
-    // A payload sized so entries divide the ceiling with a small remainder,
-    // guaranteeing the last admitted entry sits close enough to the edge that
-    // only the (missing) continuation reserve decides whether it still fits.
-    // A long resource name so the duplicated continuation route (family
-    // prefix + this same route) meaningfully exceeds the fixed envelope
-    // margin - a short route would fit inside that margin's slack and the
-    // bug would not reproduce.
-    let long_resource = "x".repeat(400);
-    let route_for = |index: usize| format!("schedule://acme/jobs/{long_resource}-{index:04}/run");
-    let listable_ceiling =
-        crate::domain::list_wire_budget::schedule_list_response_byte_ceiling();
-    let probe_route = route_for(0);
-    let entry_fixed = crate::domain::list_wire_budget::schedule_list_entry_wire_bytes(
-        &crate::domain::ScheduleListEntry {
-            route: probe_route.clone(),
-            cron: "* * * * *".to_string(),
-            delivery_mode: crate::domain::ScheduleDeliveryMode::Broadcast,
-            payload: Bytes::new(),
-        },
-    );
-    let entries_per_page = 4;
-    let payload_len = (listable_ceiling / entries_per_page).saturating_sub(entry_fixed);
-    let payload = Bytes::from(vec![b'p'; payload_len]);
-    for index in 0..(entries_per_page * 2) {
-        actor
-            .create_schedule(route_for(index), "* * * * *".to_string(), payload.clone())
-            .expect("create schedule");
-    }
-
-    // Act
-    let (entries, has_more, continuation) = actor
-        .list_entries(None, u64::try_from(entries_per_page * 2).unwrap())
-        .expect("list entries");
-
-    // Assert
-    let response_bytes = crate::wire::schedule_codec::encode_response(
-        720,
-        &crate::domain::ScheduleResponse::ListPage {
-            entries: entries.clone(),
-            has_more,
-            continuation,
-        },
-    );
-    assert!(
-        u16::try_from(response_bytes.len()).is_ok(),
-        "list page is {} bytes, past the {}-byte page ceiling",
-        response_bytes.len(),
-        u16::MAX
-    );
-}
-
-#[test]
-fn should_reject_schedule_whose_definition_could_never_be_listed() {
-    // Arrange
-    // A CREATE request can be larger than a LIST entry for the same route
-    // because it carries fields that the returned entry does not. Accepting an
-    // oversized definition would make it impossible to return in a LIST page.
-    let mut actor = make_actor();
-    let route = "schedule://acme/jobs/unlistable/run";
-    let cron = "* * * * *";
-    let listable_ceiling =
-        crate::domain::list_wire_budget::schedule_list_response_byte_ceiling();
-    let probe = crate::domain::ScheduleListEntry {
-        route: route.to_string(),
-        cron: cron.to_string(),
-        delivery_mode: crate::domain::ScheduleDeliveryMode::Broadcast,
-        payload: Bytes::new(),
-    };
-    let entry_overhead =
-        crate::domain::list_wire_budget::schedule_list_entry_wire_bytes(&probe);
-    let largest_listable = listable_ceiling - entry_overhead;
-
-    // Act
-    let accepted = actor.create_schedule(
-        route.to_string(),
-        cron.to_string(),
-        Bytes::from(vec![b'p'; largest_listable]),
-    );
-    let rejected = actor.create_schedule(
-        "schedule://acme/jobs/unlistable-two/run".to_string(),
-        cron.to_string(),
-        Bytes::from(vec![b'p'; largest_listable + 1]),
-    );
-
-    // Assert
-    assert!(accepted.is_ok(), "a listable definition must be accepted");
-    assert!(
-        rejected.is_err(),
-        "a definition that could never be listed must be refused at create"
     );
 }

@@ -40,7 +40,8 @@ impl ScheduleFamilyState {
             metrics: config.metrics.clone(),
             ingress,
             follow_up_scan_queued: false,
-            burst_recipient_full: false,
+            recipient_full: false,
+            timer_paced_scans: 0,
         }
     }
 }

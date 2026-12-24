@@ -35,8 +35,8 @@ fn should_preserve_schedule_definition_after_invalid_batch_domain_invariant() {
     // Assert
     assert!(rejected.is_err());
     assert_eq!(actor.schedules.len(), 1);
-    assert_eq!(actor.schedules[route].cron, "* * * * *");
-    assert_eq!(actor.schedules[route].payload.as_ref(), b"original");
+    assert_eq!(&*actor.schedules[route].entry.cron, "* * * * *");
+    assert_eq!(actor.schedules[route].entry.payload.as_ref(), b"original");
     assert_eq!(actor.schedules[route].next_fire_ms, original_due);
     assert_eq!(persisted.len(), 1);
     assert_eq!(persisted[0].route, route);

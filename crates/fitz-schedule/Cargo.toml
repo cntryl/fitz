@@ -33,6 +33,7 @@ serde.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+tracing-subscriber.workspace = true
 cntryl-stress.workspace = true
 proptest.workspace = true
 serial_test.workspace = true
@@ -54,4 +55,12 @@ harness = false
 
 [[bench]]
 name = "tier2_subsystem_schedule_control_latency"
+harness = false
+
+[[bench]]
+name = "tier2_subsystem_schedule_burst"
+harness = false
+
+[[bench]]
+name = "tier2_subsystem_schedule_scale"
 harness = false

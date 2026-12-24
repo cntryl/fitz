@@ -29,7 +29,7 @@ fn should_never_expose_cron_on_a_single_schedule_resource_detail() {
     runtime.admin_read_model().replace_schedules(vec![schedule(
         "send",
         "*/5 * * * *",
-        "2026-03-31T02:00:00Z",
+        "2026-03-31T02:00:00+00:00",
         4,
         true,
     )]);
@@ -48,7 +48,10 @@ fn should_never_expose_cron_on_a_single_schedule_resource_detail() {
         json.get("cron").is_none(),
         "resource detail must not carry a schedule cron"
     );
-    assert_eq!(detail.next_run.as_deref(), Some("2026-03-31T02:00:00Z"));
+    assert_eq!(
+        detail.next_run.as_deref(),
+        Some("2026-03-31T02:00:00+00:00")
+    );
     assert_eq!(detail.executions_total, 4);
 }
 
@@ -69,7 +72,7 @@ fn should_aggregate_schedule_detail_given_multiple_schedules() {
             operation: "send".to_string(),
             cron: "0 * * * *".to_string(),
             delivery_mode: crate::domains::schedule::ScheduleDeliveryMode::Broadcast,
-            next_run: "2026-03-31T02:00:00Z".to_string(),
+            next_run: "2026-03-31T02:00:00+00:00".to_string(),
             last_run: None,
             executions_total: 2,
             enabled: false,
@@ -82,7 +85,7 @@ fn should_aggregate_schedule_detail_given_multiple_schedules() {
             operation: "retry".to_string(),
             cron: "*/5 * * * *".to_string(),
             delivery_mode: crate::domains::schedule::ScheduleDeliveryMode::Broadcast,
-            next_run: "2026-03-31T01:00:00Z".to_string(),
+            next_run: "2026-03-31T01:00:00+00:00".to_string(),
             last_run: None,
             executions_total: 3,
             enabled: true,
@@ -94,7 +97,10 @@ fn should_aggregate_schedule_detail_given_multiple_schedules() {
 
     // Assert
     assert!(detail.enabled);
-    assert_eq!(detail.next_run.as_deref(), Some("2026-03-31T01:00:00Z"));
+    assert_eq!(
+        detail.next_run.as_deref(),
+        Some("2026-03-31T01:00:00+00:00")
+    );
     assert_eq!(detail.executions_total, 5);
 }
 
@@ -107,15 +113,18 @@ fn should_roll_up_next_run_from_enabled_schedules_only() {
         resource: "invoices",
     };
     let schedules = vec![
-        schedule("paused", "0 * * * *", "2026-03-31T01:00:00Z", 1, false),
-        schedule("live", "*/5 * * * *", "2026-03-31T02:00:00Z", 2, true),
+        schedule("paused", "0 * * * *", "2026-03-31T01:00:00+00:00", 1, false),
+        schedule("live", "*/5 * * * *", "2026-03-31T02:00:00+00:00", 2, true),
     ];
 
     // Act
     let detail = ScheduleResourceDetail::aggregate(&path, &schedules);
 
     // Assert
-    assert_eq!(detail.next_run.as_deref(), Some("2026-03-31T02:00:00Z"));
+    assert_eq!(
+        detail.next_run.as_deref(),
+        Some("2026-03-31T02:00:00+00:00")
+    );
 }
 
 #[test]
@@ -129,7 +138,7 @@ fn should_report_no_next_run_when_every_schedule_is_disabled() {
     let schedules = vec![schedule(
         "paused",
         "0 * * * *",
-        "2026-03-31T01:00:00Z",
+        "2026-03-31T01:00:00+00:00",
         1,
         false,
     )];

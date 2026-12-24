@@ -332,8 +332,8 @@ fn should_upsert_schedule_by_route() {
     match list_response {
         ScheduleResponse::ListPage { entries, .. } => {
             assert_eq!(entries.len(), 1);
-            assert_eq!(entries[0].route, route);
-            assert_eq!(entries[0].cron, "0 3 * * *");
+            assert_eq!(&*entries[0].route, route);
+            assert_eq!(&*entries[0].cron, "0 3 * * *");
             assert_eq!(entries[0].payload, Bytes::from("config-v2"));
         }
         _ => panic!("Expected ListPage response"),
@@ -373,8 +373,8 @@ fn should_keep_single_schedule_given_identical_create_upsert() {
     match list_response {
         ScheduleResponse::ListPage { entries, .. } => {
             assert_eq!(entries.len(), 1);
-            assert_eq!(entries[0].route, route);
-            assert_eq!(entries[0].cron, "0 2 * * *");
+            assert_eq!(&*entries[0].route, route);
+            assert_eq!(&*entries[0].cron, "0 2 * * *");
             assert_eq!(entries[0].payload, payload);
         }
         _ => panic!("Expected ListPage response"),
@@ -577,7 +577,7 @@ fn should_list_all_schedules() {
             assert_eq!(entries.len(), 3);
 
             // Verify all routes present
-            let routes: Vec<String> = entries.iter().map(|e| e.route.clone()).collect();
+            let routes: Vec<String> = entries.iter().map(|e| e.route.to_string()).collect();
             assert!(routes.contains(&"schedule://acme/jobs/backup/run".to_string()));
             assert!(routes.contains(&"schedule://acme/jobs/cleanup/run".to_string()));
             assert!(routes.contains(&"schedule://acme/jobs/report/run".to_string()));

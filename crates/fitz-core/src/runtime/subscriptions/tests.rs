@@ -1,6 +1,7 @@
 use super::segments_cache::SegmentsCache;
 use super::*;
 
+mod segment_reuse;
 mod suffix;
 
 fn route(s: &str) -> Route {

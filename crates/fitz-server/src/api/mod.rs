@@ -33,6 +33,7 @@ pub mod origin;
 pub mod outbound;
 pub(crate) mod request_telemetry;
 pub mod runtime_ingress;
+mod schedule_repair;
 pub mod session;
 pub mod tcp;
 pub(crate) mod workload_identity;
@@ -48,4 +49,5 @@ pub fn run(config: crate::boot::BootConfig) -> crate::boot::BootResult<()> {
     runtime.block_on(broker::boot(config))
 }
 
+pub use schedule_repair::repair_schedules;
 pub(crate) mod storage_runtime;

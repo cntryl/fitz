@@ -1,4 +1,7 @@
 use super::model::{FastMap, PendingClaim, PendingScheduleFire, ScheduleActor};
+use crate::domain::list_wire_budget::{
+    list_entry_bytes, list_page_bytes, MAX_SCHEDULE_RESPONSE_PAYLOAD_BYTES,
+};
 use crate::domain::protocol::ScheduleListEntry;
 use crate::domain::store::{
     PersistedPendingFireClaim, ScheduleAckDefinition, ScheduleFireClaim,
@@ -8,10 +11,10 @@ use crate::domain::store::{
 use bytes::Bytes;
 use rustc_hash::FxBuildHasher;
 use std::cmp::Reverse;
-use std::collections::{Bound::Excluded, HashMap};
+use std::collections::{binary_heap::PeekMut, Bound, HashMap};
+use std::hash::Hasher;
 use std::sync::Arc;
-use std::time::Instant;
-use tracing::{info, warn};
+use tracing::{debug, warn};
 
 fn persist_claim_batch<P: SchedulePersistence>(
     persistence: &P,
@@ -29,6 +32,26 @@ fn acknowledge_claim_batch<P: SchedulePersistence>(
     write_policy: fitz_storage::domains::WritePolicy,
 ) -> Result<(), SchedulePersistenceError> {
     persistence.acknowledge_claims(family_id, claims, write_policy)
+}
+
+/// What a claim adds to its transaction: the timing of the definition, and the
+/// pending row with a copy of the payload.
+fn claim_commit_bytes(route: &str, payload: &[u8]) -> usize {
+    super::row_commit_bytes(route.len(), 0) + super::row_commit_bytes(route.len(), payload.len())
+}
+
+/// Starts a list position that is not a route.
+const SHORT_LIST_POSITION_MARKER: char = '#';
+
+const SHORT_LIST_POSITION_BYTES: usize = 1 + 16;
+
+/// Names a route by its hash, for a page that has no room to name it in full.
+/// Only one large entry with a long route, stored before CREATE counted the
+/// continuation, can fill a page that far.
+fn short_list_position(route: &str) -> String {
+    let mut hasher = rustc_hash::FxHasher::default();
+    hasher.write(route.as_bytes());
+    format!("{SHORT_LIST_POSITION_MARKER}{:016x}", hasher.finish())
 }
 
 /// One page of schedule definitions: entries, whether more remain, and the
@@ -58,14 +81,22 @@ impl ScheduleActor {
         Ok(true)
     }
 
+    /// Catch up with storage after a failed write, and return the error of that
+    /// write. A failed reload logs its own error, and the next request or scan
+    /// tries it again.
+    pub(super) fn reconcile_after_failed_write(&mut self, error: String) -> String {
+        let _ = self.reconcile_unknown_commit();
+        error
+    }
+
     pub(super) fn insert_pending_claim(
         &mut self,
         fire_ms: u64,
-        route: String,
+        route: Arc<str>,
         claim: PendingClaim,
     ) {
         self.pending_fire_times_by_route
-            .entry(route.clone())
+            .entry(Arc::clone(&route))
             .or_default()
             .insert(fire_ms);
         self.pending_claimed_occurrences
@@ -78,20 +109,18 @@ impl ScheduleActor {
             .map_or_default(|fire_times| fire_times.iter().copied().collect())
     }
 
-    pub(super) fn remove_pending_claim(&mut self, fire_ms: u64, route: &str) -> bool {
-        let removed = self
-            .pending_claimed_occurrences
-            .remove(&(fire_ms, route.to_string()))
-            .is_some();
+    pub(super) fn remove_pending_claim(&mut self, claim: &(u64, Arc<str>)) -> bool {
+        let removed = self.pending_claimed_occurrences.remove(claim).is_some();
         if !removed {
             return false;
         }
 
+        let (fire_ms, route) = claim;
         let remove_route =
             self.pending_fire_times_by_route
                 .get_mut(route)
                 .is_some_and(|fire_times| {
-                    fire_times.remove(&fire_ms);
+                    fire_times.remove(fire_ms);
                     fire_times.is_empty()
                 });
         if remove_route {
@@ -101,76 +130,21 @@ impl ScheduleActor {
     }
 
     pub(super) fn remove_pending_claims_for_route(&mut self, route: &str) {
-        let Some(fire_times) = self.pending_fire_times_by_route.remove(route) else {
+        let Some((route, fire_times)) = self.pending_fire_times_by_route.remove_entry(route) else {
             return;
         };
         for fire_ms in fire_times {
             self.pending_claimed_occurrences
-                .remove(&(fire_ms, route.to_string()));
+                .remove(&(fire_ms, Arc::clone(&route)));
         }
-    }
-
-    /// Longest run of entries starting at `start` that still fits one wire
-    /// frame, always at least one so a page makes forward progress.
-    ///
-    /// Every entry may be individually small and legal while the aggregate is
-    /// unencodable; without this the response is built, handed to the outbound
-    /// sink, and fails the Fitz message-size check.
-    /// # Errors
-    ///
-    /// Returns the offending route when a single entry exceeds the ceiling on
-    /// its own. Creation now refuses such definitions, so this only covers
-    /// entries stored before that check existed. Forcing one into a page would
-    /// produce a response that cannot be framed and is silently dropped, so it
-    /// surfaces as an explicit, classifiable error naming the route instead.
-    ///
-    /// `continuation_reserve` charges each entry as if it might end up being
-    /// the last one on the page, so a caller whose page format re-encodes
-    /// that boundary entry's route a second time (e.g. `list_entries_v2`'s
-    /// continuation cursor, which duplicates `family_prefix + route`) does
-    /// not silently exceed the ceiling it already budgeted against. Callers
-    /// with no such duplication pass a reserve of zero.
-    fn bounded_page_len(
-        entries: &[Arc<ScheduleListEntry>],
-        start: usize,
-        take: usize,
-        continuation_reserve: impl Fn(&ScheduleListEntry) -> usize,
-    ) -> Result<usize, String> {
-        let ceiling = crate::domain::list_wire_budget::schedule_list_response_byte_ceiling();
-        let mut used = 0usize;
-        let mut fitted = 0usize;
-        for entry in entries.iter().skip(start).take(take) {
-            let cost = crate::domain::list_wire_budget::schedule_list_entry_wire_bytes(entry)
-                .saturating_add(continuation_reserve(entry));
-            if cost > ceiling {
-                if fitted > 0 {
-                    // End the page here; the next page starts at the offending
-                    // entry and reports it.
-                    break;
-                }
-                return Err(format!(
-                    "schedule {} is {cost} wire bytes, exceeding the {ceiling}-byte limit a \
-                     list response can return",
-                    entry.route
-                ));
-            }
-            let next = used.saturating_add(cost);
-            if next > ceiling && fitted > 0 {
-                break;
-            }
-            used = next;
-            fitted = fitted.saturating_add(1);
-            if used > ceiling {
-                break;
-            }
-        }
-        Ok(fitted.max(1).min(take))
     }
 
     /// # Errors
     ///
     /// Returns the offending route when a stored definition is too large to
-    /// appear in any list response.
+    /// appear in any list response. Creation refuses such definitions, so this
+    /// only covers entries stored before that check existed. Leaving one out
+    /// would hide it, so the error names the schedule to cancel.
     pub fn list_entries(
         &mut self,
         cursor: Option<&str>,
@@ -184,42 +158,69 @@ impl ScheduleActor {
         // An empty, foreign-family, or unprefixed cursor lists from the first
         // page, as LIST always has; only a cursor naming a route in this
         // family continues after that route (even if it was since deleted).
-        let cursor_route = cursor
+        let after = cursor
             .and_then(|value| value.strip_prefix(&family_prefix))
-            .filter(|route| !route.is_empty());
-        let mut ordered: Vec<_> = if let Some(route) = cursor_route {
-            self.list_entries_by_route
-                .range((Excluded(route.to_string()), std::ops::Bound::Unbounded))
-                .take(take.saturating_add(1))
-                .map(|(_, entry)| Arc::clone(entry))
-                .collect()
-        } else {
-            self.list_entries_by_route
-                .values()
-                .take(take.saturating_add(1))
-                .map(Arc::clone)
-                .collect()
-        };
-        let has_more_after_count = ordered.len() > take;
-        ordered.truncate(take);
-        let requested = ordered.len();
-        // Reserve room for the continuation field, which re-encodes
-        // `family_prefix + route` for whichever entry ends up last on the
-        // page - on top of that route already being counted once inside the
-        // entry itself.
-        let family_prefix_len = family_prefix.len();
-        let fitted = if requested == 0 {
-            0
-        } else {
-            Self::bounded_page_len(&ordered, 0, requested, |entry| {
-                family_prefix_len.saturating_add(entry.route.len())
-            })?
-        };
-        let entries = Arc::new(ordered[..fitted].to_vec());
-        let has_more = fitted < ordered.len() || has_more_after_count;
-        let continuation =
-            has_more.then(|| format!("{family_prefix}{}", ordered[fitted - 1].route));
-        Ok((entries, has_more, continuation))
+            .and_then(|position| self.list_position(position));
+        let mut following = self
+            .routes
+            .range::<str, _>((
+                after.map_or(Bound::Unbounded, Bound::Excluded),
+                Bound::Unbounded,
+            ))
+            .filter_map(|route| self.schedules.get(route))
+            .map(|schedule| &schedule.entry)
+            .peekable();
+
+        let mut entries: Vec<Arc<ScheduleListEntry>> = Vec::new();
+        let mut entry_bytes = 0;
+        while let Some(entry) = following.peek().filter(|_| entries.len() < take) {
+            let with_entry =
+                entry_bytes + list_entry_bytes(&entry.route, &entry.cron, entry.payload.len());
+            // The first entry always fits with a short continuation, unless it
+            // is too large for any page.
+            let continuation_len = if entries.is_empty() {
+                family_prefix.len() + SHORT_LIST_POSITION_BYTES
+            } else {
+                family_prefix.len() + entry.route.len()
+            };
+            let page_bytes = list_page_bytes(with_entry, continuation_len);
+            if page_bytes > MAX_SCHEDULE_RESPONSE_PAYLOAD_BYTES {
+                if entries.is_empty() {
+                    return Err(format!(
+                        "schedule {} needs a list response of {page_bytes} bytes, exceeding the \
+                         {MAX_SCHEDULE_RESPONSE_PAYLOAD_BYTES}-byte limit",
+                        entry.route
+                    ));
+                }
+                break;
+            }
+            entry_bytes = with_entry;
+            entries.push(Arc::clone(entry));
+            following.next();
+        }
+
+        let has_more = following.peek().is_some();
+        let continuation = entries.last().filter(|_| has_more).map(|last| {
+            let position_len = family_prefix.len() + last.route.len();
+            if list_page_bytes(entry_bytes, position_len) <= MAX_SCHEDULE_RESPONSE_PAYLOAD_BYTES {
+                format!("{family_prefix}{}", last.route)
+            } else {
+                format!("{family_prefix}{}", short_list_position(&last.route))
+            }
+        });
+        Ok((Arc::new(entries), has_more, continuation))
+    }
+
+    /// The route after which a page starts, or `None` for the first page.
+    fn list_position<'a>(&'a self, position: &'a str) -> Option<&'a str> {
+        if position.starts_with(SHORT_LIST_POSITION_MARKER) {
+            return self
+                .routes
+                .iter()
+                .map(|route| &**route)
+                .find(|route| short_list_position(route) == position);
+        }
+        (!position.is_empty()).then_some(position)
     }
 
     fn store_claims_for<'a>(
@@ -234,10 +235,9 @@ impl ScheduleActor {
 
                 Some(ScheduleFireClaim {
                     route: &item.route,
-                    route_parts: &schedule.route_parts,
-                    cron: &schedule.cron,
-                    delivery_mode: schedule.delivery_mode,
-                    payload: &schedule.payload,
+                    cron: &schedule.entry.cron,
+                    delivery_mode: schedule.entry.delivery_mode,
+                    payload: &schedule.entry.payload,
                     claimed_at_ms,
                     next_fire_ms: item.next_fire_ms,
                     previous_fire_ms: item.previous_fire_ms,
@@ -248,55 +248,64 @@ impl ScheduleActor {
             .collect()
     }
 
-    fn pop_due_from_heap(&mut self, now_ms: u64) -> Vec<(u64, String)> {
-        let mut popped = Vec::with_capacity(super::MAX_DUE_CLAIMS_PER_SCAN);
-        while popped.len() < super::MAX_DUE_CLAIMS_PER_SCAN {
-            let Some(&(Reverse(fire_ms), _)) = self.ready_heap.peek() else {
-                break;
+    /// Take the due occurrences for one transaction off the heap, at most `limit`,
+    /// and tell whether more may be due. Entries left behind by a cancelled or
+    /// changed schedule do not count, so they can neither shrink a transaction nor
+    /// end a burst early. The first occurrence always fits, whatever its size.
+    fn pop_due_from_heap(&mut self, now_ms: u64, limit: usize) -> (Vec<(u64, Arc<str>)>, bool) {
+        let mut popped: Vec<(u64, Arc<str>)> = Vec::with_capacity(limit);
+        let mut commit_bytes = 0;
+        while popped.len() < limit {
+            let Some(next) = self.ready_heap.peek_mut() else {
+                return (popped, false);
             };
-            if fire_ms > now_ms {
-                break;
+            let (Reverse(fire_ms), route) = &*next;
+            if *fire_ms > now_ms {
+                return (popped, false);
             }
-            if let Some((Reverse(fire_ms), route)) = self.ready_heap.pop() {
-                popped.push((fire_ms, route));
+            let current = self
+                .schedules
+                .get(route)
+                .filter(|schedule| schedule.next_fire_ms == *fire_ms);
+            // Equal entries leave the heap one after the other.
+            let repeated = popped
+                .last()
+                .is_some_and(|(last_ms, last)| last_ms == fire_ms && last == route);
+            let Some(schedule) = current.filter(|_| !repeated) else {
+                PeekMut::pop(next);
+                continue;
+            };
+            commit_bytes += claim_commit_bytes(route, &schedule.entry.payload);
+            if !popped.is_empty() && commit_bytes > super::MAX_BYTES_PER_COMMIT {
+                return (popped, true);
             }
+            let (Reverse(fire_ms), route) = PeekMut::pop(next);
+            popped.push((fire_ms, route));
         }
-        popped
+        (popped, true)
     }
 
     fn recompute_next_fires(
         &mut self,
-        popped: Vec<(u64, String)>,
-        now: Instant,
+        popped: Vec<(u64, Arc<str>)>,
+        now_ms: u64,
     ) -> Vec<PendingScheduleFire> {
-        let mut rescheduled = Vec::new();
-        for (fire_ms, route) in popped {
-            let Some(def) = self.schedules.get(&route) else {
+        let mut rescheduled = Vec::with_capacity(popped.len());
+        for (previous_fire_ms, route) in popped {
+            let Some(schedule) = self.schedules.get(&route) else {
                 continue;
             };
-            if def.next_fire_ms != fire_ms {
-                continue;
+            match schedule.cron.next_fire_ms(now_ms) {
+                Ok(next_fire_ms) => rescheduled.push(PendingScheduleFire {
+                    route,
+                    next_fire_ms,
+                    previous_fire_ms,
+                }),
+                Err(error) => {
+                    warn!(%route, cron = %schedule.entry.cron, %error, "Schedule next-fire calculation failed closed");
+                    self.ready_heap.push((Reverse(previous_fire_ms), route));
+                }
             }
-            let Ok(next_fire_time) = def
-                .parsed_cron
-                .try_next_fire_time_with_clock(now, self.clock.as_ref())
-                .inspect_err(|error| {
-                    warn!(route = %route, cron = %def.cron, error = %error, "Schedule next-fire calculation failed closed");
-                })
-            else {
-                self.ready_heap.push((Reverse(fire_ms), route));
-                continue;
-            };
-            rescheduled.push(PendingScheduleFire {
-                next_fire_ms: Self::instant_to_ms_at_with_clock(
-                    next_fire_time,
-                    now,
-                    self.clock.as_ref(),
-                ),
-                route,
-                next_fire_time,
-                previous_fire_ms: fire_ms,
-            });
         }
         rescheduled
     }
@@ -317,7 +326,7 @@ impl ScheduleActor {
             }
             for item in claims {
                 self.ready_heap
-                    .push((Reverse(item.previous_fire_ms), item.route.clone()));
+                    .push((Reverse(item.previous_fire_ms), Arc::clone(&item.route)));
             }
             return false;
         }
@@ -331,27 +340,29 @@ impl ScheduleActor {
     ) -> Vec<PersistedPendingFireClaim> {
         let mut claimed = Vec::with_capacity(claims.len());
         for item in claims {
-            let Some(def) = self.schedules.get_mut(&item.route) else {
+            let Some(schedule) = self.schedules.get_mut(&item.route) else {
                 continue;
             };
-            if def.next_fire_ms != item.previous_fire_ms {
-                continue;
-            }
-            def.next_fire_time = item.next_fire_time;
-            def.next_fire_ms = item.next_fire_ms;
-            let payload = def.payload.clone();
-            let delivery_mode = def.delivery_mode;
-            self.admin_changed_routes.insert(item.route.clone());
+            schedule.next_fire_ms = item.next_fire_ms;
+            let payload = schedule.entry.payload.clone();
+            let delivery_mode = schedule.entry.delivery_mode;
+            self.admin_changed_routes.insert(Arc::clone(&item.route));
             self.ready_heap
-                .push((Reverse(item.next_fire_ms), item.route.clone()));
+                .push((Reverse(item.next_fire_ms), Arc::clone(&item.route)));
             self.insert_pending_claim(
                 item.previous_fire_ms,
-                item.route.clone(),
+                Arc::clone(&item.route),
                 PendingClaim {
                     payload: payload.clone(),
                     delivery_mode,
                     claimed_at_ms,
                 },
+            );
+            debug!(
+                route = %item.route,
+                fire_ms = item.previous_fire_ms,
+                next_fire_ms = item.next_fire_ms,
+                "Schedule occurrence claimed"
             );
             claimed.push(PersistedPendingFireClaim {
                 route: item.route,
@@ -360,66 +371,75 @@ impl ScheduleActor {
                 claimed_at_ms,
                 fire_ms: item.previous_fire_ms,
             });
-            info!(
-                "Schedule occurrence claimed: {} (next fire: ~{:?})",
-                claimed.last().expect("claimed fire present").route,
-                item.next_fire_time
-            );
         }
         claimed
     }
 
-    pub(super) fn claim_due_fires_at(&mut self, now: Instant) -> Vec<PersistedPendingFireClaim> {
+    /// Claim up to `MAX_DUE_CLAIMS_PER_SCAN` occurrences, in as many transactions
+    /// as their size needs. A transaction that fails ends the scan.
+    fn claim_due_fires_at(&mut self, now_ms: u64) -> Vec<PersistedPendingFireClaim> {
+        let mut claimed = Vec::new();
+        loop {
+            let limit = super::MAX_DUE_CLAIMS_PER_SCAN - claimed.len();
+            let (popped, more_due) = self.pop_due_from_heap(now_ms, limit);
+            let to_reschedule = self.recompute_next_fires(popped, now_ms);
+            // Schedules whose next fire cannot be computed stay due, and must not
+            // keep a burst going.
+            let stored = !to_reschedule.is_empty() && self.persist_claims(&to_reschedule, now_ms);
+            self.due_backlog = stored && more_due;
+            if stored {
+                claimed.extend(self.apply_claims_to_state(to_reschedule, now_ms));
+            }
+            if !self.due_backlog || claimed.len() >= super::MAX_DUE_CLAIMS_PER_SCAN {
+                return claimed;
+            }
+        }
+    }
+
+    pub(crate) fn claim_due_fires(&mut self) -> Vec<PersistedPendingFireClaim> {
         if self.reconcile_unknown_commit().is_err() {
             return Vec::new();
         }
+        let now = self.clock.now_instant();
         let continues_burst = std::mem::take(&mut self.due_backlog);
         if !continues_burst && now.duration_since(self.last_scan_time) < self.scan_dedup_window {
             return Vec::new();
         }
         self.last_scan_time = now;
-
-        let now_ms = Self::instant_to_ms_at_with_clock(now, now, self.clock.as_ref());
-        let heap_popped = self.pop_due_from_heap(now_ms);
-        let batch_filled = heap_popped.len() == super::MAX_DUE_CLAIMS_PER_SCAN;
-        let to_reschedule = self.recompute_next_fires(heap_popped, now);
-
-        if to_reschedule.is_empty() {
-            return Vec::new();
-        }
-
-        if !self.persist_claims(&to_reschedule, now_ms) {
-            return Vec::new();
-        }
-        // Set only once a batch has made progress: schedules whose next fire
-        // cannot be computed stay due, and must not keep a burst going.
-        self.due_backlog = batch_filled;
-        self.apply_claims_to_state(to_reschedule, now_ms)
+        self.claim_due_fires_at(self.clock.now_epoch_ms())
     }
 
-    #[cfg(any(test, feature = "test-support", feature = "benchkit"))]
-    pub(super) fn collect_due_occurrences_for_publish_at(
-        &mut self,
-        now: Instant,
-    ) -> Vec<(String, Bytes)> {
-        self.claim_due_fires_at(now)
-            .into_iter()
-            .map(|item| (item.route, item.payload))
-            .collect()
-    }
-
-    pub(crate) fn claim_due_fires(&mut self) -> Vec<PersistedPendingFireClaim> {
-        self.claim_due_fires_at(self.clock.now_instant())
-    }
-
-    /// Whether the last scan stopped at its batch limit with work possibly left.
+    /// Whether the last scan stopped at its limit with work possibly left.
     pub(crate) fn has_due_backlog(&self) -> bool {
         self.due_backlog
     }
 
+    /// Whether a schedule is due that no scan has claimed.
+    pub(crate) fn has_due_schedule(&self) -> bool {
+        self.ready_heap
+            .peek()
+            .is_some_and(|(Reverse(fire_ms), _)| *fire_ms <= self.clock.now_epoch_ms())
+    }
+
+    /// Claim what is due at `now_ms`, whenever the last scan was.
+    #[cfg(test)]
+    pub(super) fn collect_due_occurrences_for_publish_at(
+        &mut self,
+        now_ms: u64,
+    ) -> Vec<(String, Bytes)> {
+        self.due_backlog = false;
+        self.claim_due_fires_at(now_ms)
+            .into_iter()
+            .map(|item| (item.route.to_string(), item.payload))
+            .collect()
+    }
+
     #[cfg(any(test, feature = "test-support", feature = "benchkit"))]
     pub fn collect_due_occurrences_for_publish(&mut self) -> Vec<(String, Bytes)> {
-        self.collect_due_occurrences_for_publish_at(self.clock.now_instant())
+        self.claim_due_fires()
+            .into_iter()
+            .map(|item| (item.route.to_string(), item.payload))
+            .collect()
     }
 
     #[cfg(any(test, feature = "test-support", feature = "benchkit"))]
@@ -432,7 +452,7 @@ impl ScheduleActor {
         self.pending_claimed_occurrences
             .iter()
             .map(|((fire_ms, route), claim)| PersistedPendingFireClaim {
-                route: route.clone(),
+                route: Arc::clone(route),
                 payload: claim.payload.clone(),
                 delivery_mode: claim.delivery_mode,
                 claimed_at_ms: claim.claimed_at_ms,
@@ -449,7 +469,7 @@ impl ScheduleActor {
             .map(
                 |((fire_ms, route), claim)| crate::control::admin::SchedulePendingClaimInfo {
                     route_family: self.family.as_u64(),
-                    route: route.clone(),
+                    route: route.to_string(),
                     delivery_mode: claim.delivery_mode,
                     fire_ms: *fire_ms,
                     claimed_at_ms: claim.claimed_at_ms,
@@ -475,7 +495,7 @@ impl ScheduleActor {
     /// persisted.
     pub(crate) fn ack_pending_fire_claims(
         &mut self,
-        handed_off_occurrences: &[(u64, String)],
+        handed_off_occurrences: &[(u64, Arc<str>)],
     ) -> Result<(usize, u64), String> {
         if handed_off_occurrences.is_empty() {
             return Ok((0, 0));
@@ -490,16 +510,15 @@ impl ScheduleActor {
         let store_items: Vec<_> = handed_off_occurrences
             .iter()
             .map(|(fire_ms, route)| {
-                let route_str = route.as_str();
-                let definition = self.schedules.get(route_str).map(|schedule| {
-                    let acknowledgement_count =
-                        acknowledgement_counts.entry(route_str).or_insert(0);
+                let route: &str = route;
+                let definition = self.schedules.get(route).map(|schedule| {
+                    let acknowledgement_count = acknowledgement_counts.entry(route).or_insert(0);
                     *acknowledgement_count = acknowledgement_count.saturating_add(1);
 
                     ScheduleAckDefinition {
                         next_fire_ms: schedule.next_fire_ms,
-                        cron: &schedule.cron,
-                        payload: &schedule.payload,
+                        cron: &schedule.entry.cron,
+                        payload: &schedule.entry.payload,
                         executions_total: schedule
                             .executions_total
                             .saturating_add(*acknowledgement_count),
@@ -507,7 +526,7 @@ impl ScheduleActor {
                 });
 
                 SchedulePendingFireClaimAck {
-                    route: route_str,
+                    route,
                     fire_ms: *fire_ms,
                     acknowledged_at_ms,
                     definition,
@@ -523,17 +542,17 @@ impl ScheduleActor {
                 self.write_policy,
             )
         }) {
-            self.reconcile_unknown_commit()?;
-            return Err(error);
+            return Err(self.reconcile_after_failed_write(error));
         }
 
         let mut acked = 0;
-        for (fire_ms, route) in handed_off_occurrences {
-            if self.remove_pending_claim(*fire_ms, route) {
+        for claim in handed_off_occurrences {
+            if self.remove_pending_claim(claim) {
+                let route = &claim.1;
                 if let Some(schedule) = self.schedules.get_mut(route) {
                     schedule.last_fire_ms = Some(acknowledged_at_ms);
                     schedule.executions_total = schedule.executions_total.saturating_add(1);
-                    self.admin_changed_routes.insert(route.clone());
+                    self.admin_changed_routes.insert(Arc::clone(route));
                 }
                 acked += 1;
             }
@@ -546,7 +565,7 @@ impl ScheduleActor {
     #[doc(hidden)]
     pub fn bench_ack_pending_fire_claims(
         &mut self,
-        delivered: &[(u64, String)],
+        delivered: &[(u64, Arc<str>)],
     ) -> Result<(usize, u64), String> {
         self.ack_pending_fire_claims(delivered)
     }
@@ -656,8 +675,7 @@ mod tests {
             fitz_storage::domains::WritePolicy::Buffered,
         );
         let pending = [PendingScheduleFire {
-            route: "schedule://acme/jobs/missing/run".to_string(),
-            next_fire_time: Instant::now(),
+            route: "schedule://acme/jobs/missing/run".into(),
             next_fire_ms: 2,
             previous_fire_ms: 1,
         }];
