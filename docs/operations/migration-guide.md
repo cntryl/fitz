@@ -2,6 +2,39 @@
 
 This guide covers safe upgrades between Fitz releases.
 
+## Waiting frames can use more memory
+
+Check the memory limit of small brokers before upgrading. Frames that wait in TCP
+and WebSocket sessions could hold 64 MiB in the whole broker. One stalled route
+family or a few busy clients could use all of it, and then the broker closed
+sessions that had done nothing wrong and refused new ones. The limits are now:
+
+| Frames held by | Before | Now |
+| --- | --- | --- |
+| A session | 8 MiB, both directions together | 8 MiB for each direction |
+| A route family | 64 MiB, shared by all families | 72 MiB |
+| The broker | 64 MiB | 144 MiB, and up to 216 MiB with replies and RPC deliveries |
+
+- **Plan 170 MiB more for the worst case.** With 1,000 connections it is 233 MiB,
+  up from 64 MiB. A broker whose clients read their replies and whose domains keep
+  up uses as little as before.
+- **If a broker has little memory**, raise the limit of its container by 170 MiB.
+  Storage takes half of that limit by default, so set
+  `FITZ_STORAGE_MEMORY_BUDGET_BYTES` to its present value at the same time. If the
+  container cannot get more, lower that setting by 170 MiB instead, but not below
+  256 MiB in cloud mode.
+- **There is no new setting.** The 64 MiB could not be configured either.
+  `FITZ_MAX_MESSAGE_BYTES` keeps its meaning, and a value above 4 MiB still raises
+  these limits, as the table in
+  [transport byte admission](resource-limits.md#transport-byte-admission) shows.
+- **Clients can see BUSY (0005) where the broker used to close the connection**:
+  when their requests do not fit, and when they send requests without reading the
+  replies while their family is full. Nothing was applied, so they can repeat the
+  request after a backoff.
+- **`fitz_transport_dropped_messages_total{domain="notice"}` is new.** It counts
+  the publishes without an acknowledgement that did not fit. No metric counted
+  them before.
+
 ## Metric formats and meanings changed
 
 Review dashboards, alerts and admin API clients before upgrading:
