@@ -1093,30 +1093,6 @@ impl BootConfig {
             .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
         Ok(())
     }
-
-    /// Check what a command needs that opens storage but no listener.
-    pub(crate) fn validate_storage_access(&self) -> BootResult<()> {
-        StorageConfig::from_boot_config(self).validate()?;
-        self.validate_route_families()
-    }
-
-    fn validate_route_families(&self) -> BootResult<()> {
-        if self.route_families.is_empty() {
-            return Err("FITZ_ROUTE_FAMILIES must contain at least one family".into());
-        }
-        for (index, family) in self.route_families.iter().copied().enumerate() {
-            let expected = u32::try_from(index + 1).map_err(|_| {
-                "FITZ_ROUTE_FAMILIES contains too many entries to validate contiguity".to_string()
-            })?;
-            if family != expected {
-                return Err(format!(
-                    "FITZ_ROUTE_FAMILIES must be contiguous non-zero values starting at 1; expected {expected}, found {family}"
-                )
-                .into());
-            }
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]
