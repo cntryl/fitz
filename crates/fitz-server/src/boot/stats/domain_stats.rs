@@ -570,6 +570,29 @@ impl Runtime {
     }
 
     #[must_use]
+    pub fn rpc_cancelled_total(&self) -> u64 {
+        metric_counter(crate::domains::rpc::metrics::METRIC_CANCELLED_TOTAL)
+    }
+
+    /// Calls refused because no worker served their route.
+    #[must_use]
+    pub fn rpc_calls_without_worker_total(&self) -> u64 {
+        metric_counter("rpc_requests_rejected_no_worker_total")
+    }
+
+    /// Calls that ended because their worker disconnected or unregistered.
+    #[must_use]
+    pub fn rpc_lost_worker_calls_total(&self) -> u64 {
+        metric_counter("rpc_worker_disconnect_errors_forwarded_total")
+            .saturating_add(metric_counter("rpc_worker_disconnect_errors_dropped_total"))
+    }
+
+    #[must_use]
+    pub fn rpc_failed_families_total(&self) -> u64 {
+        metric_counter(crate::domains::rpc::metrics::METRIC_FAMILY_FAILED_CLOSED_TOTAL)
+    }
+
+    #[must_use]
     pub fn rpc_response_drops_total(&self) -> u64 {
         metric_counter(crate::domains::rpc::metrics::METRIC_RESPONSE_DROPS_TOTAL)
     }

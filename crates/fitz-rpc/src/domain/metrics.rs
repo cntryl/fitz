@@ -4,6 +4,8 @@ use std::time::Instant;
 pub const METRIC_REQUESTS_TOTAL: &str = "fitz_rpc_requests_total";
 pub const METRIC_SUCCESS_TOTAL: &str = "fitz_rpc_success_total";
 pub const METRIC_FAILURE_TOTAL: &str = "fitz_rpc_failure_total";
+/// Calls whose caller cancelled them or disconnected before the final answer.
+pub const METRIC_CANCELLED_TOTAL: &str = "fitz_rpc_cancelled_total";
 pub const METRIC_LATENCY_MS: &str = "fitz_rpc_latency_ms";
 pub const METRIC_WORKERS_GAUGE: &str = "fitz_rpc_workers_gauge";
 pub const METRIC_PENDING_GAUGE: &str = "fitz_rpc_pending_gauge";
@@ -42,9 +44,14 @@ impl RpcMetrics {
         }
     }
 
-    #[must_use]
-    pub fn record_request_start(&self) -> Instant {
-        self.metrics.record_request_start()
+    pub fn record_request(&self) {
+        self.metrics.counter_inc(METRIC_REQUESTS_TOTAL);
+    }
+
+    /// Count a call that ingress ends with an error.
+    pub fn record_refused_request(&self, received_at: Instant) {
+        self.record_request();
+        self.record_failure(received_at);
     }
 
     pub fn record_success(&self, started_at: Instant) {

@@ -32,6 +32,7 @@ use types_and_helpers::{
     DomainAuthorizationSpec, DomainDispatchPayload, DomainDispatchRequest, PendingSessionCleanup,
 };
 
+pub(in crate::api) use domain_error_answers::count_call_ended_by_ingress;
 pub use types_and_helpers::{Ingress, IngressDecision, RuntimeIngress, SessionEvent, SessionFrame};
 
 #[cfg(test)]

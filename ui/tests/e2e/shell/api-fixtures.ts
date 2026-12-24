@@ -878,6 +878,7 @@ export function makeGlobalStatsPayload(): GlobalStats {
         ...domainOverviewData.rpc.stats,
         acks_rejected_wrong_worker_total: 0,
         backpressure_rejects_total: 0,
+        cancelled_total: 0,
         diagnostics,
         duplicate_correlation_rejects_total: 0,
         oldest_pending_request_age_seconds: 7,
