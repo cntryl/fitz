@@ -43,9 +43,9 @@ pub use model::{
     DomainDiagnostics, GlobalTroubleshootingDiagnostics, IncidentStatus, IncidentSummary,
     RuntimeDiagnostics,
 };
-pub(crate) use recent_pressure::{
-    LaneTotals, PressureHistory, PressureTotals, PRESSURE_SAMPLE_INTERVAL,
-};
+#[cfg(test)]
+pub(crate) use recent_pressure::LaneTotals;
+pub(crate) use recent_pressure::{PressureHistory, PressureTotals, PRESSURE_SAMPLE_INTERVAL};
 pub(crate) use resource_diagnostics::{
     failed_family_diagnostics, kv_resource_diagnostics, lease_resource_diagnostics,
     notice_family_failure, notice_resource_diagnostics, queue_resource_diagnostics,
