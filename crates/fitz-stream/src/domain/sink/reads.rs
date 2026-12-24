@@ -31,8 +31,11 @@ impl StreamFamilyState {
     /// Run one slice. Returns whether another one can make progress. After a
     /// failure the next tick retries, so a bad bucket costs one attempt a tick.
     pub(in crate::domain::sink) fn run_maintenance_slice(&mut self, family: u64) -> bool {
+        let pending = self.stream_store.has_pending_maintenance(family);
+        let recovery_needed = pending || self.event_count.needs_recovery();
+        let recovered = !recovery_needed || self.recover_in_tick();
         let uncounted = self.count_stored_events();
-        let mut more = self.stream_store.has_pending_maintenance(family);
+        let mut more = pending && recovered;
         if more {
             match self.stream_store.run_maintenance_classified(family) {
                 Ok((result, crate::domain::store::StreamMaintenanceKind::Regular))

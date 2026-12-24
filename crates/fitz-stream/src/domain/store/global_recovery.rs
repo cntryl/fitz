@@ -5,6 +5,11 @@ use super::{
 };
 
 impl StreamStore {
+    /// Whether the family needs no recovery before it is used.
+    pub(in crate::domain) fn is_recovered(&self, family: u64) -> bool {
+        self.recovered_global_families.lock().contains(&family)
+    }
+
     pub(super) fn recover_global_ordering_once(&self, family: u64) -> Result<(), String> {
         if self.recovered_global_families.lock().contains(&family) {
             return Ok(());

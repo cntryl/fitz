@@ -19,7 +19,8 @@ pub(super) struct EventCount {
 enum Progress {
     #[default]
     NotStarted,
-    /// Not started either, and storage may still apply a commit.
+    /// Not started either, and storage may still apply a commit. The count
+    /// starts once the family is recovered.
     Unsettled,
     /// Rows before this key are counted.
     Before(Vec<u8>),
@@ -36,16 +37,22 @@ impl EventCount {
     }
 }
 
+impl EventCount {
+    pub(super) const fn needs_recovery(&self) -> bool {
+        matches!(self.progress, Progress::Unsettled)
+    }
+}
+
 impl StreamFamilyState {
-    /// Count the next part of the family. Returns whether rows are left.
+    /// Count the next part of the family. Returns whether another part can be
+    /// counted now.
     pub(super) fn count_stored_events(&mut self) -> bool {
         let family = self.family.as_u64();
         let counted = match &self.event_count.progress {
-            Progress::NotStarted => self.stream_store.count_events_from(family, None),
-            Progress::Unsettled => self
-                .stream_store
-                .ensure_layout_activation_for_family(family)
-                .and_then(|()| self.stream_store.count_events_from(family, None)),
+            Progress::Unsettled if !self.stream_store.is_recovered(family) => return false,
+            Progress::NotStarted | Progress::Unsettled => {
+                self.stream_store.count_events_from(family, None)
+            }
             Progress::Before(next) => self
                 .stream_store
                 .count_events_from(family, Some(next.clone())),

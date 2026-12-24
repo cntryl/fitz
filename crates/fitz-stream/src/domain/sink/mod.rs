@@ -18,6 +18,7 @@ mod reads;
 mod session_owners;
 mod snapshot;
 mod subscriptions;
+mod tick_recovery;
 
 pub use model::{
     AdminStreamReadRequest, StreamDomain, StreamRuntimeLimits, StreamSinkInitError,

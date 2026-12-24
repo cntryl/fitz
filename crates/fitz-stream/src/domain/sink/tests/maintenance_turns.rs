@@ -1,7 +1,10 @@
 //! A tick runs several maintenance slices and gives way to client commands.
 
+use super::event_totals::on_actor;
+use super::unknown_commits::{ask, commit as commit_session, staged_session, ROUTE};
 use super::*;
 use crate::domain::sink::model::{StreamDomainCommand, StreamFamilyRuntime};
+use crate::domain::store::late_writes;
 use crate::domain::store::{
     CommitRecordsParams, EventPayload, MaintenanceFailureStage, StreamStore,
 };
@@ -160,4 +163,47 @@ fn should_wait_for_the_next_tick_after_a_failed_slice() {
 
     // Assert
     assert_eq!((after_failure, after_next_tick), (4, 0));
+}
+
+#[test]
+fn should_rarely_wait_in_a_tick_while_storage_is_stuck() {
+    // Arrange: an unknown COMMIT, with buckets to compact and events to count.
+    let timeout = Duration::from_millis(20);
+    let context = context_with_history(8);
+    let session = staged_session(&context, 0, 1);
+    on_actor(&context, move || late_writes::get_stuck_for(timeout));
+    commit_session(&context, session, 1).expect_err("storage is stuck");
+    let waits_before = inspect(&context, |_| late_writes::waits());
+    let started = std::time::Instant::now();
+
+    // Act
+    for _ in 0..40 {
+        context.sink.run_maintenance_slice_for_tests(context.family);
+    }
+
+    // Assert: one wait, and one more for every further twenty timeouts.
+    let waits = inspect(&context, |_| late_writes::waits()) - waits_before;
+    let further = started.elapsed().as_millis() / (20 * timeout).as_millis();
+    let allowed = 1 + usize::try_from(further).expect("a short test");
+    assert!((1..=allowed).contains(&waits), "{waits} of {allowed} waits");
+}
+
+#[test]
+fn should_compact_in_the_next_tick_after_a_request_recovered_the_family() {
+    // Arrange: the failed tick is followed by a pause of several seconds.
+    let context = context_with_history(8);
+    let session = staged_session(&context, 0, 1);
+    on_actor(&context, || {
+        late_writes::get_stuck_for(Duration::from_millis(200));
+    });
+    commit_session(&context, session, 1).expect_err("storage is stuck");
+    let while_stuck = tick(&context);
+    on_actor(&context, late_writes::recover);
+    ask(&context, &crate::testkit::build_stream_last(ROUTE)).expect("LAST");
+
+    // Act
+    let left = tick(&context);
+
+    // Assert
+    assert_eq!((while_stuck > 1, left), (true, 0));
 }

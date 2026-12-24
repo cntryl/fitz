@@ -1,5 +1,6 @@
 //! The number of committed events that operators see.
 
+use super::unknown_commits::ROUTE;
 use super::*;
 use crate::domain::sink::model::{StreamDomainCommand, StreamFamilyRuntime};
 use crate::domain::storage::{encode_resource_meta_key, ResourceMetaValue};
@@ -141,13 +142,40 @@ fn should_count_events_that_storage_applies_after_the_error() {
     let context = setup_test_context();
     context.sink.initialize_admin_snapshot();
     seed_committed_stream_route(&context, "stream://acme/orders/42", 5, b"x");
+    // Nothing else is left for a tick to do.
+    finish_count(&context);
     on_actor(&context, || late_writes::get_stuck_after(0));
     try_commit(&context, "stream://acme/orders/43", 3).expect_err("storage is stuck");
     finish_count(&context);
 
-    // Act
+    // Act: no request comes, so the ticks have to recover the family.
     on_actor(&context, late_writes::recover);
-    finish_count(&context);
+    let started = std::time::Instant::now();
+    while events_total(&context) != 5 + 3 && started.elapsed() < Duration::from_secs(20) {
+        finish_count(&context);
+    }
+
+    // Assert
+    assert_eq!(events_total(&context), 5 + 3);
+}
+
+#[test]
+fn should_count_again_in_the_next_tick_after_a_request_recovered_the_family() {
+    // Arrange: the failed tick is followed by a pause of several seconds.
+    let context = setup_test_context();
+    context.sink.initialize_admin_snapshot();
+    seed_committed_stream_route(&context, "stream://acme/orders/42", 5, b"x");
+    on_actor(&context, || {
+        late_writes::get_stuck_for(Duration::from_millis(200));
+    });
+    try_commit(&context, "stream://acme/orders/43", 3).expect_err("storage is stuck");
+    context.sink.run_maintenance_slice_for_tests(context.family);
+    on_actor(&context, late_writes::recover);
+    let (kind, last) = extract_single_tlv_field(&crate::testkit::build_stream_last(ROUTE));
+    request(&context, ROUTE, kind, last);
+
+    // Act
+    context.sink.run_maintenance_slice_for_tests(context.family);
 
     // Assert
     assert_eq!(events_total(&context), 5 + 3);

@@ -53,6 +53,7 @@ impl StreamFamilyState {
                 config.durable_metrics.clone(),
             ),
             event_count: super::event_count::EventCount::default(),
+            tick_recovery: super::tick_recovery::TickRecovery::default(),
             sync_write_mode: config.sync_write_mode,
             metrics: config.metrics.clone(),
             active: config.active.clone(),

@@ -294,6 +294,7 @@ pub(super) struct StreamFamilyState {
     pub(super) router: Arc<Router>,
     pub(super) observability: super::observability_state::StreamObservability,
     pub(super) event_count: super::event_count::EventCount,
+    pub(super) tick_recovery: super::tick_recovery::TickRecovery,
     pub(super) sync_write_mode: crate::domain::protocol::StreamWriteMode,
     pub(super) metrics: Option<StreamMetrics>,
     pub(super) active: Arc<AtomicBool>,
