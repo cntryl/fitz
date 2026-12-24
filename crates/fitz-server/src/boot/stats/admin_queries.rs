@@ -23,7 +23,9 @@ impl Runtime {
             let family = family.and_then(|family| RouteFamily::try_from(family).ok());
             let families = family.as_ref().map(std::slice::from_ref);
             let deadline = Instant::now() + ADMIN_REFRESH_BUDGET;
-            domains.refresh_admin_rows(&[kind], families, deadline)
+            let silent = domains.refresh_admin_rows(&[kind], families, deadline);
+            super::admin_unanswered::record(&silent);
+            silent
         })
     }
 
@@ -52,7 +54,8 @@ impl Runtime {
             let family = family.and_then(|family| RouteFamily::try_from(family).ok());
             let families = family.as_ref().map(std::slice::from_ref);
             let deadline = Instant::now() + ADMIN_REFRESH_BUDGET;
-            domains.refresh_admin_rows(&PUBLISHED_DOMAINS, families, deadline);
+            let silent = domains.refresh_admin_rows(&PUBLISHED_DOMAINS, families, deadline);
+            super::admin_unanswered::record(&silent);
         }
     }
 

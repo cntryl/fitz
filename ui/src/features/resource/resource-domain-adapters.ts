@@ -12,6 +12,7 @@ import {
 import { unwrapResponse, type ServiceRequestOptions } from "@/shared/errors/api";
 import type { DomainId } from "./resource-models";
 import { namePageQuery } from "./name-page";
+import type { Unanswered } from "@/shared/unanswered";
 
 export type InventoryResourceEntry = Partial<
   ResourceEntry &
@@ -24,6 +25,7 @@ export type InventoryResourceEntry = Partial<
 
 /** One page of a list. The KV and Stream lists are whole. */
 export interface InventoryList<Entry> {
+  readonly unanswered?: Unanswered;
   readonly entries: readonly Entry[];
   readonly nextAfter?: string;
 }
@@ -147,14 +149,22 @@ export const resourceInventoryAdapterRegistry = {
         await apiv1.listRpcRealms(apiParamsQuery({ family }, namePageQuery(after), options)),
         "Unable to load RPC realms",
       );
-      return { entries: page.realms, nextAfter: page.next_cursor };
+      return {
+        entries: page.realms,
+        nextAfter: page.next_cursor,
+        unanswered: page.unanswered,
+      };
     },
     async listAreas(realm, family, options, after) {
       const page = unwrapResponse(
         await apiv1.listRpcAreas(apiParamsQuery({ family, realm }, namePageQuery(after), options)),
         "Unable to load RPC areas",
       );
-      return { entries: page.areas, nextAfter: page.next_cursor };
+      return {
+        entries: page.areas,
+        nextAfter: page.next_cursor,
+        unanswered: page.unanswered,
+      };
     },
     async listResources(ref, family, options, after) {
       const page = unwrapResponse(
@@ -167,7 +177,11 @@ export const resourceInventoryAdapterRegistry = {
         ),
         "Unable to load RPC resources",
       );
-      return { entries: page.resources, nextAfter: page.next_cursor };
+      return {
+        entries: page.resources,
+        nextAfter: page.next_cursor,
+        unanswered: page.unanswered,
+      };
     },
   },
   schedule: {

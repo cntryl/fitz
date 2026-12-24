@@ -37,6 +37,7 @@ export function mapQueueResourceDetail(
     outRatePerSecond: dto.out_rate_per_second,
     status: dto.status,
     subscriptionsActive: dto.subscriptions_active,
+    unanswered: dto.unanswered,
   };
 }
 
@@ -84,6 +85,7 @@ export function mapQueueResourceTimeline(
     limit: dto.limit,
     realm: dto.realm,
     resource: dto.resource,
+    unanswered: dto.unanswered,
   };
 }
 

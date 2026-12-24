@@ -159,14 +159,14 @@ export default function StreamPage() {
               searchValue={route.query.get(ROUTE_SEARCH_QUERY_PARAM) ?? ""}
               serverSearch={serverSearch}
             />
-            {renderInventoryPager({
-              after,
-              headingId: "stream-inventory",
-              href: domainScopeHref("stream", { realm, area }),
-              nextAfter: inventory.data?.next_after,
-            })}
           </>
         ) : null}
+        {renderInventoryPager({
+          after,
+          headingId: "stream-inventory",
+          href: domainScopeHref("stream", { realm, area }),
+          nextAfter: inventory.data?.next_after,
+        })}
       </Block>
     </DomainPageFrame>
   );
