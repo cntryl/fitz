@@ -17,7 +17,8 @@ pub(crate) const ADMIN_REFRESH_BUDGET: Duration = Duration::from_secs(1);
 impl DomainAdminPorts {
     /// Ask `families` of `kinds`, or all their families without a list, to
     /// publish their rows, all at the same time, and return those that did not
-    /// answer by `deadline`. A failed family is not asked.
+    /// answer by `deadline`. A failed family is not asked. One that hangs holds
+    /// one refresh for all that ask, so that session cleanup finds room.
     pub(crate) fn refresh_admin_rows(
         &self,
         kinds: &[DomainKind],
@@ -46,7 +47,7 @@ impl DomainAdminPorts {
             .filter(|(_, _, reply)| {
                 reply
                     .as_ref()
-                    .is_none_or(|reply| reply.recv_deadline(deadline).is_err())
+                    .is_none_or(|reply| !reply.wait_until(deadline))
             })
             .map(|(kind, family, _)| {
                 tracing::warn!(

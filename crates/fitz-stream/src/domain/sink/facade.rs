@@ -12,7 +12,9 @@ use crate::domain::{StreamMetrics, StreamReadItem, StreamStorageLayout};
 #[cfg(test)]
 use fitz_core::runtime::routing::Route;
 use fitz_core::runtime::routing::RouteFamily;
-use fitz_core::runtime::{CleanedUpSessions, FamilyActorPool, FamilyActorPoolRuntime, Router};
+use fitz_core::runtime::{
+    CleanedUpSessions, FamilyActorPool, FamilyActorPoolRuntime, RefreshReply, Router,
+};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -214,6 +216,7 @@ impl StreamDomain {
             config,
             active,
             family_runtime,
+            maintenance_taken: family_families.iter().map(|_| Arc::default()).collect(),
             family_families,
         })
     }
@@ -299,40 +302,28 @@ impl StreamDomain {
         self.active.load(Ordering::Relaxed)
     }
 
+    /// Ask every family to run its maintenance. A family still busy with the
+    /// previous request is skipped, so ticks cannot fill its control lane.
     pub fn run_maintenance_slice(&self) {
-        let families: Vec<u64> = self
-            .family_families
-            .iter()
-            .map(RouteFamily::as_u64)
-            .collect();
-        for family in families {
+        for (family, taken) in self.family_families.iter().zip(&self.maintenance_taken) {
             // A failed family is logged once when it fails and serves nothing.
-            if u32::try_from(family)
-                .is_ok_and(|id| self.family_runtime.is_family_failed(RouteFamily::new(id)))
-            {
+            if self.family_runtime.is_family_failed(*family) {
                 continue;
             }
+            let Some(permit) = fitz_core::runtime::PeriodicPermit::try_acquire(taken) else {
+                continue;
+            };
             // A late DROP can reset metadata without queuing payload cleanup.
             // The family polls its durable revision even when otherwise idle.
             let command = StreamDomainCommand::RunMaintenance {
-                family,
+                family: family.as_u64(),
+                permit,
                 reply: None,
             };
-            let Ok(family_id) = u32::try_from(family) else {
-                continue;
-            };
-            let enqueue = self
-                .family_runtime
-                .try_enqueue(
-                    RouteFamily::new(family_id),
-                    fitz_core::runtime::FamilyActorLane::Control,
-                    command,
-                )
-                .map_err(|error| error.to_string());
-            if let Err(error) = enqueue {
+            if let Err(error) = self.dispatch_family_control(Some(*family), command) {
                 tracing::warn!(
                     domain = "stream",
-                    family,
+                    family = family.as_u64(),
                     error,
                     "Stream maintenance enqueue failed"
                 );
@@ -389,6 +380,8 @@ impl StreamDomain {
         let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         let command = StreamDomainCommand::RunMaintenance {
             family: family.as_u64(),
+            permit: fitz_core::runtime::PeriodicPermit::try_acquire(&Arc::default())
+                .expect("a permit of its own"),
             reply: Some(reply_tx),
         };
         self.family_runtime
@@ -623,11 +616,37 @@ impl StreamDomain {
     }
 
     pub fn refresh_admin_snapshot_if_dirty(&self) {
-        self.send_admin_snapshot_commands(
-            StreamDomainCommand::RefreshAdminSnapshotIfDirty,
-            "refresh_if_dirty",
-            true,
-        );
+        let asked = self.request_admin_snapshot_refresh();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        for (family, reply) in asked {
+            if !reply.wait_until(deadline) {
+                self.report_admin_snapshot_failure(family, "refresh_if_dirty", "no answer");
+            }
+        }
+    }
+
+    /// Ask the families whose rows changed to publish them. One that has stopped
+    /// is reported, also without changes.
+    pub(super) fn request_admin_snapshot_refresh(&self) -> Vec<(RouteFamily, RefreshReply)> {
+        let mut asked = Vec::new();
+        for family in self.family_families.iter().copied() {
+            let dirty = self.config.admin_dirty_flags[&family].load(Ordering::Acquire);
+            if !dirty && self.family_runtime.is_family_running(family) {
+                continue;
+            }
+            match self
+                .family_runtime
+                .request_refresh(family, StreamDomainCommand::RefreshAdminSnapshotIfDirty)
+            {
+                Ok(reply) => asked.push((family, reply)),
+                Err(error) => self.report_admin_snapshot_failure(
+                    family,
+                    "refresh_if_dirty",
+                    &error.to_string(),
+                ),
+            }
+        }
+        asked
     }
 
     pub fn durable_metrics_snapshot(
@@ -642,7 +661,6 @@ impl StreamDomain {
         self.send_admin_snapshot_commands(
             StreamDomainCommand::CountStoredEvents,
             "count_stored_events",
-            false,
         );
         let (streams, partial_families) = self.admin_summary_sample(None, 100, false);
         self.config
@@ -668,30 +686,16 @@ impl StreamDomain {
 
     #[cfg(test)]
     pub(super) fn sync_admin_snapshot(&self) {
-        self.send_admin_snapshot_commands(StreamDomainCommand::SyncAdminSnapshot, "sync", false);
+        self.send_admin_snapshot_commands(StreamDomainCommand::SyncAdminSnapshot, "sync");
     }
 
     fn send_admin_snapshot_commands(
         &self,
         build_command: fn(crossbeam_channel::Sender<()>) -> StreamDomainCommand,
         operation: &'static str,
-        only_dirty: bool,
     ) {
         let mut pending = Vec::new();
         for family in self.family_families.iter().copied() {
-            if only_dirty
-                && !self
-                    .config
-                    .admin_dirty_flags
-                    .get(&family)
-                    .expect("provisioned Stream family has admin dirty flag")
-                    .load(Ordering::Acquire)
-            {
-                if !self.family_runtime.is_family_running(family) {
-                    self.report_admin_snapshot_failure(family, operation, "family actor stopped");
-                }
-                continue;
-            }
             let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
             match self.dispatch_family_control(Some(family), build_command(reply_tx)) {
                 Ok(()) => {
@@ -754,20 +758,6 @@ impl StreamDomain {
     /// What the families last published. Asks none of them.
     fn live_counts(&self) -> StreamLiveCounts {
         self.config.live_gauges.total()
-    }
-
-    pub(super) fn dispatch_family_command<T>(
-        &self,
-        family: Option<RouteFamily>,
-        operation: &'static str,
-        build_command: impl FnOnce(crossbeam_channel::Sender<T>) -> StreamDomainCommand,
-    ) -> Result<T, String> {
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-        self.dispatch_family_control(family, build_command(reply_tx))
-            .map_err(|error| format!("enqueue Stream {operation}: {error}"))?;
-        reply_rx
-            .recv_timeout(std::time::Duration::from_secs(1))
-            .map_err(|error| format!("receive Stream {operation}: {error}"))
     }
 
     pub(super) fn dispatch_family_snapshot_command<T>(

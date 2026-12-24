@@ -342,7 +342,7 @@ pub(super) enum ScheduleDomainCommand {
     ReadLiveCounts(crossbeam_channel::Sender<ScheduleLiveCounts>),
     ReadPendingClaims(
         fitz_core::runtime::routing::RouteFamily,
-        crossbeam_channel::Sender<Vec<crate::control::admin::SchedulePendingClaimInfo>>,
+        fitz_core::runtime::ReadReply<Vec<crate::control::admin::SchedulePendingClaimInfo>>,
     ),
     RefreshAdminSnapshotIfDirty(crossbeam_channel::Sender<()>),
     /// Timer scan. At most one per family is queued or running.

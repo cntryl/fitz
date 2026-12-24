@@ -88,6 +88,7 @@ impl LeaseDomain {
             config,
             active,
             family_runtime,
+            sweeps_taken: families.iter().map(|_| Arc::default()).collect(),
             route_families: families,
         }
     }
@@ -271,17 +272,23 @@ impl LeaseDomain {
             .map_err(fitz_core::runtime::reply_wait::map_reply_wait_error)
     }
 
+    /// Ask every family to expire its leases and waiters. A family still busy
+    /// with the previous request is skipped, so ticks cannot fill its control
+    /// lane.
     pub fn sweep_expired_state(&self) {
         let mut first_error = None;
-        for family in &self.route_families {
+        for (family, taken) in self.route_families.iter().zip(&self.sweeps_taken) {
             // Logged once when it failed; it holds nothing left to expire.
             if self.family_runtime.is_family_failed(*family) {
                 continue;
             }
+            let Some(permit) = fitz_core::runtime::PeriodicPermit::try_acquire(taken) else {
+                continue;
+            };
             if let Err(error) = self.enqueue(
                 *family,
                 FamilyActorLane::Control,
-                LeaseDomainCommand::SweepExpiredState,
+                LeaseDomainCommand::SweepExpiredState(permit),
             ) {
                 first_error.get_or_insert((*family, error));
             }
@@ -357,10 +364,9 @@ impl LeaseDomain {
             ) {
                 continue;
             }
-            let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-            let command = LeaseDomainCommand::ReadWaiters(reply_tx);
-            match self.enqueue(*target, FamilyActorLane::Control, command) {
-                Ok(()) => replies.push((*target, reply_rx)),
+            let read = LeaseDomainCommand::ReadWaiters;
+            match self.family_runtime.request_read(*target, read) {
+                Ok(reply) => replies.push((*target, reply)),
                 Err(_) => unanswered.push(*target),
             }
         }

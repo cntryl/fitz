@@ -45,14 +45,11 @@ impl Runtime {
 
     /// Have the families of the requested route family, or all of them,
     /// publish their rows. One that does not answer in time keeps its older
-    /// ones. Does nothing while a running refresh asks as much.
+    /// ones.
     pub(crate) fn refresh_admin_snapshots(&self, family: Option<u64>) {
         let domains = self.domain_admins.read().clone();
         if let Some(domains) = domains {
             let family = family.and_then(|family| RouteFamily::try_from(family).ok());
-            let Some(_running) = self.view_refreshes.begin(family) else {
-                return;
-            };
             let families = family.as_ref().map(std::slice::from_ref);
             let deadline = Instant::now() + ADMIN_REFRESH_BUDGET;
             domains.refresh_admin_rows(&PUBLISHED_DOMAINS, families, deadline);

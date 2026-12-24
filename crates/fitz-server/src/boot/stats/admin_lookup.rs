@@ -7,8 +7,7 @@ use std::time::Instant;
 
 impl Runtime {
     /// Ask `families` of `kinds` for current admin rows, and return those that
-    /// did not answer by `deadline`. It always asks: rows from a refresh that
-    /// began earlier could miss what exists now.
+    /// did not answer by `deadline`.
     pub(crate) fn refresh_admin_rows(
         &self,
         kinds: &[DomainKind],
@@ -19,11 +18,6 @@ impl Runtime {
         domains.map_or_else(Vec::new, |domains| {
             domains.refresh_admin_rows(kinds, Some(families), deadline)
         })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn hold_view_refresh_for_tests(&self) -> Option<impl Drop + '_> {
-        self.view_refreshes.begin(None)
     }
 
     pub(crate) fn admin_store(&self) -> Option<crate::storage::FitzStorageEngine> {

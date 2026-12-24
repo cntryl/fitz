@@ -24,6 +24,7 @@ mod rotation;
 mod route_wildcards;
 mod run_now_errors;
 mod stale_state;
+mod stalled_family;
 
 fn u128_to_u64_saturating(value: u128) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)

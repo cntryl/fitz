@@ -83,7 +83,6 @@ impl Runtime {
             pressure_history: Arc::new(parking_lot::Mutex::new(
                 crate::api::admin::troubleshooting::PressureHistory::starting_at(now),
             )),
-            view_refreshes: Arc::default(),
         }
     }
 

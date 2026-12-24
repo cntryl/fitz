@@ -15,21 +15,21 @@ fn block_rpc_family_two(domains: &BrokerDomains) -> crossbeam_channel::Sender<()
 }
 
 #[tokio::test]
-async fn should_ask_its_families_while_a_view_refreshes_the_broker() {
+async fn should_report_the_silent_family_when_an_earlier_refresh_still_waits_there() {
     // Arrange
     let (runtime, _store, domains) = broker();
     let release = block_rpc_family_two(&domains);
-    let view = runtime.hold_view_refresh_for_tests();
+    let first = runtime.refresh_domain_rows(DomainKind::Rpc, Some(2));
 
     // Act
     let body = search(&runtime, "route_family=2&q=x&domain=rpc").await;
-    drop(view);
     drop(release);
 
     // Assert
     let note = body["domains"][0]["unavailable"]
         .as_str()
         .unwrap_or_default();
+    assert_eq!(first, vec![(DomainKind::Rpc, RouteFamily::new(2))]);
     assert!(note.contains("Route families 2 did not answer"), "{note}");
 }
 
@@ -59,4 +59,24 @@ fn should_report_the_silent_family_of_a_view_of_the_broker() {
 
     // Assert
     assert_eq!(silent, vec![(DomainKind::Rpc, RouteFamily::new(2))]);
+}
+
+#[test]
+fn should_ask_a_silent_family_once_for_the_stats_of_the_broker() {
+    // Arrange
+    let (runtime, _store, domains) = broker();
+    let release = block_rpc_family_two(&domains);
+
+    // Act
+    let warnings = fitz_core::testkit::logs::warnings_logged(|| {
+        let _ = crate::api::admin::stats::build_global_stats(&runtime);
+    });
+    drop(release);
+
+    // Assert
+    let asked = warnings
+        .iter()
+        .filter(|line| line.contains("not refreshed in time"))
+        .count();
+    assert_eq!(asked, 1, "{warnings:#?}");
 }
