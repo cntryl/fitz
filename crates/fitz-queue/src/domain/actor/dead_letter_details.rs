@@ -23,6 +23,12 @@ pub(super) struct DeadLetterDetails {
 }
 
 impl DeadLetterDetails {
+    pub(super) fn shrink_to(&mut self, room: usize) {
+        self.known.shrink_to(room);
+        self.unread.shrink_to(room);
+        self.unreadable.shrink_to(room);
+    }
+
     pub(super) fn add(&mut self, id: MessageId) {
         self.known.remove(&id);
         self.unread.push(id);

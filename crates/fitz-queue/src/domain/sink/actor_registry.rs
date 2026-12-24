@@ -10,7 +10,7 @@ use crate::domain::actor::stored_summary::StoredQueueSummary;
 use crate::domain::protocol::UNSETTLED_WRITE;
 use crate::domain::{QueueActor, QueueActorLiveCounts, QueueKey};
 use crate::utils::idempotency::DedupStore;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -23,7 +23,9 @@ pub(super) struct QueueActorRegistry {
     stored: HashMap<Arc<QueueKey>, StoredQueue>,
     stored_ages: StoredAges,
     pub(super) availability: Availability,
-    idle_sweep_keys: VecDeque<Arc<QueueKey>>,
+    /// The queues in memory. The sweep visits them in turn.
+    rotation: BTreeMap<u64, Arc<QueueKey>>,
+    last_place: u64,
     load_retries: LoadRetries,
 }
 
@@ -255,13 +257,14 @@ impl QueueActorRegistry {
         };
         self.availability
             .replace_counts(previous, actor.live_counts());
-        self.idle_sweep_keys.push_back(key.clone());
+        let place = self.join_rotation(key.clone());
         self.actors.insert(
             key.clone(),
             WarmQueueActor {
                 key,
                 actor,
                 last_used: Instant::now(),
+                place,
                 announced,
                 listing,
             },
@@ -296,9 +299,11 @@ impl QueueActorRegistry {
     }
 
     fn unload(&mut self, key: &QueueKey) {
-        let Some((key, warm)) = self.actors.remove_entry(key) else {
+        let Some((key, mut warm)) = self.actors.remove_entry(key) else {
             return;
         };
+        self.rotation.remove(&warm.place);
+        self.availability.unlist_empty(&key, &mut warm.listing);
         let summary = warm.actor.stored_summary();
         self.availability
             .replace_counts(warm.actor.live_counts(), summary.counts);
@@ -309,7 +314,6 @@ impl QueueActorRegistry {
     }
 
     /// Take a queue out of memory, and forget it when it holds no messages.
-    /// The sweep took it from the rotation, or it was loaded just now.
     ///
     /// A closed queue stays, because its summary would not be certain.
     pub(super) fn evict(&mut self, key: &QueueKey) {
@@ -317,13 +321,6 @@ impl QueueActorRegistry {
             return;
         }
         self.unload(key);
-        if self
-            .idle_sweep_keys
-            .back()
-            .is_some_and(|last| last.as_ref() == key)
-        {
-            self.idle_sweep_keys.pop_back();
-        }
         if self
             .stored
             .get(key)
@@ -342,13 +339,25 @@ impl QueueActorRegistry {
         }
     }
 
-    pub(super) fn take_idle_sweep_batch(&mut self, limit: usize) -> Vec<Arc<QueueKey>> {
-        let count = self.idle_sweep_keys.len().min(limit);
-        self.idle_sweep_keys.drain(..count).collect()
+    /// The next queues in memory for the idle sweep. They go to the end of the
+    /// rotation.
+    pub(super) fn next_in_rotation(&mut self, limit: usize) -> Vec<Arc<QueueKey>> {
+        let next: Vec<_> = self.rotation.values().take(limit).cloned().collect();
+        for key in &next {
+            let place = self.join_rotation(key.clone());
+            if let Some(warm) = self.actors.get_mut(key) {
+                let previous = std::mem::replace(&mut warm.place, place);
+                self.rotation.remove(&previous);
+            }
+        }
+        next
     }
 
-    pub(super) fn requeue_idle_key(&mut self, key: Arc<QueueKey>) {
-        self.idle_sweep_keys.push_back(key);
+    /// Returns the queue's place at the end of the rotation.
+    fn join_rotation(&mut self, key: Arc<QueueKey>) -> u64 {
+        self.last_place += 1;
+        self.rotation.insert(self.last_place, key);
+        self.last_place
     }
 
     /// Take a due queue off the list. Its visit lists it again if necessary.

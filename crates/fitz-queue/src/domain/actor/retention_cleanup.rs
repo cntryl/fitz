@@ -13,6 +13,11 @@ pub(super) struct RetentionSchedule {
 }
 
 impl RetentionSchedule {
+    pub(super) fn shrink_to(&mut self, room: usize) {
+        self.deadlines.shrink_to(room);
+        self.events.shrink_to(room);
+    }
+
     pub(super) fn next_check_at_ms(&self) -> Option<u64> {
         self.events
             .peek()

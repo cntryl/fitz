@@ -33,6 +33,44 @@ fn should_deliver_an_enqueue_that_lands_after_its_time_is_up() {
     assert_eq!(reserved, ["early", "late", "next"]);
 }
 
+/// Whether it is empty is not certain before that.
+#[test]
+fn should_unload_an_empty_queue_only_after_it_opened() {
+    // Arrange
+    let bench = Bench::new();
+    let client = bench.client(2);
+    bench.limit_empty_queues(0);
+    bench.delay_next_commit();
+    bench.enqueue(&client, ROUTE, "late").expect_err("late");
+    bench.late_writes().reject();
+    bench.sweep(2);
+    let while_closed = bench.sink.actor_count_for_tests();
+
+    // Act
+    bench.settle();
+
+    // Assert
+    assert_eq!((while_closed, bench.sink.actor_count_for_tests()), (1, 0));
+}
+
+#[test]
+fn should_unload_other_empty_queues_while_one_is_closed() {
+    // Arrange
+    let bench = Bench::new();
+    let client = bench.client(2);
+    bench.limit_empty_queues(1);
+    use_queue(&bench, &client, ROUTE);
+    bench.delay_next_commit();
+    bench.enqueue(&client, ROUTE, "late").expect_err("late");
+
+    // Act
+    use_queue(&bench, &client, OTHER);
+    use_queue(&bench, &client, "queue://acme/jobs/mails");
+
+    // Assert
+    assert_eq!(bench.sink.actor_count_for_tests(), 2);
+}
+
 #[test]
 fn should_refuse_to_change_a_queue_while_a_late_write_can_land() {
     // Arrange

@@ -241,6 +241,16 @@ fn compare_listings(state: &QueueFamilyState, keys: &[QueueKey]) -> Result<(), S
             registry.live_counts()
         ));
     }
+    let empty = registry
+        .iter()
+        .filter(|(key, warm)| warm.actor.live_counts().total() == 0 && !registry.is_closed(key))
+        .count();
+    if empty != availability.empty_count() {
+        return Err(format!(
+            "{empty} queues in memory are empty, {} are listed",
+            availability.empty_count()
+        ));
+    }
     Ok(())
 }
 
