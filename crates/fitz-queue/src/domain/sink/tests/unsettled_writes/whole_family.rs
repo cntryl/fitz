@@ -345,6 +345,11 @@ fn should_serve_an_exact_route_before_the_scans_of_many_waiting_workers_end() {
     assert_eq!(worker.frames().len(), 1);
 }
 
+const STUCK_MESSAGES: ReadFaults = ReadFaults {
+    has_messages: |key| key.area != "stuck" || key.resource == "last",
+    ..ReadFaults::NONE
+};
+
 /// Two workers waited while the family was closed. The first one matches more
 /// queues than one scan visits, and their messages cannot be read.
 #[test]
@@ -359,13 +364,7 @@ fn should_serve_a_wildcard_behind_one_whose_scan_does_not_end() {
     let route = "queue://acme/fine/q";
     bench.enqueue(&client, route, "fine").expect("ENQUEUE");
     bench.unload_queues();
-    let faults = ReadFaults {
-        has_messages: |key| key.area != "stuck",
-        ..ReadFaults::NONE
-    };
-    bench
-        .sink
-        .inspect_family_for_tests(bench.family, move |_| faults.set());
+    bench.set_faults(STUCK_MESSAGES);
     close_queues(&bench, &client, LIMIT + 1);
     let (first, second) = (bench.client(3), bench.client(4));
     bench.wait_for_job(&first, "queue://acme/stuck/*", 300);
@@ -378,4 +377,52 @@ fn should_serve_a_wildcard_behind_one_whose_scan_does_not_end() {
     // Assert
     assert_eq!(waited_for(&first, true), None);
     assert_eq!(waited_for(&second, true), Some(vec!["fine".to_string()]));
+}
+
+/// The request looks at 64 queues, and each sweep at as many.
+#[test]
+fn should_continue_the_only_scan_in_every_sweep() {
+    // Arrange
+    let bench = Bench::new();
+    let client = bench.client(2);
+    for queue in 0..2 * LIMIT + 6 {
+        let route = format!("queue://acme/stuck/q{queue}");
+        bench.enqueue(&client, &route, "stuck").expect("ENQUEUE");
+    }
+    let route = "queue://acme/stuck/last";
+    bench.enqueue(&client, route, "last").expect("ENQUEUE");
+    bench.unload_queues();
+    bench.set_faults(STUCK_MESSAGES);
+    let worker = bench.client(3);
+    bench.wait_for_job(&worker, "queue://acme/stuck/*", 300);
+
+    // Act
+    bench.sweep(2);
+
+    // Assert
+    assert_eq!(waited_for(&worker, true), Some(vec!["last".to_string()]));
+}
+
+/// The last sweep before the family closed had to stop behind the scan of the
+/// first worker.
+#[test]
+fn should_serve_workers_in_the_order_of_arrival_when_a_family_opens() {
+    // Arrange
+    let bench = Bench::new();
+    let client = bench.client(2);
+    bench.enqueue(&client, ROUTE, "only one").expect("ENQUEUE");
+    close_queues(&bench, &client, LIMIT + 1);
+    let (first, second) = (bench.client(3), bench.client(4));
+    bench.wait_for_job(&first, ROUTE, 300);
+    bench.wait_for_job(&second, ANY, 300);
+    bench.sink.inspect_family_for_tests(bench.family, |state| {
+        state.reservation_book.last_scan = Some(1);
+    });
+
+    // Act
+    open_family(&bench);
+
+    // Assert
+    let served = [waited_for(&first, false), waited_for(&second, true)];
+    assert_eq!(served, [Some(vec!["only one".to_string()]), None]);
 }

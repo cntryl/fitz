@@ -28,11 +28,6 @@ fn route(queue: usize) -> String {
 }
 
 impl Bench {
-    fn set_faults(&self, faults: ReadFaults) {
-        self.sink
-            .inspect_family_for_tests(self.family, move |_| faults.set());
-    }
-
     fn take_loads(&self) -> usize {
         self.sink
             .inspect_family_for_tests(self.family, |_| take_loads().len())
@@ -218,6 +213,48 @@ fn should_not_pause_after_a_queue_that_closed_while_loading() {
     // Assert
     assert_eq!(bench.closed_count(), 1);
     assert_eq!(bench.sink.counts().delayed, 1);
+}
+
+/// The first queue closed again, but storage could read it.
+#[test]
+fn should_end_the_pause_when_a_queue_closes_while_loading() {
+    // Arrange
+    let bench = bench_with_due_queues(2);
+    let client = bench.client(2);
+    bench.set_faults(NOTHING_CAN_BE_READ);
+    bench.sweep(1);
+    bench.set_faults(ReadFaults::NONE);
+    let store = &bench.sink.config.store;
+    store.remove_index_for_tests(&bench.key(&route(0)));
+    bench.delay_next_commit();
+
+    // Act
+    let refused = bench.reserve(&client, &route(0));
+    bench.sweep(1);
+
+    // Assert
+    assert_eq!(refused, Err(BUSY));
+    assert_eq!(bench.sink.counts().delayed, 1);
+}
+
+/// The queue has due work, and a request asked for it too.
+#[test]
+fn should_read_an_unreadable_queue_once_between_two_pauses() {
+    // Arrange
+    let bench = bench_with_due_queues(1);
+    let client = bench.client(2);
+    bench.set_faults(NOTHING_CAN_BE_READ);
+    bench
+        .reserve(&client, &route(0))
+        .expect_err("cannot be read");
+    bench.take_loads();
+
+    // Act
+    bench.sweep_until(|elapsed| elapsed > Duration::from_secs(3));
+
+    // Assert
+    let loads = bench.take_loads();
+    assert!((1..=2).contains(&loads), "{loads} attempts");
 }
 
 #[test]

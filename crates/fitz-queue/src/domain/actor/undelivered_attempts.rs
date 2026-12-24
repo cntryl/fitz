@@ -21,15 +21,11 @@ impl QueueActor {
     }
 
     /// Storage has settled all writes of `previous`, and `self` was just read
-    /// from it.
+    /// from it. Only a message whose delay has not ended can be cached already,
+    /// and no RESERVE has counted that one.
     pub(super) fn take_back_undelivered_attempts(&mut self, previous: &QueueActor) {
         self.undelivered_attempts
             .clone_from(&previous.undelivered_attempts);
-        for id in previous.undelivered_attempts.keys() {
-            if let Some(record) = self.records.get(id).cloned() {
-                self.cache_record(*id, self.without_undelivered_attempt(*id, record));
-            }
-        }
     }
 
     /// Correct a message that was just read from storage.

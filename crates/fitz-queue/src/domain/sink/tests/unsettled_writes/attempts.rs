@@ -2,7 +2,9 @@
 //! messages.
 
 use super::super::client_bench::*;
+use super::super::*;
 use super::broker::*;
+use crate::domain::actor::read_faults::ReadFaults;
 
 fn bench_with_attempt_limit(limit: u32) -> (Bench, Client) {
     let store = crate::testkit::create_test_engine_with_cfs(vec![1]);
@@ -63,10 +65,9 @@ fn should_count_earlier_deliveries_after_a_reserve_without_confirmation() {
     assert_eq!(left, [2, 2]);
 }
 
-/// The queue has so many messages that this one is no longer cached.
-#[test]
-fn should_not_count_an_undelivered_attempt_when_the_message_is_read_again() {
-    // Arrange
+/// The attempt limit is two. A message has an undelivered attempt and is not
+/// cached, as in a queue with very many messages.
+fn bench_with_undelivered_attempt() -> (Bench, Client) {
     let (bench, client) = bench_with_attempt_limit(2);
     bench.enqueue(&client, ROUTE, "work").expect("ENQUEUE");
     reserve_without_confirmation(&bench, &client, true);
@@ -77,12 +78,41 @@ fn should_not_count_an_undelivered_attempt_when_the_message_is_read_again() {
             let mut queue = state.actor_registry.get_mut(&key).expect("a loaded queue");
             queue.actor.forget_cached_records_for_tests();
         });
+    (bench, client)
+}
+
+#[test]
+fn should_not_count_an_undelivered_attempt_when_a_worker_reads_the_message() {
+    // Arrange
+    let (bench, client) = bench_with_undelivered_attempt();
 
     // Act
     let deliveries = deliveries(&bench, &client);
 
     // Assert
     assert_eq!(deliveries, 2);
+}
+
+/// After a RESERVE that could not read the message, a sweep looks at it first.
+#[test]
+fn should_not_count_an_undelivered_attempt_when_a_sweep_reads_the_message() {
+    // Arrange
+    let (bench, client) = bench_with_undelivered_attempt();
+    let faults = ReadFaults {
+        has_messages: |_| false,
+        ..ReadFaults::NONE
+    };
+    bench.set_faults(faults);
+    let unreadable = bench.reserve(&client, ROUTE);
+    bench.set_faults(ReadFaults::NONE);
+    std::thread::sleep(Duration::from_millis(1_100));
+
+    // Act
+    bench.sweep(1);
+
+    // Assert
+    assert_eq!(unreadable, Ok(Vec::new()));
+    assert_eq!(deliveries(&bench, &client), 2);
 }
 
 /// The queue is read again twice: after the RESERVE, and after an ENQUEUE that

@@ -237,6 +237,19 @@ mod tests {
     }
 
     #[test]
+    fn should_keep_the_pause_when_a_queue_that_never_failed_is_read() {
+        // Arrange
+        let now = Instant::now();
+        let mut retries = failed_queues(1, now, Duration::ZERO);
+
+        // Act
+        retries.succeeded(&key(1));
+
+        // Assert
+        assert_eq!(next(&retries, now), None);
+    }
+
+    #[test]
     fn should_not_pause_when_a_request_cannot_read_a_queue() {
         // Arrange
         let now = Instant::now();

@@ -2,6 +2,7 @@
 
 use super::super::client_bench::*;
 use super::super::*;
+use crate::domain::actor::read_faults::ReadFaults;
 use crate::domain::actor::recovery_store::late_writes::LateWrites;
 use crate::domain::QueueActor;
 
@@ -91,6 +92,11 @@ impl Bench {
                     state.actor_registry.evict(&key);
                 }
             });
+    }
+
+    pub(super) fn set_faults(&self, faults: ReadFaults) {
+        self.sink
+            .inspect_family_for_tests(self.family, move |_| faults.set());
     }
 
     /// Take all queues out of memory.
