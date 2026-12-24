@@ -4,7 +4,7 @@ const shouldPreviewProduction = process.env.PLAYWRIGHT_PREVIEW === "1";
 const configuredBaseURL =
   process.env.PLAYWRIGHT_BASE_URL ??
   (shouldPreviewProduction ? "http://127.0.0.1:4173" : "http://127.0.0.1:5173");
-const shouldStartWebServer = !process.env.PLAYWRIGHT_BASE_URL;
+const shouldStartWebServer = (process.env.PLAYWRIGHT_BASE_URL ?? "") === "";
 const isCI = Boolean(process.env.CI);
 const shouldOpenBrowser = process.env.PLAYWRIGHT_OPEN_BROWSER === "true";
 const baseURL = configuredBaseURL;
