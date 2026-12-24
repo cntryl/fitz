@@ -23,7 +23,7 @@ pub(super) fn ask(context: &TestContext, frame: &[u8]) -> Result<Bytes, u16> {
 }
 
 /// How many events ROUTE has, by READ of the resource and of its area, LAST and
-/// GET_METADATA.
+/// `GET_METADATA`.
 pub(super) fn events_by_request(context: &TestContext) -> [Result<u64, u16>; 4] {
     let read = |selector| {
         let answer = ask(context, &build_stream_read_with_limit(selector, 0, 10))?;
