@@ -589,7 +589,7 @@ returned cursor cannot skip a record. Area, realm, and global leave the axis
 absent at offset 0. `last_resource_offset` has no presence byte, so an exact
 resource page reports 0 there and the client recognizes it by the absent area
 offset. See the [client replay
-contract](../clients/spec/notice-stream.md#client-replay-and-follow-contract).
+contract](../clients/spec/stream.md#client-replay-and-follow-contract).
 
 ### 11.2 Global structured cursor and wire boundary
 

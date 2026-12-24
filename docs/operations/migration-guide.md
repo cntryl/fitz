@@ -134,7 +134,7 @@ after any restart of that broker, and it must start again at its next offset
 without them.
 
 See the [client replay
-contract](../clients/spec/notice-stream.md#client-replay-and-follow-contract).
+contract](../clients/spec/stream.md#client-replay-and-follow-contract).
 
 ## Stream writes need a three-segment route
 
@@ -615,7 +615,7 @@ or COMPLETE. Stream READ now prefixes every event, filtered marker, and filtered
 range with `concrete_route`; mixed broker/client versions cannot decode Stream
 responses. The byte-exact response layouts are defined in
 [the Queue wire contract](../clients/spec/queue-rpc.md) and
-[the Stream wire contract](../clients/spec/notice-stream.md).
+[the Stream wire contract](../clients/spec/stream.md).
 
 Existing Stream stores require an offline event export/replay into a fresh
 store, or an intentional clear and rebuild of persisted Stream state. The

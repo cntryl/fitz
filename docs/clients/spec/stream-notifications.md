@@ -2,8 +2,8 @@
 
 This page defines additive gap hints for Stream `NOTIFY` (609) and its
 capability-negotiated `SUBSCRIBE` (607) acknowledgment. The full Stream wire
-contract, including the stable section anchors, remains in
-[notice-stream.md](notice-stream.md#stream-subscribe-607).
+contract, including the stable section anchors, is in
+[stream.md](stream.md#stream-subscribe-607).
 
 ## Sequence field
 
