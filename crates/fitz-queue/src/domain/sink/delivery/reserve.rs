@@ -142,7 +142,9 @@ impl QueueFamilyState {
             return;
         }
         let now = Instant::now();
+        let number = self.reservation_book.next_number();
         self.reservation_book.enqueue(PendingQueueReserve {
+            number,
             envelope: envelope.clone_for_deferred_reply(),
             meta,
             request_started,

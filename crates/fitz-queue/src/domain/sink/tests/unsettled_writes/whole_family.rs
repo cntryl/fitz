@@ -3,6 +3,7 @@
 use super::super::client_bench::*;
 use super::super::*;
 use super::broker::*;
+use crate::domain::actor::read_faults::ReadFaults;
 
 /// Most queues that a family closes separately.
 const LIMIT: usize = 64;
@@ -340,4 +341,44 @@ fn should_serve_an_exact_route_before_the_scans_of_many_waiting_workers_end() {
 
     // Assert
     assert_eq!(worker.frames().len(), 1);
+}
+
+/// Two workers waited while the family was closed. The first one matches more
+/// queues than one scan visits, and their messages cannot be read.
+#[test]
+fn should_serve_a_wildcard_behind_one_whose_scan_does_not_end() {
+    // Arrange
+    let store = crate::testkit::create_test_engine_with_cfs(vec![1]);
+    let earlier = Bench::on(store.clone());
+    let producer = earlier.client(2);
+    for queue in 0..LIMIT + 6 {
+        let route = format!("queue://acme/stuck/q{queue}");
+        earlier
+            .enqueue(&producer, &route, "stuck")
+            .expect("ENQUEUE");
+    }
+    let route = "queue://acme/fine/q";
+    earlier.enqueue(&producer, route, "fine").expect("ENQUEUE");
+    drop(earlier);
+    let bench = Bench::on(store);
+    let faults = ReadFaults {
+        has_messages: |key| key.area != "stuck",
+        ..ReadFaults::NONE
+    };
+    bench
+        .sink
+        .inspect_family_for_tests(bench.family, move |_| faults.set());
+    let client = bench.client(2);
+    close_queues(&bench, &client, LIMIT + 1);
+    let (first, second) = (bench.client(3), bench.client(4));
+    bench.wait_for_job(&first, "queue://acme/stuck/*", 300);
+    bench.wait_for_job(&second, "queue://acme/fine/*", 300);
+    open_family(&bench);
+
+    // Act
+    bench.sweep(2);
+
+    // Assert
+    assert_eq!(waited_for(&first, true), None);
+    assert_eq!(waited_for(&second, true), Some(vec!["fine".to_string()]));
 }

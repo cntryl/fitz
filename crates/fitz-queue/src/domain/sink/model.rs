@@ -60,6 +60,8 @@ pub(super) struct ReserveRequest {
 }
 
 pub(super) struct PendingQueueReserve {
+    /// In the order of arrival.
+    pub(super) number: u64,
     pub(super) envelope: Envelope,
     pub(super) meta: fitz_core::runtime::ClientFrameMeta,
     pub(super) request_started: Option<Instant>,
