@@ -42,7 +42,7 @@ impl QueueFamilyState {
             }
             .into();
         }
-        if self.actor_registry.availability.closed.is_whole_family() {
+        if self.actor_registry.is_family_closed() {
             return QueueResponse::Unsettled.into();
         }
         // A delayed message or a lease can have come due since the last sweep.

@@ -90,15 +90,24 @@ impl Availability {
         if let Some(due_in) = actor.next_due_in() {
             self.list_due(key, listing, Instant::now() + due_in);
         }
-        let arrived = actor.take_ready_arrival();
-        if counts.ready == 0 {
-            *announced = false;
-        } else if arrived {
-            let announce = !std::mem::replace(announced, true);
+        if actor.take_ready_arrival() || counts.ready == 0 {
+            self.arrive(key, counts, announced);
+        }
+    }
+
+    /// Messages may have become available in this queue.
+    pub(super) fn arrive(
+        &mut self,
+        key: &Arc<QueueKey>,
+        counts: QueueActorLiveCounts,
+        announced: &mut bool,
+    ) {
+        let had_messages = std::mem::replace(announced, counts.ready > 0);
+        if counts.ready > 0 {
             self.arrivals.push(Arrival {
                 key: key.clone(),
                 counts,
-                announce,
+                announce: !had_messages,
             });
         }
     }
@@ -161,12 +170,12 @@ impl Availability {
         }
     }
 
-    /// The queue that has been due longest, if any is due at `now`.
-    pub(super) fn next_due(&self, now: Instant) -> Option<Arc<QueueKey>> {
+    /// Queues that are due at `now`, longest due first.
+    pub(super) fn due(&self, now: Instant) -> impl Iterator<Item = &Arc<QueueKey>> {
         self.due
-            .first()
-            .filter(|(due_at, _)| *due_at <= now)
-            .map(|(_, key)| key.clone())
+            .iter()
+            .take_while(move |(due_at, _)| *due_at <= now)
+            .map(|(_, key)| key)
     }
 
     pub(super) fn dead_letters_changed(&mut self) {

@@ -1,6 +1,7 @@
 //! A family with more closed queues than it closes separately.
 
 use super::super::client_bench::*;
+use super::super::*;
 use super::broker::*;
 
 /// Most queues that a family closes separately.
@@ -10,16 +11,33 @@ fn route(queue: usize) -> String {
     format!("queue://acme/many/q{queue}")
 }
 
-/// Storage got stuck while a message was sent to each of `queues` queues.
+/// Storage gets stuck while a message is sent to each of `queues` queues.
+fn close_queues(bench: &Bench, client: &Client, queues: usize) {
+    bench.late_writes().get_stuck();
+    for queue in 0..queues {
+        let answer = bench.enqueue(client, &route(queue), "late");
+        assert_eq!(answer, Err(UNKNOWN), "queue {queue}");
+    }
+}
+
 fn stuck_bench(queues: usize) -> (Bench, Client) {
     let bench = Bench::new();
     let client = bench.client(2);
-    bench.late_writes().get_stuck();
-    for queue in 0..queues {
-        let answer = bench.enqueue(&client, &route(queue), "late");
-        assert_eq!(answer, Err(UNKNOWN), "queue {queue}");
-    }
+    close_queues(&bench, &client, queues);
     (bench, client)
+}
+
+/// Storage works again, and the family has had time to go on.
+fn open_family(bench: &Bench) {
+    bench.late_writes().recover();
+    bench.settle();
+    bench.sweep(2);
+}
+
+/// What a client got from a RESERVE that waited, if it was answered.
+fn waited_for(client: &Client, wildcard: bool) -> Option<Vec<String>> {
+    let answer = jobs(client.frames().first()?, wildcard).expect("messages");
+    Some(answer.into_iter().map(|job| job.body).collect())
 }
 
 #[test]
@@ -69,4 +87,151 @@ fn should_open_a_whole_family_once_storage_works_again() {
     assert_eq!(answer, Ok(()));
     assert_eq!(bodies(&jobs(&delivered[0], true)), ["late"]);
     assert_eq!(bench.sink.counts().ready, LIMIT + 1);
+}
+
+/// The queue of the message was never closed itself.
+#[test]
+fn should_answer_a_worker_that_began_to_wait_while_the_family_was_closed() {
+    // Arrange
+    let answers = [ROUTE, ANY].map(|selector| {
+        let bench = Bench::new();
+        let (client, worker) = (bench.client(2), bench.client(3));
+        bench.enqueue(&client, ROUTE, "work").expect("ENQUEUE");
+        close_queues(&bench, &client, LIMIT + 1);
+        bench.wait_for_job(&worker, selector, 300);
+        bench.sweep(2);
+
+        // Act
+        open_family(&bench);
+        waited_for(&worker, selector == ANY)
+    });
+
+    // Assert
+    assert_eq!(answers, [(); 2].map(|()| Some(vec!["work".to_string()])));
+}
+
+#[test]
+fn should_answer_a_waiting_worker_when_a_lease_ended_while_the_family_was_closed() {
+    // Arrange
+    let bench = Bench::new();
+    let (client, holder, worker) = (bench.client(2), bench.client(3), bench.client(4));
+    bench.lease(&holder, "held");
+    bench.wait_for_job(&worker, ROUTE, 300);
+    close_queues(&bench, &client, LIMIT + 1);
+    bench.disconnect(&holder);
+    bench.sweep(2);
+
+    // Act
+    open_family(&bench);
+
+    // Assert
+    assert_eq!(waited_for(&worker, false), Some(vec!["held".to_string()]));
+}
+
+#[test]
+fn should_not_end_a_wait_with_an_empty_answer_while_the_family_is_closed() {
+    // Arrange
+    let bench = Bench::new();
+    let (client, worker) = (bench.client(2), bench.client(3));
+    bench.enqueue(&client, ROUTE, "work").expect("ENQUEUE");
+    close_queues(&bench, &client, LIMIT + 1);
+    bench.wait_for_job(&worker, ROUTE, 1);
+    bench.wait_for_job(&worker, ANY, 1);
+    std::thread::sleep(Duration::from_millis(1_100));
+
+    // Act
+    bench.sweep(1);
+    let answers: Vec<_> = worker
+        .frames()
+        .iter()
+        .map(|frame| jobs(frame, false))
+        .collect();
+
+    // Assert
+    assert_eq!(answers, [Err(BUSY), Err(BUSY)]);
+}
+
+/// Store a message that expires in half a second.
+fn store_expiring_message(bench: &Bench, route: &str) {
+    let key = bench.key(route);
+    let stored_before = Duration::from_hours(1) - Duration::from_millis(500);
+    let mut actor = crate::domain::QueueActor::with_clock(
+        key.family,
+        key,
+        bench.sink.config.store.clone(),
+        Box::new(LateClock(stored_before)),
+        None,
+        bench.sink.config.dedup_store.clone(),
+    );
+    let one_hour = std::num::NonZeroU32::new(1);
+    actor.handle_send_with_ttl(Bytes::from_static(b"old"), None, one_hour);
+}
+
+/// Both queues are only stored. Removing the expired message closes the
+/// family, before the same sweep comes to the delayed one.
+#[test]
+fn should_return_a_delayed_message_that_was_due_when_the_family_closed() {
+    // Arrange
+    let store = crate::testkit::create_test_engine_with_cfs(vec![1]);
+    let earlier = Bench::on(store.clone());
+    let producer = earlier.client(2);
+    let delayed = encode_queue_send_with_delay(ROUTE, b"delayed", 1);
+    earlier.call(&producer, ENQUEUE, delayed);
+    store_expiring_message(&earlier, "queue://acme/other/expiring");
+    let bench = Bench::on(store);
+    let (client, worker) = (bench.client(3), bench.client(4));
+    close_queues(&bench, &client, LIMIT);
+    bench.wait_for_job(&worker, ANY, 300);
+    std::thread::sleep(Duration::from_millis(1_100));
+    bench.sweep(1);
+    let is_closed = bench.enqueue(&client, ROUTE, "refused");
+
+    // Act
+    open_family(&bench);
+
+    // Assert
+    assert_eq!(is_closed, Err(BUSY));
+    assert_eq!(waited_for(&worker, true), Some(vec!["delayed".to_string()]));
+}
+
+#[test]
+fn should_submit_no_due_work_while_the_family_is_closed() {
+    // Arrange
+    let bench = Bench::new();
+    let (client, worker) = (bench.client(2), bench.client(3));
+    bench.enqueue(&client, ROUTE, "held").expect("ENQUEUE");
+    bench.reserve_for(&worker, ROUTE, 1).expect("RESERVE");
+    close_queues(&bench, &client, LIMIT + 1);
+    std::thread::sleep(Duration::from_millis(1_100));
+
+    // Act
+    bench.sweep(3);
+
+    // Assert
+    assert_eq!(bench.late_writes().queued(), LIMIT + 1);
+}
+
+/// The first queue gives a message. The second one closes the family, and the
+/// inbox of the worker is full.
+#[test]
+fn should_release_an_undelivered_message_when_its_request_closed_the_family() {
+    // Arrange
+    let bench = Bench::new();
+    let (client, worker) = (bench.client(2), bench.client_with_inbox(3, 1));
+    for queue in ["queue://acme/jobs/first", "queue://acme/jobs/second"] {
+        bench.enqueue(&client, queue, "work").expect("ENQUEUE");
+    }
+    close_queues(&bench, &client, LIMIT);
+    bench.late_writes().recover();
+    bench.late_writes().delay_after(1);
+    let filler = Envelope::new(worker.inbox.clone(), 1_u8);
+    worker.mailbox.sender().try_send(filler).expect("fill");
+
+    // Act
+    bench.send(&worker, RESERVE, encode_queue_reserve(ANY, 300, 8));
+    let is_closed = bench.enqueue(&client, ROUTE, "refused");
+
+    // Assert
+    assert_eq!(is_closed, Err(BUSY));
+    assert_eq!(bench.sink.counts().inflight, 0);
 }

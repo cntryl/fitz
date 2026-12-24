@@ -270,10 +270,13 @@ otherwise. Meanwhile:
 - ENQUEUE, COMPLETE, NACK, and a RESERVE of this queue without a wait return
   ERR_BUSY (4005). They changed nothing, so the client can retry.
 - EXTEND still works, and leases still end at their time.
-- A waiting RESERVE keeps waiting. A wildcard RESERVE takes messages from other
-  queues.
+- A waiting RESERVE keeps waiting and is tried again when the queue opens. A
+  wildcard RESERVE takes messages from other queues.
 - A RESERVE that finds no message returns ERR_BUSY instead of an empty answer,
-  because the closed queue may have one.
+  also when its wait ends, because the closed queue may have one.
+
+When the queue opens again and has ready messages, every subscriber gets a
+NOTIFY, even one that knew about them already.
 
 Leases on other messages of the queue stay valid. What happens to the lease of
 the request without a confirmed outcome depends on the request:
@@ -353,7 +356,8 @@ The success response uses the "optional u64" encoding pattern: a 1-byte flag fol
   has ready messages already. For a pattern that matches many queues, they are
   spread over a longer time and wait while the client's inbox is full
 - While a queue has ready messages, further messages cause no NOTIFY. A worker
-  should therefore reserve until a RESERVE returns nothing
+  should therefore reserve until a RESERVE returns nothing. Only a queue that
+  was closed because of an unconfirmed change is announced again
 
 #### Queue UNSUBSCRIBE (208)
 

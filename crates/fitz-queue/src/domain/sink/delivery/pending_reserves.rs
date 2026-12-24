@@ -49,8 +49,8 @@ impl QueueFamilyState {
         });
     }
 
-    /// End waits whose time is up, and go on with wildcard scans that stopped
-    /// at their limit. At most one scan reaches the limit again.
+    /// End waits whose time is up, and let requests go on that have not looked
+    /// at all of their queues. At most one scan reaches its limit again.
     pub(in crate::domain::sink) fn sweep_pending_reserves_at(&mut self, now: Instant) {
         let mut limit_reached = false;
         self.retry_pending_reserves(now, |state, pending| {

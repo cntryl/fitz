@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 /// Small enough that a few messages fill an answer.
 const FRAME_LIMIT: usize = 2_000;
 const WORKERS: usize = 5;
+const WATCHERS: usize = 3;
 const LOG_LINES: usize = 60;
 /// Longer than the test runs.
 pub(super) const LEASE_SECONDS: u64 = 300;
@@ -21,6 +22,11 @@ pub(super) struct Worker {
     pub(super) wildcard: bool,
     /// RESERVE requests without an answer yet.
     pub(super) unanswered: usize,
+    /// It sends no RESERVE while it waits for the answer to another one, so
+    /// the test knows what each answer belongs to.
+    pub(super) one_at_a_time: bool,
+    /// The route of its last RESERVE.
+    pub(super) selector: String,
     /// Answers to RESERVE that arrived during another request.
     unread: Vec<FrameContext>,
 }
@@ -32,11 +38,20 @@ pub(super) struct QueueView {
     pub(super) ready: usize,
     /// The last operation after which nothing was ready.
     pub(super) empty_at: usize,
-    pub(super) notified_at: Option<usize>,
+    /// Something was ready before and after the last operation.
+    pub(super) stayed_ready: bool,
     /// Answers to wildcard requests that match, since the queue was served.
     pub(super) passed_over: usize,
     /// It can still count expired messages that nobody has read.
     pub(super) may_hold_expired: bool,
+}
+
+/// A subscriber for all queues.
+pub(super) struct Watcher {
+    client: Client,
+    pub(super) subscribed_at: usize,
+    /// When it last got a NOTIFY for each queue.
+    pub(super) notified_at: Vec<Option<usize>>,
 }
 
 pub(super) struct World {
@@ -48,7 +63,9 @@ pub(super) struct World {
     pub(super) queues: Vec<QueueView>,
     pub(super) keys: Arc<[QueueKey]>,
     pub(super) workers: Vec<Worker>,
-    watcher: Option<Client>,
+    pub(super) watchers: VecDeque<Watcher>,
+    /// Routes of the RESERVEs that found nothing in this operation.
+    empty_answers: Vec<String>,
     pub(super) messages: BTreeMap<u32, Message>,
     next_session: u64,
     pub(super) operation: usize,
@@ -100,7 +117,8 @@ impl World {
             queues,
             keys,
             workers: Vec::new(),
-            watcher: None,
+            watchers: VecDeque::new(),
+            empty_answers: Vec::new(),
             messages: BTreeMap::new(),
             next_session: 1,
             operation: 0,
@@ -118,7 +136,7 @@ impl World {
             let started = Instant::now();
             self.operate();
             self.slowest = self.slowest.max(started.elapsed());
-            if operation % 40 == 0 {
+            if operation % self.plan.rest_after == 0 {
                 self.check_at_rest();
             }
         }
@@ -162,17 +180,35 @@ impl World {
         for _ in 0..WORKERS {
             self.add_worker();
         }
-        let watcher = self.new_client();
-        self.bench()
-            .send(&watcher, SUBSCRIBE, encode_queue_watch("queue://acme/*/*"));
-        self.watcher = Some(watcher);
-        // Every queue with ready messages is news to the new subscriber, and
-        // the turns start again.
+        self.watchers.clear();
+        self.empty_answers.clear();
+        self.add_watcher();
+        // The turns start again.
         for queue in &mut self.queues {
-            queue.empty_at = self.operation;
-            queue.notified_at = None;
             queue.passed_over = 0;
         }
+    }
+
+    pub(super) fn family_is_closed(&self) -> bool {
+        let bench = self.bench();
+        bench.sink.inspect_family_for_tests(bench.family, |state| {
+            state.actor_registry.availability.closed.is_whole_family()
+        })
+    }
+
+    /// Every queue with ready messages is news to a new subscriber.
+    pub(super) fn add_watcher(&mut self) {
+        if self.watchers.len() == WATCHERS {
+            self.watchers.pop_front();
+        }
+        let client = self.new_client();
+        self.bench()
+            .send(&client, SUBSCRIBE, encode_queue_watch("queue://acme/*/*"));
+        self.watchers.push_back(Watcher {
+            client,
+            subscribed_at: self.operation,
+            notified_at: vec![None; self.queues.len()],
+        });
     }
 
     /// Stop the broker without a warning and start it on the same storage.
@@ -191,7 +227,7 @@ impl World {
         let from = Instant::now();
         for message in self.messages.values_mut() {
             if message.lease().is_some_and(&ended) {
-                message.state = State::Ready { from };
+                message.state = State::ready_at(from);
             }
         }
     }
@@ -202,6 +238,8 @@ impl World {
             client,
             wildcard: self.plan.overloaded || self.random.percent(50),
             unanswered: 0,
+            one_at_a_time: self.random.percent(50),
+            selector: String::new(),
             unread: Vec::new(),
         });
     }
@@ -267,13 +305,32 @@ impl World {
                 self.receive(worker, frame);
             }
         }
-        let notifications = self.watcher.as_ref().expect("watcher").notified_routes();
-        for route in notifications {
-            self.note(format!("NOTIFY {route}"));
-            let queue = self.queue_of(&route);
-            self.queues[queue].notified_at = Some(self.operation);
+        for watcher in 0..self.watchers.len() {
+            for route in self.watchers[watcher].client.notified_routes() {
+                let queue = self.queue_of(&route);
+                let notified_at = &mut self.watchers[watcher].notified_at[queue];
+                *notified_at = Some(self.operation);
+            }
         }
         self.look_at_ready_counts();
+        for selector in std::mem::take(&mut self.empty_answers) {
+            self.check_empty_answer(&selector);
+        }
+    }
+
+    /// Workers stop at an empty answer, so no matching queue may have had a
+    /// message all the time.
+    fn check_empty_answer(&self, selector: &str) {
+        let pattern = fitz_core::runtime::matcher::Pattern::new(selector);
+        let missed = self.queues.iter().find(|queue| {
+            queue.stayed_ready && !queue.may_hold_expired && pattern.matches_str(&queue.route)
+        });
+        if let Some(queue) = missed {
+            self.fail(&format!(
+                "RESERVE of {selector} found nothing, but {} has a message",
+                queue.route
+            ));
+        }
     }
 
     pub(super) fn queue_of(&self, route: &str) -> usize {
@@ -295,7 +352,13 @@ impl World {
             self.note(format!("session {session} got {answer:?}"));
             return HashSet::new();
         }
-        decode_reserved(frame, self.workers[worker].wildcard)
+        let reserved = decode_reserved(frame, self.workers[worker].wildcard);
+        if reserved.is_empty() && self.workers[worker].one_at_a_time {
+            let selector = self.workers[worker].selector.clone();
+            self.note(format!("session {session} got nothing from {selector}"));
+            self.empty_answers.push(selector);
+        }
+        reserved
             .into_iter()
             .map(|reserved| self.deliver(session, &reserved))
             .collect()
@@ -362,6 +425,7 @@ impl World {
                     .collect::<Vec<_>>()
             });
         for (queue, ready) in self.queues.iter_mut().zip(ready) {
+            queue.stayed_ready = queue.ready > 0 && ready > 0;
             queue.ready = ready;
             if ready == 0 {
                 queue.empty_at = self.operation;

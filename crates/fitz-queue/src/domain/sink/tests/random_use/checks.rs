@@ -8,20 +8,15 @@ use crate::domain::sink::model::ReserveSelector;
 use crate::domain::{MessageId, QueueActorLiveCounts};
 use std::collections::HashSet;
 
-/// The delay of a NACK applies or not when its commit was not confirmed.
-const TIME_TO_RECOVER: Duration = Duration::from_secs(20);
+const TIME_TO_ANSWER: Duration = Duration::from_secs(20);
 
 impl World {
     pub(super) fn check_at_rest(&mut self) {
         self.operation += 1;
         self.note("compare");
         self.late_writes().recover();
-        let deadline = Instant::now() + TIME_TO_RECOVER;
-        while let Err(problem) = self.compare() {
-            if !self.plan.unconfirmed_commits || Instant::now() >= deadline {
-                self.fail(&problem);
-            }
-            std::thread::sleep(Duration::from_millis(200));
+        if let Err(problem) = self.compare() {
+            self.fail(&problem);
         }
     }
 
@@ -70,16 +65,18 @@ impl World {
     }
 
     fn find_missing_notification(&self) -> Result<(), String> {
-        let missing = self
-            .queues
-            .iter()
-            .find(|queue| queue.ready > 0 && queue.notified_at < Some(queue.empty_at));
-        missing.map_or(Ok(()), |queue| {
-            Err(format!(
-                "{} is ready again without a NOTIFY since operation {}",
-                queue.route, queue.empty_at
-            ))
-        })
+        for watcher in &self.watchers {
+            for (queue, notified_at) in self.queues.iter().zip(&watcher.notified_at) {
+                let news_since = queue.empty_at.max(watcher.subscribed_at);
+                if queue.ready > 0 && *notified_at < Some(news_since) {
+                    return Err(format!(
+                        "the subscriber of operation {} was not told about {} since operation {}",
+                        watcher.subscribed_at, queue.route, queue.empty_at
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Take every message that is left, and compare them with the model.
@@ -151,7 +148,7 @@ impl World {
             let mut answers = worker.frames();
             let asked = Instant::now();
             while answers.is_empty() {
-                if asked.elapsed() > TIME_TO_RECOVER {
+                if asked.elapsed() > TIME_TO_ANSWER {
                     self.fail("RESERVE got no answer");
                 }
                 self.bench().sweep(1);

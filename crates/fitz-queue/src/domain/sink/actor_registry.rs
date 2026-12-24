@@ -107,8 +107,7 @@ impl QueueActorRegistry {
         dedup_store: &Arc<DedupStore>,
         operation: impl FnOnce(&mut QueueActor) -> R,
     ) -> Result<R, QueueAccessError> {
-        let closed = &self.availability.closed;
-        if closed.is_whole_family() || (closed.contains(key) && !self.is_warm(key)) {
+        if self.is_family_closed() || (self.is_closed(key) && !self.is_warm(key)) {
             return Err(QueueAccessError::Unsettled);
         }
         if let Some(mut actor) = self.get_mut(key) {
@@ -163,6 +162,9 @@ impl QueueActorRegistry {
 
     /// Read the closed queues again whose unconfirmed writes storage has
     /// settled, and open them. Returns whether there were any.
+    ///
+    /// Requests did not find these queues while they were closed. Their
+    /// messages therefore count as new, for waiting workers and all subscribers.
     pub(super) fn open_settled(
         &mut self,
         now: Instant,
@@ -201,6 +203,7 @@ impl QueueActorRegistry {
             if let Some(mut warm) = self.get_mut(key) {
                 actor.adopt_leases(&warm.actor);
                 warm.actor = actor;
+                warm.announced = false;
             }
             return Ok(());
         }
@@ -209,6 +212,10 @@ impl QueueActorRegistry {
         if let Some((key, mut stored)) = self.stored.remove_entry(key) {
             self.availability
                 .list_stored(&key, &mut stored.listing, &stored.summary);
+            stored.announced = false;
+            let counts = stored.summary.counts;
+            self.availability
+                .arrive(&key, counts, &mut stored.announced);
             self.stored.insert(key, stored);
         }
         Ok(())
@@ -312,22 +319,13 @@ impl QueueActorRegistry {
         self.idle_sweep_keys.push_back(key);
     }
 
-    /// Queues that are due at `now`, longest due first. Each is listed again
-    /// when it is visited.
-    pub(super) fn take_due(&mut self, now: Instant, limit: usize) -> Vec<Arc<QueueKey>> {
-        let mut due = Vec::new();
-        while due.len() < limit {
-            let Some(key) = self.availability.next_due(now) else {
-                break;
-            };
-            if let Some(warm) = self.actors.get_mut(&key) {
-                self.availability.unlist_due(&key, &mut warm.listing);
-            } else if let Some(stored) = self.stored.get_mut(&key) {
-                self.availability.unlist_due(&key, &mut stored.listing);
-            }
-            due.push(key);
+    /// Take a due queue off the list. Its visit lists it again if necessary.
+    pub(super) fn unlist_due(&mut self, key: &Arc<QueueKey>) {
+        if let Some(warm) = self.actors.get_mut(key) {
+            self.availability.unlist_due(key, &mut warm.listing);
+        } else if let Some(stored) = self.stored.get_mut(key) {
+            self.availability.unlist_due(key, &mut stored.listing);
         }
-        due
     }
 
     #[cfg(test)]
@@ -347,6 +345,10 @@ impl QueueActorRegistry {
         if let Some(warm) = self.actors.get_mut(key) {
             warm.announced &= !warm.actor.is_rechecking_ready_head();
         }
+    }
+
+    pub(super) fn is_family_closed(&self) -> bool {
+        self.availability.closed.is_whole_family()
     }
 
     pub(super) fn is_closed(&self, key: &QueueKey) -> bool {

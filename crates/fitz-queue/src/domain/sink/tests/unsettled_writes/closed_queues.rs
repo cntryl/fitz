@@ -181,6 +181,23 @@ fn should_not_end_a_wait_with_an_empty_answer_while_a_queue_is_closed() {
     assert_eq!(codes, [BUSY; 2]);
 }
 
+/// Earlier subscribers knew about the message already.
+#[test]
+fn should_notify_a_subscriber_that_came_while_the_queue_was_closed() {
+    // Arrange
+    let (bench, _client) = closed_bench();
+    let subscriber = bench.client(3);
+    bench.call(&subscriber, SUBSCRIBE, encode_queue_watch(ANY));
+    let while_closed = subscriber.notified_routes();
+
+    // Act
+    bench.settle();
+
+    // Assert
+    assert_eq!(while_closed, [""; 0]);
+    assert_eq!(subscriber.notified_routes(), [ROUTE]);
+}
+
 #[test]
 fn should_keep_a_closed_queue_in_memory() {
     // Arrange

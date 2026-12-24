@@ -158,7 +158,9 @@ impl QueueFamilyState {
     /// workers stop at an empty answer.
     pub(super) fn empty_reserve_response(&self, selector: &ReserveSelector) -> QueueResponse {
         let mut closed = self.actor_registry.availability.closed.keys();
-        if closed.any(|key| selector.matches(key, &queue_route(key))) {
+        if self.actor_registry.is_family_closed()
+            || closed.any(|key| selector.matches(key, &queue_route(key)))
+        {
             return QueueResponse::Unsettled;
         }
         selector.empty_response()

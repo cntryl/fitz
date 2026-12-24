@@ -65,7 +65,8 @@ pub(super) struct PendingQueueReserve {
     pub(super) request_started: Option<Instant>,
     pub(super) request: ReserveRequest,
     pub(super) deadline: Instant,
-    /// The wildcard scan stopped at its limit and has to go on.
+    /// It has not looked at all of its queues. The wildcard scan stopped at its
+    /// limit, or the family was closed.
     pub(super) scan_unfinished: bool,
     /// The client asked to wait. Without a wait, the request is only kept
     /// until its scan ends.

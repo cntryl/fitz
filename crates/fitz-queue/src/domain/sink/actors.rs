@@ -259,13 +259,20 @@ impl QueueFamilyState {
     }
 
     /// Open the queues again whose unconfirmed writes storage has settled.
+    ///
+    /// This is the only place where a closed family opens. What happened in
+    /// its other queues meanwhile did not reach the workers that wait.
     fn open_settled_queues(&mut self, now: Instant) {
+        let family_was_closed = self.actor_registry.is_family_closed();
         let opened = self
             .actor_registry
             .open_settled(now, &self.store, &self.dedup_store);
         if opened {
             // The late writes landed without being counted.
             self.mark_operation_dirty();
+        }
+        if family_was_closed && !self.actor_registry.is_family_closed() {
+            self.reservation_book.restart_scans();
         }
     }
 
@@ -286,7 +293,9 @@ impl QueueFamilyState {
             .actor_registry
             .take_idle_sweep_batch(QUEUE_IDLE_SWEEP_BATCH_SIZE);
         for key in sweep_keys {
-            if self.actor_registry.is_warm(&key) && self.run_due_work(&key) {
+            if self.actor_registry.is_family_closed() {
+                self.actor_registry.requeue_idle_key(key);
+            } else if self.actor_registry.is_warm(&key) && self.run_due_work(&key) {
                 self.evict_if_idle(key, now);
             }
         }
@@ -294,12 +303,16 @@ impl QueueFamilyState {
     }
 
     /// Return due messages of the queues that waited longest, loading those
-    /// that are only stored.
+    /// that are only stored. The visit of one queue can close the family. The
+    /// others stay due then.
     pub(super) fn run_due_queues(&mut self, now: Instant, limit: usize) {
-        if self.actor_registry.availability.closed.is_whole_family() {
-            return;
-        }
-        for key in self.actor_registry.take_due(now, limit) {
+        let due = self.actor_registry.availability.due(now);
+        let due: Vec<_> = due.take(limit).cloned().collect();
+        for key in due {
+            if self.actor_registry.is_family_closed() {
+                return;
+            }
+            self.actor_registry.unlist_due(&key);
             self.run_due_work(&key);
         }
     }

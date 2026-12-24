@@ -56,6 +56,13 @@ impl ReservationBook {
         self.pending_reserves.append(pending);
     }
 
+    /// Let every waiting request look at all of its queues again.
+    pub(super) fn restart_scans(&mut self) {
+        for pending in &mut self.pending_reserves {
+            pending.scan_unfinished = true;
+        }
+    }
+
     pub(super) fn remove_session(&mut self, session_id: u64) {
         self.pending_reserves
             .retain(|pending| pending.meta.session_id != session_id);

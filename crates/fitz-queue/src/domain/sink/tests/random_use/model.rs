@@ -44,13 +44,20 @@ pub(super) struct Message {
 
 #[derive(Debug, Clone)]
 pub(super) enum State {
-    /// Not delivered before `from`.
+    /// Not delivered before `from`, and certainly there after `latest`.
     Ready {
         from: Instant,
+        latest: Instant,
     },
     Leased(Lease),
     /// Completed, or never accepted.
     Gone,
+}
+
+impl State {
+    pub(super) fn ready_at(from: Instant) -> Self {
+        Self::Ready { from, latest: from }
+    }
 }
 
 /// The answer to a request that changes a message.
@@ -89,7 +96,7 @@ impl Message {
 
     fn deliverable_from(&self) -> Option<Instant> {
         match &self.state {
-            State::Ready { from } => Some(*from),
+            State::Ready { from, .. } => Some(*from),
             State::Leased(lease) => Some(lease.ends),
             State::Gone => None,
         }
@@ -108,10 +115,15 @@ impl Message {
         ended: Instant,
         slack: Duration,
     ) -> Availability {
+        let certain_from = match &self.state {
+            State::Ready { latest, .. } => Some(*latest),
+            State::Leased(lease) => Some(lease.ends),
+            State::Gone => None,
+        };
+        let is_certain =
+            !self.uncertain && certain_from.is_some_and(|at| at + slack + ROUNDING < started);
         match self.deliverable_from() {
-            Some(from) if !self.uncertain && from + slack + ROUNDING < started => {
-                Availability::Ready
-            }
+            _ if is_certain => Availability::Ready,
             Some(from) if from <= ended + ROUNDING => Availability::Unclear,
             Some(_) | None => Availability::Unavailable,
         }

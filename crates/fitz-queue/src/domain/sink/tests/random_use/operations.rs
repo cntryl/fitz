@@ -17,19 +17,6 @@ const PATTERNS: [&str; 4] = [
 /// The largest body that every RESERVE can return for the routes used here.
 const LARGEST_BODY: usize = 1_900;
 
-/// A clock that is two hours behind.
-struct EarlierClock;
-
-impl fitz_core::runtime::clock::Clock for EarlierClock {
-    fn now_instant(&self) -> Instant {
-        Instant::now()
-    }
-
-    fn now_epoch_ms(&self) -> u64 {
-        fitz_core::runtime::clock::SystemClock.now_epoch_ms() - 2 * 60 * 60 * 1_000
-    }
-}
-
 /// A leased message, and the worker that has it.
 struct Held {
     number: u32,
@@ -68,7 +55,11 @@ impl World {
                 self.note("sweep");
                 self.bench().sweep(1);
             }
-            96..99 => self.store_expired_messages(queue),
+            96..98 => self.store_expired_messages(queue),
+            98 => {
+                self.note("a new subscriber");
+                self.add_watcher();
+            }
             _ => {
                 if self.random.percent(40) {
                     self.note("restart");
@@ -82,7 +73,17 @@ impl World {
     /// Leave commits unconfirmed. They are applied now, later or never.
     fn disturb_storage(&mut self) {
         let writes = self.late_writes();
-        let what = match self.random.below(100) {
+        let choice = if self.plan.long_closures && self.random.percent(96) {
+            // Nothing but this happens to storage most of the time.
+            if self.random.percent(3) {
+                10
+            } else {
+                99
+            }
+        } else {
+            self.random.below(100)
+        };
+        let what = match choice {
             0..4 => {
                 writes.lose_next_answer();
                 "the next commit is applied, but not confirmed"
@@ -155,7 +156,7 @@ impl World {
         let from = Instant::now() + Duration::from_secs(delay);
         let answer = self.call(worker, ENQUEUE, request);
         let state = match answer {
-            Answer::Accepted | Answer::Unknown => State::Ready { from },
+            Answer::Accepted | Answer::Unknown => State::ready_at(from),
             Answer::Busy => State::Gone,
             Answer::Refused(code) => self.fail(&format!("ENQUEUE was refused with {code}")),
         };
@@ -172,6 +173,10 @@ impl World {
     }
 
     fn reserve(&mut self, worker: usize, queue: usize) {
+        self.collect();
+        if self.workers[worker].one_at_a_time && self.workers[worker].unanswered > 0 {
+            return;
+        }
         let wildcard = self.workers[worker].wildcard;
         let selector = if wildcard {
             PATTERNS[self.random.below(PATTERNS.len())].to_string()
@@ -179,16 +184,20 @@ impl World {
             self.queues[queue].route.clone()
         };
         let batch = 1 + u32::try_from(self.random.below(8)).expect("batch");
-        let waits = self.random.percent(60);
+        let wait = match self.random.below(10) {
+            0..4 => 0,
+            4..6 => 1,
+            _ => LEASE_SECONDS,
+        };
         self.note(format!(
-            "worker {worker} reserves up to {batch} from {selector}, waits: {waits}"
+            "worker {worker} reserves up to {batch} from {selector}, waits {wait} s"
         ));
-        let request = if waits {
-            encode_queue_reserve_wait(&selector, LEASE_SECONDS, batch, LEASE_SECONDS)
+        let request = if wait > 0 {
+            encode_queue_reserve_wait(&selector, LEASE_SECONDS, batch, wait)
         } else {
             encode_queue_reserve(&selector, LEASE_SECONDS, batch)
         };
-        self.collect();
+        self.workers[worker].selector.clone_from(&selector);
         let first_request = self.workers[worker].unanswered == 0;
         self.workers[worker].unanswered += 1;
         self.bench()
@@ -288,16 +297,16 @@ impl World {
         let Answer::Refused(code) = answer else {
             return;
         };
+        let is_valid = held.lease.ends > answered;
         let message = self.message_mut(held.number);
-        if message.uncertain {
+        if message.uncertain && is_valid {
             message.state = State::Gone;
             message.uncertain = false;
-        } else if held.lease.ends > answered {
+        } else if is_valid {
             self.fail(&format!("a valid lease was refused with {code}"));
         } else if current {
-            message.state = State::Ready {
-                from: held.lease.ends,
-            };
+            // This says nothing about an earlier COMPLETE without an answer.
+            message.state = State::ready_at(held.lease.ends);
         }
     }
 
@@ -317,14 +326,15 @@ impl World {
         if !self.still_leased(&held) {
             return;
         }
+        let latest = asked + Duration::from_secs(delay);
         let from = match answer {
-            Answer::Accepted => asked + Duration::from_secs(delay),
+            Answer::Accepted => latest,
             // The lease ends, but nobody knows whether the delay applies.
             Answer::Unknown => asked,
             Answer::Busy | Answer::Refused(_) => return,
         };
         let message = self.message_mut(held.number);
-        message.state = State::Ready { from };
+        message.state = State::Ready { from, latest };
         message.uncertain &= answer != Answer::Accepted;
     }
 
@@ -341,6 +351,7 @@ impl World {
         let answer = self.call(held.worker, EXTEND, request);
         self.check_refusal(&held, answer);
         let current = self.still_leased(&held);
+        let family_is_closed = answer == Answer::Busy && self.family_is_closed();
         let message = self.message_mut(held.number);
         match answer {
             Answer::Accepted if current => {
@@ -348,7 +359,7 @@ impl World {
             }
             Answer::Accepted | Answer::Refused(_) => {}
             // An earlier COMPLETE without confirmation can have removed it.
-            Answer::Busy if message.uncertain => {}
+            Answer::Busy if message.uncertain || family_is_closed => {}
             Answer::Busy | Answer::Unknown => self.fail("a closed queue refused EXTEND"),
         }
     }
@@ -408,9 +419,7 @@ impl World {
                     queue,
                     bytes: body.len(),
                     id: None,
-                    state: State::Ready {
-                        from: Instant::now(),
-                    },
+                    state: State::ready_at(Instant::now()),
                     uncertain: false,
                 },
             );
@@ -436,7 +445,7 @@ fn store_expired_messages(
             key.family,
             key.clone(),
             store.clone(),
-            Box::new(EarlierClock),
+            Box::new(LateClock(Duration::from_hours(2))),
             None,
             state.dedup_store.clone(),
         )

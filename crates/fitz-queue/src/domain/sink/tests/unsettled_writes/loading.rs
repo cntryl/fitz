@@ -1,6 +1,7 @@
 //! Loading a queue can write its index again, and that can go unconfirmed.
 
 use super::super::client_bench::*;
+use super::super::*;
 use super::broker::*;
 
 /// A broker on a stored queue whose index is gone.
@@ -47,4 +48,39 @@ fn should_offer_a_queue_again_after_its_new_index_was_settled() {
     // Assert
     assert_eq!(while_closed, Err(BUSY));
     assert_eq!(bodies(&afterwards), ["first"]);
+}
+
+#[test]
+fn should_answer_a_worker_that_waits_for_a_queue_that_closed_while_loading() {
+    // Arrange
+    let delivered = [ROUTE, ANY].map(|selector| {
+        let (bench, client) = bench_without_index(&["first"]);
+        bench.delay_next_commit();
+        bench.wait_for_job(&client, selector, 300);
+
+        // Act
+        bench.settle();
+        bench.sweep(1);
+        let answer = client.frames().first().map(|it| jobs(it, selector == ANY));
+        answer.map(|jobs| bodies(&jobs).join(" "))
+    });
+
+    // Assert
+    assert_eq!(delivered, [(); 2].map(|()| Some("first".to_string())));
+}
+
+#[test]
+fn should_notify_a_subscriber_that_came_while_a_queue_without_an_actor_was_closed() {
+    // Arrange
+    let (bench, client) = bench_without_index(&["first"]);
+    let subscriber = bench.client(4);
+    bench.delay_next_commit();
+    bench.reserve(&client, ROUTE).expect_err("busy");
+    bench.call(&subscriber, SUBSCRIBE, encode_queue_watch(ANY));
+
+    // Act
+    bench.settle();
+
+    // Assert
+    assert_eq!(subscriber.notified_routes(), [ROUTE]);
 }

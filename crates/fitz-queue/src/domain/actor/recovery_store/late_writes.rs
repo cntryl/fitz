@@ -11,6 +11,8 @@ pub(crate) struct LateWrites(Arc<Mutex<State>>);
 #[derive(Default)]
 struct State {
     next: Option<Unconfirmed>,
+    /// Commits that are confirmed before that one.
+    confirmed_before: usize,
     is_stuck: bool,
     queued: Vec<Transaction>,
     before_next: Option<Box<dyn FnOnce() + Send>>,
@@ -26,6 +28,12 @@ impl LateWrites {
     /// Queue the next commit and answer that its outcome is unknown.
     pub(crate) fn delay_next(&self) {
         self.0.lock().next = Some(Unconfirmed::Queued);
+    }
+
+    /// The same for the commit after `confirmed` others.
+    pub(crate) fn delay_after(&self, confirmed: usize) {
+        self.delay_next();
+        self.0.lock().confirmed_before = confirmed;
     }
 
     /// Apply the next commit and answer that its outcome is unknown.
@@ -49,6 +57,7 @@ impl LateWrites {
         let mut state = self.0.lock();
         state.is_stuck = false;
         state.next = None;
+        state.confirmed_before = 0;
     }
 
     pub(crate) fn queued(&self) -> usize {
@@ -73,6 +82,10 @@ impl LateWrites {
         let mut state = self.0.lock();
         if let Some(action) = state.before_next.take() {
             action();
+        }
+        if state.confirmed_before > 0 && !state.is_stuck {
+            state.confirmed_before -= 1;
+            return Ok(transaction);
         }
         match state.next.take() {
             _ if state.is_stuck => state.queued.push(transaction),
