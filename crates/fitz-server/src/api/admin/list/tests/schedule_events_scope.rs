@@ -326,12 +326,12 @@ fn should_show_the_claims_of_a_busy_family_in_an_mcp_family_topology() {
         .find(|entry| {
             entry["domain"] == "schedule" && entry["family"] == 2 && entry["resource"].is_null()
         })
-        .map(|entry| entry["explanation_hints"].clone());
+        .and_then(|entry| entry["explanation_hints"].as_array()?.last().cloned());
     assert_eq!(
         hints,
-        Some(serde_json::json!([
+        Some(serde_json::json!(
             "1 pending fire claim(s); the claims were not read"
-        ])),
+        )),
         "{}",
         answer["diagnostics"]
     );

@@ -243,6 +243,11 @@ fn should_bound_global_topology_projection_snapshot() {
 fn should_name_a_recent_schedule_failure_next_to_the_lane_it_marks() {
     // Arrange
     let runtime = Runtime::with_test_domains_for_tests();
+    // Other tests raise the process-wide counters, such as the Schedule request
+    // latency. Only what grows from here on is recent.
+    *runtime.pressure_history.lock() =
+        crate::api::admin::troubleshooting::PressureHistory::without_samples();
+    runtime.observe_pressure(std::time::Instant::now());
     // The Schedule domain counts an event of another family as a notify failure.
     runtime
         .router()
