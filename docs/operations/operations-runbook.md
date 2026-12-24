@@ -11,6 +11,12 @@ and rollback. Operators validate these procedures in their own environment.
 4. Confirm Prometheus ingestion from the dedicated `FITZ_METRICS_BIND_ADDR:FITZ_METRICS_PORT/metrics` listener; use `/api/v1/{family}/metrics` for authenticated operator JSON.
 5. Validate one authenticated client round trip on `/ws`.
 
+Keep the host clock synchronized. Schedule fire times come from it, and a start
+with a wrong clock stores wrong ones. After correcting a clock that ran more
+than five minutes ahead, restart the broker: the start moves such fire times
+back and logs how many. A running broker does not do this by itself, so until
+the restart those schedules stay silent.
+
 ## Steady-State Signals
 
 - No sustained growth in delivery failures.
@@ -32,6 +38,60 @@ See [observability.md](observability.md) for instrumentation details.
 3. If impact is isolated to one realm, apply realm-scoped mitigation.
 4. If impact is global, reduce load and start controlled rollback.
 5. Record timeline and root cause data for postmortem.
+
+## Repair Damaged Schedule Definitions
+
+The broker does not start while a stored Schedule definition has no body row:
+
+```text
+missing schedule body row for persisted definition: schedule://acme/jobs/nightly/run
+```
+
+Brokers up to 0.5.4 could lose that row when a client cancelled a route with
+an extra leading slash, or when a cancel timed out and was applied late. The row
+held the cron expression and the payload, so the schedule cannot be restored.
+Remove it and create it again.
+
+1. Stop the broker, and keep it stopped. In Kubernetes, scale the workload to
+   zero so that the failing broker does not restart. Take a backup if you want
+   to keep the damaged store.
+2. Run the broker's image or binary with the same `FITZ_*` environment, storage
+   volume and credentials, and the argument `repair-schedules`:
+
+   ```sh
+   fitz repair-schedules
+   ```
+
+   This lists the damaged definitions of every configured route family with
+   their last fire and number of executions. It changes no schedule. Check that
+   the number of definitions with a body is what you expect, which shows that the
+   command opened the right store.
+3. Keep the list, then remove the definitions:
+
+   ```sh
+   fitz repair-schedules --apply
+   ```
+
+   This prints the same list and a `removed:` line for each definition once its
+   removal is durable. It checks again that the body is missing before it
+   removes a definition, and does not touch any that has one. If it fails
+   partway, run it again.
+
+   `outcome unknown:` means that storage did not confirm the removal of that
+   route, so it may or may not have happened. The command stops there with an
+   error. Run it again: if it no longer lists the route, the definition was
+   removed. Keep the route on your list of schedules to create again.
+4. Start the broker, and have the owners of the listed routes create their
+   schedules again.
+
+The command needs the storage writer lease. While another broker holds it, the
+command waits and logs a warning; it never takes the lease over, even when a
+writer generation is configured. An occurrence of a removed definition that was
+already due when the broker stopped is still delivered once after the start.
+Rows that cannot be decoded are not repaired: the command stops with an error
+that names the problem, and the store has to be restored from a backup. The
+command looks for missing bodies only. The broker checks the rest when it starts,
+for example that it can parse every stored cron expression.
 
 ## Planned Maintenance
 

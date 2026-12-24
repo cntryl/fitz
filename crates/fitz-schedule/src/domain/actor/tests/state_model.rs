@@ -62,7 +62,7 @@ proptest! {
             match operation {
                 Operation::Create(slot, payload) => {
                     let route = route(slot);
-                    actor.create_schedule_at(route.clone(), "* * * * *".into(), Bytes::from(vec![payload]), clock.now_instant()).expect("create");
+                    actor.create_schedule_at(route.clone(), "* * * * *".into(), Bytes::from(vec![payload]), clock.now_epoch_ms()).expect("create");
                     if definitions.get(&route).is_none_or(|old| old.payload != payload) {
                         definitions.insert(route, Definition { payload, due: now / 60_000 * 60_000 + 60_000 });
                     }
@@ -86,7 +86,7 @@ proptest! {
                             definition.due = now / 60_000 * 60_000 + 60_000;
                         }
                     }
-                    let mut actual = actor.collect_due_occurrences_for_publish_at(clock.now_instant());
+                    let mut actual = actor.collect_due_occurrences_for_publish_at(clock.now_epoch_ms());
                     actual.sort();
                     expected.sort();
                     prop_assert_eq!(actual, expected, "due scan must skip missed intervals without losing retained claims");
@@ -94,13 +94,12 @@ proptest! {
                 Operation::Ack(slot) => {
                     let key = pending.keys().find(|(_, claim_route)| claim_route == &route(slot)).cloned();
                     if let Some(key) = key {
-                        prop_assert_eq!(actor.ack_pending_fire_claims(std::slice::from_ref(&key)).expect("ack").0, 1);
+                        prop_assert_eq!(actor.ack_pending_fire_claims(&[(key.0, key.1.as_str().into())]).expect("ack").0, 1);
                         pending.remove(&key);
                     }
                 }
                 Operation::Recreate => {
                     actor = new_actor(engine.clone(), clock.clone());
-                    actor.preload_from_store_at(clock.now_instant(), model::OverdueLoad::SkipForward).expect("reconstruct from retained engine");
                     for definition in definitions.values_mut() {
                         if definition.due <= now { definition.due = now / 60_000 * 60_000 + 60_000; }
                     }
@@ -114,13 +113,13 @@ proptest! {
             // Assert
             prop_assert_eq!(actor.schedule_count(), definitions.len(), "after {:?}", operation);
             for (route, expected) in &definitions {
-                let actual = actor.schedules.get(route).expect("model definition");
-                prop_assert_eq!(actual.payload.as_ref(), &[expected.payload]);
+                let actual = actor.schedules.get(route.as_str()).expect("model definition");
+                prop_assert_eq!(actual.entry.payload.as_ref(), &[expected.payload]);
                 prop_assert_eq!(actual.next_fire_ms, expected.due);
             }
-            let actual: BTreeMap<_, _> = actor.pending_claimed_occurrences_for_publish().into_iter().map(|claim| ((claim.fire_ms, claim.route), claim.payload[0])).collect();
+            let actual: BTreeMap<_, _> = actor.pending_claimed_occurrences_for_publish().into_iter().map(|claim| ((claim.fire_ms, claim.route.to_string()), claim.payload[0])).collect();
             prop_assert_eq!(&actual, &pending, "after {:?}", operation);
-            let persisted: BTreeMap<_, _> = actor.store.load_pending_fire_claims(1).expect("persisted claims").into_iter().map(|claim| ((claim.fire_ms, claim.route), claim.payload[0])).collect();
+            let persisted: BTreeMap<_, _> = actor.store.load_pending_fire_claims(1).expect("persisted claims").into_iter().map(|claim| ((claim.fire_ms, claim.route.to_string()), claim.payload[0])).collect();
             prop_assert_eq!(&persisted, &pending, "persisted claims after {:?}", operation);
         }
     }

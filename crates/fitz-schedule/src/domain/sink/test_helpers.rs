@@ -1,3 +1,4 @@
+use super::delivery_strategy::RoundRobinCursor;
 use super::model::{
     ScheduleDomain, ScheduleDomainCommand, ScheduleFamilyState, ScheduleSubscriptionSet,
 };
@@ -107,22 +108,20 @@ impl ScheduleDomain {
         &self,
         family: RouteFamily,
         route: &str,
-    ) -> Option<usize> {
+    ) -> Option<RoundRobinCursor> {
         let route = route.to_string();
         self.read_family_for_tests(family, move |core| {
-            core.subscriptions.round_robin_cursors.get(&route).copied()
+            core.subscriptions.round_robin_cursors.get(&route).cloned()
         })
     }
 
-    pub(super) fn set_round_robin_cursor_for_tests(
-        &self,
-        family: RouteFamily,
-        route: &str,
-        cursor: usize,
-    ) {
+    /// Give the next single delivery of `route` to its first subscriber.
+    pub(super) fn reset_round_robin_cursor_for_tests(&self, family: RouteFamily, route: &str) {
         let route = route.to_string();
         self.inspect_family_for_tests(family, move |core| {
-            core.subscriptions.round_robin_cursors.insert(route, cursor);
+            core.subscriptions
+                .round_robin_cursors
+                .insert(route, RoundRobinCursor::default());
         });
     }
 
@@ -156,7 +155,10 @@ impl ScheduleDomain {
             core.pending_ack_retries
                 .entry(family_id)
                 .or_default()
-                .insert((fire_id, route), super::model::PendingFireState::HandedOff);
+                .insert(
+                    (fire_id, route.into()),
+                    super::model::PendingFireState::HandedOff,
+                );
         });
     }
 }
