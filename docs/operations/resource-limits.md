@@ -28,6 +28,22 @@ report broker-wide totals for each domain. They are not per-session values.
 the first time the broker-wide high-water mark reaches each value. These
 counters only observe; they do not enforce any limit.
 
+### Memory for single delivery
+
+A schedule with single delivery remembers the turns of its matching
+subscriptions, so that each of them gets its turn. This takes about 16 bytes for
+each matching subscription, in every such schedule that fires, until its
+subscribers leave. No limit applies to it.
+
+| Schedules with single delivery | Matching subscriptions | Memory |
+| --- | --- | --- |
+| 10,000 | 100 | about 16 MB |
+| 100,000 | 100 | about 160 MB |
+| 100,000 | 1,000 | about 1.6 GB |
+
+If you need very many of both, use narrower subscription patterns, so that each
+schedule matches fewer subscriptions.
+
 ## Transport byte admission
 
 TCP and WebSocket share one frame-byte budget across their listeners. Each
