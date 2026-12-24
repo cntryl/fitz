@@ -21,6 +21,16 @@ pub fn is_memory_admission_rejection(error: &cntryl_midge::MidgeError, family: u
             || detail == "memtable memory is held by retired generations")
 }
 
+/// Whether Midge refused a transaction for being larger than recovery could replay
+/// with the engine's memory budget. The same transaction is always refused, and
+/// smaller ones are not. Only cloud mode has this limit.
+#[must_use]
+pub fn is_transaction_size_rejection(error: &cntryl_midge::MidgeError) -> bool {
+    matches!(error, cntryl_midge::MidgeError::ResourceLimit(detail)
+        if detail.starts_with("transaction needs ")
+            && detail.contains(" WAL replay bytes; recovery replays at most "))
+}
+
 /// Whether Midge refused a commit, so that none of its writes can ever apply.
 ///
 /// Midge reports every failure after a commit may have reached its log as
@@ -117,6 +127,44 @@ mod tests {
         // Assert
         assert!(is_memory_admission_rejection(&rejection, 2), "{rejection}");
         assert!(rows.next().is_some(), "the scan outlives the rejection");
+    }
+
+    #[test]
+    fn should_recognize_the_real_midge_transaction_size_rejection() {
+        // Arrange: this budget replays at most 1 MiB per transaction.
+        let directory = tempfile::tempdir().expect("create Midge directory");
+        let options = OpenOptions::cloud_simulated(directory.path(), "bucket", "prefix")
+            .memory_budget(cntryl_midge::MemoryBudget::Bytes(16 * 1024 * 1024))
+            .build()
+            .expect("build Midge options");
+        let engine = Engine::open(options).expect("open Midge engine");
+        engine
+            .create_column_family("cf_1")
+            .expect("create column family");
+
+        // Act
+        let rejection = commit_row(&engine, 1, 2 * 1024 * 1024).expect_err("the row is too large");
+        let smaller = commit_row(&engine, 1, 256 * 1024);
+
+        // Assert
+        assert!(is_transaction_size_rejection(&rejection), "{rejection}");
+        assert!(is_commit_refusal(&rejection));
+        assert!(smaller.is_ok(), "{smaller:?}");
+    }
+
+    #[test]
+    fn should_not_take_passing_memory_pressure_for_the_transaction_size_limit() {
+        // Arrange
+        let pressure = cntryl_midge::MidgeError::ResourceLimit(
+            "pending memtable growth requires 9 bytes with 8 of 8 bytes already reserved"
+                .to_string(),
+        );
+
+        // Act
+        let matched = is_transaction_size_rejection(&pressure);
+
+        // Assert
+        assert!(!matched);
     }
 
     #[test]
