@@ -10,6 +10,19 @@ scheme, an extra leading `/`, and routes over 4,096 bytes. Update clients that
 send one of those forms before upgrading. See the
 [Lease route form](../clients/spec/lease.md) for the error codes.
 
+## Stream clients that follow an empty or caught-up stream
+
+A READ that finds nothing now names the offset before `from_offset` as the last
+examined one, so a client that resumes at the last offset plus one no longer
+skips the next event. The wire layout is unchanged and clients need no update
+before the broker is upgraded.
+
+One case stays with the client. An exact resource that is still empty answers
+`last_resource_offset=0`, because that field has no way to say "nothing yet".
+Update clients to keep the requested offset when an exact resource page has no
+`last_area_offset`. See the [client replay
+contract](../clients/spec/notice-stream.md#client-replay-and-follow-contract).
+
 ## Midge 0.11.0 to 0.11.2
 
 Stop the old broker cleanly and start the updated broker with the same storage

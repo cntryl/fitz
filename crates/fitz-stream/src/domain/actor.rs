@@ -461,15 +461,7 @@ impl StreamActor {
         if limit == 0 || from_offset >= self.next_resource_offset {
             return Ok(ReadResponse {
                 items: Vec::new(),
-                cursor: super::protocol::ReadCursor {
-                    last_resource_offset: from_offset,
-                    last_area_offset: None,
-                    last_realm_offset: None,
-                    last_global_offset: None,
-                    has_more: false,
-                    cursor_fingerprint: None,
-                    captured_watermark: None,
-                },
+                cursor: StreamStore::unread_resource_cursor(from_offset),
             });
         }
 

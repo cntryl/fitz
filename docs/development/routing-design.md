@@ -538,6 +538,13 @@ interchangeably. A zero-limit global read examines nothing, leaves
 `last_global_offset` absent, and binds its integrity token to the unchanged
 request offset so resuming the returned cursor cannot skip a record.
 
+A legacy-scope read that examines nothing, because it starts at the frontier or
+has a zero limit, names the offset before `from_offset` on its axis. Area and
+realm leave the axis absent at offset 0. `last_resource_offset` has no presence
+byte, so an exact resource page reports 0 there and the client recognizes it by
+the absent area offset. See the [client replay
+contract](../clients/spec/notice-stream.md#client-replay-and-follow-contract).
+
 ### 11.2 Global structured cursor and wire boundary
 
 The structured snapshot cursor is encoded only for selectors governed by the

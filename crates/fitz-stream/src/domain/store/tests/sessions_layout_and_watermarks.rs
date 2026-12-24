@@ -461,10 +461,10 @@ pub(super) fn should_return_empty_direct_store_reads_given_zero_limit_with_commi
     assert_eq!(resource_cursor.last_resource_offset, 0);
     assert!(area_items.is_empty());
     assert!(!area_cursor.has_more);
-    assert_eq!(area_cursor.last_area_offset, Some(0));
+    assert_eq!(area_cursor.last_area_offset, None);
     assert!(realm_items.is_empty());
     assert!(!realm_cursor.has_more);
-    assert_eq!(realm_cursor.last_realm_offset, Some(0));
+    assert_eq!(realm_cursor.last_realm_offset, None);
 }
 
 #[test]

@@ -704,6 +704,26 @@ offset derived from the selector's cursor axis, and `caughtUp`. A client MUST
 NOT fabricate an offset when the applicable cursor axis is absent; it retains
 the requested offset.
 
+The next offset is the last examined offset on the selector's axis plus one. A
+READ that finds nothing at or after `from_offset`, or has a zero limit, examines
+nothing and does not move the client:
+
+- Area, realm, and global axes carry `from_offset - 1`. The axis is absent when
+  `from_offset` is 0.
+- `last_resource_offset` is always present on the wire, so an exact resource
+  read carries `from_offset - 1`, and 0 when `from_offset` is 0. That 0 also
+  names a page that examined offset 0. `last_area_offset` tells them apart: the
+  broker sets it whenever an exact resource page examined a record. **A client
+  MUST retain the requested offset when an exact resource page has no
+  `last_area_offset`.** Adding one to `last_resource_offset` there skips the
+  first event of a stream that was empty when it was read.
+
+Brokers through 0.5.4 returned `from_offset` itself on such pages, on the
+resource, area, and realm axes. The resource rule above is also correct for
+them. A client that must support them also retains the requested offset when an
+area or realm page has no items, has `has_more=false`, and names exactly
+`from_offset`. The `emptyPages` cases in the fixture list the expected values.
+
 Continuation fingerprint and captured watermark fields are protocol-private.
 Clients carry them automatically between global READ pages and do not expose
 them as application resume tokens. Two consecutive `has_more=true` responses

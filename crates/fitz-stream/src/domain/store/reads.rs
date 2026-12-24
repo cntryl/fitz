@@ -322,8 +322,9 @@ impl StreamStore {
             // re-requesting them. `checked_sub` is what keeps that claim
             // honest on an empty realm - there is no offset 0 to have covered
             // yet, and naming one would make the caller resume at 1 and miss
-            // the realm's first event for good.
-            let frontier = if from_offset < visible_end {
+            // the realm's first event for good. A zero limit examines nothing,
+            // so it keeps the caller's position.
+            let frontier = if limit > 0 && from_offset < visible_end {
                 visible_end.checked_sub(1)
             } else {
                 from_offset.checked_sub(1)
