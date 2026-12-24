@@ -13,14 +13,16 @@ vi.mock("@/features/search/search-query", () => ({
 async function mountSearch() {
   document.body.innerHTML = '<div id="app"></div>';
   window.history.pushState({}, "", "/");
-  const root = document.getElementById("app") as HTMLElement;
+  const root = document.querySelector("#app") as HTMLElement;
   await createSPA({
     root,
     registry: createRouteRegistry(() => {
       route("/", () => <InventorySearch domain="kv" realm="acme" text="or" />);
     }),
   });
-  await new Promise<void>((resolve) => queueMicrotask(() => resolve()));
+  await new Promise<void>((resolve) => {
+    queueMicrotask(() => resolve());
+  });
   return root;
 }
 

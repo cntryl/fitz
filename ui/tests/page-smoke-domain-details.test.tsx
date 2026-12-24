@@ -86,8 +86,8 @@ describe("admin domain detail smoke tests", () => {
     expect(resourceRoot.querySelector(".domain-summary-strip")).toBeNull();
     expect(resourceText).toContain("Pending");
     expect(
-      Array.from(resourceRoot.querySelectorAll('th[data-priority="secondary"]')).map((cell) =>
-        cell.getAttribute("data-column-id"),
+      Array.from(resourceRoot.querySelectorAll<HTMLElement>('th[data-priority="secondary"]')).map(
+        (cell) => cell.dataset.columnId,
       ),
     ).toEqual(["cron", "last-handoff"]);
     // Single-schedule detail and the run action stay on the operation tier.
@@ -424,9 +424,9 @@ describe("admin domain detail smoke tests", () => {
     expect(operations?.querySelectorAll('[data-slot="table-row"][data-row-key]')).toHaveLength(1);
     expect(root.querySelector("#rpc-operations-search")).toBeTruthy();
     expect(
-      Array.from(operations?.querySelectorAll('th[data-priority="secondary"]') ?? []).map((cell) =>
-        cell.getAttribute("data-column-id"),
-      ),
+      Array.from(
+        operations?.querySelectorAll<HTMLElement>('th[data-priority="secondary"]') ?? [],
+      ).map((cell) => cell.dataset.columnId),
     ).toEqual(["handled"]);
 
     root = await mountRoute(
@@ -528,7 +528,7 @@ describe("admin domain detail smoke tests", () => {
     expect(
       Array.from(
         table?.querySelectorAll('tbody td[data-column-id="route"] .domain-row-detail') ?? [],
-      ).map((cell) => cell.textContent?.replace(/\s+/g, " ").trim()),
+      ).map((cell) => cell.textContent?.replaceAll(/\s+/g, " ").trim()),
     ).toEqual(["Handled by live workers --", "Handled by live workers --"]);
     expect(root.querySelector(".domain-summary-strip")).toBeNull();
     expect(root.textContent).toContain("Matching registrations");

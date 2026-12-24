@@ -80,7 +80,7 @@ const emptyCollectionKeys = new Set([
 ]);
 
 function scenarioForFamily(family: number) {
-  return familyScenarios[family] ?? familyScenarios[2]!;
+  return familyScenarios[family] ?? familyScenarios[2];
 }
 
 function isDomain(value: unknown): value is Domain {
@@ -182,8 +182,8 @@ function looksLikeDiagnostic(value: Record<string, unknown>) {
 
 function transformString(value: string, key: string, family: number, state: MockDomainState) {
   const scoped = value
-    .replace(/\/api\/v1\/\d+\//g, `/api/v1/${family}/`)
-    .replace(/\/admin\/\d+\//g, `/admin/${family}/`);
+    .replaceAll(/\/api\/v1\/\d+\//g, `/api/v1/${family}/`)
+    .replaceAll(/\/admin\/\d+\//g, `/admin/${family}/`);
 
   if (key === "health") {
     return state === "healthy" ? "healthy" : state === "idle" ? "idle" : "pressure";
@@ -465,7 +465,7 @@ function metricsForScenario(body: Record<string, unknown>, scenario: FamilyScena
 
       return {
         ...sample,
-        labels: { ...((sample.labels ?? {}) as object), family: scenario.family.toString() },
+        labels: { ...(sample.labels ?? {}), family: scenario.family.toString() },
         value:
           typeof sample.value === "number" ? scaleNumber(sample.value, name, state) : sample.value,
       };

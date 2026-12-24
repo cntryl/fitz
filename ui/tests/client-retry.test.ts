@@ -97,7 +97,7 @@ describe("admin client retries", () => {
     const { queueService } = await import("@/features/queue/queue-service");
 
     // Act
-    await queueService.listDeadLetters(resourceRef).catch(() => undefined);
+    await queueService.listDeadLetters(resourceRef).catch(() => {});
 
     // Assert
     expect(broker).toHaveBeenCalledTimes(3);

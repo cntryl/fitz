@@ -27,7 +27,7 @@ async function mountLayout(path: string, routePath = path) {
   document.body.innerHTML = '<div id="app"></div>';
   window.history.pushState({}, "", path);
 
-  const root = document.getElementById("app");
+  const root = document.querySelector("#app");
   if (!root) {
     throw new Error("Missing test app root");
   }
@@ -39,7 +39,9 @@ async function mountLayout(path: string, routePath = path) {
     }),
   });
 
-  await new Promise<void>((resolve) => queueMicrotask(() => resolve()));
+  await new Promise<void>((resolve) => {
+    queueMicrotask(() => resolve());
+  });
   return root;
 }
 

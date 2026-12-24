@@ -36,7 +36,10 @@ describe("Vite mock API middleware", () => {
 
   afterAll(async () => {
     await new Promise<void>((resolve, reject) => {
-      server.close((error) => (error ? reject(error) : resolve()));
+      server.close((error) => {
+        if (error) reject(error);
+        else resolve();
+      });
     });
   });
 

@@ -395,14 +395,14 @@ test("loads Stream inventory only for the scope opened by the operator", async (
   await page.getByRole("link", { name: "stream://default/default" }).click();
   await expect(page.getByRole("link", { name: "stream://default/default/primary" })).toBeVisible();
   expect(requests).toHaveLength(3);
-  expect(Object.fromEntries(new URL(requests[2]!, "http://localhost").searchParams)).toEqual({
+  expect(Object.fromEntries(new URL(requests[2], "http://localhost").searchParams)).toEqual({
     realm: "default",
     area: "default",
   });
   await page.getByRole("button", { name: "Next page" }).click();
   await expect(page.getByRole("button", { name: "First page" })).toBeVisible();
   expect(requests).toHaveLength(4);
-  expect(new URL(requests[3]!, "http://localhost").searchParams.get("after")).toBe("primary");
+  expect(new URL(requests[3], "http://localhost").searchParams.get("after")).toBe("primary");
 
   await mockResourceDetailApis(page, "stream", {
     realm: "default",

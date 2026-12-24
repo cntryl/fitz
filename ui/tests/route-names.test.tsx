@@ -59,7 +59,7 @@ async function open(url: string, names: string[] = [], basePath?: string) {
     realms: [{ realm: "default", areas: [{ area: "ops", resources: names }] }],
   };
   rendered = await renderRoute({
-    container: document.getElementById("app")!,
+    container: document.querySelector("#app")!,
     dataRuntime: createDataRuntime(),
     registry: createRouteRegistry(
       () => {
@@ -118,7 +118,9 @@ describe("resource names from the URL", () => {
     follow(root, name);
 
     // Assert
-    await vi.waitFor(() => expect(requestedNames(requests)).toContain(name));
+    await vi.waitFor(() => {
+      expect(requestedNames(requests)).toContain(name);
+    });
     expect(new Set(requestedNames(requests))).toEqual(new Set([name]));
   });
 
@@ -127,15 +129,19 @@ describe("resource names from the URL", () => {
     const requests = stubBroker();
     const root = await open(listPath, ["jobs%2fx", "jobs%2Fx"]);
     follow(root, "jobs%2fx");
-    await vi.waitFor(() => expect(document.body.textContent).toContain("Inspect messages"));
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("Inspect messages");
+    });
     click(
       [...root.querySelectorAll("a")].find((anchor) => anchor.textContent === "Inspect messages")!,
     );
-    await vi.waitFor(() =>
-      expect(document.querySelector('button[aria-label="Purge message 7"]')).not.toBeNull(),
-    );
+    await vi.waitFor(() => {
+      expect(document.querySelector('button[aria-label="Purge message 7"]')).not.toBeNull();
+    });
     click(document.querySelector('button[aria-label="Purge message 7"]')!);
-    await vi.waitFor(() => expect(document.querySelector('[role="alertdialog"]')).not.toBeNull());
+    await vi.waitFor(() => {
+      expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+    });
 
     // Act
     click(
@@ -145,7 +151,9 @@ describe("resource names from the URL", () => {
     );
 
     // Assert
-    await vi.waitFor(() => expect(requestedNames(requests, "DELETE")).toEqual(["jobs%2fx"]));
+    await vi.waitFor(() => {
+      expect(requestedNames(requests, "DELETE")).toEqual(["jobs%2fx"]);
+    });
     expect(new Set(requestedNames(requests))).toEqual(new Set(["jobs%2fx"]));
   });
 
@@ -159,7 +167,9 @@ describe("resource names from the URL", () => {
       const root = await open(`${listPath}/${segment}`);
 
       // Assert
-      await vi.waitFor(() => expect(requestedNames(requests)).toContain(segment));
+      await vi.waitFor(() => {
+        expect(requestedNames(requests)).toContain(segment);
+      });
       expect(new Set(requestedNames(requests))).toEqual(new Set([segment]));
       expect(root.textContent).toContain(segment);
     },
@@ -177,7 +187,9 @@ describe("resource names from the URL", () => {
     await open(url, [], basePath);
 
     // Assert
-    await vi.waitFor(() => expect(requestedNames(requests)).toContain("a%2fb"));
+    await vi.waitFor(() => {
+      expect(requestedNames(requests)).toContain("a%2fb");
+    });
     expect(new Set(requestedNames(requests))).toEqual(new Set(["a%2fb"]));
   });
 });

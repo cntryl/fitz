@@ -49,7 +49,9 @@ describe("admin domain inventory smoke tests", () => {
     );
     expect(sort).toBeTruthy();
     click(sort!);
-    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    await new Promise<void>((resolve) => {
+      queueMicrotask(resolve);
+    });
     expect(
       Array.from(
         root

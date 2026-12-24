@@ -274,22 +274,26 @@ describe("admin page smoke tests", () => {
     if (filter) {
       const queueShortcut = Array.from(root.querySelectorAll("button")).find((button) =>
         button.textContent?.startsWith("Queue "),
-      ) as HTMLButtonElement | undefined;
+      );
 
       expect(queueShortcut).toBeTruthy();
       queueShortcut?.click();
-      await new Promise<void>((resolve) => queueMicrotask(() => resolve()));
+      await new Promise<void>((resolve) => {
+        queueMicrotask(() => resolve());
+      });
 
       expect(root.textContent).toContain("Showing 1 of 3 samples");
       expect(window.location.search).toBe("?q=queue");
 
       const clearShortcut = Array.from(root.querySelectorAll("button")).find(
         (button) => button.textContent === "Clear filters",
-      ) as HTMLButtonElement | undefined;
+      );
 
       expect(clearShortcut).toBeTruthy();
       clearShortcut?.click();
-      await new Promise<void>((resolve) => queueMicrotask(() => resolve()));
+      await new Promise<void>((resolve) => {
+        queueMicrotask(() => resolve());
+      });
 
       expect(root.textContent).toContain("Showing 3 of 3 samples");
       expect(window.location.search).toBe("");

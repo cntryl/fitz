@@ -50,7 +50,7 @@ async function mount(handler: RouteHandler, path = "/") {
   document.body.innerHTML = '<div id="app"></div>';
   window.history.pushState({}, "", path);
 
-  const root = document.getElementById("app");
+  const root = document.querySelector("#app");
   if (!root) {
     throw new Error("Missing test app root");
   }
@@ -66,7 +66,9 @@ async function mount(handler: RouteHandler, path = "/") {
     }),
   });
 
-  await new Promise<void>((resolve) => queueMicrotask(() => resolve()));
+  await new Promise<void>((resolve) => {
+    queueMicrotask(() => resolve());
+  });
   return root;
 }
 
@@ -435,7 +437,9 @@ describe("shared UI polish contracts", () => {
     ).toBe("page");
 
     click(routeFamilySelector!);
-    await new Promise<void>((resolve) => queueMicrotask(() => resolve()));
+    await new Promise<void>((resolve) => {
+      queueMicrotask(() => resolve());
+    });
 
     expect(document.body.textContent).toContain("Route Family 7");
 
@@ -446,7 +450,7 @@ describe("shared UI polish contracts", () => {
     cleanupApp("app");
     document.body.innerHTML = '<div id="app"></div>';
     window.history.pushState({}, "", "/admin/1/queue");
-    const root = document.getElementById("app");
+    const root = document.querySelector("#app");
 
     if (!root) throw new Error("Missing test app root");
 
@@ -464,23 +468,27 @@ describe("shared UI polish contracts", () => {
 
     await createSPA({ root, registry });
     root.querySelector<HTMLButtonElement>('button[aria-label="Route Family selector"]')?.click();
-    await new Promise<void>((resolve) => queueMicrotask(() => resolve()));
+    await new Promise<void>((resolve) => {
+      queueMicrotask(() => resolve());
+    });
     document.body
       .querySelector<HTMLButtonElement>('.operator-route-family-option[data-route-family="7"]')
       ?.click();
 
-    await vi.waitFor(() => expect(window.location.pathname).toBe("/admin/7/queue"));
-    await vi.waitFor(() =>
+    await vi.waitFor(() => {
+      expect(window.location.pathname).toBe("/admin/7/queue");
+    });
+    await vi.waitFor(() => {
       expect(
         root
           .querySelector('button[aria-label="Route Family selector"]')
           ?.getAttribute("aria-expanded"),
-      ).toBe("false"),
-    );
+      ).toBe("false");
+    });
     expect(document.body.querySelector('[role="menu"]')).toBeNull();
-    await vi.waitFor(() =>
-      expect(root.querySelector('[aria-label="Primary navigation"]')).not.toBeNull(),
-    );
+    await vi.waitFor(() => {
+      expect(root.querySelector('[aria-label="Primary navigation"]')).not.toBeNull();
+    });
 
     const sidebarHrefs = Array.from(
       root.querySelectorAll<HTMLAnchorElement>(
@@ -723,7 +731,9 @@ describe("shared UI polish contracts", () => {
     expect(root.textContent).not.toContain("route order");
 
     click(sort!);
-    await new Promise<void>((resolve) => queueMicrotask(() => resolve()));
+    await new Promise<void>((resolve) => {
+      queueMicrotask(() => resolve());
+    });
     expect(root.querySelector('button[aria-label="Sort by Ready, descending"]')).toBeTruthy();
   });
 });

@@ -82,11 +82,11 @@ describe("whole broker section of diagnostics", () => {
     const root = await mountDiagnostics(true);
 
     // Assert
-    await vi.waitFor(() =>
+    await vi.waitFor(() => {
       expect(
         root.querySelector('[aria-label="Broker lanes under pressure"]')?.textContent,
-      ).toContain("Failed commits, last 5 minutes: 3"),
-    );
+      ).toContain("Failed commits, last 5 minutes: 3");
+    });
     expect(
       root.querySelector('[aria-label="Broker lanes under pressure"]')?.textContent,
     ).not.toContain("Leasing");
@@ -100,7 +100,9 @@ describe("whole broker section of diagnostics", () => {
     const root = await mountDiagnostics(true);
 
     // Assert
-    await vi.waitFor(() => expect(root.textContent).toContain("Broker-wide RPC timeouts"));
+    await vi.waitFor(() => {
+      expect(root.textContent).toContain("Broker-wide RPC timeouts");
+    });
     expect(root.textContent).toContain("Whole broker");
   });
 
@@ -110,7 +112,9 @@ describe("whole broker section of diagnostics", () => {
 
     // Act
     const root = await mountDiagnostics(false);
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
 
     // Assert
     expect(root.textContent).not.toContain("Whole broker");
@@ -126,9 +130,9 @@ describe("whole broker section of diagnostics", () => {
     const root = await mountDiagnostics(true);
 
     // Assert
-    await vi.waitFor(() =>
-      expect(root.textContent).toContain("Unable to load the broker incident summary"),
-    );
+    await vi.waitFor(() => {
+      expect(root.textContent).toContain("Unable to load the broker incident summary");
+    });
     expect(root.textContent).toContain("broker is draining");
     expect(root.textContent).toContain("No broker lane is under pressure");
     expect(root.textContent).not.toContain("Unable to load broker lanes");
@@ -146,7 +150,9 @@ describe("whole broker section of diagnostics", () => {
     const root = await mountDiagnostics(true);
 
     // Assert
-    await vi.waitFor(() => expect(root.textContent).toContain("Unable to load broker lanes"));
+    await vi.waitFor(() => {
+      expect(root.textContent).toContain("Unable to load broker lanes");
+    });
     expect(root.textContent).toContain("Broker-wide RPC timeouts");
     expect(root.textContent).not.toContain("No broker lane is under pressure");
     expect(root.textContent).not.toContain("Unable to load the broker incident summary");
@@ -157,7 +163,9 @@ describe("whole broker section of diagnostics", () => {
     getTroubleshooting.mockResolvedValue(draining);
     getTopology.mockResolvedValue(draining);
     const root = await mountDiagnostics(true);
-    await vi.waitFor(() => expect(root.textContent).toContain("Unable to load broker diagnostics"));
+    await vi.waitFor(() => {
+      expect(root.textContent).toContain("Unable to load broker diagnostics");
+    });
     expect(root.textContent).not.toContain("Unable to load broker lanes");
     getTroubleshooting.mockClear();
     getTopology.mockClear();
@@ -166,7 +174,9 @@ describe("whole broker section of diagnostics", () => {
     click([...root.querySelectorAll("button")].find((button) => button.textContent === "Retry")!);
 
     // Assert
-    await vi.waitFor(() => expect(getTopology).toHaveBeenCalled());
+    await vi.waitFor(() => {
+      expect(getTopology).toHaveBeenCalled();
+    });
     expect(getTroubleshooting).toHaveBeenCalled();
   });
 

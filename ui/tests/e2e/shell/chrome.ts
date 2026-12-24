@@ -79,7 +79,7 @@ export function exactHeadingMatcher(title: string | RegExp): string | RegExp {
     return title;
   }
 
-  const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escaped = title.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`^${escaped}(?:\\s.+)?$`);
 }
 
@@ -113,9 +113,9 @@ export function normalizeRoute(path: string) {
 
   return path
     .replace(/^\//, "")
-    .replace(/[^a-zA-Z0-9]+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "");
+    .replaceAll(/[^a-zA-Z0-9]+/g, "-")
+    .replaceAll(/-+/g, "-")
+    .replaceAll(/^-|-$/g, "");
 }
 
 export async function applyTheme(page: Page, theme: ThemeMode) {

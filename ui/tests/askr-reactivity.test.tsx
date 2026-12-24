@@ -27,7 +27,11 @@ it("keeps a focused row attached to its record and uses its refreshed value", ()
     ]);
     return (
       <div>
-        <button onClick={() => rows.set(([a, b]) => [{ ...b, value: "Updated" }, a])}>
+        <button
+          onClick={() => {
+            rows.set(([a, b]) => [{ ...b, value: "Updated" }, a]);
+          }}
+        >
           Refresh
         </button>
         <DataTable
@@ -127,9 +131,9 @@ it("updates the stream offset field when paging on the same resource", async () 
   );
 
   // Assert
-  await vi.waitFor(() =>
-    expect(new URLSearchParams(window.location.search).get("fromOffset")).toBe("50"),
-  );
+  await vi.waitFor(() => {
+    expect(new URLSearchParams(window.location.search).get("fromOffset")).toBe("50");
+  });
   expect(offset()).toBe("50");
 });
 
@@ -147,12 +151,16 @@ it("keeps KV edits across section changes and resets them on a new filter", asyn
 
   // Act
   navigate(path + "?rows=1&transactions=1", { scroll: "preserve" });
-  await vi.waitFor(() => expect(window.location.search).toContain("transactions=1"));
+  await vi.waitFor(() => {
+    expect(window.location.search).toContain("transactions=1");
+  });
   expect(prefix().value).toBe("draft");
   navigate(path + "?rows=1&startsWith=applied", { scroll: "preserve" });
 
   // Assert
-  await vi.waitFor(() => expect(prefix().value).toBe("applied"));
+  await vi.waitFor(() => {
+    expect(prefix().value).toBe("applied");
+  });
 });
 
 it("clears the previous KV lookup when the family changes", async () => {
@@ -172,7 +180,9 @@ it("clears the previous KV lookup when the family changes", async () => {
 
   // Act
   navigate("/admin/8/kv/default/ops/primary", { scroll: "preserve" });
-  await vi.waitFor(() => expect(window.location.pathname).toBe("/admin/8/kv/default/ops/primary"));
+  await vi.waitFor(() => {
+    expect(window.location.pathname).toBe("/admin/8/kv/default/ops/primary");
+  });
 
   // Assert
   expect(root.querySelector<HTMLInputElement>("#kv-exact-key")?.value).toBe("");

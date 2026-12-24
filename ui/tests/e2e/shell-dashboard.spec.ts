@@ -192,7 +192,9 @@ test("applies the default Askr theme in explicit and system color modes", async 
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.emulateMedia({ colorScheme: "dark" });
   const explicitLight = await palette();
-  await page.evaluate(() => localStorage.removeItem("fitz-admin-theme"));
+  await page.evaluate(() => {
+    localStorage.removeItem("fitz-admin-theme");
+  });
   await page.reload();
   await expect(page.getByRole("heading", { name: "Fitz status", exact: true })).toBeVisible();
   const systemDark = await palette();

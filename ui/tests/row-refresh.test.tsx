@@ -34,7 +34,9 @@ describe("table rows after a refresh", () => {
       return <QueueDeadLetterTable messages={rows()} onReplay={onReplay} />;
     });
     refresh([message(2)]);
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
 
     // Act
     click(root.querySelector('button[aria-label="Replay message 7"]')!);
@@ -54,7 +56,9 @@ describe("table rows after a refresh", () => {
 
     // Act
     refresh([session(42)]);
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
 
     // Assert
     expect(root.textContent).toContain("42s");

@@ -7,7 +7,7 @@ import { mockQuery, mutationState, renderRoute, type RenderResult } from "@askrj
 
 const mocks = {
   queryStates: {} as Record<string, Query<{}>>,
-  refresh: vi.fn(async () => undefined),
+  refresh: vi.fn(async () => {}),
   mutation: mutationState(),
 };
 
@@ -296,7 +296,7 @@ export async function mountRoute(
   activeRender = null;
   document.body.innerHTML = '<div id="app"></div>';
 
-  const root = document.getElementById("app");
+  const root = document.querySelector<HTMLElement>("#app");
   if (!root) {
     throw new Error("Missing test app root");
   }
@@ -310,7 +310,9 @@ export async function mountRoute(
     url: path,
   });
 
-  await new Promise<void>((resolve) => queueMicrotask(() => resolve()));
+  await new Promise<void>((resolve) => {
+    queueMicrotask(() => resolve());
+  });
   return activeRender.root;
 }
 

@@ -51,7 +51,9 @@ describe("admin page smoke tests", () => {
     );
     expect(sort).toBeTruthy();
     click(sort!);
-    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    await new Promise<void>((resolve) => {
+      queueMicrotask(resolve);
+    });
 
     expect(
       root.querySelector('button[aria-label="Sort by Live subscriptions, descending"]'),
@@ -177,8 +179,8 @@ describe("admin page smoke tests", () => {
     const root = await mountRoute("/admin/1/queue", "/admin/{family}/queue", QueuePage);
     const table = root.querySelector<HTMLTableElement>("#queue-inventory-table");
     const secondary = Array.from(
-      table?.querySelectorAll('th[data-priority="secondary"]') ?? [],
-    ).map((cell) => cell.getAttribute("data-column-id"));
+      table?.querySelectorAll<HTMLElement>('th[data-priority="secondary"]') ?? [],
+    ).map((cell) => cell.dataset.columnId);
 
     // Assert
     expect(secondary).toEqual(["delayed", "inflight", "subscriptions"]);
@@ -296,7 +298,9 @@ describe("admin page smoke tests", () => {
     }
     const exactKeyForm = root.querySelector<HTMLInputElement>("#kv-exact-key")?.closest("form");
     if (exactKeyForm) submit(exactKeyForm);
-    await new Promise<void>((resolve) => queueMicrotask(() => resolve()));
+    await new Promise<void>((resolve) => {
+      queueMicrotask(() => resolve());
+    });
 
     expect(root.textContent).toContain("Exact key result");
     expect(root.querySelector('button[aria-label="Copy exact key"]')).toBeTruthy();
@@ -409,7 +413,7 @@ describe("admin page smoke tests", () => {
     expect(root.querySelector("#queue-timeline [data-slot='table']")).toBeNull();
   });
   it("keeps queue backlog and dead-letter actions usable when the timeline fails", async () => {
-    const timelineRetry = vi.fn(async () => undefined);
+    const timelineRetry = vi.fn(async () => {});
     mocks.queryStates.queueResource = mockQuery(queueResource.detail, queryOptions());
     mocks.queryStates.queueInflight = mockQuery(
       [
@@ -502,7 +506,9 @@ describe("admin page smoke tests", () => {
     expect(replay).toBeDefined();
 
     replay?.click();
-    await new Promise<void>((resolve) => queueMicrotask(() => resolve()));
+    await new Promise<void>((resolve) => {
+      queueMicrotask(() => resolve());
+    });
 
     expect(root.textContent).toContain("Replay dead-letter message?");
     expect(root.textContent).toContain("Replay message 42 in default / ops / primary.");
@@ -515,7 +521,9 @@ describe("admin page smoke tests", () => {
     expect(mocks.mutation.inputs).toMatchObject([{ kind: "replay", message: { messageId: 42 } }]);
     expect(root.querySelector('[role="alertdialog"]')?.textContent).toContain("Replaying...");
     mocks.mutation.fail(new Error("Replay service unavailable"));
-    await vi.waitFor(() => expect(root.textContent).toContain("Replay failed"));
+    await vi.waitFor(() => {
+      expect(root.textContent).toContain("Replay failed");
+    });
 
     expect(root.querySelector('[role="alertdialog"]')).toBeTruthy();
     expect(root.textContent).toContain("Replay failed");
@@ -539,7 +547,9 @@ describe("admin page smoke tests", () => {
     expect(mocks.mutation.inputs).toEqual([{ username: "root", password: "test only" }]);
     expect(root.textContent).toContain("Signing in...");
     mocks.mutation.fail(new Error("Bad credentials"));
-    await vi.waitFor(() => expect(root.textContent).toContain("Bad credentials"));
+    await vi.waitFor(() => {
+      expect(root.textContent).toContain("Bad credentials");
+    });
     expect(password.value).toBe("test only");
   });
 
@@ -552,7 +562,9 @@ describe("admin page smoke tests", () => {
 
     // Act
     mocks.mutation.fail(new Error("Logout failed"));
-    await vi.waitFor(() => expect(root.textContent).toContain("Sign out failed"));
+    await vi.waitFor(() => {
+      expect(root.textContent).toContain("Sign out failed");
+    });
     expect(root.textContent).toContain("Logout failed");
     click(root.querySelector("button")!);
 

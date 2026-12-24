@@ -506,7 +506,7 @@ export async function mockDomainOverviewApis(
       return;
     }
 
-    const baseFixture = domainOverviewData[domain as keyof typeof domainOverviewData];
+    const baseFixture = domainOverviewData[domain];
     const override = overrides[domain];
     const domainFixture = baseFixture
       ? {
@@ -524,7 +524,7 @@ export async function mockDomainOverviewApis(
       return;
     }
 
-    const detail = segments[segments.length - 1];
+    const detail = segments.at(-1);
     if (domain === "kv" && segments.length === 4 && detail === "inventory") {
       const realm = parsed.searchParams.get("realm");
       const area = parsed.searchParams.get("area");
