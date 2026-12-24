@@ -1,4 +1,5 @@
 mod claim_and_ack;
+mod claim_outage;
 mod definitions_and_listing;
 mod init_and_create;
 mod model;
@@ -8,16 +9,17 @@ mod test_actor_harness;
 
 pub(super) const SCAN_DEDUP_WINDOW: std::time::Duration = std::time::Duration::from_millis(10);
 /// Keeps each scan short, so that waiting requests run between the scans of a due
-/// storm. The size limit below can split its claims into several transactions.
+/// storm. A scan claims them in one transaction where storage accepts its size.
 pub(super) const MAX_DUE_CLAIMS_PER_SCAN: usize = 32;
 /// Bounds each startup transaction by row count.
 pub(super) const MAX_STARTUP_ROWS_PER_COMMIT: usize = 512;
-/// Bounds each claim and startup transaction by size, because a route can take
-/// 4 KiB and a payload almost 64 KiB. Cloud mode accepts at most 4 MiB
-/// per transaction, and at most 1/16 of the storage memory budget. This is the
-/// transaction limit of an 8 MiB budget, but the smallest budget tested is
-/// 32 MiB: with 600 routes of 4 KiB, a restart at 16 MiB or 8 MiB fails while
-/// storage reads the rows.
+/// Bounds each startup transaction by size, and each claim transaction once
+/// storage has refused a larger one, because a route can take 4 KiB and a payload
+/// almost 64 KiB. Cloud mode accepts at most 1/16 of the storage memory budget per
+/// transaction, or half of the local storage budget if that is smaller. This is the
+/// limit of an 8 MiB budget, but the smallest budget tested for a start is 32 MiB:
+/// with 600 routes of 4 KiB, a restart at 16 MiB or 8 MiB fails while storage reads
+/// the rows.
 pub(super) const MAX_BYTES_PER_COMMIT: usize = 512 * 1024;
 /// Keeps pending-fire acknowledgement transactions within the due-scan batch bound.
 /// They hold no payloads, so even the longest routes take less than 550 KiB.

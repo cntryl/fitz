@@ -219,7 +219,6 @@ fn should_log_suppressed_notice_response_when_another_terminal_response_won() {
         metrics: None,
         active: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         waiting_bytes: Arc::default(),
-        family_count: 1,
     };
     let mut state = NoticeFamilyState::new(family, &config);
     let envelope = Envelope::from_route(

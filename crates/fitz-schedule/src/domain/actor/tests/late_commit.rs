@@ -115,7 +115,7 @@ impl std::io::Write for ThreadLog {
 /// The subscriber listens to the whole process. With one for this thread only, a
 /// test on another thread that logs from the same place first makes `tracing`
 /// remember that nobody listens there, and this thread logs nothing either.
-fn logged(action: impl FnOnce()) -> Vec<String> {
+pub(super) fn logged(action: impl FnOnce()) -> Vec<String> {
     static LISTEN: std::sync::Once = std::sync::Once::new();
     LISTEN.call_once(|| {
         let subscriber = tracing_subscriber::fmt()

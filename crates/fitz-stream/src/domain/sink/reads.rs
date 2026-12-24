@@ -30,13 +30,15 @@ const PATTERN_HEAD_REALM: u8 = 2;
 impl StreamFamilyState {
     /// Run one slice. Returns whether another one can make progress. After a
     /// failure the next tick retries, so a bad bucket costs one attempt a tick.
+    /// Compaction and DROP cleanup that failed slowly are left alone for longer.
     pub(in crate::domain::sink) fn run_maintenance_slice(&mut self, family: u64) -> bool {
         let pending = self.stream_store.has_pending_maintenance(family);
         let recovery_needed = pending || self.event_count.needs_recovery();
         let recovered = !recovery_needed || self.recover_in_tick();
         let uncounted = self.count_stored_events();
-        let mut more = pending && recovered;
+        let mut more = pending && recovered && !self.tick_recovery.is_compaction_paused();
         if more {
+            let started = std::time::Instant::now();
             match self.stream_store.run_maintenance_classified(family) {
                 Ok((result, crate::domain::store::StreamMaintenanceKind::Regular))
                     if result.buckets_compacted > 0 =>
@@ -46,10 +48,12 @@ impl StreamFamilyState {
                 Ok(_) => {}
                 Err(error) => {
                     more = false;
+                    let pause = self.tick_recovery.pause_compaction_after(started);
                     tracing::warn!(
                         domain = "stream",
                         family,
                         error,
+                        pause_seconds = pause.as_secs(),
                         "Stream maintenance slice failed; queued work will be retried"
                     );
                 }

@@ -19,8 +19,6 @@ pub(super) struct NoticeDomainConfig {
     pub(super) active: Arc<AtomicBool>,
     /// What the publishes of all families that wait for delivery hold.
     pub(super) waiting_bytes: Arc<AtomicUsize>,
-    /// How many families share the room for them.
-    pub(super) family_count: usize,
 }
 
 /// Mutable Notice state owned exclusively by one family worker.
@@ -54,7 +52,7 @@ impl NoticeFamilyState {
             cleaned_up_sessions: CleanedUpSessions::new(
                 fitz_core::domains::DOMAIN_ACTOR_MAILBOX_CAPACITY,
             ),
-            backlog: NoticeBacklog::new(config.waiting_bytes.clone(), config.family_count),
+            backlog: NoticeBacklog::new(config.waiting_bytes.clone()),
             delivery_worker: None,
         }
     }

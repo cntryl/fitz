@@ -32,7 +32,6 @@ impl NoticeDomain {
             metrics: None,
             active: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             waiting_bytes: Arc::default(),
-            family_count: families.len(),
         };
         let family_families = families.to_vec();
         let family_runtime = Self::spawn_family_runtime(&config, &family_families);

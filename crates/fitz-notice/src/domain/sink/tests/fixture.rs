@@ -18,10 +18,17 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) fn new() -> Self {
+        Self::with_families(2)
+    }
+
+    /// Requests use the first family until `family` is changed.
+    pub(super) fn with_families(count: u32) -> Self {
+        let families = (1..=count).map(RouteFamily::new).collect::<Vec<_>>();
         let router = Arc::new(Router::new());
         let admin = crate::control::admin::AdminReadModel::new();
         let metrics = MetricsCollector::new();
-        let sink = NoticeDomain::new(router.clone(), admin.clone()).with_metrics(metrics.clone());
+        let sink = NoticeDomain::new_with_families(router.clone(), admin.clone(), &families)
+            .with_metrics(metrics.clone());
         Self {
             family: RouteFamily::new(1),
             router,

@@ -19,6 +19,7 @@ mod fault_injection;
 mod lifecycle_and_admin;
 mod recovery_and_claims;
 mod rotation;
+mod route_wildcards;
 mod run_now_errors;
 mod stale_state;
 

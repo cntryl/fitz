@@ -251,8 +251,15 @@ impl ScheduleStore {
 
     #[cfg(test)]
     pub fn stall_next_commit_for_tests(&self) {
-        self.stall_next_commit
-            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.refuse_next_commit_for_tests(cntryl_midge::MidgeError::WriteStall(
+            "runtime request queue is full".to_string(),
+        ));
+    }
+
+    /// Refuse the next commit with `error`, without storing anything.
+    #[cfg(test)]
+    pub(crate) fn refuse_next_commit_for_tests(&self, error: cntryl_midge::MidgeError) {
+        *self.refuse_next_commit.lock().expect("commit refusal") = Some(error);
     }
 
     #[cfg(test)]
@@ -304,14 +311,13 @@ impl ScheduleStore {
         if commits_left == Ok(1) {
             return Err("injected schedule store commit failure".to_string().into());
         }
-        if self
-            .stall_next_commit
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        if let Some(error) = self
+            .refuse_next_commit
+            .lock()
+            .expect("commit refusal")
+            .take()
         {
-            return Err(SchedulePersistenceError::midge(
-                "commit failed",
-                cntryl_midge::MidgeError::WriteStall("runtime request queue is full".to_string()),
-            ));
+            return Err(SchedulePersistenceError::midge("commit failed", error));
         }
 
         if self

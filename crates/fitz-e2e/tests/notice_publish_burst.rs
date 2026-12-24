@@ -199,8 +199,8 @@ async fn should_lose_only_counted_notices_when_clients_publish_too_fast() {
     assert_eq!(received + dropped, expected);
 }
 
-/// The other families need no room, so one of them may use more than its share
-/// of 1 MiB. The deliveries fit into the transport budgets, so it does not
+/// The other families need no room, so one of them may use more than an equal
+/// part of it. The deliveries fit into the transport budgets, so it does not
 /// matter how fast the subscribers read.
 #[tokio::test(flavor = "multi_thread")]
 #[serial]

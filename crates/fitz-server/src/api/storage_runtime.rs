@@ -616,6 +616,11 @@ async fn init_cloud(
         ),
         config,
     )?;
+    if let Some(warning) = fitz_storage::storage::cloud_memory_budget::cloud_memory_budget_warning(
+        open_options.memory_budget_bytes(),
+    ) {
+        warn!("{warning}");
+    }
     let Some(store) = open_cloud_with_retry(
         open_options,
         config.route_families.clone(),

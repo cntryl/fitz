@@ -63,6 +63,8 @@ impl StreamFamilyRuntime {
         self.uncount_dropped_events(counted.filter(|_| result.is_ok()));
         match result {
             Ok(()) => {
+                // Storage takes writes, so maintenance need not wait any longer.
+                self.core.tick_recovery.end_compaction_pause();
                 self.forget_dropped_runtime_state(scope);
                 self.core.discard_drop_notifications(scope);
                 self.core.observability.forget_drop_watermarks(scope);

@@ -1,6 +1,8 @@
 //! Stream snapshot artifact compatibility and restore orchestration.
 
-use super::model::{StreamDomain, StreamDomainCommand, StreamFamilyRuntime, WatermarkCommit};
+use super::model::{
+    StreamDomain, StreamDomainCommand, StreamFamilyRuntime, StreamResourceScope, WatermarkCommit,
+};
 #[cfg(test)]
 use crate::domain::protocol::{ReadCursor, StreamReadItem};
 use crate::domain::store::{CommitRecordsParams, DropFence, EventPayload};
@@ -238,7 +240,11 @@ impl StreamFamilyRuntime {
             },
             fence,
         );
+        // Also after a failure, because the batch may have been stored.
+        self.forget_cached_resource_end((realm, area, name));
         let commit = result.inspect_err(|error| self.core.recount_after_failed_commit(error))?;
+        // Storage takes writes, so maintenance need not wait any longer.
+        self.core.tick_recovery.end_compaction_pause();
         self.core
             .count_committed_events((realm, area, name), events.len());
         self.core.mark_committed_admin_snapshot_dirty();
@@ -257,6 +263,20 @@ impl StreamFamilyRuntime {
             },
         });
         Ok(commit.last_resource_offset.saturating_add(1))
+    }
+
+    /// An open append session keeps the end of its resource in memory. READ,
+    /// LAST and its first APPEND must take the new end from storage.
+    fn forget_cached_resource_end(&mut self, (realm, area, resource): (&str, &str, &str)) {
+        let scope = StreamResourceScope {
+            family: self.core.family,
+            realm: realm.to_string(),
+            area: area.to_string(),
+            resource: resource.to_string(),
+        };
+        if let Some(actor) = self.core.actors.get_mut(&scope) {
+            actor.forget_resource_end();
+        }
     }
 }
 

@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 pub mod cf_validation;
+pub mod cloud_memory_budget;
 mod commit_barrier;
 pub mod domain_scan;
 pub mod write_admission;

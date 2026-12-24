@@ -132,7 +132,7 @@ impl ScheduleStore {
                 ),
                 None,
             )
-            .map_err(|e| format!("put pending fire failed: {e:?}"))?;
+            .map_err(|error| SchedulePersistenceError::midge("put pending fire failed", error))?;
         }
 
         self.commit_or_inject(txn, write_policy)
