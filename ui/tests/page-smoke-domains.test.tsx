@@ -1,3 +1,4 @@
+import { inSequence } from "./sequence";
 import { describe, expect, it } from "vite-plus/test";
 import { cleanupApp } from "@askrjs/askr/boot";
 import { click, mockQuery } from "@askrjs/askr/testing";
@@ -49,7 +50,9 @@ describe("admin domain inventory smoke tests", () => {
     );
     expect(sort).toBeTruthy();
     click(sort!);
-    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    await new Promise<void>((resolve) => {
+      queueMicrotask(resolve);
+    });
     expect(
       Array.from(
         root
@@ -63,7 +66,7 @@ describe("admin domain inventory smoke tests", () => {
   });
 
   it("renders domain overview error states with page-specific framing", async () => {
-    for (const page of domainOverviews) {
+    await inSequence(domainOverviews, async (page) => {
       resetQueries();
       mocks.queryStates[page.inventoryKey] = mockQuery.error(
         new Error(page.errorText),
@@ -79,8 +82,11 @@ describe("admin domain inventory smoke tests", () => {
 
       cleanupApp(root);
       document.body.innerHTML = "";
-    }
+    });
   });
+});
+
+describe("admin domain inventory smoke tests: health and evidence", () => {
   it("shows scoped lease waiters without inferring root health from counters", async () => {
     mocks.queryStates.inventory = mockQuery(
       {
@@ -169,7 +175,9 @@ describe("admin domain inventory smoke tests", () => {
     expect(root.querySelector(".domain-status-reason")).toBeNull();
     expect(root.querySelector(".domain-header [role='status']")).toBeNull();
   });
+});
 
+describe("admin domain inventory smoke tests: KV tables", () => {
   it("keeps health unavailable when the inventory exposes activity only", async () => {
     // Arrange
     mocks.queryStates.lease = mockQuery(leaseOverview, queryOptions());
@@ -240,6 +248,9 @@ describe("admin domain inventory smoke tests", () => {
     expect(text).not.toContain("Failures");
     expect(root.querySelector('a[href="/admin/1/kv/default/ops/primary"]')).not.toBeNull();
   });
+});
+
+describe("admin domain inventory smoke tests: empty inventories", () => {
   it("omits KV telemetry columns that the inventory did not report", async () => {
     mocks.queryStates.inventory = mockQuery(
       {
@@ -270,7 +281,7 @@ describe("admin domain inventory smoke tests", () => {
     expect(root.textContent).not.toContain("Read p95 ms");
   });
   it("renders domain overviews with empty resource inventories", async () => {
-    for (const page of domainOverviews) {
+    await inSequence(domainOverviews, async (page) => {
       resetQueries();
 
       if (page.inventoryKey === "queueInventory") {
@@ -303,8 +314,11 @@ describe("admin domain inventory smoke tests", () => {
 
       cleanupApp(root);
       document.body.innerHTML = "";
-    }
+    });
   });
+});
+
+describe("admin domain inventory smoke tests: lease empty states", () => {
   it("renders lease empty states at each hierarchy scope", async () => {
     const { default: LeasePage } = await import("@/pages/app/lease");
     const { default: LeaseResourcePage } = await import("@/pages/app/lease-resource");
@@ -350,6 +364,9 @@ describe("admin domain inventory smoke tests", () => {
     expect(root.textContent).toContain("No visible lease ownership rows at the current level.");
     expect(root.querySelector("[data-slot='table']")).toBeNull();
   });
+});
+
+describe("admin domain inventory smoke tests: notice empty states", () => {
   it("renders notice empty states at each hierarchy scope", async () => {
     const { default: NoticePage } = await import("@/pages/app/notice");
     const { default: NoticeOperationPage } = await import("@/pages/app/notice-operation");
@@ -408,6 +425,9 @@ describe("admin domain inventory smoke tests", () => {
     cleanupApp(root);
     document.body.innerHTML = "";
   });
+});
+
+describe("admin domain inventory smoke tests: resource pages", () => {
   it("renders lease ownership remaining time on the lease resource page", async () => {
     const leaseExpiresAt = new Date(Date.now() + 5000).toISOString();
     mocks.queryStates.leaseResourceRows = mockQuery(
@@ -491,6 +511,9 @@ describe("admin domain inventory smoke tests", () => {
     ).toBeTruthy();
     expect(root.querySelector("#notice-operations-search")).toBeTruthy();
   });
+});
+
+describe("admin domain inventory smoke tests: filtering and evidence", () => {
   it("asks the server for the operations that the filter box names", async () => {
     // Arrange
     const { default: NoticePage } = await import("@/pages/app/notice");

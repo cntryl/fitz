@@ -6,7 +6,7 @@ import { fitzMockApiPlugin } from "./dev/mock-api.ts";
 
 function fileUrlPath(path: string) {
   return decodeURIComponent(new URL(path, import.meta.url).pathname).replace(
-    /^\/([A-Za-z]:\/)/,
+    /^\/([A-Za-z]:\/)/u,
     "$1",
   );
 }

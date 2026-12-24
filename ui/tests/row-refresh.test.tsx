@@ -27,14 +27,16 @@ describe("table rows after a refresh", () => {
   it("hands the refreshed dead letter to the replay action", async () => {
     // Arrange
     const onReplay = vi.fn();
-    let refresh: (rows: DeadLetterMessage[]) => void = () => {};
+    let refresh: ReturnType<typeof state<DeadLetterMessage[]>>[1] | undefined;
     const root = await mountRoute("/rows", "/rows", () => {
       const [rows, setRows] = state([message(1)]);
       refresh = setRows;
       return <QueueDeadLetterTable messages={rows()} onReplay={onReplay} />;
     });
-    refresh([message(2)]);
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    refresh!([message(2)]);
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
 
     // Act
     click(root.querySelector('button[aria-label="Replay message 7"]')!);
@@ -45,7 +47,7 @@ describe("table rows after a refresh", () => {
 
   it("shows the refreshed values of a session that kept its key", async () => {
     // Arrange
-    let refresh: (rows: ActiveSession[]) => void = () => {};
+    let refresh: ReturnType<typeof state<ActiveSession[]>>[1] | undefined;
     const root = await mountRoute("/rows", "/rows", () => {
       const [rows, setRows] = state([session(5)]);
       refresh = setRows;
@@ -53,8 +55,10 @@ describe("table rows after a refresh", () => {
     });
 
     // Act
-    refresh([session(42)]);
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    refresh!([session(42)]);
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
 
     // Assert
     expect(root.textContent).toContain("42s");
