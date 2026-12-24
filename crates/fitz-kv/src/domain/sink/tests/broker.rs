@@ -243,6 +243,14 @@ impl Broker {
         self.call(family, session, 112, encode_kv_begin(route, 1))
     }
 
+    /// Run maintenance and wait until this family has finished it. A request
+    /// sent right after `run_maintenance` could be served first.
+    pub(super) fn finish_maintenance(&self, family: u32) {
+        self.sink.run_maintenance();
+        self.sink
+            .run_on_family_for_tests(RouteFamily::new(family), |_| ());
+    }
+
     /// Commit one row in its own transaction.
     pub(super) fn write(
         &mut self,

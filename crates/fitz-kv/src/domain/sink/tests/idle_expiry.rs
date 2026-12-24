@@ -54,10 +54,7 @@ fn should_end_idle_transactions_of_both_modes_without_another_request() {
     std::thread::sleep(Duration::from_millis(40));
 
     // Act
-    broker.sink.run_maintenance();
-    broker
-        .rollback(1, 9, 1, ROUTE)
-        .expect_err("no such transaction");
+    broker.finish_maintenance(1);
 
     // Assert
     assert_eq!(broker.sink.active_transaction_count(), 0);
@@ -77,7 +74,7 @@ fn should_let_drop_proceed_after_an_abandoned_write_transaction_expires() {
     let before_maintenance = broker.drop_scope(1, 8, "kv://acme/*");
 
     // Act
-    broker.sink.run_maintenance();
+    broker.finish_maintenance(1);
     let after_maintenance = broker.drop_scope(1, 8, "kv://acme/*");
 
     // Assert
@@ -220,7 +217,7 @@ fn should_not_expire_a_transaction_whose_next_request_waits_in_its_connection() 
 
     // Act: a competing BEGIN and maintenance both look for idle transactions.
     let competing = broker.try_begin(1, 8, ROUTE, 1);
-    broker.sink.run_maintenance();
+    broker.finish_maintenance(1);
     broker.send_received(1, 7, commit, commit_received);
     let commit = broker.receive(1, 7);
 
@@ -238,7 +235,7 @@ fn should_expire_a_forgotten_transaction_of_a_session_that_is_busy_elsewhere() {
     broker.work_on_other_frame(1, 7, Instant::now());
 
     // Act
-    broker.sink.run_maintenance();
+    broker.finish_maintenance(1);
     let next_writer = broker.try_begin(1, 8, ROUTE, 1);
 
     // Assert
