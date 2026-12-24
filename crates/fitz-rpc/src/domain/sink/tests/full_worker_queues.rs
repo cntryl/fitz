@@ -239,20 +239,24 @@ fn should_offer_calls_again_to_a_worker_that_answers() {
 
 /// How long a connection may take no data.
 const LIMIT: Duration = Duration::from_secs(5);
+const ALMOST_LIMIT: Duration = Duration::from_millis(4_999);
 /// The same while the memory that all connections share is short.
 const SHORT_LIMIT: Duration = Duration::from_secs(1);
+const ALMOST_SHORT_LIMIT: Duration = Duration::from_millis(999);
 const MOMENT: Duration = Duration::from_millis(1);
 
-impl Broker {
-    /// The connection of `session` takes no data from `since` on.
-    fn stall(&self, session: &Session, since: Instant, held_bytes: usize, shortfall: usize) {
-        *session.stall.lock() = Some(WriteStall {
+impl Session {
+    /// The connection takes no data from `since` on.
+    fn stall(&self, since: Instant, held_bytes: usize, memory_shortfall: usize) {
+        *self.stall.lock() = Some(WriteStall {
             since,
             held_bytes,
-            memory_shortfall: shortfall,
+            memory_shortfall,
         });
     }
+}
 
+impl Broker {
     /// Runs a sweep at `now`. Returns which workers were asked to close by then.
     fn closed_at(&self, now: Instant) -> [bool; 2] {
         self.sink.expire_timed_out_requests_at(now);
@@ -267,7 +271,7 @@ fn should_close_a_worker_that_stopped_reading_although_it_takes_small_calls() {
     broker.register(STUCK, 20);
     broker.register(HEALTHY, 20);
     let start = Instant::now();
-    broker.stall(&broker.stuck, start, 1, 0);
+    broker.stuck.stall(start, 1, 0);
     let mut closed = Vec::new();
 
     // Act
@@ -292,10 +296,10 @@ fn should_close_a_worker_that_stopped_reading_when_no_call_comes() {
     // Arrange
     let broker = Broker::with_two_workers(LONG);
     let start = Instant::now();
-    broker.stall(&broker.stuck, start, 1, 0);
+    broker.stuck.stall(start, 1, 0);
 
     // Act
-    let before = broker.closed_at(start + LIMIT - MOMENT);
+    let before = broker.closed_at(start + ALMOST_LIMIT);
     let after = broker.closed_at(start + LIMIT);
 
     // Assert
@@ -303,7 +307,7 @@ fn should_close_a_worker_that_stopped_reading_when_no_call_comes() {
 }
 
 #[test]
-fn should_keep_a_slow_worker_whose_connection_takes_data_now_and_then() {
+fn should_keep_a_slow_worker_whose_connection_takes_some_data() {
     // Arrange
     let broker = Broker::with_two_workers(LONG);
     broker.stuck.full.store(true, Ordering::SeqCst);
@@ -315,8 +319,8 @@ fn should_keep_a_slow_worker_whose_connection_takes_data_now_and_then() {
             let call = broker.call();
             broker.complete(HEALTHY, call);
             let took_data = start + LIMIT * round;
-            broker.stall(&broker.stuck, took_data, usize::MAX, 0);
-            broker.closed_at(took_data + LIMIT - MOMENT)
+            broker.stuck.stall(took_data, usize::MAX, 0);
+            broker.closed_at(took_data + ALMOST_LIMIT)
         })
         .collect();
 
@@ -329,7 +333,7 @@ fn should_count_an_answer_as_a_sign_that_the_worker_reads() {
     // Arrange
     let broker = Broker::with_two_workers(LONG);
     let start = Instant::now();
-    broker.stall(&broker.stuck, start, 1, 0);
+    broker.stuck.stall(start, 1, 0);
     let call = broker.call();
     std::thread::sleep(MOMENT);
     broker.complete(STUCK, call);
@@ -350,11 +354,11 @@ fn should_free_short_memory_sooner_by_closing_the_worker_that_holds_the_most() {
     // Arrange
     let broker = Broker::with_two_workers(LONG);
     let start = Instant::now();
-    broker.stall(&broker.stuck, start, 5, 4);
-    broker.stall(&broker.healthy, start, 3, 4);
+    broker.stuck.stall(start, 5, 4);
+    broker.healthy.stall(start, 3, 4);
 
     // Act
-    let before = broker.closed_at(start + SHORT_LIMIT - MOMENT);
+    let before = broker.closed_at(start + ALMOST_SHORT_LIMIT);
     let after = broker.closed_at(start + SHORT_LIMIT);
 
     // Assert
@@ -366,8 +370,8 @@ fn should_not_free_short_memory_by_closing_a_worker_that_reads() {
     // Arrange
     let broker = Broker::with_two_workers(LONG);
     let start = Instant::now();
-    broker.stall(&broker.stuck, start, 3, 4);
-    broker.stall(&broker.healthy, start + MOMENT, 5, 4);
+    broker.stuck.stall(start, 3, 4);
+    broker.healthy.stall(start + MOMENT, 5, 4);
 
     // Act
     let closed = broker.closed_at(start + SHORT_LIMIT);

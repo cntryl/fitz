@@ -241,7 +241,7 @@ fn should_leave_memory_for_everyone_else_however_many_workers_stopped_reading() 
         while worker.deliver(rpc_call(CALL)).is_ok() {}
     }
     let (caller, _unread) = session();
-    let answer = caller.send_message(2, 303, None, &[0; CALL]);
+    let answer = caller.send_message(2, 303, None, &vec![0; CALL]);
     let (worker, _unread) = session();
     let call = worker.deliver(rpc_call(CALL));
 
