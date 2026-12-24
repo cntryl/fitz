@@ -36,5 +36,6 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+cntryl-midge = { workspace = true, features = ["internal-testing"] }
 fitz-queue = { workspace = true, features = ["test-support"] }
 proptest.workspace = true

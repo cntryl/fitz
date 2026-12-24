@@ -5,6 +5,7 @@ use crate::domain::protocol::{
     RECEIVED_RESPONSE_HEADER_BYTES, RESERVED_MESSAGE_WIRE_OVERHEAD_BYTES,
 };
 use crate::domain::sink::model::{PendingQueueReserve, ReserveRequest, ReserveSelector};
+use crate::domain::sink::wakeups::queue_route;
 use crate::domain::{QueueKey, QueueResponse};
 use fitz_core::runtime::routing::{Route, RouteFamily};
 use fitz_core::runtime::{ClientFrameMeta, Envelope};
@@ -25,6 +26,8 @@ impl ReserveOutcome {
         match &self.response {
             QueueResponse::Received { messages } => messages.is_empty(),
             QueueResponse::ReceivedRouted { messages } => messages.is_empty(),
+            // A message may be there once storage has settled an earlier write.
+            QueueResponse::Unsettled => true,
             _ => false,
         }
     }
@@ -149,6 +152,16 @@ impl QueueFamilyState {
             ReserveSelector::Queue(key) => self.reserve_from_queue(key, request).into(),
             ReserveSelector::Pattern(pattern) => self.reserve_from_pattern(pattern, request),
         }
+    }
+
+    /// Answer when no message was found. A closed queue may still have one, and
+    /// workers stop at an empty answer.
+    pub(super) fn empty_reserve_response(&self, selector: &ReserveSelector) -> QueueResponse {
+        let mut closed = self.actor_registry.availability.closed.keys();
+        if closed.any(|key| selector.matches(key, &queue_route(key))) {
+            return QueueResponse::Unsettled;
+        }
+        selector.empty_response()
     }
 
     pub(super) fn reserve_from_queue(

@@ -124,6 +124,10 @@ fn should_retain_attempt_limit_after_unknown_outcome_reconstruction() {
                 assert!(actor.storage_outcome_is_unknown());
             })
             .unwrap();
+    });
+    sink.settle_unknown_writes();
+    sink.inspect_family_for_tests(family, move |state| {
+        state.sweep_idle_actors_at(Instant::now());
         let reloaded = state.actor_registry.get(&key(family)).expect("reloaded");
         assert!(!reloaded.actor.storage_outcome_is_unknown());
     });

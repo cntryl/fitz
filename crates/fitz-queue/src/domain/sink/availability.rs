@@ -5,12 +5,14 @@
 //! a message become available. `wakeups.rs` tells subscribers and waiting
 //! workers about it.
 
+use super::closed_queues::ClosedQueues;
 use super::model::WarmQueueActor;
+use crate::domain::actor::stored_summary::StoredQueueSummary;
 use crate::domain::{QueueActorLiveCounts, QueueKey};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// A later due time than the listed one is not recorded: an early visit costs
 /// little, and leases move their due time with every request.
@@ -39,6 +41,7 @@ pub(super) struct Availability {
     due: BTreeSet<(Instant, Arc<QueueKey>)>,
     arrivals: Vec<Arrival>,
     dead_letters_changed: bool,
+    pub(super) closed: ClosedQueues,
 }
 
 /// Queues with ready messages, in memory or only stored. The queue that was
@@ -78,6 +81,11 @@ impl Availability {
         let counts = actor.live_counts();
         self.replace_counts(previous, counts);
         self.dead_letters_changed |= actor.take_dead_letters_changed();
+        if let Some(write) = actor.unsettled_write() {
+            // What this actor knows is no longer certain.
+            self.close(key, listing, write);
+            return;
+        }
         self.list_ready(key, listing, counts.ready > 0);
         if let Some(due_in) = actor.next_due_in() {
             self.list_due(key, listing, Instant::now() + due_in);
@@ -93,6 +101,13 @@ impl Availability {
                 announce,
             });
         }
+    }
+
+    /// Offer no message of this queue until storage has settled `write`.
+    pub(super) fn close(&mut self, key: &Arc<QueueKey>, listing: &mut Listing, write: u64) {
+        self.list_ready(key, listing, false);
+        self.unlist_due(key, listing);
+        self.closed.close(key.clone(), write);
     }
 
     pub(super) fn replace_counts(
@@ -114,6 +129,19 @@ impl Availability {
             self.ready.remove(key);
         }
         listing.ready = ready;
+    }
+
+    pub(super) fn list_stored(
+        &mut self,
+        key: &Arc<QueueKey>,
+        listing: &mut Listing,
+        summary: &StoredQueueSummary,
+    ) {
+        self.list_ready(key, listing, summary.counts.ready > 0);
+        self.unlist_due(key, listing);
+        if let Some(due_at) = summary.due_at_ms.and_then(instant_at_epoch_ms) {
+            self.list_due(key, listing, due_at);
+        }
     }
 
     pub(super) fn list_due(&mut self, key: &Arc<QueueKey>, listing: &mut Listing, at: Instant) {
@@ -198,4 +226,12 @@ impl Availability {
             .range::<QueueKey, _>((start, Bound::Unbounded))
             .map(|(key, _)| key)
     }
+}
+
+/// `None` when the time is too far away to be scheduled.
+fn instant_at_epoch_ms(epoch_ms: u64) -> Option<Instant> {
+    let since_epoch = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    Instant::now().checked_add(Duration::from_millis(epoch_ms).saturating_sub(since_epoch))
 }

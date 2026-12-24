@@ -66,6 +66,8 @@ fn should_reconstruct_queue_actor_after_unknown_applied_enqueue() {
     ))
     .expect("deliver first enqueue");
     let unknown_response = receive_queue_frame(&sender_mailbox, "unknown enqueue response");
+    sink.settle_unknown_writes();
+    sink.sweep_runtime_state_at(Instant::now());
     let queue_key = queue_key(family, "acme", "jobs", "unknown");
     let applied_message_was_recovered = sink.inspect_family_for_tests(family, move |state| {
         state

@@ -13,6 +13,7 @@ pub(super) const COMPLETE: u16 = 204;
 pub(super) const SUBSCRIBE: u16 = 207;
 pub(super) const UNSUBSCRIBE: u16 = 208;
 pub(super) const NOTIFY: u16 = 209;
+pub(super) const NACK: u16 = 210;
 
 pub(super) struct Bench {
     pub(super) sink: Arc<QueueDomain>,
@@ -139,6 +140,12 @@ impl Client {
             .map(|frame| decode_queue_watch_delivery(frame).1)
             .collect()
     }
+}
+
+pub(super) fn encode_queue_nack(route: &str, id: u64, token: u64, delay_seconds: u64) -> Bytes {
+    let mut payload = encode_queue_ack(route, id, token).to_vec();
+    payload.put_u64(delay_seconds);
+    Bytes::from(payload)
 }
 
 pub(super) fn error_code(reply: &FrameContext) -> u16 {

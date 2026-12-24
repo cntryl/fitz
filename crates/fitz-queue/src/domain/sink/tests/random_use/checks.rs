@@ -8,13 +8,14 @@ use crate::domain::sink::model::ReserveSelector;
 use crate::domain::{MessageId, QueueActorLiveCounts};
 use std::collections::HashSet;
 
-/// The broker tries again one second after storage failed.
+/// The delay of a NACK applies or not when its commit was not confirmed.
 const TIME_TO_RECOVER: Duration = Duration::from_secs(20);
 
 impl World {
     pub(super) fn check_at_rest(&mut self) {
         self.operation += 1;
         self.note("compare");
+        self.late_writes().recover();
         let deadline = Instant::now() + TIME_TO_RECOVER;
         while let Err(problem) = self.compare() {
             if !self.plan.unconfirmed_commits || Instant::now() >= deadline {
@@ -25,6 +26,7 @@ impl World {
     }
 
     fn compare(&mut self) -> Result<(), String> {
+        self.settle();
         let started = Instant::now();
         self.bench().sweep(12 + self.queues.len() / 16);
         self.collect();
@@ -50,12 +52,10 @@ impl World {
         let mut ready = vec![0; self.queues.len()];
         let mut unclear: Vec<_> = self.queues.iter().map(|it| it.may_hold_expired).collect();
         for message in self.messages.values() {
-            let may_end_early = self.plan.unconfirmed_commits && message.lease().is_some();
-            let availability = message.availability(started, ended, slack);
-            if may_end_early || availability == Availability::Unclear {
-                unclear[message.queue] = true;
-            } else if availability == Availability::Ready {
-                ready[message.queue] += 1;
+            match message.availability(started, ended, slack) {
+                Availability::Ready => ready[message.queue] += 1,
+                Availability::Unclear => unclear[message.queue] = true,
+                Availability::Unavailable => {}
             }
         }
         for ((queue, ready), unclear) in self.queues.iter().zip(ready).zip(unclear) {
@@ -99,7 +99,7 @@ impl World {
         for (number, message) in &self.messages {
             let problem = match message.state {
                 _ if message.uncertain => continue,
-                State::Completed if left.contains(number) => "came back after COMPLETE",
+                State::Gone if left.contains(number) => "came back",
                 State::Ready { .. } | State::Leased(_) if !left.contains(number) => "is lost",
                 _ => continue,
             };
@@ -107,35 +107,46 @@ impl World {
         }
     }
 
-    /// Returns whether any was replayed.
+    /// Replay all dead letters that an operator can see. Returns whether there
+    /// were any.
+    ///
+    /// A RESERVE without confirmation counts as an attempt, so a message can
+    /// get here although no worker ever had it.
     fn replay_dead_letters(&self) -> bool {
-        if self.plan.max_attempts.is_none() {
-            return false;
+        let bench = self.bench();
+        for key in self.keys.iter() {
+            // Only queues in memory are listed.
+            let _ = bench.sink.inspect_dead_letter(key, MessageId::new(0));
         }
-        let replayed = self.messages.values().filter(|message| {
-            let key = &self.keys[message.queue];
-            message.id.is_some_and(|id| {
-                self.bench()
-                    .sink
-                    .replay_dead_letter(key, MessageId::new(id))
-                    == Ok(true)
-            })
-        });
-        replayed.count() > 0
+        bench.sink.refresh_admin_snapshot_if_dirty();
+        let shown = bench.read_model.queue_dead_letters(None);
+        let counted = bench.sink.counts().dead_letters;
+        if shown.len() != counted {
+            self.fail(&format!(
+                "{} of {counted} dead letters are listed",
+                shown.len()
+            ));
+        }
+        for letter in &shown {
+            let route = format!(
+                "queue://{}/{}/{}",
+                letter.realm, letter.area, letter.resource
+            );
+            let key = &self.keys[self.queue_of(&route)];
+            let id = MessageId::new(letter.message_id);
+            if bench.sink.replay_dead_letter(key, id) != Ok(true) {
+                self.fail(&format!("dead letter {id:?} of {route} was not replayed"));
+            }
+        }
+        !shown.is_empty()
     }
 
     fn take_everything(&mut self) -> HashSet<u32> {
         let worker = self.new_client();
         let request = encode_queue_reserve("queue://acme/**", LEASE_SECONDS, 64);
         let mut taken = HashSet::new();
-        let mut last_change = Instant::now();
-        let patience = if self.plan.unconfirmed_commits {
-            Duration::from_secs(4)
-        } else {
-            Duration::ZERO
-        };
         let mut empty_answers = 0;
-        while empty_answers < 2 || last_change.elapsed() < patience {
+        while empty_answers < 2 {
             self.bench().send(&worker, RESERVE, request.clone());
             let mut answers = worker.frames();
             let asked = Instant::now();
@@ -153,11 +164,9 @@ impl World {
             if bodies.is_empty() && !self.replay_dead_letters() {
                 empty_answers += 1;
                 self.bench().sweep(1);
-                std::thread::sleep(patience / 20);
                 continue;
             }
             empty_answers = 0;
-            last_change = Instant::now();
             for (_, body) in bodies {
                 let number = u32::from_be_bytes(*body.first_chunk().expect("number"));
                 if !self.messages.contains_key(&number) || !taken.insert(number) {

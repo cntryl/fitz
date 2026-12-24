@@ -207,6 +207,9 @@ pub(super) struct QueueDomainConfig {
     pub(super) max_attempts: Option<std::num::NonZeroU32>,
     pub(super) retention: crate::domain::retention::QueueRetention,
     pub(super) store: crate::domain::actor::recovery_store::QueueStore,
+    /// The store of each family's thread, which the maintenance thread shares.
+    pub(super) family_stores:
+        Arc<std::collections::BTreeMap<u32, crate::domain::actor::recovery_store::QueueStore>>,
 
     pub(super) dedup_store: Arc<crate::utils::idempotency::DedupStore>,
     pub(super) router: Arc<Router>,

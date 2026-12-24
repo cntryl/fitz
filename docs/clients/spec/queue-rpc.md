@@ -259,6 +259,33 @@ most 65,536 per route family; the oldest make room for new ones. After that, a
 repeated request returns an error from the table above. Failed requests are not
 remembered.
 
+#### Changes That Storage Does Not Confirm
+
+Storage may fail to confirm a change. The request then returns
+ERR_BACKEND_ERROR (4006) or ERR_TIMEOUT (4007), and the change may take effect,
+even some time later. The queue is closed until storage has settled the change.
+This usually takes less than a second, but as long as storage is stuck
+otherwise. Meanwhile:
+
+- ENQUEUE, COMPLETE, NACK, and a RESERVE of this queue without a wait return
+  ERR_BUSY (4005). They changed nothing, so the client can retry.
+- EXTEND still works, and leases still end at their time.
+- A waiting RESERVE keeps waiting. A wildcard RESERVE takes messages from other
+  queues.
+- A RESERVE that finds no message returns ERR_BUSY instead of an empty answer,
+  because the closed queue may have one.
+
+Leases on other messages of the queue stay valid. What happens to the lease of
+the request without a confirmed outcome depends on the request:
+
+- COMPLETE: the worker keeps its lease unless the change took effect. It can
+  repeat the COMPLETE, which returns 4052 if the message is gone.
+- NACK: the lease ends in any case. The message is redelivered, but its delay
+  may not apply.
+
+If storage has not confirmed changes to more than 64 queues of a route family,
+every queue of the family is closed, and EXTEND returns ERR_BUSY too.
+
 #### Error Codes (4xxx range)
 
 - 4050 = ERR_INVALID_TOKEN

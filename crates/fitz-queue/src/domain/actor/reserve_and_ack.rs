@@ -77,7 +77,7 @@ impl QueueActor {
         message_wire_overhead_bytes: usize,
     ) -> (QueueResponse, bool) {
         if self.storage_outcome_is_unknown() {
-            return (Self::unknown_outcome_response(), false);
+            return (QueueResponse::Unsettled, false);
         }
         self.handle_receive_internal(
             Some(session_id),
@@ -379,9 +379,8 @@ impl QueueActor {
         token: u64,
         inflight_seconds: u64,
     ) -> QueueResponse {
-        if self.storage_outcome_is_unknown() {
-            return Self::unknown_outcome_response();
-        }
+        // This also works while storage has not settled an earlier write,
+        // because a lease is not stored. The worker could lose it otherwise.
         if self
             .inflight
             .get(&id)
@@ -482,7 +481,7 @@ impl QueueActor {
         token: u64,
     ) -> QueueResponse {
         if self.storage_outcome_is_unknown() {
-            return Self::unknown_outcome_response();
+            return QueueResponse::Unsettled;
         }
         match self.inflight.get(&id) {
             Some(inflight) if inflight.owner_session_id == Some(session_id) => {
@@ -502,7 +501,7 @@ impl QueueActor {
         acknowledgements: &[(MessageId, u64)],
     ) -> Vec<QueueResponse> {
         if self.storage_outcome_is_unknown() {
-            return vec![Self::unknown_outcome_response(); acknowledgements.len()];
+            return vec![QueueResponse::Unsettled; acknowledgements.len()];
         }
         if acknowledgements.is_empty() {
             return Vec::new();

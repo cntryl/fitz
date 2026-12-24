@@ -86,21 +86,6 @@ fn should_keep_the_dead_letter_when_storage_refuses_a_purge() {
 }
 
 #[test]
-fn should_report_an_unknown_outcome_when_the_queue_cannot_be_loaded_again() {
-    // Arrange
-    let bench = bench_with_fault(|| {
-        QueueStore::fail_next_commit_after_apply_for_tests(unconfirmed());
-        QueueActor::fail_next_queue_load_for_tests();
-    });
-
-    // Act
-    let answer = bench.sink.purge_dead_letter(&bench.key(ROUTE), letter());
-
-    // Assert
-    assert_eq!(answer, Err(QueueDeadLetterError::OutcomeUnknown));
-}
-
-#[test]
 fn should_report_that_nothing_changed_when_the_queue_cannot_be_loaded() {
     // Arrange
     let bench = bench_with_fault(QueueActor::fail_next_queue_load_for_tests);

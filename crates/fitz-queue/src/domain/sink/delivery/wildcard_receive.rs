@@ -42,6 +42,9 @@ impl QueueFamilyState {
             }
             .into();
         }
+        if self.actor_registry.availability.closed.is_whole_family() {
+            return QueueResponse::Unsettled.into();
+        }
         // A delayed message or a lease can have come due since the last sweep.
         self.run_due_queues(Instant::now(), QUEUE_DUE_BATCH_SIZE);
 
@@ -98,10 +101,16 @@ impl QueueFamilyState {
                 self.actor_registry.announce_next_arrival(&key);
             }
         }
+        let state_changed = fruitless_visits > 0 || !batch.messages.is_empty();
+        let response = if batch.messages.is_empty() {
+            self.empty_reserve_response(&request.selector)
+        } else {
+            batch.into_response()
+        };
         ReserveOutcome {
             scan_unfinished: false,
-            state_changed: fruitless_visits > 0 || !batch.messages.is_empty(),
-            response: batch.into_response(),
+            state_changed,
+            response,
         }
     }
 
@@ -148,8 +157,11 @@ impl QueueFamilyState {
             wire_budget_exhausted = exhausted;
             response
         });
-        let QueueResponse::Received { messages } = response else {
-            return Visit::Failed(response);
+        let messages = match response {
+            QueueResponse::Received { messages } => messages,
+            // It was closed just now. The other queues can still be served.
+            QueueResponse::Unsettled => return Visit::Continue,
+            error => return Visit::Failed(error),
         };
         batch
             .messages

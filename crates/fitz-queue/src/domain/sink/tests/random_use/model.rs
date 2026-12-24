@@ -38,7 +38,7 @@ pub(super) struct Message {
     /// Known after the first delivery.
     pub(super) id: Option<u64>,
     pub(super) state: State,
-    /// A commit was not confirmed, so it may or may not be there.
+    /// Its ENQUEUE or COMPLETE was not confirmed, so it may or may not exist.
     pub(super) uncertain: bool,
 }
 
@@ -49,7 +49,19 @@ pub(super) enum State {
         from: Instant,
     },
     Leased(Lease),
-    Completed,
+    /// Completed, or never accepted.
+    Gone,
+}
+
+/// The answer to a request that changes a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Answer {
+    Accepted,
+    /// Nothing was changed, because the queue is closed for a moment.
+    Busy,
+    /// Storage did not confirm the change.
+    Unknown,
+    Refused(u16),
 }
 
 #[derive(Debug, Clone)]
@@ -71,7 +83,7 @@ impl Message {
     pub(super) fn lease(&self) -> Option<&Lease> {
         match &self.state {
             State::Leased(lease) => Some(lease),
-            State::Ready { .. } | State::Completed => None,
+            State::Ready { .. } | State::Gone => None,
         }
     }
 
@@ -79,15 +91,13 @@ impl Message {
         match &self.state {
             State::Ready { from } => Some(*from),
             State::Leased(lease) => Some(lease.ends),
-            State::Completed => None,
+            State::Gone => None,
         }
     }
 
     pub(super) fn may_be_delivered(&self, now: Instant) -> bool {
-        self.uncertain
-            || self
-                .deliverable_from()
-                .is_some_and(|from| from <= now + ROUNDING)
+        self.deliverable_from()
+            .is_some_and(|from| from <= now + ROUNDING)
     }
 
     /// Whether the broker counted the message as ready between two times. An
@@ -99,8 +109,9 @@ impl Message {
         slack: Duration,
     ) -> Availability {
         match self.deliverable_from() {
-            _ if self.uncertain => Availability::Unclear,
-            Some(from) if from + slack + ROUNDING < started => Availability::Ready,
+            Some(from) if !self.uncertain && from + slack + ROUNDING < started => {
+                Availability::Ready
+            }
             Some(from) if from <= ended + ROUNDING => Availability::Unclear,
             Some(_) | None => Availability::Unavailable,
         }

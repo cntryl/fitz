@@ -15,8 +15,24 @@ impl QueueActor {
         visibility_seconds: u64,
     ) -> QueueResponse {
         if self.storage_outcome_is_unknown() {
-            return Self::unknown_outcome_response();
+            return QueueResponse::Unsettled;
         }
+        let response = self.nack(session_id, id, token, visibility_seconds);
+        if self.storage_outcome_is_unknown() {
+            // The worker gave the message back, so its lease ends in any case.
+            // Whether the delay applies is known when the queue is read again.
+            self.release_undelivered_reservation(session_id, id, token);
+        }
+        response
+    }
+
+    fn nack(
+        &mut self,
+        session_id: u64,
+        id: MessageId,
+        token: u64,
+        visibility_seconds: u64,
+    ) -> QueueResponse {
         let dedup_key = self.nack_dedup_key(session_id, id, token);
         if self.dedup_store.get(&dedup_key).is_some_and(|bytes| {
             matches!(decode_cached_response(&bytes), Ok(QueueResponse::Nacked))

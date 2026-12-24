@@ -2,8 +2,10 @@
 
 use super::super::client_bench::*;
 use super::super::*;
-use super::model::{Lease, Message, Random, State};
+use super::model::{Answer, Lease, Message, Random, State};
 use super::Plan;
+use crate::domain::actor::recovery_store::late_writes::LateWrites;
+use crate::wire::error_codes;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
 /// Small enough that a few messages fill an answer.
@@ -41,7 +43,7 @@ pub(super) struct World {
     pub(super) seed: u64,
     pub(super) plan: Plan,
     pub(super) random: Random,
-    store: Arc<cntryl_midge::Engine>,
+    pub(super) store: Arc<cntryl_midge::Engine>,
     bench: Option<Bench>,
     pub(super) queues: Vec<QueueView>,
     pub(super) keys: Arc<[QueueKey]>,
@@ -176,6 +178,10 @@ impl World {
     /// Stop the broker without a warning and start it on the same storage.
     pub(super) fn restart(&mut self) {
         self.collect();
+        if self.random.percent(50) {
+            self.late_writes().land();
+        }
+        // The late writes that did not land by now never do.
         self.bench = None;
         self.end_leases(|_| true);
         self.start();
@@ -213,8 +219,25 @@ impl World {
             .expect("clean up the session");
     }
 
+    pub(super) fn late_writes(&self) -> LateWrites {
+        self.bench().sink.config.store.late_writes().clone()
+    }
+
+    /// What an error means. Only unconfirmed commits close queues.
+    fn check_error(&self, frame: &FrameContext) -> Answer {
+        let answer = match error_code(frame) {
+            error_codes::queue::ERR_BUSY => Answer::Busy,
+            error_codes::queue::ERR_BACKEND_ERROR => Answer::Unknown,
+            code => return Answer::Refused(code),
+        };
+        if !self.plan.unconfirmed_commits {
+            self.fail(&format!("storage works, but the answer is {answer:?}"));
+        }
+        answer
+    }
+
     /// Send a request other than RESERVE and return its answer.
-    pub(super) fn call(&mut self, worker: usize, message: u16, body: Bytes) -> FrameContext {
+    pub(super) fn call(&mut self, worker: usize, message: u16, body: Bytes) -> Answer {
         self.collect();
         let worker = &mut self.workers[worker];
         let bench = self.bench.as_ref().expect("the broker runs");
@@ -226,7 +249,13 @@ impl World {
             .partition(|frame| frame.msg_type.as_u16() == RESERVE);
         worker.unread.extend(reserved);
         assert_eq!(replies.len(), 1, "seed {}: one answer", self.seed);
-        replies.remove(0)
+        let reply = replies.remove(0);
+        if reply.payload[0] == 0 {
+            return Answer::Accepted;
+        }
+        let answer = self.check_error(&reply);
+        self.note(format!("the answer is {answer:?}"));
+        answer
     }
 
     /// Read all inboxes, check the deliveries and look at the ready queues.
@@ -247,7 +276,7 @@ impl World {
         self.look_at_ready_counts();
     }
 
-    fn queue_of(&self, route: &str) -> usize {
+    pub(super) fn queue_of(&self, route: &str) -> usize {
         self.queues
             .iter()
             .position(|queue| queue.route == route)
@@ -259,8 +288,11 @@ impl World {
         let session = self.workers[worker].client.session;
         self.workers[worker].unanswered -= 1;
         if frame.payload[0] != 0 {
-            let error = crate::wire::error_codes::decode_error_body(&frame.payload);
-            self.note(format!("session {session} got {error:?}"));
+            let answer = self.check_error(frame);
+            if let Answer::Refused(code) = answer {
+                self.fail(&format!("RESERVE was refused with {code}"));
+            }
+            self.note(format!("session {session} got {answer:?}"));
             return HashSet::new();
         }
         decode_reserved(frame, self.workers[worker].wildcard)
@@ -295,10 +327,7 @@ impl World {
         {
             self.fail(&format!("message {number} came with the wrong route"));
         }
-        // A commit that was not confirmed ends the leases of its queue.
-        let may_be_free = message.may_be_delivered(now)
-            || (self.plan.unconfirmed_commits && !matches!(message.state, State::Completed));
-        if !may_be_free {
+        if !message.may_be_delivered(now) {
             self.fail(&format!(
                 "message {number} was not free for session {session}"
             ));
@@ -313,6 +342,7 @@ impl World {
             Message {
                 id: Some(reserved.id),
                 state: State::Leased(lease),
+                uncertain: false,
                 ..message
             },
         );

@@ -79,7 +79,7 @@ impl QueueFamilyState {
                     // An empty answer would claim that there is no message.
                     crate::domain::QueueResponse::Busy
                 } else {
-                    pending.request.selector.empty_response()
+                    self.empty_reserve_response(&pending.request.selector)
                 };
                 self.finish_pending_reserve(&pending, &response);
                 continue;

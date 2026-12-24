@@ -1,5 +1,6 @@
 //! Dispatch of client operations to queue actors.
 
+use super::actor_registry::QueueAccessError;
 use super::model::QueueFamilyState;
 use crate::domain::{QueueActor, QueueKey, QueueResponse};
 use crate::observability as obs;
@@ -119,7 +120,8 @@ impl QueueFamilyState {
                 self.observe_histogram_us(obs::METRIC_QUEUE_ACTOR_EXECUTION_LATENCY, actor_exec_us);
                 response
             }
-            Err(message) => Self::queue_recovery_error(key, message),
+            Err(QueueAccessError::Unsettled) => QueueResponse::Unsettled,
+            Err(QueueAccessError::NotLoaded(message)) => Self::queue_recovery_error(key, message),
         }
     }
 

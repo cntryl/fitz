@@ -457,15 +457,16 @@ impl RollingRateWindow {
 }
 
 impl QueueActor {
+    /// Storage may still apply a write that it did not confirm. This actor can
+    /// then differ from storage for good. It writes nothing more, and only its
+    /// leases are still used, until another actor takes its place.
     pub(crate) fn storage_outcome_is_unknown(&self) -> bool {
-        self.persistence.store.has_unknown_commit_outcome()
+        self.unsettled_write().is_some()
     }
 
-    pub(crate) fn unknown_outcome_response() -> QueueResponse {
-        QueueResponse::Error {
-            message: "queue actor requires reconstruction after an unknown storage commit outcome"
-                .to_string(),
-        }
+    /// The number of the unconfirmed write among those of the family.
+    pub(crate) fn unsettled_write(&self) -> Option<u64> {
+        self.persistence.store.unsettled_write()
     }
 
     fn ready_shards_u64() -> u64 {
@@ -698,6 +699,7 @@ mod dead_letter_details;
 mod dlq;
 mod enqueue;
 mod inflight_release;
+mod leases;
 mod mutation_storage;
 mod nack;
 mod ready_head;

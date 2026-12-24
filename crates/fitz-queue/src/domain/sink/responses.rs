@@ -129,6 +129,7 @@ impl QueueFamilyState {
             | QueueResponse::NotFound
             | QueueResponse::QueueNotFound
             | QueueResponse::Busy
+            | QueueResponse::Unsettled
             | QueueResponse::Timeout { .. }
             | QueueResponse::BadRequest { .. }
             | QueueResponse::InvalidSubscriptionPattern { .. }

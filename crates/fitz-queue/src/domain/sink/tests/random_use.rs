@@ -28,7 +28,8 @@ struct Plan {
     /// More messages arrive than the workers take, and all workers use
     /// wildcards, so many answers are full before they reach every queue.
     overloaded: bool,
-    /// Now and then storage applies a commit without confirming it.
+    /// Now and then storage does not confirm a commit. It has applied it, or
+    /// applies it later or never.
     unconfirmed_commits: bool,
     max_attempts: Option<NonZeroU32>,
 }
@@ -116,6 +117,24 @@ fn should_keep_every_promise_under_random_use_with_unconfirmed_commits() {
         seeds: 6,
         operations: 200,
         unconfirmed_commits: true,
+        ..FEW_QUEUES
+    };
+
+    // Act
+    let delivered = run(plan);
+
+    // Assert
+    assert!(delivered > 0);
+}
+
+#[test]
+fn should_keep_every_promise_under_random_use_with_unconfirmed_dead_letters() {
+    // Arrange
+    let plan = Plan {
+        seeds: 6,
+        operations: 200,
+        unconfirmed_commits: true,
+        max_attempts: NonZeroU32::new(3),
         ..FEW_QUEUES
     };
 

@@ -2,13 +2,12 @@
 
 use super::super::client_bench::*;
 use super::super::*;
-use super::model::{Lease, Message, State};
+use super::model::{Answer, Lease, Message, State};
 use super::world::{World, LEASE_SECONDS};
 use crate::domain::actor::recovery_store::QueueStore;
 use crate::domain::{QueueActor, QueueResponse};
 use std::num::NonZeroU32;
 
-const NACK: u16 = 210;
 const PATTERNS: [&str; 4] = [
     "queue://acme/a0/*",
     "queue://acme/a1/*",
@@ -31,12 +30,6 @@ impl fitz_core::runtime::clock::Clock for EarlierClock {
     }
 }
 
-fn encode_nack(route: &str, id: u64, token: u64, delay_seconds: u64) -> Bytes {
-    let mut payload = encode_queue_ack(route, id, token).to_vec();
-    payload.put_u64(delay_seconds);
-    Bytes::from(payload)
-}
-
 /// A leased message, and the worker that has it.
 struct Held {
     number: u32,
@@ -51,8 +44,8 @@ impl World {
         self.operation += 1;
         let worker = self.random.below(self.workers.len());
         let queue = self.random.below(self.queues.len());
-        if self.plan.unconfirmed_commits && self.random.percent(4) {
-            self.lose_next_confirmation();
+        if self.plan.unconfirmed_commits {
+            self.disturb_storage();
         }
         let choice = if self.plan.overloaded && self.random.percent(50) {
             0
@@ -86,14 +79,47 @@ impl World {
         self.collect();
     }
 
-    fn lose_next_confirmation(&mut self) {
-        self.note("the next commit is not confirmed");
-        let bench = self.bench();
-        bench.sink.inspect_family_for_tests(bench.family, |_| {
-            QueueStore::fail_next_commit_after_apply_for_tests(
-                cntryl_midge::MidgeError::OutcomeUnknown("lost".into()),
-            );
-        });
+    /// Leave commits unconfirmed. They are applied now, later or never.
+    fn disturb_storage(&mut self) {
+        let writes = self.late_writes();
+        let what = match self.random.below(100) {
+            0..4 => {
+                writes.lose_next_answer();
+                "the next commit is applied, but not confirmed"
+            }
+            4..10 => {
+                writes.delay_next();
+                "the next commit is late"
+            }
+            10 => {
+                writes.get_stuck();
+                "storage is stuck"
+            }
+            11..17 => {
+                writes.recover();
+                "storage works again"
+            }
+            17..23 => {
+                writes.land();
+                "the late commits land"
+            }
+            23..27 => {
+                writes.reject();
+                "the late commits never land"
+            }
+            27..40 => {
+                self.settle();
+                "storage was asked to settle"
+            }
+            _ => return,
+        };
+        self.note(what);
+    }
+
+    /// What the maintenance thread and the next sweep do.
+    pub(super) fn settle(&self) {
+        self.bench().sink.settle_unknown_writes();
+        self.bench().sweep(1);
     }
 
     /// Mostly small messages, some that fill much of an answer, and a few that
@@ -127,18 +153,20 @@ impl World {
             encode_queue_send_with_delay(&route, &body, delay)
         };
         let from = Instant::now() + Duration::from_secs(delay);
-        let accepted = self.call(worker, ENQUEUE, request).payload[0] == 0;
-        if !accepted && !self.plan.unconfirmed_commits {
-            self.fail("ENQUEUE was refused");
-        }
+        let answer = self.call(worker, ENQUEUE, request);
+        let state = match answer {
+            Answer::Accepted | Answer::Unknown => State::Ready { from },
+            Answer::Busy => State::Gone,
+            Answer::Refused(code) => self.fail(&format!("ENQUEUE was refused with {code}")),
+        };
         self.messages.insert(
             number,
             Message {
                 queue,
                 bytes: body.len(),
                 id: None,
-                state: State::Ready { from },
-                uncertain: !accepted,
+                state,
+                uncertain: answer == Answer::Unknown,
             },
         );
     }
@@ -235,21 +263,37 @@ impl World {
         };
         self.note(format!("worker {} completes {}", held.worker, held.number));
         let request = encode_queue_ack(&held.route, held.id, held.lease.token);
-        let accepted = self.call(held.worker, COMPLETE, request).payload[0] == 0;
-        let answered = Instant::now();
+        let answer = self.call(held.worker, COMPLETE, request);
         let current = self.still_leased(&held);
-        let unconfirmed_commits = self.plan.unconfirmed_commits;
+        if answer == Answer::Accepted && !current {
+            self.fail("COMPLETE with an old lease was accepted");
+        }
+        self.check_refusal(&held, answer);
         let message = self.message_mut(held.number);
-        if accepted {
-            message.state = State::Completed;
-            message.uncertain = false;
-            if !current {
-                self.fail("COMPLETE with an old lease was accepted");
+        match answer {
+            Answer::Accepted => {
+                message.state = State::Gone;
+                message.uncertain = false;
             }
-        } else if unconfirmed_commits {
-            message.uncertain = true;
+            Answer::Unknown => message.uncertain = true,
+            Answer::Busy | Answer::Refused(_) => {}
+        }
+    }
+
+    /// Only the end of a lease, or an earlier COMPLETE without an answer, is a
+    /// reason to refuse a request with it.
+    fn check_refusal(&mut self, held: &Held, answer: Answer) {
+        let answered = Instant::now();
+        let current = self.still_leased(held);
+        let Answer::Refused(code) = answer else {
+            return;
+        };
+        let message = self.message_mut(held.number);
+        if message.uncertain {
+            message.state = State::Gone;
+            message.uncertain = false;
         } else if held.lease.ends > answered {
-            self.fail("COMPLETE with a valid lease was refused");
+            self.fail(&format!("a valid lease was refused with {code}"));
         } else if current {
             message.state = State::Ready {
                 from: held.lease.ends,
@@ -267,14 +311,21 @@ impl World {
             held.worker, held.number
         ));
         let asked = Instant::now();
-        let request = encode_nack(&held.route, held.id, held.lease.token, delay);
-        let accepted = self.call(held.worker, NACK, request).payload[0] == 0;
-        if self.still_leased(&held) {
-            let delay = Duration::from_secs(if accepted { delay } else { 0 });
-            self.message_mut(held.number).state = State::Ready {
-                from: asked + delay,
-            };
+        let request = encode_queue_nack(&held.route, held.id, held.lease.token, delay);
+        let answer = self.call(held.worker, NACK, request);
+        self.check_refusal(&held, answer);
+        if !self.still_leased(&held) {
+            return;
         }
+        let from = match answer {
+            Answer::Accepted => asked + Duration::from_secs(delay),
+            // The lease ends, but nobody knows whether the delay applies.
+            Answer::Unknown => asked,
+            Answer::Busy | Answer::Refused(_) => return,
+        };
+        let message = self.message_mut(held.number);
+        message.state = State::Ready { from };
+        message.uncertain &= answer != Answer::Accepted;
     }
 
     fn shorten_lease(&mut self) {
@@ -287,10 +338,18 @@ impl World {
         ));
         let ends = Instant::now() + Duration::from_secs(1);
         let request = encode_queue_extend(&held.route, held.id, held.lease.token, 1);
-        let accepted = self.call(held.worker, EXTEND, request).payload[0] == 0;
-        if accepted && self.still_leased(&held) {
-            let lease = Lease { ends, ..held.lease };
-            self.message_mut(held.number).state = State::Leased(lease);
+        let answer = self.call(held.worker, EXTEND, request);
+        self.check_refusal(&held, answer);
+        let current = self.still_leased(&held);
+        let message = self.message_mut(held.number);
+        match answer {
+            Answer::Accepted if current => {
+                message.state = State::Leased(Lease { ends, ..held.lease });
+            }
+            Answer::Accepted | Answer::Refused(_) => {}
+            // An earlier COMPLETE without confirmation can have removed it.
+            Answer::Busy if message.uncertain => {}
+            Answer::Busy | Answer::Unknown => self.fail("a closed queue refused EXTEND"),
         }
     }
 
@@ -331,14 +390,16 @@ impl World {
         ));
         let body = live.as_ref().map(|(_, body)| body.clone());
         let bench = self.bench();
+        // Its commits are all confirmed.
+        let store = QueueStore::new(self.store.clone());
         let stored = bench
             .sink
             .inspect_family_for_tests(bench.family, move |state| {
-                store_expired_messages(state, &key, expired, body, forget_deadlines)
+                store_expired_messages(state, &store, &key, expired, body, forget_deadlines)
             });
-        let Some(live_is_stored) = stored else {
+        if !stored {
             return;
-        };
+        }
         self.queues[queue].may_hold_expired = true;
         if let Some((number, body)) = live {
             self.messages.insert(
@@ -350,31 +411,31 @@ impl World {
                     state: State::Ready {
                         from: Instant::now(),
                     },
-                    uncertain: !live_is_stored,
+                    uncertain: false,
                 },
             );
         }
     }
 }
 
-/// Returns whether the live message was stored, or `None` if the queue holds
-/// messages already.
+/// Returns `false` if the queue holds messages already, or may hold some.
 fn store_expired_messages(
     state: &mut QueueFamilyState,
+    store: &QueueStore,
     key: &QueueKey,
     expired: usize,
     live: Option<Bytes>,
     forget_deadlines: bool,
-) -> Option<bool> {
-    if state.actor_registry.counts_of(key).total() != 0 {
-        return None;
+) -> bool {
+    if state.actor_registry.is_closed(key) || state.actor_registry.counts_of(key).total() != 0 {
+        return false;
     }
     state.actor_registry.evict(key);
     let build = || {
         QueueActor::with_clock(
             key.family,
             key.clone(),
-            state.store.clone(),
+            store.clone(),
             Box::new(EarlierClock),
             None,
             state.dedup_store.clone(),
@@ -384,15 +445,15 @@ fn store_expired_messages(
     for _ in 0..expired {
         actor.handle_send_with_ttl(Bytes::from_static(&[0; 4]), None, NonZeroU32::new(1));
     }
-    let stored = live.is_none_or(|body| {
+    if let Some(body) = live {
         let answer = actor.handle_send_with_ttl(body, None, NonZeroU32::new(48));
-        matches!(answer, QueueResponse::Sent { .. })
-    });
+        assert!(matches!(answer, QueueResponse::Sent { .. }));
+    }
     if forget_deadlines {
         drop(actor);
         actor = build();
     }
     state.actor_registry.insert_for_tests(key, actor);
     state.actor_registry.evict(key);
-    Some(stored)
+    true
 }

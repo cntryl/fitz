@@ -4,12 +4,15 @@
 use super::availability::{Availability, Listing};
 use super::model::{WarmQueueActor, QUEUE_LOAD_RETRY_INTERVAL};
 use super::stored_ages::StoredAges;
+use crate::domain::actor::recovery_store::QueueStore;
 use crate::domain::actor::stored_summary::StoredQueueSummary;
+use crate::domain::protocol::UNSETTLED_WRITE;
 use crate::domain::{QueueActor, QueueActorLiveCounts, QueueKey};
+use crate::utils::idempotency::DedupStore;
 use std::collections::{HashMap, VecDeque};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Instant;
 
 #[derive(Default)]
 pub(super) struct QueueActorRegistry {
@@ -20,6 +23,23 @@ pub(super) struct QueueActorRegistry {
     stored_ages: StoredAges,
     pub(super) availability: Availability,
     idle_sweep_keys: VecDeque<Arc<QueueKey>>,
+}
+
+/// Why a queue cannot be used.
+#[derive(Debug)]
+pub(super) enum QueueAccessError {
+    /// Storage may still apply an earlier write. Nothing was done.
+    Unsettled,
+    NotLoaded(String),
+}
+
+impl std::fmt::Display for QueueAccessError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Unsettled => UNSETTLED_WRITE,
+            Self::NotLoaded(error) => error,
+        })
+    }
 }
 
 /// A queue whose messages are in storage while it has no actor.
@@ -66,12 +86,7 @@ impl QueueActorRegistry {
         announced: bool,
         mut listing: Listing,
     ) {
-        self.availability
-            .list_ready(&key, &mut listing, summary.counts.ready > 0);
-        self.availability.unlist_due(&key, &mut listing);
-        if let Some(due_at) = summary.due_at_ms.and_then(instant_at_epoch_ms) {
-            self.availability.list_due(&key, &mut listing, due_at);
-        }
+        self.availability.list_stored(&key, &mut listing, &summary);
         self.stored_ages.add(&summary);
         self.stored.insert(
             key,
@@ -84,36 +99,119 @@ impl QueueActorRegistry {
     }
 
     /// Run `operation` on a queue, loading it from storage when it has no
-    /// actor.
+    /// actor. A closed queue that has one only uses its leases.
     pub(super) fn with_actor<R>(
         &mut self,
         key: &QueueKey,
-        store: &crate::domain::actor::recovery_store::QueueStore,
-        dedup_store: &Arc<crate::utils::idempotency::DedupStore>,
+        store: &QueueStore,
+        dedup_store: &Arc<DedupStore>,
         operation: impl FnOnce(&mut QueueActor) -> R,
-    ) -> Result<R, String> {
+    ) -> Result<R, QueueAccessError> {
+        let closed = &self.availability.closed;
+        if closed.is_whole_family() || (closed.contains(key) && !self.is_warm(key)) {
+            return Err(QueueAccessError::Unsettled);
+        }
         if let Some(mut actor) = self.get_mut(key) {
             actor.last_used = Instant::now();
             return Ok(operation(&mut actor.actor));
         }
 
-        let loaded = QueueActor::try_new(
+        let actor = self
+            .load(key, store, dedup_store)
+            .inspect_err(|_| self.retry_load_later(key))?;
+        self.insert(key, actor);
+        let mut actor = self
+            .get_mut(key)
+            .ok_or_else(|| QueueAccessError::NotLoaded("Queue actor was not registered".into()))?;
+        Ok(operation(&mut actor.actor))
+    }
+
+    fn load(
+        &mut self,
+        key: &QueueKey,
+        store: &QueueStore,
+        dedup_store: &Arc<DedupStore>,
+    ) -> Result<QueueActor, QueueAccessError> {
+        let last_write = store.last_unsettled_write();
+        QueueActor::try_new(
             key.family,
             key.clone(),
             store.clone(),
             self.max_attempts.map(std::num::NonZeroU32::get),
             dedup_store.clone(),
-        );
-        let actor = match loaded {
-            Ok(actor) => actor.with_retention(self.retention),
-            Err(error) => {
-                self.retry_load_later(key);
-                return Err(error);
+        )
+        .map(|actor| actor.with_retention(self.retention))
+        .map_err(|error| {
+            let write = store.last_unsettled_write();
+            if write == last_write {
+                return QueueAccessError::NotLoaded(error);
             }
-        };
-        self.insert(key, actor);
-        let mut actor = self.get_mut(key).ok_or("Queue actor was not registered")?;
-        Ok(operation(&mut actor.actor))
+            // Loading can write the index again, and that was not confirmed.
+            self.close_without_actor(key, write);
+            QueueAccessError::Unsettled
+        })
+    }
+
+    fn close_without_actor(&mut self, key: &QueueKey, write: u64) {
+        if let Some((key, mut stored)) = self.stored.remove_entry(key) {
+            self.availability.close(&key, &mut stored.listing, write);
+            self.stored.insert(key, stored);
+        } else {
+            self.availability.closed.close(Arc::new(key.clone()), write);
+        }
+    }
+
+    /// Read the closed queues again whose unconfirmed writes storage has
+    /// settled, and open them. Returns whether there were any.
+    pub(super) fn open_settled(
+        &mut self,
+        now: Instant,
+        store: &QueueStore,
+        dedup_store: &Arc<DedupStore>,
+    ) -> bool {
+        let settled = self
+            .availability
+            .closed
+            .settled(store.settled_writes(), now);
+        for key in &settled {
+            if let Err(error) = self.open(key, store, dedup_store) {
+                tracing::error!(
+                    domain = "queue",
+                    queue = ?key,
+                    error_reason = %error,
+                    "Failed to read a queue again after an unconfirmed write"
+                );
+                self.availability
+                    .closed
+                    .retry_at(key, now + QUEUE_LOAD_RETRY_INTERVAL);
+            }
+        }
+        !settled.is_empty()
+    }
+
+    fn open(
+        &mut self,
+        key: &QueueKey,
+        store: &QueueStore,
+        dedup_store: &Arc<DedupStore>,
+    ) -> Result<(), QueueAccessError> {
+        if self.is_warm(key) {
+            let mut actor = self.load(key, store, dedup_store)?;
+            self.availability.closed.open(key);
+            if let Some(mut warm) = self.get_mut(key) {
+                actor.adopt_leases(&warm.actor);
+                warm.actor = actor;
+            }
+            return Ok(());
+        }
+        self.availability.closed.open(key);
+        // Only its index was written, so the summary is still right.
+        if let Some((key, mut stored)) = self.stored.remove_entry(key) {
+            self.availability
+                .list_stored(&key, &mut stored.listing, &stored.summary);
+            self.stored.insert(key, stored);
+        }
+        Ok(())
     }
 
     /// Replace the summary of a queue by its actor.
@@ -149,25 +247,13 @@ impl QueueActorRegistry {
         let Some((key, mut stored)) = self.stored.remove_entry(key) else {
             return;
         };
-        let retry_at = Instant::now() + QUEUE_LOAD_RETRY_INTERVAL;
         self.availability.unlist_due(&key, &mut stored.listing);
-        self.availability
-            .list_due(&key, &mut stored.listing, retry_at);
+        if !self.availability.closed.contains(&key) {
+            let retry_at = Instant::now() + QUEUE_LOAD_RETRY_INTERVAL;
+            self.availability
+                .list_due(&key, &mut stored.listing, retry_at);
+        }
         self.stored.insert(key, stored);
-    }
-
-    /// Load a queue again after a commit whose outcome is unknown. If that
-    /// fails, its summary keeps the messages reachable.
-    pub(super) fn reload(
-        &mut self,
-        key: &QueueKey,
-        store: &crate::domain::actor::recovery_store::QueueStore,
-        dedup_store: &Arc<crate::utils::idempotency::DedupStore>,
-    ) -> Result<(), String> {
-        self.idle_sweep_keys
-            .retain(|candidate| candidate.as_ref() != key);
-        self.unload(key);
-        self.with_actor(key, store, dedup_store, |_| ())
     }
 
     fn unload(&mut self, key: &QueueKey) {
@@ -185,7 +271,12 @@ impl QueueActorRegistry {
 
     /// Take a queue out of memory, and forget it when it holds no messages.
     /// The sweep took it from the rotation, or it was loaded just now.
+    ///
+    /// A closed queue stays, because its summary would not be certain.
     pub(super) fn evict(&mut self, key: &QueueKey) {
+        if self.is_closed(key) {
+            return;
+        }
         self.unload(key);
         if self
             .idle_sweep_keys
@@ -256,6 +347,10 @@ impl QueueActorRegistry {
         if let Some(warm) = self.actors.get_mut(key) {
             warm.announced &= !warm.actor.is_rechecking_ready_head();
         }
+    }
+
+    pub(super) fn is_closed(&self, key: &QueueKey) -> bool {
+        self.availability.closed.contains(key)
     }
 
     pub(super) fn is_warm(&self, key: &QueueKey) -> bool {
@@ -330,14 +425,6 @@ impl QueueActorRegistry {
             actor.last_used = last_used;
         }
     }
-}
-
-/// `None` when the time is too far away to be scheduled.
-fn instant_at_epoch_ms(epoch_ms: u64) -> Option<Instant> {
-    let since_epoch = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default();
-    Instant::now().checked_add(Duration::from_millis(epoch_ms).saturating_sub(since_epoch))
 }
 
 /// All mutations of a warm actor are observed before returning.

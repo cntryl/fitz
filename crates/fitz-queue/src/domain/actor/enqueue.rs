@@ -73,7 +73,7 @@ impl QueueActor {
         ttl_hours: Option<std::num::NonZeroU32>,
     ) -> QueueResponse {
         if self.storage_outcome_is_unknown() {
-            return Self::unknown_outcome_response();
+            return QueueResponse::Unsettled;
         }
         if let Err(reason) = self.validate_deliverable_body(body.len()) {
             return QueueResponse::BadRequest { reason };
@@ -198,7 +198,7 @@ impl QueueActor {
     #[cfg(any(test, feature = "test-support", feature = "benchkit"))]
     pub fn handle_send_batch(&mut self, items: &[(Bytes, Option<u64>)]) -> QueueResponse {
         if self.storage_outcome_is_unknown() {
-            return Self::unknown_outcome_response();
+            return QueueResponse::Unsettled;
         }
         if items.is_empty() {
             return QueueResponse::SentBatch { ids: vec![] };
@@ -320,6 +320,9 @@ impl QueueActor {
         error: &super::recovery_store::QueueStoreError,
         context: &str,
     ) -> QueueResponse {
+        if error.is_unsettled() {
+            return QueueResponse::Unsettled;
+        }
         let timed_out = error.is_timeout();
         let message = format!("{context}: {error:?}");
         if timed_out {

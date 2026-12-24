@@ -1,10 +1,12 @@
 //! Per-queue warm actor lifecycle: lookup, idle sweep, fast flush, dead-letter ops.
 
+use super::actor_registry::QueueAccessError;
 use super::model::{
     QueueFamilyState, StoredQueues, QUEUE_ACTOR_IDLE_TTL, QUEUE_DUE_BATCH_SIZE,
     QUEUE_IDLE_SWEEP_BATCH_SIZE,
 };
 use super::QueueDeadLetterError;
+use crate::domain::protocol::UNSETTLED_WRITE;
 use crate::domain::{MessageId, QueueActor, QueueKey};
 use std::sync::Arc;
 use std::time::Instant;
@@ -247,28 +249,24 @@ impl QueueFamilyState {
         &mut self,
         key: &QueueKey,
         operation: impl FnOnce(&mut QueueActor) -> R,
-    ) -> Result<R, String> {
+    ) -> Result<R, QueueAccessError> {
         let response_payload_limit = self.response_payload_limit;
-        let (result, unknown_outcome) =
-            self.actor_registry
-                .with_actor(key, &self.store, &self.dedup_store, |actor| {
-                    actor.response_payload_limit = response_payload_limit;
-                    let result = operation(actor);
-                    (result, actor.storage_outcome_is_unknown())
-                })?;
-
-        if unknown_outcome {
-            self.reload_after_unknown_outcome(key)?;
-        }
-
-        Ok(result)
+        self.actor_registry
+            .with_actor(key, &self.store, &self.dedup_store, |actor| {
+                actor.response_payload_limit = response_payload_limit;
+                operation(actor)
+            })
     }
 
-    fn reload_after_unknown_outcome(&mut self, key: &QueueKey) -> Result<(), String> {
-        self.mark_fast_flush_dirty(key.family);
-        self.mark_admin_snapshot_dirty();
-        self.actor_registry
-            .reload(key, &self.store, &self.dedup_store)
+    /// Open the queues again whose unconfirmed writes storage has settled.
+    fn open_settled_queues(&mut self, now: Instant) {
+        let opened = self
+            .actor_registry
+            .open_settled(now, &self.store, &self.dedup_store);
+        if opened {
+            // The late writes landed without being counted.
+            self.mark_operation_dirty();
+        }
     }
 
     pub(super) fn maybe_sweep_idle_actors(&mut self) {
@@ -282,6 +280,7 @@ impl QueueFamilyState {
     }
 
     pub(super) fn sweep_idle_actors_at(&mut self, now: Instant) {
+        self.open_settled_queues(now);
         self.run_due_queues(now, QUEUE_DUE_BATCH_SIZE);
         let sweep_keys = self
             .actor_registry
@@ -297,24 +296,25 @@ impl QueueFamilyState {
     /// Return due messages of the queues that waited longest, loading those
     /// that are only stored.
     pub(super) fn run_due_queues(&mut self, now: Instant, limit: usize) {
+        if self.actor_registry.availability.closed.is_whole_family() {
+            return;
+        }
         for key in self.actor_registry.take_due(now, limit) {
             self.run_due_work(&key);
         }
     }
 
-    /// Returns whether the queue still has the actor that did the work.
+    /// Returns whether the queue could be loaded.
     fn run_due_work(&mut self, key: &QueueKey) -> bool {
         // This is no use of the queue, so it does not keep the actor warm.
-        let warm = self.actor_registry.get_mut(key).map(|mut warm_actor| {
-            (
-                warm_actor.actor.process_due_work(),
-                warm_actor.actor.storage_outcome_is_unknown(),
-            )
-        });
-        let (changed, unknown_outcome) = match warm {
-            Some(result) => result,
+        let warm = self
+            .actor_registry
+            .get_mut(key)
+            .map(|mut warm_actor| warm_actor.actor.process_due_work());
+        let changed = match warm {
+            Some(changed) => changed,
             None => match self.with_actor(key, QueueActor::process_due_work) {
-                Ok(_) => (true, false),
+                Ok(_) => true,
                 Err(error) => {
                     tracing::error!(
                         queue = ?key,
@@ -329,22 +329,14 @@ impl QueueFamilyState {
             self.mark_fast_flush_dirty(key.family);
             self.mark_admin_snapshot_dirty();
         }
-        if unknown_outcome {
-            if let Err(error) = self.reload_after_unknown_outcome(key) {
-                tracing::error!(
-                    queue = ?key,
-                    error_reason = %error,
-                    "Failed to reconstruct queue actor after unknown commit outcome"
-                );
-            }
-        }
-        !unknown_outcome
+        true
     }
 
     fn evict_if_idle(&mut self, key: Arc<QueueKey>, now: Instant) {
         let idle = self.actor_registry.get_mut(&key).is_some_and(|warm_actor| {
             let counts = warm_actor.actor.live_counts();
-            now.saturating_duration_since(warm_actor.last_used) >= QUEUE_ACTOR_IDLE_TTL
+            !warm_actor.actor.storage_outcome_is_unknown()
+                && now.saturating_duration_since(warm_actor.last_used) >= QUEUE_ACTOR_IDLE_TTL
                 && counts.delayed == 0
                 && counts.inflight == 0
         });
@@ -361,7 +353,8 @@ impl QueueFamilyState {
         key: &QueueKey,
         id: MessageId,
     ) -> Result<Option<crate::domain::projection::QueueDeadLetterSnapshot>, String> {
-        self.with_actor(key, |actor| actor.admin_dead_letter(id))?
+        self.with_actor(key, |actor| actor.admin_dead_letter(id))
+            .map_err(|error| error.to_string())?
     }
 
     /// Replays a dead-lettered message back into its queue.
@@ -396,33 +389,26 @@ impl QueueFamilyState {
         change: impl FnOnce(&mut QueueActor) -> Result<bool, String>,
     ) -> Result<bool, QueueDeadLetterError> {
         let was_warm = self.actor_registry.is_warm(key);
-        let mut result = None;
-        let access = self.with_actor(key, |actor| {
-            result = Some(change(actor).map_err(|error| {
-                if !actor.storage_outcome_is_unknown() {
-                    // Midge reports a commit that may have been applied as an
-                    // unknown outcome. Any other failure left no change.
-                    return QueueDeadLetterError::NothingChanged(error);
+        let result = self
+            .with_actor(key, |actor| {
+                actor.process_due_work();
+                if actor.storage_outcome_is_unknown() {
+                    let reason = UNSETTLED_WRITE.to_string();
+                    return Err(QueueDeadLetterError::NothingChanged(reason));
                 }
-                tracing::warn!(
-                    queue = ?key,
-                    error_reason = %error,
-                    "Storage did not confirm a dead-letter change"
-                );
-                QueueDeadLetterError::OutcomeUnknown
-            }));
-        });
-        let Some(result) = result else {
-            let error = access.err().unwrap_or_default();
-            return Err(QueueDeadLetterError::NothingChanged(error));
-        };
-        if let Err(error) = access {
-            tracing::error!(
-                queue = ?key,
-                error_reason = %error,
-                "Failed to reconstruct queue actor after unknown commit outcome"
-            );
-        }
+                change(actor).map_err(|error| {
+                    if !actor.storage_outcome_is_unknown() {
+                        return QueueDeadLetterError::NothingChanged(error);
+                    }
+                    tracing::warn!(
+                        queue = ?key,
+                        error_reason = %error,
+                        "Storage did not confirm a dead-letter change"
+                    );
+                    QueueDeadLetterError::OutcomeUnknown
+                })
+            })
+            .unwrap_or_else(|error| Err(QueueDeadLetterError::NothingChanged(error.to_string())));
         if matches!(result, Ok(true)) {
             self.mark_fast_flush_dirty(key.family);
         }

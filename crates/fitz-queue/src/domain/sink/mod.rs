@@ -2,6 +2,7 @@ mod actor_registry;
 mod actors;
 mod availability;
 mod cleanup;
+mod closed_queues;
 mod dead_letter_commands;
 mod delivery;
 mod facade;

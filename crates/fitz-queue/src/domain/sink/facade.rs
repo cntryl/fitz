@@ -43,7 +43,7 @@ impl QueueFamilyState {
             response_payload_limit: config.response_payload_limit,
             route_family: family,
             delivery_service_us: config.delivery_service_us[&family.id()].clone(),
-            store: config.store.for_family(),
+            store: config.family_stores[&family.id()].clone(),
 
             dedup_store: config.dedup_store.clone(),
             actor_registry: QueueActorRegistry::new(config.max_attempts, config.retention, stored),
@@ -206,6 +206,10 @@ impl QueueDomain {
                 .map(|family| (family.id(), Arc::new(AtomicBool::new(false))))
                 .collect(),
         );
+        let family_stores = route_families
+            .iter()
+            .map(|family| (family.id(), store.for_family()))
+            .collect();
         let inflight_client_deliveries = route_families
             .iter()
             .map(|family| (family.id(), Arc::default()))
@@ -215,6 +219,7 @@ impl QueueDomain {
             retention: crate::domain::retention::QueueRetention::default(),
             response_payload_limit: crate::domain::protocol::MAX_QUEUE_RESPONSE_PAYLOAD_BYTES,
             store,
+            family_stores: Arc::new(family_stores),
 
             dedup_store,
             router,
@@ -709,6 +714,42 @@ impl QueueDomain {
 
     pub fn sweep_runtime_state(&self) {
         self.request_runtime_sweep_at(Instant::now());
+    }
+
+    /// Wait until storage has applied or rejected the writes that it did not
+    /// confirm. The next sweep opens their queues again.
+    ///
+    /// This blocks while storage is stuck, so it must not run together with
+    /// other maintenance.
+    pub fn settle_unknown_writes(&self) {
+        for (family, store) in self.config.family_stores.iter() {
+            match store.settle_unknown_writes(*family) {
+                Ok(false) => {}
+                Ok(true) => tracing::info!(
+                    domain = "queue",
+                    family,
+                    "Queue writes with an unknown outcome are settled; their queues open again"
+                ),
+                Err(error) => tracing::debug!(
+                    domain = "queue",
+                    family,
+                    error = %error,
+                    "Queue storage has not settled earlier writes yet"
+                ),
+            }
+        }
+    }
+
+    /// Act as if storage did not confirm a write of `family`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn add_unsettled_write_for_tests(&self, family: fitz_core::runtime::routing::RouteFamily) {
+        self.config.family_stores[&family.id()].add_unsettled_write_for_tests();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_unsettled_writes_for_tests(&self) -> bool {
+        let mut stores = self.config.family_stores.values();
+        stores.any(|store| store.settled_writes() < store.last_unsettled_write())
     }
 
     #[cfg(test)]

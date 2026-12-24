@@ -1,0 +1,93 @@
+//! Test storage that does not confirm a commit, or applies it too late, and
+//! settles it on request.
+
+use cntryl_midge::{MidgeError, MidgeResult, Transaction, WriteOptions};
+use parking_lot::Mutex;
+use std::sync::Arc;
+
+#[derive(Clone, Default)]
+pub(crate) struct LateWrites(Arc<Mutex<State>>);
+
+#[derive(Default)]
+struct State {
+    next: Option<Unconfirmed>,
+    is_stuck: bool,
+    queued: Vec<Transaction>,
+    before_next: Option<Box<dyn FnOnce() + Send>>,
+}
+
+/// What happens to a commit whose outcome is reported as unknown.
+enum Unconfirmed {
+    Applied,
+    Queued,
+}
+
+impl LateWrites {
+    /// Queue the next commit and answer that its outcome is unknown.
+    pub(crate) fn delay_next(&self) {
+        self.0.lock().next = Some(Unconfirmed::Queued);
+    }
+
+    /// Apply the next commit and answer that its outcome is unknown.
+    pub(crate) fn lose_next_answer(&self) {
+        self.0.lock().next = Some(Unconfirmed::Applied);
+    }
+
+    /// Do something after storage has admitted the next commit, but before it
+    /// is submitted.
+    pub(crate) fn before_next(&self, action: impl FnOnce() + Send + 'static) {
+        self.0.lock().before_next = Some(Box::new(action));
+    }
+
+    /// From now on, every commit is queued and none is settled.
+    pub(crate) fn get_stuck(&self) {
+        self.0.lock().is_stuck = true;
+    }
+
+    /// From now on, every commit is confirmed again.
+    pub(crate) fn recover(&self) {
+        let mut state = self.0.lock();
+        state.is_stuck = false;
+        state.next = None;
+    }
+
+    pub(crate) fn queued(&self) -> usize {
+        self.0.lock().queued.len()
+    }
+
+    /// Apply the queued commits now, before anybody waits for them.
+    pub(crate) fn land(&self) {
+        for transaction in std::mem::take(&mut self.0.lock().queued) {
+            // Storage can still reject a commit that it applies late.
+            let _ = transaction.commit(WriteOptions::best_effort());
+        }
+    }
+
+    /// Reject the queued commits. They never land.
+    pub(crate) fn reject(&self) {
+        self.0.lock().queued.clear();
+    }
+
+    /// Hand the transaction back to commit it, unless it has to be late.
+    pub(super) fn submit(&self, transaction: Transaction) -> MidgeResult<Transaction> {
+        let mut state = self.0.lock();
+        if let Some(action) = state.before_next.take() {
+            action();
+        }
+        match state.next.take() {
+            _ if state.is_stuck => state.queued.push(transaction),
+            Some(Unconfirmed::Queued) => state.queued.push(transaction),
+            Some(Unconfirmed::Applied) => transaction.commit(WriteOptions::best_effort())?,
+            None => return Ok(transaction),
+        }
+        Err(MidgeError::OutcomeUnknown("no answer in time".into()))
+    }
+
+    pub(super) fn settle(&self) -> MidgeResult<()> {
+        if self.0.lock().is_stuck {
+            return Err(MidgeError::Timeout("barrier still queued".into()));
+        }
+        self.land();
+        Ok(())
+    }
+}

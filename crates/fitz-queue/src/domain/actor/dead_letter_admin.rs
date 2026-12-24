@@ -10,8 +10,6 @@ impl QueueActor {
     ///
     /// Returns an error when the dead-letter replay transaction cannot be persisted.
     pub fn replay_dead_letter(&mut self, id: MessageId) -> Result<bool, String> {
-        self.process_due_work();
-
         let Some(record) = self.current_record(id)? else {
             return Ok(false);
         };
@@ -94,8 +92,6 @@ impl QueueActor {
     ///
     /// Returns an error when the dead-letter purge transaction cannot be persisted.
     pub fn purge_dead_letter(&mut self, id: MessageId) -> Result<bool, String> {
-        self.process_due_work();
-
         let record = if let Some(record) = self.records.get(&id).cloned() {
             record
         } else {
