@@ -1,4 +1,6 @@
-use crate::api::handlers::{ConnectionLifecycle, SessionCloseFinalizer};
+use crate::api::handlers::{
+    ConnectionLifecycle, SessionCloseFinalizer, MAX_WRITE_BATCH_BYTES, MAX_WRITE_BATCH_FRAMES,
+};
 use crate::api::http::{Body, Request, Response};
 use crate::api::ingress::IngressConfig;
 use crate::api::runtime_ingress::Ingress;
@@ -14,9 +16,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+mod batch_tests;
 mod reader;
-
-const MAX_WEBSOCKET_WRITE_BATCH_FRAMES: usize = 64;
 
 fn websocket_session_frame_error_reason(error: &crate::session::SessionError) -> String {
     format!("session frame error: {error:?}")
@@ -198,16 +200,22 @@ where
     use hyper_tungstenite::tungstenite::Message;
 
     let mut rejected = super::is_connect_rejected_frame(&first_frame);
+    // The sender copies a frame and drops it. Retain the reservations until the
+    // batch reaches the socket.
+    let mut retained_frames = vec![first_frame.clone()];
+    let mut batch_bytes = first_frame.len();
     ws_sender
         .feed(Message::Binary(first_frame))
         .await
         .map_err(|error| format!("WebSocket writer error: {error}"))?;
     let mut frame_count = 1usize;
-    while frame_count < MAX_WEBSOCKET_WRITE_BATCH_FRAMES {
+    while frame_count < MAX_WRITE_BATCH_FRAMES && batch_bytes < MAX_WRITE_BATCH_BYTES {
         let Ok(frame) = outbound_rx.try_recv() else {
             break;
         };
         rejected |= super::is_connect_rejected_frame(&frame);
+        retained_frames.push(frame.clone());
+        batch_bytes += frame.len();
         ws_sender
             .feed(Message::Binary(frame))
             .await
@@ -587,13 +595,14 @@ async fn process_websocket_frames(
             break Err(reason);
         }
 
-        if context
+        if let Some(session) = context
             .ingress
             .get_session_info(context.session_id)
-            .is_some_and(|session| session.authenticated)
+            .filter(|session| session.authenticated)
         {
             drop(context.pending_connect.take());
             authenticated = true;
+            context.sink.join_family(session.route_family);
         }
 
         if let Some(updated_route_family) = context.ingress.get_route_family(context.session_id) {
@@ -621,16 +630,14 @@ async fn process_websocket_frames(
 mod tests {
     use super::{
         bounded_websocket_config, cache_websocket_authentication, finish_websocket_writer,
-        is_normal_websocket_disconnect, send_websocket_batch, websocket_close_reason,
-        websocket_origin_allowed, websocket_pong_timed_out, websocket_session_frame_error_reason,
+        is_normal_websocket_disconnect, websocket_close_reason, websocket_origin_allowed,
+        websocket_pong_timed_out, websocket_session_frame_error_reason,
     };
     use crate::protocol::frame::ChannelId;
     use crate::session::{CloseReason, SessionError};
-    use bytes::Bytes;
     use hyper::Request;
     use hyper_tungstenite::tungstenite::error::ProtocolError;
     use hyper_tungstenite::tungstenite::Error as WsError;
-    use hyper_tungstenite::tungstenite::Message;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
 
@@ -777,39 +784,6 @@ mod tests {
         // Assert
         assert_eq!(config.max_message_size, Some(max_frame_size));
         assert_eq!(config.max_frame_size, Some(max_frame_size));
-    }
-
-    #[tokio::test]
-    async fn should_batch_queued_websocket_frames_in_wire_order() {
-        // Arrange
-        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
-        tx.try_send(Bytes::from_static(b"second"))
-            .expect("queue second frame");
-        tx.try_send(Bytes::from_static(b"third"))
-            .expect("queue third frame");
-        let mut messages = Vec::new();
-
-        // Act
-        let frame_count = {
-            let mut sink = futures_util::sink::unfold(&mut messages, |messages, message| {
-                messages.push(message);
-                std::future::ready(Ok::<_, std::convert::Infallible>(messages))
-            });
-            send_websocket_batch(&mut sink, Bytes::from_static(b"first"), &mut rx, None)
-                .await
-                .expect("send WebSocket frame batch")
-        };
-
-        // Assert
-        assert_eq!(frame_count, 3);
-        assert_eq!(
-            messages,
-            vec![
-                Message::Binary(Bytes::from_static(b"first")),
-                Message::Binary(Bytes::from_static(b"second")),
-                Message::Binary(Bytes::from_static(b"third")),
-            ]
-        );
     }
 
     #[test]

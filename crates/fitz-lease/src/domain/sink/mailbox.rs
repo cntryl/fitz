@@ -50,9 +50,9 @@ impl LeaseFamilyRuntime<'_> {
                 let _ = reply.send(runtime.live_counts());
             }
             LeaseDomainCommand::ReadWaiters(reply) => {
-                let _ = reply.send(runtime.admin_waiters());
+                reply.send(runtime.admin_waiters());
             }
-            LeaseDomainCommand::SweepExpiredState => {
+            LeaseDomainCommand::SweepExpiredState(_permit) => {
                 runtime.sweep_expired_state();
             }
             #[cfg(any(test, feature = "benchkit"))]

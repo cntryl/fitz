@@ -38,9 +38,8 @@ impl QueueFamilyRuntime {
                 // actually done, and not when the caller gave up waiting.
                 drop(admission);
             }
-            QueueDomainCommand::RefreshAdminSnapshotIfDirty(reply) => {
-                self.core.refresh_admin_snapshot_if_dirty();
-                let _ = reply.send(());
+            QueueDomainCommand::RefreshAdminSnapshotIfDirty(ticket) => {
+                ticket.run(|| self.core.refresh_admin_snapshot_if_dirty());
             }
             QueueDomainCommand::SweepRuntimeStateAt(now, Some(reply)) => {
                 self.core.sweep_runtime_state_at(now);
@@ -60,7 +59,7 @@ impl QueueFamilyRuntime {
                 let _ = reply.send(replayed);
             }
             QueueDomainCommand::InspectDeadLetter(key, id, reply) => {
-                let _ = reply.send(self.core.inspect_dead_letter(&key, id));
+                reply.send(self.core.inspect_dead_letter(&key, id));
             }
             QueueDomainCommand::PurgeDeadLetter(key, id, reply) => {
                 let purged = self.core.purge_dead_letter(&key, id);

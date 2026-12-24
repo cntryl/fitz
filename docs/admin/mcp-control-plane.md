@@ -117,6 +117,13 @@ when `source_updated_at` is `null`; `observed_at` is the collection time.
 REST stats, topology, troubleshooting, and structured metrics request a refresh
 of dirty domain projections before reading them. These refreshes are best
 effort: enqueue or reply failures can leave previously cached state visible.
+Requests share a refresh that has not begun, so a family that does not answer
+has at most one waiting for each domain. A refresh that answers in time includes
+everything that the family confirmed before the request.
+Reads of Lease waiters, Schedule pending claims, live Stream activity, and the
+detail of one Queue dead letter ask the family itself. When a family of a domain
+has 16 of them unanswered, a further one is refused at once and reported like a
+timeout.
 Domains refresh separately, so the result has no atomic observation point
 across domains and does not guarantee that a concurrent mutation is included.
 Queue projection refresh observes actor state; it does not expire reservations,

@@ -287,6 +287,12 @@ shard. The transport/router edge only enqueues work:
   count is `available_parallelism` capped by the provisioned family count.
 - Shards drain ready families round-robin so one noisy family cannot monopolize
   a worker.
+- A worker ends when its pool stops or the last family has failed. Requests that
+  still wait in its mailboxes are then dropped, and none of them was started.
+  What ran before is the beginning of each lane, without a gap. A caller that
+  waits for the reply hears `ActorStopped` at once. KV, Lease, and Schedule
+  requests and a Notice PUBLISH without acknowledgment were accepted when they
+  were enqueued, so nobody hears that they were dropped.
 #### Broker domain composition
 See [runtime and storage boundaries](runtime-storage-boundaries.md) for delivery error contracts, optional mailbox priority, KV write policy, and Queue recovery ownership.
 `BrokerDomains` is crate-private boot composition over the seven concrete domain endpoints. Boot extracts cloneable synchronous `MaintenanceJob` values for Queue, RPC, Lease, Schedule, and Stream before the API starts their edge-owned timers. Readiness consumes per-domain family-health snapshots and fails only when a domain has no usable family. Metrics and admin queries use narrow `Runtime::*` facades; concrete endpoints are not public integration surfaces.
@@ -318,8 +324,9 @@ API-edge session management:
   request is refused as BUSY before it is enqueued. Waiting is asynchronous, and
   a session waits for one frame at a time, which keeps its frames in order.
   The limits cover threads, not memory: frames that sessions send behind a
-  stalled one stay buffered and count against the transport byte budget that all
-  sessions share.
+  stalled one stay buffered, up to the
+  [transport limit](../operations/resource-limits.md#transport-byte-admission) of
+  their family, which leaves room for the other families.
 - The domains hold at most 448 of Tokio's 512 blocking threads. Session cleanup
   and MCP may take 32 each, so when every domain is stalled, authentication and
   admin requests can have to wait for a thread.
