@@ -78,6 +78,48 @@ fn should_refuse_to_begin_on_a_route_that_does_not_name_one_resource() {
 }
 
 #[test]
+fn should_refuse_to_drop_on_a_route_that_is_not_a_deletion_scope() {
+    // Arrange
+    let context = setup_test_context();
+    let shapes = [
+        "stream://acme/app",
+        "stream://acme/app/users/archive",
+        "stream://acme/app/us*rs",
+        "stream://acme/*/users",
+        "stream://acme/**",
+        "stream://*/*",
+    ];
+    let names = [
+        "",
+        "stream://acme//users",
+        "stream://acme/app/a\0b",
+        "stream://acme/__realm__/*",
+        "queue://acme/app/users",
+    ];
+    let routes = [&shapes[..], &names[..]].concat();
+    let build = |route: &str| crate::testkit::build_stream_drop(route, 1);
+
+    // Act
+    let answers = unexpected(&context, &routes, build, stream::ERR_INVALID_ROUTE);
+
+    // Assert
+    assert_eq!(answers, []);
+}
+
+#[test]
+fn should_refuse_an_undecodable_drop_as_a_bad_request() {
+    // Arrange
+    let context = setup_test_context();
+    let build = |route: &str| crate::testkit::build_stream_drop(route, 9);
+
+    // Act
+    let answers = unexpected(&context, &[RESOURCE], build, stream::ERR_BAD_REQUEST);
+
+    // Assert
+    assert_eq!(answers, []);
+}
+
+#[test]
 fn should_leave_the_shorter_resource_free_after_refusing_a_longer_route() {
     // Arrange
     let context = setup_test_context();

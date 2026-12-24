@@ -603,6 +603,8 @@ pub const ERR_BATCH_TOO_LARGE: &str = "batch too large";
 pub const ERR_CONCRETE_ROUTE: &str = "stream append routes require concrete realm/area/resource";
 /// Ends the message for a route that uses one of the broker's own names.
 pub const ERR_RESERVED_NAME_SUFFIX: &str = " is reserved for internal broker use";
+/// Starts the error of a DROP whose route is not a deletion scope.
+pub(crate) const ERR_DROP_ROUTE: &str = "invalid DROP route: ";
 /// `GET_METADATA` accepts a concrete route or an area/realm pattern only.
 pub const ERR_METADATA_ROUTE_SHAPE: &str =
     "stream metadata route must be concrete, {realm}/{area}/*, or {realm}/*/* (or {realm}/**)";
@@ -701,6 +703,7 @@ fn classify_stream_error_message(message: &str) -> StreamClientErrorKind {
             Kind::InvalidRoute
         }
         message if message.ends_with(ERR_RESERVED_NAME_SUFFIX) => Kind::InvalidRoute,
+        message if message.starts_with(ERR_DROP_ROUTE) => Kind::InvalidRoute,
         "empty pattern" | super::route_grammar::STREAM_ROUTE_SHAPE_ERROR => {
             Kind::InvalidSubscriptionPattern
         }
@@ -842,6 +845,7 @@ mod tests {
             ("event too large", Kind::BadRequest),
             (ERR_EMPTY_BATCH, Kind::BadRequest),
             (ERR_BATCH_TOO_LARGE, Kind::BadRequest),
+            ("invalid DROP route: any detail", Kind::InvalidRoute),
             ("write stall while flushing batch too large", Kind::Backend),
             (ERR_CONCRETE_ROUTE, Kind::InvalidRoute),
             (
