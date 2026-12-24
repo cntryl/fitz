@@ -11,6 +11,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{sleep, timeout};
 
+mod memory_budget;
 mod queue_retention;
 mod transport_limits;
 
@@ -166,6 +167,7 @@ impl TestServer {
             max_message_bytes.into(),
             crate::domains::queue::retention::QueueRetention::default(),
             None,
+            None,
         )
         .await
     }
@@ -309,6 +311,7 @@ impl TestServer {
             16_777_216.into(),
             crate::domains::queue::retention::QueueRetention::default(),
             Some((1..=storage_family_ceiling).collect()),
+            None,
         )
         .await
     }
@@ -426,6 +429,7 @@ impl TestServer {
             16_777_216.into(),
             crate::domains::queue::retention::QueueRetention::default(),
             None,
+            None,
         )
         .await
     }
@@ -443,6 +447,7 @@ impl TestServer {
         frame_limits: transport_limits::FrameLimits,
         queue_retention: crate::domains::queue::retention::QueueRetention,
         storage_route_families: Option<Vec<u32>>,
+        storage_memory_budget_bytes: Option<usize>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let permit = test_server_semaphore()
             .clone()
@@ -525,7 +530,7 @@ impl TestServer {
             } else {
                 crate::boot::runtime::StorageMemtableConfig::Auto
             },
-            storage_memory_budget_bytes: None,
+            storage_memory_budget_bytes,
             storage_memory_budget_error: None,
             storage_cloud_wal_recovery_memory_bytes: None,
             storage_cloud_wal_recovery_memory_error: None,

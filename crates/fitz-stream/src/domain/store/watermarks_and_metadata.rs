@@ -353,6 +353,9 @@ impl StreamStore {
         txn.put(key, value.encode(), None)
             .map_err(|e| format!("txn put failed: {e:?}"))?;
         #[cfg(test)]
+        self.area_checkpoint_writes
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        #[cfg(test)]
         {
             let should_fail = FAIL_NEXT_AREA_WATERMARK_PERSIST.with(|cell| {
                 let should_fail = cell.get();
@@ -472,6 +475,9 @@ impl StreamStore {
         txn.put(key, value.encode(), None)
             .map_err(|e| format!("txn put failed: {e:?}"))?;
         #[cfg(test)]
+        self.realm_checkpoint_writes
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        #[cfg(test)]
         {
             let should_fail = FAIL_NEXT_REALM_WATERMARK_PERSIST.with(|cell| {
                 let should_fail = cell.get();
@@ -532,6 +538,20 @@ impl StreamStore {
             area_watermark,
             realm_watermark,
         })
+    }
+
+    /// Area checkpoint write transactions submitted so far.
+    #[cfg(test)]
+    pub(crate) fn area_checkpoint_writes_for_tests(&self) -> u64 {
+        self.area_checkpoint_writes
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Realm checkpoint write transactions submitted so far.
+    #[cfg(test)]
+    pub(crate) fn realm_checkpoint_writes_for_tests(&self) -> u64 {
+        self.realm_checkpoint_writes
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     #[cfg(test)]
