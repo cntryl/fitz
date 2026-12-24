@@ -17,6 +17,7 @@ use routing_watch_and_admin::*;
 mod cleanup_and_eviction;
 mod client_bench;
 mod correctness;
+mod family_cleanup;
 mod fault_injection;
 mod lease_answers;
 mod max_attempts;
