@@ -276,8 +276,9 @@ The notification wire payload is `[subscription_id][exact_route][payload]`.
 
 Registrations take turns in the order in which they were made. When one is
 removed, the order of the others does not change, and the next new registration
-takes over its turn. A client that reconnects, which makes a new registration,
-therefore neither gains nor loses turns. A registration that stays has a turn at
+takes over its turn. A client that reconnects between two
+occurrences, which makes a new registration, therefore neither gains nor loses
+turns. A registration that stays has a turn at
 least once in every N occurrences, where N is the most registrations that matched
 at one of them. When several clients reconnect between two occurrences, they take
 over the turns in the order in which they subscribe again.
