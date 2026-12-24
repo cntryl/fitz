@@ -172,9 +172,16 @@ fn should_fire_a_schedule_of_the_largest_accepted_size() {
 
 #[test]
 fn should_claim_as_many_large_schedules_as_small_ones_in_a_scan() {
-    for payload_len in [0, 4096, LARGE] {
+    // Storage may take a scan in one transaction, or only in several small ones.
+    for (payload_len, max_bytes) in [
+        (0, usize::MAX),
+        (4096, usize::MAX),
+        (LARGE, usize::MAX),
+        (LARGE, super::super::MAX_BYTES_PER_COMMIT),
+    ] {
         // Arrange
         let mut actor = make_actor();
+        actor.max_bytes_per_claim_commit = max_bytes;
         for index in 0..40 {
             actor
                 .create_schedule(
@@ -190,7 +197,11 @@ fn should_claim_as_many_large_schedules_as_small_ones_in_a_scan() {
         let scans = [(); 2].map(|()| (actor.claim_due_fires().len(), actor.has_due_backlog()));
 
         // Assert
-        assert_eq!(scans, [(32, true), (8, false)], "with {payload_len} bytes");
+        assert_eq!(
+            scans,
+            [(32, true), (8, false)],
+            "with {payload_len} bytes, at most {max_bytes} in a transaction"
+        );
     }
 }
 

@@ -126,6 +126,17 @@ impl Harness {
         self.store.fail_commit_after_for_tests(2);
     }
 
+    /// From the next scan on, storage takes large claims only in small
+    /// transactions.
+    fn split_large_scans(&self) {
+        let too_large = "transaction needs 9 WAL replay bytes; recovery replays at most 8 bytes \
+                         with the configured memory budget";
+        self.store
+            .refuse_next_commit_for_tests(cntryl_midge::MidgeError::ResourceLimit(
+                too_large.to_string(),
+            ));
+    }
+
     fn during_next_notify(&self, action: impl FnOnce() + Send + 'static) {
         *self.clients[0].during_next_notify.lock().expect("action") = Some(Box::new(action));
     }
@@ -506,6 +517,7 @@ const LARGE_CLAIMS_PER_COMMIT: usize = 4;
 fn should_keep_the_timer_pace_for_large_payloads() {
     // Arrange: the second session never reads its inbox.
     let harness = Harness::with_payloads(ScheduleDeliveryMode::Broadcast, &[BURST, 1], LARGE);
+    harness.split_large_scans();
 
     // Act
     let per_tick =
@@ -513,6 +525,19 @@ fn should_keep_the_timer_pace_for_large_payloads() {
 
     // Assert
     assert_eq!(per_tick, [MAX_DUE_CLAIMS_PER_SCAN; 3]);
+}
+
+#[test]
+fn should_follow_up_a_split_scan_without_waiting_for_the_timer() {
+    // Arrange
+    let harness = Harness::with_payloads(ScheduleDeliveryMode::Broadcast, &[BURST], LARGE);
+    harness.split_large_scans();
+
+    // Act
+    let fired = harness.tick();
+
+    // Assert
+    assert_eq!(fired, 2 * MAX_DUE_CLAIMS_PER_SCAN);
 }
 
 #[test]
