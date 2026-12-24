@@ -43,11 +43,14 @@ export type AdminSearchResult = {
 };
 
 export type AreaCollection = {
+  "unanswered"?: UnansweredFamilies;
+  "next_cursor"?: string;
   "realm": string;
   "areas": Array<AreaEntry>;
 };
 
 export type AreaDetail = {
+  "unanswered"?: UnansweredFamilies;
   "realm": string;
   "area": string;
 };
@@ -129,6 +132,7 @@ export type Error = {
 };
 
 export type GlobalStats = {
+  "unanswered"?: UnansweredFamilies;
   "unavailable_fields"?: Array<string>;
   "broker": BrokerStats;
   "domains": DomainStats;
@@ -136,6 +140,7 @@ export type GlobalStats = {
 };
 
 export type GlobalTroubleshootingDiagnostics = {
+  "unanswered"?: UnansweredFamilies;
   "incident_summary": IncidentSummary;
   "top_bottleneck"?: DiagnosticHotspot | null;
   "last_significant_transition_at"?: string | null;
@@ -240,6 +245,7 @@ export type KvTransactionsList = {
 };
 
 export type LeaseResourceCollection = {
+  "next_cursor"?: string;
   "realm": string;
   "area": string;
   "resources": Array<LeaseResourceEntry>;
@@ -304,6 +310,7 @@ export type LoginRequest = {
 };
 
 export type MessagingTopology = {
+  "unanswered"?: UnansweredFamilies;
   "unavailable_fields"?: Array<string>;
   "generated_at": string;
   "broker": BrokerStats;
@@ -334,6 +341,7 @@ export type NoticeDeliveryObservationList = {
 };
 
 export type NoticeResourceCollection = {
+  "next_cursor"?: string;
   "realm": string;
   "area": string;
   "resources": Array<NoticeResourceEntry>;
@@ -386,6 +394,7 @@ export type NoticeSubscriptionsList = {
 };
 
 export type OperationCollection = {
+  "unanswered"?: UnansweredFamilies;
   "realm": string;
   "area": string;
   "resource": string;
@@ -410,11 +419,14 @@ export type QueueAgeBuckets = {
 };
 
 export type QueueAreaCollection = {
+  "unanswered"?: UnansweredFamilies;
+  "next_cursor"?: string;
   "realm": string;
   "areas": Array<QueueAreaEntry>;
 };
 
 export type QueueAreaDetail = {
+  "unanswered"?: UnansweredFamilies;
   "realm": string;
   "area": string;
   "queue_count": number;
@@ -463,6 +475,7 @@ export type QueueDeadLetter = {
 };
 
 export type QueueDeadLettersList = {
+  "unanswered"?: UnansweredFamilies;
   "messages": Array<QueueDeadLetter>;
   "truncated": boolean;
 };
@@ -480,14 +493,18 @@ export type QueueInflight = {
 };
 
 export type QueueInflightList = {
+  "unanswered"?: UnansweredFamilies;
   "inflight": Array<QueueInflight>;
 };
 
 export type QueueRealmCollection = {
+  "unanswered"?: UnansweredFamilies;
+  "next_cursor"?: string;
   "realms": Array<QueueRealmEntry>;
 };
 
 export type QueueRealmDetail = {
+  "unanswered"?: UnansweredFamilies;
   "realm": string;
   "area_count": number;
   "queue_count": number;
@@ -526,12 +543,15 @@ export type QueueRealmEntry = {
 };
 
 export type QueueResourceCollection = {
+  "unanswered"?: UnansweredFamilies;
+  "next_cursor"?: string;
   "realm": string;
   "area": string;
   "resources": Array<QueueResourceEntry>;
 };
 
 export type QueueResourceDetail = {
+  "unanswered"?: UnansweredFamilies;
   "realm": string;
   "area": string;
   "resource": string;
@@ -573,6 +593,7 @@ export type QueueResourceEntry = {
 };
 
 export type QueueStats = {
+  "unanswered"?: UnansweredFamilies;
   "unavailable_fields"?: Array<string>;
   "messages_ready": number;
   "messages_delayed": number;
@@ -600,10 +621,13 @@ export type QueueStats = {
 };
 
 export type RealmCollection = {
+  "unanswered"?: UnansweredFamilies;
+  "next_cursor"?: string;
   "realms": Array<RealmEntry>;
 };
 
 export type RealmDetail = {
+  "unanswered"?: UnansweredFamilies;
   "realm": string;
 };
 
@@ -618,6 +642,7 @@ export type ResourceCollection = {
 };
 
 export type ResourceComparison = {
+  "unanswered"?: UnansweredFamilies;
   "domain": string;
   "comparison_mode": string;
   "derived": boolean;
@@ -685,6 +710,7 @@ export type ResourceEntry = {
 };
 
 export type ResourceTimeline = {
+  "unanswered"?: UnansweredFamilies;
   "domain": string;
   "realm": string;
   "area": string;
@@ -734,6 +760,7 @@ export type RpcCallObservation = {
 };
 
 export type RpcCallObservationList = {
+  "unanswered"?: UnansweredFamilies;
   "route_family": number;
   "limit": number;
   "observations": Array<RpcCallObservation>;
@@ -747,6 +774,7 @@ export type RpcLatencyBuckets = {
 };
 
 export type RpcOperationDetail = {
+  "unanswered"?: UnansweredFamilies;
   "realm": string;
   "area": string;
   "resource": string;
@@ -760,6 +788,7 @@ export type RpcOperationDetail = {
 };
 
 export type RpcPendingList = {
+  "unanswered"?: UnansweredFamilies;
   "requests": Array<RpcPendingRequest>;
 };
 
@@ -773,6 +802,8 @@ export type RpcPendingRequest = {
 };
 
 export type RpcResourceCollection = {
+  "unanswered"?: UnansweredFamilies;
+  "next_cursor"?: string;
   "realm": string;
   "area": string;
   "resources": Array<RpcResourceEntry>;
@@ -786,6 +817,7 @@ export type RpcResourceEntry = {
 };
 
 export type RpcStats = {
+  "unanswered"?: UnansweredFamilies;
   "unavailable_fields"?: Array<string>;
   "workers_registered": number;
   "requests_pending": number;
@@ -821,6 +853,7 @@ export type RpcWorker = {
 };
 
 export type RpcWorkersList = {
+  "unanswered"?: UnansweredFamilies;
   "workers": Array<RpcWorker>;
 };
 
@@ -892,6 +925,7 @@ export type ScheduleMissedObservationList = {
 };
 
 export type ScheduleResourceCollection = {
+  "next_cursor"?: string;
   "realm": string;
   "area": string;
   "resources": Array<ScheduleResourceEntry>;
@@ -1108,6 +1142,7 @@ export type StructuredMetricSample = {
 };
 
 export type StructuredMetricsResponse = {
+  "unanswered"?: UnansweredFamilies;
   "scope": "all" | "family";
   "family"?: number | null;
   "generated_at": number;
@@ -1204,3 +1239,7 @@ export type TopologySessionGroup = {
 };
 
 export type TopologyState = "quiet" | "flowing" | "pressure" | "blocked";
+
+export type UnansweredFamilies = {
+  [key: string]: string;
+};

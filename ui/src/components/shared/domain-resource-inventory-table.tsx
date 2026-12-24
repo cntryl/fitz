@@ -10,6 +10,7 @@ import {
   type DomainSegment,
 } from "@/shared/navigation/domains";
 import { routeNames } from "@/shared/navigation/route-names";
+import type { Unanswered } from "@/shared/unanswered";
 
 export interface DomainResourceInventoryArea {
   readonly area: string;
@@ -23,7 +24,10 @@ export interface DomainResourceInventoryRealm {
 }
 
 export interface DomainResourceInventory {
+  readonly unanswered?: Unanswered;
   readonly nextAfter?: string;
+  /** The cursor that the broker refused; these rows are the first page. */
+  readonly refusedCursor?: string;
   readonly realms: readonly DomainResourceInventoryRealm[];
 }
 
@@ -51,6 +55,8 @@ export interface DomainResourceInventoryTableProps {
   readonly emptyDescription: string;
   readonly inventory?: DomainResourceInventory | null;
   readonly metricColumns?: readonly DomainResourceMetricColumn[];
+  /** More names are on other pages. */
+  readonly paged?: boolean;
   readonly routeSearchParam?: string;
   readonly scope?: DomainResourceInventoryScope;
   readonly title: string;
@@ -63,6 +69,7 @@ export interface PureDomainResourceInventoryTableProps {
   readonly metricColumns?: readonly DomainResourceMetricColumn[];
   readonly onRowOpen: (row: DomainResourceInventoryRow) => void;
   readonly onSearchChange: (value: string) => void;
+  readonly paged?: boolean;
   readonly rowHref: (row: DomainResourceInventoryRow) => string;
   readonly rows: readonly DomainResourceInventoryRow[];
   readonly searchValue: string;
@@ -109,6 +116,8 @@ export function setRouteSearchQuery(routeSearchParam: string, value: string) {
       } else {
         params.set(routeSearchParam, value);
       }
+      // The list that a cleared search uncovers starts at its first page.
+      if (value.trim().length === 0) params.delete("after");
       // A cursor only continues the search that it came from.
       params.delete(SEARCH_CURSOR_QUERY_PARAM);
     },
@@ -128,6 +137,7 @@ export function PureDomainResourceInventoryTable({
   metricColumns = [],
   onRowOpen,
   onSearchChange,
+  paged,
   rowHref,
   rows,
   searchValue,
@@ -141,6 +151,7 @@ export function PureDomainResourceInventoryTable({
       metricColumns={metricColumns}
       onRowOpen={onRowOpen}
       onSearchChange={onSearchChange}
+      paged={paged}
       primaryHeader="Route"
       primaryText={(row) =>
         formatFitzRoute(domain, domain === "schedule" ? { ...row, operation: undefined } : row)
@@ -162,6 +173,7 @@ export default function DomainResourceInventoryTable({
   emptyDescription,
   inventory,
   metricColumns = [],
+  paged,
   routeSearchParam = ROUTE_SEARCH_QUERY_PARAM,
   scope,
   serverSearch,
@@ -178,6 +190,7 @@ export default function DomainResourceInventoryTable({
       domain={domain}
       emptyDescription={emptyDescription}
       metricColumns={metricColumns}
+      paged={paged}
       onRowOpen={(row) => {
         navigate(resourceHref(row));
       }}

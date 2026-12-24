@@ -154,21 +154,26 @@ pub(super) enum QueueDomainCommand {
     ReplayDeadLetter(
         QueueKey,
         MessageId,
-        crossbeam_channel::Sender<Result<bool, super::QueueDeadLetterError>>,
+        fitz_core::runtime::AdminReply<Result<bool, super::QueueDeadLetterError>>,
     ),
     InspectDeadLetter(
         QueueKey,
         MessageId,
-        fitz_core::runtime::ReadReply<
+        fitz_core::runtime::AdminReply<
             Result<Option<crate::domain::projection::QueueDeadLetterSnapshot>, String>,
         >,
     ),
     PurgeDeadLetter(
         QueueKey,
         MessageId,
-        crossbeam_channel::Sender<Result<bool, super::QueueDeadLetterError>>,
+        fitz_core::runtime::AdminReply<Result<bool, super::QueueDeadLetterError>>,
     ),
     PanicForFailpoint,
+    #[cfg(any(test, feature = "test-support"))]
+    BlockForTests(
+        crossbeam_channel::Sender<()>,
+        crossbeam_channel::Receiver<()>,
+    ),
     #[cfg(test)]
     InspectForTests(
         Box<dyn FnOnce(&mut QueueFamilyState) + Send>,

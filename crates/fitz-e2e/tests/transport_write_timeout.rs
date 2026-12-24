@@ -120,6 +120,7 @@ async fn assert_frozen_client_is_closed(transport: Transport, metric: &str) {
     assert_eq!(metrics().counter_get(metric) - closed_before, 1);
 }
 
+#[cfg(target_os = "linux")]
 /// The client reads less than it is sent for `duration`.
 async fn assert_slow_client_stays(transport: Transport, duration: Duration) {
     // Arrange
@@ -177,11 +178,13 @@ async fn should_close_a_websocket_client_that_takes_nothing() {
     assert_frozen_client_is_closed(Transport::WebSocket, metric).await;
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn should_keep_a_tcp_client_that_reads_slowly() {
     assert_slow_client_stays(Transport::Tcp, 3 * LIMIT).await;
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn should_keep_a_websocket_client_that_reads_slowly() {
     // Longer than a WebSocket client may leave pings unanswered.

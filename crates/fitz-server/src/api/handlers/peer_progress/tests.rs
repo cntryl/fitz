@@ -1,6 +1,8 @@
 use super::{is_write_timeout, PeerProgress, PeerSocket};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[cfg(target_os = "linux")]
+use tokio::io::AsyncReadExt;
+use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 
 /// More than the socket buffers of both sides take.
@@ -43,6 +45,7 @@ async fn should_fail_a_waiting_write_when_the_peer_takes_nothing() {
     assert!(started.elapsed() >= LIMIT);
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn should_finish_a_write_that_takes_a_slow_peer_longer_than_the_limit() {
     // Arrange
@@ -73,7 +76,8 @@ async fn should_finish_a_write_that_takes_a_slow_peer_longer_than_the_limit() {
 
 #[tokio::test]
 async fn should_not_limit_a_write_that_does_not_wait() {
-    // Arrange: nobody reads, but the socket buffer has room.
+    // Arrange
+    // Nobody reads, but the socket buffer has room.
     let (mut server, _client) = connection().await;
     let mut peer = progress_of(&server);
     peer.finish(write(&mut server, 1024)).await.expect("write");
@@ -104,6 +108,7 @@ async fn should_fail_a_write_that_is_not_done_in_time_without_socket_counters() 
     assert!(result.is_err_and(|reason| is_write_timeout(&reason)));
 }
 
+#[cfg(target_os = "linux")]
 /// Fills the socket buffers. Returns how much they took.
 async fn fill(server: &TcpStream) -> usize {
     let mut filled = 0;
@@ -115,6 +120,7 @@ async fn fill(server: &TcpStream) -> usize {
     filled
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn should_see_progress_of_a_peer_that_works_through_a_backlog() {
     // Arrange
@@ -133,6 +139,7 @@ async fn should_see_progress_of_a_peer_that_works_through_a_backlog() {
     assert!(after.is_some());
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn should_see_no_progress_of_a_peer_that_leaves_its_backlog() {
     // Arrange
@@ -149,6 +156,7 @@ async fn should_see_no_progress_of_a_peer_that_leaves_its_backlog() {
     assert_eq!(progress, None);
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn should_see_no_progress_in_bytes_that_did_not_wait() {
     // Arrange

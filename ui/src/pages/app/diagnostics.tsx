@@ -25,6 +25,7 @@ import { useOperatorScope } from "@/shared/operator-scope";
 import { isPresent } from "@/shared/present";
 import { inputValue, inputChecked } from "@/shared/form-events";
 import type { DeepReadonly } from "@/shared/types";
+import { renderUnansweredNote } from "@/components/shared/unanswered-note";
 
 function DiagnosticsSearchResults({
   byId,
@@ -184,6 +185,8 @@ function renderSystemConsole(
           onRetry={() => void system.refresh()}
         />
       </Show>
+
+      {renderUnansweredNote(data?.unanswered, metrics.data?.unanswered, topology.data?.unanswered)}
 
       <Show when={data}>
         {(loaded) => (

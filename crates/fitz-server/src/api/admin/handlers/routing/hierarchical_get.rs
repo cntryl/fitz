@@ -12,6 +12,7 @@ use super::{
 use crate::api::admin::auth::AdminPrincipal;
 use crate::api::admin::{list, stats};
 use crate::api::http::Response;
+use crate::boot::stats::admin_unanswered;
 use crate::boot::Runtime;
 use hyper::StatusCode;
 use std::convert::Infallible;
@@ -34,7 +35,9 @@ pub(super) async fn handle_hierarchical_get(
     let principal = principal.clone();
     match tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        handle_hierarchical_get_blocking(&uri, &runtime, &principal)
+        admin_unanswered::collecting(|| {
+            handle_hierarchical_get_blocking(&uri, &runtime, &principal)
+        })
     })
     .await
     {
@@ -59,6 +62,7 @@ fn handle_hierarchical_get_blocking(
     };
     let tail: Vec<&str> = tail.iter().map(AsRef::as_ref).collect();
     let tail = tail.as_slice();
+    admin_unanswered::show_only(crate::runtime::DomainKind::from_scheme(scheme));
 
     if let Some(response) =
         handle_domain_collection_routes(uri, runtime, principal, scope, scheme, tail)
@@ -157,7 +161,14 @@ fn handle_resource_collection_routes(
     tail: &[&str],
 ) -> Option<Response> {
     let response = match tail {
-        ["realms"] => Some(handle_realms_collection(scheme, runtime, scope.filter())),
+        ["realms"] => Some(list::name_paged(
+            uri,
+            scheme,
+            scope.filter(),
+            None,
+            None,
+            |page| handle_realms_collection(scheme, runtime, scope.filter(), page),
+        )),
         ["realms", realm, "watermarks"] if scheme == "stream" => Some(
             list::scoped_stream_realm_watermark_detail(runtime, realm, scope.filter()).map_or_else(
                 |error| error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
@@ -172,11 +183,13 @@ fn handle_resource_collection_routes(
         ["realms", realm] => Some(json_response(list::RealmDetail {
             realm: (*realm).to_string(),
         })),
-        ["realms", realm, "areas"] => Some(handle_areas_collection(
+        ["realms", realm, "areas"] => Some(list::name_paged(
+            uri,
             scheme,
-            runtime,
-            realm,
             scope.filter(),
+            Some(realm),
+            None,
+            |page| handle_areas_collection(scheme, runtime, realm, scope.filter(), page),
         )),
         ["realms", realm, "areas", area, "watermarks"] if scheme == "stream" => Some(
             list::scoped_stream_area_watermark_detail(runtime, realm, area, scope.filter())
@@ -192,12 +205,13 @@ fn handle_resource_collection_routes(
             realm: (*realm).to_string(),
             area: (*area).to_string(),
         })),
-        ["realms", realm, "areas", area, "resources"] => Some(handle_resources_collection(
+        ["realms", realm, "areas", area, "resources"] => Some(list::name_paged(
+            uri,
             scheme,
-            runtime,
-            realm,
-            area,
             scope.filter(),
+            Some(realm),
+            Some(area),
+            |page| handle_resources_collection(scheme, runtime, realm, area, scope.filter(), page),
         )),
         ["realms", realm, "areas", area, "resources", resource] => {
             let family = match resource_family_filter(scope, uri, scheme) {
