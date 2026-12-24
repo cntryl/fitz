@@ -163,6 +163,31 @@ fn should_refuse_a_malformed_selector_as_an_invalid_pattern() {
 }
 
 #[test]
+fn should_refuse_a_reserved_name_as_an_invalid_route() {
+    // Arrange
+    let context = setup_test_context();
+    let reserved = ["stream://acme/__realm__/x", "stream://acme/app/__area__"];
+    let requests: [(&str, BuildFrame); 5] = [
+        ("BEGIN", build_stream_begin),
+        ("READ", build_read),
+        ("LAST", crate::testkit::build_stream_last),
+        ("GET_METADATA", crate::testkit::build_stream_get_metadata),
+        ("DROP", |route| crate::testkit::build_stream_drop(route, 1)),
+    ];
+
+    // Act
+    let answers = requests.map(|(name, build)| {
+        let refused = unexpected(&context, &reserved, build, stream::ERR_INVALID_ROUTE);
+        (name, refused)
+    });
+
+    // Assert
+    for (name, unexpected) in answers {
+        assert_eq!(unexpected, [], "{name}");
+    }
+}
+
+#[test]
 fn should_keep_answering_reads_of_every_documented_selector() {
     // Arrange
     let context = setup_test_context();

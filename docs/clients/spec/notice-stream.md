@@ -883,7 +883,7 @@ code from message wording.
 - 2055 = ERR_STREAM_FILTER_UNSUPPORTED_VERSION (read filter marker/version is not supported by this broker)
 - 2056 = ERR_STREAM_FILTER_INVALID_PAYLOAD (read filter payload malformed)
 - 2001 = ERR_UNAUTHORIZED
-- 2002 = ERR_INVALID_ROUTE (BEGIN or DROP names a route the operation does not accept, or LAST or GET_METADATA a selector it does not support)
+- 2002 = ERR_INVALID_ROUTE (BEGIN or DROP names a route the operation does not accept, LAST or GET_METADATA a selector it does not support, or any of these or READ a reserved area `__realm__` or resource `__area__`, such as `stream://acme/__realm__/x`)
 - 2003 = ERR_INVALID_PATTERN (malformed selector in READ, LAST, GET_METADATA, SUBSCRIBE or UNSUBSCRIBE)
 - 2008 = ERR_BAD_REQUEST (undecodable payload, a field with an invalid value, a COMMIT without events, or a batch over the size limit)
 - 2004 = ERR_SUBSCRIPTION_LIMIT
