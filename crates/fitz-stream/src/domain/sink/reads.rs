@@ -166,7 +166,7 @@ impl StreamFamilyState {
             last_resource_offset: 0,
             last_area_offset: None,
             last_realm_offset: None,
-            last_global_offset: None,
+            last_global_offset: request.from_offset.checked_sub(1),
             has_more: request.from_offset < captured_watermark,
             cursor_fingerprint: Some(self.cursor_integrity_token(
                 selector_fingerprint,

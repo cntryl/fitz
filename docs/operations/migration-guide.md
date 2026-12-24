@@ -17,10 +17,18 @@ examined one, so a client that resumes at the last offset plus one no longer
 skips the next event. The wire layout is unchanged and clients need no update
 before the broker is upgraded.
 
-One case stays with the client. An exact resource that is still empty answers
-`last_resource_offset=0`, because that field has no way to say "nothing yet".
-Update clients to keep the requested offset when an exact resource page has no
-`last_area_offset`. See the [client replay
+A read from offset 0 that finds nothing has no earlier offset to name. There the
+client must keep the offset it asked for, or it skips the first event. Check
+that every client follows both rules:
+
+- For an area, realm, or global selector, use only the offset of that axis. When
+  the page has none, keep the requested offset. Never use another field instead:
+  `last_resource_offset` is 0 on these pages.
+- For an exact resource, keep the requested offset when the page has no
+  `last_area_offset`. `last_resource_offset` is always present and is 0 for a
+  resource that is still empty.
+
+See the [client replay
 contract](../clients/spec/notice-stream.md#client-replay-and-follow-contract).
 
 ## Stream writes need a three-segment route

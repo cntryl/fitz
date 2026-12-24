@@ -33,9 +33,9 @@ enum PostingScope {
     Global,
 }
 
-/// `covered_through` is `None` when the page covered no offset at all, which
-/// is distinct from covering offset 0 - the caller must resume where it asked
-/// rather than one past it.
+/// `covered_through` is `None` when no offset precedes the caller's position,
+/// which is distinct from covering offset 0 - the caller must resume where it
+/// asked rather than one past it.
 fn posting_cursor(
     scope: PostingScope,
     covered_through: Option<u64>,
@@ -227,7 +227,8 @@ impl StreamStore {
         let byte_limit = bounded_max_bytes(max_bytes, self.response_payload_limit);
         let mut items = Vec::with_capacity(item_limit.min(1_000));
         let mut bytes_read = 0usize;
-        let mut covered_through: Option<u64> = None;
+        // Until an entry is examined, the page covers what the caller has.
+        let mut covered_through = from_offset.checked_sub(1);
         let mut has_more = false;
         let mut examined = 0usize;
         let mut cached_parent = None;

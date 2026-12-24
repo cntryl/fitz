@@ -238,6 +238,28 @@ fn should_resume_global_read_after_zero_limit_page() {
 }
 
 #[test]
+fn should_continue_after_the_cursor_of_a_zero_limit_page() {
+    // Arrange
+    let context = setup_test_context();
+    seed_committed_stream_route(&context, "stream://alpha/events/orders", 3, b"alpha-event");
+    let empty_page = global_read(&context, 1, 0);
+    let last = empty_page.last_global_offset.expect("a global cursor");
+
+    // Act
+    let resumed = global_read_resume(
+        &context,
+        last + 1,
+        10,
+        empty_page.cursor_fingerprint,
+        empty_page.captured_watermark,
+    );
+
+    // Assert
+    let offsets = resumed.records.iter().map(|record| record.global_offset);
+    assert_eq!(offsets.collect::<Vec<_>>(), [Some(1), Some(2)]);
+}
+
+#[test]
 fn should_not_advance_global_cursor_past_an_empty_snapshot_tail() {
     // Arrange
     let context = setup_test_context();

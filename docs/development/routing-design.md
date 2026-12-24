@@ -552,15 +552,15 @@ they do not claim snapshot pinning without a versioned cursor.
 
 An initial `from_offset` is inclusive. A continuation resumes strictly after
 the last examined scope offset. The two forms are never interpreted
-interchangeably. A zero-limit global read examines nothing, leaves
-`last_global_offset` absent, and binds its integrity token to the unchanged
-request offset so resuming the returned cursor cannot skip a record.
+interchangeably.
 
-A legacy-scope read that examines nothing, because it starts at the frontier or
-has a zero limit, names the offset before `from_offset` on its axis. Area and
-realm leave the axis absent at offset 0. `last_resource_offset` has no presence
-byte, so an exact resource page reports 0 there and the client recognizes it by
-the absent area offset. See the [client replay
+A read that examines nothing, because it starts at or past the frontier or has a
+zero limit, names the offset before `from_offset` on its axis. A global read
+also binds its integrity token to the unchanged request offset, so resuming the
+returned cursor cannot skip a record. Area, realm, and global leave the axis
+absent at offset 0. `last_resource_offset` has no presence byte, so an exact
+resource page reports 0 there and the client recognizes it by the absent area
+offset. See the [client replay
 contract](../clients/spec/notice-stream.md#client-replay-and-follow-contract).
 
 ### 11.2 Global structured cursor and wire boundary

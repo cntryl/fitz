@@ -707,16 +707,16 @@ Subscribing first prevents a lost commit between catch-up and subscription.
 Every successful page is observable as one batch, including filtered-only
 pages and empty pages whose cursor advances. A batch contains all tagged items,
 the event-only record view, the requested offset, the next durable client
-offset derived from the selector's cursor axis, and `caughtUp`. A client MUST
-NOT fabricate an offset when the applicable cursor axis is absent; it retains
-the requested offset.
+offset derived from the selector's cursor axis, and `caughtUp`.
 
-The next offset is the last examined offset on the selector's axis plus one. A
-READ that finds nothing at or after `from_offset`, or has a zero limit, examines
-nothing and does not move the client:
+The next offset is the last examined offset on the selector's own axis plus one.
+**When that axis is absent, a client MUST retain the requested offset and MUST
+NOT use another axis instead.** A READ at or past the end of its axis, or with a
+zero limit, examines nothing and does not move the client:
 
 - Area, realm, and global axes carry `from_offset - 1`. The axis is absent when
-  `from_offset` is 0.
+  `from_offset` is 0. `last_resource_offset` is 0 on these pages and says
+  nothing about the selector.
 - `last_resource_offset` is always present on the wire, so an exact resource
   read carries `from_offset - 1`, and 0 when `from_offset` is 0. That 0 also
   names a page that examined offset 0. `last_area_offset` tells them apart: the
