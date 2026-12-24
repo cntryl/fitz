@@ -53,10 +53,18 @@ notification followed by silence is not signalled immediately. The sequence is
 not replay state, and clients reconcile from their own checkpoints. See the
 [Stream notification contract](../clients/spec/stream-notifications.md).
 
-Publishes that wait for Notice delivery have a bound of their own: 64 MiB for
-each route family, with their messages and target lists. Above it, a publish is
-refused for all its subscribers and counted in
-`fitz_notice_delivery_drops_total`.
+A Notice publish that waits for delivery still holds its incoming frame. It
+counts against the publisher's session budget and the shared budget until it
+has been offered to every subscriber. These two bounds are normally reached
+first: 8 MiB of waiting publishes for one session, and 64 MiB for all sessions
+together. Further requests of that session, or of every session, are then
+refused as described above, including requests for other domains.
+
+Each route family has one more bound, which also counts the lists of
+subscribers: while its waiting publishes hold about 64 MiB, a publish is refused
+for all its subscribers and counted in `fitz_notice_delivery_drops_total`. The
+count leaves out the overhead of memory allocation. With very small messages the
+process can use about 1.6 times as much.
 
 These bounds cover transport-owned frame bytes. They are not a process RSS
 limit: socket/parser buffers, encoding workspaces, storage, and domain state
