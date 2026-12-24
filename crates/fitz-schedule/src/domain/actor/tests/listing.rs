@@ -226,3 +226,34 @@ fn should_accept_a_stored_definition_again_although_create_would_refuse_it_now()
     assert_eq!(unchanged, Ok(false));
     assert!(changed.is_err());
 }
+
+/// A continuation that names a route goes on after it even when the schedule is
+/// gone. A page with several entries must leave room for that.
+#[test]
+fn should_continue_after_a_cancelled_schedule_when_its_route_filled_the_page() {
+    // Arrange: both fit one response, but not with the second route named again.
+    let long = "x".repeat(1_000);
+    let routes = ["a", "b", "c"].map(|name| format!("schedule://acme/jobs/{name}-{long}/run"));
+    let mut actor = make_actor();
+    for (route, payload_len) in routes.iter().zip([31_000, 32_000, 1]) {
+        create(&mut actor, route, payload_len).expect("create");
+    }
+
+    // Act
+    let mut listed = Vec::new();
+    let mut cursor = None;
+    loop {
+        let (entries, _, continuation) =
+            actor.list_entries(cursor.as_deref(), 1_000).expect("list");
+        listed.extend(entries.iter().map(|entry| entry.route.to_string()));
+        let Some(next) = continuation else {
+            break;
+        };
+        let last = entries.last().expect("a page must make progress");
+        actor.delete_schedule(&last.route).expect("cancel");
+        cursor = Some(next);
+    }
+
+    // Assert
+    assert_eq!(listed, routes);
+}
