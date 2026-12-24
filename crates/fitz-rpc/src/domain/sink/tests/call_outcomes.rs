@@ -73,7 +73,10 @@ impl Broker {
     fn with_queue(waiting_calls: usize) -> Self {
         let router = Arc::new(Router::new());
         let metrics = MetricsCollector::new();
-        let sink = RpcDomain::new(router.clone(), crate::control::admin::AdminReadModel::new())
+        // The other family keeps the broker running when this one fails.
+        let families = [family(), RouteFamily::new(2)];
+        let admin = crate::control::admin::AdminReadModel::new();
+        let sink = RpcDomain::new_with_families(router.clone(), admin, &families)
             .with_route_pending_capacity(waiting_calls)
             .with_metrics(metrics.clone());
         let caller = Arc::new(Inbox::default());
@@ -98,7 +101,6 @@ impl Broker {
     }
 
     fn envelope(
-        &self,
         session_id: u64,
         message_type: u16,
         message: Result<RpcMessage, RpcDecodeError>,
@@ -122,7 +124,7 @@ impl Broker {
     }
 
     fn deliver(&self, session_id: u64, message_type: u16, message: RpcMessage) {
-        let envelope = self.envelope(
+        let envelope = Self::envelope(
             session_id,
             message_type,
             Ok(message),
@@ -143,7 +145,7 @@ impl Broker {
     }
 
     fn call_received_at(&self, id: Uuid, received_at: Instant) {
-        let envelope = self.envelope(CALLER, 302, Ok(self.request(id)), Vec::new(), received_at);
+        let envelope = Self::envelope(CALLER, 302, Ok(self.request(id)), Vec::new(), received_at);
         self.sink.deliver(envelope).expect("deliver call");
     }
 
@@ -159,7 +161,7 @@ impl Broker {
 
     fn control(&self, session_id: u64, payload: Vec<u8>) {
         let message = Err(RpcDecodeError::StructurallyUndecodable(String::new()));
-        let envelope = self.envelope(session_id, 304, message, payload, Instant::now());
+        let envelope = Self::envelope(session_id, 304, message, payload, Instant::now());
         self.sink.deliver(envelope).expect("deliver control");
     }
 
@@ -212,10 +214,33 @@ impl Broker {
         self.wait_until_failed();
     }
 
+    /// Fail the family while a call waits in its mailbox.
+    fn fail_family_before_it_handles_a_call(&self) {
+        let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
+        let (release_tx, release_rx) = crossbeam_channel::bounded(1);
+        self.sink
+            .block_family_actor_for_tests(family(), entered_tx, release_rx);
+        entered_rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("blocked actor");
+        self.sink.panic_family_actor_for_failpoint(family());
+        std::thread::scope(|scope| {
+            scope.spawn(|| self.call(FIRST));
+            let mailbox = self.sink.family_runtime.ingress();
+            self.wait_until(|_| mailbox.queued_len(family()) == 2);
+            release_tx.send(()).expect("release actor");
+        });
+        self.wait_until_failed();
+    }
+
     fn wait_until_failed(&self) {
+        self.wait_until(Self::has_failed);
+    }
+
+    fn wait_until(&self, reached: impl Fn(&Self) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(30);
-        while !self.has_failed() {
-            assert!(Instant::now() < deadline, "the family did not fail");
+        while !reached(self) {
+            assert!(Instant::now() < deadline, "the family did not get there");
             std::thread::yield_now();
         }
     }
@@ -274,7 +299,8 @@ const ANSWERED: &[Ending] = &[
         |broker| {
             broker.worker(true);
             broker.call(FIRST);
-            let error = crate::wire::rpc_codec::encode_error_body(9001, "out of stock");
+            let code = crate::wire::error_codes::rpc::ERR_BACKEND_ERROR;
+            let error = crate::wire::rpc_codec::encode_error_body(code, "out of stock");
             broker.respond(FIRST, 0, error, true);
         },
         [1, 0, 0, 0],
@@ -348,7 +374,7 @@ const REFUSED: &[Ending] = &[
         |broker| {
             let message = Err(RpcDecodeError::StructurallyUndecodable(String::new()));
             let payload = FIRST.as_bytes().to_vec();
-            let envelope = broker.envelope(CALLER, 302, message, payload, Instant::now());
+            let envelope = Broker::envelope(CALLER, 302, message, payload, Instant::now());
             broker.sink.deliver(envelope).expect("deliver call");
         },
         [0, 1, 0, 0],
@@ -506,6 +532,11 @@ const BROKEN_OFF: &[Ending] = &[
         [0, 2, 0, 0],
     ),
     (
+        "a family that fails before it handles the call",
+        Broker::fail_family_before_it_handles_a_call,
+        [0, 1, 0, 0],
+    ),
+    (
         "a family that has failed before",
         |broker| {
             broker.fail_family();
@@ -659,7 +690,7 @@ fn should_count_a_call_once_when_its_handler_panics() {
                 .ensure_route_state_for_family(family(), &route)
                 .enqueue_request(THIRD);
         });
-        let call = broker.envelope(
+        let call = Broker::envelope(
             CALLER,
             302,
             Ok(broker.request(FIRST)),

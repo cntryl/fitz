@@ -56,13 +56,18 @@ impl RpcDomain {
         reply_rx
             .recv_timeout(super::state_model::RPC_ACTOR_REPLY_TIMEOUT)
             .unwrap_or_else(|error| {
-                Err(fitz_core::runtime::reply_wait::map_reply_wait_error(error))
+                let error = fitz_core::runtime::reply_wait::map_reply_wait_error(error);
+                self.count_call_of_stopped_family(&error, call_arrival);
+                Err(error)
             })
     }
 
-    /// Count a call to a family that has failed or stopped, because no actor
-    /// will. A full lane is no refusal yet: ingress tries again, and counts the
-    /// call if it gives up.
+    /// Count a call that no actor will handle, because the family has failed or
+    /// stopped, before the call arrived or while it waited in the mailbox.
+    ///
+    /// A full lane is no refusal yet: ingress tries again, and counts the call
+    /// if it gives up. After a timeout the actor can still handle the call, and
+    /// counts it then.
     fn count_call_of_stopped_family(&self, error: &DeliveryError, call_arrival: Option<Instant>) {
         if let (DeliveryError::ActorStopped, Some(metrics), Some(received_at)) =
             (error, &self.config.metrics, call_arrival)

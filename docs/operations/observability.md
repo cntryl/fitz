@@ -187,6 +187,13 @@ number of calls that still wait for an answer. `fitz_rpc_requests_pending` can b
 higher, because a worker keeps the slot of a cancelled or timed-out call until it
 confirms its cleanup.
 
+A route family that fails counts the calls that it had not handled yet as
+failures, with one exception. A caller that waits for a second without its
+family getting to the call is told that it timed out. If the family never handles
+that call, it is in none of these counters. This takes a family that stalls
+before it fails, a broker whose families have all failed, or a broker that is
+stopping.
+
 A cancelled call says nothing about the health of the broker or its workers, so
 it is left out of both other counters. For an error rate, divide failures by the
 sum of successes and failures. A cancellation that the worker does not support

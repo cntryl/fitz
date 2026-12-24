@@ -114,15 +114,13 @@ impl RpcDomain {
                         active: active.as_ref(),
                         undecided_call: None,
                     };
-                    let handled = match &command {
-                        RpcDomainCommand::Deliver(envelope, _) => {
-                            HandledCall::from_envelope(envelope)
-                        }
-                        _ => None,
-                    };
+                    let mut handled = None;
+                    let mut handled_reply = None;
                     let result =
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match command {
                             RpcDomainCommand::Deliver(envelope, reply) => {
+                                handled = HandledCall::from_envelope(&envelope);
+                                let reply = handled_reply.insert(reply);
                                 let result = if *envelope.destination().family() == family {
                                     runtime.deliver_envelope(&envelope)
                                 } else {
@@ -191,6 +189,11 @@ impl RpcDomain {
                         }));
                     if let Err(panic) = result {
                         runtime.reclaim_failed_family_state(handled.as_ref());
+                        // Ingress counts a call whose reply channel closes
+                        // without an answer. This one was handled.
+                        if let Some(reply) = handled_reply {
+                            let _ = reply.send(Err(DeliveryError::ActorStopped));
+                        }
                         std::panic::resume_unwind(panic);
                     }
                     runtime.publish_live_counts();
