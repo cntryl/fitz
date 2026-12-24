@@ -34,8 +34,10 @@ pub(super) fn selected(config: &BootConfig) -> Option<&CloudStorageConfig> {
     }
 }
 
-/// Open storage that uploads its log only when a commit waits for the cloud, so
-/// that a test decides which commits share an upload.
+/// Open storage that does not upload its log because of its age or size. Each
+/// commit that waits for the cloud uploads the log with all commits in it. The
+/// broker makes such commits on its own too, so a test does not decide which
+/// commits share an upload.
 pub(super) async fn init(
     config: &BootConfig,
     cloud: &CloudStorageConfig,

@@ -2,7 +2,8 @@ use super::TestServer;
 
 impl TestServer {
     /// Start a broker on cloud storage that Midge simulates in `cache_path`.
-    /// It uploads commits only when one of them waits for the cloud.
+    /// It uploads commits when one of them waits for the cloud, which can also
+    /// be a commit that the broker makes on its own.
     ///
     /// # Errors
     ///
