@@ -767,21 +767,31 @@ fn open_session(model: &AdminReadModel, session_id: u64, family: u32) {
 #[tokio::test]
 async fn should_not_count_other_families_sessions_against_the_caller() {
     // Arrange
+    // More hidden sessions than are examined, of the lower family and with ids
+    // that sort before the caller's in the page.
     let model = AdminReadModel::new();
     for index in 0..=super::sessions::MAX_EXAMINED_SESSIONS {
-        open_session(&model, 1000 + index as u64, 2);
+        open_session(&model, 10_000 + index as u64, 1);
     }
-    open_session(&model, 7, 1);
+    for session_id in [7, 8, 9] {
+        open_session(&model, session_id, 2);
+    }
     let runtime = read_model_runtime(model);
-    let access = AdminRouteFamilyAccess::Explicit(vec!["1".to_string()]);
+    let access = AdminRouteFamilyAccess::Explicit(vec!["2".to_string()]);
 
     // Act
-    let (_, body) = send(&runtime, "domain=sessions", access).await;
+    let (_, body) = send(&runtime, "domain=sessions&limit=2", access).await;
 
     // Assert
+    let ids: Vec<_> = body["results"]
+        .as_array()
+        .expect("results")
+        .iter()
+        .filter_map(|result| result["id"].as_str())
+        .collect();
     assert_eq!(
-        (kinds(&body), body["domains"][0]["unavailable"].as_str()),
-        (vec!["sessions:session".to_string()], None)
+        (ids, body["domains"][0]["unavailable"].as_str()),
+        (vec!["session:2:7", "session:2:8"], None)
     );
 }
 
