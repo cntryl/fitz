@@ -483,6 +483,7 @@ mod live_gauges;
 mod maintenance_turns;
 mod metadata_heads;
 mod realm_reads;
+mod route_depth;
 mod sink_dispatch;
 mod snapshot;
 mod snapshot_filters;

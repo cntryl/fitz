@@ -94,20 +94,19 @@ impl StreamFamilyState {
         family_id: RouteFamily,
         route: &Route,
     ) -> Result<StreamResourceScope, String> {
-        let parts =
-            route_triplet(route.as_str()).ok_or_else(|| ERR_CONCRETE_ROUTE.to_string())?;
-        if parts.realm.is_empty()
-            || parts.area.is_empty()
-            || parts.resource.is_empty()
-            || parts.realm.contains('*')
-            || parts.area.contains('*')
-            || parts.resource.contains('*')
-        {
+        // The same grammar as READ, so nothing is written to a route that
+        // READ would refuse.
+        let Ok(StreamRouteShape::Resource {
+            realm,
+            area,
+            resource,
+        }) = classify_stream_route_shape(route.as_str())
+        else {
             return Err(ERR_CONCRETE_ROUTE.to_string());
-        }
+        };
         for (kind, name, reserved) in [
-            ("area", parts.area, crate::domain::INTERNAL_REALM_SEGMENT),
-            ("resource", parts.resource, crate::domain::INTERNAL_AREA_SEGMENT),
+            ("area", area, crate::domain::INTERNAL_REALM_SEGMENT),
+            ("resource", resource, crate::domain::INTERNAL_AREA_SEGMENT),
         ] {
             if name == reserved {
                 return Err(format!("{kind} '{reserved}'{ERR_RESERVED_NAME_SUFFIX}"));
@@ -115,9 +114,9 @@ impl StreamFamilyState {
         }
         Ok(StreamResourceScope {
             family: family_id,
-            realm: parts.realm.to_string(),
-            area: parts.area.to_string(),
-            resource: parts.resource.to_string(),
+            realm: realm.to_string(),
+            area: area.to_string(),
+            resource: resource.to_string(),
         })
     }
 
@@ -372,9 +371,10 @@ impl StreamFamilyState {
         family_id: RouteFamily,
         route: &Route,
     ) -> Result<Vec<u8>, String> {
-        let parts =
-            route_triplet(route.as_str()).ok_or_else(|| ERR_CONCRETE_ROUTE.to_string())?;
-        if parts.area == "*" || parts.resource == "*" {
+        classify_stream_route_shape(route.as_str())?;
+        if route_triplet(route.as_str())
+            .is_some_and(|parts| parts.area == "*" || parts.resource == "*")
+        {
             return Ok(Vec::new());
         }
         let key = Self::actor_key_for_route(family_id, route)?;

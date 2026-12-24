@@ -476,6 +476,10 @@ Response (status=1):
   [bytes]  error_msg
 ```
 
+`route` names one resource with exactly three segments,
+`stream://{realm}/{area}/{resource}`. Any other route answers `2002`
+INVALID_ROUTE. The broker does not shorten a longer route.
+
 BEGIN creates a session only. Optimistic concurrency is enforced when appending records.
 
 #### APPEND Request
@@ -745,6 +749,10 @@ surface broker errors; automatic iterator disposal is best effort.
 [bytes]   route
 Response: status byte + data
 ```
+
+`route` has the same three-segment form as in BEGIN, and a longer route answers
+`2002` INVALID_ROUTE. A selector with `*` as its area or resource answers
+success without data.
 
 #### GET_METADATA Request
 

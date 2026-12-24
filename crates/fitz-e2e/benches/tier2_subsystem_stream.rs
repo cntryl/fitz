@@ -28,7 +28,7 @@ const SINGLE_STAR_16_COMMIT_NOTIFY_REPEAT_COUNT: u64 = 262_144;
 const COMMIT_NOTIFY_CHUNK_SIZE: u64 = 512;
 const STREAM_NOTIFY_TARGETS_PER_BURST: u64 = 65_536;
 const DELIVERY_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
-const SUBSCRIBE_DESTINATION: &str = "stream://realm/area/control/append";
+const SUBSCRIBE_DESTINATION: &str = "stream://realm/area/control";
 const COMMIT_NOTIFY_ROUTE: &str = "stream://realm/area/orders";
 
 struct PreparedStreamNotifyCase {

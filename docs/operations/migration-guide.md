@@ -23,6 +23,15 @@ Update clients to keep the requested offset when an exact resource page has no
 `last_area_offset`. See the [client replay
 contract](../clients/spec/notice-stream.md#client-replay-and-follow-contract).
 
+## Stream writes need a three-segment route
+
+BEGIN and LAST now accept only `stream://realm/area/resource`, as READ already
+does, and answer `2002` for a longer route or one without `stream://`. They used
+to drop further segments, so `stream://acme/orders/2026/east` was stored in
+`stream://acme/orders/2026`. That history stays where it is. Before upgrading,
+change producers that send a longer route, such as one that ends in `/append`,
+to the three segments that hold their events.
+
 ## Stream request errors that used to answer `2006`
 
 A COMMIT without events, a COMMIT with an invalid mode, and an APPEND over the

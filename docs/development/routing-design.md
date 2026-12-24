@@ -345,6 +345,10 @@ Append and metadata mutation require a concrete route. `READ`, `SUBSCRIBE`,
 and `UNSUBSCRIBE` accept the selectors below. Every `READ` item, including an
 exact-resource item, carries its resolved concrete route.
 
+`BEGIN`, `LAST`, and `READ` read a route with the same grammar. `BEGIN` accepts
+exactly `stream://{realm}/{area}/{resource}`. A route with further segments
+returns `INVALID_ROUTE` and is never shortened to its first three.
+
 `LAST` retains its legacy empty-success response for area and realm selectors
 whose area or resource segment is `*`. Its concrete actor-key guard rejects a
 wildcard realm paired with concrete area and resource segments.
