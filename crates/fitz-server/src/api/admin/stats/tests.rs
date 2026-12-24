@@ -492,3 +492,43 @@ fn should_mark_the_stream_numbers_that_only_a_partial_sample_tells() {
     .collect();
     assert_eq!(missing, Vec::<&str>::new());
 }
+
+#[test]
+fn should_mark_the_queue_ages_when_a_loaded_queue_may_be_beyond_the_page() {
+    // Arrange
+    let (fixture, snapshot) = ready_message_beyond_the_page();
+
+    // Act
+    let stats = build_bounded_global_stats(&fixture.runtime(), &snapshot);
+
+    // Assert
+    let missing: Vec<_> = [
+        "/domains/queue/oldest_message_age_seconds",
+        "/domains/queue/oldest_backlog_age_seconds",
+    ]
+    .into_iter()
+    .filter(|pointer| !stats.unavailable_fields.iter().any(|item| item == pointer))
+    .collect();
+    assert_eq!(missing, Vec::<&str>::new());
+}
+
+#[test]
+fn should_list_the_messages_of_a_failed_queue_family_as_unknown_in_broker_stats() {
+    // Arrange
+    let fixture = crate::testkit::create_domain_runtime_fixture();
+    let runtime = fixture.runtime();
+    runtime.panic_queue_actor_for_failpoint();
+    let pointer = "/domains/queue/messages_ready".to_string();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+
+    // Act
+    let mut listed = false;
+    while !listed && std::time::Instant::now() < deadline {
+        let snapshot = runtime.admin_read_model().bounded_snapshot(None, 10);
+        let stats = build_bounded_global_stats(&runtime, &snapshot);
+        listed = stats.unavailable_fields.contains(&pointer);
+    }
+
+    // Assert
+    assert!(listed);
+}

@@ -200,8 +200,19 @@ fn unmeasured_family_fields() -> Vec<String> {
         .collect()
 }
 
-/// The statistics that are computed from one page of rows. The Queue age
-/// buckets are among them; its oldest ages also come from the published counts.
+/// The Queue statistics that a family publishes, so that no page of rows is
+/// needed for them.
+const PUBLISHED_QUEUE_COUNTS: [&str; 5] = [
+    "/domains/queue/messages_ready",
+    "/domains/queue/messages_delayed",
+    "/domains/queue/messages_pending",
+    "/domains/queue/messages_dead_lettered",
+    "/domains/queue/inflight_active",
+];
+
+/// The statistics that are computed from one page of rows. The Queue oldest
+/// ages are among them: what is published covers only queues that are not
+/// loaded.
 pub(super) fn page_values(page: CutPage) -> &'static [&'static str] {
     match page {
         CutPage::KvTransactions => &["/domains/kv/transactions_active"],
@@ -222,6 +233,8 @@ pub(super) fn page_values(page: CutPage) -> &'static [&'static str] {
             "/domains/queue/inflight_active",
             "/domains/queue/backlog_age_buckets",
             "/domains/queue/delay_age_buckets",
+            "/domains/queue/oldest_message_age_seconds",
+            "/domains/queue/oldest_backlog_age_seconds",
         ],
         CutPage::RpcWorkers => &[
             "/domains/rpc/workers_registered",
@@ -263,9 +276,15 @@ pub(super) fn measure_family_values(
 
     let queue = &mut domains.queue;
     let mut unpublished = Vec::new();
-    if let Some((ready, waiting)) = runtime.queue_family_stored_ages(family) {
-        queue.oldest_message_age_seconds = ready;
-        queue.oldest_backlog_age_seconds = waiting;
+    let published = runtime.queue_family_counts(family);
+    if let Some(counts) = published {
+        queue.messages_ready = counts.ready;
+        queue.messages_delayed = counts.delayed;
+        queue.messages_pending = counts.pending;
+        queue.messages_dead_lettered = counts.dead_letters;
+        queue.inflight_active = counts.inflight;
+        queue.oldest_message_age_seconds = counts.oldest_stored_ready_age_seconds;
+        queue.oldest_backlog_age_seconds = counts.oldest_stored_waiting_age_seconds;
     } else {
         unpublished.extend([
             "/domains/queue/oldest_message_age_seconds",
@@ -324,6 +343,9 @@ pub(super) fn measure_family_values(
 
     for page in &snapshot.cut_pages {
         unpublished.extend_from_slice(page_values(*page));
+    }
+    if published.is_some() {
+        unpublished.retain(|value| !PUBLISHED_QUEUE_COUNTS.contains(value));
     }
 
     stats.unavailable_fields = unmeasured_family_fields();

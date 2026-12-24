@@ -365,3 +365,30 @@ fn should_list_a_queue_lane_count_as_incomplete_without_published_counts() {
     let ready = "/lanes/0/counters/0/value".to_string();
     assert!(topology.unavailable_fields.contains(&ready));
 }
+
+#[test]
+fn should_mark_the_queue_lane_of_a_family_for_a_backlog_beyond_the_page() {
+    // Arrange
+    let fixture = crate::testkit::create_domain_runtime_fixture();
+    let message_id = fixture.seed_queue_dead_letter("operations", "jobs", "dispatch");
+    let runtime = fixture.runtime();
+    assert!(runtime
+        .queue_replay_dead_letter(
+            crate::runtime::routing::RouteFamily::new(1),
+            "operations",
+            "jobs",
+            "dispatch",
+            message_id.as_u64(),
+        )
+        .expect("replay the dead letter"));
+    // Pages without rows: the queue is beyond them.
+    let snapshot = runtime.refreshed_admin_snapshot(Some(1), 0);
+
+    // Act
+    let topology = build_snapshot_topology(&runtime, &snapshot, Some(1), true, false);
+
+    // Assert
+    let lanes = serde_json::to_value(&topology.lanes).expect("lanes JSON");
+    assert_eq!(lanes[0]["id"], "queue");
+    assert_ne!(lanes[0]["state"], "quiet");
+}

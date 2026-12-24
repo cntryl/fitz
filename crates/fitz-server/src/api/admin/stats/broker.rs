@@ -87,10 +87,6 @@ fn page_only_values(snapshot: &AdminSnapshot, published: bool) -> Vec<String> {
                 "/domains/stream/events_total",
                 "/domains/stream/subscriptions_active",
             ],
-            CutPage::Queues => &[
-                "/domains/queue/oldest_message_age_seconds",
-                "/domains/queue/oldest_backlog_age_seconds",
-            ],
             CutPage::Leases => &["/domains/lease/oldest_lease_age_seconds"],
             _ => &[],
         };
