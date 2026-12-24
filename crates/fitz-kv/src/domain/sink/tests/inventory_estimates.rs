@@ -7,13 +7,6 @@ use crate::domain::{KvActor, KvDropScope, KvMessage, KvResponse, TxMode};
 
 const ROUTE: &str = "kv://acme/app/users";
 
-fn observed_store() -> (KvStore, crate::domain::store::CommitObserver) {
-    let commits: crate::domain::store::CommitObserver = Arc::default();
-    let store = KvStore::new(crate::testkit::create_test_engine_with_cfs(vec![1]))
-        .with_commit_observer(commits.clone());
-    (store, commits)
-}
-
 /// What an admin list shows for [`ROUTE`]: rows, and whether that is all.
 fn listed(broker: &Broker) -> (u64, bool) {
     let entry = broker
@@ -24,18 +17,30 @@ fn listed(broker: &Broker) -> (u64, bool) {
     (entry.estimated_record_count, entry.estimate_complete)
 }
 
-/// List again until the count is complete. A list waits only a short time for
-/// storage to save a new count and marks it incomplete when that takes longer.
-/// A count that is never saved is still returned as incomplete.
-fn until_complete<T>(mut list: impl FnMut() -> T, is_complete: impl Fn(&T) -> bool) -> T {
+/// List again until `is_saved` accepts the result. A list waits only a short
+/// time for storage to save a new count and marks it incomplete when that takes
+/// longer. A count that is never saved is returned after a time limit.
+fn list_until_saved<T>(mut list: impl FnMut() -> T, is_saved: impl Fn(&T) -> bool) -> T {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let listed = list();
-        if is_complete(&listed) || Instant::now() >= deadline {
+        if is_saved(&listed) || Instant::now() >= deadline {
             return listed;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// Whether storage holds a current count for [`ROUTE`]. A large resource is
+/// never listed as complete, so its saved count has to be read from storage.
+fn has_saved_estimate(engine: &Arc<cntryl_midge::Engine>) -> bool {
+    let key = crate::domain::key_layout::inventory_metadata_key("acme", "app", "users");
+    KvStore::new(engine.clone())
+        .begin(1, TxMode::ReadOnly)
+        .expect("begin")
+        .get(&key)
+        .expect("get")
+        .is_some_and(|value| !crate::domain::inventory::decode_estimate(&value).is_outdated())
 }
 
 /// The admin list of the area that [`ROUTE`] is in.
@@ -75,10 +80,12 @@ fn write_rows(store: &KvStore, rows: std::ops::Range<u32>) {
 #[test]
 fn should_not_write_storage_when_reading_an_unchanged_large_resource_again() {
     // Arrange
-    let (store, commits) = observed_store();
+    let engine = crate::testkit::create_test_engine_with_cfs(vec![1]);
+    let commits: crate::domain::store::CommitObserver = Arc::default();
+    let store = KvStore::new(engine.clone()).with_commit_observer(commits.clone());
     write_rows(&store, 0..10_001);
     let broker = Broker::with_store(store, &[1], |sink| sink);
-    let first = listed(&broker);
+    let first = list_until_saved(|| listed(&broker), |_| has_saved_estimate(&engine));
     commits.lock().clear();
 
     // Act
@@ -97,7 +104,7 @@ fn should_not_count_the_rows_of_an_unchanged_large_resource_again() {
     let store = KvStore::new(engine.clone());
     write_rows(&store, 0..10_001);
     let broker = Broker::with_store(store, &[1], |sink| sink);
-    let first = listed(&broker);
+    let first = list_until_saved(|| listed(&broker), |_| has_saved_estimate(&engine));
     // Without this row, another count would find that 10,000 rows are all.
     let prefix = crate::domain::key_layout::realm_resource_prefix("acme", "app", "users");
     let row = crate::domain::key_layout::encode_scoped_key(&prefix, &0_u32.to_be_bytes());
@@ -113,7 +120,7 @@ fn should_not_count_the_rows_of_an_unchanged_large_resource_again() {
 #[test]
 fn should_count_a_large_resource_again_after_a_client_write() {
     // Arrange
-    let (store, _) = observed_store();
+    let store = KvStore::new(crate::testkit::create_test_engine_with_cfs(vec![1]));
     write_rows(&store, 0..10_001);
     let mut broker = Broker::with_store(store, &[1], |sink| sink);
     let before = listed(&broker);
@@ -128,7 +135,7 @@ fn should_count_a_large_resource_again_after_a_client_write() {
     broker.commit(1, 7, tx, ROUTE).expect("COMMIT");
 
     // Assert
-    let after = until_complete(|| listed(&broker), |(_, complete)| *complete);
+    let after = list_until_saved(|| listed(&broker), |(_, complete)| *complete);
     assert_eq!((before, after), ((10_000, false), (1, true)));
 }
 
@@ -141,7 +148,7 @@ fn should_count_the_rows_again_when_an_estimate_row_is_unreadable() {
     damage_estimate(&engine);
 
     // Act
-    let resources = until_complete(
+    let resources = list_until_saved(
         || list_app(&broker).expect("list"),
         |resources| resources.iter().all(|entry| entry.estimate_complete),
     );
