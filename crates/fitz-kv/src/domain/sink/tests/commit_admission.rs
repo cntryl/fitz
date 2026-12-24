@@ -489,7 +489,7 @@ fn should_abort_a_waiting_commit_when_its_family_fails() {
 }
 
 #[test]
-fn should_skip_the_parked_commit_reply_after_disconnect_and_family_failure() {
+fn should_skip_the_parked_commit_reply_when_the_session_ends_before_family_failure() {
     // Arrange
     let waiting = Waiting::new();
     waiting.broker.end_session(1, 8);
