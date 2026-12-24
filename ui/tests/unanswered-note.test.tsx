@@ -108,7 +108,7 @@ describe("a route family that did not answer", () => {
   });
 });
 
-function notes(root: Element) {
+function notes(root: Readonly<Pick<Element, "textContent">>) {
   return root.textContent?.split("May be out of date").length - 1;
 }
 
