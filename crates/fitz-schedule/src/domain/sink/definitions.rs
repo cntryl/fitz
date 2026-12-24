@@ -77,9 +77,13 @@ impl ScheduleDomainRuntime<'_> {
     ) -> (crate::domain::ScheduleResponse, bool) {
         use crate::domain::{ScheduleFailure, ScheduleResponse};
 
-        if let Some(failure) =
-            crate::domain::definition_validation::schedule_definition_failure(&route, &cron)
-        {
+        if let Some(failure) = crate::domain::definition_validation::schedule_definition_failure(
+            actor,
+            &route,
+            &cron,
+            delivery_mode,
+            &payload,
+        ) {
             return (ScheduleResponse::Error(failure), false);
         }
 
@@ -100,8 +104,11 @@ impl ScheduleDomainRuntime<'_> {
 
         if let Some(failure) = entries.iter().find_map(|entry| {
             crate::domain::definition_validation::schedule_definition_failure(
+                actor,
                 &entry.route,
                 &entry.cron,
+                entry.delivery_mode,
+                &entry.payload,
             )
         }) {
             return (ScheduleResponse::Error(failure), false);
