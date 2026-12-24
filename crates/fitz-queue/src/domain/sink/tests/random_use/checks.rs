@@ -1,0 +1,224 @@
+//! What has to hold when no operation is running, and at the end.
+
+use super::super::client_bench::*;
+use super::super::*;
+use super::model::{Availability, State};
+use super::world::{World, LEASE_SECONDS};
+use crate::domain::sink::model::ReserveSelector;
+use crate::domain::{MessageId, QueueActorLiveCounts};
+use std::collections::HashSet;
+
+/// The broker tries again one second after storage failed.
+const TIME_TO_RECOVER: Duration = Duration::from_secs(20);
+
+impl World {
+    pub(super) fn check_at_rest(&mut self) {
+        self.operation += 1;
+        self.note("compare");
+        let deadline = Instant::now() + TIME_TO_RECOVER;
+        while let Err(problem) = self.compare() {
+            if !self.plan.unconfirmed_commits || Instant::now() >= deadline {
+                self.fail(&problem);
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    fn compare(&mut self) -> Result<(), String> {
+        let started = Instant::now();
+        self.bench().sweep(12 + self.queues.len() / 16);
+        self.collect();
+        let keys = self.keys.clone();
+        let bench = self.bench();
+        bench
+            .sink
+            .inspect_family_for_tests(bench.family, move |state| {
+                compare_listings(state, &keys)?;
+                find_forgotten_worker(state, &keys)
+            })?;
+        self.compare_ready_counts(started)?;
+        self.find_missing_notification()
+    }
+
+    fn compare_ready_counts(&self, started: Instant) -> Result<(), String> {
+        // A RESERVE can move a message to the dead letters at the limit.
+        if self.plan.max_attempts.is_some() {
+            return Ok(());
+        }
+        let ended = Instant::now();
+        let slack = self.slowest + Duration::from_millis(20);
+        let mut ready = vec![0; self.queues.len()];
+        let mut unclear: Vec<_> = self.queues.iter().map(|it| it.may_hold_expired).collect();
+        for message in self.messages.values() {
+            let may_end_early = self.plan.unconfirmed_commits && message.lease().is_some();
+            let availability = message.availability(started, ended, slack);
+            if may_end_early || availability == Availability::Unclear {
+                unclear[message.queue] = true;
+            } else if availability == Availability::Ready {
+                ready[message.queue] += 1;
+            }
+        }
+        for ((queue, ready), unclear) in self.queues.iter().zip(ready).zip(unclear) {
+            if queue.ready < ready || (!unclear && queue.ready > ready) {
+                return Err(format!(
+                    "{} counts {} ready messages instead of {ready}",
+                    queue.route, queue.ready
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn find_missing_notification(&self) -> Result<(), String> {
+        let missing = self
+            .queues
+            .iter()
+            .find(|queue| queue.ready > 0 && queue.notified_at < Some(queue.empty_at));
+        missing.map_or(Ok(()), |queue| {
+            Err(format!(
+                "{} is ready again without a NOTIFY since operation {}",
+                queue.route, queue.empty_at
+            ))
+        })
+    }
+
+    /// Take every message that is left, and compare them with the model.
+    pub(super) fn finish(&mut self) {
+        // Delays and shortened leases end.
+        std::thread::sleep(Duration::from_millis(1_100));
+        self.check_at_rest();
+        while !self.workers.is_empty() {
+            self.disconnect(0);
+        }
+        self.replay_dead_letters();
+        if self.random.percent(30) {
+            self.note("restart");
+            self.restart();
+        }
+        let left = self.take_everything();
+        for (number, message) in &self.messages {
+            let problem = match message.state {
+                _ if message.uncertain => continue,
+                State::Completed if left.contains(number) => "came back after COMPLETE",
+                State::Ready { .. } | State::Leased(_) if !left.contains(number) => "is lost",
+                _ => continue,
+            };
+            self.fail(&format!("message {number} {problem}: {message:?}"));
+        }
+    }
+
+    /// Returns whether any was replayed.
+    fn replay_dead_letters(&self) -> bool {
+        if self.plan.max_attempts.is_none() {
+            return false;
+        }
+        let replayed = self.messages.values().filter(|message| {
+            let key = &self.keys[message.queue];
+            message.id.is_some_and(|id| {
+                self.bench()
+                    .sink
+                    .replay_dead_letter(key, MessageId::new(id))
+                    == Ok(true)
+            })
+        });
+        replayed.count() > 0
+    }
+
+    fn take_everything(&mut self) -> HashSet<u32> {
+        let worker = self.new_client();
+        let request = encode_queue_reserve("queue://acme/**", LEASE_SECONDS, 64);
+        let mut taken = HashSet::new();
+        let mut last_change = Instant::now();
+        let patience = if self.plan.unconfirmed_commits {
+            Duration::from_secs(4)
+        } else {
+            Duration::ZERO
+        };
+        let mut empty_answers = 0;
+        while empty_answers < 2 || last_change.elapsed() < patience {
+            self.bench().send(&worker, RESERVE, request.clone());
+            let mut answers = worker.frames();
+            let asked = Instant::now();
+            while answers.is_empty() {
+                if asked.elapsed() > TIME_TO_RECOVER {
+                    self.fail("RESERVE got no answer");
+                }
+                self.bench().sweep(1);
+                answers = worker.frames();
+            }
+            if answers[0].payload[0] != 0 {
+                self.fail("the last RESERVE requests got an error");
+            }
+            let bodies = super::super::actor_delivery::decode_routed_reserve_response(&answers[0]);
+            if bodies.is_empty() && !self.replay_dead_letters() {
+                empty_answers += 1;
+                self.bench().sweep(1);
+                std::thread::sleep(patience / 20);
+                continue;
+            }
+            empty_answers = 0;
+            last_change = Instant::now();
+            for (_, body) in bodies {
+                let number = u32::from_be_bytes(*body.first_chunk().expect("number"));
+                if !self.messages.contains_key(&number) || !taken.insert(number) {
+                    self.fail(&format!("message {number} came unexpectedly"));
+                }
+            }
+        }
+        taken
+    }
+}
+
+/// The sets that RESERVE uses and the totals agree with the queues.
+fn compare_listings(state: &QueueFamilyState, keys: &[QueueKey]) -> Result<(), String> {
+    let registry = &state.actor_registry;
+    let availability = &registry.availability;
+    let by_name: HashSet<_> = availability.ready_by_name(None).cloned().collect();
+    let in_turn: HashSet<_> = availability
+        .ready_in_turn(0, availability.last_turn())
+        .map(|(_, key)| key.clone())
+        .collect();
+    if by_name != in_turn {
+        return Err("the turns and the names list different queues".into());
+    }
+    let mut total = QueueActorLiveCounts::default();
+    for key in keys {
+        let counts = registry.counts_of(key);
+        total.ready += counts.ready;
+        total.delayed += counts.delayed;
+        total.inflight += counts.inflight;
+        total.dead_letters += counts.dead_letters;
+        if (counts.ready > 0) != by_name.contains(key) {
+            return Err(format!("{key:?} is listed wrongly with {counts:?}"));
+        }
+    }
+    if total != registry.live_counts() {
+        return Err(format!(
+            "the totals are {:?}, the queues have {total:?}",
+            registry.live_counts()
+        ));
+    }
+    Ok(())
+}
+
+/// No request waits for a queue that has a message.
+fn find_forgotten_worker(state: &mut QueueFamilyState, keys: &[QueueKey]) -> Result<(), String> {
+    let mut waiting = state.reservation_book.take_pending();
+    let forgotten = waiting.iter().find_map(|pending| {
+        let key = keys.iter().find(|key| {
+            let matches = match &pending.request.selector {
+                ReserveSelector::Queue(queue) => queue == *key,
+                ReserveSelector::Pattern(pattern) => {
+                    pattern.matches_str(crate::domain::sink::wakeups::queue_route(key).as_str())
+                }
+            };
+            matches && state.actor_registry.counts_of(key).ready > 0
+        })?;
+        Some(format!(
+            "session {} waits although {key:?} has a message",
+            pending.request.session_id
+        ))
+    });
+    state.reservation_book.restore_pending(&mut waiting);
+    forgotten.map_or(Ok(()), Err)
+}

@@ -22,6 +22,7 @@ mod family_cleanup;
 mod fault_injection;
 mod lease_answers;
 mod max_attempts;
+mod random_use;
 mod reply_deadlines;
 mod retention;
 mod stored_ages;
