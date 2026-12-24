@@ -11,14 +11,14 @@ use fitz::observability::metrics;
 use fitz::protocol::error_codes::{decode_error_body, notice, protocol};
 use fitz::protocol::payload_codec::PayloadEncoder;
 use fitz::protocol::wire2::header::{decode_message, encode_message, HeaderFlags};
-use fitz_e2e::testkit::transport::{build_connect_frame, generate_test_jwt};
+use fitz_e2e::testkit::transport::generate_test_jwt;
 use fitz_e2e::testkit::TestServer;
 use fixtures::transport::{
-    build_kv_begin, build_kv_commit, build_kv_get_batch, build_kv_put, build_lease_query,
-    build_notice_publish, build_notice_subscribe, build_queue_enqueue, parse_kv_get_batch_response,
-    parse_kv_response, parse_kv_tx_id, parse_notice_delivery, FrameReceivingConnector,
-    NoticeConnector, TcpNoticeConnector as Tcp, TestConnectorClient,
-    WsNoticeConnector as WebSocket,
+    build_connect_frame_with_jwt_and_capabilities, build_kv_begin, build_kv_commit,
+    build_kv_get_batch, build_kv_put, build_lease_query, build_notice_publish,
+    build_notice_subscribe, build_queue_enqueue, parse_kv_get_batch_response, parse_kv_response,
+    parse_kv_tx_id, parse_notice_delivery, FrameReceivingConnector, NoticeConnector,
+    TcpNoticeConnector as Tcp, TestConnectorClient, WsNoticeConnector as WebSocket,
 };
 use std::num::NonZeroU64;
 use std::time::{Duration, Instant};
@@ -44,8 +44,9 @@ async fn start(session_bytes: usize) -> TestServer {
         .expect("server")
 }
 
+/// CONNECT of a client that may send KV `GET_BATCH`.
 fn connect_frame(realm: &str) -> Vec<u8> {
-    build_connect_frame("", &generate_test_jwt(realm))
+    build_connect_frame_with_jwt_and_capabilities(&generate_test_jwt(realm), &[3])
 }
 
 async fn connect<C: NoticeConnector>(server: &TestServer, realm: &str) -> C {

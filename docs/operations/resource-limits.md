@@ -120,8 +120,10 @@ When a limit is reached:
 
 **Clients that stop reading can get healthy sessions of their own family closed.**
 While they hold the whole part of the family, any other session of it closes when
-its next reply or delivery is over 8 KiB, also if it reads at once. This ends when
-they read again or disconnect. The broker does not end such connections by itself
+its next reply or RPC delivery does not fit into the 8 KiB that are always free,
+together with what it has not read yet. A session that reads at once is closed too
+if that message alone is larger. This ends when the clients read again or
+disconnect. The broker does not end such connections by itself
 ([Fitz #773](https://github.com/cntryl/fitz/issues/773)).
 
 One such family does the same to another one only if that holds 54 MiB or more

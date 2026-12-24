@@ -3,6 +3,7 @@
 use super::TestServer;
 use crate::api::buffer_budget::TransportLimits;
 use crate::api::ingress::IngressConfig;
+use crate::boot::runtime::MIN_MAX_MESSAGE_BYTES;
 use crate::runtime::{DeliveryError, Envelope, MailboxSink};
 use parking_lot::Mutex;
 use std::sync::Arc;
@@ -108,7 +109,8 @@ impl Drop for DomainBacklog {
 impl TestServer {
     /// Start an authenticated memory server where each direction of a session may
     /// hold `session_bytes` of frames, and one route family alone can fill
-    /// `shared_bytes`. Messages may have half of `session_bytes`.
+    /// `shared_bytes`. The message limit is the smallest that the broker accepts,
+    /// or half of `session_bytes` if that is more.
     ///
     /// # Errors
     ///
@@ -131,7 +133,7 @@ impl TestServer {
                 .map(|(realm, family)| ((*realm).to_owned(), *family))
                 .collect(),
             FrameLimits {
-                max_message_bytes: session_bytes / 2,
+                max_message_bytes: MIN_MAX_MESSAGE_BYTES.max(session_bytes / 2),
                 transport: Some(TransportLimits::new(session_bytes, shared_bytes)),
             },
             crate::domains::queue::retention::QueueRetention::default(),
