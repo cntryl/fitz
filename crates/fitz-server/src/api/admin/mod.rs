@@ -16,6 +16,8 @@ mod search;
 mod stats;
 mod topology;
 pub(crate) mod troubleshooting;
+#[cfg(test)]
+mod unanswered_tests;
 
 pub(crate) use stats::build_bounded_global_stats;
 pub(crate) use stats::GlobalStats;
