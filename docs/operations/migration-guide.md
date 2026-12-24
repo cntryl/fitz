@@ -87,6 +87,7 @@ one.
 `fitz_rpc_requests_total`, the RPC success total, and the RPC operation rate now
 count one per call. They used to count every response chunk and registration as
 well, so expect lower values, and adjust alerts that use them.
+
 ## Schedule changes
 
 - LIST with a `limit` above 1000 now answers 7008 `BAD_REQUEST`, as documented.
