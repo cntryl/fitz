@@ -17,7 +17,7 @@ test.describe("sprint 16 route matrix", () => {
           page.on("console", (message) => {
             if (
               message.type() === "warning" &&
-              /conflicting (?:shared )?query|missing key/i.test(message.text())
+              /conflicting (?:shared )?query|missing key/iu.test(message.text())
             ) {
               knownAskrWarnings.push(message.text());
             }

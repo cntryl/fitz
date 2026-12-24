@@ -23,22 +23,24 @@ struct BatchSendPlan {
 }
 
 impl QueueActor {
-    /// Refuse a body that no RESERVE shape could ever return.
-    ///
-    /// Accepting it would tell the producer the message is stored and then
-    /// dead-letter it at reserve time, turning a rejectable write into a loss
-    /// the consumer discovers instead.
-    fn validate_deliverable_body(&self, body_len: usize) -> Result<(), String> {
+    /// The largest body that every RESERVE shape can return.
+    pub(super) fn deliverable_body_limit(&self) -> usize {
         let route_len = "queue://".len()
             + self.queue_key.realm.len()
             + 1
             + self.queue_key.area.len()
             + 1
             + self.queue_key.resource.len();
-        let limit = crate::domain::protocol::max_deliverable_body_bytes(
-            route_len,
-            self.response_payload_limit,
-        );
+        crate::domain::protocol::max_deliverable_body_bytes(route_len, self.response_payload_limit)
+    }
+
+    /// Refuse a body that no RESERVE shape could ever return.
+    ///
+    /// Accepting it would tell the producer the message is stored and then
+    /// dead-letter it at reserve time, turning a rejectable write into a loss
+    /// the consumer discovers instead.
+    fn validate_deliverable_body(&self, body_len: usize) -> Result<(), String> {
+        let limit = self.deliverable_body_limit();
         if body_len > limit {
             return Err(format!(
                 "ERR_MESSAGE_TOO_LARGE: body is {body_len} bytes, exceeding the {limit}-byte \
@@ -57,7 +59,7 @@ impl QueueActor {
         body: Bytes,
         delay_seconds: Option<u64>,
     ) -> QueueResponse {
-        self.send_inner(body, delay_seconds)
+        self.send_inner(body, delay_seconds, None, None)
     }
 
     /// Handle send operation
@@ -66,11 +68,23 @@ impl QueueActor {
         self.handle_send_with_ttl(body, delay_seconds, None)
     }
 
+    #[cfg(any(test, feature = "test-support", feature = "benchkit"))]
     pub fn handle_send_with_ttl(
         &mut self,
         body: Bytes,
         delay_seconds: Option<u64>,
         ttl_hours: Option<std::num::NonZeroU32>,
+    ) -> QueueResponse {
+        self.handle_send_with_trace_context(body, delay_seconds, ttl_hours, None)
+    }
+
+    /// Send a message together with the trace context of its ENQUEUE request.
+    pub fn handle_send_with_trace_context(
+        &mut self,
+        body: Bytes,
+        delay_seconds: Option<u64>,
+        ttl_hours: Option<std::num::NonZeroU32>,
+        trace_context: Option<Bytes>,
     ) -> QueueResponse {
         if self.storage_outcome_is_unknown() {
             return QueueResponse::Unsettled;
@@ -78,19 +92,15 @@ impl QueueActor {
         if let Err(reason) = self.validate_deliverable_body(body.len()) {
             return QueueResponse::BadRequest { reason };
         }
-        self.send_inner_with_ttl(body, delay_seconds, ttl_hours)
+        self.send_inner(body, delay_seconds, ttl_hours, trace_context)
     }
 
-    #[cfg(test)]
-    fn send_inner(&mut self, body: Bytes, delay_seconds: Option<u64>) -> QueueResponse {
-        self.send_inner_with_ttl(body, delay_seconds, None)
-    }
-
-    fn send_inner_with_ttl(
+    fn send_inner(
         &mut self,
         body: Bytes,
         delay_seconds: Option<u64>,
         ttl_hours: Option<std::num::NonZeroU32>,
+        trace_context: Option<Bytes>,
     ) -> QueueResponse {
         if !self.has_message_id_capacity(1) {
             return QueueResponse::Error {
@@ -98,6 +108,7 @@ impl QueueActor {
             };
         }
 
+        let trace_context = self.storable_trace_context(body.len(), trace_context);
         let now_instant = self.clock.now_instant();
         let now_epoch_ms = self.clock.now_epoch_ms();
         let timing = match Self::send_timing(delay_seconds, now_instant, now_epoch_ms) {
@@ -154,6 +165,10 @@ impl QueueActor {
                 ready_index_write,
                 timing.visible_at_ms,
             )?;
+            self.write_trace_context(txn, id, &record, trace_context.as_ref())
+                .map_err(|error| {
+                    Self::store_error_response(&error, "Failed to add trace context")
+                })?;
             self.write_enqueue_meta(
                 txn,
                 reserved_limit,

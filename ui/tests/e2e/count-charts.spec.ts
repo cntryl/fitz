@@ -1,21 +1,25 @@
 import { expect, test, type Locator } from "@playwright/test";
+import { inSequence } from "../sequence";
 import { mockMetricsApi, structuredMetricsPayload } from "./shell/api-fixtures";
 import { mockResourceDetailApis } from "./shell/resource-mocks";
 
 test.use({ viewport: { width: 360, height: 800 } });
 
-async function expectChartData(chart: Locator, rows: [string, number][]) {
+async function expectChartData(
+  chart: Readonly<Locator>,
+  rows: readonly (readonly [string, number])[],
+) {
   const table = chart.getByRole("table");
   await expect(table).toHaveCount(0);
   await chart.getByRole("button", { name: "View data" }).press("Enter");
   await expect(table).toBeVisible();
   await expect(table.getByRole("columnheader")).toHaveText(["label", "count"]);
   await expect(table.getByRole("rowheader")).toHaveText(rows.map(([label]) => label));
-  for (const [label, count] of rows) {
+  await inSequence(rows, async ([label, count]) => {
     const header = chart.page().getByRole("rowheader", { name: label, exact: true });
     const row = table.getByRole("row").filter({ has: header });
     await expect(row.getByRole("cell").first()).toHaveText(String(count));
-  }
+  });
 
   const fit = await chart.evaluate((region) => ({
     chartFits: region.scrollWidth <= region.clientWidth,

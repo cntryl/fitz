@@ -8,7 +8,6 @@ use super::model::{
 use super::QueueDeadLetterError;
 use crate::domain::protocol::UNSETTLED_WRITE;
 use crate::domain::{MessageId, QueueActor, QueueKey};
-use std::sync::Arc;
 use std::time::Instant;
 
 impl QueueFamilyState {
@@ -325,15 +324,29 @@ impl QueueFamilyState {
         self.run_due_queues(now, QUEUE_DUE_BATCH_SIZE);
         let sweep_keys = self
             .actor_registry
-            .take_idle_sweep_batch(QUEUE_IDLE_SWEEP_BATCH_SIZE);
+            .next_in_rotation(QUEUE_IDLE_SWEEP_BATCH_SIZE);
         for key in sweep_keys {
             if self.actor_registry.is_family_closed() {
-                self.actor_registry.requeue_idle_key(key);
-            } else if self.actor_registry.is_warm(&key) && self.run_due_work(&key) {
-                self.evict_if_idle(key, now);
+                break;
+            }
+            if self.run_due_work(&key) {
+                self.evict_if_idle(&key, now);
             }
         }
         self.settle_arrivals(now);
+        self.unload_surplus_empty_actors();
+    }
+
+    /// Runs after each request and each sweep. There are therefore never more
+    /// queues to unload than were emptied since the last time.
+    pub(super) fn unload_surplus_empty_actors(&mut self) {
+        for _ in self.max_empty_actors..self.actor_registry.availability.empty_count() {
+            let Some(key) = self.actor_registry.availability.longest_unused_empty() else {
+                return;
+            };
+            self.actor_registry.evict(&key);
+            self.mark_admin_snapshot_dirty();
+        }
     }
 
     /// Return due messages of the queues that waited longest, loading those
@@ -387,8 +400,8 @@ impl QueueFamilyState {
         true
     }
 
-    fn evict_if_idle(&mut self, key: Arc<QueueKey>, now: Instant) {
-        let idle = self.actor_registry.get_mut(&key).is_some_and(|warm_actor| {
+    fn evict_if_idle(&mut self, key: &QueueKey, now: Instant) {
+        let idle = self.actor_registry.get_mut(key).is_some_and(|warm_actor| {
             let counts = warm_actor.actor.live_counts();
             !warm_actor.actor.storage_outcome_is_unknown()
                 && now.saturating_duration_since(warm_actor.last_used) >= QUEUE_ACTOR_IDLE_TTL
@@ -396,10 +409,8 @@ impl QueueFamilyState {
                 && counts.inflight == 0
         });
         if idle {
-            self.actor_registry.evict(&key);
+            self.actor_registry.evict(key);
             self.mark_admin_snapshot_dirty();
-        } else {
-            self.actor_registry.requeue_idle_key(key);
         }
     }
 

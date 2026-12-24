@@ -5,6 +5,8 @@ use std::fmt;
 
 mod registration_limits;
 pub use registration_limits::{RegistrationLimits, REGISTRATION_LIMITS_FIELD_ID};
+mod trace_contexts;
+pub use trace_contexts::{TraceContextList, TRACE_CONTEXTS_FIELD_ID};
 
 pub const CONNECT_MESSAGE_TYPE: u16 = 1;
 pub const HELLO_MESSAGE_TYPE: u16 = 2;
@@ -14,6 +16,7 @@ pub const QUEUE_TTL_HOURS_FIELD_ID: u16 = 1;
 pub const ENQUEUE_TRACE_CONTEXT_FIELD_ID: u16 = 2;
 /// `trace_context` on every other request and on live deliveries.
 pub const TRACE_CONTEXT_FIELD_ID: u16 = 1;
+const CORE_LENGTH_LEN: usize = 4;
 const EXTENSION_HEADER_LEN: usize = 6;
 const CAPABILITY_COUNT_LEN: usize = 2;
 
@@ -505,3 +508,5 @@ pub fn encode_payload<'a>(
 mod queue_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod trace_contexts_tests;

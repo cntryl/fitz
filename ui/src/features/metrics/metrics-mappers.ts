@@ -1,13 +1,15 @@
 import type { StructuredMetricsResponse } from "@/adapters";
 import type { MetricFamily, MetricsOverview } from "./metrics-models";
+import type { Mutable } from "@/shared/types";
+import type { DeepReadonly } from "@/shared/types";
 
-function ensureFamily(
-  families: Map<string, MetricFamily>,
-  name: string,
-  help: string,
-  type: string,
-) {
-  const baseName = name.replace(/_(bucket|sum|count)$/, "");
+// A family while its samples are still being collected.
+type OpenFamily = Mutable<Omit<MetricFamily, "samples">> & {
+  samples: MetricFamily["samples"][number][];
+};
+
+function ensureFamily(families: Map<string, OpenFamily>, name: string, help: string, type: string) {
+  const baseName = name.replace(/_(bucket|sum|count)$/u, "");
   const existing = families.get(baseName);
 
   if (existing) {
@@ -16,13 +18,15 @@ function ensureFamily(
     return existing;
   }
 
-  const family: MetricFamily = { help, name: baseName, samples: [], type };
+  const family: OpenFamily = { help, name: baseName, samples: [], type };
   families.set(baseName, family);
   return family;
 }
 
-export function mapStructuredMetrics(data: StructuredMetricsResponse): MetricsOverview {
-  const families = new Map<string, MetricFamily>();
+export function mapStructuredMetrics(
+  data: DeepReadonly<StructuredMetricsResponse>,
+): MetricsOverview {
+  const families = new Map<string, OpenFamily>();
 
   for (const sample of data.samples) {
     ensureFamily(families, sample.name, sample.help, sample.kind).samples.push({
@@ -34,7 +38,9 @@ export function mapStructuredMetrics(data: StructuredMetricsResponse): MetricsOv
 
   const raw = JSON.stringify(data, null, 2);
   return {
-    families: [...families.values()].sort((left, right) => left.name.localeCompare(right.name)),
+    families: Array.from(families.values()).toSorted((left, right) =>
+      left.name.localeCompare(right.name),
+    ),
     generatedAt: data.generated_at,
     raw,
     scope: data.scope,

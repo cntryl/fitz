@@ -503,5 +503,6 @@ mod snapshot;
 mod snapshot_filters;
 mod stalled_family;
 mod tail_cursor;
+mod trace_contexts;
 mod unknown_commits;
 mod watermark_wiring;

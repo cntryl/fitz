@@ -30,6 +30,7 @@ fn should_share_route_segments_across_global_page_batch_records() {
         },
         expected_drop_fence: DropFence::default(),
         events: &events,
+        trace_contexts: &[],
         committed_size_before: 0,
         ingest_metadata: None,
         mode: StreamWriteMode::Sync,

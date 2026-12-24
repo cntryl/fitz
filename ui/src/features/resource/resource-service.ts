@@ -9,11 +9,19 @@ import {
   type InventoryResourceEntry,
 } from "./resource-domain-adapters";
 import type { DomainId, ResourceInventory, ResourceInventoryResource } from "./resource-models";
+import { hasText } from "@/shared/present";
+import type { Mutable } from "@/shared/types";
 
-export type InventoryScope = { realm?: string; area?: string; after?: string };
+export type InventoryScope = {
+  readonly realm?: string;
+  readonly area?: string;
+  readonly after?: string;
+};
 
-export function mapInventoryResource(entry: InventoryResourceEntry): ResourceInventoryResource {
-  const resource: ResourceInventoryResource = {
+export function mapInventoryResource(
+  entry: Readonly<InventoryResourceEntry>,
+): ResourceInventoryResource {
+  const resource: Mutable<ResourceInventoryResource> = {
     resource: entry.resource,
   };
 
@@ -85,14 +93,14 @@ export async function getResourceInventory(
       "Unable to load KV inventory",
     );
     const nextAfter = page.next_after ?? undefined;
-    if (!realm) {
+    if (!hasText(realm)) {
       return {
         domain,
         nextAfter,
         realms: page.entries.map((entry) => ({ realm: entry.resource, areas: [] })),
       };
     }
-    if (!area) {
+    if (!hasText(area)) {
       return {
         domain,
         nextAfter,
@@ -123,21 +131,24 @@ export async function getResourceInventory(
     };
   }
   const adapter = getResourceInventoryAdapter(domain);
-  if (!realm) {
+  if (!hasText(realm)) {
     const realms = await adapter.listRealms(family, requestOptions);
-    return { domain, realms: realms.map(({ realm }) => ({ realm, areas: [] })) };
+    return { domain, realms: realms.map((entry) => ({ realm: entry.realm, areas: [] })) };
   }
-  if (!area) {
+  if (!hasText(area)) {
     const areas = await adapter.listAreas(realm, family, requestOptions);
     return {
       domain,
       realms: [
-        { realm, areas: areas.map(({ area }) => ({ area, resources: [], resourceEntries: [] })) },
+        {
+          realm,
+          areas: areas.map((entry) => ({ area: entry.area, resources: [], resourceEntries: [] })),
+        },
       ],
     };
   }
   const entries = await adapter.listResources({ area, realm }, family, requestOptions);
-  const resourceEntries = entries.map(mapInventoryResource);
+  const resourceEntries = entries.map((dto) => mapInventoryResource(dto));
   return {
     domain,
     realms: [

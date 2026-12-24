@@ -277,6 +277,7 @@ fn should_reject_a_stale_append_session_after_delayed_scope_reset() {
             ingest_metadata: None,
             mode: StreamWriteMode::Sync,
         },
+        &[],
         stale_cutoff,
     );
 
@@ -664,6 +665,7 @@ fn should_report_concurrency_for_a_frozen_commit_after_an_ordinary_append() {
         global: reservation,
         expected_drop_fence: DropFence::default(),
         events: &events,
+        trace_contexts: &[],
         committed_size_before: 0,
         ingest_metadata: None,
         mode: StreamWriteMode::Sync,

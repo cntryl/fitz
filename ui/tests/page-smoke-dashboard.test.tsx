@@ -119,9 +119,11 @@ describe("admin page smoke tests", () => {
     // Assert
     expect(snapshotTime?.getAttribute("datetime")).toBe("2026-05-21T13:10:00.000Z");
     expect(snapshotTime?.getAttribute("title")).toBeTruthy();
-    expect(snapshotTime?.textContent).toMatch(/ago|moments/);
+    expect(snapshotTime?.textContent).toMatch(/ago|moments/u);
   });
+});
 
+describe("admin page smoke tests: caught-up signals", () => {
   it("does not promote caught-up Stream signals to issues", async () => {
     const { default: Home } = await import("@/pages/app/home");
     const healthySystem = {
@@ -168,6 +170,9 @@ describe("admin page smoke tests", () => {
     expect(text).not.toContain("Stream pressure");
     expect(text).not.toContain("stream latency");
   });
+});
+
+describe("admin page smoke tests: overview health", () => {
   it("does not promote cumulative domain counters to active overview issues", async () => {
     const { default: Home } = await import("@/pages/app/home");
     const cumulativeSystem = {
@@ -238,6 +243,9 @@ describe("admin page smoke tests", () => {
     expect(root.textContent).toContain("Issue status incomplete");
     expect(root.textContent).not.toContain("No active issues");
   });
+});
+
+describe("admin page smoke tests: metrics", () => {
   it("renders missing metrics as incomplete instead of zero", async () => {
     const { default: MetricsPage } = await import("@/pages/app/metrics");
 
@@ -266,30 +274,32 @@ describe("admin page smoke tests", () => {
     );
     expect(root.querySelector(".resource-raw")).toBeTruthy();
 
-    const filter = root.querySelector(
-      'input[aria-label="Filter metrics"]',
-    ) as HTMLInputElement | null;
+    const filter = root.querySelector<HTMLInputElement>('input[aria-label="Filter metrics"]');
     expect(filter).toBeTruthy();
 
     if (filter) {
       const queueShortcut = Array.from(root.querySelectorAll("button")).find((button) =>
         button.textContent?.startsWith("Queue "),
-      ) as HTMLButtonElement | undefined;
+      );
 
       expect(queueShortcut).toBeTruthy();
       queueShortcut?.click();
-      await new Promise<void>((resolve) => queueMicrotask(() => resolve()));
+      await new Promise<void>((resolve) => {
+        queueMicrotask(resolve);
+      });
 
       expect(root.textContent).toContain("Showing 1 of 3 samples");
       expect(window.location.search).toBe("?q=queue");
 
       const clearShortcut = Array.from(root.querySelectorAll("button")).find(
         (button) => button.textContent === "Clear filters",
-      ) as HTMLButtonElement | undefined;
+      );
 
       expect(clearShortcut).toBeTruthy();
       clearShortcut?.click();
-      await new Promise<void>((resolve) => queueMicrotask(() => resolve()));
+      await new Promise<void>((resolve) => {
+        queueMicrotask(resolve);
+      });
 
       expect(root.textContent).toContain("Showing 3 of 3 samples");
       expect(window.location.search).toBe("");
@@ -299,9 +309,7 @@ describe("admin page smoke tests", () => {
     const { default: MetricsPage } = await import("@/pages/app/metrics");
 
     const root = await mountRoute("/admin/1/metrics?q=rpc", "/admin/{family}/metrics", MetricsPage);
-    const filter = root.querySelector(
-      'input[aria-label="Filter metrics"]',
-    ) as HTMLInputElement | null;
+    const filter = root.querySelector<HTMLInputElement>('input[aria-label="Filter metrics"]');
 
     expect(filter?.value).toBe("rpc");
     expect(root.textContent).toContain("Showing 1 of 3 samples");
@@ -328,6 +336,9 @@ describe("admin page smoke tests", () => {
     expect(root.textContent).toContain("Failures (1)");
     expect(root.textContent).not.toContain("Attention");
   });
+});
+
+describe("admin page smoke tests: sessions", () => {
   it("reports quiet when all required current gauges are observed at zero", async () => {
     const { default: MetricsPage } = await import("@/pages/app/metrics");
     mocks.queryStates.metrics = mockQuery(completeMetricsSnapshot(0, 9), queryOptions());
@@ -412,6 +423,9 @@ describe("admin page smoke tests", () => {
     expect(root.textContent).toContain("No active sessions");
     expect(root.textContent).toContain("No live broker or admin sessions are currently connected");
   });
+});
+
+describe("admin page smoke tests: loading and refresh", () => {
   it("renders sessions loading and error states", async () => {
     const { default: SessionsPage } = await import("@/pages/app/sessions");
 

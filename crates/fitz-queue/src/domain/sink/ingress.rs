@@ -94,6 +94,7 @@ impl QueueFamilyState {
         }
         // After the reply, so that a waiting worker does not delay it.
         self.settle_arrivals(Instant::now());
+        self.unload_surplus_empty_actors();
         Ok(())
     }
 
@@ -208,7 +209,8 @@ impl QueueFamilyState {
         };
 
         let op_kind = Self::classify_operation(&queue_msg);
-        let response = self.dispatch_queue_operation(meta.session_id, queue_msg);
+        let trace_context = envelope.trace_context().cloned();
+        let response = self.dispatch_queue_operation(meta.session_id, queue_msg, trace_context);
         self.mark_operation_dirty();
         self.announce_arrivals();
         self.route_queue_response(envelope, meta, &response);

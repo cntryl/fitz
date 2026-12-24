@@ -73,6 +73,7 @@ mod offsets_and_reads;
 mod overflow_and_recovery;
 mod power_loss;
 mod single_event_sync;
+mod trace_contexts;
 mod ttl_cursor_regressions;
 
 mod adversarial_drop_reads;

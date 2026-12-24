@@ -13,7 +13,11 @@ import {
 import { useOperatorScope, type RouteFamilyOption } from "@/shared/operator-scope";
 import { routeFamilyIconSlot } from "@/shared/route-family-appearance";
 
-function RouteFamilyList({ routeFamilies }: { routeFamilies: RouteFamilyOption[] }) {
+function RouteFamilyList({
+  routeFamilies,
+}: {
+  readonly routeFamilies: readonly RouteFamilyOption[];
+}) {
   const selectorTarget = routeFamilyLinks(currentRoute());
   return (
     <ul class="route-family-list">
@@ -41,7 +45,9 @@ function RouteFamilyList({ routeFamilies }: { routeFamilies: RouteFamilyOption[]
 }
 
 export function RouteFamilyNotFoundPage() {
-  task(() => manageRoutePageContext("Route Family not found"));
+  task(() => {
+    manageRoutePageContext("Route Family not found");
+  });
 
   return (
     <Main
@@ -67,7 +73,9 @@ export function RouteFamilyNotFoundPage() {
 export default function RouteFamilySelectorPage() {
   const operator = useOperatorScope();
 
-  task(() => manageRoutePageContext("Select Route Family"));
+  task(() => {
+    manageRoutePageContext("Select Route Family");
+  });
 
   return (
     <Main

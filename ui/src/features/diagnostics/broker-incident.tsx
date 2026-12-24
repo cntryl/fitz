@@ -14,6 +14,8 @@ import { badgeVariant, stateLabel } from "@/features/topology/topology-view";
 import { formatUnknownError } from "@/shared/errors/format";
 import { createBrokerIncidentQuery, createBrokerLanesQuery } from "./broker-incident-query";
 import { laneReasons, lanesUnderPressure } from "./broker-lanes";
+import { isPresent } from "@/shared/present";
+import type { DeepReadonly } from "@/shared/types";
 
 /** Names the part that failed and gives the broker's reason, also over older values. */
 function BrokerFailure({
@@ -22,14 +24,14 @@ function BrokerFailure({
   stale,
   title,
 }: {
-  errors: unknown[];
-  onRetry: () => void;
-  stale: boolean;
-  title: string;
+  readonly errors: readonly unknown[];
+  readonly onRetry: () => void;
+  readonly stale: boolean;
+  readonly title: string;
 }) {
   const reasons = errors
     .filter(Boolean)
-    .map(formatUnknownError)
+    .map((value) => formatUnknownError(value))
     .filter((reason, index, all) => all.indexOf(reason) === index)
     .join("; ");
 
@@ -47,7 +49,9 @@ function BrokerFailure({
   );
 }
 
-function BrokerLanes({ lanes }: { lanes: ReturnType<typeof lanesUnderPressure> }) {
+function BrokerLanes({
+  lanes,
+}: DeepReadonly<{ readonly lanes: ReturnType<typeof lanesUnderPressure> }>) {
   if (lanes.length === 0) return <p class="domain-muted">No broker lane is under pressure.</p>;
 
   return (
@@ -87,7 +91,7 @@ export default function BrokerIncident() {
           <BrokerFailure
             title="Unable to load broker diagnostics"
             errors={[incident.error, lanes.error]}
-            stale={Boolean(incident.data || lanes.data)}
+            stale={isPresent(incident.data) || isPresent(lanes.data)}
             onRetry={() => {
               void incident.refresh();
               void lanes.refresh();

@@ -257,6 +257,7 @@ fn should_queue_reclamation_for_an_append_committed_after_an_empty_scope_snapsho
                     global: reservation,
                     expected_drop_fence: DropFence::default(),
                     events: &events,
+                    trace_contexts: &[],
                     committed_size_before: 0,
                     ingest_metadata: None,
                     mode: StreamWriteMode::Sync,

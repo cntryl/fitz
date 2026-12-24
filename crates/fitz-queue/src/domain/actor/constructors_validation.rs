@@ -110,6 +110,7 @@ impl QueueActor {
         let mut actor = Self {
             response_payload_limit: crate::domain::protocol::MAX_QUEUE_RESPONSE_PAYLOAD_BYTES,
             persistence: super::recovery_store::QueuePersistence::new(store, &queue_key),
+            may_have_trace_contexts: true,
             queue_key,
             next_id: 1,
             next_ready_seq: 1,
@@ -124,19 +125,19 @@ impl QueueActor {
             oldest_ready_enqueued_at_ms: None,
             ready_check_at: None,
             next_ready_shard: 0,
-            records: HashMap::with_capacity_and_hasher(128, FxBuildHasher),
+            records: HashMap::default(),
             undelivered_attempts: HashMap::default(),
-            record_cache_fifo: VecDeque::with_capacity(128),
-            body_cache: HashMap::with_capacity_and_hasher(128, FxBuildHasher),
-            body_cache_fifo: VecDeque::with_capacity(Self::BODY_CACHE_LIMIT),
+            record_cache_fifo: VecDeque::new(),
+            body_cache: HashMap::default(),
+            body_cache_fifo: VecDeque::new(),
             body_cache_bytes: 0,
-            inflight: HashMap::with_capacity_and_hasher(64, FxBuildHasher),
+            inflight: HashMap::default(),
             timers: BinaryHeap::new(),
             delayed: BinaryHeap::new(),
-            persisted_delayed: HashMap::with_capacity_and_hasher(64, FxBuildHasher),
+            persisted_delayed: HashMap::default(),
             persisted_delayed_visibilities: std::collections::BTreeMap::new(),
             matured_delayed: HashSet::with_hasher(FxBuildHasher),
-            persisted_dlq: HashMap::with_capacity_and_hasher(32, FxBuildHasher),
+            persisted_dlq: HashMap::default(),
             dead_letter_details: super::dead_letter_details::DeadLetterDetails::default(),
             persisted_next_delayed_visibility_ms: None,
             index_meta_written: false,
@@ -157,6 +158,7 @@ impl QueueActor {
 
         actor.recover_from_store()?;
         actor.learn_oldest_times();
+        actor.learn_trace_contexts();
         Ok(actor)
     }
 }

@@ -574,7 +574,7 @@ impl StreamDomain {
         let route = route.clone();
         let filter = filter.cloned();
         self.inspect_family_for_tests(family, move |state| {
-            state.core.encode_read_response_data(StreamReadExecution {
+            let read = state.core.encode_read_response_data(StreamReadExecution {
                 family_id: family,
                 route: &route,
                 from_offset,
@@ -583,7 +583,8 @@ impl StreamDomain {
                 filter: filter.as_ref(),
                 cursor_fingerprint: None,
                 captured_watermark: None,
-            })
+            });
+            read.map(|read| read.data)
         })
     }
 

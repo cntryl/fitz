@@ -3,7 +3,7 @@ use super::model::{
     STREAM_ACTOR_REPLY_TIMEOUT, STREAM_CLIENT_ACTOR_REPLY_TIMEOUT, STREAM_OPERATIONS_TOTAL,
 };
 use super::session_owners::StreamSessionOwner;
-use crate::domain::protocol::{IngestMetadata, StreamDiscriminator};
+use crate::domain::protocol::IngestMetadata;
 use crate::domain::store::StreamStoreError;
 use crate::domain::{StreamClientFrame, StreamClientRequest, StreamClientResponseBody};
 use fitz_core::protocol::payload_codec::PayloadEncoder;

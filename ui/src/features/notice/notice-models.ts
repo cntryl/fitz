@@ -1,84 +1,84 @@
 export interface NoticeRealmSummary {
-  realm: string;
+  readonly realm: string;
 }
 
 export interface NoticeStatsSummary {
-  publishesPerSecond: number;
-  deliveryDropsTotal: number;
-  routesActive: number;
-  wildcardLimitRejectsTotal: number;
-  subscriptionsActive: number;
-  maxRouteSubscribers: number;
+  readonly publishesPerSecond: number;
+  readonly deliveryDropsTotal: number;
+  readonly routesActive: number;
+  readonly wildcardLimitRejectsTotal: number;
+  readonly subscriptionsActive: number;
+  readonly maxRouteSubscribers: number;
 }
 
 export interface NoticeOverview {
-  realms: NoticeRealmSummary[];
-  stats: NoticeStatsSummary;
+  readonly realms: readonly NoticeRealmSummary[];
+  readonly stats: NoticeStatsSummary;
 }
 
 export interface NoticeRealmAreaSummary {
-  area: string;
-  realm: string;
-  resources: string[];
+  readonly area: string;
+  readonly realm: string;
+  readonly resources: readonly string[];
 }
 
 export interface NoticeRealmInventory {
-  realm: string;
-  areas: NoticeRealmAreaSummary[];
+  readonly realm: string;
+  readonly areas: readonly NoticeRealmAreaSummary[];
 }
 
 export interface NoticeAreaResourceRows {
-  area: string;
-  realm: string;
-  resources: string[];
+  readonly area: string;
+  readonly realm: string;
+  readonly resources: readonly string[];
 }
 
 export interface NoticeDeliveryRow {
-  area: string;
-  notificationsReceived: number;
-  publishesPerMinute: number;
-  publishesTotal: number;
-  realm: string;
-  resource: string;
-  route: string;
-  sessionId: string | null;
-  status: string;
-  subscriptionId: number | null;
+  readonly area: string;
+  readonly notificationsReceived: number;
+  readonly publishesPerMinute: number;
+  readonly publishesTotal: number;
+  readonly realm: string;
+  readonly resource: string;
+  readonly route: string;
+  readonly sessionId: string | null;
+  readonly status: string;
+  readonly subscriptionId: number | null;
 }
 
 export interface NoticeDeliveryRows {
-  area: string;
-  limit: number;
-  observationsReturned: number;
-  observations: NoticeDeliveryRow[];
-  realm: string;
-  routeFamily: number;
+  readonly area: string;
+  readonly limit: number;
+  readonly observationsReturned: number;
+  readonly observations: readonly NoticeDeliveryRow[];
+  readonly realm: string;
+  readonly routeFamily: number;
 }
 
 export interface NoticeResourceOperationRow {
-  operation: string;
-  route: string;
-  activeSubscribers: number;
-  rollingMessageCount: number;
-  latencyMs: number | null;
+  readonly operation: string;
+  readonly route: string;
+  readonly activeSubscribers: number;
+  readonly rollingMessageCount: number;
+  readonly latencyMs: number | null;
 }
 
 export interface NoticeResourceOperationRows {
-  area: string;
-  limit: number;
-  observationsReturned: number;
-  operations: NoticeResourceOperationRow[];
-  realm: string;
-  resource: string;
-  routeFamily: number;
+  readonly area: string;
+  readonly limit: number;
+  readonly observationsReturned: number;
+  readonly operations: readonly NoticeResourceOperationRow[];
+  readonly realm: string;
+  readonly resource: string;
+  readonly routeFamily: number;
 }
 
 export interface NoticeDeliverySearchRequest {
-  area?: string;
-  limit?: number;
-  query?: string;
-  realm?: string;
-  resource?: string;
-  operation?: string;
-  routeFamily?: number | string;
+  readonly area?: string;
+  readonly limit?: number;
+  readonly query?: string;
+  readonly realm?: string;
+  readonly resource?: string;
+  readonly operation?: string;
+  readonly routeFamily?: number | string;
 }

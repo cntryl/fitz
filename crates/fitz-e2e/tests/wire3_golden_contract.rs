@@ -282,6 +282,99 @@ fn should_encode_a_notification_with_a_trace_context() {
     assert_matches_vector("notice_notify_wire3_trace_context_sub7", &frame);
 }
 
+/// `[u32 count]` and then `[u32 item index][trace_context]`, for one item.
+fn trace_contexts_value(index: u32) -> Vec<u8> {
+    let mut value = fitz::protocol::payload_codec::PayloadEncoder::new();
+    value.put_u32(1);
+    value.put_u32(index);
+    value.put_raw(&trace_context_value());
+    value.finish()
+}
+
+/// A final answer whose item at `index` has a trace context.
+fn traced_answer(message_type: u16, correlation: u64, core: &[u8], index: u32) -> Vec<u8> {
+    let value = trace_contexts_value(index);
+    let field = ExtensionField {
+        field_id: 1,
+        value: &value,
+    };
+    let direction = ExtensionDirection::BrokerToClient;
+    let payload = encode_payload(core, message_type, direction, &[field]).unwrap();
+    encode_message(
+        message_type,
+        HeaderFlags::response_final().with_extensions_present(),
+        NonZeroU64::new(correlation),
+        payload.value.as_ref(),
+    )
+}
+
+#[test]
+fn should_encode_a_reserve_answer_with_trace_contexts() {
+    // Arrange
+    let mut core = fitz::protocol::payload_codec::PayloadEncoder::new();
+    core.put_u8(0);
+    core.put_u32(2);
+    for (id, token, body) in [(1, 9, &b"job"[..]), (2, 10, b"job2")] {
+        core.put_u64(id);
+        core.put_u64(token);
+        core.put_bytes(body);
+    }
+    // Act
+    let frame = traced_answer(202, 4, &core.finish(), 1);
+    // Assert
+    assert_matches_vector("queue_reserve_response_wire3_trace_contexts_corr4", &frame);
+}
+
+#[test]
+fn should_encode_a_read_answer_with_trace_contexts() {
+    // Arrange
+    let mut page = fitz::protocol::payload_codec::PayloadEncoder::new();
+    page.put_u32(1);
+    page.put_string("stream://acme/app/orders");
+    page.put_u8(0); // an event
+    page.put_u64(0);
+    page.put_optional_u64(Some(0));
+    page.put_optional_u64(Some(0));
+    page.put_bytes(b"placed");
+    page.put_u8(0); // no metadata
+    page.put_u64(1_700_000_000_000);
+    page.put_u64(0); // the cursor
+    page.put_optional_u64(Some(0));
+    page.put_optional_u64(Some(0));
+    page.put_u8(0);
+    let mut core = fitz::protocol::payload_codec::PayloadEncoder::new();
+    core.put_u8(0);
+    core.put_optional_u64(None);
+    core.put_bytes(&page.finish());
+    // Act
+    let frame = traced_answer(604, 5, &core.finish(), 0);
+    // Assert
+    assert_matches_vector("stream_read_response_wire3_trace_contexts_corr5", &frame);
+}
+
+#[test]
+fn should_encode_a_stream_notification_with_a_trace_context() {
+    // Arrange
+    let mut core = fitz::protocol::payload_codec::PayloadEncoder::new();
+    core.put_u64(7);
+    core.put_string("stream://acme/app/orders");
+    core.put_bytes(br#"{"batch_size":1,"event":"committed"}"#);
+    let trace = trace_context_value();
+    // Act
+    let frame = extended_frame(
+        609,
+        ExtensionDirection::BrokerToClient,
+        None,
+        &core.finish(),
+        &[ExtensionField {
+            field_id: 1,
+            value: &trace,
+        }],
+    );
+    // Assert
+    assert_matches_vector("stream_notify_wire3_trace_context_sub7", &frame);
+}
+
 fn nack_core(visibility_seconds: u64) -> Vec<u8> {
     let mut core = fitz::protocol::payload_codec::PayloadEncoder::new();
     core.put_string("queue://acme/jobs/q");

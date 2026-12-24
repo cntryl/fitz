@@ -3,7 +3,7 @@ import { Block, Main } from "@askrjs/themes/components";
 import OperatorBreadcrumbs from "./operator-breadcrumbs";
 
 export interface DomainPageFrameProps {
-  children?: unknown;
+  readonly children?: unknown;
 }
 
 export function setPageTitle(title: string) {
@@ -13,11 +13,13 @@ export function setPageTitle(title: string) {
 
 export function manageRoutePageContext(explicitTitle?: string) {
   if (explicitTitle !== undefined) setPageTitle(explicitTitle);
-  document.getElementById("main-content")?.focus({ preventScroll: true });
+  document.querySelector<HTMLElement>("#main-content")?.focus({ preventScroll: true });
 }
 
 export default function DomainPageFrame({ children }: DomainPageFrameProps) {
-  task(() => manageRoutePageContext());
+  task(() => {
+    manageRoutePageContext();
+  });
 
   return (
     <Main
