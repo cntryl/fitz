@@ -61,7 +61,7 @@ impl StreamFamilyRuntime {
                 let _ = reply.send(self.core.live_counts());
             }
             StreamDomainCommand::ReadResourceActivity(scopes, reply) => {
-                let _ = reply.send(
+                reply.send(
                     scopes
                         .iter()
                         .map(|scope| self.core.inventory_resource_activity(scope))
@@ -69,10 +69,10 @@ impl StreamFamilyRuntime {
                 );
             }
             StreamDomainCommand::ReadInventoryGroups { realm, reply } => {
-                let _ = reply.send(self.core.subscriptions.inventory_groups(realm.as_deref()));
+                reply.send(self.core.subscriptions.inventory_groups(realm.as_deref()));
             }
             StreamDomainCommand::ReadInventoryActivity { realm, area, reply } => {
-                let _ = reply.send(self.core.read_inventory_activity(&realm, &area));
+                reply.send(self.core.read_inventory_activity(&realm, &area));
             }
             StreamDomainCommand::RestoreSnapshotBatch {
                 route,
@@ -85,9 +85,8 @@ impl StreamFamilyRuntime {
                 self.service_watermark_timers();
                 let _ = reply.send(result);
             }
-            StreamDomainCommand::RefreshAdminSnapshotIfDirty(reply) => {
-                self.core.refresh_admin_snapshot_if_dirty();
-                let _ = reply.send(());
+            StreamDomainCommand::RefreshAdminSnapshotIfDirty(ticket) => {
+                ticket.run(|| self.core.refresh_admin_snapshot_if_dirty());
             }
             StreamDomainCommand::CountStoredEvents(reply) => {
                 self.core.count_stored_events();
@@ -99,6 +98,7 @@ impl StreamFamilyRuntime {
             }
             StreamDomainCommand::RunMaintenance {
                 family: requested_family,
+                permit: _permit,
                 reply,
             } => {
                 if requested_family == family.as_u64() {

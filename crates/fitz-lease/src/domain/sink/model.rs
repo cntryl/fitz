@@ -191,8 +191,9 @@ pub(super) enum LeaseDomainCommand {
     CleanupSession(u64, crossbeam_channel::Sender<()>),
     #[cfg(any(test, feature = "test-support"))]
     ReadLiveCounts(crossbeam_channel::Sender<LeaseLiveCounts>),
-    ReadWaiters(crossbeam_channel::Sender<Vec<crate::control::admin::LeaseWaiterInfo>>),
-    SweepExpiredState,
+    ReadWaiters(fitz_core::runtime::ReadReply<Vec<crate::control::admin::LeaseWaiterInfo>>),
+    /// Timer sweep. At most one per family is queued or running.
+    SweepExpiredState(fitz_core::runtime::PeriodicPermit),
     #[cfg(any(test, feature = "benchkit"))]
     ApplyAcquireForBench(
         LeaseAcquireRequest,
@@ -258,6 +259,8 @@ pub struct LeaseDomain {
     pub(super) active: Arc<AtomicBool>,
     pub(super) family_runtime: fitz_core::runtime::FamilyActorPoolRuntime<LeaseDomainCommand>,
     pub(super) route_families: Vec<fitz_core::runtime::routing::RouteFamily>,
+    /// Whether each of `route_families` has a sweep queued or running.
+    pub(super) sweeps_taken: Vec<Arc<AtomicBool>>,
 }
 
 #[derive(Clone)]

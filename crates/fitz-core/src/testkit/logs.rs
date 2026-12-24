@@ -8,6 +8,9 @@ use tracing::{span, Event, Level, Metadata, Subscriber};
 /// Run `action` and return the warnings and errors it logs on this thread, one
 /// line per event with its fields as `name=value`.
 pub fn warnings_logged(action: impl FnOnce()) -> Vec<String> {
+    // While only one subscriber exists, tracing asks the thread that reaches a
+    // log statement first, and never logs it again if that thread has none.
+    let _second = tracing::Dispatch::new(Recorder(Arc::default()));
     let lines = Arc::new(parking_lot::Mutex::new(Vec::new()));
     tracing::subscriber::with_default(Recorder(lines.clone()), action);
     let logged = lines.lock().clone();

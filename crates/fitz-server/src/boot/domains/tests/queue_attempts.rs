@@ -1,7 +1,7 @@
 use super::*;
 use crate::protocol::{ChannelId, MessageType};
 
-fn deliver_queue_request(
+pub(super) fn deliver_queue_request(
     domains: &BrokerDomains,
     inbox: &RouteAddress,
     message_type: u16,

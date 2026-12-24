@@ -53,9 +53,16 @@ fn should_name_the_family_whose_control_lane_refused_a_sweep() {
     entered_rx
         .recv_timeout(Duration::from_secs(5))
         .expect("Lease family should block");
-    for _ in 0..fitz_core::runtime::family_actor_pool::FAMILY_ACTOR_CONTROL_LANE_CAPACITY {
-        sink.sweep_expired_state();
-    }
+    let (reply_tx, _reply_rx) = crossbeam_channel::unbounded();
+    let fill = || {
+        let command = LeaseDomainCommand::CleanupSession(9, reply_tx.clone());
+        sink.enqueue(
+            RouteFamily::new(1),
+            fitz_core::runtime::FamilyActorLane::Control,
+            command,
+        )
+    };
+    while fill().is_ok() {}
 
     // Act
     let warnings = fitz_core::testkit::logs::warnings_logged(|| sink.sweep_expired_state());
