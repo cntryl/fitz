@@ -27,6 +27,7 @@ const SELECTORS: [&str; 9] = [
 ];
 
 type Outcome = Result<Bytes, (u16, Effect)>;
+type BuildFrame = fn(&str) -> Vec<u8>;
 
 fn send(context: &TestContext, frame: &[u8]) -> Outcome {
     let (msg_type, payload) = extract_single_tlv_field(frame);
@@ -42,7 +43,7 @@ fn send(context: &TestContext, frame: &[u8]) -> Outcome {
 fn unexpected<'a>(
     context: &TestContext,
     routes: &[&'a str],
-    build: fn(&str) -> Vec<u8>,
+    build: BuildFrame,
     expected: u16,
 ) -> Vec<(&'a str, Outcome)> {
     routes
@@ -94,7 +95,7 @@ fn should_leave_the_shorter_resource_free_after_refusing_a_longer_route() {
 fn should_refuse_a_malformed_selector_as_an_invalid_pattern() {
     // Arrange
     let context = setup_test_context();
-    let requests: [(&str, fn(&str) -> Vec<u8>); 5] = [
+    let requests: [(&str, BuildFrame); 5] = [
         ("READ", build_read),
         ("LAST", crate::testkit::build_stream_last),
         ("GET_METADATA", crate::testkit::build_stream_get_metadata),
