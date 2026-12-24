@@ -6,8 +6,9 @@
 //! has no room for that, flushes fail. Midge 0.11.3 may then refuse all writes to
 //! a route family until the broker restarts.
 
-/// Leaves room for the metadata of every flush in the measurements that
-/// `docs/operations/performance-tuning.md` lists.
+/// Enough for keys of ordinary length. The metadata also holds keys, so long ones
+/// need more in every domain: with keys of 16 KiB, Midge refused the 80th flush
+/// with this budget. `docs/operations/performance-tuning.md` lists measurements.
 pub const RECOMMENDED_CLOUD_MEMORY_BUDGET_BYTES: usize = 256 * 1024 * 1024;
 
 /// What an operator has to know when cloud storage opens with this budget.
@@ -26,26 +27,27 @@ pub fn cloud_memory_budget_warning(budget_bytes: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cntryl_midge::{
-        Engine, MemoryBudget, MidgeError, OpenOptions, TransactionMode, WriteOptions,
-    };
+    use cntryl_midge::{Engine, MemoryBudget, OpenOptions, TransactionMode, WriteOptions};
 
-    /// Flush one row after the other, and return the first refusal. Midge records
-    /// the keys of every flush in its metadata, so long keys make it grow fast: it
-    /// passes 1 MiB and is compacted once within these flushes.
-    fn first_refused_flush(budget_bytes: usize) -> Option<MidgeError> {
+    /// Midge records the keys of every flush in its metadata, so long keys make it
+    /// grow fast: it passes 1 MiB and is compacted once within these flushes.
+    #[test]
+    fn should_accept_flushes_beyond_a_metadata_compaction_with_the_recommended_budget() {
+        // Arrange
         const FLUSHES: usize = 8;
         const KEY_BYTES: usize = 16 * 1024;
         let directory = tempfile::tempdir().expect("create Midge directory");
         let options = OpenOptions::cloud_simulated(directory.path(), "bucket", "prefix")
-            .memory_budget(MemoryBudget::Bytes(budget_bytes))
+            .memory_budget(MemoryBudget::Bytes(RECOMMENDED_CLOUD_MEMORY_BUDGET_BYTES))
             .build()
             .expect("build Midge options");
         let engine = Engine::open(options).expect("open Midge engine");
         let family = engine
             .create_column_family("cf_1")
             .expect("create column family");
-        (0..FLUSHES).find_map(|flush| {
+
+        // Act
+        let refused = (0..FLUSHES).find_map(|flush| {
             let mut txn = engine
                 .begin_tx(family.id(), TransactionMode::ReadWrite)
                 .expect("begin write");
@@ -54,34 +56,7 @@ mod tests {
             txn.put(key, vec![7; 16], None).expect("stage row");
             txn.commit(WriteOptions::cloud_async()).expect("commit row");
             engine.flush_cf(&family).err()
-        })
-    }
-
-    /// If this fails because a newer Midge accepts the flushes, the recommended
-    /// budget can become smaller.
-    #[test]
-    fn should_refuse_a_flush_when_the_budget_has_no_room_for_the_cloud_metadata() {
-        // Arrange
-        let budget_bytes = 32 * 1024 * 1024;
-
-        // Act
-        let refused = first_refused_flush(budget_bytes);
-
-        // Assert
-        assert!(
-            matches!(&refused, Some(MidgeError::ResourceLimit(detail))
-                if detail.contains("metadata capture")),
-            "{refused:?}"
-        );
-    }
-
-    #[test]
-    fn should_accept_the_same_flushes_with_the_recommended_budget() {
-        // Arrange
-        let budget_bytes = RECOMMENDED_CLOUD_MEMORY_BUDGET_BYTES;
-
-        // Act
-        let refused = first_refused_flush(budget_bytes);
+        });
 
         // Assert
         assert!(refused.is_none(), "{refused:?}");

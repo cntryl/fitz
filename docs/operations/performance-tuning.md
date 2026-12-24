@@ -54,11 +54,18 @@ longer refuses schedule claims of this family`. Queue counts such commits in
 `fitz_queue_admission_budget_exhausted_total`. With `OTEL_METRICS_EXPORTER=otlp`,
 `midge.write.stalls` and `midge.compaction.failures` cover the whole engine.
 
-Long schedule routes need more: 512 MiB for 1,000 routes of 1 KiB, and 1 GiB for
-1,000 routes of 4 KiB. To start, and to compact, Midge holds the keys of many data
-files in memory at once, and every occurrence writes its route again. These
-figures come from Midge 0.11.3 with its simulated cloud. All schedules were due
-every minute, at up to ten times the real pace, for four to eight minutes:
+Long keys need more in every domain, because the metadata of each flush holds
+keys. A key contains the name that the client chose, such as the route of a
+schedule or the key of a KV entry. In a test against Midge alone, with 256 MiB and
+a flush after each row, 250 flushes with keys of 4 KiB passed, but with keys of
+16 KiB the 80th was refused. No budget has been measured to be enough for keys of
+that length.
+
+For schedules, take 512 MiB for 1,000 routes of 1 KiB, and 1 GiB for 1,000 routes
+of 4 KiB. To start, and to compact, Midge holds the keys of many data files in
+memory at once, and every occurrence writes its route again. These figures come
+from Midge 0.11.3 with its simulated cloud. All schedules were due every minute, at
+up to ten times the real pace, for four to eight minutes:
 
 | Schedules | Route | Payload | Budget | Fires | Restart afterwards (data files) |
 | ---: | ---: | ---: | ---: | --- | --- |
