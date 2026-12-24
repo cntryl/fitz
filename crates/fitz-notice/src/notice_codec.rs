@@ -9,8 +9,8 @@
 
 pub use crate::domain::protocol::NoticeResponse;
 use crate::domain::protocol::{
-    DeliverMessage, NoticeClientErrorKind, NotificationMessage, PublishMessage, SubscribeMessage,
-    UnsubscribeAllMessage, UnsubscribeMessage,
+    DeliverMessage, NoticeClientError, NoticeClientErrorKind, NotificationMessage, PublishMessage,
+    SubscribeMessage, UnsubscribeAllMessage, UnsubscribeMessage,
 };
 use crate::wire::frame_context::FrameContext;
 use crate::wire::payload_codec::{PayloadDecoder, PayloadEncoder};
@@ -29,9 +29,25 @@ fn usize_to_u32_saturating(value: usize) -> u32 {
 ///
 /// # Errors
 ///
-/// Returns an error when the notice message type is unsupported or the
-/// payload is malformed for the requested operation.
+/// Returns a bad-request error when the notice message type is unsupported or
+/// the payload is malformed for the requested operation, and an invalid-route
+/// error when a publish does not name one concrete route.
 pub fn parse_request(
+    ctx: &FrameContext,
+    payload: &[u8],
+    route_family: RouteFamily,
+    session_id: SessionId,
+    subscriber: RouteAddress,
+) -> Result<NotificationMessage, NoticeClientError> {
+    let message = decode_request(ctx, payload, route_family, session_id, subscriber)
+        .map_err(NoticeClientError::bad_request)?;
+    if let NotificationMessage::Publish(publish) = &message {
+        check_publish_route(&publish.route).map_err(NoticeClientError::invalid_route)?;
+    }
+    Ok(message)
+}
+
+fn decode_request(
     ctx: &FrameContext,
     payload: &[u8],
     route_family: RouteFamily,
@@ -155,6 +171,8 @@ const fn notice_error_code(kind: NoticeClientErrorKind) -> u16 {
         NoticeClientErrorKind::InvalidRoute => notice::ERR_INVALID_ROUTE,
         NoticeClientErrorKind::InvalidPattern => notice::ERR_INVALID_PATTERN,
         NoticeClientErrorKind::SubscriptionLimit => notice::ERR_SUBSCRIPTION_LIMIT,
+        NoticeClientErrorKind::Busy => notice::ERR_BUSY,
+        NoticeClientErrorKind::BadRequest => notice::ERR_BAD_REQUEST,
         NoticeClientErrorKind::Backend => notice::ERR_BACKEND_ERROR,
     }
 }
@@ -168,13 +186,6 @@ fn parse_publish(
     route_family: RouteFamily,
 ) -> Result<PublishMessage, String> {
     let route = Route::from_ref(dec.get_string_ref()?);
-    let pattern = fitz_core::runtime::DomainKind::Notice
-        .descriptor()
-        .compile_registration_pattern(route.as_str())
-        .map_err(|error| format!("invalid notice publish route: {error}"))?;
-    if pattern.is_wildcard() {
-        return Err("notice publish route must not contain wildcards".to_string());
-    }
     let payload = ctx.payload.slice(dec.get_bytes_range()?);
 
     if !dec.is_complete() {
@@ -186,6 +197,18 @@ fn parse_publish(
         route,
         payload,
     })
+}
+
+/// A publish names one concrete route.
+fn check_publish_route(route: &Route) -> Result<(), String> {
+    let pattern = fitz_core::runtime::DomainKind::Notice
+        .descriptor()
+        .compile_registration_pattern(route.as_str())
+        .map_err(|error| format!("invalid notice publish route: {error}"))?;
+    if pattern.is_wildcard() {
+        return Err("notice publish route must not contain wildcards".to_string());
+    }
+    Ok(())
 }
 
 /// Wire format: `[string pattern]`

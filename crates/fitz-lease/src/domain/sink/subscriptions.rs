@@ -135,9 +135,7 @@ impl LeaseFamilyRuntime<'_> {
                     "Rejected lease subscription because the session registration limit was exceeded"
                 );
                 fitz_core::observability::counter_inc(metric);
-                return LeaseResponse::Error(
-                    "subscription registration limit exceeded".to_string(),
-                );
+                return LeaseResponse::SubscriptionLimit;
             }
             if let Ok(subscription_id) =
                 self.core

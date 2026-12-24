@@ -443,3 +443,43 @@ fn should_disclose_unavailable_rpc_execution_evidence() {
         )));
     }
 }
+
+#[test]
+fn should_name_the_failed_notice_family_instead_of_calling_its_resource_healthy() {
+    // Arrange
+    let model = AdminReadModel::new();
+    let families = [crate::runtime::routing::RouteFamily::new(1)];
+    let notice = crate::domains::notice::NoticeDomain::new_with_families(
+        Arc::new(Router::new()),
+        model.notice.clone(),
+        &families,
+    );
+    let runtime = Runtime::with_admin_read_model(Arc::new(Router::new()), model.clone());
+    let inspect = |tool| {
+        let arguments = serde_json::json!({"scheme":"notice","route_family":1,"realm":"prod","area":"events","resource":"orders"});
+        McpToolRegistry::read_only().execute(
+            tool,
+            &runtime,
+            &context("notice://prod/events/orders#read"),
+            &McpCapabilityPolicy::read_only(),
+            Some(&arguments),
+        )
+    };
+    let healthy = inspect("inspect_resource_detail").expect("healthy detail");
+
+    // Act
+    notice.panic_actor_for_failpoint();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while model.failed_notice_families(None).is_empty() {
+        assert!(std::time::Instant::now() < deadline, "family did not fail");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let failed = ["inspect_resource_detail", "inspect_resource_timeline"].map(inspect);
+
+    // Assert
+    assert_eq!(healthy["diagnostics"]["current_stage"], "healthy");
+    for answer in failed {
+        let error = answer.expect_err("a failed family has no resource views");
+        assert!(error.to_string().contains("Notice family 1 has failed"));
+    }
+}

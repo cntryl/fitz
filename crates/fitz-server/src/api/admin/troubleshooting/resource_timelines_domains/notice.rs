@@ -1,6 +1,6 @@
 use super::super::{
     build_resource_timeline, matches_resource_route, notice_resource_diagnostics, parse_rfc3339,
-    timeline_candidate, DiagnosticSnapshot, ResourcePath, ResourceTimeline, ResourceTimelineEvent,
+    timeline_candidate, ResourcePath, ResourceTimeline, ResourceTimelineEvent,
     ResourceTimelineKind,
 };
 use crate::api::admin::list::{NoticeRouteInfo, NoticeSubscription};
@@ -19,6 +19,7 @@ fn u64_to_usize_non_negative(value: u64) -> usize {
 pub(crate) fn notice_resource_timeline(
     subscriptions: &[NoticeSubscription],
     routes: &[NoticeRouteInfo],
+    failed_families: &[u64],
     path: &ResourcePath<'_>,
     limit: usize,
 ) -> ResourceTimeline {
@@ -37,14 +38,14 @@ pub(crate) fn notice_resource_timeline(
             "notice",
             path,
             None,
-            DiagnosticSnapshot::healthy(),
+            notice_resource_diagnostics(0, failed_families),
             limit,
             Vec::new(),
         );
     }
 
     let subscriptions_active = matching_subscriptions.len();
-    let diagnostics = notice_resource_diagnostics(subscriptions_active);
+    let diagnostics = notice_resource_diagnostics(subscriptions_active, failed_families);
     let publishes_per_minute = matching_routes
         .iter()
         .filter(|route| !route.route.contains('*'))

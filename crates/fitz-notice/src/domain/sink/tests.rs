@@ -14,9 +14,16 @@ use parking_lot::Mutex;
 use std::sync::Arc;
 use std::time::Duration;
 
+mod admin_rows;
+mod backlog;
 mod cleanup;
 mod correctness;
+mod ended_subscriptions;
+mod fan_out;
+mod fixture;
 mod publish;
+mod request_errors;
+mod slow_subscribers;
 
 fn encode_notice_subscribe(pattern: &str) -> Bytes {
     let mut encoder = PayloadEncoder::new();
@@ -208,10 +215,6 @@ fn assert_notice_admin_routes(actual: &[NoticeRouteInfo], expected_routes: &[&st
     expected_routes.sort_unstable();
 
     assert_eq!(actual_routes, expected_routes);
-}
-
-fn refresh_notice_admin_snapshot(sink: &NoticeDomain) {
-    sink.refresh_admin_snapshot_if_dirty();
 }
 
 mod delivery_and_limits;

@@ -561,13 +561,20 @@ impl ScheduleResourceDetail {
 }
 
 impl NoticeResourceDetail {
-    pub(super) fn from_count(path: &ResourcePath<'_>, subscriptions_active: usize) -> Self {
+    pub(super) fn from_count(
+        path: &ResourcePath<'_>,
+        subscriptions_active: usize,
+        failed_families: &[u64],
+    ) -> Self {
         Self {
             realm: path.realm.to_string(),
             area: path.area.to_string(),
             resource: path.resource.to_string(),
             subscriptions_active,
-            diagnostics: troubleshooting::notice_resource_diagnostics(subscriptions_active),
+            diagnostics: troubleshooting::notice_resource_diagnostics(
+                subscriptions_active,
+                failed_families,
+            ),
         }
     }
 }

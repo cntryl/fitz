@@ -1,4 +1,10 @@
+use super::activity::PublishActivity;
+use super::rows::Row;
+use chrono::Utc;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::time::Instant;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NoticeSubscription {
@@ -55,21 +61,142 @@ impl NoticeRouteInfo {
     }
 }
 
-use fitz_core::projection::{FamilyRow, ResourceIdentity};
-use fitz_core::runtime::routing::{route_quad, route_triplet};
-
-macro_rules! route_row {
-    ($field:ident; $($ty:ty),+) => { $(impl FamilyRow for $ty {
-        fn family(&self) -> u64 { self.route_family }
-        fn inventory_identity(&self) -> Option<ResourceIdentity> {
-            let route = &self.$field;
-            route_quad(route).map(|parts| (self.route_family, parts.realm.to_string(), parts.area.to_string(), parts.resource.to_string()))
-                .or_else(|| route_triplet(route).map(|parts| (self.route_family, parts.realm.to_string(), parts.area.to_string(), parts.resource.to_string())))
-        }
-        fn matches_resource(&self, realm: &str, area: &str, resource: &str) -> bool {
-            fitz_core::runtime::matcher::matches_resource_registration(&self.$field, realm, area, resource)
-        }
-    })+ };
+/// One live subscription, shared by its family, the delivery worker and the
+/// admin views.
+pub(crate) struct SubscriptionRecord {
+    /// As it was created.
+    info: NoticeSubscription,
+    received: AtomicU64,
 }
-route_row!(route; NoticeRouteInfo);
-route_row!(pattern; NoticeSubscription);
+
+impl SubscriptionRecord {
+    /// Records a subscription created now.
+    pub(crate) fn new(
+        route_family: u64,
+        subscription_id: u64,
+        session_id: u64,
+        pattern: &str,
+    ) -> Self {
+        Self::from(NoticeSubscription::snapshot(
+            route_family,
+            subscription_id,
+            session_id,
+            realm_of(pattern),
+            pattern.to_owned(),
+            &Utc::now().to_rfc3339(),
+        ))
+    }
+
+    /// Counts a notification that the subscriber's session accepted.
+    pub(crate) fn count_received(&self) {
+        self.received.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(super) fn realm(&self) -> &str {
+        &self.info.realm
+    }
+
+    pub(super) fn to_info(&self) -> NoticeSubscription {
+        let mut info = self.info.clone();
+        info.notifications_received += self.received.load(Ordering::Relaxed);
+        info
+    }
+}
+
+impl From<NoticeSubscription> for SubscriptionRecord {
+    fn from(info: NoticeSubscription) -> Self {
+        Self {
+            info,
+            received: AtomicU64::new(0),
+        }
+    }
+}
+
+impl Row for SubscriptionRecord {
+    type Key = u64;
+
+    fn family(&self) -> u64 {
+        self.info.route_family
+    }
+
+    fn key(&self) -> u64 {
+        self.info.subscription_id
+    }
+
+    fn pattern(&self) -> &str {
+        &self.info.pattern
+    }
+}
+
+/// One pattern with live subscribers, shared by its family and the admin views.
+pub(crate) struct RouteRecord {
+    /// As it was created.
+    info: NoticeRouteInfo,
+    subscribers: AtomicUsize,
+    activity: Mutex<PublishActivity>,
+}
+
+impl RouteRecord {
+    pub(crate) fn new(route_family: u64, pattern: &str) -> Self {
+        Self::from(NoticeRouteInfo::snapshot(
+            route_family,
+            pattern.to_owned(),
+            0,
+        ))
+    }
+
+    pub(crate) fn add_subscriber(&self) {
+        self.subscribers.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Returns whether that was the last one.
+    pub(crate) fn remove_subscriber(&self) -> bool {
+        self.subscribers.fetch_sub(1, Ordering::Relaxed) == 1
+    }
+
+    pub(crate) fn record_publish(&self, now: Instant) {
+        self.activity.lock().record_publish(now);
+    }
+
+    pub(super) fn to_info(&self) -> NoticeRouteInfo {
+        let mut info = self.info.clone();
+        info.subscribers = self.subscribers.load(Ordering::Relaxed);
+        let mut activity = self.activity.lock();
+        info.publishes_total += activity.publishes_total();
+        info.publishes_per_minute += activity.publishes_per_minute(Instant::now());
+        info
+    }
+}
+
+impl From<NoticeRouteInfo> for RouteRecord {
+    fn from(info: NoticeRouteInfo) -> Self {
+        Self {
+            subscribers: AtomicUsize::new(info.subscribers),
+            activity: Mutex::new(PublishActivity::new()),
+            info,
+        }
+    }
+}
+
+impl Row for RouteRecord {
+    type Key = String;
+
+    fn family(&self) -> u64 {
+        self.info.route_family
+    }
+
+    fn key(&self) -> String {
+        self.info.route.clone()
+    }
+
+    fn pattern(&self) -> &str {
+        &self.info.route
+    }
+}
+
+fn realm_of(pattern: &str) -> &str {
+    let path = pattern.split_once("://").map_or(pattern, |(_, path)| path);
+    path.split('/')
+        .find(|segment| !segment.is_empty())
+        .unwrap_or_default()
+}

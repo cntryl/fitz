@@ -146,15 +146,19 @@ impl DeliverMessage {
     }
 }
 
-/// Parsed client request delivered to the Notice domain sink.
+/// Parsed client request delivered to the Notice domain sink. A request that
+/// does not parse carries the error to answer it with.
 #[derive(Debug, Clone)]
 pub struct NoticeClientRequest {
     pub meta: ClientFrameMeta,
-    pub message: Result<NotificationMessage, String>,
+    pub message: Result<NotificationMessage, NoticeClientError>,
 }
 
 impl NoticeClientRequest {
-    pub fn new(meta: ClientFrameMeta, message: Result<NotificationMessage, String>) -> Self {
+    pub fn new(
+        meta: ClientFrameMeta,
+        message: Result<NotificationMessage, NoticeClientError>,
+    ) -> Self {
         Self { meta, message }
     }
 }
@@ -228,6 +232,10 @@ pub enum NoticeClientErrorKind {
     InvalidRoute,
     InvalidPattern,
     SubscriptionLimit,
+    /// Too much waits for delivery. The request was not applied.
+    Busy,
+    /// The request cannot be decoded.
+    BadRequest,
     /// Any failure the domain cannot attribute to a client condition. It is
     /// fatal for the request and says nothing about whether it took effect.
     Backend,
@@ -246,6 +254,18 @@ impl NoticeClientError {
             kind,
             message: message.into(),
         }
+    }
+
+    pub fn invalid_route(message: impl Into<String>) -> Self {
+        Self::new(NoticeClientErrorKind::InvalidRoute, message)
+    }
+
+    pub fn busy(message: impl Into<String>) -> Self {
+        Self::new(NoticeClientErrorKind::Busy, message)
+    }
+
+    pub fn bad_request(message: impl Into<String>) -> Self {
+        Self::new(NoticeClientErrorKind::BadRequest, message)
     }
 
     pub fn invalid_pattern(message: impl Into<String>) -> Self {

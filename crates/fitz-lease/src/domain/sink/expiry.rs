@@ -6,6 +6,16 @@ use crate::domain::protocol::{LeaseKey, LeaseResponse};
 use std::time::Instant;
 
 impl LeaseFamilyRuntime<'_> {
+    /// Times out `key`'s waiters whose wait has ended by `at`. Returns whether
+    /// there were any.
+    fn time_out_waiters(&mut self, key: &LeaseKey, at: Instant) -> bool {
+        let expired = self.core.pending_acquires.take_expired_for(key, at);
+        for waiter in &expired {
+            self.time_out_waiter(key, waiter);
+        }
+        !expired.is_empty()
+    }
+
     fn time_out_waiter(&mut self, key: &LeaseKey, waiter: &PendingAcquire) {
         self.untrack_session_waiter(waiter.owner_session_id, key, waiter.queued_token);
         self.counter_inc("fitz_lease_acquire_timeouts_total");
@@ -17,14 +27,19 @@ impl LeaseFamilyRuntime<'_> {
         self.core.pending_acquires.depth(key)
     }
 
-    /// Removes expired waiters and, while the key is free, grants it to the
-    /// oldest waiter that can receive it. Returns whether any waiter left.
-    pub(super) fn advance_waiter_queue(&mut self, key: &LeaseKey, now: Instant) -> bool {
-        let expired = self.core.pending_acquires.take_expired_for(key, now);
-        let mut changed = !expired.is_empty();
-        for waiter in &expired {
-            self.time_out_waiter(key, waiter);
-        }
+    /// Grants a key that became free at `freed_at` to the oldest waiter that
+    /// was still waiting then and can receive it, and times out the others whose
+    /// wait has ended by `now`. Returns whether any waiter left.
+    ///
+    /// The broker can notice an expired lease late. A waiter whose wait ended in
+    /// between was still owed the key when it became free.
+    pub(super) fn advance_waiter_queue(
+        &mut self,
+        key: &LeaseKey,
+        freed_at: Instant,
+        now: Instant,
+    ) -> bool {
+        let mut changed = self.time_out_waiters(key, freed_at);
 
         while !self.core.leases.contains_key(key) {
             let Some(waiter) = self.core.pending_acquires.pop(key) else {
@@ -34,6 +49,7 @@ impl LeaseFamilyRuntime<'_> {
             self.untrack_session_waiter(waiter.owner_session_id, key, waiter.queued_token);
             self.grant_to_waiter(key, &waiter, now);
         }
+        changed |= self.time_out_waiters(key, now);
         changed
     }
 
@@ -73,16 +89,17 @@ impl LeaseFamilyRuntime<'_> {
         }
     }
 
-    /// Reaps waiters before leases, then advances each newly available FIFO queue.
+    /// Ends expired leases, handing each key to its next waiter, and then times
+    /// out the waiters of leases that are still held.
     pub fn sweep_expired_state(&mut self) {
         let now = Instant::now();
 
-        for (key, waiter) in self.core.pending_acquires.take_expired(now) {
-            self.time_out_waiter(&key, &waiter);
-        }
-
         for (key, state) in self.core.leases.take_expired(now) {
             self.free_key(&key, &state, now);
+        }
+
+        for (key, waiter) in self.core.pending_acquires.take_expired(now) {
+            self.time_out_waiter(&key, &waiter);
         }
 
         self.sweep_idle_list_snapshots();

@@ -45,8 +45,18 @@ impl AdminReadModel {
                 }
                 DomainKind::Stream => copy_rows!(stream, streams, streams_rows),
                 DomainKind::Notice => {
-                    copy_rows!(notice, notice_subscriptions, notice_subscriptions_rows);
-                    copy_rows!(notice, notice_routes, notice_routes_rows);
+                    let subscriptions = self.notice.subscriptions_for_resource(
+                        &identity,
+                        limit.saturating_sub(snapshot.notice_subscriptions.len()),
+                        &mut snapshot.truncated,
+                    );
+                    snapshot.notice_subscriptions.extend(subscriptions);
+                    let routes = self.notice.routes_for_resource(
+                        &identity,
+                        limit.saturating_sub(snapshot.notice_routes.len()),
+                        &mut snapshot.truncated,
+                    );
+                    snapshot.notice_routes.extend(routes);
                 }
                 DomainKind::Queue => {
                     copy_rows!(queue, queues, queues_rows);

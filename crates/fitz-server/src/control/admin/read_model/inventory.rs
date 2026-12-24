@@ -96,8 +96,6 @@ impl AdminReadModel {
             };
         }
         append_rows!("stream", stream, streams_rows);
-        append_rows!("notice", notice, notice_subscriptions_rows);
-        append_rows!("notice", notice, notice_routes_rows);
         append_rows!("queue", queue, queues_rows);
         append_rows!("rpc", rpc, rpc_workers_rows);
         append_rows!("rpc", rpc, rpc_pending_rows);
@@ -107,6 +105,13 @@ impl AdminReadModel {
                 "kv",
                 self.kv
                     .resources_from(&start, scan_limit, |key| scope.contains(key)),
+            );
+        }
+        if scope.allows_domain("notice") {
+            let within = |key: &ResourceIdentity| scope.contains(key);
+            append(
+                "notice",
+                self.notice.resources_from(&start, scan_limit, within),
             );
         }
         if scope.allows_domain("lease") {

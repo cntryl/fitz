@@ -36,8 +36,8 @@ impl SessionScoped for LeaseFamilyRuntime<'_> {
         for (key, state) in &removed {
             self.forget_lease(key, state, now);
         }
-        for (key, _) in &removed {
-            let _ = self.advance_waiter_queue(key, now);
+        for (key, state) in &removed {
+            let _ = self.advance_waiter_queue(key, state.freed_at(now), now);
         }
 
         tracing::debug!(

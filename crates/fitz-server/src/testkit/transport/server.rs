@@ -135,6 +135,19 @@ impl TestServer {
     pub async fn start_with_max_message_bytes(
         max_message_bytes: usize,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::start_with_families_and_max_message_bytes(vec![1], max_message_bytes).await
+    }
+
+    /// Start a memory server with these route families and an explicit
+    /// complete-message budget. Its sessions use family 1.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the runtime or listeners cannot be initialized.
+    pub async fn start_with_families_and_max_message_bytes(
+        route_families: Vec<u32>,
+        max_message_bytes: usize,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         Self::start_with_options_and_message_limit(
             false,
             None,
@@ -142,7 +155,7 @@ impl TestServer {
             false,
             crate::domains::stream::StreamStorageLayout::default(),
             Vec::new(),
-            vec![1],
+            route_families,
             default_test_route_family_mappings(),
             max_message_bytes,
             crate::domains::queue::retention::QueueRetention::default(),

@@ -17,10 +17,19 @@ enum LeaseAuthorization {
     Missing,
     Expired,
     NotOwner,
-    Fenced(u64),
+    /// The token is not the live one, which only the holder is told.
+    Fenced {
+        current_token: Option<u64>,
+    },
     Authorized,
 }
 
+/// Decides whether the caller may renew or release the lease.
+///
+/// Tokens only grow, so a caller with an older one than the live lease is behind
+/// it: if it ever held the lease, it was superseded. That needs no memory of who
+/// held it before. A newer token was never granted for this key (a queued waiter
+/// already knows its own), so its owner is told only that it holds nothing.
 fn authorize_owned_lease(
     state: Option<&SinkLeaseState>,
     owner_id: &str,
@@ -30,14 +39,21 @@ fn authorize_owned_lease(
     let Some(state) = state else {
         return LeaseAuthorization::Missing;
     };
+    let is_owner = state.record.owner_id == owner_id;
     if state.expiry <= now {
         LeaseAuthorization::Expired
-    } else if state.record.owner_id != owner_id {
-        LeaseAuthorization::NotOwner
-    } else if state.record.fencing_token != fencing_token {
-        LeaseAuthorization::Fenced(state.record.fencing_token)
-    } else {
+    } else if is_owner && state.record.fencing_token != fencing_token {
+        LeaseAuthorization::Fenced {
+            current_token: Some(state.record.fencing_token),
+        }
+    } else if is_owner {
         LeaseAuthorization::Authorized
+    } else if fencing_token < state.record.fencing_token {
+        LeaseAuthorization::Fenced {
+            current_token: None,
+        }
+    } else {
+        LeaseAuthorization::NotOwner
     }
 }
 
@@ -112,7 +128,7 @@ impl LeaseFamilyRuntime<'_> {
     /// Forgets a removed lease and offers its key to the next waiter.
     pub(super) fn free_key(&mut self, key: &LeaseKey, ended: &SinkLeaseState, now: Instant) {
         self.forget_lease(key, ended, now);
-        self.advance_waiter_queue(key, now);
+        self.advance_waiter_queue(key, ended.freed_at(now), now);
     }
 
     fn end_lease(&mut self, key: &LeaseKey, now: Instant) {
@@ -143,7 +159,7 @@ impl LeaseFamilyRuntime<'_> {
             ));
         }
 
-        let prepared_count_changed = self.prepare_acquire_key(&request.key, now);
+        let prepared_count_changed = self.settle_expired_lease(&request.key, now);
 
         let response = match self.core.leases.get(&request.key) {
             None => {
@@ -187,12 +203,13 @@ impl LeaseFamilyRuntime<'_> {
         response
     }
 
-    /// Ends the key's lease if it has expired. Returns whether any count changed.
-    fn prepare_acquire_key(&mut self, key: &LeaseKey, now: Instant) -> bool {
+    /// Ends the key's lease if it has expired, and hands the key to its next
+    /// waiter. Returns whether any count changed.
+    fn settle_expired_lease(&mut self, key: &LeaseKey, now: Instant) -> bool {
         match self.core.leases.get(key) {
             Some(state) if state.expiry > now => return false,
             Some(_) => {}
-            None => return self.advance_waiter_queue(key, now),
+            None => return self.advance_waiter_queue(key, now, now),
         }
         if let Some(state) = self.core.leases.remove(key) {
             self.free_key(key, &state, now);
@@ -267,7 +284,7 @@ impl LeaseFamilyRuntime<'_> {
                 self.end_lease(key, now);
                 LeaseResponse::Expired
             }
-            LeaseAuthorization::Fenced(current_token) => {
+            LeaseAuthorization::Fenced { current_token } => {
                 self.counter_inc("fitz_lease_invalid_token_rejects_total");
                 LeaseResponse::Fenced { current_token }
             }
@@ -300,18 +317,20 @@ impl LeaseFamilyRuntime<'_> {
                 LeaseResponse::Released
             }
             LeaseAuthorization::NotOwner => LeaseResponse::NotHeld,
-            LeaseAuthorization::Fenced(current_token) => {
+            LeaseAuthorization::Fenced { current_token } => {
                 self.counter_inc("fitz_lease_invalid_token_rejects_total");
                 LeaseResponse::Fenced { current_token }
             }
         }
     }
 
-    pub(super) fn handle_query(&self, key: &LeaseKey) -> LeaseResponse {
+    pub(super) fn handle_query(&mut self, key: &LeaseKey) -> LeaseResponse {
         let now = Instant::now();
+        if self.settle_expired_lease(key, now) {
+            self.refresh_metrics_gauges();
+        }
         match self.core.leases.get(key) {
             None => LeaseResponse::NotFound,
-            Some(state) if state.expiry <= now => LeaseResponse::Expired,
             Some(state) => LeaseResponse::Status {
                 owner_id: state.record.owner_id.clone(),
                 fencing_token: state.record.fencing_token,

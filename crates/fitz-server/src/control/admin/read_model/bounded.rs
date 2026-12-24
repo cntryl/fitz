@@ -68,16 +68,23 @@ impl AdminReadModel {
         truncated |= kv_transactions.len() > limit;
         kv_transactions.truncate(limit);
         let streams = page!(self.stream.streams_rows().scoped(family));
-        let notice_subscriptions = page!(self.notice.notice_subscriptions_rows().scoped(family));
-        let notice_routes = page!(self.notice.notice_routes_rows().scoped(family));
         let queues = page!(self.queue.queues_rows().scoped(family));
         let queue_inflight = page!(self.queue.queue_inflight_rows().scoped(family));
         let queue_dead_letters = page!(self.queue.queue_dead_letters_rows().scoped(family));
         let rpc_workers = page!(self.rpc.rpc_workers_rows().scoped(family));
         let rpc_pending = page!(self.rpc.rpc_pending_rows().scoped(family));
-        let mut leases = self.lease.lease_page(family, limit.saturating_add(1));
-        truncated |= leases.len() > limit;
-        leases.truncate(limit);
+        macro_rules! shorten {
+            ($rows:expr) => {{
+                let mut rows = $rows;
+                truncated |= rows.len() > limit;
+                rows.truncate(limit);
+                rows
+            }};
+        }
+        let one_more = limit.saturating_add(1);
+        let leases = shorten!(self.lease.lease_page(family, one_more));
+        let notice_subscriptions = shorten!(self.notice.subscription_page(family, one_more));
+        let notice_routes = shorten!(self.notice.route_page(family, one_more));
         let (start, end) = family.map_or((0, u64::MAX), |value| (value, value));
         let schedule_rows = self.schedule.schedules_rows();
         let mut schedule_rows = schedule_rows

@@ -208,7 +208,6 @@ fn should_refresh_notice_admin_from_passive_family_observation() {
 
     // Act
     sink.stop_actor_for_tests();
-    sink.refresh_admin_snapshot_if_dirty();
     let subscriptions = admin_read_model.notice_subscriptions(None, None);
     let notice_routes = admin_read_model.notice_routes(None);
 
@@ -243,7 +242,6 @@ fn should_include_notice_subscription_given_flexible_route_shape() {
     );
     let subscribe_response = decode_notice_response(&subscriber_mailbox);
     assert_eq!(subscribe_response.status, 0);
-    refresh_notice_admin_snapshot(&sink);
 
     // Assert
     let subscriptions = admin_read_model.notice_subscriptions(None, None);
@@ -287,7 +285,6 @@ fn should_project_notice_admin_state_from_every_family() {
     let _second_response = decode_notice_response(&second_mailbox);
 
     // Act
-    refresh_notice_admin_snapshot(&sink);
     let subscriptions = admin_read_model.notice_subscriptions(None, None);
 
     // Assert
@@ -336,7 +333,6 @@ fn should_track_notice_publish_activity_given_matching_publish() {
         ),
     ))
     .expect("publish notice event");
-    refresh_notice_admin_snapshot(&sink);
 
     // Assert
     let notice_routes = admin_read_model.notice_routes(None);
@@ -399,7 +395,6 @@ fn should_track_one_notice_publish_given_multiple_subscribers_on_same_pattern() 
         ),
     ))
     .expect("publish notice event");
-    refresh_notice_admin_snapshot(&sink);
 
     // Assert
     first_mailbox
@@ -520,8 +515,6 @@ fn should_clear_notice_admin_snapshot_given_session_cleanup_with_mixed_subscript
     let wildcard_response = decode_notice_response(&subscriber_mailbox);
     assert_eq!(wildcard_response.status, 0);
 
-    refresh_notice_admin_snapshot(&sink);
-
     let before_subscriptions = admin_read_model.notice_subscriptions(None, None);
     let before_routes = admin_read_model.notice_routes(None);
     assert_notice_admin_subscriptions(&before_subscriptions, &[exact_route, wildcard_route]);
@@ -533,7 +526,6 @@ fn should_clear_notice_admin_snapshot_given_session_cleanup_with_mixed_subscript
 
     // Assert
     assert_eq!(sink.subscription_count(), Ok(0));
-    refresh_notice_admin_snapshot(&sink);
     assert!(admin_read_model.notice_subscriptions(None, None).is_empty());
     assert!(admin_read_model.notice_routes(None).is_empty());
     assert_eq!(sink.subscription_family_count(), 0);
@@ -585,7 +577,6 @@ fn should_prune_notice_route_stats_after_last_subscription_is_removed() {
     // Act
     sink.unsubscribe_all_for_session(session_id)
         .expect("notice session cleanup");
-    refresh_notice_admin_snapshot(&sink);
 
     // Assert
     assert_eq!(sink.route_stats_count(), 0);

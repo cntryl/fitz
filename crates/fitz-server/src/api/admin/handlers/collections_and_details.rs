@@ -134,9 +134,9 @@ pub(super) fn handle_resources_collection(
             ));
         }
         "notice" => {
-            return super::json_response(list::collect_notice_resources(
-                runtime, realm, area, family,
-            ));
+            return list::failed_notice_family_response(runtime, family).unwrap_or_else(|| {
+                super::json_response(list::collect_notice_resources(runtime, realm, area, family))
+            });
         }
         "rpc" => {
             return super::json_response(list::collect_rpc_resources(runtime, realm, area, family));
@@ -192,7 +192,9 @@ pub(super) fn handle_resource_detail(
             super::json_response(list::schedule_detail(runtime.as_ref(), &path, queue_family))
         }
         Some(crate::runtime::DomainKind::Notice) => {
-            super::json_response(list::notice_detail(runtime.as_ref(), &path, queue_family))
+            list::failed_notice_family_response(runtime, queue_family).unwrap_or_else(|| {
+                super::json_response(list::notice_detail(runtime.as_ref(), &path, queue_family))
+            })
         }
         Some(crate::runtime::DomainKind::Rpc) => {
             super::json_response(list::rpc_operations(runtime.as_ref(), &path, queue_family))

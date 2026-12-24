@@ -164,9 +164,9 @@ impl LeaseFamilyRuntime<'_> {
                 | crate::domain::protocol::LeaseResponse::NotHeld
                 | crate::domain::protocol::LeaseResponse::Expired
                 | crate::domain::protocol::LeaseResponse::Fenced { .. }
-                | crate::domain::protocol::LeaseResponse::NotFound
                 | crate::domain::protocol::LeaseResponse::Error(_)
                 | crate::domain::protocol::LeaseResponse::InvalidSubscriptionRoute(_)
+                | crate::domain::protocol::LeaseResponse::SubscriptionLimit
                 | crate::domain::protocol::LeaseResponse::InvalidListPattern(_)
                 | crate::domain::protocol::LeaseResponse::InvalidListCursor
         )

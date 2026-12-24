@@ -1,6 +1,8 @@
 mod auth_and_mutations;
 mod collections_and_details;
 mod routing;
+#[cfg(test)]
+mod tests;
 
 use crate::api::admin::auth::{self, AdminPrincipal, AuthFailure, SessionResponse};
 use crate::api::admin::{

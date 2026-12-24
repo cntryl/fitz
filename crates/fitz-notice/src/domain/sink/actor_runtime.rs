@@ -53,7 +53,7 @@ impl NoticeFamilyRuntime<'_> {
             }
             #[cfg(test)]
             NoticeDomainCommand::ReadStateCounts(reply) => {
-                let _ = reply.send((self.core.families.len(), self.core.route_stats.len()));
+                let _ = reply.send((self.core.families.len(), self.core.routes.len()));
             }
             #[cfg(test)]
             NoticeDomainCommand::UnsubscribeAllForSession(session_id, reply) => {

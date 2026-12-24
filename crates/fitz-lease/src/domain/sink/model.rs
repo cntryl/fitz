@@ -31,6 +31,14 @@ pub(super) struct SinkLeaseState {
     pub(super) record: Arc<LeaseRecord>,
 }
 
+impl SinkLeaseState {
+    /// When the key of a lease removed at `now` became free. An expired lease
+    /// was free from its expiry on, however late that was noticed.
+    pub(super) fn freed_at(&self, now: Instant) -> Instant {
+        self.expiry.min(now)
+    }
+}
+
 pub(super) struct PendingAcquire {
     /// Correlation from the ACQUIRE that queued this waiter. A grant can arrive
     /// long after the request, so without it the client cannot tell which of

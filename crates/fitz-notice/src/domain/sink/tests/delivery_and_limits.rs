@@ -1,8 +1,9 @@
+use super::fixture::job_for;
 use super::*;
-use crate::domain::sink::delivery_worker::{deliver_with_retry, deliver_with_retry_for_test};
+use crate::domain::sink::delivery_worker::deliver_job;
 
 #[test]
-fn should_retry_delivery_policy_with_payload_independent_envelope_builder() {
+fn should_retry_a_delivery_when_the_mailbox_was_full() {
     // Arrange
     let family = RouteFamily::new(1);
     let subscriber = RouteAddress::new(family, Route::new("inbox://session/7"));
@@ -21,10 +22,10 @@ fn should_retry_delivery_policy_with_payload_independent_envelope_builder() {
         }),
     );
 
+    let job = job_for(&subscriber, 1, &Bytes::new());
+
     // Act
-    deliver_with_retry(&router, &subscriber, None, || {
-        Envelope::new(subscriber.clone(), ())
-    });
+    deliver_job(&router, &job, Duration::from_secs(1), || true, None);
 
     // Assert
     assert!(retry_state.lock().is_empty());
@@ -75,14 +76,10 @@ fn should_reresolve_subscriber_route_before_notice_retry() {
         }),
     );
     let delivery_router = router.clone();
-    let delivery_subscriber = subscriber.clone();
+    let job = job_for(&subscriber, 1, &Bytes::new());
     let delivery = std::thread::spawn(move || {
-        deliver_with_retry_for_test(
-            &delivery_router,
-            &delivery_subscriber,
-            Duration::from_secs(1),
-            || Envelope::new(delivery_subscriber.clone(), ()),
-        );
+        let timeout = Duration::from_secs(1);
+        deliver_job(&delivery_router, &job, timeout, || true, None);
     });
     entered_rx
         .recv_timeout(Duration::from_secs(1))
@@ -148,12 +145,11 @@ fn should_contain_panicking_cached_notice_sink() {
     let subscriber = RouteAddress::new(family, Route::new("inbox://session/7"));
     let router = Router::new();
     router.register(subscriber.clone(), Arc::new(PanickingSink));
+    let job = job_for(&subscriber, 1, &Bytes::new());
 
     // Act
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        deliver_with_retry(&router, &subscriber, None, || {
-            Envelope::new(subscriber.clone(), ())
-        });
+        deliver_job(&router, &job, Duration::ZERO, || true, None);
     }));
 
     // Assert
@@ -335,8 +331,6 @@ fn should_retain_notice_admin_snapshot_entry_given_unsubscribe_of_sibling_patter
     // Assert
     assert_eq!(unsubscribe_response.status, 0);
     assert_eq!(sink.subscription_count(), Ok(1));
-
-    refresh_notice_admin_snapshot(&sink);
 
     let subscriptions = admin_read_model.notice_subscriptions(None, None);
     let notice_routes = admin_read_model.notice_routes(None);
@@ -608,7 +602,6 @@ fn should_reject_wildcard_subscription_when_session_limit_is_exceeded() {
         sink.subscription_count(),
         Ok(MAX_WILDCARD_REGISTRATIONS_PER_SESSION)
     );
-    refresh_notice_admin_snapshot(&sink);
     assert_eq!(
         admin_read_model.notice_subscriptions(None, None).len(),
         MAX_WILDCARD_REGISTRATIONS_PER_SESSION

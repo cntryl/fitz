@@ -43,16 +43,40 @@ admission returns any provisional session reservation immediately.
 
 An incoming response-bearing request refused before dispatch receives
 BUSY/NOT_APPLIED when its session is established and the refusal can be queued.
-Unacknowledged Notice publishes may be dropped. Required protocol traffic
-that cannot be buffered, and required outgoing replies that cannot be encoded
-or queued, close the session, leaving outstanding outcomes indeterminate.
-Best-effort live notifications can be dropped. Actors never wait for a slow
-consumer to free byte capacity. Stream notifications include a per-canonical-
-selector sequence so a later delivery can reveal a gap; a dropped final
-notification followed by silence is not signalled immediately. The sequence is
-not replay state, and clients reconcile from their own checkpoints. See the
+The refusal needs room in the same budgets. When a request that is smaller than
+its refusal finds no room, the refusal usually finds none either, and the session
+closes. Unacknowledged Notice publishes may be dropped, which no metric counts.
+Required protocol traffic that cannot be buffered, and required outgoing replies
+that cannot be encoded or queued, close the session, leaving outstanding outcomes
+indeterminate. Best-effort live notifications can be dropped. Actors never wait
+for a slow consumer to free byte capacity. Stream notifications include a
+per-canonical-selector sequence so a later delivery can reveal a gap; a dropped
+final notification followed by silence is not signalled immediately. The sequence
+is not replay state, and clients reconcile from their own checkpoints. See the
 [Stream notification contract](../clients/spec/stream-notifications.md).
 
-These bounds cover transport-owned frame bytes. They are not a process RSS
-limit: socket/parser buffers, encoding workspaces, storage, and domain state
-have separate allocation and capacity boundaries.
+A Notice publish leaves these budgets when its route family accepts or refuses
+it, because the broker copies the message of an accepted one out of the incoming
+frame. Publishes that wait for delivery to slow subscribers therefore cost
+notices, not connections. A publish that its family has not looked at yet still
+counts, like any other request.
+
+The waiting publishes have a bound of their own, which also counts their lists
+of subscribers. All route families together may use 64 MiB, and a busy family can
+use whatever the others leave free. An equal share of 64 MiB is also reserved for
+each provisioned family, so a quiet family can still publish when a busy one has
+filled the broker. A publish is refused only when its family has used its share
+and the whole broker has used 64 MiB. It is then refused for all its subscribers,
+adds one to `fitz_notice_delivery_drops_total` for each of them, and answers BUSY
+(3005) if it asked for an acknowledgement.
+
+The most that all families hold is therefore about 128 MiB plus two publishes for
+each family: one that goes over the limit, and one that is being delivered. It
+takes a busy family that fills the broker while every other family fills its
+share. One publish holds its message and up to 16 bytes for each subscriber. The
+bound leaves out the overhead of memory allocation: with very small messages the
+process can use about 1.7 times as much.
+
+These bounds cover transport-owned frame bytes and waiting Notice publishes. They
+are not a process RSS limit: socket/parser buffers, encoding workspaces, storage,
+and domain state have separate allocation and capacity boundaries.

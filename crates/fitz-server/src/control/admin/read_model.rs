@@ -140,6 +140,7 @@ impl AdminReadModel {
         self.stream.stream_events_total()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn replace_notice_subscriptions(&self, subscriptions: Vec<NoticeSubscription>) {
         self.notice.replace_notice_subscriptions(subscriptions);
     }
@@ -152,12 +153,21 @@ impl AdminReadModel {
         self.notice.notice_subscriptions(realm, route_pattern)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn replace_notice_routes(&self, routes: Vec<NoticeRouteInfo>) {
         self.notice.replace_notice_routes(routes);
     }
 
     pub fn notice_routes(&self, realm: Option<&str>) -> Vec<NoticeRouteInfo> {
         self.notice.notice_routes(realm)
+    }
+
+    /// The Notice families that failed, among those that a view of `family`, or
+    /// of all families, covers.
+    pub(crate) fn failed_notice_families(&self, family: Option<u64>) -> Vec<u64> {
+        let mut failed = self.notice.failed_families();
+        failed.retain(|failed| family.is_none_or(|family| family == *failed));
+        failed
     }
 
     pub fn replace_queues(&self, queues: Vec<QueueInfo>) {
