@@ -29,13 +29,22 @@ pub(super) struct Client {
 
 impl Bench {
     pub(super) fn on(store: Arc<cntryl_midge::Engine>) -> Self {
+        Self::configured(store, |sink| sink)
+    }
+
+    /// A broker that sends and accepts frames of up to `bytes` bytes.
+    pub(super) fn with_message_limit(store: Arc<cntryl_midge::Engine>, bytes: usize) -> Self {
+        Self::configured(store, |sink| sink.with_max_message_bytes(bytes))
+    }
+
+    pub(super) fn configured(
+        store: Arc<cntryl_midge::Engine>,
+        configure: impl FnOnce(QueueDomain) -> QueueDomain,
+    ) -> Self {
         let router = Arc::new(Router::new());
         let read_model = crate::control::admin::AdminReadModel::new();
-        let sink = Arc::new(new_queue_domain_sink(
-            store,
-            router.clone(),
-            read_model.clone(),
-        ));
+        let sink = new_queue_domain_sink(store, router.clone(), read_model.clone());
+        let sink = Arc::new(configure(sink));
         Self {
             sink,
             router,

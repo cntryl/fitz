@@ -70,6 +70,12 @@ impl QueueFamilyState {
             turn = next_turn;
             let taken_before = batch.messages.len();
             let visit = self.visit_queue(&key, request, &mut batch);
+            let took_nothing = batch.messages.len() == taken_before;
+            if matches!(visit, Visit::BatchIsFull) && took_nothing && !batch.messages.is_empty() {
+                // The messages of other queues left no room, so this queue
+                // keeps its turn and comes first next time.
+                break;
+            }
             self.actor_registry.availability.end_turn(&key);
             match visit {
                 Visit::Continue => {}
@@ -87,7 +93,7 @@ impl QueueFamilyState {
                     break;
                 }
             }
-            if batch.messages.len() == taken_before {
+            if took_nothing {
                 fruitless_visits += 1;
                 self.actor_registry.announce_next_arrival(&key);
             }

@@ -277,3 +277,75 @@ fn should_answer_busy_when_time_runs_out_before_every_queue_was_tried() {
     assert_eq!(replies.len(), 1);
     assert_eq!(error_code(&replies[0]), 4005);
 }
+
+const FRAME_LIMIT: usize = 2_000;
+
+/// Three queues get a new small message whenever one is taken. A fourth holds
+/// one message of `large_body` bytes. Returns what each of `rounds` RESERVE
+/// requests for up to three messages got.
+fn served_beside_busy_queues(large_body: usize, rounds: usize) -> Vec<Vec<String>> {
+    let store = crate::testkit::create_test_engine_with_cfs(vec![1]);
+    let before = Bench::on(store.clone());
+    let producer = before.client(2);
+    let enqueue = |bench: &Bench, producer: &Client, route: &str, bytes: usize| {
+        bench.call(producer, ENQUEUE, encode_queue_send(route, &vec![7; bytes]));
+    };
+    for (route, bytes) in [
+        ("queue://acme/jobs/a", 400),
+        ("queue://acme/jobs/b", 400),
+        (ROUTE, large_body),
+        ("queue://acme/jobs/c", 400),
+    ] {
+        enqueue(&before, &producer, route, bytes);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    drop(before);
+    let bench = Bench::with_message_limit(store, FRAME_LIMIT);
+    let client = bench.client(3);
+    (0..rounds)
+        .map(|_| {
+            let reply = bench.call(&client, RESERVE, encode_queue_reserve(ANY, 300, 3));
+            let routes = reserved_routes(&reply);
+            for route in routes.iter().filter(|route| *route != ROUTE) {
+                enqueue(&bench, &client, route, 400);
+            }
+            routes
+        })
+        .collect()
+}
+
+#[test]
+fn should_serve_a_message_that_only_fits_an_answer_alone_while_other_queues_stay_busy() {
+    // Arrange
+    let large_body = 1_700;
+
+    // Act
+    let served = served_beside_busy_queues(large_body, 4);
+
+    // Assert
+    assert!(
+        served.iter().flatten().any(|route| route == ROUTE),
+        "{served:?}"
+    );
+}
+
+#[test]
+fn should_serve_busy_queues_in_turn_when_a_message_fits_no_wildcard_answer() {
+    // Arrange
+    let overhead = crate::wire::wire2::header::HEADER_LEN
+        + crate::domain::protocol::RECEIVED_RESPONSE_HEADER_BYTES
+        + crate::domain::protocol::RESERVED_MESSAGE_WIRE_OVERHEAD_BYTES;
+    let fits_an_exact_answer = FRAME_LIMIT - overhead;
+
+    // Act
+    let served = served_beside_busy_queues(fits_an_exact_answer, 12);
+
+    // Assert
+    let mut times = std::collections::BTreeMap::<&str, usize>::new();
+    for route in served.iter().flatten() {
+        *times.entry(route).or_default() += 1;
+    }
+    assert!(served.iter().all(|routes| !routes.is_empty()), "{served:?}");
+    assert_eq!(times.len(), 3, "{times:?}");
+    assert!(times.values().all(|count| *count >= 8), "{times:?}");
+}
