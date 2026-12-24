@@ -69,7 +69,7 @@ above 4 MiB. Nothing else configures them.
 | All connections that have not authenticated yet | 32 MiB | _m_, if that is more |
 | All sessions of one route family | 72 MiB | the limit of a direction, plus 64 MiB or, if that is more, 2 _m_ |
 | The broker | 144 MiB | twice the limit of a family |
-| The broker, with replies and RPC deliveries | 216 MiB | three times the limit of a family |
+| The broker, with replies and RPC messages | 216 MiB, half of it for one family | three times the limit of a family |
 
 A session takes room only while it holds less than its family has free, and a
 family only while it holds less than the broker has free. One busy family can
@@ -78,20 +78,33 @@ leaves room for its neighbours. The waiting Notice publishes below follow the sa
 rule. The first 8 KiB of each direction do not count in the shared limits, so
 CONNECT, small requests and their answers pass while everything else is full.
 
+Replies, RPC deliveries, RPC responses and cancellations cannot be refused without
+losing an outcome. The limit of the family does not apply to them, only the limit
+of their session and the last row of the table, by the same rule: one family can
+hold 108 MiB with them, and two families 72 MiB each.
+
 A frame is accepted as a whole, so each shared limit can be exceeded by one
 message. **With 1,000 connections and the default message limit, waiting frames
 use at most 233 MiB**: 216 MiB, one message of 1 MiB, and 8 KiB for each direction
-of each connection (16 MiB). This needs many clients that stop reading while they
-have calls in progress; without them, the most is 161 MiB. Connections that never
-authenticate can hold 33 MiB plus 8 KiB each, and
-`FITZ_MAX_PENDING_CONNECTS` limits their number. The part of a message that has
-arrived before the rest is in the read buffer of its connection and is not
-counted here.
+of each connection (16 MiB). This needs clients of several families that stop
+reading while they have many requests in progress.
+
+The buffers of each connection come on top. The read buffer has the part of a
+message that has arrived so far. The write buffer has a copy of the frames that
+are being written, up to one message and 64 KiB for TCP, or 128 KiB for WebSocket,
+and keeps its largest size until the connection ends. If all of the 1,000
+connections send and receive messages of 1 MiB, their buffers use about 2 GiB
+more. Only `FITZ_MAX_CONNECTIONS` and `FITZ_MAX_MESSAGE_BYTES` limit them.
+
+Connections that never authenticate can hold 33 MiB of frames plus 8 KiB each,
+whatever they send, and `FITZ_MAX_PENDING_CONNECTS` limits their number.
 
 When a limit is reached:
 
 - A request answers BUSY/NOT_APPLIED, and the session stays open. The refusal is a
-  reply and needs no room in the limit that refused the request.
+  reply and needs no room in the limit that refused the request. Several families
+  that are full of unread replies can together cause this for requests of over
+  8 KiB in the other families.
 - A session that has more than 8 KiB of unread replies or notifications gets BUSY
   for new requests while its family or the broker is full. It can continue as soon
   as it reads. Cancelling a call always remains possible.
@@ -99,10 +112,12 @@ When a limit is reached:
   in `fitz_transport_dropped_messages_total{domain="notice"}`. While its session
   is open, every publish reaches Notice, counts there, or is answered with BUSY.
 - A live notification is dropped for that subscriber.
-- Replies, RPC deliveries, RPC responses and cancellations cannot be refused
-  without losing an outcome. Only the 8 MiB of their own session and the 216 MiB
-  can stop them. Then the session closes, which leaves its outstanding outcomes
-  indeterminate. So does a frame from a client that has not received HELLO yet.
+- A session closes when a reply, an RPC delivery, an RPC response or a cancellation
+  finds no room, which leaves its outstanding outcomes indeterminate. This happens
+  to a session that holds 8 MiB itself, and to sessions of a family that is over
+  its part of the 216 MiB, also if they read. It does not reach other families
+  unless about eight are in that state at once. A session also closes when a frame
+  finds no room before HELLO was sent.
 
 Message-count and connection limits also apply. Actors never wait for a slow
 consumer to free byte capacity. Stream notifications include a

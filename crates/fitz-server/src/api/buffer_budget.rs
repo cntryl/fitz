@@ -20,8 +20,9 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
 
 /// Each direction of a session may always hold this much, so CONNECT, small
-/// requests and their answers pass when everything else is full. It also holds
-/// the refusals of all requests that a session may have in flight.
+/// requests and their answers pass when everything else is full. The refusals of
+/// 64 requests, as many as may be in flight, take 7,616 of these bytes. They
+/// pass even in a family without any room if the session holds nothing else.
 ///
 /// These bytes are not in the counts that sessions share.
 pub(crate) const FLOOR_BYTES: usize = 8 * 1024;
@@ -44,8 +45,9 @@ pub(crate) struct TransportLimits {
     family: usize,
     /// By the whole broker.
     broker: usize,
-    /// By the whole broker, for frames that may exceed the limits of the family
-    /// and the broker because refusing them would cost a session its connection.
+    /// By the whole broker, for required frames. Refusing one costs a session its
+    /// connection, so `family` and `broker` do not apply to them. One family still
+    /// leaves half of the ceiling free, so it never closes sessions of another.
     ceiling: usize,
 }
 
@@ -178,7 +180,7 @@ impl BufferBudget {
     }
 
     /// Takes room for a frame to the client. If `required` says so, only the
-    /// session's own limit and the ceiling can refuse it.
+    /// session's own limit and the family's part of the ceiling can refuse it.
     pub(crate) fn outgoing(
         &self,
         frame: Bytes,
@@ -222,8 +224,9 @@ impl BufferBudget {
     /// be out of date when the next one uses them. That can make a share a
     /// little larger or smaller than an equal part, but not break a limit. A
     /// frame that is refused by the broker also counts in its family for a
-    /// moment, which can refuse another one. Required frames ignore that count,
-    /// so it never costs a session its connection.
+    /// moment, so that family can look larger by the messages that are being
+    /// refused. A required frame only notices this if its family is that close to
+    /// its part of the ceiling.
     fn reserve(
         &self,
         direction: Direction,
@@ -250,8 +253,14 @@ impl BufferBudget {
             return Ok(reservation);
         }
 
-        let required = required();
         let (share, family, family_limit) = account.share();
+        // Whoever has not authenticated has no outcome that could get lost.
+        let required = matches!(share, Share::Family) && required();
+        let broker_limit = if required {
+            limits.ceiling
+        } else {
+            limits.broker
+        };
         let of_family = family
             .try_update(Relaxed, Relaxed, |of_family| {
                 (required || held + of_family < family_limit).then_some(of_family + bytes)
@@ -261,12 +270,7 @@ impl BufferBudget {
             .broker
             .held
             .try_update(Relaxed, Relaxed, |of_broker| {
-                let fits = if required {
-                    of_broker < limits.ceiling
-                } else {
-                    of_family + of_broker < limits.broker
-                };
-                fits.then_some(of_broker + bytes)
+                (of_family + of_broker < broker_limit).then_some(of_broker + bytes)
             })
             .map_err(|_| {
                 family.fetch_sub(bytes, Relaxed);

@@ -1,13 +1,11 @@
-//! Small transport limits, and a domain that takes no requests for a while.
+//! Small transport limits, and domains that are busy for a while.
 
 use super::TestServer;
 use crate::api::buffer_budget::TransportLimits;
 use crate::api::ingress::IngressConfig;
 use crate::runtime::{DeliveryError, Envelope, MailboxSink};
+use parking_lot::Mutex;
 use std::sync::Arc;
-use std::time::Duration;
-
-const STALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The message limit of a test server, and the byte limits that follow from it
 /// unless the test has its own.
@@ -41,8 +39,9 @@ struct StalledSink {
 
 impl MailboxSink for StalledSink {
     fn deliver(&self, envelope: Envelope) -> Result<(), DeliveryError> {
-        // Nothing is ever sent: the wait ends when the test drops its handle.
-        let _ = self.released.recv_timeout(STALL_TIMEOUT);
+        // Nothing is ever sent: the wait ends when the test drops its handle,
+        // which it also does when it fails.
+        let _ = self.released.recv();
         self.inner.deliver(envelope)
     }
 
@@ -51,11 +50,59 @@ impl MailboxSink for StalledSink {
     }
 }
 
-/// Requests to the domain wait until this handle is dropped.
+/// Requests to the domain wait until this handle is dropped, and each session
+/// waits with its first one.
 #[doc(hidden)]
 #[must_use = "dropping this handle lets the domain continue"]
 pub struct StalledDomain {
     _release: crossbeam_channel::Sender<()>,
+}
+
+struct BacklogSink {
+    inner: Arc<dyn MailboxSink>,
+    /// `None` when requests go straight to the domain again.
+    waiting: Mutex<Option<Vec<Envelope>>>,
+}
+
+impl MailboxSink for BacklogSink {
+    fn deliver(&self, envelope: Envelope) -> Result<(), DeliveryError> {
+        let mut waiting = self.waiting.lock();
+        match waiting.as_mut() {
+            Some(waiting) => {
+                waiting.push(envelope);
+                Ok(())
+            }
+            None => self.inner.deliver(envelope),
+        }
+    }
+
+    fn deliver_high_priority(&self, envelope: Envelope) -> Result<(), DeliveryError> {
+        self.inner.deliver_high_priority(envelope)
+    }
+}
+
+/// Requests pile up as in the mailbox of a busy domain, so their sessions go on.
+/// Dropping this handle passes them to the domain in order.
+#[doc(hidden)]
+#[must_use = "dropping this handle lets the domain continue"]
+pub struct DomainBacklog(Arc<BacklogSink>);
+
+impl DomainBacklog {
+    /// How many requests wait.
+    #[must_use]
+    pub fn waiting(&self) -> usize {
+        self.0.waiting.lock().as_ref().map_or(0, Vec::len)
+    }
+}
+
+impl Drop for DomainBacklog {
+    fn drop(&mut self) {
+        // Later requests wait for the lock, so they do not overtake these.
+        let mut waiting = self.0.waiting.lock();
+        for envelope in waiting.take().into_iter().flatten() {
+            let _ = self.0.inner.deliver(envelope);
+        }
+    }
 }
 
 impl TestServer {
@@ -107,12 +154,36 @@ impl TestServer {
     /// Returns an error when this server has no such domain.
     #[doc(hidden)]
     pub fn stall_domain(&self, domain: &'static str) -> Result<StalledDomain, String> {
-        let router = self.runtime.router();
-        let inner = router
-            .resolve_domain_sink_for_tests(domain)
-            .ok_or_else(|| format!("{domain} sink is not registered"))?;
+        let inner = self.domain_sink(domain)?;
         let (release, released) = crossbeam_channel::bounded(0);
-        router.register_domain_pattern(domain, Arc::new(StalledSink { inner, released }));
+        let stalled = Arc::new(StalledSink { inner, released });
+        self.runtime
+            .router()
+            .register_domain_pattern(domain, stalled);
         Ok(StalledDomain { _release: release })
+    }
+
+    /// Lets the requests to `domain` pile up.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when this server has no such domain.
+    #[doc(hidden)]
+    pub fn hold_domain_requests(&self, domain: &'static str) -> Result<DomainBacklog, String> {
+        let backlog = Arc::new(BacklogSink {
+            inner: self.domain_sink(domain)?,
+            waiting: Mutex::new(Some(Vec::new())),
+        });
+        self.runtime
+            .router()
+            .register_domain_pattern(domain, backlog.clone());
+        Ok(DomainBacklog(backlog))
+    }
+
+    fn domain_sink(&self, domain: &str) -> Result<Arc<dyn MailboxSink>, String> {
+        self.runtime
+            .router()
+            .resolve_domain_sink_for_tests(domain)
+            .ok_or_else(|| format!("{domain} sink is not registered"))
     }
 }

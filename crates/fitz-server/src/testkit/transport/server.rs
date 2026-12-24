@@ -15,7 +15,7 @@ mod queue_retention;
 mod transport_limits;
 
 #[doc(hidden)]
-pub use transport_limits::StalledDomain;
+pub use transport_limits::{DomainBacklog, StalledDomain};
 
 #[cfg(test)]
 mod shutdown_tests;

@@ -13,16 +13,23 @@ sessions that had done nothing wrong and refused new ones. The limits are now:
 | --- | --- | --- |
 | A session | 8 MiB, both directions together | 8 MiB for each direction |
 | A route family | 64 MiB, shared by all families | 72 MiB |
-| The broker | 64 MiB | 144 MiB, and up to 216 MiB with replies and RPC deliveries |
+| The broker | 64 MiB | 144 MiB, and up to 216 MiB with replies and RPC messages |
 
-- **Plan 170 MiB more for the worst case.** With 1,000 connections it is 233 MiB,
-  up from 64 MiB. A broker whose clients read their replies and whose domains keep
-  up uses as little as before.
+- **Plan 170 MiB more for the worst case.** With 1,000 connections, waiting frames
+  can use 233 MiB, up from 64 MiB. A broker whose clients read their replies and
+  whose domains keep up uses as little as before.
+- **More clients can stop reading at the same time** before the broker refuses
+  work. As before, each of them also costs a copy of what is being written to it:
+  up to one message and 64 KiB for TCP, or 128 KiB for WebSocket. If your replies
+  are large, allow for that on top of the 170 MiB.
 - **If a broker has little memory**, raise the limit of its container by 170 MiB.
   Storage takes half of that limit by default, so set
   `FITZ_STORAGE_MEMORY_BUDGET_BYTES` to its present value at the same time. If the
-  container cannot get more, lower that setting by 170 MiB instead, but not below
-  256 MiB in cloud mode.
+  container cannot get more, lower that setting by 170 MiB instead. In cloud mode
+  storage needs at least 256 MiB, so this works only from a limit of 852 MiB. A
+  smaller container in cloud mode needs more memory. Otherwise it can run out of it
+  when clients of several families stop reading while they have many requests in
+  progress.
 - **There is no new setting.** The 64 MiB could not be configured either.
   `FITZ_MAX_MESSAGE_BYTES` keeps its meaning, and a value above 4 MiB still raises
   these limits, as the table in
@@ -31,6 +38,9 @@ sessions that had done nothing wrong and refused new ones. The limits are now:
   when their requests do not fit, and when they send requests without reading the
   replies while their family is full. Nothing was applied, so they can repeat the
   request after a backoff.
+- **The broker still closes a session whose reply finds no room.** That is a
+  session with 8 MiB of unread replies, or one of a family that alone holds
+  108 MiB. One family can no longer cause it for the sessions of another.
 - **`fitz_transport_dropped_messages_total{domain="notice"}` is new.** It counts
   the publishes without an acknowledgement that did not fit. No metric counted
   them before.

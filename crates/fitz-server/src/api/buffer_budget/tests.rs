@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering::SeqCst;
 
 const KIB: usize = 1024;
 /// A session may hold 64 KiB in each direction, a family 576 KiB, the broker
-/// 1152 KiB, or 1728 KiB with required frames.
+/// 1152 KiB, or 1728 KiB with required frames, of which one family gets half.
 const SESSION: usize = 64 * KIB;
 const LIMITS: fn() -> TransportLimits = || TransportLimits::new(SESSION, 512 * KIB);
 
@@ -20,6 +20,28 @@ fn session(broker: &Arc<BrokerBudget>, family: u32) -> BufferBudget {
 /// A request, which may be refused.
 fn frame(bytes: usize) -> Bytes {
     Bytes::from(vec![0; bytes])
+}
+
+/// The result of a worker, which must not be refused.
+fn rpc_response(bytes: usize) -> Bytes {
+    let mut frame = vec![0; bytes];
+    frame[..2].copy_from_slice(&303_u16.to_be_bytes());
+    Bytes::from(frame)
+}
+
+/// Fills the broker with required replies. One family alone gets only half of
+/// it, so many of them do it together.
+fn fill_to_the_ceiling(broker: &Arc<BrokerBudget>) -> Vec<Bytes> {
+    let held: Vec<_> = (100..140)
+        .flat_map(|family| {
+            let busy = session(broker, family);
+            (0..4)
+                .filter_map(|_| busy.outgoing(frame(SESSION / 4), |_| true).ok())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(broker.held() >= broker.limits.ceiling);
+    held
 }
 
 /// Takes frames of `size` bytes until one is refused.
@@ -80,14 +102,7 @@ fn should_keep_the_room_for_replies_when_requests_fill_theirs() {
 fn should_accept_small_frames_when_everything_is_full() {
     // Arrange
     let broker = broker();
-    let _held: Vec<_> = (1..=40)
-        .map(|number| {
-            let busy = session(&broker, number % 4);
-            (0..4)
-                .map(|_| busy.outgoing(frame(SESSION / 4), |_| true).ok())
-                .collect::<Vec<_>>()
-        })
-        .collect();
+    let _held = fill_to_the_ceiling(&broker);
     let stranger = BufferBudget::new(broker.clone());
 
     // Act
@@ -96,7 +111,6 @@ fn should_accept_small_frames_when_everything_is_full() {
     let larger = stranger.outgoing(frame(1), |_| true);
 
     // Assert
-    assert!(broker.held() >= broker.limits.ceiling);
     assert!(connect.is_ok());
     assert!(hello.is_ok());
     assert!(larger.is_err());
@@ -182,22 +196,17 @@ fn should_accept_a_message_of_any_size_from_a_session_below_its_share() {
 }
 
 #[test]
-fn should_refuse_required_frames_only_at_the_ceiling() {
+fn should_accept_required_frames_of_a_full_family_up_to_half_of_the_ceiling() {
     // Arrange
     let broker = broker();
     let _busy: Vec<_> = (0..64)
         .map(|_| fill(&session(&broker, 1), 16 * KIB))
         .collect();
-    let result_of_a_worker = {
-        let mut bytes = vec![0; 16 * KIB];
-        bytes[..2].copy_from_slice(&303_u16.to_be_bytes());
-        Bytes::from(bytes)
-    };
     let mut held = Vec::new();
 
     // Act
     let request = session(&broker, 1).incoming(frame(16 * KIB));
-    let result = session(&broker, 1).incoming(result_of_a_worker);
+    let result = session(&broker, 1).incoming(rpc_response(16 * KIB));
     let notice = session(&broker, 1).outgoing(frame(16 * KIB), |_| false);
     while let Ok(reply) = session(&broker, 1).outgoing(frame(16 * KIB), |_| true) {
         held.push(reply);
@@ -207,21 +216,45 @@ fn should_refuse_required_frames_only_at_the_ceiling() {
     assert!(request.is_err());
     assert!(result.is_ok());
     assert!(notice.is_err());
-    assert!(broker.held() >= 1728 * KIB && broker.held() < 1728 * KIB + 16 * KIB);
+    assert_eq!(broker.held(), 864 * KIB);
+}
+
+/// 35 clients of one family pipeline 64 requests with replies of 100 KiB each
+/// and read none of them, under the limits of a broker without configuration.
+#[test]
+fn should_keep_room_for_another_family_when_one_reads_none_of_its_replies() {
+    // Arrange
+    let limits = TransportLimits::for_message_limit(1024 * 1024);
+    let broker = Arc::new(BrokerBudget::new(limits));
+    let reply = frame(100 * KIB);
+    let unread: Vec<_> = (0..35)
+        .flat_map(|_| {
+            let busy = session(&broker, 1);
+            (0..64)
+                .filter_map(|_| busy.outgoing(reply.clone(), |_| true).ok())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let of_family = family_bytes(&broker, 1);
+    let quiet = session(&broker, 2);
+
+    // Act
+    let reply = quiet.outgoing(frame(9 * KIB), |_| true);
+    let request = quiet.incoming(frame(9 * KIB));
+
+    // Assert
+    assert!(unread.len() < 35 * 64);
+    assert!((108 * 1024 * KIB..109 * 1024 * KIB).contains(&of_family));
+    assert!(reply.is_ok());
+    assert!(request.is_ok());
 }
 
 #[test]
 fn should_give_back_the_family_room_of_a_frame_that_the_broker_refuses() {
     // Arrange
     let broker = broker();
-    let _busy: Vec<_> = (0..64)
-        .map(|number| fill(&session(&broker, 1 + number % 8), 16 * KIB))
-        .collect();
+    let _held = fill_to_the_ceiling(&broker);
     let quiet = session(&broker, 9);
-    let mut held = Vec::new();
-    while let Ok(reply) = session(&broker, 1).outgoing(frame(16 * KIB), |_| true) {
-        held.push(reply);
-    }
 
     // Act
     let refused = quiet.incoming(frame(16 * KIB));
@@ -233,23 +266,27 @@ fn should_give_back_the_family_room_of_a_frame_that_the_broker_refuses() {
 }
 
 /// Strangers hold less than the 512 KiB they could fill together when sessions
-/// had one shared limit: half of it, one message, and their floors.
+/// had one shared limit: half of it, one message, and their floors. What they
+/// claim to send does not matter.
 #[test]
 fn should_bound_what_connections_hold_before_they_authenticate() {
     // Arrange
     let broker = broker();
     let strangers: Vec<_> = (0..64).map(|_| BufferBudget::new(broker.clone())).collect();
     let message = 16 * KIB;
+    let fill_with_results = |stranger: &BufferBudget| {
+        std::iter::from_fn(|| stranger.incoming(rpc_response(message)).ok()).collect()
+    };
 
     // Act
     let held: Vec<_> = strangers
         .iter()
-        .flat_map(|stranger| [fill(stranger, FLOOR_BYTES), fill(stranger, message)])
+        .flat_map(|stranger| [fill(stranger, FLOOR_BYTES), fill_with_results(stranger)])
         .collect();
     let joined = session(&broker, 1).incoming(frame(SESSION));
 
     // Assert
-    assert!(broker.held() <= 256 * KIB + message);
+    assert!(broker.strangers.load(Relaxed) <= 256 * KIB + message);
     assert!(joined.is_ok());
     drop((held, joined));
     assert_nothing_held(&broker, &strangers);

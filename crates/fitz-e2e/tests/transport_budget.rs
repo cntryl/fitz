@@ -1,20 +1,24 @@
 //! Busy sessions that hold all the transport bytes they can get, and the others
-//! next to them, over real TCP sessions with small limits.
+//! next to them, over real sessions with small limits.
 //!
-//! No test waits for a fixed time. Requests wait behind a domain that takes
-//! none, or messages behind subscribers that never read, until the busy side
-//! holds what the whole broker could hold when all sessions had one limit.
+//! Requests wait behind a domain that takes none, or messages behind clients
+//! that never read, until the busy side holds what the whole broker could hold
+//! when all sessions had one limit.
 
 mod fixtures;
 
+use fitz::observability::metrics;
 use fitz::protocol::error_codes::{decode_error_body, notice, protocol};
 use fitz::protocol::payload_codec::PayloadEncoder;
 use fitz::protocol::wire2::header::{decode_message, encode_message, HeaderFlags};
 use fitz_e2e::testkit::transport::{build_connect_frame, generate_test_jwt};
-use fitz_e2e::testkit::{TestClient, TestServer};
+use fitz_e2e::testkit::TestServer;
 use fixtures::transport::{
-    build_lease_query, build_notice_publish, build_notice_subscribe, build_queue_enqueue,
-    parse_notice_delivery,
+    build_kv_begin, build_kv_commit, build_kv_get_batch, build_kv_put, build_lease_query,
+    build_notice_publish, build_notice_subscribe, build_queue_enqueue, parse_kv_get_batch_response,
+    parse_kv_response, parse_kv_tx_id, parse_notice_delivery, FrameReceivingConnector,
+    NoticeConnector, TcpNoticeConnector as Tcp, TestConnectorClient,
+    WsNoticeConnector as WebSocket,
 };
 use std::num::NonZeroU64;
 use std::time::{Duration, Instant};
@@ -27,6 +31,9 @@ const SESSION_BYTES: usize = 128 * KIB;
 /// What all sessions could hold together when they had one limit.
 const SHARED_BYTES: usize = 1024 * KIB;
 const TIMEOUT_MS: u64 = 20_000;
+/// How long a test waits for the broker to get into a state. Queue answers a
+/// request that waited for 60 seconds, so no test may stall it nearly that long.
+const PATIENCE: Duration = Duration::from_secs(30);
 const BUSY: &str = "busy";
 const QUIET: &str = "quiet";
 
@@ -41,12 +48,10 @@ fn connect_frame(realm: &str) -> Vec<u8> {
     build_connect_frame("", &generate_test_jwt(realm))
 }
 
-async fn connect(server: &TestServer, realm: &str) -> TestClient {
-    let mut client = TestClient::new(server.tcp_addr).await.expect("connect");
-    client
-        .send_frame(&connect_frame(realm))
-        .await
-        .expect("send CONNECT");
+async fn connect<C: NoticeConnector>(server: &TestServer, realm: &str) -> C {
+    let mut client = C::connect(server).await.expect("connect");
+    let connect = connect_frame(realm);
+    client.send_frame(&connect).await.expect("send CONNECT");
     query_lease(&mut client, realm).await;
     client
 }
@@ -69,7 +74,7 @@ fn type_of(frame: &[u8]) -> u16 {
 }
 
 /// A small request, which the broker must answer on the same connection.
-async fn query_lease(client: &mut TestClient, realm: &str) {
+async fn query_lease(client: &mut impl NoticeConnector, realm: &str) {
     let request = build_lease_query(&format!("lease://{realm}/area/free"));
     let answer = client.request(&request, TIMEOUT_MS).await;
     let answer = answer.expect("the session is still connected");
@@ -107,8 +112,8 @@ fn acknowledged_publish(realm: &str, number: u64, payload: &[u8]) -> Vec<u8> {
     )
 }
 
-async fn subscribe(server: &TestServer, realm: &str) -> TestClient {
-    let mut client = connect(server, realm).await;
+async fn subscribe<C: NoticeConnector>(server: &TestServer, realm: &str) -> C {
+    let mut client: C = connect(server, realm).await;
     let request = build_notice_subscribe(&format!("notice://{realm}/news"));
     let answer = client.request(&request, TIMEOUT_MS).await.expect("answer");
     assert_eq!(code_of(&answer), 0);
@@ -116,7 +121,7 @@ async fn subscribe(server: &TestServer, realm: &str) -> TestClient {
 }
 
 async fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + PATIENCE;
     while !done() {
         assert!(Instant::now() < deadline, "{what}");
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -131,15 +136,11 @@ async fn wait_until_busy(server: &TestServer) {
 }
 
 /// What clients get that did nothing wrong while others hold all they can.
-async fn assert_others_are_served(
-    server: &TestServer,
-    quiet: &mut TestClient,
-    neighbour: &mut TestClient,
-) {
+async fn assert_others_are_served(server: &TestServer, quiet: &mut Tcp, neighbour: &mut Tcp) {
     for _ in 0..10 {
         for (client, realm) in [(&mut *quiet, QUIET), (&mut *neighbour, BUSY)] {
             query_lease(client, realm).await;
-            connect(server, realm).await;
+            connect::<Tcp>(server, realm).await;
         }
     }
     let large = |realm| acknowledged_publish(realm, 0, &vec![7; 32 * KIB]);
@@ -151,8 +152,8 @@ async fn assert_others_are_served(
     assert!([0, protocol::ERR_BUSY].contains(&code), "{code}");
 }
 
-/// Reads until the answer to the request that waited for the stalled domain.
-async fn assert_answered(client: &mut TestClient, expected: usize) {
+/// Reads until the answers to the requests that waited for the stalled domain.
+async fn assert_answered(client: &mut Tcp, expected: usize) {
     let mut answers = 0;
     while answers < expected {
         let frame = client.recv_frame(TIMEOUT_MS).await;
@@ -177,7 +178,7 @@ async fn should_serve_everybody_else_while_requests_pile_up_behind_a_stalled_fam
     let mut quiet = connect(&server, QUIET).await;
     let mut neighbour = connect(&server, BUSY).await;
     let stalled = server.stall_domain("queue").expect("queue");
-    let mut busy = Vec::new();
+    let mut busy: Vec<Tcp> = Vec::new();
     for _ in 0..12 {
         busy.push(connect(&server, BUSY).await);
     }
@@ -205,7 +206,7 @@ async fn publish_without_pause(session_bytes: usize) {
     let mut quiet = connect(&server, QUIET).await;
     let mut neighbour = connect(&server, BUSY).await;
     let stalled = server.stall_domain("queue").expect("queue");
-    let mut publishers = Vec::new();
+    let mut publishers: Vec<Tcp> = Vec::new();
     for _ in 0..10 {
         publishers.push(connect(&server, BUSY).await);
     }
@@ -228,7 +229,7 @@ async fn publish_without_pause(session_bytes: usize) {
 
 /// The publisher itself also keeps its connection, and is served again as soon as
 /// its publishes have left the buffers.
-async fn query_after_publishes(publisher: &mut TestClient) {
+async fn query_after_publishes(publisher: &mut Tcp) {
     let request = build_lease_query(&format!("lease://{BUSY}/area/free"));
     publisher.send_frame(&request).await.expect("send");
     loop {
@@ -256,22 +257,22 @@ async fn should_serve_everybody_else_when_few_publishers_may_hold_large_messages
     publish_without_pause(SHARED_BYTES / 2).await;
 }
 
-#[tokio::test]
-async fn should_deliver_a_quiet_family_while_subscribers_of_another_do_not_read() {
+/// The subscribers of one family never read. The other family loses nothing.
+async fn deliver_beside_unread_notices<C: NoticeConnector>() {
     // Arrange
     let server = start(SESSION_BYTES).await;
-    let mut unread = Vec::new();
+    let mut unread: Vec<C> = Vec::new();
     for _ in 0..12 {
         unread.push(subscribe(&server, BUSY).await);
     }
-    let mut readers = Vec::new();
+    let mut readers: Vec<C> = Vec::new();
     for _ in 0..2 {
         readers.push(subscribe(&server, QUIET).await);
     }
-    let mut busy = connect(&server, BUSY).await;
-    let mut quiet = connect(&server, QUIET).await;
+    let mut busy: C = connect(&server, BUSY).await;
+    let mut quiet: C = connect(&server, QUIET).await;
     let notice = publish(16 * KIB);
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + PATIENCE;
     // The frames of a delivery do not fill the buffers to the last byte.
     while server.transport_bytes_held() < SHARED_BYTES - 32 * KIB {
         assert!(
@@ -298,21 +299,122 @@ async fn should_deliver_a_quiet_family_while_subscribers_of_another_do_not_read(
     for reader in &mut readers {
         for _ in &bodies {
             let frame = reader.recv_frame(TIMEOUT_MS).await.expect("delivery");
-            received.push(
-                parse_notice_delivery(&frame)
-                    .expect("delivery")
-                    .body
-                    .to_vec(),
-            );
+            received.push(parse_notice_delivery(&frame).expect("delivery").body);
         }
     }
 
     // Assert
     assert_eq!(codes, vec![0; bodies.len()]);
-    assert_eq!(received, [bodies.clone(), bodies].concat());
+    assert!(received == [bodies.clone(), bodies].concat());
     query_lease(&mut busy, BUSY).await;
     drop(unread);
     wait_until("nothing is held", || server.transport_bytes_held() == 0).await;
+}
+
+#[tokio::test]
+async fn should_deliver_a_quiet_family_while_tcp_subscribers_of_another_do_not_read() {
+    // Arrange, Act, Assert
+    deliver_beside_unread_notices::<Tcp>().await;
+}
+
+#[tokio::test]
+async fn should_deliver_a_quiet_family_while_websocket_subscribers_of_another_do_not_read() {
+    // Arrange, Act, Assert
+    deliver_beside_unread_notices::<WebSocket>().await;
+}
+
+const VALUE_BYTES: usize = 48 * KIB;
+
+async fn store_value(server: &TestServer, realm: &str) {
+    let route = format!("kv://{realm}/area/values");
+    let mut writer: Tcp = connect(server, realm).await;
+    let begin = build_kv_begin(&route, 1);
+    let begun = writer.request(&begin, TIMEOUT_MS).await.expect("BEGIN");
+    let tx = parse_kv_tx_id(&parse_kv_response(&begun).2).expect("transaction");
+    let value = vec![7; VALUE_BYTES];
+    for request in [
+        build_kv_put(tx, &route, b"key", &value),
+        build_kv_commit(tx, &route, 0),
+    ] {
+        let answer = writer.request(&request, TIMEOUT_MS).await.expect("answer");
+        assert_eq!(code_of(&answer), 0);
+    }
+}
+
+fn read_value(realm: &str) -> Vec<u8> {
+    build_kv_get_batch(&[(&format!("kv://{realm}/area/values"), b"key")])
+}
+
+/// Only one test of this process uses KV.
+fn kv_requests() -> u64 {
+    metrics().counter_get("fitz_kv_requests_total")
+}
+
+/// Requests values, a few at a time, until their replies no longer fit into the
+/// socket and stay in the broker.
+async fn stop_reading(server: &TestServer, client: &mut Tcp, request: &[u8]) {
+    let full = server.transport_bytes_held() + 32 * KIB;
+    while server.transport_bytes_held() < full {
+        while server.transport_bytes_held() < full {
+            let answered = kv_requests() + 2;
+            for _ in 0..2 {
+                client.send_frame(request).await.expect("send");
+            }
+            wait_until("KV answers", || kv_requests() >= answered).await;
+        }
+        // A reply also counts while it is on its way to a socket with room.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// KV answers out of its mailbox, so the broker accepts many requests before the
+/// first reply shows that the client does not read. Those replies are required:
+/// refusing one costs a session its connection, but never one of another family.
+#[tokio::test]
+async fn should_serve_another_family_while_clients_read_none_of_their_kv_replies() {
+    // Arrange: a family may hold 2 MiB, or 3 MiB with replies, and the broker 4 MiB.
+    const CLIENTS: usize = 8;
+    const REQUESTS: usize = 16;
+    let server = start(SHARED_BYTES).await;
+    let mut quiet: Tcp = connect(&server, QUIET).await;
+    store_value(&server, QUIET).await;
+    store_value(&server, BUSY).await;
+    let mut frozen: Vec<Tcp> = Vec::new();
+    for _ in 0..CLIENTS {
+        let mut client = connect(&server, BUSY).await;
+        stop_reading(&server, &mut client, &read_value(BUSY)).await;
+        frozen.push(client);
+    }
+    let mailbox = server.hold_domain_requests("kv").expect("kv");
+    for client in &mut frozen {
+        for _ in 0..REQUESTS {
+            client.send_frame(&read_value(BUSY)).await.expect("send");
+        }
+    }
+    wait_until("the broker accepts all requests", || {
+        mailbox.waiting() == CLIENTS * REQUESTS
+    })
+    .await;
+
+    // Act
+    drop(mailbox);
+    wait_until("the unread replies fill the buffers", || {
+        server.transport_bytes_held() >= 2 * 1024 * KIB
+    })
+    .await;
+
+    // Assert
+    for _ in 0..10 {
+        let held = server.transport_bytes_held();
+        assert!(held < 3 * 1024 * KIB + 2 * VALUE_BYTES, "{held}");
+        let value = quiet.request(&read_value(QUIET), TIMEOUT_MS).await;
+        let value = value.expect("the session is still connected");
+        assert!(parse_kv_get_batch_response(&value) == [Some(vec![7; VALUE_BYTES])]);
+        let large = acknowledged_publish(QUIET, 0, &vec![7; 32 * KIB]);
+        let answer = quiet.request(&large, TIMEOUT_MS).await;
+        assert_eq!(code_of(&answer.expect("the session is still connected")), 0);
+        connect::<Tcp>(&server, QUIET).await;
+    }
 }
 
 /// A frame with its length, as TCP carries it.
@@ -330,10 +432,8 @@ async fn should_free_the_room_of_clients_that_disconnect_in_the_middle_of_a_fram
     let mut clients = Vec::new();
     for _ in 0..12 {
         let mut stream = TcpStream::connect(server.tcp_addr).await.expect("connect");
-        stream
-            .write_all(&framed(&connect_frame(BUSY)))
-            .await
-            .expect("send");
+        let connect = framed(&connect_frame(BUSY));
+        stream.write_all(&connect).await.expect("send");
         let hello = stream.read_u32().await.expect("length of HELLO");
         let mut hello = vec![0; usize::try_from(hello).expect("length")];
         stream.read_exact(&mut hello).await.expect("HELLO");
@@ -351,5 +451,5 @@ async fn should_free_the_room_of_clients_that_disconnect_in_the_middle_of_a_fram
 
     // Assert
     wait_until("nothing is held", || server.transport_bytes_held() == 0).await;
-    connect(&server, BUSY).await;
+    connect::<Tcp>(&server, BUSY).await;
 }
