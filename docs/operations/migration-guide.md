@@ -18,8 +18,9 @@ sessions that had done nothing wrong and refused new ones. The limits are now:
 
 - **Plan 242 MiB more for the worst case.** With 1,000 connections, waiting frames
   can use 306 MiB, up from 64 MiB. For one authenticated family alone the bound
-  is 162 MiB, including the 36 MiB share of the forwarding allowance, two extra
-  messages and the session floors. A broker whose clients read their replies
+  is about 162 MiB, including the 36 MiB share of the forwarding allowance, two extra
+  messages and the session floors. Concurrent admissions can briefly raise the
+  ordinary family share. A broker whose clients read their replies
   and whose domains keep up uses much less.
 - **More clients can stop reading at the same time** before the broker refuses
   work. As before, each of them also costs a copy of what is being written to it:

@@ -136,7 +136,7 @@ struct TcpFrameTaskContext {
 }
 
 fn spawn_tcp_frame_task(
-    frame_rx: tokio::sync::mpsc::Receiver<crate::api::tcp::StampedTcpFrame>,
+    frame_rx: tokio::sync::mpsc::Receiver<crate::api::tcp::BrokerFrame>,
     context: TcpFrameTaskContext,
     mut close_signal: tokio::sync::watch::Receiver<Option<&'static str>>,
 ) -> tokio::task::JoinHandle<Result<(), String>> {
@@ -177,11 +177,7 @@ fn spawn_tcp_frame_task(
             context.ingress.record_frame_received(context.session_id);
             let process = async {
                 let _busy = context.outbound_sink.begin_frame();
-                let incoming = crate::api::buffer_budget::Incoming {
-                    bytes: frame.frame,
-                    room: frame.room,
-                };
-                incoming.dispatch(|bytes| crate::api::session::process_bounded_session_frame_at(
+                frame.frame.dispatch(|bytes| crate::api::session::process_bounded_session_frame_at(
                     &mut session,
                     bytes,
                     context.ingress.as_ref(),
@@ -270,7 +266,7 @@ fn maybe_rebind_tcp_inbox(
 }
 
 async fn resolve_tcp_run_result(
-    frame_tx: tokio::sync::mpsc::Sender<crate::api::tcp::StampedTcpFrame>,
+    frame_tx: tokio::sync::mpsc::Sender<crate::api::tcp::BrokerFrame>,
     mut frame_handle: tokio::task::JoinHandle<Result<(), String>>,
     mut handler_task: tokio::task::JoinHandle<Result<(), String>>,
     mut writer_handle: tokio::task::JoinHandle<Result<(), String>>,

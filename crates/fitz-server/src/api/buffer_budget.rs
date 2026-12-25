@@ -213,7 +213,8 @@ impl ReplyRoom {
         let used = family
             .forwarding
             .try_update(Relaxed, Relaxed, |held| {
-                (held + broker.forwarding.load(Relaxed) < limit).then_some(held + bytes)
+                (held < limit / 2 && held + broker.forwarding.load(Relaxed) < limit)
+                    .then_some(held + bytes)
             })
             .map_err(|_| Full::Shared)?;
         broker

@@ -3,6 +3,7 @@
 use super::{is_normal_websocket_disconnect, monotonic_elapsed_millis};
 use crate::api::buffer_budget::{BufferBudget, Full};
 use crate::api::ingress::IngressConfig;
+#[cfg(test)]
 use bytes::Bytes;
 use futures_util::StreamExt;
 use hyper_tungstenite::tungstenite::Message;

@@ -27,23 +27,18 @@ use tracing::{debug, error, trace, warn};
 ///
 /// This stamp survives handoff queueing and retries. Frames completed by the
 /// same socket read share a stamp, even when forwarding an earlier frame waits.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct StampedTcpFrame {
     pub session_id: u64,
     pub frame: Bytes,
     pub received_at: Instant,
-    pub(super) room: Option<std::sync::Arc<super::buffer_budget::ReplyRoom>>,
 }
 
-impl PartialEq for StampedTcpFrame {
-    fn eq(&self, other: &Self) -> bool {
-        self.session_id == other.session_id
-            && self.frame == other.frame
-            && self.received_at == other.received_at
-    }
+/// The broker also needs the reservation for a worker's reply.
+pub(super) struct BrokerFrame {
+    pub(super) frame: super::buffer_budget::Incoming,
+    pub(super) received_at: Instant,
 }
-
-impl Eq for StampedTcpFrame {}
 
 /// TCP connection handler
 ///
@@ -55,13 +50,14 @@ impl Eq for StampedTcpFrame {}
 /// The handler owns the read half of the TCP stream. The write half is
 /// returned separately from `create_session` so an independent outbound
 /// writer task can send response frames without contending on a shared mutex.
-pub struct TcpHandler {
+pub struct TcpHandler<Frame = StampedTcpFrame> {
     /// Configuration for ingress
     config: IngressConfig,
     /// Session ID assigned by ingress
     pub session_id: u64,
     /// Channel for sending frames to runtime
-    tx: mpsc::Sender<StampedTcpFrame>,
+    tx: mpsc::Sender<Frame>,
+    pack: fn(u64, super::buffer_budget::Incoming, Instant) -> Frame,
     /// Read half of the TCP stream (writer half is owned by the outbound task)
     read_half: OwnedReadHalf,
     buffer_budget: super::buffer_budget::BufferBudget,
@@ -84,11 +80,34 @@ impl TcpHandler {
         tx: mpsc::Sender<StampedTcpFrame>,
         read_half: OwnedReadHalf,
     ) -> Self {
+        Self::with_channel(
+            config,
+            session_id,
+            tx,
+            read_half,
+            |session_id, incoming, received_at| StampedTcpFrame {
+                session_id,
+                frame: incoming.bytes,
+                received_at,
+            },
+        )
+    }
+}
+
+impl<Frame: Send> TcpHandler<Frame> {
+    fn with_channel(
+        config: IngressConfig,
+        session_id: u64,
+        tx: mpsc::Sender<Frame>,
+        read_half: OwnedReadHalf,
+        pack: fn(u64, super::buffer_budget::Incoming, Instant) -> Frame,
+    ) -> Self {
         let buffer_budget = config.session_buffer_budget();
         Self {
             config,
             session_id,
             tx,
+            pack,
             read_half,
             buffer_budget,
             outbound: None,
@@ -212,23 +231,25 @@ impl TcpHandler {
             );
 
             // Forward to runtime with backpressure handling.
-            // Pass ownership directly — recover from TrySendError::Full to avoid
-            // an atomic ref-count increment (Bytes::clone) on every successful send.
+            // Reserve the channel slot first so a retry keeps the same frame
+            // and its forwarding reservation without cloning either.
             let _handoff_latency = crate::observability::ScopedHistogramUs::new(
                 obs::METRIC_TCP_CHANNEL_HANDOFF_LATENCY,
             );
-            if let Err(send_error) = self.tx.try_send(StampedTcpFrame {
-                session_id: self.session_id,
-                frame: frame.bytes,
-                room: frame.room,
-                received_at,
-            }) {
-                self.handle_send_error(send_error).await?;
-            } else {
-                trace!(
-                    session_id = self.session_id,
-                    "TCP frame forwarded to channel successfully"
-                );
+            match self.tx.try_reserve() {
+                Ok(permit) => {
+                    permit.send((self.pack)(self.session_id, frame, received_at));
+                    trace!(
+                        session_id = self.session_id,
+                        "TCP frame forwarded to channel successfully"
+                    );
+                }
+                Err(mpsc::error::TrySendError::Full(())) => {
+                    self.retry_send(frame, received_at).await?
+                }
+                Err(mpsc::error::TrySendError::Closed(())) => {
+                    return Err("runtime channel closed".to_string())
+                }
             }
         }
         Ok(())
@@ -250,20 +271,11 @@ impl TcpHandler {
         }
     }
 
-    async fn handle_send_error(
+    async fn retry_send(
         &self,
-        error: mpsc::error::TrySendError<StampedTcpFrame>,
+        frame: super::buffer_budget::Incoming,
+        received_at: Instant,
     ) -> Result<(), String> {
-        match error {
-            mpsc::error::TrySendError::Full(frame) => self.retry_send(frame).await,
-            mpsc::error::TrySendError::Closed(_) => {
-                error!(session_id = self.session_id, "TCP runtime channel closed");
-                Self::close_with_error("runtime channel closed".to_string())
-            }
-        }
-    }
-
-    async fn retry_send(&self, frame: StampedTcpFrame) -> Result<(), String> {
         crate::observability::counter_inc(obs::METRIC_TCP_BACKPRESSURE);
         debug!(
             session_id = self.session_id,
@@ -271,7 +283,7 @@ impl TcpHandler {
         );
         match tokio::time::timeout(self.config.backpressure_timeout, self.tx.reserve()).await {
             Ok(Ok(permit)) => {
-                permit.send(frame);
+                permit.send((self.pack)(self.session_id, frame, received_at));
                 debug!(
                     session_id = self.session_id,
                     "TCP frame forwarded after backpressure"
@@ -290,7 +302,7 @@ impl TcpHandler {
                 if let Some(outbound) = &self.outbound {
                     outbound.last_frame_refused();
                 }
-                self.reject_unqueued_frame(&frame.frame, frame.received_at, Full::Session)
+                self.reject_unqueued_frame(&frame.bytes, received_at, Full::Session)
             }
         }
     }
@@ -327,16 +339,38 @@ pub async fn create_session(
     stream: TcpStream,
     tx: mpsc::Sender<StampedTcpFrame>,
 ) -> Result<(TcpHandler, OwnedWriteHalf), String> {
-    create_session_with_deadline(ingress, config, stream, tx, None).await
+    let (session_id, read_half, write_half) = open_session(ingress, &config, stream, None).await?;
+    Ok((
+        TcpHandler::new(config, session_id, tx, read_half),
+        write_half,
+    ))
 }
 
-pub(crate) async fn create_session_with_deadline(
+pub(super) async fn create_session_with_deadline(
     ingress: Arc<dyn Ingress>,
     config: IngressConfig,
     stream: TcpStream,
-    tx: mpsc::Sender<StampedTcpFrame>,
+    tx: mpsc::Sender<BrokerFrame>,
     deadline: Option<Instant>,
-) -> Result<(TcpHandler, OwnedWriteHalf), String> {
+) -> Result<(TcpHandler<BrokerFrame>, OwnedWriteHalf), String> {
+    let (session_id, read_half, write_half) =
+        open_session(ingress, &config, stream, deadline).await?;
+    let handler = TcpHandler::with_channel(
+        config,
+        session_id,
+        tx,
+        read_half,
+        |_, frame, received_at| BrokerFrame { frame, received_at },
+    );
+    Ok((handler, write_half))
+}
+
+async fn open_session(
+    ingress: Arc<dyn Ingress>,
+    config: &IngressConfig,
+    stream: TcpStream,
+    deadline: Option<Instant>,
+) -> Result<(u64, OwnedReadHalf, OwnedWriteHalf), String> {
     stream
         .set_nodelay(true)
         .map_err(|e| format!("failed to enable TCP_NODELAY: {e}"))?;
@@ -374,11 +408,7 @@ pub(crate) async fn create_session_with_deadline(
     let session_id = ingress.on_open(session.info()).await?;
     debug!(session_id = session_id, peer_addr = ?peer_addr, "TCP session created and accepted by ingress");
 
-    // Create handler with the read half
-    Ok((
-        TcpHandler::new(config, session_id, tx, read_half),
-        write_half,
-    ))
+    Ok((session_id, read_half, write_half))
 }
 
 fn frame_len(buffer: &BytesMut) -> usize {
@@ -460,7 +490,6 @@ mod tests {
         StampedTcpFrame {
             session_id: 7,
             frame: Bytes::from_static(frame),
-            room: None,
             received_at,
         }
     }
@@ -482,13 +511,13 @@ mod tests {
             .tx
             .try_send(stamped_frame(b"occupied", received_at))
             .unwrap();
-        let full = handler
-            .tx
-            .try_send(stamped_frame(b"next", received_at))
-            .unwrap_err();
+        let frame = handler
+            .buffer_budget
+            .incoming(Bytes::from_static(b"next"))
+            .unwrap();
 
         // Act
-        let mut retry = std::pin::pin!(handler.handle_send_error(full));
+        let mut retry = std::pin::pin!(handler.retry_send(frame, received_at));
         assert!(futures_util::poll!(retry.as_mut()).is_pending());
         let _ = rx.recv().await.expect("drain occupied frame");
         let result = retry.await;
