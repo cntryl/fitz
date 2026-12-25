@@ -107,7 +107,7 @@ Both 32 MiB runs logged the recommendation to raise the storage budget.
 The 0.11.7 runs also used the Schedule domain directly. At 32 MiB, the normal
 run saw 18 failed acknowledgement attempts and the accelerated run saw 32.
 Both finished with no pending claims and shut down cleanly. In the accelerated
-run, storage accepted writes after restart, but the indexes did not fit during
+run, the write stall cleared after restart, but the indexes did not fit during
 Schedule startup. At 1 GiB the same store loaded all 1,000 schedules and 8,000
 acknowledgements. Both 256 MiB runs used the accelerated clock and had no
 failed acknowledgements.

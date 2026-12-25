@@ -1,4 +1,6 @@
+use super::super::model::ScheduleDomainCommand;
 use super::*;
+use fitz_core::runtime::FamilyActorLane;
 
 #[test]
 fn should_not_retain_subscription_when_subscribe_response_cannot_be_delivered() {
@@ -15,11 +17,14 @@ fn should_not_retain_subscription_when_subscribe_response_cannot_be_delivered() 
         .sender()
         .try_send(Envelope::new(subscriber_address.clone(), 1_u8))
         .expect("fill subscriber mailbox");
+    let metrics = fitz_core::observability::metrics::MetricsCollector::new();
     let sink = ScheduleDomain::new(
         crate::domain::ScheduleStore::new(crate::testkit::create_test_engine_with_cfs(vec![1])),
         router,
         crate::control::admin::AdminReadModel::new(),
-    );
+    )
+    .with_metrics(metrics.clone());
+    let (reply, counts) = crossbeam_channel::bounded(1);
 
     // Act
     sink.deliver(Envelope::from_route(
@@ -34,8 +39,23 @@ fn should_not_retain_subscription_when_subscribe_response_cannot_be_delivered() 
         ),
     ))
     .expect("deliver schedule subscription");
+    // A control request could overtake SUBSCRIBE. Read behind it on the same lane.
+    sink.try_send(
+        family,
+        FamilyActorLane::Normal,
+        ScheduleDomainCommand::ReadLiveCounts(reply),
+    )
+    .expect("queue count after SUBSCRIBE");
+    let counts = counts
+        .recv_timeout(Duration::from_secs(5))
+        .expect("read counts after the failed response");
 
     // Assert
+    assert_eq!(
+        metrics.counter_get(crate::domain::metrics::METRIC_RESPONSE_DROPS_TOTAL),
+        1
+    );
+    assert_eq!(counts.subscriptions, 0);
     assert_eq!(sink.subscription_count(), 0);
 }
 
