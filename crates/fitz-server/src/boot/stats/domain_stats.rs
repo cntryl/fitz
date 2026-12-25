@@ -478,8 +478,7 @@ impl Runtime {
             // observations that the metrics endpoint shows.
             return self
                 .stream_durable_metrics_snapshot(crate::api::admin::MAX_ADMIN_RECORD_LIMIT)
-                .map(|observed| observed.watermark_lag_buckets())
-                .unwrap_or_default();
+                .map_or_default(|observed| observed.watermark_lag_buckets());
         }
         area_watermarks.into_iter().fold(
             crate::control::admin::StreamLagBuckets::default(),
