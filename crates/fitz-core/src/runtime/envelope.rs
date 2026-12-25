@@ -126,6 +126,8 @@ pub struct Envelope {
 
     /// Server span and caller trace context of a client request.
     request: Option<Arc<RequestContext>>,
+    /// Opaque transport reservation carried only by the frame it covers.
+    reply_room: Option<Arc<dyn Any + Send + Sync>>,
 
     /// Type-erased message payload (must be Send + Sync)
     payload: Box<dyn Any + Send + Sync>,
@@ -144,6 +146,7 @@ impl Envelope {
             reply_claim: ReplyClaim::default(),
             session_work: None,
             request: None,
+            reply_room: None,
             payload: Box::new(payload),
         }
     }
@@ -164,6 +167,7 @@ impl Envelope {
             reply_claim: ReplyClaim::default(),
             session_work: None,
             request: None,
+            reply_room: None,
             payload: Box::new(payload),
         }
     }
@@ -213,6 +217,7 @@ impl Envelope {
             reply_claim: ReplyClaim::default(),
             session_work: None,
             request: None,
+            reply_room: None,
             payload: Box::new(payload),
         }
     }
@@ -234,6 +239,7 @@ impl Envelope {
             reply_claim: ReplyClaim::default(),
             session_work: None,
             request: None,
+            reply_room: None,
             payload: Box::new(payload),
         })
     }
@@ -270,8 +276,27 @@ impl Envelope {
             reply_claim: self.reply_claim.clone(),
             session_work: self.session_work.clone(),
             request: self.request.clone(),
+            reply_room: None,
             payload: Box::new(payload),
         }
+    }
+
+    /// Keep a transport reservation with an incoming frame or its forwarded reply.
+    pub fn set_reply_room(&mut self, room: Arc<dyn Any + Send + Sync>) {
+        self.reply_room = Some(room);
+    }
+
+    /// Let the transport use the reservation for this reply.
+    #[must_use]
+    pub fn reply_room<T: Any + Send + Sync>(&self) -> Option<&T> {
+        self.reply_room.as_ref()?.downcast_ref()
+    }
+
+    /// Carry the original frame's reservation through a domain forward.
+    #[must_use]
+    pub fn with_reply_room_from(mut self, original: &Self) -> Self {
+        self.reply_room.clone_from(&original.reply_room);
+        self
     }
 
     /// Attach the telemetry of the client request this envelope carries.
@@ -450,6 +475,7 @@ impl fmt::Debug for Envelope {
             .field("reply_claim", &self.reply_claim)
             .field("session_work", &self.session_work.is_some())
             .field("request", &self.request.is_some())
+            .field("reply_room", &self.reply_room.is_some())
             .field("payload", &"<type-erased>")
             .finish()
     }

@@ -139,6 +139,7 @@ impl SessionOutboundSink {
     pub(super) fn deliver_rpc_forwarded_response(
         &self,
         forwarded: &crate::domains::rpc::RpcClientForwardedResponse,
+        room: Option<&crate::api::buffer_budget::ReplyRoom>,
     ) -> Result<(), DeliveryError> {
         debug!(
             session_id = forwarded.session_id,
@@ -160,7 +161,13 @@ impl SessionOutboundSink {
             ),
         };
         Self::observe_encode_latency(encode_start);
-        self.send_message(forwarded.session_id, 303, None, &bytes)
+        let frame = self.encode_frame(303, None, &bytes)?;
+        self.send_required_frame(
+            forwarded.session_id,
+            &frame,
+            super::OUTBOUND_BEST_EFFORT_RETRIES,
+            room,
+        )
     }
 
     pub(super) fn deliver_kv_client_response(

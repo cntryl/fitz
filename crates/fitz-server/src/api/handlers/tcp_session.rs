@@ -136,7 +136,7 @@ struct TcpFrameTaskContext {
 }
 
 fn spawn_tcp_frame_task(
-    frame_rx: tokio::sync::mpsc::Receiver<crate::api::tcp::StampedTcpFrame>,
+    frame_rx: tokio::sync::mpsc::Receiver<crate::api::tcp::BrokerFrame>,
     context: TcpFrameTaskContext,
     mut close_signal: tokio::sync::watch::Receiver<Option<&'static str>>,
 ) -> tokio::task::JoinHandle<Result<(), String>> {
@@ -183,8 +183,7 @@ fn spawn_tcp_frame_task(
                     context.ingress.as_ref(),
                     frame.received_at,
                     &context.outbound_sink,
-                )
-                .await
+                ).await
             };
             let frame_result = crate::api::ingress::within_connect_deadline(process, authenticated, context.connect_deadline, "fitz_handshake_timeouts_tcp_total").await?;
             if let Err(crate::session::SessionError::Unsupported {
@@ -267,7 +266,7 @@ fn maybe_rebind_tcp_inbox(
 }
 
 async fn resolve_tcp_run_result(
-    frame_tx: tokio::sync::mpsc::Sender<crate::api::tcp::StampedTcpFrame>,
+    frame_tx: tokio::sync::mpsc::Sender<crate::api::tcp::BrokerFrame>,
     mut frame_handle: tokio::task::JoinHandle<Result<(), String>>,
     mut handler_task: tokio::task::JoinHandle<Result<(), String>>,
     mut writer_handle: tokio::task::JoinHandle<Result<(), String>>,

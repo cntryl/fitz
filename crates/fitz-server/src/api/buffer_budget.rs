@@ -16,6 +16,7 @@
 use bytes::Bytes;
 use parking_lot::Mutex;
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -134,7 +135,8 @@ pub(crate) struct BrokerBudget {
     limits: TransportLimits,
     held: AtomicUsize,
     strangers: AtomicUsize,
-    families: Mutex<HashMap<u32, Arc<AtomicUsize>>>,
+    families: Mutex<HashMap<u32, Arc<FamilyAccount>>>,
+    forwarding: AtomicUsize,
 }
 
 impl BrokerBudget {
@@ -144,12 +146,110 @@ impl BrokerBudget {
             held: AtomicUsize::new(0),
             strangers: AtomicUsize::new(0),
             families: Mutex::default(),
+            forwarding: AtomicUsize::new(0),
         }
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn held(&self) -> usize {
-        self.held.load(Relaxed)
+        self.held.load(Relaxed) + self.forwarding.load(Relaxed)
+    }
+}
+
+#[derive(Debug, Default)]
+struct FamilyAccount {
+    held: AtomicUsize,
+    forwarding: AtomicUsize,
+}
+
+/// An incoming frame and the space for the reply it can become.
+#[derive(Debug)]
+pub(crate) struct Incoming {
+    pub(crate) bytes: Bytes,
+    pub(super) room: Option<Arc<ReplyRoom>>,
+}
+
+tokio::task_local! {
+    static FORWARDING: Arc<ReplyRoom>;
+}
+
+impl Incoming {
+    pub(crate) async fn dispatch<F: Future>(self, process: impl FnOnce(Bytes) -> F) -> F::Output {
+        let work = process(self.bytes);
+        match self.room {
+            Some(room) => FORWARDING.scope(room, work).await,
+            None => work.await,
+        }
+    }
+}
+
+/// Attach the reservation to the domain envelope before the task can stop
+/// waiting for it. A queued response can outlive the ingress deadline.
+pub(super) fn hand_off(message: u16, envelope: &mut fitz_core::runtime::Envelope) {
+    if message == 303 {
+        let _ = FORWARDING.try_with(|room| envelope.set_reply_room(room.clone()));
+    }
+}
+
+/// Additional space for the copy that goes to the caller. It is held from
+/// admission, including while the worker's original frame is still live.
+#[derive(Debug)]
+pub(super) struct ReplyRoom(Mutex<Option<ForwardSpace>>);
+
+#[derive(Debug)]
+struct ForwardSpace {
+    broker: Arc<BrokerBudget>,
+    family: Arc<FamilyAccount>,
+    bytes: usize,
+}
+
+impl ReplyRoom {
+    fn reserve(
+        broker: &Arc<BrokerBudget>,
+        family: &Arc<FamilyAccount>,
+        bytes: usize,
+    ) -> Result<Arc<Self>, Full> {
+        // A separate allowance keeps a stream of unrelated replies from using
+        // the space promised to a result. Families share it as for other frames.
+        let limit = broker.limits.family;
+        let used = family
+            .forwarding
+            .try_update(Relaxed, Relaxed, |held| {
+                (held < limit / 2 && held + broker.forwarding.load(Relaxed) < limit)
+                    .then_some(held + bytes)
+            })
+            .map_err(|_| Full::Shared)?;
+        broker
+            .forwarding
+            .try_update(Relaxed, Relaxed, |held| {
+                (used + held < limit).then_some(held + bytes)
+            })
+            .map_err(|_| {
+                family.forwarding.fetch_sub(bytes, Relaxed);
+                Full::Shared
+            })?;
+        Ok(Arc::new(Self(Mutex::new(Some(ForwardSpace {
+            broker: broker.clone(),
+            family: family.clone(),
+            bytes,
+        })))))
+    }
+
+    fn take(&self, account: &SessionAccount, bytes: usize) -> Result<ForwardSpace, Full> {
+        let mut slot = self.0.lock();
+        let space = slot.as_ref().ok_or(Full::Shared)?;
+        let family = account.family.get().ok_or(Full::Shared)?;
+        if bytes > space.bytes || !Arc::ptr_eq(&space.family, family) {
+            return Err(Full::Shared);
+        }
+        slot.take().ok_or(Full::Shared)
+    }
+}
+
+impl Drop for ForwardSpace {
+    fn drop(&mut self) {
+        self.broker.forwarding.fetch_sub(self.bytes, Relaxed);
+        self.family.forwarding.fetch_sub(self.bytes, Relaxed);
     }
 }
 
@@ -163,7 +263,7 @@ struct SessionAccount {
     limits: TransportLimits,
     broker: Arc<BrokerBudget>,
     /// What the session's family holds. Empty until the session authenticates.
-    family: OnceLock<Arc<AtomicUsize>>,
+    family: OnceLock<Arc<FamilyAccount>>,
     incoming: AtomicUsize,
     outgoing: AtomicUsize,
 }
@@ -198,7 +298,7 @@ impl SessionAccount {
                 &self.broker.strangers,
                 self.limits.strangers,
             ),
-            |family| (Share::Family, family, self.limits.family),
+            |family| (Share::Family, &family.held, self.limits.family),
         )
     }
 }
@@ -228,20 +328,31 @@ impl BufferBudget {
     }
 
     /// Takes room for a frame from the client.
-    pub(crate) fn incoming(&self, frame: Bytes) -> Result<Bytes, Full> {
+    pub(crate) fn incoming(&self, frame: Bytes) -> Result<Incoming, Full> {
         let limit = self.0.limits.direction;
-        self.hold(Direction::Incoming, frame, limit, |frame| {
+        let forwards = message_type(&frame) == Some(303);
+        let bytes = self.hold(Direction::Incoming, frame, limit, |frame| {
             if is_result(frame) {
                 Kind::Result
             } else {
                 Kind::Ordinary
             }
-        })
+        })?;
+        let room = if forwards {
+            self.0
+                .family
+                .get()
+                .map(|family| ReplyRoom::reserve(&self.0.broker, family, bytes.len()))
+                .transpose()?
+        } else {
+            None
+        };
+        Ok(Incoming { bytes, room })
     }
 
     /// Takes room for a refused frame from the client if that can wait. Its
     /// connection reads nothing more meanwhile, so waiting costs no memory.
-    pub(crate) async fn incoming_later(&self, frame: &Bytes) -> Option<Bytes> {
+    pub(crate) async fn incoming_later(&self, frame: &Bytes) -> Option<Incoming> {
         if !is_result(frame) {
             return None;
         }
@@ -278,6 +389,19 @@ impl BufferBudget {
                 _ => Kind::Ordinary,
             },
         )
+    }
+
+    /// A forwarded result already has room in the broker and family. Only the
+    /// receiving session can still be full.
+    pub(super) fn forwarded(&self, frame: Bytes, room: &ReplyRoom) -> Result<Bytes, Full> {
+        let space = room.take(&self.0, frame.len())?;
+        let (_, mut reservation) =
+            self.reserve_direction(Direction::Outgoing, frame.len(), self.0.limits.direction)?;
+        reservation.forwarding = Some(space);
+        Ok(Bytes::from_owner(HeldFrame {
+            bytes: frame,
+            _reservation: reservation,
+        }))
     }
 
     /// Whether a call for the client would find room now. Encoding it copies it.
@@ -324,6 +448,31 @@ impl BufferBudget {
         }))
     }
 
+    fn reserve_direction(
+        &self,
+        direction: Direction,
+        bytes: usize,
+        limit: usize,
+    ) -> Result<(usize, Reservation), Full> {
+        let held = self
+            .0
+            .held(direction)
+            .try_update(Relaxed, Relaxed, |held| {
+                held.checked_add(bytes).filter(|total| *total <= limit)
+            })
+            .map_err(|_| Full::Session)?;
+        Ok((
+            held,
+            Reservation {
+                account: self.0.clone(),
+                direction,
+                bytes,
+                share: Share::Floor,
+                forwarding: None,
+            },
+        ))
+    }
+
     /// Takes `bytes` from the session, up to `limit`, its family and the broker.
     ///
     /// Each count is checked and raised in one step, so it exceeds its own limit
@@ -342,19 +491,7 @@ impl BufferBudget {
     ) -> Result<Reservation, Full> {
         let account = &*self.0;
         let limits = &account.limits;
-        let held = account
-            .held(direction)
-            .try_update(Relaxed, Relaxed, |held| {
-                held.checked_add(bytes).filter(|total| *total <= limit)
-            })
-            .map_err(|_| Full::Session)?;
-        // From here on, dropping the reservation gives back what was taken.
-        let mut reservation = Reservation {
-            account: self.0.clone(),
-            direction,
-            bytes,
-            share: Share::Floor,
-        };
+        let (held, mut reservation) = self.reserve_direction(direction, bytes, limit)?;
         if held + bytes <= FLOOR_BYTES {
             return Ok(reservation);
         }
@@ -441,6 +578,7 @@ struct Reservation {
     direction: Direction,
     bytes: usize,
     share: Share,
+    forwarding: Option<ForwardSpace>,
 }
 
 impl Drop for Reservation {
@@ -450,12 +588,13 @@ impl Drop for Reservation {
             direction,
             bytes,
             share,
+            ..
         } = self;
         let shared = match share {
             Share::Floor => None,
             Share::Strangers => Some(&account.broker.strangers),
             // A session stays in the family it joined.
-            Share::Family => account.family.get().map(|family| &**family),
+            Share::Family => account.family.get().map(|family| &family.held),
         };
         if let Some(shared) = shared {
             account.broker.held.fetch_sub(*bytes, Relaxed);

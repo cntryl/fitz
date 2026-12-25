@@ -166,7 +166,7 @@ impl MailboxSink for SessionOutboundSink {
         if let Some(forwarded) =
             envelope.payload::<crate::domains::rpc::RpcClientForwardedResponse>()
         {
-            return self.deliver_rpc_forwarded_response(forwarded);
+            return self.deliver_rpc_forwarded_response(forwarded, envelope.reply_room());
         }
 
         if let Some(response) = envelope.payload::<crate::domains::kv::KvClientResponse>() {
@@ -393,7 +393,13 @@ impl SessionOutboundSink {
         payload: &[u8],
     ) -> Result<(), DeliveryError> {
         let bytes = encode_message_frame(msg_type, correlation, payload, self.max_message_bytes)?;
-        self.queue_frame(session_id, &bytes, OUTBOUND_BEST_EFFORT_RETRIES, false)
+        self.queue_frame(
+            session_id,
+            &bytes,
+            OUTBOUND_BEST_EFFORT_RETRIES,
+            false,
+            None,
+        )
     }
 
     pub(super) fn send_encoded_frame_with_budget(
@@ -402,7 +408,17 @@ impl SessionOutboundSink {
         bytes: &Bytes,
         max_retries: usize,
     ) -> Result<(), DeliveryError> {
-        let result = self.queue_frame(session_id, bytes, max_retries, true);
+        self.send_required_frame(session_id, bytes, max_retries, None)
+    }
+
+    fn send_required_frame(
+        &self,
+        session_id: u64,
+        bytes: &Bytes,
+        max_retries: usize,
+        room: Option<&super::buffer_budget::ReplyRoom>,
+    ) -> Result<(), DeliveryError> {
+        let result = self.queue_frame(session_id, bytes, max_retries, true, room);
         if result.is_err() && required_delivery(bytes) {
             self.signal_delivery_failure();
         }
@@ -428,18 +444,22 @@ impl SessionOutboundSink {
         bytes: &Bytes,
         max_retries: usize,
         completes_request: bool,
+        room: Option<&super::buffer_budget::ReplyRoom>,
     ) -> Result<(), DeliveryError> {
         let metrics_enabled = obs::hot_path_metrics_enabled();
-        let bytes = self
-            .buffer_budget
-            .outgoing(bytes.clone(), required_delivery)
-            .map_err(|full| {
-                warn!(session_id, ?full, "Outbound byte admission refused frame");
-                DeliveryError::MailboxFull {
-                    capacity: self.tx.max_capacity(),
-                    current_len: self.tx.max_capacity() - self.tx.capacity(),
-                }
-            })?;
+        let taken = match room {
+            Some(room) => self.buffer_budget.forwarded(bytes.clone(), room),
+            None => self
+                .buffer_budget
+                .outgoing(bytes.clone(), required_delivery),
+        };
+        let bytes = taken.map_err(|full| {
+            warn!(session_id, ?full, "Outbound byte admission refused frame");
+            DeliveryError::MailboxFull {
+                capacity: self.tx.max_capacity(),
+                current_len: self.tx.max_capacity() - self.tx.capacity(),
+            }
+        })?;
 
         trace!(
             session_id = session_id,

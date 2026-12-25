@@ -208,7 +208,16 @@ async fn should_keep_every_reading_client_when_large_calls_need_more_room_than_t
             while done < CALLS && Instant::now() < deadline {
                 let call = build_rpc_request(ROUTE, "", &vec![7; LARGEST - KIB]);
                 let answer = caller.request(&call, TIMEOUT_MS).await;
-                match answer.map(|answer| outcome(&answer)) {
+                // A terminal success must include the whole forwarded body.
+                match answer.map(|answer| {
+                    let delivery = parse_rpc_response_delivery(&answer).expect("response");
+                    let code = fitz::protocol::rpc_codec::decode_error_body(&delivery.body)
+                        .map_or(DONE, |(code, _)| code);
+                    if code == DONE {
+                        assert_eq!(delivery.body.len(), LARGEST - KIB);
+                    }
+                    code
+                }) {
                     Ok(DONE) => done += 1,
                     Ok(code) if BUSY.contains(&code) => {
                         tokio::time::sleep(Duration::from_millis(5)).await;

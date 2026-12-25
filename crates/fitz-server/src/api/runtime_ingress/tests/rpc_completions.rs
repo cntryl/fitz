@@ -313,3 +313,36 @@ impl MailboxSink for TransientSink {
         self.deliver(envelope)
     }
 }
+
+#[tokio::test]
+async fn should_keep_forwarding_space_with_a_response_after_ingress_returns() {
+    // Arrange
+    use crate::api::buffer_budget::{BrokerBudget, BufferBudget, TransportLimits};
+    let domain = Arc::new(Mailbox::new(8));
+    let edge = RpcEdge::with(domain.clone()).await;
+    let broker = Arc::new(BrokerBudget::new(TransportLimits::new(
+        64 * 1024,
+        512 * 1024,
+    )));
+    let worker = BufferBudget::new(broker.clone());
+    worker.join_family(FAMILY);
+    let frame = crate::benchkit::build_rpc_response_frame(uuid::Uuid::new_v4(), &[7; 16 * 1024]);
+    let size = frame.len();
+    let incoming = worker.incoming(frame.into()).unwrap();
+
+    // Act
+    let decision = incoming
+        .dispatch(|bytes| async move {
+            let payload = bytes.slice(crate::protocol::wire2::header::HEADER_LEN..);
+            edge.send(WORKER, (303, payload)).await
+        })
+        .await;
+    let queued = domain.receiver().try_recv().expect("queued result");
+    let held = broker.held();
+    drop(queued);
+
+    // Assert
+    assert_eq!(decision, IngressDecision::Accept);
+    assert_eq!(held, 2 * size);
+    assert_eq!(broker.held(), 0);
+}

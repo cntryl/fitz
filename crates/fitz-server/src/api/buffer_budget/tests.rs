@@ -56,18 +56,26 @@ fn fill_to_the_ceiling(broker: &Arc<BrokerBudget>) -> Vec<Bytes> {
 
 /// Takes frames of `size` bytes until one is refused.
 fn fill(session: &BufferBudget, size: usize) -> Vec<Bytes> {
-    std::iter::from_fn(|| session.incoming(frame(size)).ok()).collect()
+    std::iter::from_fn(|| {
+        session
+            .incoming(frame(size))
+            .ok()
+            .map(|incoming| incoming.bytes)
+    })
+    .collect()
 }
 
 fn family_bytes(broker: &BrokerBudget, family: u32) -> usize {
-    broker.families.lock()[&family].load(Relaxed)
+    broker.families.lock()[&family].held.load(Relaxed)
 }
 
 fn assert_nothing_held(broker: &BrokerBudget, sessions: &[BufferBudget]) {
     assert_eq!(broker.held(), 0);
+    assert_eq!(broker.forwarding.load(Relaxed), 0);
     assert_eq!(broker.strangers.load(Relaxed), 0);
     for (family, held) in broker.families.lock().iter() {
-        assert_eq!(held.load(Relaxed), 0, "family {family}");
+        assert_eq!(held.held.load(Relaxed), 0, "family {family}");
+        assert_eq!(held.forwarding.load(Relaxed), 0, "family {family}");
     }
     for session in sessions {
         assert_eq!(session.0.incoming.load(Relaxed), 0);
@@ -80,7 +88,7 @@ fn should_hold_the_room_until_the_last_slice_of_a_frame_is_dropped() {
     // Arrange
     let broker = broker();
     let session = session(&broker, 1);
-    let held = session.incoming(frame(SESSION)).unwrap();
+    let held = session.incoming(frame(SESSION)).unwrap().bytes;
     let slice = held.slice(1..2);
 
     // Act
@@ -149,7 +157,7 @@ fn should_give_equal_parts_to_sessions_that_stay_busy() {
     // Arrange
     let broker = broker();
     let busy: Vec<_> = (0..17).map(|_| session(&broker, 1)).collect();
-    let mut held = vec![Vec::new(); busy.len()];
+    let mut held: Vec<_> = busy.iter().map(|_| Vec::new()).collect();
 
     // Act
     for _ in 0..200 {
@@ -226,7 +234,7 @@ fn should_accept_required_frames_of_a_full_family_up_to_half_of_the_ceiling() {
     assert!(request.is_err());
     assert!(result.is_ok());
     assert!(notice.is_err());
-    assert_eq!(broker.held(), 864 * KIB);
+    assert_eq!(broker.held(), 864 * KIB + 16 * KIB);
 }
 
 /// 35 clients of one family pipeline 64 requests with replies of 100 KiB each
@@ -285,7 +293,13 @@ fn should_bound_what_connections_hold_before_they_authenticate() {
     let strangers: Vec<_> = (0..64).map(|_| BufferBudget::new(broker.clone())).collect();
     let message = 16 * KIB;
     let fill_with_results = |stranger: &BufferBudget| {
-        std::iter::from_fn(|| stranger.incoming(rpc_response(message)).ok()).collect()
+        std::iter::from_fn(|| {
+            stranger
+                .incoming(rpc_response(message))
+                .ok()
+                .map(|incoming| incoming.bytes)
+        })
+        .collect()
     };
 
     // Act
@@ -410,7 +424,7 @@ async fn use_from_many_threads(any_required: bool) {
                     let bytes = frame(usize::try_from(random >> 8).unwrap() % LARGEST);
                     let required = any_required && random & (1 << 40) != 0;
                     let taken = if random & (1 << 41) == 0 && !required {
-                        session.incoming(bytes)
+                        session.incoming(bytes).map(|incoming| incoming.bytes)
                     } else {
                         session.outgoing(bytes, |_| required)
                     };
@@ -420,7 +434,7 @@ async fn use_from_many_threads(any_required: bool) {
                     }
                     assert!(broker.held() < limit + LARGEST);
                     for held in broker.families.lock().values() {
-                        assert!(any_required || held.load(Relaxed) < 576 * KIB + LARGEST);
+                        assert!(any_required || held.held.load(Relaxed) < 576 * KIB + LARGEST);
                     }
                     assert!(session.0.incoming.load(Relaxed) <= SESSION);
                     assert!(session.0.outgoing.load(Relaxed) <= SESSION);
@@ -539,7 +553,7 @@ async fn should_let_a_response_wait_until_others_free_their_room() {
 
     // Assert
     assert_eq!(refused.unwrap_err(), Full::Shared);
-    assert_eq!(taken, Some(response));
+    assert_eq!(taken.map(|incoming| incoming.bytes), Some(response));
 }
 
 #[tokio::test(start_paused = true)]
@@ -554,7 +568,7 @@ async fn should_give_up_on_a_response_that_finds_no_room_in_time() {
     let taken = worker.incoming_later(&rpc_response(SESSION / 2)).await;
 
     // Assert
-    assert_eq!(taken, None);
+    assert!(taken.is_none());
     assert!(started.elapsed() >= RESULT_PATIENCE);
 }
 
@@ -568,7 +582,7 @@ async fn should_refuse_a_request_without_letting_it_wait() {
     let taken = session.incoming_later(&frame(SESSION / 2)).await;
 
     // Assert
-    assert_eq!(taken, None);
+    assert!(taken.is_none());
     assert_eq!(started.elapsed(), Duration::ZERO);
 }
 
@@ -625,4 +639,145 @@ fn should_not_count_a_frame_in_its_family_while_there_is_no_room_for_it() {
 
     // Assert
     assert_eq!(most, 0);
+}
+
+#[test]
+fn should_keep_room_to_forward_accepted_rpc_responses() {
+    // Arrange
+    let broker = Arc::new(BrokerBudget::new(TransportLimits::new(
+        512 * KIB,
+        1024 * KIB,
+    )));
+    let bytes = 248 * KIB;
+    let _other: Vec<_> = (0..5)
+        .map(|_| session(&broker, 1).incoming(frame(bytes)).unwrap())
+        .collect();
+    let received: Vec<_> = (0..3)
+        .map(|_| session(&broker, 1).incoming(rpc_response(bytes)).unwrap())
+        .collect();
+
+    // Act
+    let replies: Vec<_> = received
+        .iter()
+        .map(|incoming| {
+            session(&broker, 1).forwarded(rpc_response(bytes), incoming.room.as_ref().unwrap())
+        })
+        .collect();
+
+    // Assert
+    assert_eq!(replies.iter().filter(|reply| reply.is_ok()).count(), 3);
+    assert_eq!(broker.forwarding.load(Relaxed), 3 * bytes);
+    drop(received);
+    assert_eq!(broker.forwarding.load(Relaxed), 3 * bytes);
+    drop(replies);
+    assert_eq!(broker.forwarding.load(Relaxed), 0);
+}
+
+#[test]
+fn should_keep_room_for_concurrent_rpc_forwards_beside_unrelated_replies() {
+    // Arrange
+    let broker = Arc::new(BrokerBudget::new(TransportLimits::new(
+        512 * KIB,
+        1024 * KIB,
+    )));
+    let bytes = 248 * KIB;
+    let workers: Vec<_> = (0..3).map(|_| session(&broker, 1)).collect();
+    let callers: Vec<_> = (0..3).map(|_| session(&broker, 1)).collect();
+    let other: Vec<_> = (0..5)
+        .map(|_| session(&broker, 1).incoming(frame(bytes)).unwrap())
+        .collect();
+    let received = std::thread::scope(|scope| {
+        let tasks: Vec<_> = workers
+            .iter()
+            .map(|worker| scope.spawn(move || worker.incoming(rpc_response(bytes)).unwrap()))
+            .collect();
+        tasks
+            .into_iter()
+            .map(|task| task.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let unrelated: Vec<_> =
+        std::iter::from_fn(|| session(&broker, 1).outgoing(frame(bytes), |_| true).ok()).collect();
+
+    // Act
+    let replies = std::thread::scope(|scope| {
+        let tasks: Vec<_> = callers
+            .iter()
+            .zip(&received)
+            .map(|(caller, incoming)| {
+                scope.spawn(move || {
+                    caller.forwarded(rpc_response(bytes), incoming.room.as_ref().unwrap())
+                })
+            })
+            .collect();
+        tasks
+            .into_iter()
+            .map(|task| task.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+
+    // Assert
+    assert!(replies.iter().all(Result::is_ok));
+    drop((other, received, unrelated, replies));
+    assert_nothing_held(&broker, &workers);
+    assert_nothing_held(&broker, &callers);
+}
+
+#[test]
+fn should_return_forwarding_space_when_the_caller_has_no_room() {
+    // Arrange
+    let broker = broker();
+    let caller = session(&broker, 1);
+    let unread = caller.outgoing(frame(SESSION), |_| true).unwrap();
+    let worker = session(&broker, 1);
+    let incoming = worker.incoming(rpc_response(16 * KIB)).unwrap();
+
+    // Act
+    let failed = caller.forwarded(rpc_response(16 * KIB), incoming.room.as_ref().unwrap());
+
+    // Assert
+    assert_eq!(failed.unwrap_err(), Full::Session);
+    drop((incoming, unread));
+    assert_nothing_held(&broker, &[caller, worker]);
+}
+
+#[test]
+fn should_return_unused_reply_space_on_disconnect() {
+    // Arrange
+    let broker = broker();
+    let worker = session(&broker, 1);
+    let incoming = worker.incoming(rpc_response(16 * KIB)).unwrap();
+    assert_eq!(broker.forwarding.load(Relaxed), 16 * KIB);
+
+    // Act
+    drop(incoming);
+
+    // Assert
+    assert_nothing_held(&broker, &[worker]);
+}
+
+#[test]
+fn should_wait_for_forwarding_space_before_accepting_another_result() {
+    // Arrange
+    let broker = broker();
+    let worker = session(&broker, 1);
+    let bytes = 16 * KIB;
+    let replies: Vec<_> = std::iter::from_fn(|| {
+        let incoming = worker.incoming(rpc_response(bytes)).ok()?;
+        session(&broker, 1)
+            .forwarded(rpc_response(bytes), incoming.room.as_ref()?)
+            .ok()
+    })
+    .collect();
+
+    // Act
+    let blocked = worker.incoming(rpc_response(bytes));
+    drop(replies);
+    let recovered = worker.incoming(rpc_response(bytes));
+
+    // Assert
+    assert_eq!(blocked.unwrap_err(), Full::Shared);
+    assert!(recovered.is_ok());
+    drop(recovered);
+    assert_nothing_held(&broker, &[worker]);
 }
