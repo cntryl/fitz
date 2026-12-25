@@ -475,6 +475,7 @@ impl fmt::Debug for Envelope {
             .field("reply_claim", &self.reply_claim)
             .field("session_work", &self.session_work.is_some())
             .field("request", &self.request.is_some())
+            .field("reply_room", &self.reply_room.is_some())
             .field("payload", &"<type-erased>")
             .finish()
     }
