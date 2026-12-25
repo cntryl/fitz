@@ -7,8 +7,8 @@ use fitz_core::runtime::routing::RouteFamily;
 
 use super::protocol::{
     CommitSessionResponse, GetMetadataResponse, IngestMetadata, PeekResponse, ReadResponse,
-    StreamDiscriminator, StreamFilterSet, StreamWriteMode, ERR_BATCH_TOO_LARGE, ERR_EMPTY_BATCH,
-    MAX_EVENT_SIZE,
+    StreamClientError, StreamClientErrorKind, StreamDiscriminator, StreamFilterSet,
+    StreamWriteMode, ERR_BATCH_TOO_LARGE, ERR_EMPTY_BATCH, MAX_EVENT_SIZE,
 };
 use super::store::write_admission::commit_outcome_is_unknown;
 use super::store::{
@@ -308,13 +308,24 @@ impl StreamActor {
     ///
     /// Returns an error when the session is missing, empty, uninitialized, or
     /// when the durable commit fails.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn commit_session_for_owner(
         &mut self,
         owner_session_id: u64,
         stream_session_id: u64,
         mode: StreamWriteMode,
     ) -> Result<CommitSessionResponse, String> {
-        let pending = self.take_commit(owner_session_id, stream_session_id)?;
+        let pending = self
+            .take_commit(owner_session_id, stream_session_id, None)
+            .map_err(|error| error.message)?;
+        self.commit_pending(pending, mode)
+    }
+
+    pub(crate) fn commit_pending(
+        &mut self,
+        pending: PendingSessionCommit,
+        mode: StreamWriteMode,
+    ) -> Result<CommitSessionResponse, String> {
         let (params, drop_fence) = self.commit_params(&pending, mode);
         let result = self
             .store
@@ -328,37 +339,36 @@ impl StreamActor {
     ///
     /// # Errors
     ///
-    /// Returns an error when the session is missing, empty or uninitialized;
-    /// the session then stays active.
+    /// Validate ownership and the DROP fence before comparing the count. A
+    /// mismatch leaves the live session and all of its events in place.
     pub(crate) fn take_commit(
         &mut self,
         owner_session_id: u64,
         stream_session_id: u64,
-    ) -> Result<PendingSessionCommit, String> {
+        expected_write_count: Option<u64>,
+    ) -> Result<PendingSessionCommit, StreamClientError> {
         self.ensure_session_current(owner_session_id, stream_session_id)?;
-        let session = self.active_session.take().ok_or_else(|| {
-            StreamStoreError::SessionNotFound
-                .client_message()
-                .to_string()
-        })?;
-
-        if session.stream_session_id != stream_session_id
-            || session.owner_session_id != owner_session_id
-        {
+        let session = self
+            .active_session
+            .take()
+            .ok_or(StreamStoreError::SessionNotFound)?;
+        let accepted = session.staged_events.len() as u64;
+        if let Some(expected) = expected_write_count.filter(|&count| count != accepted) {
             self.active_session = Some(session);
-            return Err(StreamStoreError::SessionNotFound
-                .client_message()
-                .to_string());
+            return Err(StreamClientError::new(
+                StreamClientErrorKind::WriteCountMismatch,
+                format!("COMMIT expected {expected} writes but accepted {accepted}"),
+            ));
         }
 
         if session.staged_events.is_empty() {
             self.active_session = Some(session);
-            return Err(ERR_EMPTY_BATCH.to_string());
+            return Err(ERR_EMPTY_BATCH.into());
         }
 
         let Some(expected_offset) = session.expected_offset else {
             self.active_session = Some(session);
-            return Err("session not initialized".to_string());
+            return Err("session not initialized".into());
         };
         Ok(PendingSessionCommit {
             session,

@@ -23,6 +23,70 @@ fn payload(core: &[u8], fields: &[(u16, &[u8])]) -> Vec<u8> {
 }
 
 #[test]
+fn should_decode_a_commit_write_count_beside_a_trace_context() {
+    // Arrange
+    let count = (u64::from(u32::MAX) + 1).to_be_bytes();
+    let encoded = payload(b"core", &[(2, &count), (1, b"trace")]);
+
+    // Act
+    let decoded = decode_payload(&encoded, 101, ExtensionDirection::ClientToBroker, true).unwrap();
+
+    // Assert
+    assert_eq!(
+        decoded.fields.commit_write_count,
+        Some(u64::from_be_bytes(count))
+    );
+    assert_eq!(decoded.trace_context, Some(b"trace".as_slice()));
+}
+
+#[test]
+fn should_reject_a_commit_write_count_with_the_wrong_length() {
+    // Arrange
+    let direction = ExtensionDirection::ClientToBroker;
+    for value in [&[0; 7][..], &[0; 9][..]] {
+        let encoded = payload(b"core", &[(2, value)]);
+        let fields = [ExtensionField { field_id: 2, value }];
+
+        // Act
+        let decoded = decode_payload(&encoded, 602, direction, true);
+        let generated = encode_payload(b"core", 602, direction, &fields);
+
+        // Assert
+        assert_eq!(decoded.err(), Some(ExtensionError::InvalidCommitWriteCount));
+        assert_eq!(
+            generated.unwrap_err(),
+            ExtensionError::InvalidCommitWriteCount
+        );
+    }
+}
+
+#[test]
+fn should_reject_a_repeated_commit_write_count_even_when_zero() {
+    // Arrange
+    let encoded = payload(b"core", &[(2, &[0; 8]), (9, b"future"), (2, &[0; 8])]);
+
+    // Act
+    let decoded = decode_payload(&encoded, 101, ExtensionDirection::ClientToBroker, true);
+
+    // Assert
+    assert_eq!(decoded.err(), Some(ExtensionError::KnownSingletonRepeated));
+}
+
+#[test]
+fn should_ignore_the_commit_count_field_outside_client_commits() {
+    // Arrange
+    let encoded = payload(b"core", &[(2, b"future")]);
+
+    // Act
+    let put = decode_payload(&encoded, 104, ExtensionDirection::ClientToBroker, true).unwrap();
+    let answer = decode_payload(&encoded, 602, ExtensionDirection::BrokerToClient, true).unwrap();
+
+    // Assert
+    assert_eq!(put.fields.commit_write_count, None);
+    assert_eq!(answer.fields.commit_write_count, None);
+}
+
+#[test]
 fn should_keep_core_only_payload_unchanged() {
     // Arrange
     let core = b"core";

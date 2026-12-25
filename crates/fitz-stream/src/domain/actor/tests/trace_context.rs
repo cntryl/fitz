@@ -45,7 +45,9 @@ fn append(actor: &mut StreamActor, offset: u64, body_len: usize, trace_len: usiz
 
 /// The event indexes that have a trace context, and the bytes of the batch.
 fn staged(actor: &mut StreamActor) -> (Vec<usize>, usize) {
-    let pending = actor.take_commit(OWNER, SESSION).expect("staged batch");
+    let pending = actor
+        .take_commit(OWNER, SESSION, None)
+        .expect("staged batch");
     let indexes = pending
         .trace_contexts()
         .iter()
@@ -137,7 +139,9 @@ fn should_keep_trace_contexts_when_a_commit_fails() {
     // Arrange
     let mut actor = actor(MAX_BATCH_BYTES);
     append(&mut actor, 0, 10, 20);
-    let pending = actor.take_commit(OWNER, SESSION).expect("staged batch");
+    let pending = actor
+        .take_commit(OWNER, SESSION, None)
+        .expect("staged batch");
 
     // Act
     let failed = actor.finish_commit(pending, Err("storage failed".to_string()));

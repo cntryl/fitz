@@ -96,7 +96,7 @@ pub const PROTOCOL_ROWS: [CodeEntry; 7] = {
 };
 
 /// Domain-specific codes, by block.
-pub const DOMAIN_ROWS: [CodeEntry; 39] = {
+pub const DOMAIN_ROWS: [CodeEntry; 41] = {
     use Effect::{Indeterminate as Ind, NotApplied as No};
     use ErrorClass as C;
     [
@@ -109,6 +109,7 @@ pub const DOMAIN_ROWS: [CodeEntry; 39] = {
         row(1056, "REALM_MISMATCH", C::InvalidRoute, No),
         row(1057, "TRANSACTION_ABORTED", C::Domain, No),
         row(1058, "READ_RESPONSE_TOO_LARGE", C::BadRequest, No),
+        row(1059, "WRITE_COUNT_MISMATCH", C::Domain, No),
         row(2050, "CONCURRENCY_CONFLICT", C::Domain, No),
         row(2051, "SESSION_ALREADY_ACTIVE", C::Domain, No),
         row(2052, "SESSION_NOT_FOUND", C::NotFound, No),
@@ -117,6 +118,7 @@ pub const DOMAIN_ROWS: [CodeEntry; 39] = {
         row(2055, "FILTER_UNSUPPORTED_VERSION", C::Unsupported, No),
         row(2056, "FILTER_INVALID_PAYLOAD", C::BadRequest, No),
         row(2057, "READ_RESPONSE_TOO_LARGE", C::BadRequest, No),
+        row(2058, "WRITE_COUNT_MISMATCH", C::Domain, No),
         row(3050, "TRANSPORT_CLOSED", C::Domain, No),
         row(4050, "INVALID_TOKEN", C::BadRequest, No),
         row(4051, "INFLIGHT_EXPIRED", C::Domain, No),
@@ -162,7 +164,9 @@ pub const SCHEDULE_TAIL_ROWS: [CodeEntry; 2] = [
 /// Every code in the catalog, shared slots first, in block order.
 #[must_use]
 pub fn all_entries() -> Vec<CodeEntry> {
-    let mut entries = Vec::with_capacity(block::ALL.len() * 10 + 47);
+    let mut entries = Vec::with_capacity(
+        block::ALL.len() * 10 + PROTOCOL_ROWS.len() + DOMAIN_ROWS.len() + SCHEDULE_TAIL_ROWS.len(),
+    );
     for block in block::ALL {
         entries.extend_from_slice(&shared_rows(block));
     }

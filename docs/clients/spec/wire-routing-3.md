@@ -80,8 +80,8 @@ capability list, even when the list is empty. The field value is `[u16 BE
 count][count × u32 BE capability_id]`. IDs are nonzero and strictly ascending.
 An empty list is encoded as `[0x00 0x00]`. This broker advertises capability
 IDs `1` (per-publish Queue TTL), `2` (Queue NACK), `3` (KV GET_BATCH), `4`
-(Stream notification gap sequences), and `5` (`trace_context`, described in the
-[extension registry](extension-registry.md#trace_context)).
+(Stream notification gap sequences), `5` ([trace context](extension-registry.md#trace_context)),
+and `6` ([COMMIT write count](extension-registry.md#commit_write_count)).
 
 HELLO also carries optional extension field ID 2, `registration_limits`, with
 four big-endian values in exactly 24 bytes: `[u32 non_stream_total_per_session]

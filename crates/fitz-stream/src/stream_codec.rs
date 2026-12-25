@@ -269,6 +269,7 @@ fn stream_error_code(kind: StreamClientErrorKind) -> u16 {
             stream::ERR_INVALID_SUBSCRIPTION_PATTERN
         }
         StreamClientErrorKind::ReadResponseTooLarge => stream::ERR_READ_RESPONSE_TOO_LARGE,
+        StreamClientErrorKind::WriteCountMismatch => stream::ERR_WRITE_COUNT_MISMATCH,
         StreamClientErrorKind::Backend => stream::ERR_BACKEND_ERROR,
         StreamClientErrorKind::Timeout => stream::ERR_TIMEOUT,
         StreamClientErrorKind::BadRequest => stream::ERR_BAD_REQUEST,
