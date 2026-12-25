@@ -338,7 +338,7 @@ impl LeaseFamilyRuntime<'_> {
         let mut snapshots = self.core.list_snapshots.lock();
         if !Self::admit_snapshot(&mut snapshots, session_id, remainder.len(), retained_bytes) {
             return LeaseResponse::Error(
-                "too many concurrent LIST scans in progress; retry later".to_string(),
+                "LIST remainder exceeds the snapshot limit. Increase the page size or narrow the selector".to_string(),
             );
         }
         snapshots.insert(
@@ -367,8 +367,8 @@ impl LeaseFamilyRuntime<'_> {
     /// Bounds total memory retained by outstanding `LIST` scans (issue #219
     /// §8) by snapshot count, not-yet-served item count, and bytes. Until the
     /// new snapshot fits, this evicts the least recently touched one: the
-    /// session's own while it is over its share, otherwise anyone's. Reports
-    /// whether the new snapshot was admitted.
+    /// session's own while it is over its share, otherwise anyone's. Only a
+    /// snapshot that exceeds the limits on its own can still be refused.
     fn admit_snapshot(
         snapshots: &mut std::collections::HashMap<u64, LeaseListSnapshot>,
         session_id: u64,
