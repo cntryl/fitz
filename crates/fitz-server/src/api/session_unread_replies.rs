@@ -54,7 +54,11 @@ impl Ingress for ReplyingIngress {
 
 async fn send(session: &mut Session, ingress: &ReplyingIngress, kind: u16, number: u64) {
     let frame = encode_message(kind, HeaderFlags::none(), NonZeroU64::new(number), &[]);
-    process_bounded_session_frame_at(session, frame.into(), ingress, Instant::now(), &ingress.0)
+    let frame = crate::api::buffer_budget::Incoming {
+        bytes: frame.into(),
+        room: None,
+    };
+    process_bounded_session_frame_at(session, frame, ingress, Instant::now(), &ingress.0)
         .await
         .expect("the session stays open");
 }

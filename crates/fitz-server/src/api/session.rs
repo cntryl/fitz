@@ -55,12 +55,14 @@ pub async fn process_session_frame_at(
 
 pub(crate) async fn process_bounded_session_frame_at(
     session: &mut Session,
-    frame: Bytes,
+    frame: crate::api::buffer_budget::Incoming,
     ingress: &dyn Ingress,
     received_at: Instant,
     outbound: &crate::api::outbound::SessionOutboundSink,
 ) -> Result<(), SessionError> {
-    process_frame(session, frame, ingress, received_at, Some(outbound)).await
+    frame
+        .dispatch(|bytes| process_frame(session, bytes, ingress, received_at, Some(outbound)))
+        .await
 }
 
 fn reject_unsupported_frame(

@@ -100,6 +100,7 @@ above 4 MiB. Nothing else configures them.
 | The broker | 144 MiB | twice the limit of a family |
 | The broker, with RPC responses and cancellations from clients | 180 MiB, half of it for one family | two and a half times the limit of a family |
 | The broker, with replies | 216 MiB, half of it for one family | three times the limit of a family |
+| Extra space for forwarded RPC responses | 72 MiB, half of it for one family | the limit of a family |
 
 A session takes room only while it holds less than its family has free, and a
 family only while it holds less than the broker has free. One busy family can
@@ -110,11 +111,16 @@ CONNECT, small requests and their answers pass while everything else is full.
 
 Replies, RPC responses and cancellations cannot be refused without losing an
 outcome. The limit of the family does not apply to them, only the limit of their
-session and the last two rows of the table, by the same rule: one family can hold
-108 MiB with them, and two families 72 MiB each. Responses stop earlier than
-replies, because each one becomes a reply to its caller. The broker's own messages
+session and the shared limits for results and replies, by the same rule: one family can hold
+108 MiB with them, and two families 72 MiB each. The broker's own messages
 about cancellations (305), to workers and to callers, count only for their session.
 They have a few bytes each, so its 1,000 message slots bound them.
+
+An authenticated worker's RPC response (303) reserves room for its incoming frame
+and a copy for the caller. The copy uses the separate forwarding allowance. It
+stays reserved until the caller's transport releases the reply or the broker drops
+the result. Other replies cannot use this space. A worker waits before admission if
+either allowance is full. The caller's own limit on outgoing frames still applies.
 
 An RPC call for a worker can wait in the RPC domain instead. It finds no room when
 the worker's connection holds as much as its family has free, when it would hold more
@@ -134,9 +140,10 @@ that can go straight to a worker needs no waiting space.
 
 A frame is accepted as a whole, so each shared limit can be exceeded by one
 message. **With 1,000 connections and the default message limit, waiting frames
-use at most 233 MiB**: 216 MiB, one message of 1 MiB, and 8 KiB for each direction
-of each connection (16 MiB). This needs clients of several families that stop
-reading while they have many requests in progress.
+use at most 306 MiB**. This includes 216 MiB for shared frames, 72 MiB for
+forwarding, one extra message of 1 MiB for each allowance and 8 KiB for each
+direction of each connection (16 MiB). Reaching this bound needs clients of
+several families that stop reading while they have many requests in progress.
 
 The buffers of each connection come on top. The read buffer has the part of a
 message that has arrived so far. The write buffer has a copy of the frames that
@@ -167,12 +174,13 @@ When a limit is reached:
 - A session closes when a reply finds no room, or an RPC response or a cancellation
   still finds none, which leaves its outstanding outcomes indeterminate. This happens
   to a session that holds 8 MiB itself, and to sessions of a family that holds its
-  whole part of the 216 MiB. A session also closes when a frame finds no room before
+  whole part of the 216 MiB. A worker can also time out waiting for the forwarding
+  allowance. A session closes when a frame finds no room before
   HELLO was sent.
 
 **Clients that stop reading can get healthy sessions of their own family closed.**
 While they hold the whole part of the family, any other session of it closes when
-its next reply does not fit into the 8 KiB that are always free,
+its next ordinary reply does not fit into the 8 KiB that are always free,
 together with what it has not read yet. A session that reads at once is closed too
 if that message alone is larger. This ends when the clients read again, or when the
 broker closes their connections after 60 seconds, as the next section describes. A

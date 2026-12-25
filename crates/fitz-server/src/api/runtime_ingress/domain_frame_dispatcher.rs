@@ -278,6 +278,7 @@ impl DomainFrameDispatcher {
                     received_at,
                 });
             request_telemetry::hand_off(&mut envelope);
+            crate::api::buffer_budget::hand_off(msg_type.as_u16(), &mut envelope);
             let reply_claim = envelope.reply_claim();
 
             debug!(
