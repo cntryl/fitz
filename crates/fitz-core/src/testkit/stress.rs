@@ -1,8 +1,8 @@
-#![allow(dead_code, clippy::pedantic)]
-
 use cntryl_stress::{black_box, StressContext};
 use std::time::{Duration, Instant};
 
+// Standalone benchmarks include this module and use different subsets.
+#[allow(dead_code)]
 pub fn measure_iterations<F>(
     ctx: &mut StressContext,
     name: &str,
@@ -14,6 +14,7 @@ pub fn measure_iterations<F>(
     let _ = ctx.measure_batch(name, logical_operations_per_iteration.max(1), f);
 }
 
+#[allow(dead_code)]
 pub fn measure_once<F, R>(ctx: &mut StressContext, name: &str, logical_operations: u64, f: F) -> R
 where
     F: FnOnce() -> R,
@@ -28,6 +29,7 @@ pub fn record_duration(ctx: &mut StressContext, name: &str, duration: Duration, 
     let _ = ctx.record_external(name, duration, completed.max(1));
 }
 
+#[allow(dead_code)]
 pub fn record_completed(ctx: &mut StressContext, completed: u64) {
     let _ = ctx.correctness().attempted(completed).completed(completed);
 }

@@ -163,7 +163,6 @@ fn lifecycle_payload_for(frame: &Bytes, kind: u8, correlation_id: uuid::Uuid) ->
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
 fn should_hold_worker_credit_until_cleanup_ack_and_ignore_late_duplicate_release() {
     // Arrange
     let router = Arc::new(Router::new());

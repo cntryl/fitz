@@ -206,7 +206,6 @@ impl LeaseDomain {
         reply_rx.recv_timeout(Duration::from_secs(1)).unwrap_or(0)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn list_for_tests(
         &self,
         family_id: fitz_core::runtime::routing::RouteFamily,
