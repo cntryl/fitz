@@ -118,6 +118,44 @@ fn should_keep_other_sessions_scans_when_one_session_exceeds_its_own_budget() {
 }
 
 #[test]
+fn should_suggest_a_larger_page_when_the_unserved_leases_exceed_the_session_limit() {
+    // Arrange
+    let family = RouteFamily::new(1);
+    let sink = LeaseDomain::new(
+        Arc::new(Router::new()),
+        crate::control::admin::AdminReadModel::new(),
+    );
+    let resource = "x".repeat(2_000);
+    for index in 0..18 {
+        hold(
+            &sink,
+            family,
+            &format!("lease://acme/renderers/{resource}-{index}"),
+            9,
+        );
+    }
+    let list = |limit| {
+        let pattern = Route::new("lease://acme/renderers/*");
+        sink.list_for_tests(family, pattern, None, Some(limit), 1)
+    };
+
+    // Act
+    let small = list(1);
+    let larger = list(4);
+
+    // Assert
+    let LeaseResponse::Error(message) = small else {
+        panic!("the remaining 17 leases exceed the byte limit");
+    };
+    assert!(message.contains("page size") && message.contains("narrow"));
+    let LeaseResponse::ListPage { items, next_cursor } = larger else {
+        panic!("the remaining 14 leases fit");
+    };
+    assert_eq!(items.len(), 4);
+    assert!(next_cursor.is_some());
+}
+
+#[test]
 fn should_keep_other_sessions_scans_when_one_session_starts_many_small_scans() {
     // Arrange
     let family = RouteFamily::new(1);

@@ -193,7 +193,6 @@ fn cleanup_worker_request_on_destination(
     );
 }
 
-#[allow(clippy::too_many_lines)]
 fn dispatch_response_cleanup_workers(ctx: &mut StressContext, worker_count: usize) {
     let (router, family, requester_source, requester_inbox) = setup_rpc_sink();
     let destination = route_address(family, ROUTE_STR);

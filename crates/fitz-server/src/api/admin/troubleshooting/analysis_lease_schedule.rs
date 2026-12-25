@@ -124,7 +124,6 @@ type ScheduleKey = (u64, String, String, String, String);
 /// A schedule's rows and the times of its own pending claims.
 type ScheduleEvidence<'a> = (Vec<&'a ScheduleInfo>, Vec<u64>);
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn analyze_schedule(
     schedules: &[ScheduleInfo],
     pending_claims: &[SchedulePendingClaimInfo],

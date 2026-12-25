@@ -86,7 +86,6 @@ impl ResourceTimelineEvent {
 }
 
 impl ResourceTimeline {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         domain: &str,
         path: &ResourcePath<'_>,

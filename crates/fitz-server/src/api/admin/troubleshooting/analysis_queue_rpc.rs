@@ -29,8 +29,6 @@ pub(crate) fn analyze_queue(
     queues: &[QueueInfo],
     inflight: &[QueueInflight],
     dead_letters: &[QueueDeadLetter],
-    dead_letter_transitions_total: u64,
-    complete_rejected_total: u64,
     now: DateTime<Utc>,
 ) -> DomainAnalysis {
     let inflight_by_resource = group_queue_inflight_by_resource(inflight);
@@ -48,8 +46,6 @@ pub(crate) fn analyze_queue(
             dead_letters_by_resource
                 .get(&resource_key)
                 .map_or(&[][..], Vec::as_slice),
-            dead_letter_transitions_total,
-            complete_rejected_total,
             now,
             &mut last_changed_at,
         ));
@@ -116,8 +112,6 @@ fn score_queue_hotspot(
     queue: &QueueInfo,
     queue_inflight: &[&QueueInflight],
     queue_dead_letters: &[&QueueDeadLetter],
-    dead_letter_transitions_total: u64,
-    complete_rejected_total: u64,
     now: DateTime<Utc>,
     last_changed_at: &mut Option<DateTime<Utc>>,
 ) -> ScoredHotspot {
@@ -156,13 +150,7 @@ fn score_queue_hotspot(
     };
     let (label, trend, severity, bottleneck) =
         queue_hotspot_stage(queue, backlog, inflight_count, dead_letter_count);
-    let hints = build_queue_hotspot_hints(
-        queue,
-        backlog,
-        dead_letter_count,
-        dead_letter_transitions_total,
-        complete_rejected_total,
-    );
+    let hints = build_queue_hotspot_hints(queue, backlog, dead_letter_count);
 
     let snapshot = DiagnosticSnapshot::with_stage(DiagnosticSnapshotInput {
         current_stage: label,
@@ -296,8 +284,6 @@ fn build_queue_hotspot_hints(
     queue: &QueueInfo,
     backlog: usize,
     dead_letter_count: usize,
-    dead_letter_transitions_total: u64,
-    complete_rejected_total: u64,
 ) -> Vec<String> {
     let mut hints = vec![];
     if backlog > 0 {
@@ -314,16 +300,6 @@ fn build_queue_hotspot_hints(
     }
     if dead_letter_count > 0 {
         hints.push(format!("{dead_letter_count} dead-lettered message(s)"));
-    }
-    if dead_letter_count > 0 && dead_letter_transitions_total > 0 {
-        hints.push(format!(
-            "{dead_letter_transitions_total} dead-letter transition(s) recorded"
-        ));
-    }
-    if complete_rejected_total > 0 {
-        hints.push(format!(
-            "{complete_rejected_total} queue complete rejection(s)"
-        ));
     }
     if queue.oldest_backlog_age_seconds > 0 {
         hints.push(format!(

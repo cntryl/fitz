@@ -81,10 +81,14 @@ pub(in crate::api::admin::topology) fn rpc_lane(
     }
 
     for request in pending {
-        let target = request.worker_session_id.as_deref().map_or_else(
-            || format!("rpc-pending:{}", request.correlation_id),
-            session_node_id,
+        let id = format!(
+            "rpc-pending:{}:{}",
+            request.route_family, request.correlation_id
         );
+        let target = request
+            .worker_session_id
+            .as_deref()
+            .map_or_else(|| id.clone(), session_node_id);
         let request_state = if request.worker_session_id.is_some() {
             TopologyState::Flowing
         } else {
@@ -92,11 +96,7 @@ pub(in crate::api::admin::topology) fn rpc_lane(
         };
 
         connections.push(topology_connection(
-            (
-                format!("rpc-pending:{}", request.correlation_id),
-                domain_node_id("rpc"),
-                target,
-            ),
+            (id, domain_node_id("rpc"), target),
             TopologyConnectionKind::RpcPendingAssignment,
             request.route.clone(),
             request_state,

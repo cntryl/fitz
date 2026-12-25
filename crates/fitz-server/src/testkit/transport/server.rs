@@ -407,7 +407,7 @@ impl TestServer {
         .await
     }
 
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    #[allow(clippy::too_many_arguments)]
     async fn start_with_options(
         auth_required: bool,
         rpc_request_timeout: Option<Duration>,

@@ -1,6 +1,6 @@
 //! Totals since start say nothing about now; only a recent increase does.
 
-use super::recent_pressure::{PressureHistory, PressureTotals};
+use super::recent_pressure::{LaneTotals, PressureHistory, PressureTotals};
 use super::{analyze_schedule, DiagnosticSeverity};
 use crate::api::admin::list::{ScheduleInfo, ScheduleLatencyBuckets};
 use chrono::Utc;
@@ -101,11 +101,20 @@ fn should_show_totals_since_start_as_information() {
     let totals = PressureTotals {
         rpc_request_timeouts: 3,
         schedule_ack_failures: 2,
+        queue_dead_letter_transitions: 7,
+        lanes: LaneTotals {
+            queue_complete_rejected: 2,
+            ..LaneTotals::default()
+        },
         ..PressureTotals::default()
     };
 
     // Act
-    let notes = (totals.rpc_notes(), totals.schedule_notes());
+    let notes = (
+        totals.rpc_notes(),
+        totals.schedule_notes(),
+        totals.queue_notes(),
+    );
 
     // Assert
     assert_eq!(
@@ -113,6 +122,10 @@ fn should_show_totals_since_start_as_information() {
         (
             vec!["3 request timeout(s) since the broker started".to_string()],
             vec!["2 ack failure(s) since the broker started".to_string()],
+            vec![
+                "7 dead-letter transition(s) since the broker started".to_string(),
+                "2 queue complete rejection(s) since the broker started".to_string(),
+            ],
         )
     );
 }

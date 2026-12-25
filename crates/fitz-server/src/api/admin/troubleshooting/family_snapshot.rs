@@ -168,7 +168,7 @@ fn collect_projection_domain_analyses(
         analyze_kv(kv_transactions, now),
         analyze_stream(streams, StreamLatencyBuckets::default(), now),
         analyze_notice(notice_subscriptions, notice_routes, now),
-        analyze_queue(queues, queue_inflight, queue_dead_letters, 0, 0, now),
+        analyze_queue(queues, queue_inflight, queue_dead_letters, now),
         analyze_rpc(rpc_workers, rpc_pending, 0, 0, 0, 0, 0, 0, now),
         analyze_lease(leases, now),
         with_unmatched_claims(

@@ -10,7 +10,6 @@ fn assert_delivered_request(delivered: &[u8], caller_payload: &[u8]) {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
 fn should_reject_duplicate_live_correlation_given_rpc_sink() {
     // Arrange
     let router = Arc::new(Router::new());
@@ -118,7 +117,6 @@ fn should_reject_duplicate_live_correlation_given_rpc_sink() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
 fn should_queue_request_when_worker_is_busy_given_rpc_sink() {
     // Arrange
     let router = Arc::new(Router::new());

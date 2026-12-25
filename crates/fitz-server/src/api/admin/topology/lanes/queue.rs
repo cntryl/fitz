@@ -51,7 +51,10 @@ pub(in crate::api::admin::topology) fn queue_lane(
     for item in inflight {
         connections.push(topology_connection(
             (
-                format!("queue-inflight:{}:{}", item.family, item.message_id),
+                format!(
+                    "queue-inflight:{}:{}/{}/{}:{}",
+                    item.family, item.realm, item.area, item.resource, item.message_id
+                ),
                 domain_node_id("queue"),
                 session_node_id(&item.session_id),
             ),

@@ -108,6 +108,7 @@ pub(crate) struct PressureTotals {
     pub(crate) rpc_duplicate_correlation_rejects: u64,
     pub(crate) rpc_wrong_worker_rejects: u64,
     pub(crate) rpc_responses_missing_pending: u64,
+    pub(crate) queue_dead_letter_transitions: u64,
     pub(crate) notice_delivery_drops: u64,
     pub(crate) schedule_notify_failures: u64,
     pub(crate) schedule_ack_failures: u64,
@@ -127,6 +128,7 @@ impl PressureTotals {
             rpc_duplicate_correlation_rejects: runtime.rpc_duplicate_correlation_rejects_total(),
             rpc_wrong_worker_rejects: runtime.rpc_wrong_worker_rejects_total(),
             rpc_responses_missing_pending: runtime.rpc_responses_missing_pending_total(),
+            queue_dead_letter_transitions: runtime.queue_dead_letter_transitions_total(),
             notice_delivery_drops: runtime.notice_delivery_drops_total(),
             schedule_notify_failures: runtime.schedule_notify_failures(),
             schedule_ack_failures: runtime.schedule_ack_failures(),
@@ -156,6 +158,9 @@ impl PressureTotals {
             rpc_responses_missing_pending: self
                 .rpc_responses_missing_pending
                 .saturating_sub(earlier.rpc_responses_missing_pending),
+            queue_dead_letter_transitions: self
+                .queue_dead_letter_transitions
+                .saturating_sub(earlier.queue_dead_letter_transitions),
             notice_delivery_drops: self
                 .notice_delivery_drops
                 .saturating_sub(earlier.notice_delivery_drops),
@@ -184,6 +189,20 @@ impl PressureTotals {
                 .saturating_sub(earlier.router_high_lane_backpressure),
             lanes: self.lanes.increase_since(&earlier.lanes),
         }
+    }
+
+    /// Broker-wide counts cannot be attributed to a queue or a route family.
+    pub(crate) fn queue_notes(&self) -> Vec<String> {
+        notes(&[
+            (
+                self.queue_dead_letter_transitions,
+                "dead-letter transition(s)",
+            ),
+            (
+                self.lanes.queue_complete_rejected,
+                "queue complete rejection(s)",
+            ),
+        ])
     }
 
     /// The RPC totals, for people.

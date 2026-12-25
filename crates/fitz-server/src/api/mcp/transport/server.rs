@@ -69,7 +69,6 @@ impl McpServer {
         tools
     }
 
-    #[allow(clippy::too_many_lines)] // Admission, cancellation and wait-budget handling stay ordered here.
     async fn execute_read_tool(
         &self,
         context: McpExecutionContext,

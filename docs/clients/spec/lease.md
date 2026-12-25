@@ -291,8 +291,9 @@ The connection stays open.
   either limit it loses its own least recently used scan. Past a broker-wide
   limit, the least recently used scan of any session is dropped, and a scan left
   idle for 300 seconds is dropped too. A dropped scan's cursor fails with error
-  5057, and the scan can be restarted. A scan that cannot be admitted fails
-  rather than retaining an unbounded inventory copy
+  5057, and the scan can be restarted. If the unserved items alone exceed
+  the session limit, increase the first page size or narrow the selector. If
+  the page already fills its byte budget, narrow the selector.
 - A cursor reused with a different `pattern`, a different `RouteFamily`, an
   unknown or already-exhausted `snapshot_id`, or after a broker restart
   (snapshot IDs do not survive restart) fails explicitly with error 5057

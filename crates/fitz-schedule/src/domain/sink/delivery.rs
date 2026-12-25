@@ -444,7 +444,6 @@ impl ScheduleDomainRuntime<'_> {
 
     /// `Ok(None)` means the family has no such definition. A family that cannot
     /// reload after an unknown commit outcome cannot tell, so it is an error.
-    #[allow(clippy::question_mark)]
     pub(super) fn run_now(
         &mut self,
         route: &str,
