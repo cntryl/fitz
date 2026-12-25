@@ -289,3 +289,36 @@ fn should_isolate_queued_rpc_expiration_with_shared_uuid_domain_invariant() {
     assert!(!table.contains_correlation_in_family(RouteFamily::new(1), &correlation_id));
     assert!(table.contains_correlation_in_family(RouteFamily::new(2), &correlation_id));
 }
+
+#[test]
+fn should_count_waiting_bytes_within_each_family() {
+    // Arrange
+    let mut table = RpcPendingTable::new();
+    let family = RouteFamily::new(1);
+    let route = Route::new("rpc://acme/work/jobs/run");
+    let request = crate::domain::RpcRequest::new(
+        family,
+        uuid::Uuid::new_v4(),
+        route.clone(),
+        bytes::Bytes::from_static(b"body"),
+    );
+    let trace = bytes::Bytes::from_static(b"trace");
+    table.set_queue_byte_limit(route.as_str().len() + request.body.len() + trace.len());
+    let mut queued = RpcQueuedRequest::from_request(
+        request.clone(),
+        7,
+        fitz_core::runtime::routing::session_inbox_address(family, 7),
+        Instant::now() + Duration::from_secs(30),
+    );
+    queued.trace_context = Some(trace.clone());
+
+    // Act
+    table.track_queued_for_family(family, request.correlation_id, queued);
+    let mut other = request.clone();
+    other.family_id = RouteFamily::new(2);
+
+    // Assert
+    assert!(!table.can_queue(&request, None));
+    assert!(table.can_queue(&other, Some(&trace)));
+    assert!(!table.can_queue(&other, Some(&bytes::Bytes::from_static(b"longer"))));
+}

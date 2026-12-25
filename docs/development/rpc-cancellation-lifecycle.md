@@ -148,7 +148,7 @@ pending table. The way the call ends decides when that happens:
 | The deadline passes | Canceled, reason 4 | Released at once |
 | A response cannot reach the caller, or arrives out of sequence | Canceled, reason 3 | Released at once |
 | The request cannot be delivered to the worker | Released at once | Released at once |
-| The worker's outbound queue is full | Released at once; the call waits for a worker | Released at once; the call waits for a worker |
+| The worker's outbound queue is full | Released at once. The call waits if there is room, otherwise it gets 6005. | Released at once. The call waits if there is room, otherwise it gets 6005. |
 | The worker unregisters the route | Released at once, unless already canceled | Released at once |
 | The worker session ends | Released by session cleanup | Released by session cleanup |
 

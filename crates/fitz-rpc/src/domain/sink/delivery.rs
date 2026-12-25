@@ -28,7 +28,7 @@ struct RejectionSpec {
     reason: &'static str,
 }
 
-const REJECTION_SPECS: [RejectionSpec; 6] = [
+const REJECTION_SPECS: [RejectionSpec; 7] = [
     RejectionSpec {
         metric: "rpc_requests_rejected_duplicate_correlation_total",
         error_code: crate::wire::error_codes::rpc::ERR_RPC_DUPLICATE_CORRELATION,
@@ -65,6 +65,12 @@ const REJECTION_SPECS: [RejectionSpec; 6] = [
         message: RPC_REQUEST_TOO_LARGE_ERROR,
         reason: "worker delivery exceeds the message size limit",
     },
+    RejectionSpec {
+        metric: "rpc_requests_rejected_backpressure_total",
+        error_code: crate::wire::error_codes::rpc::ERR_BUSY,
+        message: RPC_BACKPRESSURE_ERROR,
+        reason: "waiting calls exceed the family byte limit",
+    },
 ];
 
 /// Aggregate name the admin `backpressure_rejects_total` field reads.
@@ -88,13 +94,6 @@ impl RpcFamilyRuntime<'_> {
         {
             return self.reject_with_spec(envelope, meta, &req, RpcRequestRejection::TooLarge);
         }
-        let trace_context = envelope.trace_context().map(|value| {
-            let key = super::state_model::RpcCorrelationKey {
-                family: meta.route_family,
-                correlation_id: req.correlation_id,
-            };
-            (key, value.clone())
-        });
         let caller_inbox_addr = envelope
             .source()
             .cloned()
@@ -127,18 +126,9 @@ impl RpcFamilyRuntime<'_> {
             route_pending_capacity,
             self.core.global_pending_capacity,
             Some(global_pending_count.as_ref()),
+            envelope.trace_context(),
         );
         let state_hold_us = state_hold_start.map_or(0, Self::elapsed_micros_u64);
-        // A rejected duplicate must not replace the live request's context.
-        if let (Some((key, value)), false) = (
-            trace_context,
-            matches!(
-                dispatch,
-                super::state_model::RpcRequestDispatch::Rejected { .. }
-            ),
-        ) {
-            state.pending.set_trace_context(&key, &value);
-        }
 
         self.observe_request_state_metrics(0, state_wait_us, state_hold_us, 0);
 
@@ -295,8 +285,18 @@ impl RpcFamilyRuntime<'_> {
                 _,
                 DeliveryError::MailboxFull { .. } | DeliveryError::HighLaneFull { .. },
             )) => {
-                let held = self.hold_refused_call(&req, worker.session_id);
-                debug_assert!(held, "the caller of a new call waits for it");
+                if !self.hold_refused_call(&req, worker.session_id) {
+                    self.remove_pending_request_for_family(meta.route_family, &req.correlation_id);
+                    // Releasing the slot clears the full mark. Keep this worker
+                    // out of rotation until a retry or another call finishes.
+                    self.core.state.registrations.mark_full(worker.session_id);
+                    return self.reject_with_spec(
+                        envelope,
+                        meta,
+                        &req,
+                        RpcRequestRejection::QueueBytesFull,
+                    );
+                }
                 let live_request_count = self.core.state.live_request_count();
                 self.accept_queued_request(
                     envelope,
@@ -341,11 +341,11 @@ impl RpcFamilyRuntime<'_> {
     }
 
     /// Lets a call wait whose worker has a full outgoing queue. Returns `false` if
-    /// no caller waits for it any more.
+    /// no caller waits for it any more or the family has no space for it.
     fn hold_refused_call(&mut self, req: &RpcRequest, worker_session_id: u64) -> bool {
+        self.counter_inc(crate::domain::metrics::METRIC_WORKER_QUEUE_FULL_TOTAL);
         let held = self.core.state.hold_refused_call(req, worker_session_id);
         if held {
-            self.counter_inc(crate::domain::metrics::METRIC_WORKER_QUEUE_FULL_TOTAL);
             tracing::debug!(
                 domain = "rpc",
                 correlation_id = %req.correlation_id,

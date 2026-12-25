@@ -172,6 +172,22 @@ pub(in crate::domain::sink) struct RpcQueuedRequest {
 }
 
 impl RpcQueuedRequest {
+    /// Variable-length data kept until the call goes to a worker or ends.
+    pub(super) fn retained_bytes(
+        request: &crate::domain::RpcRequest,
+        trace_context: Option<&bytes::Bytes>,
+    ) -> usize {
+        request
+            .body
+            .len()
+            .saturating_add(request.route.as_str().len())
+            .saturating_add(trace_context.map_or(0, bytes::Bytes::len))
+    }
+
+    pub(super) fn bytes(&self) -> usize {
+        Self::retained_bytes(&self.request, self.trace_context.as_ref())
+    }
+
     /// Arrival of the call, unless ingress has already counted its end.
     pub(in crate::domain::sink) fn uncounted_since(&self) -> Option<Instant> {
         (!self.answered_by_ingress).then_some(self.submitted_at_instant)
@@ -322,6 +338,7 @@ pub(in crate::domain::sink) enum RpcRequestRejection {
     RouteCapacityFull,
     Expired,
     TooLarge,
+    QueueBytesFull,
 }
 
 pub(in crate::domain::sink) enum RpcRequestDispatch {

@@ -6,7 +6,8 @@ use crate::domain::protocol::RpcRequest;
 impl RpcState {
     /// Takes a call back that `worker_session_id` had no room for. It waits at the
     /// front of its route's queue as if that worker had no credit. Returns `false`
-    /// if no caller waits for it any more, and then changes nothing.
+    /// if there is no caller or the call cannot fit. The caller of this method
+    /// then removes the pending call and releases its worker credit.
     pub(in crate::domain::sink) fn hold_refused_call(
         &mut self,
         request: &RpcRequest,
@@ -18,13 +19,18 @@ impl RpcState {
             family,
             correlation_id,
         };
-        let caller = self
-            .pending
-            .pending_for_key(&key)
-            .and_then(|pending| pending.dispatch_info.caller_inbox_addr.clone());
-        let Some(caller_inbox_addr) = caller else {
+        let Some(pending) = self.pending.pending_for_key(&key) else {
             return false;
         };
+        let Some(caller_inbox_addr) = pending.dispatch_info.caller_inbox_addr.clone() else {
+            return false;
+        };
+        if !self
+            .pending
+            .can_queue(request, pending.dispatch_info.trace_context.as_ref())
+        {
+            return false;
+        }
         let pending = self.pending.remove(&key).expect("found above");
         let call = pending.dispatch_info;
         self.ensure_route_state_for_family(family, &request.route)
