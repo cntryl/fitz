@@ -147,30 +147,36 @@ fn should_classify_queue_backlog_growth() {
 }
 
 #[test]
-fn should_classify_queue_dead_letter_pressure_with_transition_counts() {
+fn should_classify_queue_dead_letter_pressure_for_the_affected_queue() {
     // Arrange
     let now = Utc::now();
-    let queues = vec![QueueInfo {
-        family: 1,
-        realm: "prod".to_string(),
-        area: "jobs".to_string(),
-        resource: "worker".to_string(),
-        subscriptions_active: 0,
-        messages_ready: 0,
-        messages_delayed: 0,
-        messages_inflight: 0,
-        messages_dead_lettered: 2,
-        messages_total: 2,
-        oldest_message_age_seconds: 0,
-        oldest_backlog_age_seconds: 0,
-        backlog_age_buckets: QueueAgeBuckets::default(),
-        delay_age_buckets: QueueAgeBuckets::default(),
-        enqueue_success_total: 0,
-        complete_success_total: 0,
-        in_rate_per_second: 0.0,
-        out_rate_per_second: 0.0,
-        status: "backlogged".to_string(),
-    }];
+    let queues = [
+        QueueInfo {
+            family: 1,
+            realm: "prod".to_string(),
+            area: "jobs".to_string(),
+            resource: "worker".to_string(),
+            subscriptions_active: 0,
+            messages_ready: 0,
+            messages_delayed: 0,
+            messages_inflight: 0,
+            messages_dead_lettered: 2,
+            messages_total: 2,
+            oldest_message_age_seconds: 0,
+            oldest_backlog_age_seconds: 0,
+            backlog_age_buckets: QueueAgeBuckets::default(),
+            delay_age_buckets: QueueAgeBuckets::default(),
+            enqueue_success_total: 0,
+            complete_success_total: 0,
+            in_rate_per_second: 0.0,
+            out_rate_per_second: 0.0,
+            status: "backlogged".to_string(),
+        },
+        QueueInfo {
+            family: 2,
+            ..queue_with_scheduled_messages()
+        },
+    ];
     let dead_letters = vec![QueueDeadLetter {
         message_id: 42,
         family: 1,
@@ -183,7 +189,7 @@ fn should_classify_queue_dead_letter_pressure_with_transition_counts() {
     }];
 
     // Act
-    let analysis = analyze_queue(&queues, &[], &dead_letters, 7, 2, now);
+    let analysis = analyze_queue(&queues, &[], &dead_letters, now);
     let hotspot = analysis.hotspots.first().expect("queue hotspot");
 
     // Assert
@@ -195,18 +201,16 @@ fn should_classify_queue_dead_letter_pressure_with_transition_counts() {
         hotspot.hotspot.snapshot.diagnosis_label(),
         DiagnosisLabel::DeadLetterPressure
     );
-    assert!(hotspot
-        .hotspot
-        .snapshot
-        .explanation_hints
-        .iter()
-        .any(|hint| hint.contains("dead-letter transition")));
-    assert!(hotspot
-        .hotspot
-        .snapshot
-        .explanation_hints
-        .iter()
-        .any(|hint| hint.contains("queue complete rejection")));
+    assert_eq!(hotspot.hotspot.dead_letters, Some(2));
+    let other = &analysis.hotspots[1].hotspot;
+    assert_eq!(other.family, Some(2));
+    assert_eq!(other.dead_letters, Some(0));
+    for scored in &analysis.hotspots {
+        let hints = &scored.hotspot.snapshot.explanation_hints;
+        assert!(!hints
+            .iter()
+            .any(|hint| hint.contains("transition") || hint.contains("rejection")));
+    }
 }
 
 #[test]
@@ -865,7 +869,7 @@ fn should_not_list_scheduled_messages_as_a_starved_hotspot() {
     let queues = [queue_with_scheduled_messages()];
 
     // Act
-    let analysis = analyze_queue(&queues, &[], &[], 0, 0, Utc::now());
+    let analysis = analyze_queue(&queues, &[], &[], Utc::now());
 
     // Assert
     let starved = analysis
