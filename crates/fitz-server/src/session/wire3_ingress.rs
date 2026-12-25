@@ -40,6 +40,15 @@ impl Session {
                 reason: "queue message TTL capability was not negotiated",
             });
         }
+        if decoded.fields.commit_write_count.is_some()
+            && !self.supports_capability(crate::protocol::wire3::COMMIT_WRITE_COUNT_CAPABILITY_ID)
+        {
+            return Err(SessionError::Unsupported {
+                message_type: header.message_type,
+                correlation: header.correlation,
+                reason: "COMMIT write count capability was not negotiated",
+            });
+        }
         if header.message_type == crate::protocol::wire3::extensions::CONNECT_MESSAGE_TYPE
             && !header.flags.is_extensions_present()
             && wire_payload.get(..4).is_some_and(|version_range| {

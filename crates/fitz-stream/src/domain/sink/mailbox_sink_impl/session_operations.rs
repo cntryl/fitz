@@ -7,7 +7,7 @@ use super::{
 };
 use crate::domain::sink::model::{StreamCommitOutcome, WatermarkCommit};
 use crate::domain::store::EventPayload;
-use crate::domain::StreamMessage;
+use crate::domain::{StreamClientError, StreamClientErrorKind, StreamMessage};
 
 fn requested_family(message: &StreamMessage) -> Option<RouteFamily> {
     match message {
@@ -44,6 +44,7 @@ impl super::super::model::StreamFamilyRuntime {
         meta: fitz_core::runtime::ClientFrameMeta,
         request_started: Option<std::time::Instant>,
         stream_msg: crate::domain::protocol::StreamMessage,
+        expected_write_count: Option<u64>,
     ) {
         if requested_family(&stream_msg).is_some_and(|family| family != meta.route_family) {
             let response = StreamFamilyState::stream_error_response("route family mismatch");
@@ -85,10 +86,20 @@ impl super::super::model::StreamFamilyRuntime {
                 envelope.trace_context().cloned(),
             ),
             StreamMessage::Commit { session_id, mode } => {
-                if self.try_stage_commit(envelope, meta, request_started, session_id, mode) {
-                    return;
+                // Check before either path can take the batch, including a
+                // group commit that falls back to a direct commit.
+                let mismatch = expected_write_count.and_then(|expected| {
+                    self.core.write_count_mismatch(meta, session_id, expected)
+                });
+                if let Some(error) = mismatch {
+                    self.flush_staged_commits();
+                    (StreamFamilyState::stream_error_response(error), false)
+                } else {
+                    if self.try_stage_commit(envelope, meta, request_started, session_id, mode) {
+                        return;
+                    }
+                    self.handle_commit_operation(meta, session_id, mode)
                 }
-                self.handle_commit_operation(meta, session_id, mode)
             }
             StreamMessage::Rollback { session_id } => {
                 self.core.handle_rollback_operation(meta, session_id)
@@ -276,6 +287,23 @@ impl StreamFamilyState {
     ) -> Option<StreamSessionOwner> {
         self.session_owners
             .for_owner(stream_session_id, owner_session_id, family_id)
+    }
+
+    fn write_count_mismatch(
+        &mut self,
+        meta: fitz_core::runtime::ClientFrameMeta,
+        session_id: u64,
+        expected: u64,
+    ) -> Option<StreamClientError> {
+        let owner = self.session_owner_for(meta.session_id, meta.route_family, session_id)?;
+        let actor = self.actors.get(&owner.key)?;
+        let accepted = actor.staged_write_count(meta.session_id, session_id)?;
+        (accepted != expected).then(|| {
+            StreamClientError::new(
+                StreamClientErrorKind::WriteCountMismatch,
+                format!("COMMIT expected {expected} writes but accepted {accepted}"),
+            )
+        })
     }
 
     fn handle_append_operation(

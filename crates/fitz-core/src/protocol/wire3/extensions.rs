@@ -12,6 +12,8 @@ pub const CONNECT_MESSAGE_TYPE: u16 = 1;
 pub const HELLO_MESSAGE_TYPE: u16 = 2;
 pub const CAPABILITY_IDS_FIELD_ID: u16 = 1;
 pub const QUEUE_TTL_HOURS_FIELD_ID: u16 = 1;
+/// Expected writes on KV and Stream COMMIT, after the optional trace context.
+pub const COMMIT_WRITE_COUNT_FIELD_ID: u16 = 2;
 /// `trace_context` on ENQUEUE, where field 1 is the TTL.
 pub const ENQUEUE_TRACE_CONTEXT_FIELD_ID: u16 = 2;
 /// `trace_context` on every other request and on live deliveries.
@@ -47,6 +49,7 @@ pub enum ExtensionError {
     FieldTooLarge,
     PayloadTooLarge,
     InvalidQueueTtl,
+    InvalidCommitWriteCount,
     InvalidRegistrationLimits,
 }
 
@@ -74,6 +77,7 @@ impl fmt::Display for ExtensionError {
             Self::FieldTooLarge => "extension field exceeds the u32 length field",
             Self::PayloadTooLarge => "complete payload exceeds the u32 length field",
             Self::InvalidQueueTtl => "queue TTL must be a positive u32 hour count",
+            Self::InvalidCommitWriteCount => "COMMIT write count must be exactly 8 bytes",
             Self::InvalidRegistrationLimits => "registration limits must be exactly 24 bytes",
         };
         f.write_str(message)
@@ -92,6 +96,7 @@ pub struct CorePayloadRange {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct KnownFields {
     pub queue_ttl_hours: Option<std::num::NonZeroU32>,
+    pub commit_write_count: Option<u64>,
 }
 
 impl KnownFields {
@@ -99,6 +104,7 @@ impl KnownFields {
     pub const fn none() -> Self {
         Self {
             queue_ttl_hours: None,
+            commit_write_count: None,
         }
     }
 }
@@ -380,6 +386,12 @@ impl<'a> Accepted<'a> {
             }
             self.fields.queue_ttl_hours = Some(queue_ttl_hours(value)?);
         }
+        if is_commit_write_count_field(direction, message_type, field_id) {
+            if self.fields.commit_write_count.is_some() {
+                return Err(ExtensionError::KnownSingletonRepeated);
+            }
+            self.fields.commit_write_count = Some(commit_write_count(value)?);
+        }
         if is_registration_limits_field(direction, message_type, field_id) {
             if self.registration_limits.is_some() {
                 return Err(ExtensionError::KnownSingletonRepeated);
@@ -397,6 +409,23 @@ fn is_queue_ttl_field(direction: ExtensionDirection, message_type: u16, field_id
     direction == ExtensionDirection::ClientToBroker
         && message_type == 200
         && field_id == QUEUE_TTL_HOURS_FIELD_ID
+}
+
+fn is_commit_write_count_field(
+    direction: ExtensionDirection,
+    message_type: u16,
+    field_id: u16,
+) -> bool {
+    direction == ExtensionDirection::ClientToBroker
+        && matches!(message_type, 101 | 602)
+        && field_id == COMMIT_WRITE_COUNT_FIELD_ID
+}
+
+fn commit_write_count(value: &[u8]) -> Result<u64, ExtensionError> {
+    let bytes = value
+        .try_into()
+        .map_err(|_| ExtensionError::InvalidCommitWriteCount)?;
+    Ok(u64::from_be_bytes(bytes))
 }
 
 fn is_request_trace_context_field(
@@ -473,6 +502,9 @@ pub fn encode_payload<'a>(
         }
         if is_queue_ttl_field(direction, message_type, field.field_id) {
             queue_ttl_hours(field.value)?;
+        }
+        if is_commit_write_count_field(direction, message_type, field.field_id) {
+            commit_write_count(field.value)?;
         }
         if is_registration_limits_field(direction, message_type, field.field_id) {
             RegistrationLimits::decode(field.value)?;

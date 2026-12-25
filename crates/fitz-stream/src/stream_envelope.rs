@@ -25,6 +25,8 @@ pub fn build_envelope(
     Envelope::from_route(
         source,
         destination,
-        crate::StreamClientRequest::new(meta, parsed).with_next_seq(stream_gap_seq),
+        crate::StreamClientRequest::new(meta, parsed)
+            .with_next_seq(stream_gap_seq)
+            .with_expected_write_count(ctx.extensions.commit_write_count),
     )
 }

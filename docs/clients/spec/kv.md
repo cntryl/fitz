@@ -449,15 +449,26 @@ arrival of the client's next request.
 ##### COMMIT After a Refused Write
 
 Send COMMIT only after every write of the transaction was answered with success.
-A refused write does not stop COMMIT, which applies the accepted writes and
-answers success. A client that sends COMMIT without waiting for those answers can
-therefore commit a part of its transaction, for example when one PUT was answered
-with BUSY.
+Without a write count, COMMIT can succeed with only the accepted writes.
+For example, if the broker answers BUSY to the first of two pipelined PUTs,
+a COMMIT can apply just the second one.
+
+With [capability 6](extension-registry.md#commit_write_count), a client can
+put the intended number of writes in COMMIT extension field 2 as a big-endian
+u64. Count each PUT, INSERT, DELETE and DELETE_RANGE once, including repeated
+writes to the same key and deletes that remove nothing. Reads do not count.
+Zero is valid, including for a read-only transaction.
+
+The broker counts only successful writes. If either count is larger, COMMIT
+answers `1059` (WRITE_COUNT_MISMATCH, NOT_APPLIED) before storage admission.
+The transaction stays open under the usual idle limit. Roll it back or resolve
+the missing writes before committing. In the two-PUT example, a count of two
+prevents the partial commit.
 
 ##### Waiting COMMIT
 
-COMMIT ends the transaction whatever it answers, and no later request can use
-its `tx_id`. While storage has no memory for the writes, the broker keeps the
+Once COMMIT takes the transaction for storage admission, no later request can
+use its `tx_id`. While storage has no memory for the writes, the broker keeps the
 COMMIT waiting for up to 30 seconds. It serves other requests meanwhile, so
 their answers can arrive first. The transaction keeps its lock during that
 time, and a disconnect discards it.
@@ -588,6 +599,7 @@ still maintains live session-scoped transaction state keyed by `tx_id`.
 - 1005 = ERR_BUSY (retryable)
 - 1007 = ERR_TIMEOUT (accepted, outcome indeterminate)
 - 1058 = ERR_READ_RESPONSE_TOO_LARGE
+- 1059 = ERR_WRITE_COUNT_MISMATCH (the transaction stays open)
 
 `ERR_BAD_REQUEST` answers a malformed body, such as one with trailing bytes, an unknown persistence value, or a reserved SCAN option bit. A malformed [BEGIN](#begin-request) receives no error code, whatever is wrong with it: the broker closes the connection.
 

@@ -92,7 +92,13 @@ impl super::super::model::StreamFamilyRuntime {
                 Ok(())
             }
             StreamClientFrame::Op(stream_msg) => {
-                self.handle_actor_operation_frame(envelope, meta, request_started, stream_msg);
+                self.handle_actor_operation_frame(
+                    envelope,
+                    meta,
+                    request_started,
+                    stream_msg,
+                    request.expected_write_count,
+                );
                 Ok(())
             }
         }
@@ -190,7 +196,10 @@ impl StreamFamilyState {
                 fitz_core::session::SessionId(frame_ctx.session_id),
                 subscriber,
             );
-            Some(StreamClientRequest::new(meta, parsed))
+            Some(
+                StreamClientRequest::new(meta, parsed)
+                    .with_expected_write_count(frame_ctx.extensions.commit_write_count),
+            )
         }
 
         #[cfg(not(test))]

@@ -20,6 +20,8 @@ skipped after bounds validation and are not copied or retained.
 | Client → broker | ENQUEUE (200) | 1 | `ttl_hours` | Positive `[u32 BE]`, exactly 4 bytes | Optional; absent uses `FITZ_QUEUE_MESSAGE_TTL` | No | 1 | Active |
 | Client → broker | ENQUEUE (200) | 2 | `trace_context` | `[string traceparent][string tracestate]`, at most 1,024 bytes | Optional; absent starts a new trace | No | 5 | Active |
 | Client → broker | Every other request (not CONNECT, not ENQUEUE) | 1 | `trace_context` | `[string traceparent][string tracestate]`, at most 1,024 bytes | Optional; absent starts a new trace | No | 5 | Active |
+| Client → broker | KV COMMIT (101) | 2 | `write_count` | Exactly 8 bytes, `[u64 BE]` | Optional. Omission commits the accepted writes | No | 6 | Active |
+| Client → broker | Stream COMMIT (602) | 2 | `write_count` | Exactly 8 bytes, `[u64 BE]` | Optional. Omission commits the accepted events | No | 6 | Active |
 | Broker → client | NOTIFY (504) | 1 | `trace_context` | `[string traceparent][string tracestate]`, as the publisher sent it | Present only if the publisher sent it and this session negotiated 5 | No | 5 | Active |
 | Broker → client | REQUEST (302) delivered to a worker | 1 | `trace_context` | `[string traceparent][string tracestate]`, as the caller sent it | Present only if the caller sent it and this session negotiated 5 | No | 5 | Active |
 | Broker → client | Queue RESERVE (202) response | 1 | `trace_contexts` | `[u32 BE count]`, then `count` × `[u32 BE item_index][trace_context]` | Present only if a returned message has a trace context, there is room for it, and this session negotiated 5 | No | 5 | Active |
@@ -28,7 +30,7 @@ skipped after bounds validation and are not copied or retained.
 
 Capability IDs are nonzero and strictly ascending within the field. The active
 set is the intersection of both peers' advertised sets. Unknown capability
-IDs are ignored. The broker advertises IDs `1`, `2`, `3`, `4`, and `5`. The legacy `client_caps` and `broker_caps` fields in
+IDs are ignored. The broker advertises IDs `1` through `6`. The legacy `client_caps` and `broker_caps` fields in
 the handshake core remain zero and are not aliases for these lists.
 
 ## Assigned capabilities
@@ -40,6 +42,7 @@ the handshake core remain zero and are not aliases for these lists.
 | 3 | `kv_get_batch` | Client may send GET_BATCH (113), which reads a bounded batch from one family snapshot. |
 | 4 | `stream_gap_sequence` | Stream NOTIFY JSON includes additive `seq`; when negotiated, successful SUBSCRIBE (607) appends the selector's next sequence as a trailing u64. |
 | 5 | `trace_context` | Active only when both peers advertise it. Requests may carry the caller's W3C trace context, and Notice, RPC, Queue and Stream deliveries carry it to sessions that negotiated it. |
+| 6 | `commit_write_count` | A COMMIT carrying `write_count` requires exactly that many accepted writes. |
 
 `registration_limits` has no capability dependency. Its components report the
 configured per-session total for each non-Stream domain (KV, Queue, RPC,
@@ -58,6 +61,22 @@ apply independently of negotiated capabilities. Behavior tests live in
 `tests/queue_delivery_controls.rs`, the Queue actor retention/NACK tests, and
 the Wire 3 extension and session capability tests. Shared byte vectors are
 in `tests/fixtures/golden/wire3_vectors.txt`.
+
+## `commit_write_count`
+
+A client that requires the count check MUST advertise capability 6 in CONNECT
+and confirm it in HELLO before sending a counted COMMIT. An older broker skips
+unknown fields and could commit a partial batch. A broker that recognizes the
+field rejects its use without negotiation with protocol error `0010` (UNSUPPORTED).
+A repeated field or a value of any length other than eight bytes is malformed
+and closes the connection before dispatch.
+
+Field 2 can accompany trace context in field 1. It counts the intended writes
+in this transaction or append session, including any write the broker refused.
+The broker compares it with the number of successful [KV writes](kv.md#commit-after-a-refused-write)
+or [Stream appends](stream.md#commit-request) before submitting the batch.
+A mismatch applies nothing and leaves the transaction or session open.
+The count checks quantity only. Clients still need to check each write response.
 
 ## `trace_context`
 

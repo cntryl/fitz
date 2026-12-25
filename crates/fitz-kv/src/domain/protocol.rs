@@ -213,6 +213,7 @@ pub struct KvClientRequest {
     /// When the broker received the request. Time that it then waits in the
     /// broker does not make its transaction idle.
     pub received_at: std::time::Instant,
+    pub(crate) expected_write_count: Option<u64>,
 }
 
 impl KvClientRequest {
@@ -226,7 +227,13 @@ impl KvClientRequest {
             meta,
             frame,
             received_at,
+            expected_write_count: None,
         }
+    }
+
+    pub(crate) fn with_expected_write_count(mut self, count: Option<u64>) -> Self {
+        self.expected_write_count = count;
+        self
     }
 }
 
@@ -428,6 +435,9 @@ pub enum KvError {
     /// A mutation was attempted in a read-only transaction.
     ReadOnlyWrite,
 
+    /// COMMIT left the transaction open because the accepted write count differed.
+    WriteCountMismatch { expected: u64, accepted: u64 },
+
     /// Transaction conflict or abort (retryable)
     Conflict(String),
 
@@ -488,6 +498,12 @@ impl std::fmt::Display for KvError {
             KvError::Timeout(msg) => write!(f, "Backend operation timed out: {msg}"),
             KvError::BackendError(msg) => write!(f, "Backend error: {msg}"),
             KvError::OutcomeUnknown(error) => error.fmt(f),
+            KvError::WriteCountMismatch { expected, accepted } => {
+                write!(
+                    f,
+                    "COMMIT expected {expected} writes but accepted {accepted}"
+                )
+            }
             KvError::ReadResponseTooLarge => {
                 write!(f, "KV row does not fit the negotiated message size")
             }

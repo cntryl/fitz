@@ -146,11 +146,18 @@ durability contract.
 - **Buffered (mode=0)**: COMMIT uses the broker's buffered write policy. Best-effort durability until the buffered write is persisted.
 
 **COMMIT after a refused APPEND:** Send COMMIT only after every APPEND of the
-session was answered with success. A refused APPEND does not stop COMMIT, which
-stores the events accepted before it and answers success. The APPENDs sent after
-it answer `2050`, because their `expected_offset` no longer matches, so the
-stored events have no gap, but the end of the batch is missing. If no APPEND was
-accepted, COMMIT answers `2008`.
+session was answered with success. Without a write count, COMMIT can succeed
+with just the accepted prefix. APPENDs after a refusal can also fail with
+`2050` because their offsets skip the missing event. If no APPEND was accepted,
+COMMIT answers `2008`.
+
+With [capability 6](extension-registry.md#commit_write_count), a client can
+put the intended number of APPENDs in COMMIT extension field 2 as a big-endian
+u64. The broker compares the count with the number of staged events before
+either Buffered or Sync COMMIT can store them. If the counts differ, COMMIT
+answers `2058` (WRITE_COUNT_MISMATCH, NOT_APPLIED). The append session stays
+open for ROLLBACK or further APPENDs. A matching count of zero still gives
+the empty-batch error `2008`.
 
 #### ROLLBACK Request
 
@@ -488,6 +495,7 @@ code from message wording.
 - 2006 = ERR_BACKEND_ERROR
 - 2007 = ERR_TIMEOUT (accepted, outcome indeterminate)
 - 2057 = ERR_READ_RESPONSE_TOO_LARGE (a single record's wire-encoded size alone exceeds `max_message_bytes` from HELLO and can never be returned by any READ call at that offset; this is distinct from `max_bytes` pagination, which stops a page early instead of failing)
+- 2058 = ERR_WRITE_COUNT_MISMATCH (the append session stays open)
 - 2005 = ERR_BUSY (retryable)
 
 `ERR_BUSY` means the domain mailbox was full and the request was never accepted. Nothing applied, so re-sending after a backoff is safe. `ERR_BACKEND_ERROR` and `ERR_TIMEOUT` have indeterminate effects; retry only when the operation is idempotent or after verifying its outcome. `ERR_TIMEOUT` retains the accepted operation's deadline failure class. To verify a COMMIT or DROP, use READ, LAST or GET_METADATA: the broker settles the earlier write before it serves them, so a success shows the final outcome, and they fail while storage cannot tell. A COMMIT retried in the same session never stores its events twice: it answers 2050 if the first one was applied.

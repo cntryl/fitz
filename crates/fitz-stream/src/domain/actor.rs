@@ -109,6 +109,20 @@ impl StreamActor {
         })
     }
 
+    pub(crate) fn staged_write_count(
+        &self,
+        owner_session_id: u64,
+        stream_session_id: u64,
+    ) -> Option<u64> {
+        self.active_session
+            .as_ref()
+            .filter(|session| {
+                session.owner_session_id == owner_session_id
+                    && session.stream_session_id == stream_session_id
+            })
+            .map(|session| session.staged_events.len() as u64)
+    }
+
     pub fn has_active_session(&self) -> bool {
         self.active_session.is_some()
     }

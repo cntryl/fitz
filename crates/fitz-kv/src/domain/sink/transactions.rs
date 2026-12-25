@@ -14,6 +14,7 @@ impl KvFamilyRuntime<'_> {
         reply: KvReply,
         received_at: Instant,
         message: KvMessage,
+        expected_write_count: Option<u64>,
     ) -> Result<(), DeliveryError> {
         let session_id = reply.meta.session_id;
         if !matches!(
@@ -34,7 +35,7 @@ impl KvFamilyRuntime<'_> {
                 persistence,
             } => {
                 let actor = self.actor_for_session(session_id, "commit");
-                match actor.take_for_commit(tx_id, &scope, persistence) {
+                match actor.take_for_commit(tx_id, &scope, persistence, expected_write_count) {
                     Ok((commit, tx)) => {
                         return self.commit_or_park(envelope, reply, tx_id, commit, tx);
                     }

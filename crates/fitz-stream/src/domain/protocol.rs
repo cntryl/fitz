@@ -371,6 +371,7 @@ pub struct StreamClientRequest {
     pub meta: ClientFrameMeta,
     pub frame: Result<StreamClientFrame, String>,
     pub(crate) include_next_seq: bool,
+    pub(crate) expected_write_count: Option<u64>,
 }
 
 impl StreamClientRequest {
@@ -379,7 +380,13 @@ impl StreamClientRequest {
             meta,
             frame,
             include_next_seq: false,
+            expected_write_count: None,
         }
+    }
+
+    pub(crate) fn with_expected_write_count(mut self, count: Option<u64>) -> Self {
+        self.expected_write_count = count;
+        self
     }
 
     pub(crate) fn with_next_seq(mut self, include_next_seq: bool) -> Self {
@@ -652,6 +659,7 @@ pub enum StreamClientErrorKind {
     FilterInvalidPayload,
     InvalidSubscriptionPattern,
     ReadResponseTooLarge,
+    WriteCountMismatch,
     BadRequest,
     /// Any failure the domain cannot attribute to a client condition. It is
     /// fatal for the request and says nothing about whether it took effect.

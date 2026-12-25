@@ -48,7 +48,10 @@ impl KvFamilyRuntime<'_> {
                 subscriber,
             );
             let received_at = envelope.queued_at().unwrap_or_else(std::time::Instant::now);
-            Some(KvClientRequest::new(meta, parsed, received_at))
+            Some(
+                KvClientRequest::new(meta, parsed, received_at)
+                    .with_expected_write_count(frame_ctx.extensions.commit_write_count),
+            )
         }
 
         #[cfg(not(test))]
