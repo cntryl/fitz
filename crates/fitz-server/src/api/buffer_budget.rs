@@ -185,8 +185,10 @@ impl Incoming {
 
 /// Attach the reservation to the domain envelope before the task can stop
 /// waiting for it. A queued response can outlive the ingress deadline.
-pub(super) fn hand_off(envelope: &mut fitz_core::runtime::Envelope) {
-    let _ = FORWARDING.try_with(|room| envelope.set_reply_room(room.clone()));
+pub(super) fn hand_off(message: u16, envelope: &mut fitz_core::runtime::Envelope) {
+    if message == 303 {
+        let _ = FORWARDING.try_with(|room| envelope.set_reply_room(room.clone()));
+    }
 }
 
 /// Additional space for the copy that goes to the caller. It is held from

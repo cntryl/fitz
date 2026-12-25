@@ -245,7 +245,7 @@ impl<Frame: Send> TcpHandler<Frame> {
                     );
                 }
                 Err(mpsc::error::TrySendError::Full(())) => {
-                    self.retry_send(frame, received_at).await?
+                    self.retry_send(frame, received_at).await?;
                 }
                 Err(mpsc::error::TrySendError::Closed(())) => {
                     return Err("runtime channel closed".to_string())

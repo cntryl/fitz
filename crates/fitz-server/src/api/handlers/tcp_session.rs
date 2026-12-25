@@ -177,13 +177,13 @@ fn spawn_tcp_frame_task(
             context.ingress.record_frame_received(context.session_id);
             let process = async {
                 let _busy = context.outbound_sink.begin_frame();
-                frame.frame.dispatch(|bytes| crate::api::session::process_bounded_session_frame_at(
+                crate::api::session::process_bounded_session_frame_at(
                     &mut session,
-                    bytes,
+                    frame.frame,
                     context.ingress.as_ref(),
                     frame.received_at,
                     &context.outbound_sink,
-                )).await
+                ).await
             };
             let frame_result = crate::api::ingress::within_connect_deadline(process, authenticated, context.connect_deadline, "fitz_handshake_timeouts_tcp_total").await?;
             if let Err(crate::session::SessionError::Unsupported {
