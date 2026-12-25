@@ -1,14 +1,10 @@
 //! How much memory cloud mode needs.
 //!
-//! With every flush, Midge also publishes its metadata to the cloud. For that it
-//! reserves up to 32 times the size of the metadata from a fifth of the memory
-//! budget, and the metadata can pass 1 MiB before Midge compacts it. When a budget
-//! has no room for that, flushes fail. Midge may then refuse all writes to a route
-//! family for minutes, or until the broker restarts with a larger budget.
+//! Long keys increase the cost of publishing metadata and reading file indexes.
+//! A budget that allows writes can still be too small to reload schedules.
 
-/// Enough for keys of ordinary length. The metadata also holds keys, so long ones
-/// need more in every domain: with keys of 16 KiB, Midge refused some flushes with
-/// this budget. `docs/operations/performance-tuning.md` lists measurements.
+/// Recommended starting point. `docs/operations/performance-tuning.md` lists
+/// measurements for different key lengths and file counts.
 pub const RECOMMENDED_CLOUD_MEMORY_BUDGET_BYTES: usize = 256 * 1024 * 1024;
 
 /// What an operator has to know when cloud storage opens with this budget.
@@ -17,7 +13,7 @@ pub fn cloud_memory_budget_warning(budget_bytes: usize) -> Option<String> {
     (budget_bytes < RECOMMENDED_CLOUD_MEMORY_BUDGET_BYTES).then(|| {
         format!(
             "The storage memory budget of {budget_bytes} bytes is small for cloud storage: \
-             flushes can fail, and storage can then refuse writes until the broker restarts. \
+             writes can stall, and loading schedules on restart can fail. \
              Set FITZ_STORAGE_MEMORY_BUDGET_BYTES to at least \
              {RECOMMENDED_CLOUD_MEMORY_BUDGET_BYTES}, or without it give the container twice that"
         )
@@ -75,5 +71,6 @@ mod tests {
             panic!("{warnings:?}");
         };
         assert!(warning.contains("FITZ_STORAGE_MEMORY_BUDGET_BYTES"));
+        assert!(warning.contains("restart"));
     }
 }

@@ -36,28 +36,24 @@ In cloud mode, give the engine at least 256 MiB. Set
 the container at least 512 MiB, because the default is half of the container's
 memory limit. The broker logs a warning at startup when the budget is smaller.
 
-With every flush, Midge also publishes its metadata to the cloud. For that it
-reserves up to 32 times the size of the metadata from a fifth of the budget. The
-metadata grows with each flush, with the number of data files and with the length
-of the keys, and can pass 1 MiB before Midge compacts it. If the reservation does
-not fit, flushes fail, and storage refuses writes with `Memory budget exceeded
-for CF N`, `column family N has no free L0 slot` or `pending memtable growth
-requires`. A pause can end on its own or last until a restart with a larger
-budget. KV, Queue, Stream and Schedule share the engine, so all of them are
-affected.
+Midge publishes metadata to the cloud with each flush and compaction. Since
+0.11.7, flushes have a separate allowance for this work. Midge sizes the
+reservation from the encoded metadata, the space needed to decode it and the
+changes to publish. A flush can now release its memory even when writes have
+filled the space available to them. Compaction still uses a fifth of the
+storage budget, up to 256 MiB.
 
-Midge 0.11.6 retries the metadata upload for a locally committed flush without
-writing its publication record again. A small budget can still leave too
-little room for a flush to finish. On restart, compaction can require more
-than the entire metadata pool. If write admission stays blocked and the log
-reports `owned metadata capture and decoder workspace requires` more bytes than
-the pool holds, raise `FITZ_STORAGE_MEMORY_BUDGET_BYTES` and restart. The 32 MiB
-run below needed a larger budget for recovery.
+Long keys and many files increase the space needed. If the reservation does
+not fit, storage can refuse writes with `Memory budget exceeded for CF N`,
+`column family N has no free L0 slot` or `pending memtable growth requires`.
+KV, Queue, Stream and Schedule share the engine. If writes stay blocked and
+the log reports a reservation larger than the available pool, raise
+`FITZ_STORAGE_MEMORY_BUDGET_BYTES` and restart.
 
 A start can need more memory than the run before it. To load its schedules,
-Schedule reads all their rows, and storage holds the index of every data file
-that is not compacted yet while it does. The index grows with the length of the
-routes, and the number of such files at a restart varies. If the budget is too
+Schedule reads all their rows. Storage holds the indexes of overlapping files
+while it merges the rows. Each index grows with the length of the routes, and
+the number of overlapping files at a restart varies. If the budget is too
 small, the start fails with `scan schedule rows failed: Resource limit: SST
 index requires …`. Raise `FITZ_STORAGE_MEMORY_BUDGET_BYTES` and start again; the
 stored schedules are intact. The restart measurements below depend on the
@@ -73,12 +69,12 @@ longer refuses schedule claims of this family`. Queue counts such commits in
 
 Long keys need more in every domain, because the metadata of each flush holds
 keys. A key contains the name that the client chose, such as the route of a
-schedule or the key of a KV entry. In a test against Midge alone, with 256 MiB and
-a flush after each row, 600 flushes with keys of 4 KiB passed. With keys of 16 KiB,
-the 74th was refused at first, and the 96th for the 400 seconds that the test
-waited. No budget has been measured to be enough for keys of that length.
+schedule or the key of a KV entry. In an earlier test against Midge alone, with
+256 MiB and a flush after each row, 600 flushes with keys of 4 KiB passed. With
+keys of 16 KiB, the 74th was refused at first, and the 96th for the 400 seconds
+that the test waited. These results predate the changes in 0.11.7.
 
-For schedules, 256 MiB was enough for 1,000 routes of 4 KiB, also for a restart.
+In these runs, 1,000 schedules with 4 KiB routes fired and reloaded at 256 MiB.
 These figures come from Midge's simulated cloud. All schedules were due every
 minute, at up to ten times the real pace, for four to fifteen minutes:
 
@@ -94,6 +90,9 @@ minute, at up to ten times the real pace, for four to fifteen minutes:
 | 1,000 | 4 KiB | 15,000 bytes | 256 MiB | 0.11.4 | yes | yes (5 to 9) |
 | 1,000 | 4 KiB | 15,000 bytes | 32 MiB | 0.11.6 | stopped after 2,352 acknowledgements | admission timed out (51) |
 | 1,000 | 4 KiB | 15,000 bytes | 256 MiB | 0.11.6 | 8,000 acknowledgements | yes (7) |
+| 1,000 | 4 KiB | 15,000 bytes | 32 MiB | 0.11.7 | 6,000 acknowledgements at normal speed | yes (29) |
+| 1,000 | 4 KiB | 15,000 bytes | 32 MiB | 0.11.7 | 8,000 acknowledgements at ten times normal speed | index too large (35) |
+| 1,000 | 4 KiB | 15,000 bytes | 256 MiB | 0.11.7 | 8,000 and 15,000 acknowledgements in separate runs | yes (7 each) |
 
 The two 0.11.6 runs in the table used the Schedule domain directly with its
 clock running at ten times the normal rate. At 32 MiB, acknowledgements
@@ -104,6 +103,14 @@ a fresh store reopened with all 1,000 schedules and no pending claims.
 
 A separate 32 MiB run at the normal rate stopped at 2,384 acknowledgements.
 Both 32 MiB runs logged the recommendation to raise the storage budget.
+
+The 0.11.7 runs also used the Schedule domain directly. At 32 MiB, the normal
+run saw 18 failed acknowledgement attempts and the accelerated run saw 32.
+Both finished with no pending claims and shut down cleanly. In the accelerated
+run, storage accepted writes after restart, but the indexes did not fit during
+Schedule startup. At 1 GiB the same store loaded all 1,000 schedules and 8,000
+acknowledgements. Both 256 MiB runs used the accelerated clock and had no
+failed acknowledgements.
 
 If a start fails with `scan schedule rows failed: Resource limit: SST index
 requires`, start again with a larger budget. No data is lost. Whether it fails

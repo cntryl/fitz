@@ -81,6 +81,7 @@ fn should_keep_a_bounded_number_of_vacated_places() {
 
     // Assert
     assert_eq!(cursor.vacated.len(), MAX_VACATED_PLACES);
+    assert!(cursor.vacated.capacity() <= MAX_VACATED_PLACES);
 }
 
 proptest! {
