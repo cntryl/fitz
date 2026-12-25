@@ -448,8 +448,8 @@ arrival of the client's next request.
 
 ##### COMMIT After a Refused Write
 
-Send COMMIT only after every write of the transaction was answered with success.
-Without a write count, COMMIT can succeed with only the accepted writes.
+Without a write count, send COMMIT only after every write of the transaction
+was answered with success. COMMIT can otherwise succeed with only the accepted writes.
 For example, if the broker answers BUSY to the first of two pipelined PUTs,
 a COMMIT can apply just the second one.
 
@@ -459,7 +459,7 @@ u64. Count each PUT, INSERT, DELETE and DELETE_RANGE once, including repeated
 writes to the same key and deletes that remove nothing. Reads do not count.
 Zero is valid, including for a read-only transaction.
 
-The broker counts only successful writes. If either count is larger, COMMIT
+The broker counts only successful writes. If the counts differ, COMMIT
 answers `1059` (WRITE_COUNT_MISMATCH, NOT_APPLIED) before storage admission.
 The transaction stays open under the usual idle limit. Roll it back or resolve
 the missing writes before committing. In the two-PUT example, a count of two

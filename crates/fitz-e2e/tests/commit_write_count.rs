@@ -136,10 +136,10 @@ async fn should_count_successful_kv_writes_to_the_same_key_once_per_request() {
     success(&mut client, &build_kv_get(tx, KV, b"key")).await;
 
     // Act
-    let commit = build_kv_commit(tx, KV, 0);
-    let too_few = request(&mut client, &with_write_count(&commit, 1)).await;
-    let too_many = request(&mut client, &with_write_count(&commit, 3)).await;
-    let exact = request(&mut client, &with_write_count(&commit, 2)).await;
+    let commit = |count| with_write_count(&build_kv_commit(tx, KV, 0), count);
+    let too_few = request(&mut client, &commit(1)).await;
+    let too_many = request(&mut client, &commit(3)).await;
+    let exact = request(&mut client, &commit(2)).await;
 
     // Assert
     assert_mismatch(&too_few, kv::ERR_WRITE_COUNT_MISMATCH);
@@ -201,14 +201,14 @@ async fn should_leave_stream_history_empty_after_a_refused_final_append() {
     );
 
     // Act
-    let commit = build_stream_commit(session);
-    let answer = request(&mut client, &with_write_count(&commit, 2)).await;
+    let commit = || with_write_count(&build_stream_commit(session), 2);
+    let answer = request(&mut client, &commit()).await;
 
     // Assert
     assert_mismatch(&answer, stream::ERR_WRITE_COUNT_MISMATCH);
     assert_eq!(stream_record_count(&mut client).await, 0);
     success(&mut client, &build_stream_append(session, 1, b"second")).await;
-    success(&mut client, &with_write_count(&commit, 2)).await;
+    success(&mut client, &commit()).await;
     assert_eq!(stream_record_count(&mut client).await, 2);
     server.shutdown().await.unwrap();
 }
@@ -229,6 +229,6 @@ async fn should_reject_a_write_count_without_negotiating_capability_six() {
         decode_wire_error(&answer).unwrap().code,
         protocol::ERR_UNSUPPORTED
     );
-    success(&mut client, &commit).await;
+    success(&mut client, &build_kv_commit(tx, KV, 0)).await;
     server.shutdown().await.unwrap();
 }

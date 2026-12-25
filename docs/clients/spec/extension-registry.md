@@ -68,11 +68,14 @@ A client that requires the count check MUST advertise capability 6 in CONNECT
 and confirm it in HELLO before sending a counted COMMIT. An older broker skips
 unknown fields and could commit a partial batch. A broker that recognizes the
 field rejects its use without negotiation with protocol error `0010` (UNSUPPORTED).
-A repeated field or a value of any length other than eight bytes is malformed
-and closes the connection before dispatch.
+If the transport buffer is full, it can refuse a well-formed frame with `0005`
+(BUSY) before it checks the negotiated capabilities. A repeated field or a
+value of any length other than eight bytes is malformed and closes the
+connection before dispatch.
 
 Field 2 can accompany trace context in field 1. It counts the intended writes
-in this transaction or append session, including any write the broker refused.
+in this transaction or append session. A refused write still counts toward
+that total. Count a retry of the same refused write only once.
 The broker compares it with the number of successful [KV writes](kv.md#commit-after-a-refused-write)
 or [Stream appends](stream.md#commit-request) before submitting the batch.
 A mismatch applies nothing and leaves the transaction or session open.

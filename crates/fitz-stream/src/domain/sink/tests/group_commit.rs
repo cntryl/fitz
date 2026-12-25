@@ -123,6 +123,27 @@ fn bodies(context: &TestContext, route: &str) -> Vec<Bytes> {
         .collect()
 }
 
+fn counted_sync_commit(session: u64, count: u64) -> Vec<u8> {
+    let frame = build_stream_commit(session, 1);
+    let (header, core) = decode_message(&frame, u32::MAX).unwrap();
+    let payload = encode_payload(
+        core,
+        header.message_type,
+        ExtensionDirection::ClientToBroker,
+        &[ExtensionField {
+            field_id: 2,
+            value: &count.to_be_bytes(),
+        }],
+    )
+    .unwrap();
+    encode_message(
+        header.message_type,
+        HeaderFlags::extensions_present(),
+        header.correlation,
+        &payload.value,
+    )
+}
+
 #[test]
 fn should_commit_waiting_commits_from_one_family_in_one_storage_commit() {
     // Arrange
@@ -135,7 +156,7 @@ fn should_commit_waiting_commits_from_one_family_in_one_storage_commit() {
     let commits: Vec<(&str, Vec<u8>)> = ROUTES
         .iter()
         .zip(&sessions)
-        .map(|(route, session)| (*route, build_stream_commit(*session, 1)))
+        .map(|(route, session)| (*route, counted_sync_commit(*session, 1)))
         .collect();
 
     // Act
@@ -155,29 +176,12 @@ fn should_refuse_a_mismatched_write_count_between_queued_sync_commits() {
     let context = setup_test_context();
     let commits = ROUTES.map(|route| {
         let session = appended_session(&context, route, b"placed");
-        (route, build_stream_commit(session, 1))
+        let count = if route == ROUTES[1] { 2 } else { 1 };
+        (route, counted_sync_commit(session, count))
     });
-    let [first, second, third] = commits;
-    let (header, core) = decode_message(&second.1, u32::MAX).unwrap();
-    let payload = encode_payload(
-        core,
-        header.message_type,
-        ExtensionDirection::ClientToBroker,
-        &[ExtensionField {
-            field_id: 2,
-            value: &2_u64.to_be_bytes(),
-        }],
-    )
-    .unwrap();
-    let mismatch = encode_message(
-        header.message_type,
-        HeaderFlags::extensions_present(),
-        header.correlation,
-        &payload.value,
-    );
 
     // Act
-    run_queued(&context, &[first, (second.0, mismatch), third]);
+    run_queued(&context, &commits);
     let responses = context.inbox.drain();
 
     // Assert
@@ -195,6 +199,46 @@ fn should_refuse_a_mismatched_write_count_between_queued_sync_commits() {
     assert_eq!(bodies(&context, ROUTES[0]), [Bytes::from_static(b"placed")]);
     assert!(bodies(&context, ROUTES[1]).is_empty());
     assert_eq!(bodies(&context, ROUTES[2]), [Bytes::from_static(b"placed")]);
+}
+
+#[test]
+fn should_release_a_dropped_stream_before_checking_its_write_count() {
+    // Arrange
+    let context = setup_test_context();
+    let route = ROUTES[0];
+    let session = appended_session(&context, route, b"placed");
+    let scope = crate::domain::StreamDropScope::parse(context.family, route).unwrap();
+    context
+        .sink
+        .config
+        .stream_store
+        .drop_scope(&scope, crate::domain::StreamWriteMode::Sync)
+        .unwrap();
+
+    // Act
+    run_queued(
+        &context,
+        &[
+            (route, counted_sync_commit(session, 2)),
+            (route, build_stream_begin(route)),
+        ],
+    );
+    let responses = context.inbox.drain();
+
+    // Assert
+    let commit = responses
+        .iter()
+        .find(|frame| frame.msg_type.as_u16() == 602)
+        .unwrap();
+    assert_eq!(
+        decode_wire_error(&commit.payload).unwrap().code,
+        stream::ERR_CONCURRENCY_CONFLICT
+    );
+    let begin = responses
+        .iter()
+        .find(|frame| frame.msg_type.as_u16() == 600)
+        .unwrap();
+    assert!(crate::testkit::parse_stream_session_id(&begin.payload).is_ok());
 }
 
 #[test]
