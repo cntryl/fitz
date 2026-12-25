@@ -436,7 +436,9 @@ Response (error):
 ##### Idle Transactions
 
 The broker rolls back a transaction, ReadOnly or ReadWrite, whose client has
-sent no request for it during the idle limit. The limit is 20 seconds unless
+sent no request for it during the idle limit. The [periodic sweep](../../operations/resource-limits.md#open-kv-transactions)
+can take several passes to release a backlog of idle transactions.
+The limit is 20 seconds unless
 the operator sets `FITZ_KV_IDLE_TRANSACTION_TTL_SECS`. Other requests of the
 same session do not keep a transaction open. Every later request with that
 `tx_id` answers 1050 `ERR_TRANSACTION_NOT_FOUND`, and the client must repeat
