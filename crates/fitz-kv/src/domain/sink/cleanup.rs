@@ -18,8 +18,7 @@ impl SessionScoped for KvFamilyRuntime<'_> {
             .core
             .actors
             .remove(&session_id)
-            .map(|actor| actor.transaction_ids().collect())
-            .unwrap_or_default();
+            .map_or_default(|actor| actor.transaction_ids().collect());
         ended.extend(self.core.parked_commits.discard_session(session_id));
         for tx_id in ended {
             self.forget_transaction(session_id, tx_id);

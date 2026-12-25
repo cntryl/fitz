@@ -202,7 +202,7 @@ mod segments_cache {
 pub struct SubscriptionId(pub u64);
 
 /// Common match result buffer for subscription lookups.
-pub type SubscriptionMatches = SmallVec<[SubscriptionId; 8]>;
+pub type SubscriptionMatches = SmallVec<SubscriptionId, 8>;
 
 /// A node in the route pattern trie.
 ///
@@ -214,12 +214,12 @@ struct Node {
     /// Child for single-segment wildcard `*`.
     single_wildcard: Option<NodeId>,
     /// Subscriptions whose pattern ends exactly at this node.
-    terminals: SmallVec<[SubscriptionId; 2]>,
+    terminals: SmallVec<SubscriptionId, 2>,
     /// Subscriptions with `**` at this position.
     /// Parallel vectors: `double_star_subs[i]` has suffix `double_star_suffixes[i]`.
     /// Uses Arc to share suffixes when multiple subscriptions share the same pattern.
-    double_star_subs: SmallVec<[SubscriptionId; 2]>,
-    double_star_suffixes: SmallVec<[Arc<[CompiledPatternSegment]>; 2]>,
+    double_star_subs: SmallVec<SubscriptionId, 2>,
+    double_star_suffixes: SmallVec<Arc<[CompiledPatternSegment]>, 2>,
 }
 
 impl Node {
@@ -604,8 +604,8 @@ impl SubscriptionIndex {
         // Iterative frontier traversal — no recursion.
         // Two SmallVec buffers swapped per segment. Stack-allocated for up to
         // 32 active nodes (sufficient for routes with moderate wildcard fan-out).
-        let mut current: SmallVec<[NodeId; 16]> = SmallVec::new();
-        let mut next: SmallVec<[NodeId; 16]> = SmallVec::new();
+        let mut current: SmallVec<NodeId, 16> = SmallVec::new();
+        let mut next: SmallVec<NodeId, 16> = SmallVec::new();
         current.push(root);
 
         for (seg_idx, segment) in compiled_route_segments.iter().enumerate() {
@@ -658,7 +658,7 @@ impl SubscriptionIndex {
         };
         // Iterative count — avoids stack overflow on deep tries.
         let mut count = 0usize;
-        let mut stack: SmallVec<[NodeId; 16]> = SmallVec::new();
+        let mut stack: SmallVec<NodeId, 16> = SmallVec::new();
         stack.push(root);
         while let Some(node_id) = stack.pop() {
             let node = &self.nodes[node_id as usize];
@@ -811,9 +811,8 @@ impl SubscriptionIndex {
     fn compile_route_segments_lookup(
         &self,
         route_segments: &[&str],
-    ) -> SmallVec<[CompiledRouteSegment; 8]> {
-        let mut compiled =
-            SmallVec::<[CompiledRouteSegment; 8]>::with_capacity(route_segments.len());
+    ) -> SmallVec<CompiledRouteSegment, 8> {
+        let mut compiled = SmallVec::<CompiledRouteSegment, 8>::with_capacity(route_segments.len());
         for segment in route_segments {
             compiled.push(CompiledRouteSegment {
                 exact_id: self.segment_interner.lookup(segment),

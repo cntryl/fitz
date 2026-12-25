@@ -33,7 +33,7 @@ use crate::runtime::routing::Route;
 use smallvec::SmallVec;
 use std::collections::{HashSet, VecDeque};
 
-type RouteSegments<'a> = SmallVec<[&'a str; 16]>;
+type RouteSegments<'a> = SmallVec<&'a str, 16>;
 const MAX_PATTERN_COVERAGE_STATES: usize = 16_384;
 
 mod resource_registration;
@@ -418,12 +418,11 @@ fn match_segments_dynamic<T: AsRef<str>>(
 ) -> bool {
     let patterns = patterns.get(pat_idx..).unwrap_or_default();
     let route = route.get(route_idx..).unwrap_or_default();
-    let mut previous: SmallVec<[bool; 32]> = std::iter::repeat_n(false, route.len() + 1).collect();
+    let mut previous: SmallVec<bool, 32> = std::iter::repeat_n(false, route.len() + 1).collect();
     previous[0] = true;
 
     for pattern in patterns {
-        let mut current: SmallVec<[bool; 32]> =
-            std::iter::repeat_n(false, route.len() + 1).collect();
+        let mut current: SmallVec<bool, 32> = std::iter::repeat_n(false, route.len() + 1).collect();
         match pattern {
             PatternSegment::DoubleStar => {
                 current[0] = previous[0];

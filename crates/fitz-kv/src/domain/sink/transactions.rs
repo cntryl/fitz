@@ -128,8 +128,7 @@ impl KvFamilyRuntime<'_> {
             .core
             .actors
             .get(&session_id)
-            .map(|actor| actor.idle_transactions(now, ttl).collect())
-            .unwrap_or_default();
+            .map_or_default(|actor| actor.idle_transactions(now, ttl).collect());
         for tx_id in idle {
             self.roll_back_transaction(session_id, tx_id);
         }

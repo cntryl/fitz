@@ -13,8 +13,10 @@ pub(super) fn matches_suffix_compiled(
     start_idx: usize,
 ) -> bool {
     let route = route.get(start_idx..).unwrap_or_default();
-    let mut initial = SmallVec::<[bool; 9]>::from_elem(true, route.len() + 1);
-    let mut scratch = SmallVec::<[bool; 9]>::from_elem(false, route.len() + 1);
+    let mut initial = SmallVec::<bool, 9>::new();
+    let mut scratch = SmallVec::<bool, 9>::new();
+    initial.resize(route.len() + 1, true);
+    scratch.resize(route.len() + 1, false);
     // Swap slice views, so swapping frontiers never moves the inline buffers.
     let mut previous = initial.as_mut_slice();
     let mut current = scratch.as_mut_slice();
