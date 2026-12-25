@@ -42,10 +42,17 @@ metadata grows with each flush, with the number of data files and with the lengt
 of the keys, and can pass 1 MiB before Midge compacts it. If the reservation does
 not fit, flushes fail, and storage refuses writes with `Memory budget exceeded
 for CF N`, `column family N has no free L0 slot` or `pending memtable growth
-requires`. With Midge 0.11.4 this often ends by itself after seconds or minutes and
-comes back later, but it can also last until the broker restarts with a larger
+requires`. A pause can end on its own or last until a restart with a larger
 budget. KV, Queue, Stream and Schedule share the engine, so all of them are
 affected.
+
+Midge 0.11.6 retries the metadata upload for a locally committed flush without
+writing its publication record again. A small budget can still leave too
+little room for a flush to finish. On restart, compaction can require more
+than the entire metadata pool. If write admission stays blocked and the log
+reports `owned metadata capture and decoder workspace requires` more bytes than
+the pool holds, raise `FITZ_STORAGE_MEMORY_BUDGET_BYTES` and restart. The 32 MiB
+run below needed a larger budget for recovery.
 
 A start can need more memory than the run before it. To load its schedules,
 Schedule reads all their rows, and storage holds the index of every data file
@@ -85,6 +92,18 @@ minute, at up to ten times the real pace, for four to fifteen minutes:
 | 1,000 | 4 KiB | 15,000 bytes | 64 MiB | 0.11.4 | yes, with pauses of up to two minutes | yes (13), then more pauses |
 | 1,000 | 4 KiB | 15,000 bytes | 128 MiB | 0.11.4 | yes | yes (5, 7) |
 | 1,000 | 4 KiB | 15,000 bytes | 256 MiB | 0.11.4 | yes | yes (5 to 9) |
+| 1,000 | 4 KiB | 15,000 bytes | 32 MiB | 0.11.6 | stopped after 2,352 acknowledgements | admission timed out (51) |
+| 1,000 | 4 KiB | 15,000 bytes | 256 MiB | 0.11.6 | 8,000 acknowledgements | yes (7) |
+
+The two 0.11.6 runs in the table used the Schedule domain directly with its
+clock running at ten times the normal rate. At 32 MiB, acknowledgements
+stopped for 180 seconds and shutdown exceeded 30 seconds. The engine
+reopened, but writes were still blocked after 60 seconds. At 1 GiB, the
+same store loaded all 1,000 schedules and 32 pending claims. At 256 MiB,
+a fresh store reopened with all 1,000 schedules and no pending claims.
+
+A separate 32 MiB run at the normal rate stopped at 2,384 acknowledgements.
+Both 32 MiB runs logged the recommendation to raise the storage budget.
 
 If a start fails with `scan schedule rows failed: Resource limit: SST index
 requires`, start again with a larger budget. No data is lost. Whether it fails
