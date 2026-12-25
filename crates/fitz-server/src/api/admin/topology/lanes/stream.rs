@@ -50,17 +50,15 @@ pub(in crate::api::admin::topology) fn stream_lane(
     );
 
     for stream in streams.iter().filter(|stream| stream.sessions_active > 0) {
+        let identity = format!(
+            "{}:{}/{}/{}",
+            stream.route_family, stream.realm, stream.area, stream.resource
+        );
         connections.push(topology_connection(
             (
-                format!(
-                    "stream-append:{}:{}:{}",
-                    stream.realm, stream.area, stream.resource
-                ),
+                format!("stream-append:{identity}"),
                 domain_node_id("stream"),
-                format!(
-                    "stream:{}:{}:{}",
-                    stream.realm, stream.area, stream.resource
-                ),
+                format!("stream:{identity}"),
             ),
             TopologyConnectionKind::StreamAppendActivity,
             format!("{} / {} append activity", stream.area, stream.resource),

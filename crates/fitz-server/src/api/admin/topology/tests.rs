@@ -1,10 +1,12 @@
 use super::*;
 use crate::api::admin::QueueAgeBuckets;
 use crate::control::admin::{
-    read_model::AdminReadModel, NoticeSubscription, QueueInfo, QueueInfoSnapshot,
-    RpcPendingRequest, RpcWorker,
+    read_model::AdminReadModel, LeaseInfo, NoticeSubscription, QueueInflight, QueueInfo,
+    QueueInfoSnapshot, RpcPendingRequest, RpcWorker, StreamInfo,
 };
 use crate::runtime::Router;
+use fitz_queue::control::admin::QueueInflightSnapshot;
+use fitz_stream::control::admin::StreamInfoSnapshot;
 use std::sync::Arc;
 
 fn runtime_with_identical_routes_in_two_families() -> Runtime {
@@ -53,6 +55,126 @@ fn runtime_with_identical_routes_in_two_families() -> Runtime {
             .collect(),
     );
     Runtime::with_admin_read_model(Arc::new(Router::new()), model)
+}
+
+fn connections_for(
+    model: Arc<AdminReadModel>,
+    kind: types::TopologyConnectionKind,
+) -> Vec<types::TopologyConnection> {
+    let runtime = Runtime::with_admin_read_model(Arc::new(Router::new()), model);
+    build_messaging_topology(&runtime)
+        .connections
+        .items
+        .into_iter()
+        .filter(|item| item.kind == kind)
+        .collect()
+}
+
+#[test]
+fn should_distinguish_lease_owners_on_the_same_route_in_two_families() {
+    // Arrange
+    let model = AdminReadModel::new();
+    let lease = |family: u64| {
+        LeaseInfo::snapshot(
+            family,
+            "acme",
+            "jobs",
+            "work",
+            &family.to_string(),
+            "2026-10-04T00:00:00Z",
+            "2036-10-04T00:00:00Z".to_string(),
+            0,
+            1,
+        )
+    };
+    model.replace_leases(vec![lease(1), lease(2)]);
+
+    // Act
+    let owners = connections_for(model, types::TopologyConnectionKind::LeaseOwner);
+
+    // Assert
+    assert_eq!(owners.len(), 2);
+    assert_ne!(owners[0].id, owners[1].id);
+}
+
+#[test]
+fn should_distinguish_stream_append_connections_and_targets_across_families() {
+    // Arrange
+    let model = AdminReadModel::new();
+    let stream = |route_family| {
+        StreamInfo::snapshot(StreamInfoSnapshot {
+            route_family,
+            realm: "acme",
+            area: "jobs",
+            resource: "work",
+            committed_event_count: 0,
+            offset: 0,
+            watermark: 0,
+            size_bytes: 0,
+            sessions_active: 1,
+        })
+    };
+    model.replace_streams(vec![stream(1), stream(2)]);
+
+    // Act
+    let appends = connections_for(model, types::TopologyConnectionKind::StreamAppendActivity);
+
+    // Assert
+    assert_eq!(appends.len(), 2);
+    assert_ne!(appends[0].id, appends[1].id);
+    assert_ne!(appends[0].target, appends[1].target);
+}
+
+#[test]
+fn should_distinguish_pending_rpc_calls_with_the_same_correlation_in_two_families() {
+    // Arrange
+    let model = AdminReadModel::new();
+    let pending = |family| {
+        RpcPendingRequest::snapshot(
+            family,
+            &"same-call",
+            "rpc://acme/jobs/work/run",
+            "2026-10-04T00:00:00Z",
+            0,
+            None,
+        )
+    };
+    model.replace_rpc_pending(vec![pending(1), pending(2)]);
+
+    // Act
+    let calls = connections_for(model, types::TopologyConnectionKind::RpcPendingAssignment);
+
+    // Assert
+    assert_eq!(calls.len(), 2);
+    assert_ne!(calls[0].id, calls[1].id);
+    assert_ne!(calls[0].target, calls[1].target);
+}
+
+#[test]
+fn should_distinguish_inflight_messages_with_the_same_id_in_two_queues() {
+    // Arrange
+    let model = AdminReadModel::new();
+    let message = |resource, session_id| {
+        QueueInflight::snapshot(&QueueInflightSnapshot {
+            family: 1,
+            realm: "acme",
+            area: "jobs",
+            resource,
+            message_id: 1,
+            inflight_token: 1,
+            session_id: Some(session_id),
+            expires_at: "2036-10-04T00:00:00Z",
+            attempts: 1,
+        })
+    };
+    model.replace_queue_inflight(vec![message("email", 1), message("sms", 2)]);
+
+    // Act
+    let messages = connections_for(model, types::TopologyConnectionKind::QueueInflightConsumer);
+
+    // Assert
+    assert_eq!(messages.len(), 2);
+    assert_ne!(messages[0].id, messages[1].id);
 }
 
 #[test]

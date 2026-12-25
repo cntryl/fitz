@@ -45,8 +45,8 @@ pub(in crate::api::admin::topology) fn lease_lane(
         connections.push(topology_connection(
             (
                 format!(
-                    "lease-owner:{}:{}:{}",
-                    lease.realm, lease.area, lease.resource
+                    "lease-owner:{}:{}/{}/{}",
+                    lease.route_family, lease.realm, lease.area, lease.resource
                 ),
                 domain_node_id("lease"),
                 session_node_id(&lease.owner_session_id),
