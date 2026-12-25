@@ -462,7 +462,6 @@ fn should_retry_notice_delivery_when_outbound_mailbox_is_temporarily_full() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
 fn should_isolate_unrelated_family_when_notice_subscriber_blocks() {
     // Arrange
     let blocked_family = RouteFamily::new(1);

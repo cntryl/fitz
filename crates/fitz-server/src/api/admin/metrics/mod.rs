@@ -203,7 +203,6 @@ fn histogram_family<'a>(name: &'a str, kind_by_name: &BTreeMap<String, String>) 
         .unwrap_or(name)
 }
 
-#[allow(clippy::too_many_lines)]
 fn family_attributable_samples(runtime: &Runtime, family: u64) -> Vec<StructuredMetricSample> {
     let snapshot = runtime.admin_summary_snapshot(
         Some(family),

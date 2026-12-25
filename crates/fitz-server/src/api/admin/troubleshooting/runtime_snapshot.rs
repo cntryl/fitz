@@ -97,6 +97,7 @@ fn build_runtime_diagnostics_with_schedule(
     };
     let mut analyses =
         collect_runtime_domain_analyses(runtime, snapshot, &schedule_counters, &recent, now);
+    note_totals(&mut analyses.queue, totals.queue_notes());
     note_totals(&mut analyses.rpc, totals.rpc_notes());
     note_totals(&mut analyses.notice, totals.notice_notes());
     note_totals(&mut analyses.schedule, totals.schedule_notes());
@@ -365,8 +366,6 @@ fn collect_runtime_domain_analyses(
             &snapshot.queues,
             &snapshot.queue_inflight,
             &snapshot.queue_dead_letters,
-            runtime.queue_dead_letter_transitions_total(),
-            runtime.queue_complete_rejected_total(),
             now,
         ),
         rpc: analyze_rpc(

@@ -171,7 +171,7 @@ pub fn route_frame(
     )
 }
 
-#[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
+#[allow(clippy::needless_pass_by_value)]
 pub fn route_frame_to_address(
     router: &Router,
     source: &RouteAddress,

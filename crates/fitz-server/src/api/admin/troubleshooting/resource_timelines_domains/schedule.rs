@@ -245,7 +245,6 @@ fn summarize_schedule_state(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_schedule_pressure_notes(
     pending_fire_claims: usize,
     pending_ack_retries: usize,
