@@ -29,6 +29,23 @@ The registrations of a route family that failed closed no longer count.
 the first time the broker-wide high-water mark reaches each value. These
 counters only observe; they do not enforce any limit.
 
+## Open KV transactions
+
+The connection limit of 64 requests in flight counts a BEGIN until the
+broker answers it. The transaction can stay open after that. KV has no
+separate count limit per session for open transactions. A session can keep
+several readers on one resource and one writer on each of several resources.
+Each open transaction can hold a snapshot that keeps storage memory in use
+across route families. Commit or roll back transactions promptly.
+
+Every 250 milliseconds, each family checks for transactions that have reached
+the [idle limit](../user-guides/vars.md). One pass rolls back at most 256
+idle transactions in that family, across all its sessions. For example,
+1,025 idle readers take five passes if only the periodic sweep ends them.
+The last readers can keep their snapshots for more than a second after
+the idle limit. A disconnect releases all the session's open transactions
+during cleanup.
+
 ## Queue Limits
 
 | Limit | Value | Over the limit |
