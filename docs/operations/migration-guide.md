@@ -14,22 +14,22 @@ sessions that had done nothing wrong and refused new ones. The limits are now:
 | --- | --- | --- |
 | A session | 8 MiB, both directions together | 8 MiB for each direction |
 | A route family | 64 MiB, shared by all families | 72 MiB |
-| The broker | 64 MiB | 144 MiB, and up to 216 MiB with replies and RPC messages |
+| The broker | 64 MiB | 144 MiB, up to 216 MiB with replies and RPC messages, plus 72 MiB for forwarded RPC responses |
 
-- **Plan 170 MiB more for the worst case.** With 1,000 connections, waiting frames
-  can use 233 MiB, up from 64 MiB. With a single route family, 61 MiB more is
-  enough, because its clients can hold at most 125 MiB (connections that never
-  authenticate can add 19 MiB). A broker whose clients read their replies and whose
-  domains keep up uses as little as before.
+- **Plan 242 MiB more for the worst case.** With 1,000 connections, waiting frames
+  can use 306 MiB, up from 64 MiB. For one authenticated family alone the bound
+  is 162 MiB, including the 36 MiB share of the forwarding allowance, two extra
+  messages and the session floors. A broker whose clients read their replies
+  and whose domains keep up uses much less.
 - **More clients can stop reading at the same time** before the broker refuses
   work. As before, each of them also costs a copy of what is being written to it:
   up to one message and 64 KiB. If your replies are large, allow for that on top of
-  the 170 MiB.
-- **If a broker has little memory**, raise the limit of its container by 170 MiB.
+  the 242 MiB.
+- **If a broker has little memory**, raise the limit of its container by 242 MiB.
   Storage takes half of that limit by default, so set
   `FITZ_STORAGE_MEMORY_BUDGET_BYTES` to its present value at the same time. If the
-  container cannot get more, lower that setting by 170 MiB instead. In cloud mode
-  storage needs at least 256 MiB, so this works only from a limit of 852 MiB. A
+  container cannot get more, lower that setting by 242 MiB instead. In cloud mode
+  storage needs at least 256 MiB, so this works only from a limit of 996 MiB. A
   smaller container in cloud mode needs more memory. Otherwise it can run out of it
   when clients of several families stop reading while they have many requests in
   progress.
@@ -88,6 +88,9 @@ while the worker read normally.
 - A worker connection holds at most 4 MiB of calls that it has not read, or one
   message if that limit is larger.
 - `fitz_rpc_worker_queue_full_total` counts how often a worker had no room for a call.
+- A worker's response reserves space for the forwarded reply before admission.
+  The broker can hold both copies at once. The additional allowance is shared
+  across families and the worker waits for it for up to five seconds.
 - A worker that takes nothing at all is disconnected after a minute, as described
   above.
 

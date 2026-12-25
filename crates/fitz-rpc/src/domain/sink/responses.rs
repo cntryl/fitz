@@ -190,7 +190,7 @@ impl RpcFamilyRuntime<'_> {
         if stream_end {
             self.publish_call_as_ended();
         }
-        if !self.forward_response_to_requester(meta, resp, caller_info) {
+        if !self.forward_response_to_requester(envelope, meta, resp, caller_info) {
             // The call is still there.
             self.refresh_metrics_gauges();
             return self.handle_undeliverable_response(envelope, meta, resp, caller_info);
@@ -295,6 +295,7 @@ impl RpcFamilyRuntime<'_> {
     /// of this method must end the RPC rather than continue past a `false`.
     fn forward_response_to_requester(
         &mut self,
+        envelope: &Envelope,
         meta: &fitz_core::runtime::ClientFrameMeta,
         resp: &RpcResponse,
         caller_info: &RpcPendingDispatchInfo,
@@ -303,6 +304,7 @@ impl RpcFamilyRuntime<'_> {
         let response_forward_start = metrics_enabled.then(Instant::now);
         let delivered = if let Some(forward_envelope) =
             RpcResponseForwarder::response_envelope(meta, resp, caller_info)
+                .map(|forwarded| forwarded.with_reply_room_from(envelope))
         {
             if let Err(error) = self.core.router.route(forward_envelope) {
                 self.counter_inc("rpc_response_forward_errors_total");

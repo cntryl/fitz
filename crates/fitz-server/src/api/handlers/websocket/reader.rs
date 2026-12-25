@@ -12,7 +12,7 @@ use std::time::Instant;
 use tokio::sync::mpsc;
 
 pub(super) struct ReceivedFrame {
-    pub(super) frame: Bytes,
+    pub(super) frame: crate::api::buffer_budget::Incoming,
     pub(super) received_at: Instant,
 }
 
@@ -78,7 +78,7 @@ where
                     Ok(()) => {}
                     Err(mpsc::error::TrySendError::Full(frame)) => {
                         context.sink.last_frame_refused();
-                        reject(&frame.frame, Full::Session)?;
+                        reject(&frame.frame.bytes, Full::Session)?;
                     }
                     Err(mpsc::error::TrySendError::Closed(_)) => {
                         return Err("WebSocket inbound frame queue closed".to_owned());
@@ -182,7 +182,7 @@ mod tests {
         // Assert
         assert!(while_full.is_err());
         assert_eq!(read, Ok(()));
-        assert_eq!(queued.recv().await.expect("response").frame, response);
+        assert_eq!(queued.recv().await.expect("response").frame.bytes, response);
         // A cleanup acknowledgement behind it gets this time on top.
         assert!(sink.frame_loop_busy_time(Instant::now()).unwrap() >= wait / 2);
     }

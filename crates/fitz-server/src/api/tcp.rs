@@ -27,12 +27,23 @@ use tracing::{debug, error, trace, warn};
 ///
 /// This stamp survives handoff queueing and retries. Frames completed by the
 /// same socket read share a stamp, even when forwarding an earlier frame waits.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct StampedTcpFrame {
     pub session_id: u64,
     pub frame: Bytes,
     pub received_at: Instant,
+    pub(super) room: Option<std::sync::Arc<super::buffer_budget::ReplyRoom>>,
 }
+
+impl PartialEq for StampedTcpFrame {
+    fn eq(&self, other: &Self) -> bool {
+        self.session_id == other.session_id
+            && self.frame == other.frame
+            && self.received_at == other.received_at
+    }
+}
+
+impl Eq for StampedTcpFrame {}
 
 /// TCP connection handler
 ///
@@ -208,7 +219,8 @@ impl TcpHandler {
             );
             if let Err(send_error) = self.tx.try_send(StampedTcpFrame {
                 session_id: self.session_id,
-                frame,
+                frame: frame.bytes,
+                room: frame.room,
                 received_at,
             }) {
                 self.handle_send_error(send_error).await?;
@@ -448,6 +460,7 @@ mod tests {
         StampedTcpFrame {
             session_id: 7,
             frame: Bytes::from_static(frame),
+            room: None,
             received_at,
         }
     }
