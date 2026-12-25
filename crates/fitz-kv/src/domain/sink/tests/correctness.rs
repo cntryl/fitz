@@ -129,6 +129,7 @@ fn should_roll_back_read_write_begin_when_response_cannot_be_delivered() {
                 scope: KvResourceScope::new(family, "acme", "app", "users"),
                 mode: crate::domain::TxMode::ReadWrite,
             },
+            None,
         )
     });
 
@@ -177,6 +178,7 @@ fn should_roll_back_read_only_begin_when_response_cannot_be_delivered() {
                 scope: KvResourceScope::new(family, "acme", "app", "users"),
                 mode: crate::domain::TxMode::ReadOnly,
             },
+            None,
         )
     });
 

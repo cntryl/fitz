@@ -197,7 +197,7 @@ fn should_refuse_a_mismatched_write_count_between_queued_sync_commits() {
     );
     assert_eq!(replies[2].payload[0], 0);
     assert_eq!(bodies(&context, ROUTES[0]), [Bytes::from_static(b"placed")]);
-    assert!(bodies(&context, ROUTES[1]).is_empty());
+    assert_eq!(bodies(&context, ROUTES[1]), Vec::<Bytes>::new());
     assert_eq!(bodies(&context, ROUTES[2]), [Bytes::from_static(b"placed")]);
 }
 
