@@ -9,7 +9,7 @@ use crate::domain::sink::model::{StreamCommitOutcome, WatermarkCommit};
 use crate::domain::store::EventPayload;
 use crate::domain::{StreamClientError, StreamMessage};
 
-fn requested_family(message: &StreamMessage) -> Option<RouteFamily> {
+pub(super) fn requested_family(message: &StreamMessage) -> Option<RouteFamily> {
     match message {
         StreamMessage::Begin { family_id, .. }
         | StreamMessage::Read { family_id, .. }
@@ -46,13 +46,6 @@ impl super::super::model::StreamFamilyRuntime {
         stream_msg: crate::domain::protocol::StreamMessage,
         expected_write_count: Option<u64>,
     ) {
-        if requested_family(&stream_msg).is_some_and(|family| family != meta.route_family) {
-            let response = StreamFamilyState::stream_error_response("route family mismatch");
-            self.core
-                .route_stream_response(envelope, meta, &response, request_started);
-            return;
-        }
-
         let is_begin = matches!(&stream_msg, StreamMessage::Begin { .. });
         let is_commit = matches!(&stream_msg, StreamMessage::Commit { .. });
         #[cfg(feature = "benchkit")]
