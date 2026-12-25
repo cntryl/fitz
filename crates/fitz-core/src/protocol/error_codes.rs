@@ -106,6 +106,8 @@ pub mod kv {
     pub const ERR_TRANSACTION_ABORTED: u16 = 1057;
     /// The first `GET_BATCH` item cannot fit in a response on its own.
     pub const ERR_READ_RESPONSE_TOO_LARGE: u16 = 1058;
+    /// COMMIT expected a different number of accepted writes.
+    pub const ERR_WRITE_COUNT_MISMATCH: u16 = 1059;
 }
 
 /// Stream domain (block 2xxx).
@@ -129,6 +131,8 @@ pub mod stream {
     pub const ERR_STREAM_FILTER_INVALID_PAYLOAD: u16 = 2056;
     /// A single record's wire-encoded size alone exceeds `max_message_bytes`.
     pub const ERR_READ_RESPONSE_TOO_LARGE: u16 = 2057;
+    /// COMMIT expected a different number of accepted writes.
+    pub const ERR_WRITE_COUNT_MISMATCH: u16 = 2058;
 }
 
 /// Notice domain (block 3xxx).
@@ -260,6 +264,7 @@ mod tests {
         kv::ERR_REALM_MISMATCH,
         kv::ERR_TRANSACTION_ABORTED,
         kv::ERR_READ_RESPONSE_TOO_LARGE,
+        kv::ERR_WRITE_COUNT_MISMATCH,
         stream::ERR_UNAUTHORIZED,
         stream::ERR_INVALID_ROUTE,
         stream::ERR_INVALID_SUBSCRIPTION_PATTERN,
@@ -278,6 +283,7 @@ mod tests {
         stream::ERR_STREAM_FILTER_UNSUPPORTED_VERSION,
         stream::ERR_STREAM_FILTER_INVALID_PAYLOAD,
         stream::ERR_READ_RESPONSE_TOO_LARGE,
+        stream::ERR_WRITE_COUNT_MISMATCH,
         notice::ERR_UNAUTHORIZED,
         notice::ERR_INVALID_ROUTE,
         notice::ERR_INVALID_PATTERN,

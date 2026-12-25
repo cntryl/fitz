@@ -118,6 +118,7 @@ before a request reaches a domain.
 | 1056 | REALM_MISMATCH | 2 | NOT_APPLIED | 1008 | Operation targets a realm other than the transaction's |
 | 1057 | TRANSACTION_ABORTED | 0 | NOT_APPLIED | 1010 | COMMIT applied nothing and the transaction is gone; repeat all of it |
 | 1058 | READ_RESPONSE_TOO_LARGE | 8 | NOT_APPLIED | new | The first GET_BATCH item or SCAN pair cannot fit within the response budget |
+| 1059 | WRITE_COUNT_MISMATCH | 0 | NOT_APPLIED | new | COMMIT expected a different number of KV writes. The transaction stays open |
 
 ## Stream (2xxx)
 
@@ -141,6 +142,7 @@ before a request reaches a domain.
 | 2055 | FILTER_UNSUPPORTED_VERSION | 10 | NOT_APPLIED | 2006 | |
 | 2056 | FILTER_INVALID_PAYLOAD | 8 | NOT_APPLIED | 2007 | |
 | 2057 | READ_RESPONSE_TOO_LARGE | 8 | NOT_APPLIED | 2013 | One record exceeds `max_message_bytes`; narrow the read |
+| 2058 | WRITE_COUNT_MISMATCH | 0 | NOT_APPLIED | new | COMMIT expected a different number of APPENDs. The append session stays open |
 
 ## Notice (3xxx)
 

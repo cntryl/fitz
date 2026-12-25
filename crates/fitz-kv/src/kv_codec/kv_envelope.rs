@@ -20,6 +20,7 @@ pub fn build_envelope(
     Envelope::from_route(
         source,
         destination,
-        crate::KvClientRequest::new(meta, parsed, received_at),
+        crate::KvClientRequest::new(meta, parsed, received_at)
+            .with_expected_write_count(ctx.extensions.commit_write_count),
     )
 }

@@ -1,4 +1,11 @@
 use super::*;
+use fitz_core::protocol::error_codes::{decode_wire_error, stream};
+use fitz_core::protocol::message::MessageType;
+use fitz_core::protocol::wire3::extensions::{
+    decode_payload, encode_payload, ExtensionDirection, ExtensionField,
+};
+use fitz_core::protocol::wire3::header::{decode_message, encode_message, HeaderFlags};
+use fitz_core::protocol::FrameContext;
 
 const ROUTES: [&str; 3] = [
     "stream://bench/orders/order-1",
@@ -15,6 +22,34 @@ pub(super) fn appended_session(context: &TestContext, route: &str, body: &'stati
 }
 
 fn send(context: &TestContext, route: &str, frame: &[u8]) {
+    let (header, payload) = decode_message(frame, u32::MAX).unwrap();
+    if header.flags.is_extensions_present() {
+        let decoded = decode_payload(
+            payload,
+            header.message_type,
+            ExtensionDirection::ClientToBroker,
+            true,
+        )
+        .unwrap();
+        let frame = FrameContext::new(
+            TEST_CLIENT_SESSION_ID,
+            ChannelId::Pub,
+            MessageType::new(header.message_type),
+            Bytes::copy_from_slice(decoded.core.get(payload).unwrap()),
+            context.family,
+        )
+        .with_extensions(decoded.fields);
+        let destination = RouteAddress::new(context.family, Route::new(route));
+        context
+            .sink
+            .deliver(Envelope::from_route(
+                context.source.clone(),
+                destination,
+                frame,
+            ))
+            .unwrap();
+        return;
+    }
     let (kind, payload) = extract_single_tlv_field(frame);
     route_frame(
         context.router.as_ref(),
@@ -88,6 +123,27 @@ fn bodies(context: &TestContext, route: &str) -> Vec<Bytes> {
         .collect()
 }
 
+fn counted_sync_commit(session: u64, count: u64) -> Vec<u8> {
+    let frame = build_stream_commit(session, 1);
+    let (header, core) = decode_message(&frame, u32::MAX).unwrap();
+    let payload = encode_payload(
+        core,
+        header.message_type,
+        ExtensionDirection::ClientToBroker,
+        &[ExtensionField {
+            field_id: 2,
+            value: &count.to_be_bytes(),
+        }],
+    )
+    .unwrap();
+    encode_message(
+        header.message_type,
+        HeaderFlags::extensions_present(),
+        header.correlation,
+        &payload.value,
+    )
+}
+
 #[test]
 fn should_commit_waiting_commits_from_one_family_in_one_storage_commit() {
     // Arrange
@@ -100,7 +156,7 @@ fn should_commit_waiting_commits_from_one_family_in_one_storage_commit() {
     let commits: Vec<(&str, Vec<u8>)> = ROUTES
         .iter()
         .zip(&sessions)
-        .map(|(route, session)| (*route, build_stream_commit(*session, 1)))
+        .map(|(route, session)| (*route, counted_sync_commit(*session, 1)))
         .collect();
 
     // Act
@@ -112,6 +168,77 @@ fn should_commit_waiting_commits_from_one_family_in_one_storage_commit() {
     for route in ROUTES {
         assert_eq!(bodies(&context, route), [Bytes::from_static(b"placed")]);
     }
+}
+
+#[test]
+fn should_refuse_a_mismatched_write_count_between_queued_sync_commits() {
+    // Arrange
+    let context = setup_test_context();
+    let commits = ROUTES.map(|route| {
+        let session = appended_session(&context, route, b"placed");
+        let count = if route == ROUTES[1] { 2 } else { 1 };
+        (route, counted_sync_commit(session, count))
+    });
+
+    // Act
+    run_queued(&context, &commits);
+    let responses = context.inbox.drain();
+
+    // Assert
+    let replies: Vec<_> = responses
+        .iter()
+        .filter(|frame| frame.msg_type.as_u16() == 602)
+        .collect();
+    assert_eq!(replies.len(), 3);
+    assert_eq!(replies[0].payload[0], 0);
+    assert_eq!(
+        decode_wire_error(&replies[1].payload).unwrap().code,
+        stream::ERR_WRITE_COUNT_MISMATCH
+    );
+    assert_eq!(replies[2].payload[0], 0);
+    assert_eq!(bodies(&context, ROUTES[0]), [Bytes::from_static(b"placed")]);
+    assert_eq!(bodies(&context, ROUTES[1]), Vec::<Bytes>::new());
+    assert_eq!(bodies(&context, ROUTES[2]), [Bytes::from_static(b"placed")]);
+}
+
+#[test]
+fn should_release_a_dropped_stream_before_checking_its_write_count() {
+    // Arrange
+    let context = setup_test_context();
+    let route = ROUTES[0];
+    let session = appended_session(&context, route, b"placed");
+    let scope = crate::domain::StreamDropScope::parse(context.family, route).unwrap();
+    context
+        .sink
+        .config
+        .stream_store
+        .drop_scope(&scope, crate::domain::StreamWriteMode::Sync)
+        .unwrap();
+
+    // Act
+    run_queued(
+        &context,
+        &[
+            (route, counted_sync_commit(session, 2)),
+            (route, build_stream_begin(route)),
+        ],
+    );
+    let responses = context.inbox.drain();
+
+    // Assert
+    let commit = responses
+        .iter()
+        .find(|frame| frame.msg_type.as_u16() == 602)
+        .unwrap();
+    assert_eq!(
+        decode_wire_error(&commit.payload).unwrap().code,
+        stream::ERR_CONCURRENCY_CONFLICT
+    );
+    let begin = responses
+        .iter()
+        .find(|frame| frame.msg_type.as_u16() == 600)
+        .unwrap();
+    assert!(crate::testkit::parse_stream_session_id(&begin.payload).is_ok());
 }
 
 #[test]

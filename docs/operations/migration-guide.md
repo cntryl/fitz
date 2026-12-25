@@ -95,6 +95,15 @@ while the worker read normally.
 - A worker that takes nothing at all is disconnected after a minute, as described
   above.
 
+## KV and Stream clients can check the write count at COMMIT
+
+Clients that pipeline writes can now negotiate Wire 3 capability 6 and send
+the intended write count with COMMIT. A mismatch gives KV `1059` or Stream
+`2058` before the broker stores any of the batch. Check HELLO on every new
+connection. Older brokers skip the field, so wait for every write to succeed
+before sending COMMIT when the capability is unavailable. See the
+[extension registry](../clients/spec/extension-registry.md#commit_write_count).
+
 ## Queue messages and Stream events keep their trace context
 
 This affects only clients that negotiate capability 5 (`trace_context`). Until

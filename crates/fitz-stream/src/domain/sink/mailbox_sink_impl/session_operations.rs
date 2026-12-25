@@ -7,9 +7,9 @@ use super::{
 };
 use crate::domain::sink::model::{StreamCommitOutcome, WatermarkCommit};
 use crate::domain::store::EventPayload;
-use crate::domain::StreamMessage;
+use crate::domain::{StreamClientError, StreamMessage};
 
-fn requested_family(message: &StreamMessage) -> Option<RouteFamily> {
+pub(super) fn requested_family(message: &StreamMessage) -> Option<RouteFamily> {
     match message {
         StreamMessage::Begin { family_id, .. }
         | StreamMessage::Read { family_id, .. }
@@ -44,14 +44,8 @@ impl super::super::model::StreamFamilyRuntime {
         meta: fitz_core::runtime::ClientFrameMeta,
         request_started: Option<std::time::Instant>,
         stream_msg: crate::domain::protocol::StreamMessage,
+        expected_write_count: Option<u64>,
     ) {
-        if requested_family(&stream_msg).is_some_and(|family| family != meta.route_family) {
-            let response = StreamFamilyState::stream_error_response("route family mismatch");
-            self.core
-                .route_stream_response(envelope, meta, &response, request_started);
-            return;
-        }
-
         let is_begin = matches!(&stream_msg, StreamMessage::Begin { .. });
         let is_commit = matches!(&stream_msg, StreamMessage::Commit { .. });
         #[cfg(feature = "benchkit")]
@@ -85,10 +79,17 @@ impl super::super::model::StreamFamilyRuntime {
                 envelope.trace_context().cloned(),
             ),
             StreamMessage::Commit { session_id, mode } => {
-                if self.try_stage_commit(envelope, meta, request_started, session_id, mode) {
+                let Some(result) = self.commit_or_stage(
+                    envelope,
+                    meta,
+                    request_started,
+                    session_id,
+                    mode,
+                    expected_write_count,
+                ) else {
                     return;
-                }
-                self.handle_commit_operation(meta, session_id, mode)
+                };
+                result
             }
             StreamMessage::Rollback { session_id } => {
                 self.core.handle_rollback_operation(meta, session_id)
@@ -145,16 +146,6 @@ impl super::super::model::StreamFamilyRuntime {
         );
         #[cfg(feature = "benchkit")]
         finish_commit_timing(reply_started, handler_started, meta.route_family.as_u64());
-    }
-
-    fn handle_commit_operation(
-        &mut self,
-        meta: fitz_core::runtime::ClientFrameMeta,
-        session_id: u64,
-        mode: crate::domain::protocol::StreamWriteMode,
-    ) -> (StreamClientResponseBody, bool) {
-        let outcome = self.core.handle_commit_operation(meta, session_id, mode);
-        self.apply_commit_outcome(outcome)
     }
 
     pub(in crate::domain::sink) fn apply_commit_outcome(
@@ -329,30 +320,6 @@ impl StreamFamilyState {
         }
     }
 
-    fn handle_commit_operation(
-        &mut self,
-        meta: fitz_core::runtime::ClientFrameMeta,
-        session_id: u64,
-        mode: crate::domain::protocol::StreamWriteMode,
-    ) -> StreamCommitOutcome {
-        let mode = self.resolve_write_mode(mode);
-        let Some(owner) = self.session_owner_for(meta.session_id, meta.route_family, session_id)
-        else {
-            return StreamCommitOutcome {
-                response: Self::stream_error_response(StreamStoreError::SessionNotFound),
-                committed: None,
-                admin_dirty: false,
-            };
-        };
-        let commit_result = {
-            self.actors
-                .get_mut(&owner.key)
-                .expect("session owner references a live Stream actor")
-                .commit_session_for_owner(meta.session_id, session_id, mode)
-        };
-        self.complete_commit_operation(&owner, session_id, commit_result)
-    }
-
     pub(in crate::domain::sink) fn resolve_write_mode(
         &self,
         mode: crate::domain::protocol::StreamWriteMode,
@@ -368,7 +335,7 @@ impl StreamFamilyState {
         &mut self,
         owner: &StreamSessionOwner,
         session_id: u64,
-        commit_result: Result<crate::domain::protocol::CommitSessionResponse, String>,
+        commit_result: Result<crate::domain::protocol::CommitSessionResponse, StreamClientError>,
     ) -> StreamCommitOutcome {
         match commit_result {
             Ok(commit) => {
@@ -411,7 +378,7 @@ impl StreamFamilyState {
                 }
             }
             Err(error) => {
-                self.recount_after_failed_commit(&error);
+                self.recount_after_failed_commit(&error.message);
                 let removed = self.remove_inactive_append_session(session_id, &owner.key);
                 self.recheck_commit_scopes(&owner.key.realm, &owner.key.area);
                 StreamCommitOutcome {

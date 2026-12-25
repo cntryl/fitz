@@ -83,7 +83,7 @@ impl KvActor {
         persistence: fitz_storage::domains::CommitPersistence,
     ) -> KvResponse {
         let committed = self
-            .take_for_commit(tx_id, scope, persistence)
+            .take_for_commit(tx_id, scope, persistence, None)
             .and_then(|(commit, tx)| {
                 match tx.is_admitted(DIRECT_ADMISSION_LIMIT) {
                     Ok(true) => self.finish_commit(&commit, tx),
@@ -110,8 +110,9 @@ impl KvActor {
         tx_id: u64,
         scope: &KvResourceScope,
         persistence: fitz_storage::domains::CommitPersistence,
+        expected_write_count: Option<u64>,
     ) -> Result<(KvCommit, KvTransaction), KvError> {
-        let taken = self.take_transaction(tx_id, scope);
+        let taken = self.take_transaction(tx_id, scope, expected_write_count);
         if taken.is_err() {
             self.finish_request(tx_id, false);
         }
@@ -130,9 +131,16 @@ impl KvActor {
         &mut self,
         tx_id: u64,
         scope: &KvResourceScope,
+        expected_write_count: Option<u64>,
     ) -> Result<ActiveKvTx, KvError> {
         let active = self.transactions.get(&tx_id).ok_or(KvError::InvalidTxId)?;
         Self::validate_operation_scope(active, scope)?;
+        if let Some(expected) = expected_write_count.filter(|&n| n != active.mutation_count) {
+            return Err(KvError::WriteCountMismatch {
+                expected,
+                accepted: active.mutation_count,
+            });
+        }
         self.transactions.remove(&tx_id).ok_or(KvError::InvalidTxId)
     }
 
@@ -176,7 +184,7 @@ impl KvActor {
     }
 
     pub(super) fn handle_rollback(&mut self, tx_id: u64, scope: &KvResourceScope) -> KvResponse {
-        match self.take_transaction(tx_id, scope) {
+        match self.take_transaction(tx_id, scope, None) {
             Ok(_) => KvResponse::RollbackOk,
             Err(error) => KvResponse::Error { error },
         }

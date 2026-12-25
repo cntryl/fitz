@@ -213,6 +213,7 @@ fn kv_error_code(error: &KvError) -> u16 {
         KvError::RealmMismatch => kv::ERR_REALM_MISMATCH,
         KvError::BackendUnavailable(_) | KvError::BackendError(_) => kv::ERR_BACKEND_ERROR,
         KvError::ReadResponseTooLarge => kv::ERR_READ_RESPONSE_TOO_LARGE,
+        KvError::WriteCountMismatch { .. } => kv::ERR_WRITE_COUNT_MISMATCH,
         KvError::Timeout(_) => kv::ERR_TIMEOUT,
         KvError::OutcomeUnknown(error) => kv_error_code(error),
         KvError::InvalidSubscriptionPattern(_) => kv::ERR_INVALID_SUBSCRIPTION_PATTERN,

@@ -53,7 +53,41 @@ fn should_encode_the_hello_with_registration_limits_vector() {
         payload.value.as_ref(),
     );
     // Assert
-    assert_matches_vector("hello_wire3_capabilities_and_registration_limits", &frame);
+    assert_matches_vector(
+        "hello_wire3_capabilities_and_registration_limits_with_commit_count",
+        &frame,
+    );
+}
+
+#[test]
+fn should_encode_commit_write_count_vectors() {
+    // Arrange
+    let mut kv = fitz::protocol::payload_codec::PayloadEncoder::new();
+    kv.put_u64(7);
+    kv.put_string("kv://acme/app/users");
+    kv.put_u8(1);
+    let mut stream = fitz::protocol::payload_codec::PayloadEncoder::new();
+    stream.put_u64(7);
+    stream.put_u8(1);
+    let fields = [ExtensionField {
+        field_id: 2,
+        value: &2_u64.to_be_bytes(),
+    }];
+
+    // Act
+    let direction = ExtensionDirection::ClientToBroker;
+    let kv = extended_frame(101, direction, NonZeroU64::new(1), &kv.finish(), &fields);
+    let stream = extended_frame(
+        602,
+        direction,
+        NonZeroU64::new(2),
+        &stream.finish(),
+        &fields,
+    );
+
+    // Assert
+    assert_matches_vector("kv_commit_wire3_write_count2_corr1", &kv);
+    assert_matches_vector("stream_commit_wire3_write_count2_corr2", &stream);
 }
 
 #[test]

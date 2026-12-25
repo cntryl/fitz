@@ -8,12 +8,12 @@
 //! notification therefore sees the state that one-at-a-time commits produce,
 //! and each client's responses keep their request order.
 
-use super::model::{StreamDomainCommand, StreamFamilyRuntime};
+use super::model::{StreamDomainCommand, StreamFamilyRuntime, StreamFamilyState};
 use super::session_owners::StreamSessionOwner;
 use crate::domain::actor::PendingSessionCommit;
 use crate::domain::protocol::{StreamMessage, StreamWriteMode};
-use crate::domain::store::GroupCommitItem;
-use crate::domain::StreamClientFrame;
+use crate::domain::store::{GroupCommitItem, StreamStoreError};
+use crate::domain::{StreamClientError, StreamClientFrame, StreamClientResponseBody};
 use fitz_core::runtime::{ClientFrameMeta, Envelope, FamilyActorIngress};
 
 /// Upper bound on COMMITs sharing one storage transaction.
@@ -120,48 +120,60 @@ fn enter_commit_span(staged: &[StagedCommit]) -> Option<CommitSpan> {
 }
 
 impl StreamFamilyRuntime {
-    /// Stage a Sync COMMIT when other work is waiting behind it. Returns
-    /// `false` when the caller should commit now.
-    pub(super) fn try_stage_commit(
+    /// Take the batch once, before choosing a direct or grouped commit. A
+    /// staged commit answers later. Flush earlier commits before an error reply.
+    pub(super) fn commit_or_stage(
         &mut self,
         envelope: &Envelope,
         meta: ClientFrameMeta,
         request_started: Option<std::time::Instant>,
         session_id: u64,
         mode: StreamWriteMode,
-    ) -> bool {
-        if self.core.resolve_write_mode(mode) != StreamWriteMode::Sync {
+        expected_write_count: Option<u64>,
+    ) -> Option<(StreamClientResponseBody, bool)> {
+        let mode = self.core.resolve_write_mode(mode);
+        if mode != StreamWriteMode::Sync {
             self.flush_staged_commits();
-            return false;
-        }
-        let Some(waiting) = self
-            .commit_group
-            .ingress
-            .as_ref()
-            .map(|ingress| ingress.queued_len(self.core.family))
-        else {
-            return false;
-        };
-        if waiting == 0 && self.commit_group.staged.is_empty() {
-            return false;
         }
         let Some(owner) =
             self.core
                 .session_owner_for(meta.session_id, meta.route_family, session_id)
         else {
             self.flush_staged_commits();
-            return false;
+            return Some((
+                StreamFamilyState::stream_error_response(StreamStoreError::SessionNotFound),
+                false,
+            ));
         };
-        let Ok(pending) = self
+        let actor = self
             .core
             .actors
             .get_mut(&owner.key)
-            .expect("session owner references a live Stream actor")
-            .take_commit(meta.session_id, session_id)
-        else {
-            self.flush_staged_commits();
-            return false;
+            .expect("session owner references a live Stream actor");
+        let pending = match actor.take_commit(meta.session_id, session_id, expected_write_count) {
+            Ok(pending) => pending,
+            Err(error) => {
+                self.flush_staged_commits();
+                let outcome = self
+                    .core
+                    .complete_commit_operation(&owner, session_id, Err(error));
+                return Some(self.apply_commit_outcome(outcome));
+            }
         };
+        let waiting = self
+            .commit_group
+            .ingress
+            .as_ref()
+            .map_or(0, |ingress| ingress.queued_len(self.core.family));
+        if mode != StreamWriteMode::Sync || (waiting == 0 && self.commit_group.staged.is_empty()) {
+            let result = actor
+                .commit_pending(pending, mode)
+                .map_err(StreamClientError::from_message);
+            let outcome = self
+                .core
+                .complete_commit_operation(&owner, session_id, result);
+            return Some(self.apply_commit_outcome(outcome));
+        }
         let limit = self.core.stream_store.batch_limits().max_batch_bytes;
         if self.commit_group.staged.len() >= MAX_GROUP_COMMITS
             || self.commit_group.staged_bytes + pending.staged_bytes() > limit
@@ -182,7 +194,7 @@ impl StreamFamilyRuntime {
             delivery_reply: self.commit_group.delivery_reply.take(),
             staged_at: std::time::Instant::now(),
         });
-        true
+        None
     }
 
     /// Flush staged commits before `envelope` unless it is a BEGIN, APPEND or
@@ -288,7 +300,8 @@ impl StreamFamilyRuntime {
                 .actors
                 .get_mut(&staged.owner.key)
                 .expect("staged commit keeps its Stream actor")
-                .finish_commit(staged.pending, result);
+                .finish_commit(staged.pending, result)
+                .map_err(StreamClientError::from_message);
             let outcome = self.core.complete_commit_operation(
                 &staged.owner,
                 staged.session_id,

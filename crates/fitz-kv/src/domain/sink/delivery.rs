@@ -64,7 +64,13 @@ impl KvFamilyRuntime<'_> {
                     request_started,
                     operation_started,
                 };
-                self.handle_actor_operation_frame(envelope, reply, request.received_at, kv_message)
+                self.handle_actor_operation_frame(
+                    envelope,
+                    reply,
+                    request.received_at,
+                    kv_message,
+                    request.expected_write_count,
+                )
             }
         }
     }
