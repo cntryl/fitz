@@ -631,8 +631,8 @@ frames carry header correlation 0 whatever correlation the caller put on its
 | Ingress permission denied | terminal 303, code 6001, `unauthorized: permission denied` | Not enqueued; authorization is fatal until permissions change. |
 | Ingress mailbox backpressure exhausted | terminal 303, code 6005, `domain at capacity: request was not accepted, retry with backoff` | Never enqueued; safe to retry deliberately with backoff. |
 | Enqueued dispatch reply timed out | terminal 303, code 6007, `domain timeout: request outcome unknown, do not blindly retry` | Domain may still execute; indeterminate. No blind retry. |
-| Outbound queue of every worker with credit full | none | The call waits like one that finds no free credit, and its deadline keeps running. The workers stay connected. |
-| Too many calls wait for a worker | terminal 303, code 6005 | The call was not given to a worker. Safe to retry with backoff. |
+| The selected worker's outbound queue is full | none if there is room to wait | The broker queues the call before trying another worker. Its deadline keeps running, and the worker stays connected. |
+| Waiting would exceed the call count or the family’s 64 MiB limit for waiting bodies, routes and trace contexts | terminal 303, code 6005 | The call was not given to a worker. Safe to retry with backoff. |
 | Domain unavailable at dispatch | terminal 303, code 6006, `domain unavailable: request could not be completed` | Actor may have partially applied the request; treat as indeterminate. |
 | Domain decoded the REQUEST but rejected it | terminal 303, domain-specific RPC code and message (for example 6051, `No workers registered for route`) | One terminal rejection; retry only if that code and the application operation permit it. |
 | REQUEST fits the message size limit, but its delivery to a worker would not | terminal 303, code 6008, `RPC request with its remaining budget exceeds the message size limit` | Never delivered to a worker (effect not applied). Send a smaller body, or state a budget. |
@@ -781,7 +781,7 @@ Every operation includes full context:
   response or unregister operation does not release it. An acknowledgment that
   arrived before the call ended counts, so the unit is then released at once.
 - **Backpressure**: calls wait while no worker has both free credit and room in its
-  outbound queue; ERR_BUSY if too many calls wait
+  outbound queue. The broker returns ERR_BUSY if the waiting count or byte limit would be exceeded.
 - **Ordering**: Responses delivered in sequence order
 - **Single-Worker Assignment**: Each accepted request is assigned to at most one live worker while tracked in memory
 

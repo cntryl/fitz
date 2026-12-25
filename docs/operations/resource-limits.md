@@ -121,14 +121,16 @@ the worker's connection holds as much as its family has free, when it would hold
 than half of its 8 MiB with the call, or when half of its message slots are in use.
 All messages that the worker has not read count for this, not only calls. The other
 half stays free for replies and cancellations. Such a call goes to another worker or
-waits until its deadline, and `fitz_rpc_worker_queue_full_total` counts each time a
+waits if the family has room. `fitz_rpc_worker_queue_full_total` counts each time a
 worker had no room.
 
-**Calls that wait in the RPC domain are limited by number, not by bytes**: 1,000 for
-a route and 4,096 in the broker. With messages of 1 MiB that is up to 1 GiB for a
-route and 4 GiB in the broker (calculated, not measured), on top of the limits in the
-table. A limit in bytes is planned
-([#810](https://github.com/cntryl/fitz/issues/810)).
+**Waiting RPC calls share 64 MiB per route family** in addition to the transport
+limits above. Each call counts the bytes of its body, route and trace context.
+The broker also limits waiting calls to 1,000 per route and live calls to 4,096
+across the broker. The byte limit excludes bookkeeping and calls already sent to
+workers. Dispatch, cancellation, timeout and caller disconnect free the bytes.
+A call that needs to wait and would exceed the limit gets BUSY (6005). A call
+that can go straight to a worker needs no waiting space.
 
 A frame is accepted as a whole, so each shared limit can be exceeded by one
 message. **With 1,000 connections and the default message limit, waiting frames

@@ -39,6 +39,8 @@ pub(in crate::domain::sink) const RPC_REQUEST_TOO_LARGE_ERROR: &str =
 // requests disappear on disconnect cleanup or broker restart; this bound keeps
 // that live coordination state from growing without limit in one process.
 pub(in crate::domain::sink) const RPC_MAX_PENDING_REQUESTS: usize = 4096;
+/// Bytes of waiting calls, shared by all routes in one family.
+pub(in crate::domain::sink) const RPC_MAX_QUEUED_BYTES: usize = 64 * 1024 * 1024;
 pub(in crate::domain::sink) const RPC_DEFAULT_ROUTE_PENDING_CAPACITY: usize = 1000;
 // Admin endpoints read from a coalesced in-memory snapshot so hot-path request
 // dispatch does not rewrite the current-process read model on every mutation.
