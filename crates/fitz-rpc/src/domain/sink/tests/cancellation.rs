@@ -163,7 +163,7 @@ fn lifecycle_payload_for(frame: &Bytes, kind: u8, correlation_id: uuid::Uuid) ->
 }
 
 #[test]
-fn should_hold_worker_credit_until_cleanup_ack_and_ignore_late_duplicate_release() {
+fn should_return_worker_credit_only_once_when_cleanup_ack_precedes_completion() {
     // Arrange
     let router = Arc::new(Router::new());
     let sink = RpcDomain::new(router.clone(), crate::control::admin::AdminReadModel::new());

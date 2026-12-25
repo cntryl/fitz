@@ -98,7 +98,7 @@ fn should_distinguish_lease_owners_on_the_same_route_in_two_families() {
 }
 
 #[test]
-fn should_distinguish_stream_append_connections_and_targets_across_families() {
+fn should_keep_stream_append_paths_distinct_across_families() {
     // Arrange
     let model = AdminReadModel::new();
     let stream = |route_family| {
