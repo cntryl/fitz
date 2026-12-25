@@ -13,6 +13,7 @@ const LEASES: usize = 20;
 
 struct Stalled {
     engine: std::sync::Arc<cntryl_midge::Engine>,
+    queue: u32,
     pressure: u32,
     actor: QueueActor,
     clock: MockClock,
@@ -66,10 +67,11 @@ fn queue_with_expired_leases_on_stalled_storage() -> Stalled {
         .expect_err("storage is stalled");
     clock.advance(Duration::from_secs(11));
     // The next pass tries storage again.
-    std::thread::sleep(store.due_work_pause() + Duration::from_millis(10));
+    std::thread::sleep(store.due_work_pause());
 
     Stalled {
         engine,
+        queue,
         pressure,
         actor,
         clock,
@@ -109,19 +111,40 @@ fn should_return_all_expired_leases_after_storage_recovers() {
     // Arrange
     let mut stalled = queue_with_expired_leases_on_stalled_storage();
     stalled.actor.process_due_work();
+    assert_eq!(stalled.actor.live_counts().inflight, LEASES);
     stalled
         .engine
         .drop_column_family_discarding_unflushed(stalled.pressure)
         .expect("release pressure");
     refresh_memory_accounting(&stalled.engine, "after");
-    let retry_in = stalled.actor.next_due_in().expect("leases are due");
+    assert!(stalled
+        .engine
+        .wait_for_write_stall_clear(stalled.queue, Duration::from_secs(5))
+        .expect("check Queue admission"));
 
     // Act
-    std::thread::sleep(retry_in + Duration::from_millis(10));
-    // The lease that found out about the stall waits a moment by itself.
-    stalled.clock.advance(QUEUE_STORAGE_RETRY_BACKOFF);
-    stalled.actor.process_due_work();
+    // A 1 ms probe can time out even when storage accepts writes. Follow
+    // the actor's wakeups so a missed probe must leave a retry scheduled.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while stalled.actor.live_counts().inflight > 0 {
+        let retry_in = stalled
+            .actor
+            .next_due_in()
+            .expect("leases still need a retry");
+        if Instant::now() + retry_in > deadline {
+            break;
+        }
+        std::thread::sleep(retry_in);
+        stalled.clock.advance(QUEUE_STORAGE_RETRY_BACKOFF);
+        stalled.actor.process_due_work();
+    }
 
     // Assert
-    assert_eq!(stalled.actor.live_counts().ready, LEASES);
+    let counts = stalled.actor.live_counts();
+    assert_eq!(
+        counts.ready, LEASES,
+        "remaining inflight: {}",
+        counts.inflight
+    );
+    assert_eq!(counts.inflight, 0);
 }
