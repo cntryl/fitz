@@ -35,6 +35,19 @@ async fn connect(address: SocketAddr) -> Result<TestClient, BenchFailure> {
     .await
 }
 
+async fn connect_ready(address: SocketAddr) -> Result<TestClient, BenchFailure> {
+    let mut client = connect(address).await?;
+    match io::reserve(&mut client).await? {
+        io::Reservation::Empty => Ok(client),
+        io::Reservation::Rejected => Err(BenchFailure::verification(
+            "Queue rejected the pressure client's empty RESERVE",
+        )),
+        io::Reservation::Message { .. } => Err(BenchFailure::verification(
+            "Queue was not empty while preparing pressure clients",
+        )),
+    }
+}
+
 async fn consumer(
     mut client: TestClient,
     shared: Arc<Mutex<State>>,
@@ -361,9 +374,9 @@ pub(super) async fn run_stage(
     let cancel = Arc::new(tokio::sync::Notify::new());
     let mut clients = Vec::new();
     for _ in 0..config.producer_connections {
-        clients.push(connect(address).await?);
+        clients.push(connect_ready(address).await?);
     }
-    let consumer_client = connect(address).await?;
+    let consumer_client = connect_ready(address).await?;
     stage.storage_before =
         Some(super::attribution::Snapshot::capture(fixture.storage_metrics()).await);
     let consumer = tokio::spawn(consumer(
