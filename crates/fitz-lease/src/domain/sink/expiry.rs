@@ -17,6 +17,7 @@ impl LeaseFamilyRuntime<'_> {
     }
 
     fn time_out_waiter(&mut self, key: &LeaseKey, waiter: &PendingAcquire) {
+        self.core.state_budget.release_waiter(key.family.as_u64());
         self.untrack_session_waiter(waiter.owner_session_id, key, waiter.queued_token);
         self.counter_inc("fitz_lease_acquire_timeouts_total");
         let _ = self.send_waiter_response(waiter, &LeaseResponse::Timeout);
@@ -46,10 +47,14 @@ impl LeaseFamilyRuntime<'_> {
                 break;
             };
             changed = true;
+            self.core.state_budget.release_waiter(key.family.as_u64());
             self.untrack_session_waiter(waiter.owner_session_id, key, waiter.queued_token);
             self.grant_to_waiter(key, &waiter, now);
         }
         changed |= self.time_out_waiters(key, now);
+        if !self.core.leases.contains_key(key) && self.core.pending_acquires.depth(key) == 0 {
+            self.release_held_key(key);
+        }
         changed
     }
 

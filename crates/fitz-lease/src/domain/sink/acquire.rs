@@ -95,6 +95,7 @@ impl LeaseFamilyRuntime<'_> {
             LeaseResponse::Queued { fencing_token } => {
                 let queues = &mut self.core.pending_acquires;
                 if queues.remove(key, *fencing_token).is_some() {
+                    self.core.state_budget.release_waiter(key.family.as_u64());
                     self.untrack_session_waiter(session_id, key, *fencing_token);
                     self.refresh_metrics_gauges();
                 }
@@ -113,6 +114,7 @@ impl LeaseFamilyRuntime<'_> {
         now: Instant,
         expiry: Instant,
     ) {
+        debug_assert!(self.core.reserved_held_keys.contains(key));
         let record = Arc::new(LeaseRecord::new(owner_id, fencing_token, now, expiry));
         self.core.leases.insert(
             key.clone(),
@@ -149,6 +151,27 @@ impl LeaseFamilyRuntime<'_> {
         self.advance_waiter_queue(key, ended.freed_at(now), now);
     }
 
+    pub(super) fn try_reserve_held_key(&mut self, key: &LeaseKey) -> bool {
+        if self.core.reserved_held_keys.contains(key) {
+            return true;
+        }
+        if !self
+            .core
+            .state_budget
+            .try_reserve_held_key(key.family.as_u64())
+        {
+            return false;
+        }
+        self.core.reserved_held_keys.insert(key.clone());
+        true
+    }
+
+    pub(super) fn release_held_key(&mut self, key: &LeaseKey) {
+        if self.core.reserved_held_keys.remove(key) {
+            self.core.state_budget.release_held_key(key.family.as_u64());
+        }
+    }
+
     fn end_lease(&mut self, key: &LeaseKey, now: Instant) {
         if let Some(state) = self.core.leases.remove(key) {
             self.free_key(key, &state, now);
@@ -181,7 +204,14 @@ impl LeaseFamilyRuntime<'_> {
 
         let response = match self.core.leases.get(&request.key) {
             None => {
+                if !self.try_reserve_held_key(&request.key) {
+                    if prepared_count_changed {
+                        self.refresh_metrics_gauges();
+                    }
+                    return LeaseResponse::Busy;
+                }
                 let Some(fencing_token) = Self::next_fencing_token(&self.core.next_token) else {
+                    self.release_held_key(&request.key);
                     return LeaseResponse::Error("fencing token space exhausted".to_string());
                 };
                 self.grant_lease(
@@ -258,7 +288,17 @@ impl LeaseFamilyRuntime<'_> {
             }
         }
 
+        if !self
+            .core
+            .state_budget
+            .try_reserve_waiter(request.key.family.as_u64())
+        {
+            return LeaseResponse::Busy;
+        }
         let Some(queued_token) = Self::next_fencing_token(&self.core.next_token) else {
+            self.core
+                .state_budget
+                .release_waiter(request.key.family.as_u64());
             return LeaseResponse::Error("fencing token space exhausted".to_string());
         };
         self.track_session_waiter(request.owner_session_id, &request.key, queued_token);

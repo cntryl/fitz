@@ -414,6 +414,7 @@ event log.
 | `HeldByOther` | Immediate rejection | `wait_seconds=0` and lease held by other | Retry with `wait_seconds=N` or back off |
 | `Timeout` | Wait expired | The lease did not become available within `wait_seconds` | Retry with longer timeout or try different resource |
 | `QueueFull` | Too many waiters | >100 pending acquirers on lease | Back off; DoS prevention limit reached |
+| `Busy` (5005) | Lease state capacity reached | An acquire would exceed 50,000 held keys or 100,000 pending acquires across the broker | Back off and retry after capacity is freed |
 | `NotHeld` (5053) | Not lease owner | Renew of a free lease, or Renew/Release of another holder's lease with a token that is not older than theirs | Stop work under the lease; acquire it again if needed |
 | `Fenced` (5051) | Token is out of date | Renew/Release while the lease is held with a newer token, or by the holder itself with a wrong token | Stop work under the lease; acquire it again if needed |
 | `Expired` (5052) | Lease expired | Renew after the TTL ran out | Stop work under the lease; acquire it again if needed |
@@ -441,6 +442,7 @@ event log.
 
 **Server Constraints:**
 - Max queue depth: 100 pending acquirers per lease (return `QueueFull` to reject)
+- Broker-wide limits: 50,000 held lease keys and 100,000 pending acquires (return `Busy`, 5005, to reject)
 - Max wait time: 30 seconds per request (server enforces)
 - Auto-expiry: Pending waiters discarded after their timeout expires
 

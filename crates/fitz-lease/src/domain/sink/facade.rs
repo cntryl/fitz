@@ -4,14 +4,14 @@
 use super::model::LeaseAcquireRequest;
 use super::model::{
     LeaseDomain, LeaseDomainCommand, LeaseDomainConfig, LeaseFamilyRuntime, LeaseFamilyState,
-    LeaseListSnapshotCoordinator, LEASE_ACTOR_REPLY_TIMEOUT,
+    LeaseListSnapshotCoordinator, LeaseStateBudget, LEASE_ACTOR_REPLY_TIMEOUT,
 };
 use crate::domain::LeaseMetrics;
 use fitz_core::runtime::routing::RouteFamily;
 #[cfg(any(test, feature = "benchkit"))]
 use fitz_core::runtime::routing::{Route, RouteAddress};
 use fitz_core::runtime::{DeliveryError, FamilyActorLane, Router};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -25,6 +25,7 @@ impl LeaseDomainConfig {
             last_answer: super::responses::last_answer(router.clone()),
             router,
             next_sub_id: Arc::new(AtomicU64::new(1)),
+            state_budget: Arc::new(LeaseStateBudget::default()),
             holder_incarnation_hasher: Arc::new(std::collections::hash_map::RandomState::new()),
             list_snapshots: Arc::new(LeaseListSnapshotCoordinator::new()),
             next_list_snapshot_id: Arc::new(AtomicU64::new(Self::random_list_snapshot_seed())),
@@ -45,6 +46,7 @@ impl LeaseFamilyState {
         Self {
             route_family,
             leases: super::held_leases::HeldLeases::default(),
+            reserved_held_keys: HashSet::default(),
             session_leases: HashMap::new(),
             pending_acquires: super::waiter_queues::WaiterQueues::default(),
             session_waiters: HashMap::new(),
@@ -52,6 +54,7 @@ impl LeaseFamilyState {
                 fitz_core::domains::DOMAIN_ACTOR_MAILBOX_CAPACITY,
             ),
             next_token: config.next_token.clone(),
+            state_budget: config.state_budget.clone(),
             router: config.router.clone(),
             last_answer: config.last_answer.clone(),
             families: HashMap::new(),
@@ -126,6 +129,7 @@ impl LeaseDomain {
 
     fn rebuild_family_runtime(&mut self) {
         self.family_runtime.stop();
+        self.config.state_budget.reset();
         self.family_runtime =
             Self::spawn_family_runtime(&self.config, self.active.clone(), &self.route_families);
     }

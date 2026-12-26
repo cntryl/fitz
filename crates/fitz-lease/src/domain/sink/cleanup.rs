@@ -71,6 +71,9 @@ impl LeaseFamilyRuntime<'_> {
         for waiter in waiter_refs {
             let queues = &mut self.core.pending_acquires;
             if let Some(pending) = queues.remove(&waiter.key, waiter.queued_token) {
+                self.core
+                    .state_budget
+                    .release_waiter(waiter.key.family.as_u64());
                 if let Some(request) = pending.request {
                     request.release();
                 }

@@ -21,7 +21,111 @@ use std::time::{Duration, Instant};
 
 pub(super) const LEASE_MAX_WAIT_SECONDS: u32 = 30;
 pub(super) const LEASE_MAX_QUEUE_DEPTH: usize = 100;
+/// Broker-wide cap on held lease keys, including keys between FIFO holders.
+#[cfg(not(test))]
+pub(super) const LEASE_MAX_HELD_KEYS: usize = 50_000;
+/// A compact ceiling keeps the capacity behavior tests fast. The Lease LIST
+/// retention tests hold fewer than this many keys.
+#[cfg(test)]
+pub(super) const LEASE_MAX_HELD_KEYS: usize = 1_024;
+/// Broker-wide cap on pending acquires, in addition to the per-key queue cap.
+#[cfg(not(test))]
+pub(super) const LEASE_MAX_PENDING_ACQUIRES: usize = 100_000;
+/// Two 50-waiter queues exercise the aggregate cap in unit tests.
+#[cfg(test)]
+pub(super) const LEASE_MAX_PENDING_ACQUIRES: usize = 100;
 pub(super) const LEASE_ACTOR_REPLY_TIMEOUT: Duration = Duration::from_secs(1);
+
+#[derive(Default)]
+struct LeaseFamilyBudgetUsage {
+    held_keys: usize,
+    pending_acquires: usize,
+}
+
+#[derive(Default)]
+struct LeaseStateBudgetCounts {
+    held_keys: usize,
+    pending_acquires: usize,
+    families: HashMap<u64, LeaseFamilyBudgetUsage>,
+}
+
+/// One broker-wide admission budget shared by every `RouteFamily` actor.
+#[derive(Default)]
+pub(super) struct LeaseStateBudget {
+    counts: Mutex<LeaseStateBudgetCounts>,
+}
+
+impl LeaseStateBudget {
+    pub(super) fn try_reserve_held_key(&self, family: u64) -> bool {
+        let mut counts = self.counts.lock();
+        if counts.held_keys >= LEASE_MAX_HELD_KEYS {
+            return false;
+        }
+        counts.held_keys += 1;
+        counts.families.entry(family).or_default().held_keys += 1;
+        true
+    }
+
+    pub(super) fn release_held_key(&self, family: u64) {
+        let mut counts = self.counts.lock();
+        let remove_family = {
+            let Some(usage) = counts.families.get_mut(&family) else {
+                return;
+            };
+            if usage.held_keys == 0 {
+                return;
+            }
+            usage.held_keys -= 1;
+            usage.held_keys == 0 && usage.pending_acquires == 0
+        };
+        counts.held_keys -= 1;
+        if remove_family {
+            counts.families.remove(&family);
+        }
+    }
+
+    pub(super) fn try_reserve_waiter(&self, family: u64) -> bool {
+        let mut counts = self.counts.lock();
+        if counts.pending_acquires >= LEASE_MAX_PENDING_ACQUIRES {
+            return false;
+        }
+        counts.pending_acquires += 1;
+        counts.families.entry(family).or_default().pending_acquires += 1;
+        true
+    }
+
+    pub(super) fn release_waiter(&self, family: u64) {
+        let mut counts = self.counts.lock();
+        let remove_family = {
+            let Some(usage) = counts.families.get_mut(&family) else {
+                return;
+            };
+            if usage.pending_acquires == 0 {
+                return;
+            }
+            usage.pending_acquires -= 1;
+            usage.held_keys == 0 && usage.pending_acquires == 0
+        };
+        counts.pending_acquires -= 1;
+        if remove_family {
+            counts.families.remove(&family);
+        }
+    }
+
+    /// Discard all reservations owned by a family that failed closed.
+    pub(super) fn release_family(&self, family: u64) {
+        let mut counts = self.counts.lock();
+        if let Some(usage) = counts.families.remove(&family) {
+            counts.held_keys -= usage.held_keys;
+            counts.pending_acquires -= usage.pending_acquires;
+        }
+    }
+
+    /// `with_metrics` restarts all family actors and drops their ephemeral state.
+    pub(super) fn reset(&self) {
+        *self.counts.lock() = LeaseStateBudgetCounts::default();
+    }
+}
 
 pub(super) struct SinkLeaseState {
     pub(super) owner_session_id: u64,
@@ -148,6 +252,9 @@ pub(super) struct LeaseAcquireRequest {
 pub(super) struct LeaseFamilyState {
     pub(super) route_family: fitz_core::runtime::routing::RouteFamily,
     pub(super) leases: HeldLeases,
+    /// Keys whose global lease slot survives the handoff from one holder to
+    /// the next. Shares key route storage and makes slot release idempotent.
+    pub(super) reserved_held_keys: HashSet<crate::domain::protocol::LeaseKey>,
     pub(super) session_leases: HashMap<u64, HashSet<crate::domain::protocol::LeaseKey>>,
     /// Waiters for held keys. Whatever frees a key also advances its queue, so
     /// a free key has none.
@@ -159,6 +266,7 @@ pub(super) struct LeaseFamilyState {
     pub(super) cleaned_up_sessions: fitz_core::runtime::CleanedUpSessions,
     /// Process-local fencing token counter; resets on broker restart.
     pub(super) next_token: Arc<AtomicU64>,
+    pub(super) state_budget: Arc<LeaseStateBudget>,
     pub(super) last_answer: Arc<LastAnswer>,
     pub(super) router: Arc<Router>,
     pub(super) families: HashMap<u64, RoutedSubscriptionSet<LeaseSubscription>>,
@@ -269,6 +377,7 @@ pub struct LeaseDomain {
 pub(super) struct LeaseDomainConfig {
     pub(super) last_answer: Arc<LastAnswer>,
     pub(super) next_token: Arc<AtomicU64>,
+    pub(super) state_budget: Arc<LeaseStateBudget>,
     pub(super) router: Arc<Router>,
     pub(super) next_sub_id: Arc<AtomicU64>,
     pub(super) holder_incarnation_hasher: Arc<std::collections::hash_map::RandomState>,

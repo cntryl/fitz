@@ -296,6 +296,7 @@ pub fn encode_domain_response_into(
         | DomainLeaseResponse::InvalidListCursor
         | DomainLeaseResponse::Timeout
         | DomainLeaseResponse::QueueFull { .. }
+        | DomainLeaseResponse::Busy
         | DomainLeaseResponse::HeldByOther { .. }
         | DomainLeaseResponse::NotHeld
         | DomainLeaseResponse::Fenced { .. }
@@ -335,6 +336,10 @@ fn encode_plain_error_response_into(
         DomainLeaseResponse::Timeout => (
             err::ERR_ACQUIRE_WAIT_EXPIRED,
             "acquire wait expired".to_string(),
+        ),
+        DomainLeaseResponse::Busy => (
+            err::ERR_BUSY,
+            "Lease state capacity reached; retry after backing off".to_string(),
         ),
         DomainLeaseResponse::QueueFull { pending_count } => (
             err::ERR_WAITERS_LIMIT,
@@ -737,6 +742,19 @@ mod tests {
                 "NotHeld"
             )
         );
+    }
+
+    #[test]
+    fn should_encode_aggregate_lease_capacity_as_busy() {
+        // Arrange
+        let response = DomainLeaseResponse::Busy;
+
+        // Act
+        let encoded = encode_domain_response(&response);
+        let decoded = crate::wire::error_codes::decode_wire_error(&encoded).expect("busy response");
+
+        // Assert
+        assert_eq!(decoded.code, crate::wire::error_codes::lease::ERR_BUSY);
     }
 }
 

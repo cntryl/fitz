@@ -761,6 +761,11 @@ pub enum LeaseResponse {
     /// The client should back off and retry later.
     QueueFull { pending_count: usize },
 
+    /// Broker-wide held-key or waiter capacity has been reached.
+    ///
+    /// The acquire was not applied. The client should back off and retry.
+    Busy,
+
     /// Lease successfully extended. The returned token has the same
     /// per-process, cross-key non-comparability contract as `Acquired`.
     Extended { fencing_token: u64 },
