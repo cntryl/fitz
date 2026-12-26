@@ -14,7 +14,7 @@ use fitz_core::runtime::routing::RouteFamily;
 use std::collections::BTreeMap;
 
 const RESTORE_BATCH_EVENTS: usize = 64;
-const RESTORE_BATCH_BYTES: usize = 2 * 1024 * 1024;
+const RESTORE_BATCH_TARGET_BYTES: usize = 2 * 1024 * 1024;
 
 fn record_bytes(record: &SnapshotStreamRecord) -> usize {
     record
@@ -117,12 +117,23 @@ impl StreamDomain {
     ) -> Result<(), String> {
         let mut expected_offset = 0;
         let mut records = resource.records.iter().peekable();
+        let max_batch_bytes = self.config.stream_store.batch_limits().max_batch_bytes;
+        let restore_batch_bytes = RESTORE_BATCH_TARGET_BYTES.min(max_batch_bytes);
         while records.peek().is_some() {
             let mut batch = Vec::new();
             let mut bytes = 0usize;
             while let Some(record) = records.peek() {
-                let next_bytes = bytes.saturating_add(record_bytes(record));
-                if batch.len() == RESTORE_BATCH_EVENTS || next_bytes > RESTORE_BATCH_BYTES {
+                let event_bytes = record_bytes(record);
+                if event_bytes > max_batch_bytes {
+                    return Err(format!(
+                        "Stream snapshot record for {} exceeds the batch byte limit",
+                        resource.route
+                    ));
+                }
+                let next_bytes = bytes.saturating_add(event_bytes);
+                if batch.len() == RESTORE_BATCH_EVENTS
+                    || (!batch.is_empty() && next_bytes > restore_batch_bytes)
+                {
                     break;
                 }
                 batch.push(EventPayload {

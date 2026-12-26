@@ -88,3 +88,105 @@ fn should_keep_discriminators_through_snapshot_restore() {
     assert_eq!(paid_events(&source), expected);
     assert_eq!(paid_events(&destination), expected);
 }
+
+#[test]
+fn should_restore_snapshot_with_discriminator_over_restore_batch_limit() {
+    // Arrange
+    let destination = setup_test_context();
+    let selector = crate::snapshot::SnapshotSelector::new(
+        crate::snapshot::SnapshotDomain::Stream,
+        destination.family,
+        "stream://acme/**",
+    )
+    .expect("realm selector");
+    let discriminator = "d".repeat(2 * 1024 * 1024 + 1);
+    let artifact = crate::snapshot::SnapshotArtifact::from_stream_resources(
+        &selector,
+        vec![crate::snapshot::SnapshotStreamResource {
+            route: "stream://acme/jobs/orders".to_string(),
+            captured_watermark: 2,
+            records: vec![
+                crate::snapshot::SnapshotStreamRecord {
+                    body: b"event".to_vec(),
+                    metadata: None,
+                    discriminator: Some(discriminator.clone()),
+                },
+                crate::snapshot::SnapshotStreamRecord {
+                    body: b"tail".to_vec(),
+                    metadata: None,
+                    discriminator: None,
+                },
+            ],
+        }],
+    )
+    .expect("artifact validation should accept a small body and large discriminator");
+
+    // Act
+    let restored = destination.sink.restore_stream_snapshot(artifact);
+
+    // Assert
+    assert_eq!(
+        restored.expect("restore snapshot"),
+        ["stream://acme/jobs/orders"]
+    );
+    let restored_artifact = destination
+        .sink
+        .capture_stream_snapshot(&selector)
+        .expect("capture restored history");
+    assert_eq!(
+        restored_artifact.stream_resources()[0].records[0]
+            .discriminator
+            .as_deref(),
+        Some(discriminator.as_str())
+    );
+    assert_eq!(
+        restored_artifact.stream_resources()[0].records[1].body,
+        b"tail"
+    );
+}
+
+#[test]
+fn should_reject_snapshot_record_over_store_batch_limit_without_mutating_destination() {
+    // Arrange
+    let destination = setup_test_context();
+    let selector = crate::snapshot::SnapshotSelector::new(
+        crate::snapshot::SnapshotDomain::Stream,
+        destination.family,
+        "stream://acme/**",
+    )
+    .expect("realm selector");
+    let max_batch_bytes = destination
+        .sink
+        .config
+        .stream_store
+        .batch_limits()
+        .max_batch_bytes;
+    let artifact = crate::snapshot::SnapshotArtifact::from_stream_resources(
+        &selector,
+        vec![crate::snapshot::SnapshotStreamResource {
+            route: "stream://acme/jobs/orders".to_string(),
+            captured_watermark: 1,
+            records: vec![crate::snapshot::SnapshotStreamRecord {
+                body: b"event".to_vec(),
+                metadata: None,
+                discriminator: Some("d".repeat(max_batch_bytes + 1)),
+            }],
+        }],
+    )
+    .expect("artifact validation should accept a small body and large discriminator");
+
+    // Act
+    let result = destination.sink.restore_stream_snapshot(artifact);
+
+    // Assert
+    assert!(result.unwrap_err().contains("exceeds the batch byte limit"));
+    assert_eq!(
+        destination
+            .sink
+            .config
+            .stream_store
+            .get_next_resource_offset(destination.family.as_u64(), "acme", "jobs", "orders")
+            .expect("read destination offset"),
+        0
+    );
+}
