@@ -4,22 +4,62 @@ use super::model::{
     PENDING_FIRE_PREFIX,
 };
 use fitz_storage::domains::WritePolicy;
-use fitz_storage::storage::domain_scan::visit_domain_marker_rows;
+use fitz_storage::storage::domain_scan::{visit_domain_marker_rows_from, ScanBudget};
 use fitz_storage::storage::write_admission::is_commit_refusal;
 use fitz_storage::utils::storage_key::{self, DomainKeyspace};
 use std::collections::BTreeMap;
 
-/// A failed read of the stored rows. When storage had no memory for it, say
-/// which setting gives it more: the next start reads the same data files.
-fn read_failure(message: String) -> SchedulePersistenceError {
-    if message.contains("Resource limit: ") {
-        return format!(
-            "{message}. Storage needs more memory to read the stored schedules: set \
-             FITZ_STORAGE_MEMORY_BUDGET_BYTES to a larger value and start again"
-        )
-        .into();
+const SCAN_CONTEXT: &str = "scan schedule rows failed";
+
+/// Retry a storage resource limit in small pages on the same snapshot.
+/// Discard partial results so a retry cannot duplicate claims or cleanup keys.
+fn read_schedule_rows<T: Default>(
+    transaction: &impl cntryl_midge::TransactionApi,
+    include_marker: impl Fn(u8) -> bool,
+    mut visit: impl FnMut(&mut T, &[u8], &[u8]) -> Result<(), String>,
+) -> Result<T, SchedulePersistenceError> {
+    const PAGE_ROWS: usize = 16;
+    let mut rows = T::default();
+    let mut start = None;
+    let mut limit = usize::MAX;
+    loop {
+        let page = visit_domain_marker_rows_from(
+            transaction,
+            DomainKeyspace::Schedule,
+            &include_marker,
+            SCAN_CONTEXT,
+            start,
+            ScanBudget {
+                rows: limit,
+                bytes: usize::MAX,
+            },
+            |key, value| visit(&mut rows, key, value),
+        );
+        match page {
+            Ok(None) => return Ok(rows),
+            Ok(Some(next)) => start = Some(next),
+            Err(error) => {
+                // The scanner prefixes storage errors only. A malformed row
+                // must fail immediately, even if its contents mention a limit.
+                if !error
+                    .strip_prefix(SCAN_CONTEXT)
+                    .is_some_and(|reason| reason.starts_with(": Resource limit: "))
+                {
+                    return Err(error.into());
+                }
+                if limit == PAGE_ROWS {
+                    return Err(format!(
+                        "{error}. Storage needs more memory to read the stored schedules: set \
+                         FITZ_STORAGE_MEMORY_BUDGET_BYTES to a larger value and start again"
+                    )
+                    .into());
+                }
+                rows = T::default();
+                start = None;
+                limit = PAGE_ROWS;
+            }
+        }
     }
-    message.into()
 }
 
 impl ScheduleStore {
@@ -47,15 +87,16 @@ impl ScheduleStore {
             .map_err(|error| SchedulePersistenceError::midge("begin_tx failed", error))?;
 
         // Decode both halves of each definition on one pass.
-        let mut metadata = BTreeMap::new();
-        let mut bodies = BTreeMap::new();
-        let mut obsolete_due_keys = Vec::new();
-        visit_domain_marker_rows(
+        let (metadata, mut bodies, obsolete_due_keys) = read_schedule_rows(
             &read_tx,
-            DomainKeyspace::Schedule,
             |marker| [DEFINITION_PREFIX[0], BODY_PREFIX[0], DUE_PREFIX[0]].contains(&marker),
-            "scan schedule rows failed",
-            |key, value| {
+            |(metadata, bodies, obsolete_due_keys): &mut (
+                BTreeMap<_, _>,
+                BTreeMap<_, _>,
+                Vec<_>,
+            ),
+             key,
+             value| {
                 let suffix = Self::schedule_key_suffix(key);
                 if suffix.starts_with(DEFINITION_PREFIX) {
                     let invalid =
@@ -81,8 +122,7 @@ impl ScheduleStore {
                 }
                 Ok(())
             },
-        )
-        .map_err(read_failure)?;
+        )?;
         drop(read_tx);
 
         let mut schedules = Vec::with_capacity(metadata.len());
@@ -175,13 +215,10 @@ impl ScheduleStore {
             .begin_tx(cf_id_u32, cntryl_midge::TransactionMode::ReadOnly)
             .map_err(|error| SchedulePersistenceError::midge("begin_tx failed", error))?;
 
-        let mut pending = Vec::new();
-        visit_domain_marker_rows(
+        let mut pending = read_schedule_rows(
             &read_tx,
-            DomainKeyspace::Schedule,
             |marker| marker == PENDING_FIRE_PREFIX[0],
-            "scan schedule rows failed",
-            |key, value| {
+            |pending: &mut Vec<_>, key, value| {
                 if !Self::schedule_key_suffix(key).starts_with(PENDING_FIRE_PREFIX) {
                     return Ok(());
                 }
@@ -198,8 +235,7 @@ impl ScheduleStore {
                 });
                 Ok(())
             },
-        )
-        .map_err(read_failure)?;
+        )?;
 
         pending
             .sort_by(|left, right| (left.fire_ms, &left.route).cmp(&(right.fire_ms, &right.route)));
