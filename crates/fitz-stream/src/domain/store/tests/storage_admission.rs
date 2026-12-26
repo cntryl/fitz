@@ -144,6 +144,60 @@ fn should_recover_applied_unknown_promotion_before_later_commit() {
 }
 
 #[test]
+fn should_clear_a_reserved_offset_after_an_unknown_commit_on_a_second_resource() {
+    // Arrange
+    let store = store();
+    assert_eq!(store.get_global_watermark(1).unwrap(), 0);
+    let first = CommitRecordsParams {
+        family: 1,
+        realm: "north",
+        area: "orders",
+        resource: "first",
+        expected_resource_next_offset: 0,
+        events: &single_event(b"first"),
+        ingest_metadata: None,
+        mode: StreamWriteMode::Buffered,
+    };
+    store.fail_next_promotion_frontier_commit_for_tests();
+    store
+        .commit_records(first.clone())
+        .expect_err("leave offset 0 reserved");
+    let _outcomes = super::super::write_admission::inject_commit_outcomes_after_apply([
+        None,
+        Some(cntryl_midge::MidgeError::OutcomeUnknown(
+            "second event stored".into(),
+        )),
+    ]);
+
+    // Act
+    let uncertain = store.commit_records(CommitRecordsParams {
+        resource: "second",
+        events: &single_event(b"second"),
+        ..first.clone()
+    });
+    let retry = store
+        .commit_records(first)
+        .expect("retry the first resource");
+    let (items, _) = store.read_global(1, 0, 10, None, None).unwrap();
+
+    // Assert
+    assert!(uncertain.unwrap_err().contains("OutcomeUnknown"));
+    assert_eq!(retry.first_global_offset, 2);
+    assert_eq!(store.get_global_watermark(1).unwrap(), 3);
+    let visible: Vec<_> = event_records(items)
+        .into_iter()
+        .map(|row| (row.global_offset, row.body))
+        .collect();
+    assert_eq!(
+        visible,
+        [
+            (Some(1), Bytes::from_static(b"second")),
+            (Some(2), Bytes::from_static(b"first")),
+        ]
+    );
+}
+
+#[test]
 fn should_retry_unapplied_unknown_promotion_after_resolving_its_reservation() {
     // Arrange
     let store = store();

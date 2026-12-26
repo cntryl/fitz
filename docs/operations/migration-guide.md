@@ -366,6 +366,18 @@ need an update. Storage failures still answer `2006`.
 - The `fitz` program now rejects arguments it does not know instead of ignoring
   them and starting the broker.
 
+## Midge 0.11.6 to 0.11.7
+
+Stop the broker cleanly before upgrading or rolling back. Both versions use
+the same database format and durability rules. Midge 0.11.7 reserves
+separate space for publishing cloud flush metadata so that writes can resume
+while the data waiting to be flushed still occupies memory.
+
+Keep the existing storage budget. A restart may need more memory to read
+the file indexes for long Schedule routes. See the
+[cloud storage measurements](performance-tuning.md#memory-for-cloud-storage)
+and the [Midge changelog](https://github.com/cntryl/midge/blob/v0.11.7/CHANGELOG.md#0117---2026-12-25).
+
 ## Midge 0.11.5 to 0.11.6
 
 Stop the broker cleanly before upgrading. Midge 0.11.6 keeps the same

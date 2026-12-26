@@ -82,6 +82,8 @@ impl RoundRobinCursor {
             .collect();
         self.vacated
             .drain(..self.vacated.len().saturating_sub(MAX_VACATED_PLACES));
+        // A mass disconnect can grow the buffer far beyond the places we keep.
+        self.vacated.shrink_to(MAX_VACATED_PLACES);
 
         let mut order = self.places.clone();
         order.sort_unstable_by_key(|place| (place.last_turn, place.subscriber));
