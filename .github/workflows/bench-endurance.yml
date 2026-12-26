@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       profile:
-        description: Workload duration (60s smoke, 600s standard, 3600s full)
+        description: Lab repeats domain sweeps. Other profiles run endurance and queue drains.
         type: choice
-        options: [smoke, standard, full]
+        options: [smoke, standard, full, lab]
         default: standard
   schedule:
     - cron: "17 5 * * 5"
@@ -21,29 +21,39 @@ concurrency:
 
 # One job per workload: each runs for the full profile duration, so they run in parallel.
 jobs:
-  endurance:
+  saturation:
+    name: should_measure_${{ matrix.domain }}_concurrency
+    strategy:
+      fail-fast: false
+      matrix:
+        domain: [queue, kv, stream, schedule, rpc, notice, lease]
+    uses: ./.github/workflows/bench-run.yml
+    with:
+      package: fitz-e2e
+      benches: tier5_saturation
+      features: benchkit,stress-soak
+      workload: should_measure_${{ matrix.domain }}_concurrency
+      profile: ${{ inputs.profile || 'standard' }}
+      artifact: endurance-should_measure_${{ matrix.domain }}_concurrency
+      timeout-minutes: 90
+
+  drains:
+    if: inputs.profile != 'lab'
     name: ${{ matrix.workload }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { bench: tier5_saturation, workload: should_measure_queue_concurrency }
-          - { bench: tier5_saturation, workload: should_measure_kv_concurrency }
-          - { bench: tier5_saturation, workload: should_measure_stream_concurrency }
-          - { bench: tier5_saturation, workload: should_measure_schedule_concurrency }
-          - { bench: tier5_saturation, workload: should_measure_rpc_concurrency }
-          - { bench: tier5_saturation, workload: should_measure_notice_concurrency }
-          - { bench: tier5_saturation, workload: should_measure_lease_concurrency }
-          - { bench: tier5_queue_drains, workload: should_complete_queue_full_window_10k }
-          - { bench: tier5_queue_drains, workload: should_complete_queue_full_window_25k }
-          - { bench: tier5_queue_drains, workload: should_complete_queue_full_window_100k }
-          - { bench: tier5_queue_drains, workload: should_drain_queue_finite_10k }
-          - { bench: tier5_queue_drains, workload: should_drain_queue_finite_25k }
-          - { bench: tier5_queue_drains, workload: should_drain_queue_finite_100k }
+        workload:
+          - should_complete_queue_full_window_10k
+          - should_complete_queue_full_window_25k
+          - should_complete_queue_full_window_100k
+          - should_drain_queue_finite_10k
+          - should_drain_queue_finite_25k
+          - should_drain_queue_finite_100k
     uses: ./.github/workflows/bench-run.yml
     with:
       package: fitz-e2e
-      benches: ${{ matrix.bench }}
+      benches: tier5_queue_drains
       features: benchkit,stress-soak
       workload: ${{ matrix.workload }}
       profile: ${{ inputs.profile || 'standard' }}

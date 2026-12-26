@@ -15,6 +15,21 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 const LOADS: [usize; 7] = [1, 2, 4, 8, 16, 32, 64];
+const EXTENDED_LOADS: [usize; 9] = [1, 2, 4, 8, 16, 32, 64, 128, 256];
+
+fn loads(domain: Domain, tier: u8) -> &'static [usize] {
+    if tier != 5 {
+        return &[8];
+    }
+    if matches!(
+        domain,
+        Domain::Lease | Domain::Notice | Domain::Rpc | Domain::Stream
+    ) && std::env::var("STRESS_PROFILE").is_ok_and(|profile| profile == "lab")
+    {
+        return &EXTENDED_LOADS;
+    }
+    &LOADS
+}
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(60);
 const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(5);
 const VERIFY_INTERVAL: Duration = Duration::from_secs(30);
@@ -526,7 +541,10 @@ fn phase(
     };
     report.wall_elapsed_ns = started.elapsed().as_nanos();
     (report.process_rss_bytes, report.process_peak_rss_bytes) = memory_sample();
-    record_phase(ctx, &report);
+    // Single-cycle probes verify readiness and recovery, not sustained throughput.
+    if !settings.duration.is_zero() || artifacts.tier != 5 {
+        record_phase(ctx, &report);
+    }
     artifacts.current = None;
     artifacts.phases.push(report);
     let saved = artifacts.save();
@@ -567,19 +585,26 @@ fn prepare_drivers(
     maximum: usize,
     drivers: &mut Vec<Driver>,
 ) -> Result<(), BenchFailure> {
-    let preparations = shared_bench_runtime().block_on(join_all(
-        (0..maximum).map(|lane| bounded(Driver::connect(domain, address, lane))),
-    ));
-    let mut failure = None;
-    for preparation in preparations {
-        match preparation {
-            Ok(driver) => drivers.push(driver),
-            Err(error) => {
-                failure.get_or_insert(error);
+    // A lane can open two sockets. Bound pending handshakes during setup.
+    for start in (0..maximum).step_by(64) {
+        let end = (start + 64).min(maximum);
+        let preparations = shared_bench_runtime().block_on(join_all(
+            (start..end).map(|lane| bounded(Driver::connect(domain, address, lane))),
+        ));
+        let mut failure = None;
+        for preparation in preparations {
+            match preparation {
+                Ok(driver) => drivers.push(driver),
+                Err(error) => {
+                    failure.get_or_insert(error);
+                }
             }
         }
+        if let Some(error) = failure {
+            return Err(error);
+        }
     }
-    failure.map_or(Ok(()), Err)
+    Ok(())
 }
 
 fn run_phases(
@@ -588,7 +613,7 @@ fn run_phases(
     drivers: &mut [Driver],
     duration: Duration,
     progress_timeout: Duration,
-    tier: u8,
+    loads: &[usize],
 ) -> Result<(), BenchFailure> {
     let mut sequences = vec![1; drivers.len()];
     let progress = ctx.progress_handle();
@@ -605,7 +630,6 @@ fn run_phases(
             false,
         ),
     )?;
-    let loads: &[usize] = if tier == 5 { &LOADS } else { &[8] };
     let count = u32::try_from(loads.len()).map_err(BenchFailure::transport)?;
     let per_stage = duration / count;
     for (index, clients) in loads.iter().copied().enumerate() {
@@ -624,7 +648,7 @@ fn run_phases(
                 format!("active_{clients}_clients"),
                 budget,
                 progress_timeout,
-                tier == 5,
+                artifacts.tier == 5,
             ),
         )?;
     }
@@ -796,7 +820,8 @@ pub(crate) fn run(ctx: &mut StressContext, domain: Domain, tier: u8) -> StressRe
         Ok(fixture) => fixture,
         Err(error) => return finalize(&mut artifacts, Err(error)),
     };
-    let maximum = if tier == 5 { 64 } else { 8 };
+    let loads = loads(domain, tier);
+    let maximum = loads.last().copied().expect("nonempty concurrency sweep");
     let mut drivers = Vec::with_capacity(maximum);
     let result =
         prepare_drivers(domain, fixture.tcp_addr(), maximum, &mut drivers).and_then(|()| {
@@ -806,7 +831,7 @@ pub(crate) fn run(ctx: &mut StressContext, domain: Domain, tier: u8) -> StressRe
                 &mut drivers,
                 duration,
                 progress_timeout,
-                tier,
+                loads,
             )
         });
     let result = close_fixture(drivers, fixture, result, &mut artifacts);
