@@ -86,10 +86,19 @@ add one pause.
 
 ## Memory for Single Delivery
 
-A schedule with single delivery remembers the turns of its matching
-subscriptions, so that each of them gets its turn. This takes about 16 bytes for
-each matching subscription, in every such schedule that fires, until its
-subscribers leave. No limit applies to it.
+Each single-delivery schedule keeps the turns of its matching subscriptions
+from the last fire. The list takes 16 bytes per match. At the next fire, the
+schedule rebuilds the list and keeps at most 64 places for subscribers who
+left, at 8 bytes each. When no subscription matches the route, the broker
+drops its turn history.
+
+One session can match a route with one exact subscription and up to 128
+wildcards. This bounds the entries in one schedule's turn history to
+`129 × FITZ_MAX_CONNECTIONS` matches plus 64 vacant places. With the default
+10,000 connections, that is at most 20,640,512 bytes of entries per schedule.
+Allow extra memory for the route, the cursor, allocation overhead and the
+temporary lists used during delivery. There is no shared budget for all
+schedules. The examples below count only the matching subscriptions.
 
 | Schedules with single delivery | Matching subscriptions | Memory |
 | --- | --- | --- |
