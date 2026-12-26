@@ -50,14 +50,13 @@ KV, Queue, Stream and Schedule share the engine. If writes stay blocked and
 the log reports a reservation larger than the available pool, raise
 `FITZ_STORAGE_MEMORY_BUDGET_BYTES` and restart.
 
-A start can need more memory than the run before it. To load its schedules,
-Schedule reads all their rows. Storage holds the indexes of overlapping files
-while it merges the rows. Each index grows with the length of the routes, and
-the number of overlapping files at a restart varies. If the budget is too
-small, the start fails with `scan schedule rows failed: Resource limit: SST
-index requires …`. Raise `FITZ_STORAGE_MEMORY_BUDGET_BYTES` and start again; the
-stored schedules are intact. The restart measurements below depend on the
-number of files that overlap at startup.
+At startup, Schedule reads the stored definitions and pending claims. Since
+0.11.8, Midge reads the full index of one file at a time and keeps a compact
+list of block locations for each overlapping file. Long routes still increase
+the memory needed to decode keys. If a scan runs out of storage memory,
+Schedule discards the partial results and retries in pages of 16 rows on
+the same snapshot. If a page also fails, the startup error names
+`FITZ_STORAGE_MEMORY_BUDGET_BYTES`. Raise it and start again.
 
 Schedule retries four times per second and fires again as soon as storage accepts
 writes. After 30 seconds without success it logs `Storage keeps refusing schedule
@@ -93,6 +92,8 @@ minute, at up to ten times the real pace, for four to fifteen minutes:
 | 1,000 | 4 KiB | 15,000 bytes | 32 MiB | 0.11.7 | 6,000 acknowledgements at normal speed | yes (29) |
 | 1,000 | 4 KiB | 15,000 bytes | 32 MiB | 0.11.7 | 8,000 acknowledgements at ten times normal speed | index too large (35) |
 | 1,000 | 4 KiB | 15,000 bytes | 256 MiB | 0.11.7 | 8,000 and 15,000 acknowledgements in separate runs | yes (7 each) |
+| 1,000 | 4 KiB | 15,000 bytes | 32 MiB | 0.11.8 | 8,000 acknowledgements at ten times normal speed | yes (22) |
+| 1,000 | 4 KiB | 15,000 bytes | 256 MiB | 0.11.8 | 8,000 acknowledgements at ten times normal speed | yes (7) |
 
 The two 0.11.6 runs in the table used the Schedule domain directly with its
 clock running at ten times the normal rate. At 32 MiB, acknowledgements
@@ -112,10 +113,17 @@ Schedule startup. At 1 GiB the same store loaded all 1,000 schedules and 8,000
 acknowledgements. Both 256 MiB runs used the accelerated clock and had no
 failed acknowledgements.
 
-If a start fails with `scan schedule rows failed: Resource limit: SST index
-requires`, start again with a larger budget. No data is lost. Whether it fails
-depends on how many data files wait for compaction at that moment, so test more
-than one restart before you settle on a smaller budget.
+Both 0.11.8 runs reloaded all 1,000 schedules with no pending claims. At
+32 MiB, 40 acknowledgement attempts needed a retry. At 256 MiB none did.
+The number of overlapping files varies, so check more than one restart
+before choosing a smaller budget.
+
+A separate 8 MiB test rewrote 48 schedules with long routes and 30,000-byte
+payloads across 17 files. The full scan ran out of memory for decoded keys.
+The smaller pages loaded all 48 schedules. After startup updated the overdue
+fire times, the next shutdown exceeded 30 seconds because the metadata
+needed more than the entire maintenance pool. Use the recommended budget
+for cloud storage. See [Midge issue 1408](https://github.com/cntryl/midge/issues/1408).
 
 ## Measuring changes
 

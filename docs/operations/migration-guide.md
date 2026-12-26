@@ -366,6 +366,16 @@ need an update. Storage failures still answer `2006`.
 - The `fitz` program now rejects arguments it does not know instead of ignoring
   them and starting the broker.
 
+## Midge 0.11.7 to 0.11.8
+
+Stop the broker cleanly before upgrading or rolling back. Both versions use
+the same database format and durability rules. Midge 0.11.8 reads one full
+file index at a time during scans and compaction. If the first Schedule scan
+runs out of storage memory, Fitz retries in small pages on the same snapshot.
+Keep the existing budget. See the
+[cloud storage measurements](performance-tuning.md#memory-for-cloud-storage)
+and the [Midge changelog](https://github.com/cntryl/midge/blob/v0.11.8/CHANGELOG.md#0118---2026-12-25).
+
 ## Midge 0.11.6 to 0.11.7
 
 Stop the broker cleanly before upgrading or rolling back. Both versions use
