@@ -84,6 +84,16 @@ queues after ten seconds at most, however many there are, and reads them one
 after the other without further pauses. Each queue that is itself damaged can
 add one pause.
 
+## Lease State Limits
+
+Lease ownership keys are limited to 50,000 across the broker, and pending
+acquires are limited to 100,000 across the broker. Both limits are shared by
+all RouteFamilies; the existing limit of 100 pending acquires on one lease
+still applies. The broker returns `BUSY` (`5005`) without applying an acquire
+that would exceed either aggregate limit. Back off and retry. Release, expiry,
+and disconnect return a held-key slot when no waiter takes over. Disconnect and
+waiter timeout return a pending-acquire slot.
+
 ## Memory for Single Delivery
 
 Each single-delivery schedule keeps the turns of its matching subscriptions

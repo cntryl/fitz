@@ -21,10 +21,15 @@ impl DeliveryDropKind {
 impl LeaseFamilyRuntime<'_> {
     pub(super) fn clear_failed_family_projection(&mut self) {
         let family_id = self.core.route_family.as_u64();
-        // The pool keeps this state, so drop the watches to stop counting them.
+        // The pool keeps failed state, so drop its ephemeral resources before
+        // returning their reservations to the broker-wide admission budget.
+        self.core.leases = super::held_leases::HeldLeases::default();
+        self.core.reserved_held_keys.clear();
+        self.core.session_leases.clear();
         self.core.families.clear();
         self.core.session_waiters.clear();
         self.core.pending_acquires = super::waiter_queues::WaiterQueues::default();
+        self.core.state_budget.release_family(family_id);
         self.core
             .admin_read_model
             .withdraw_family(self.core.route_family);
@@ -166,6 +171,7 @@ impl LeaseFamilyRuntime<'_> {
                 | crate::domain::protocol::LeaseResponse::HeldByOther { .. }
                 | crate::domain::protocol::LeaseResponse::AlreadyQueued { .. }
                 | crate::domain::protocol::LeaseResponse::QueueFull { .. }
+                | crate::domain::protocol::LeaseResponse::Busy
                 | crate::domain::protocol::LeaseResponse::NotHeld
                 | crate::domain::protocol::LeaseResponse::Expired
                 | crate::domain::protocol::LeaseResponse::Fenced { .. }
