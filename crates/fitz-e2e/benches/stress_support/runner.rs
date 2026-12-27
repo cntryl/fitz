@@ -586,9 +586,11 @@ fn prepare_drivers(
     drivers: &mut Vec<Driver>,
     progress: &ProgressHandle,
 ) -> Result<(), BenchFailure> {
-    // A lane can open two sockets. Bound pending handshakes during setup.
-    for start in (0..maximum).step_by(64) {
-        let end = (start + 64).min(maximum);
+    // Each RPC lane opens a caller and a worker, then verifies a round trip.
+    // Keep that burst below the family's 32 concurrent RPC handoffs.
+    let window = if domain == Domain::Rpc { 16 } else { 64 };
+    for start in (0..maximum).step_by(window) {
+        let end = (start + window).min(maximum);
         let preparations =
             shared_bench_runtime().block_on(join_all((start..end).map(|lane| async move {
                 let driver = bounded(Driver::connect(domain, address, lane))
