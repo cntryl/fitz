@@ -665,6 +665,34 @@ fn should_compress_repeated_global_page_routes() {
 }
 
 #[test]
+fn should_read_global_pages_compressed_by_fitz_0_5_4() {
+    // Arrange
+    let stored = hex::decode("00ed45000000400100000004001072050010610500107805000002001002050041000000030600300000040500410000000506000237006001000000626d").unwrap();
+
+    // Act
+    let decoded = CompactGlobalPageValue::try_decode(&stored).expect("read existing page");
+
+    // Assert
+    assert_eq!(decoded.records.len(), 1);
+    let record = &decoded.records[0];
+    assert_eq!(
+        (&*record.realm, &*record.area, &*record.resource),
+        ("r", "a", "x")
+    );
+    assert_eq!(
+        (
+            record.resource_offset,
+            record.area_offset,
+            record.realm_offset
+        ),
+        (1, 2, 3)
+    );
+    assert_eq!(record.body.as_ref(), b"b");
+    assert_eq!(record.metadata.as_deref(), Some(&b"m"[..]));
+    assert_eq!((record.created_at, record.expires_at), (4, Some(5)));
+}
+
+#[test]
 fn should_preserve_compact_page_codec_bytes() {
     // Arrange
     let global = CompactGlobalPageValue {
@@ -726,7 +754,7 @@ fn should_preserve_compact_page_codec_bytes() {
     assert_eq!(
         encoded,
         [
-            "00ed45000000400100000004001072050010610500107805000002001002050041000000030600300000040500410000000506000237006001000000626d",
+            "00ed45000000400100000004001072090010610e0010781300520000000002070023000308001304080013050800a00100000001000000626d",
             "00b3010000000100000061010000007802000000000000000100000000000000040000000000000005000000000000000100000001000000626d",
             "00e50100000001000000780100000000000000040000000000000005000000000000000100000001000000626d",
             "00ea0100000002000000000000000300000000000000040000000000000005000000000000000100000001000000626d",

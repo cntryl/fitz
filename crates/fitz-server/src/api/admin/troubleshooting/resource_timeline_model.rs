@@ -1,6 +1,6 @@
 use crate::api::admin::ResourcePath;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use time::UtcDateTime;
 
 use super::{rfc3339, DiagnosticSnapshot};
 
@@ -53,7 +53,7 @@ impl ResourceTimelineEvent {
     pub(super) fn new(
         domain: &str,
         kind: ResourceTimelineKind,
-        observed_at: DateTime<Utc>,
+        observed_at: UtcDateTime,
         summary: impl Into<String>,
         path: &ResourcePath<'_>,
         family: Option<u64>,

@@ -4,7 +4,7 @@ use super::{analyze_schedule, analyze_stream, DiagnosticSeverity, ScoredHotspot}
 use crate::api::admin::list::{
     ScheduleInfo, ScheduleLatencyBuckets, StreamInfo, StreamLatencyBuckets,
 };
-use chrono::Utc;
+use time::UtcDateTime;
 
 /// The entry of one enabled schedule, with `fast` and `slow` Schedule requests.
 fn schedule_entry(fast: usize, slow: usize) -> ScoredHotspot {
@@ -22,7 +22,7 @@ fn schedule_entry(fast: usize, slow: usize) -> ScoredHotspot {
         under_500ms: slow,
         ..ScheduleLatencyBuckets::default()
     };
-    analyze_schedule(&schedules, &[], buckets, 0, 0, 0, Utc::now())
+    analyze_schedule(&schedules, &[], buckets, 0, 0, 0, UtcDateTime::now())
         .hotspots
         .remove(0)
 }
@@ -45,7 +45,7 @@ fn stream_hints(slow: usize) -> Vec<String> {
         under_500ms: slow,
         ..StreamLatencyBuckets::default()
     };
-    analyze_stream(&streams, buckets, Utc::now())
+    analyze_stream(&streams, buckets, UtcDateTime::now())
         .hotspots
         .remove(0)
         .hotspot

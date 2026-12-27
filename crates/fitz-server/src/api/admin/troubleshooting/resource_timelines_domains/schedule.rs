@@ -4,14 +4,14 @@ use super::super::{
     ResourcePath, ResourceTimeline, ResourceTimelineEvent, ResourceTimelineKind, TimelineCandidate,
 };
 use crate::api::admin::list::ScheduleInfo;
-use chrono::{DateTime, Utc};
+use time::UtcDateTime;
 
 /// The enabled schedule that is due first, which is the resource's next run.
-type NextRun<'a> = Option<(DateTime<Utc>, &'a ScheduleInfo)>;
+type NextRun<'a> = Option<(UtcDateTime, &'a ScheduleInfo)>;
 
 type ScheduleTimelineSummary<'a> = (
     bool,
-    Option<DateTime<Utc>>,
+    Option<UtcDateTime>,
     NextRun<'a>,
     Vec<TimelineCandidate>,
 );
@@ -38,7 +38,7 @@ pub(crate) fn schedule_resource_timeline(
     path: &ResourcePath<'_>,
     limit: usize,
 ) -> ResourceTimeline {
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let matching_schedules: Vec<_> = schedules
         .iter()
         .filter(|schedule| matches_schedule(path, schedule))
@@ -97,11 +97,11 @@ fn matches_schedule(path: &ResourcePath<'_>, schedule: &ScheduleInfo) -> bool {
 
 fn summarize_schedule_timeline<'a>(
     path: &ResourcePath<'_>,
-    now: DateTime<Utc>,
+    now: UtcDateTime,
     matching_schedules: &[&'a ScheduleInfo],
 ) -> ScheduleTimelineSummary<'a> {
     let mut enabled = false;
-    let mut latest_run_at: Option<DateTime<Utc>> = None;
+    let mut latest_run_at: Option<UtcDateTime> = None;
     let mut earliest: NextRun<'a> = None;
     let mut candidates = Vec::new();
     for schedule in matching_schedules {
@@ -128,7 +128,7 @@ fn summarize_schedule_timeline<'a>(
                     path,
                     None,
                     Some(schedule.operation.clone()),
-                    Some(i64_to_u64_non_negative((now - last_run).num_seconds())),
+                    Some(i64_to_u64_non_negative((now - last_run).whole_seconds())),
                     None,
                     None,
                     None,
@@ -148,7 +148,7 @@ fn summarize_schedule_timeline<'a>(
 
 #[allow(clippy::too_many_arguments)]
 fn build_schedule_summary_event(
-    now: DateTime<Utc>,
+    now: UtcDateTime,
     overdue: bool,
     next_run: NextRun<'_>,
     pending_fire_claims: usize,
@@ -216,9 +216,9 @@ fn build_schedule_summary_event(
 }
 
 fn summarize_schedule_state(
-    now: DateTime<Utc>,
+    now: UtcDateTime,
     overdue: bool,
-    next_run_at: Option<DateTime<Utc>>,
+    next_run_at: Option<UtcDateTime>,
     operation: &str,
     matching_schedules: &[&ScheduleInfo],
 ) -> String {
@@ -226,7 +226,7 @@ fn summarize_schedule_state(
         return match next_run_at {
             Some(next_run) => format!(
                 "{operation} overdue by {}s",
-                (now - next_run).num_seconds().max(0)
+                (now - next_run).whole_seconds().max(0)
             ),
             None => format!("{operation} is overdue"),
         };

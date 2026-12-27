@@ -19,9 +19,9 @@ benchkit = []
 [dependencies]
 fitz-core.workspace = true
 bytes.workspace = true
-chrono.workspace = true
 crossbeam-channel.workspace = true
 getrandom.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
+time.workspace = true
 tracing.workspace = true

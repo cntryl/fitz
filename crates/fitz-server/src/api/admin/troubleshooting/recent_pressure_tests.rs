@@ -3,8 +3,9 @@
 use super::recent_pressure::{LaneTotals, PressureHistory, PressureTotals};
 use super::{analyze_schedule, DiagnosticSeverity};
 use crate::api::admin::list::{ScheduleInfo, ScheduleLatencyBuckets};
-use chrono::Utc;
+use fitz_core::runtime::utc::rfc3339;
 use std::time::{Duration, Instant};
+use time::{SignedDuration, UtcDateTime};
 
 fn timeouts(count: u64) -> PressureTotals {
     PressureTotals {
@@ -131,7 +132,7 @@ fn should_show_totals_since_start_as_information() {
 }
 
 fn schedule_with_future_run() -> ScheduleInfo {
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     ScheduleInfo {
         route_family: 1,
         realm: "prod".to_string(),
@@ -140,8 +141,8 @@ fn schedule_with_future_run() -> ScheduleInfo {
         operation: "send".to_string(),
         cron: "0 * * * *".to_string(),
         delivery_mode: crate::domains::schedule::ScheduleDeliveryMode::Broadcast,
-        next_run: (now + chrono::Duration::seconds(1800)).to_rfc3339(),
-        last_run: Some((now - chrono::Duration::seconds(1800)).to_rfc3339()),
+        next_run: rfc3339(now + SignedDuration::seconds(1800)),
+        last_run: Some(rfc3339(now - SignedDuration::seconds(1800))),
         executions_total: 7,
         enabled: true,
     }
@@ -164,7 +165,7 @@ fn schedule_analysis(pending_claims: usize, skipped_at_start: u64) -> super::Dia
         0,
         0,
         skipped_at_start,
-        Utc::now(),
+        UtcDateTime::now(),
     );
     analysis.diagnostics.snapshot
 }

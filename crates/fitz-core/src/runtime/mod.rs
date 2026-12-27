@@ -47,6 +47,7 @@ pub mod routing;
 pub mod scheduler;
 pub mod subscriptions;
 pub mod supervision;
+pub mod utc;
 
 // Re-export commonly used types
 pub use actor::{Actor, ActorError, ActorId, ActorRef, ActorState, Context, SendError};

@@ -7,7 +7,6 @@ use crate::domain::protocol::ScheduleCreateEntry;
 use crate::domain::store::{ScheduleInsert, SchedulePersistenceError, ScheduleStore};
 use crate::testkit::{create_in_memory_test_engine_with_cfs, create_test_engine_with_cfs};
 use bytes::Bytes;
-use chrono::TimeZone;
 use fitz_core::runtime::clock::{Clock, SystemClock};
 use fitz_core::runtime::routing::RouteFamily;
 use serial_test::serial;
@@ -59,13 +58,13 @@ impl Clock for MockClock {
     }
 }
 
-fn epoch_ms(year: i32, month: u32, day: u32, hour: u32, minute: u32, second: u32) -> u64 {
-    let millis = chrono::Utc
-        .with_ymd_and_hms(year, month, day, hour, minute, second)
-        .single()
-        .expect("valid datetime")
-        .timestamp_millis();
-    u64::try_from(millis).expect("test datetime should be after unix epoch")
+fn epoch_ms(year: i32, month: u8, day: u8, hour: u8, minute: u8, second: u8) -> u64 {
+    let time = time::Date::from_calendar_date(year, month.try_into().unwrap(), day)
+        .unwrap()
+        .with_hms(hour, minute, second)
+        .unwrap()
+        .as_utc();
+    u64::try_from(fitz_core::runtime::utc::epoch_ms(time)).expect("time after the Unix epoch")
 }
 
 fn make_actor() -> ScheduleActor {

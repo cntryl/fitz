@@ -5,10 +5,11 @@ use super::{analyze_schedule, DiagnosticSeverity, ScoredHotspot};
 use crate::api::admin::list::{ScheduleInfo, ScheduleLatencyBuckets};
 use crate::control::admin::SchedulePendingClaimInfo;
 use crate::domains::schedule::ScheduleDeliveryMode;
-use chrono::{Duration, Utc};
+use fitz_core::runtime::utc::rfc3339;
+use time::{SignedDuration, UtcDateTime};
 
 fn schedule(route_family: u64, resource: &str) -> ScheduleInfo {
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     ScheduleInfo {
         route_family,
         realm: "prod".to_string(),
@@ -17,8 +18,8 @@ fn schedule(route_family: u64, resource: &str) -> ScheduleInfo {
         operation: "send".to_string(),
         cron: "0 * * * *".to_string(),
         delivery_mode: ScheduleDeliveryMode::Broadcast,
-        next_run: (now + Duration::seconds(1800)).to_rfc3339(),
-        last_run: Some((now - Duration::seconds(1800)).to_rfc3339()),
+        next_run: rfc3339(now + SignedDuration::seconds(1800)),
+        last_run: Some(rfc3339(now - SignedDuration::seconds(1800))),
         executions_total: 7,
         enabled: true,
     }
@@ -42,7 +43,7 @@ fn analyzed(claim: SchedulePendingClaimInfo) -> Vec<ScoredHotspot> {
         0,
         0,
         0,
-        Utc::now(),
+        UtcDateTime::now(),
     )
     .hotspots
 }

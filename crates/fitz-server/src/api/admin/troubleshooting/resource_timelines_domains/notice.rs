@@ -4,7 +4,7 @@ use super::super::{
     ResourceTimelineKind,
 };
 use crate::api::admin::list::{NoticeRouteInfo, NoticeSubscription};
-use chrono::Utc;
+use time::UtcDateTime;
 
 #[inline]
 fn i64_to_u64_non_negative(seconds: i64) -> u64 {
@@ -23,7 +23,7 @@ pub(crate) fn notice_resource_timeline(
     path: &ResourcePath<'_>,
     limit: usize,
 ) -> ResourceTimeline {
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let matching_subscriptions: Vec<_> = subscriptions
         .iter()
         .filter(|subscription| matches_resource_route(&subscription.pattern, path))
@@ -60,7 +60,7 @@ pub(crate) fn notice_resource_timeline(
 
     for subscription in &matching_subscriptions {
         if let Some(created_at) = parse_rfc3339(&subscription.created_at) {
-            let age_seconds = i64_to_u64_non_negative((now - created_at).num_seconds());
+            let age_seconds = i64_to_u64_non_negative((now - created_at).whole_seconds());
             candidates.push(timeline_candidate(
                 created_at,
                 0,

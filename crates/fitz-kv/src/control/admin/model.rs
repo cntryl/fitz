@@ -1,6 +1,8 @@
 use super::read_model::KvTransactionKey;
 use crate::domain::TxMode;
+use fitz_core::runtime::utc::rfc3339;
 use serde::{Deserialize, Serialize};
+use time::UtcDateTime;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KvTransaction {
@@ -53,7 +55,7 @@ impl KvTransaction {
             area,
             resource,
             mode: format!("session:{}:{access}", key.session_id),
-            started_at: chrono::Utc::now().to_rfc3339(),
+            started_at: rfc3339(UtcDateTime::now()),
             operations_count: 0,
             idle_seconds: 0,
         }

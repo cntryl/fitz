@@ -1,5 +1,5 @@
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use time::UtcDateTime;
 
 use super::{is_recent, rfc3339, score_usize};
 
@@ -370,9 +370,9 @@ pub(crate) fn calculate_confidence(input: ConfidenceInput<'_>) -> (f64, Confiden
 pub(crate) struct ConfidenceInput<'a> {
     pub(crate) current_stage: DiagnosisLabel,
     pub(crate) likely_bottleneck: Option<&'a str>,
-    pub(crate) last_changed_at: Option<DateTime<Utc>>,
-    pub(crate) last_success_at: Option<DateTime<Utc>>,
-    pub(crate) last_failure_at: Option<DateTime<Utc>>,
+    pub(crate) last_changed_at: Option<UtcDateTime>,
+    pub(crate) last_success_at: Option<UtcDateTime>,
+    pub(crate) last_failure_at: Option<UtcDateTime>,
     pub(crate) age_seconds: Option<u64>,
     pub(crate) recent_transition_count: u64,
     pub(crate) failure_count: u64,
@@ -385,9 +385,9 @@ pub(crate) struct DiagnosticSnapshotInput {
     pub(crate) trend: DiagnosticTrend,
     pub(crate) severity: DiagnosticSeverity,
     pub(crate) likely_bottleneck: Option<String>,
-    pub(crate) last_changed_at: Option<DateTime<Utc>>,
-    pub(crate) last_success_at: Option<DateTime<Utc>>,
-    pub(crate) last_failure_at: Option<DateTime<Utc>>,
+    pub(crate) last_changed_at: Option<UtcDateTime>,
+    pub(crate) last_success_at: Option<UtcDateTime>,
+    pub(crate) last_failure_at: Option<UtcDateTime>,
     pub(crate) age_seconds: Option<u64>,
     pub(crate) recent_transition_count: u64,
     pub(crate) failure_count: u64,
@@ -398,9 +398,9 @@ pub(crate) struct DiagnosticSnapshotInput {
 
 struct ConfidenceSignals {
     signal_bits: u8,
-    last_changed_at: Option<DateTime<Utc>>,
-    last_success_at: Option<DateTime<Utc>>,
-    last_failure_at: Option<DateTime<Utc>>,
+    last_changed_at: Option<UtcDateTime>,
+    last_success_at: Option<UtcDateTime>,
+    last_failure_at: Option<UtcDateTime>,
 }
 
 #[derive(Clone, Copy)]
@@ -411,9 +411,9 @@ struct ConfidenceSignalInput<'a> {
     likely_bottleneck: Option<&'a str>,
     age_seconds: Option<u64>,
     recent_transition_count: u64,
-    last_changed_at: Option<DateTime<Utc>>,
-    last_success_at: Option<DateTime<Utc>>,
-    last_failure_at: Option<DateTime<Utc>>,
+    last_changed_at: Option<UtcDateTime>,
+    last_success_at: Option<UtcDateTime>,
+    last_failure_at: Option<UtcDateTime>,
 }
 
 fn gather_confidence_signals(input: &ConfidenceSignalInput<'_>) -> ConfidenceSignals {
@@ -464,13 +464,13 @@ impl ConfidenceSignals {
 }
 
 fn freshness_signal(
-    last_changed_at: Option<DateTime<Utc>>,
-    last_success_at: Option<DateTime<Utc>>,
-    last_failure_at: Option<DateTime<Utc>>,
+    last_changed_at: Option<UtcDateTime>,
+    last_success_at: Option<UtcDateTime>,
+    last_failure_at: Option<UtcDateTime>,
     age_seconds: Option<u64>,
     recent_transition_count: u64,
 ) -> bool {
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     [last_changed_at, last_success_at, last_failure_at]
         .into_iter()
         .flatten()

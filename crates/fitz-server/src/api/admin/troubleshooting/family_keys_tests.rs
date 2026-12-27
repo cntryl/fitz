@@ -8,8 +8,9 @@ use crate::api::admin::list::{
     KvTransaction, LeaseInfo, NoticeRouteInfo, NoticeSubscription, RpcPendingRequest, RpcWorker,
     ScheduleInfo, ScheduleLatencyBuckets, StreamInfo, StreamLatencyBuckets,
 };
-use chrono::{Duration, Utc};
+use fitz_core::runtime::utc::rfc3339;
 use std::collections::BTreeSet;
+use time::{SignedDuration, UtcDateTime};
 
 fn families(hotspots: &[ScoredHotspot]) -> Vec<Option<u64>> {
     let mut families: Vec<_> = hotspots.iter().map(|item| item.hotspot.family).collect();
@@ -20,7 +21,7 @@ fn families(hotspots: &[ScoredHotspot]) -> Vec<Option<u64>> {
 #[test]
 fn should_keep_schedules_of_two_route_families_in_separate_hotspots() {
     // Arrange
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let row = |route_family: u64| ScheduleInfo {
         route_family,
         realm: "prod".to_string(),
@@ -29,8 +30,8 @@ fn should_keep_schedules_of_two_route_families_in_separate_hotspots() {
         operation: "send".to_string(),
         cron: "0 * * * *".to_string(),
         delivery_mode: crate::domains::schedule::ScheduleDeliveryMode::Broadcast,
-        next_run: (now + Duration::seconds(1800)).to_rfc3339(),
-        last_run: Some((now - Duration::seconds(60)).to_rfc3339()),
+        next_run: rfc3339(now + SignedDuration::seconds(1800)),
+        last_run: Some(rfc3339(now - SignedDuration::seconds(60))),
         executions_total: 7,
         enabled: true,
     };
@@ -59,7 +60,7 @@ fn should_report_starvation_when_only_another_family_has_a_worker_for_the_route(
         session_id: "9002".to_string(),
         realm: "prod".to_string(),
         route: route.to_string(),
-        registered_at: Utc::now().to_rfc3339(),
+        registered_at: rfc3339(UtcDateTime::now()),
         requests_handled: 12,
         average_latency_ms: 4.5,
     }];
@@ -67,13 +68,13 @@ fn should_report_starvation_when_only_another_family_has_a_worker_for_the_route(
         route_family: 1,
         correlation_id: "1".to_string(),
         route: route.to_string(),
-        submitted_at: Utc::now().to_rfc3339(),
+        submitted_at: rfc3339(UtcDateTime::now()),
         age_seconds: 20,
         worker_session_id: None,
     }];
 
     // Act
-    let analysis = analyze_rpc(&workers, &pending, 0, 0, 0, 0, 0, 0, Utc::now());
+    let analysis = analyze_rpc(&workers, &pending, 0, 0, 0, 0, 0, 0, UtcDateTime::now());
     let hotspot = &analysis
         .hotspots
         .iter()
@@ -95,7 +96,7 @@ fn should_report_starvation_when_only_another_family_has_a_worker_for_the_route(
 #[test]
 fn should_keep_notice_routes_of_two_route_families_in_separate_hotspots() {
     // Arrange
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let route = "notice://prod/events/orders";
     let subscriptions = [1, 2].map(|family| NoticeSubscription {
         route_family: family,
@@ -103,7 +104,7 @@ fn should_keep_notice_routes_of_two_route_families_in_separate_hotspots() {
         session_id: format!("session-{family}"),
         realm: "prod".to_string(),
         pattern: route.to_string(),
-        created_at: now.to_rfc3339(),
+        created_at: rfc3339(now),
         notifications_received: 0,
     });
     let routes = [1, 2].map(|family| NoticeRouteInfo {
@@ -132,7 +133,7 @@ fn should_keep_notice_routes_of_two_route_families_in_separate_hotspots() {
 #[test]
 fn should_keep_leases_of_two_route_families_in_separate_hotspots() {
     // Arrange
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let row = |route_family: u64| LeaseInfo {
         route_family,
         realm: "prod".to_string(),
@@ -140,8 +141,8 @@ fn should_keep_leases_of_two_route_families_in_separate_hotspots() {
         resource: "leader".to_string(),
         owner_id: "worker".to_string(),
         owner_session_id: "7".to_string(),
-        acquired_at: now.to_rfc3339(),
-        expires_at: (now + Duration::seconds(600)).to_rfc3339(),
+        acquired_at: rfc3339(now),
+        expires_at: rfc3339(now + SignedDuration::seconds(600)),
         renewals: 0,
         fencing_token: 1,
     };
@@ -156,7 +157,7 @@ fn should_keep_leases_of_two_route_families_in_separate_hotspots() {
 #[test]
 fn should_keep_kv_transactions_of_two_route_families_in_separate_hotspots() {
     // Arrange
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let row = |route_family: u64| KvTransaction {
         route_family,
         tx_id: route_family,
@@ -164,7 +165,7 @@ fn should_keep_kv_transactions_of_two_route_families_in_separate_hotspots() {
         area: "app".to_string(),
         resource: "users".to_string(),
         mode: "readwrite".to_string(),
-        started_at: now.to_rfc3339(),
+        started_at: rfc3339(now),
         operations_count: 1,
         idle_seconds: 1,
     };
@@ -196,7 +197,7 @@ fn should_keep_streams_of_two_route_families_in_separate_hotspots() {
     let analysis = analyze_stream(
         &[row(1), row(2)],
         StreamLatencyBuckets::default(),
-        Utc::now(),
+        UtcDateTime::now(),
     );
 
     // Assert

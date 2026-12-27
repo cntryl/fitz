@@ -2,7 +2,7 @@
 
 use super::{analyze_notice, DiagnosticHotspot};
 use crate::api::admin::list::NoticeRouteInfo;
-use chrono::Utc;
+use time::UtcDateTime;
 
 fn entries(routes: &[&str]) -> Vec<DiagnosticHotspot> {
     let routes: Vec<_> = routes
@@ -15,7 +15,7 @@ fn entries(routes: &[&str]) -> Vec<DiagnosticHotspot> {
             publishes_per_minute: 0.0,
         })
         .collect();
-    analyze_notice(&[], &routes, Utc::now())
+    analyze_notice(&[], &routes, UtcDateTime::now())
         .hotspots
         .into_iter()
         .map(|item| item.hotspot)

@@ -7,8 +7,6 @@
 //! scope. A family without hotspots is therefore reported as healthy with
 //! reduced confidence instead of the full confidence of a broker-wide check.
 
-use chrono::Utc;
-
 use super::analysis_lease_schedule::pending_schedule_claims;
 use super::runtime_snapshot::{
     compare_scored_hotspots, failed_family_hotspots, summarize_incident, with_unmatched_claims,
@@ -21,6 +19,7 @@ use super::{
 use crate::api::admin::list::{ScheduleLatencyBuckets, StreamLatencyBuckets};
 use crate::boot::Runtime;
 use crate::control::admin::SchedulePendingClaimInfo;
+use time::UtcDateTime;
 
 /// Confidence reported when no family-attributable hotspot is found.
 ///
@@ -151,7 +150,7 @@ fn collect_projection_domain_analyses(
     claims_read: bool,
     family: Option<u64>,
 ) -> [DomainAnalysis; 7] {
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let kv_transactions = &snapshot.kv_transactions;
     let streams = &snapshot.streams;
     let notice_subscriptions = &snapshot.notice_subscriptions;

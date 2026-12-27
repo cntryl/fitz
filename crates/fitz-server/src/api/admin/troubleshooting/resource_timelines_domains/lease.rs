@@ -4,7 +4,7 @@ use super::super::{
     ResourceTimelineKind,
 };
 use crate::api::admin::list::LeaseInfo;
-use chrono::Utc;
+use time::UtcDateTime;
 
 #[inline]
 fn i64_to_u64_non_negative(seconds: i64) -> u64 {
@@ -16,7 +16,7 @@ pub(crate) fn lease_resource_timeline(
     path: &ResourcePath<'_>,
     limit: usize,
 ) -> ResourceTimeline {
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let matching_leases: Vec<_> = leases
         .iter()
         .filter(|lease| matches_resource_path(path, &lease.realm, &lease.area, &lease.resource))
@@ -43,7 +43,7 @@ pub(crate) fn lease_resource_timeline(
 
     for lease in &matching_leases {
         if let Some(acquired_at) = parse_rfc3339(&lease.acquired_at) {
-            let age_seconds = i64_to_u64_non_negative((now - acquired_at).num_seconds());
+            let age_seconds = i64_to_u64_non_negative((now - acquired_at).whole_seconds());
             oldest_age_seconds = oldest_age_seconds.max(age_seconds);
             candidates.push(timeline_candidate(
                 acquired_at,
@@ -71,7 +71,7 @@ pub(crate) fn lease_resource_timeline(
         }
 
         if let Some(expires_at) = parse_rfc3339(&lease.expires_at) {
-            let remaining_seconds = i64_to_u64_non_negative((expires_at - now).num_seconds());
+            let remaining_seconds = i64_to_u64_non_negative((expires_at - now).whole_seconds());
             next_expiry_seconds = Some(match next_expiry_seconds {
                 Some(current) => current.min(remaining_seconds),
                 None => remaining_seconds,

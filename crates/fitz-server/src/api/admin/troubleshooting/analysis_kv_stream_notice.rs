@@ -1,7 +1,7 @@
 use super::analysis_queue_rpc::route_path_segments;
 use super::model::DiagnosticSnapshotInput;
-use chrono::{DateTime, Utc};
 use std::collections::HashMap;
+use time::UtcDateTime;
 
 use super::{
     is_recent, parse_rfc3339, saturating_usize, score_u64, score_usize, trend_from_pressure,
@@ -15,7 +15,7 @@ use super::{
 type ResourceKey = (u64, String, String, String);
 
 /// Only read-write transactions hold a resource, so only they are a hotspot.
-pub(crate) fn analyze_kv(transactions: &[KvTransaction], now: DateTime<Utc>) -> DomainAnalysis {
+pub(crate) fn analyze_kv(transactions: &[KvTransaction], now: UtcDateTime) -> DomainAnalysis {
     let mut grouped: HashMap<ResourceKey, Vec<&KvTransaction>> = HashMap::new();
     for tx in transactions.iter().filter(|tx| tx.is_read_write()) {
         grouped
@@ -30,7 +30,7 @@ pub(crate) fn analyze_kv(transactions: &[KvTransaction], now: DateTime<Utc>) -> 
     }
 
     let mut hotspots = Vec::new();
-    let mut last_changed_at: Option<DateTime<Utc>> = None;
+    let mut last_changed_at: Option<UtcDateTime> = None;
 
     for (key, txs) in grouped {
         let hotspot = build_kv_hotspot(key, &txs, now);
@@ -54,7 +54,7 @@ pub(crate) fn analyze_kv(transactions: &[KvTransaction], now: DateTime<Utc>) -> 
 fn build_kv_hotspot(
     (family, realm, area, resource): ResourceKey,
     txs: &[&KvTransaction],
-    now: DateTime<Utc>,
+    now: UtcDateTime,
 ) -> ScoredHotspot {
     let waiter_count = txs.len();
     let age_seconds = txs.iter().map(|tx| tx.idle_seconds).max();
@@ -138,7 +138,7 @@ fn build_kv_hotspot(
 pub(crate) fn analyze_stream(
     streams: &[StreamInfo],
     request_latency_buckets: StreamLatencyBuckets,
-    _now: DateTime<Utc>,
+    _now: UtcDateTime,
 ) -> DomainAnalysis {
     let mut grouped: HashMap<ResourceKey, Vec<&StreamInfo>> = HashMap::new();
     for stream in streams {
@@ -307,7 +307,7 @@ fn stream_bottleneck(backlog: usize, workers: usize) -> Option<String> {
 pub(crate) fn analyze_notice(
     subscriptions: &[NoticeSubscription],
     routes: &[NoticeRouteInfo],
-    now: DateTime<Utc>,
+    now: UtcDateTime,
 ) -> DomainAnalysis {
     let route_map = group_notice_routes(routes);
     let subscriptions_by_route = group_notice_subscriptions(subscriptions);
@@ -461,7 +461,7 @@ fn build_notice_hotspot(
     [realm, area, resource, operation]: [Option<String>; 4],
     route_items: &[&NoticeRouteInfo],
     route_subscriptions: &[&NoticeSubscription],
-    now: DateTime<Utc>,
+    now: UtcDateTime,
 ) -> ScoredHotspot {
     let recent: Vec<_> = route_subscriptions
         .iter()
@@ -566,7 +566,7 @@ fn build_notice_snapshot(
     subscribers: usize,
     concentration: bool,
     recent_subscription_count: u64,
-    last_change: Option<DateTime<Utc>>,
+    last_change: Option<UtcDateTime>,
     hints: Vec<String>,
 ) -> DiagnosticSnapshot {
     DiagnosticSnapshot::with_stage(DiagnosticSnapshotInput {

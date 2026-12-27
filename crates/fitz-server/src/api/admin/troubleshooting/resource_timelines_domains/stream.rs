@@ -4,14 +4,14 @@ use super::super::{
     ResourceTimelineKind,
 };
 use crate::api::admin::list::StreamInfo;
-use chrono::Utc;
+use time::UtcDateTime;
 
 pub(crate) fn stream_resource_timeline(
     streams: &[StreamInfo],
     path: &ResourcePath<'_>,
     limit: usize,
 ) -> ResourceTimeline {
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let stream = streams
         .iter()
         .find(|item| matches_resource_path(path, &item.realm, &item.area, &item.resource));

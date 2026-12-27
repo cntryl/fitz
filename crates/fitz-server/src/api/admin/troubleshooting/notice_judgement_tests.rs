@@ -7,13 +7,14 @@ use super::{
     DiagnosticSeverity,
 };
 use crate::api::admin::list::{NoticeRouteInfo, NoticeSubscription};
-use chrono::{DateTime, Duration, Utc};
+use fitz_core::runtime::utc::rfc3339;
+use time::{SignedDuration, UtcDateTime};
 
 fn notice_row(
     id: u64,
     route: &str,
     subscribers: usize,
-    created_at: DateTime<Utc>,
+    created_at: UtcDateTime,
 ) -> (NoticeSubscription, NoticeRouteInfo) {
     (
         NoticeSubscription {
@@ -22,7 +23,7 @@ fn notice_row(
             session_id: format!("session-{id}"),
             realm: "prod".to_string(),
             pattern: route.to_string(),
-            created_at: created_at.to_rfc3339(),
+            created_at: rfc3339(created_at),
             notifications_received: 0,
         },
         NoticeRouteInfo {
@@ -37,7 +38,7 @@ fn notice_row(
 
 fn hotspot_of(resource: &str, rows: &[(NoticeSubscription, NoticeRouteInfo)]) -> DiagnosticHotspot {
     let (subscriptions, routes): (Vec<_>, Vec<_>) = rows.iter().cloned().unzip();
-    analyze_notice(&subscriptions, &routes, Utc::now())
+    analyze_notice(&subscriptions, &routes, UtcDateTime::now())
         .hotspots
         .into_iter()
         .map(|item| item.hotspot)
@@ -46,9 +47,14 @@ fn hotspot_of(resource: &str, rows: &[(NoticeSubscription, NoticeRouteInfo)]) ->
 }
 
 fn old_and_new_routes() -> [(NoticeSubscription, NoticeRouteInfo); 2] {
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     [
-        notice_row(1, "notice://prod/events/old", 1, now - Duration::days(1)),
+        notice_row(
+            1,
+            "notice://prod/events/old",
+            1,
+            now - SignedDuration::days(1),
+        ),
         notice_row(2, "notice://prod/events/new", 1, now),
     ]
 }
@@ -87,7 +93,7 @@ fn should_not_rate_a_popular_notice_route_as_a_problem() {
         1,
         "notice://prod/events/orders",
         500,
-        Utc::now(),
+        UtcDateTime::now(),
     )];
 
     // Act

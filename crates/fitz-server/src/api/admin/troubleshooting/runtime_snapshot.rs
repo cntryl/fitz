@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use time::UtcDateTime;
 
 use super::model::DiagnosticSnapshotInput;
 use super::{
@@ -17,7 +18,6 @@ use crate::api::admin::troubleshooting::{failed_family_diagnostics, LISTED_FAMIL
 use crate::api::admin::troubleshooting::{rfc3339, TroubleshootingSnapshot};
 use crate::boot::Runtime;
 use crate::runtime::DomainKind;
-use chrono::{DateTime, Utc};
 use std::time::Instant;
 
 pub fn build_troubleshooting_snapshot(runtime: &Runtime) -> TroubleshootingSnapshot {
@@ -89,7 +89,7 @@ fn build_runtime_diagnostics_with_schedule(
     snapshot: &crate::control::admin::read_model::AdminSnapshot,
     schedule_counters: ScheduleDiagnosticCounters,
 ) -> RuntimeDiagnostics {
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let (totals, recent) = if schedule_counters.records_pressure {
         runtime.observe_pressure(Instant::now())
     } else {
@@ -338,7 +338,7 @@ fn collect_runtime_domain_analyses(
     snapshot: &crate::control::admin::read_model::AdminSnapshot,
     schedule_counters: &ScheduleDiagnosticCounters,
     recent: &PressureTotals,
-    now: DateTime<Utc>,
+    now: UtcDateTime,
 ) -> RuntimeDomainSnapshot {
     let claims = if schedule_counters.pending_fire_claims > 0 {
         pending_schedule_claims(
@@ -425,7 +425,7 @@ fn collect_runtime_hotspots(
 fn last_significant_runtime_transition(
     all_hotspots: &[ScoredHotspot],
     analyses: &RuntimeDomainSnapshot,
-) -> Option<DateTime<Utc>> {
+) -> Option<UtcDateTime> {
     all_hotspots
         .iter()
         .filter_map(|candidate| candidate.last_changed_at)

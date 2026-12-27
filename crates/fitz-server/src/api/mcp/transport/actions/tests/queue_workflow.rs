@@ -2,18 +2,15 @@ use super::*;
 use crate::domains::queue::{MessageId, QueueKey};
 use crate::runtime::routing::RouteFamily;
 use crate::testkit::domain_internals::queue::QueueActor;
-use chrono::TimeZone as _;
+use fitz_core::runtime::utc::{from_epoch_ms, rfc3339};
 
 fn fixture() -> (crate::testkit::DomainRuntimeFixture, u64) {
     let fixture = crate::testkit::create_domain_runtime_fixture();
     let id = fixture.seed_queue_dead_letter("operations", "jobs", "dispatch");
     let actor = recovered_actor(&fixture);
     let snapshot = actor.admin_dead_letter(id).unwrap().unwrap();
-    let timestamp = chrono::Utc
-        .timestamp_millis_opt(snapshot.dead_lettered_at_epoch_ms.cast_signed())
-        .single()
-        .unwrap()
-        .to_rfc3339();
+    let timestamp =
+        rfc3339(from_epoch_ms(snapshot.dead_lettered_at_epoch_ms.cast_signed()).unwrap());
     fixture
         .runtime()
         .admin_read_model()

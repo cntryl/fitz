@@ -6,8 +6,9 @@ use crate::domains::stream::admin::AdminStreamReadRequest;
 use crate::domains::stream::admin::{StreamInventoryPage, StreamInventoryScope};
 use crate::runtime::routing::RouteFamily;
 use crate::runtime::DomainKind;
-use chrono::{DateTime, Utc};
+use fitz_core::runtime::utc::{from_epoch_ms, rfc3339};
 use std::time::Instant;
+use time::UtcDateTime;
 
 impl Runtime {
     /// Have the families of `kind` in the requested route family, or all of
@@ -608,7 +609,6 @@ impl Runtime {
         resource: &str,
         message_id: u64,
     ) -> Result<Option<crate::control::admin::QueueDeadLetter>, String> {
-        use chrono::TimeZone as _;
         let domains = self
             .domain_admins
             .read()
@@ -623,10 +623,8 @@ impl Runtime {
         };
         let result = domains.queue_inspect_dead_letter(&key, MessageId::new(message_id))?;
         Ok(result.map(|snapshot| {
-            let timestamp = chrono::Utc
-                .timestamp_millis_opt(snapshot.dead_lettered_at_epoch_ms.cast_signed())
-                .single()
-                .map_or_default(|value| value.to_rfc3339());
+            let timestamp = from_epoch_ms(snapshot.dead_lettered_at_epoch_ms.cast_signed())
+                .map_or_default(rfc3339);
             crate::control::admin::QueueDeadLetter::snapshot(
                 &crate::control::admin::QueueDeadLetterSnapshot {
                     message_id: snapshot.message_id,
@@ -969,7 +967,7 @@ pub(super) fn session_info(
         identity_value: claims
             .and_then(|claims| claims.identity_value.clone())
             .unwrap_or_default(),
-        connected_at: DateTime::<Utc>::from(session.connected_at()).to_rfc3339(),
+        connected_at: rfc3339(UtcDateTime::from(session.connected_at())),
         idle_seconds: session.idle_seconds(),
         messages_received: session.messages_received(),
         messages_sent: session.messages_sent(),

@@ -7,6 +7,8 @@ mod schedule;
 mod stream;
 mod stream_search;
 
+use fitz_core::runtime::utc::{from_epoch_ms, rfc3339};
+
 pub use kv::kv_events_for_resource;
 pub use lease::lease_events_for_resource;
 pub(crate) use lease::lease_search;
@@ -26,6 +28,5 @@ pub use stream::{stream_events_for_resource, stream_records_for_resource};
 pub(crate) use stream_search::stream_search;
 
 fn timestamp_ms_to_rfc3339(timestamp_ms: u64) -> String {
-    chrono::DateTime::<chrono::Utc>::from_timestamp_millis(timestamp_ms.cast_signed())
-        .map_or_default(|timestamp| timestamp.to_rfc3339())
+    from_epoch_ms(timestamp_ms.cast_signed()).map_or_default(rfc3339)
 }

@@ -1,10 +1,11 @@
 use super::activity::PublishActivity;
 use super::rows::Row;
-use chrono::Utc;
+use fitz_core::runtime::utc::rfc3339;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
+use time::UtcDateTime;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NoticeSubscription {
@@ -83,7 +84,7 @@ impl SubscriptionRecord {
             session_id,
             realm_of(pattern),
             pattern.to_owned(),
-            &Utc::now().to_rfc3339(),
+            &rfc3339(UtcDateTime::now()),
         ))
     }
 

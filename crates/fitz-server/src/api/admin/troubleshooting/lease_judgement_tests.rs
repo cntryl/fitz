@@ -2,10 +2,11 @@
 
 use super::{analyze_lease, DiagnosisLabel, DiagnosticSeverity};
 use crate::api::admin::list::LeaseInfo;
-use chrono::{Duration, Utc};
+use fitz_core::runtime::utc::rfc3339;
+use time::{SignedDuration, UtcDateTime};
 
 fn lease_judgement(expires_in_seconds: i64) -> (DiagnosisLabel, DiagnosticSeverity) {
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let leases = [LeaseInfo {
         route_family: 1,
         realm: "prod".to_string(),
@@ -13,8 +14,8 @@ fn lease_judgement(expires_in_seconds: i64) -> (DiagnosisLabel, DiagnosticSeveri
         resource: "leader".to_string(),
         owner_id: "worker".to_string(),
         owner_session_id: "7".to_string(),
-        acquired_at: (now - Duration::hours(1)).to_rfc3339(),
-        expires_at: (now + Duration::seconds(expires_in_seconds)).to_rfc3339(),
+        acquired_at: rfc3339(now - SignedDuration::hours(1)),
+        expires_at: rfc3339(now + SignedDuration::seconds(expires_in_seconds)),
         renewals: 360,
         fencing_token: 1,
     }];

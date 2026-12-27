@@ -5,7 +5,7 @@ use crate::control::admin::{
     QueueInfoSnapshot as AdminQueueInfoSnapshot,
 };
 use crate::domain::core::QueueKey;
-use chrono::{TimeZone, Utc};
+use fitz_core::runtime::utc::{from_epoch_ms, rfc3339};
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
@@ -237,9 +237,7 @@ impl QueueProjectionState {
     }
 
     fn rfc3339_from_epoch_ms(epoch_ms: u64) -> String {
-        Utc.timestamp_millis_opt(epoch_ms.cast_signed())
-            .single()
-            .map_or_default(|timestamp| timestamp.to_rfc3339())
+        from_epoch_ms(epoch_ms.cast_signed()).map_or_default(rfc3339)
     }
 }
 

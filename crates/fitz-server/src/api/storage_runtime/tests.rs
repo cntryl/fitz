@@ -4,6 +4,7 @@ use cntryl_midge::{Goal, MemoryBudget, TransactionMode, WorkloadProfile, WriteOp
 use std::fmt::Write as _;
 use std::time::Duration;
 use tempfile::TempDir;
+use time::UtcDateTime;
 
 mod compatibility;
 mod lease_lifecycle;
@@ -651,9 +652,13 @@ async fn signed_s3_request(method: &str, path: &str, body: &[u8]) -> Result<Vec<
     let endpoint = reqwest::Url::parse(sqrzl_endpoint()).map_err(|error| error.to_string())?;
     let host = endpoint.authority().to_string();
     let region = "us-east-1";
-    let now = chrono::Utc::now();
-    let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
-    let date = now.format("%Y%m%d").to_string();
+    let now = UtcDateTime::now();
+    let amz_date = now
+        .format(time::macros::format_description!(
+            "[year][month][day]T[hour][minute][second]Z"
+        ))
+        .unwrap();
+    let date = &amz_date[..8];
     let payload_hash = hex::encode(Sha256::digest(body));
     let mut headers = [
         ("host".to_string(), host.clone()),
@@ -676,7 +681,7 @@ async fn signed_s3_request(method: &str, path: &str, body: &[u8]) -> Result<Vec<
         scope,
         hex::encode(Sha256::digest(canonical_request.as_bytes()))
     );
-    let k_date = hmac_sha256(format!("AWS4{}", sqrzl_secret_key()).as_bytes(), &date);
+    let k_date = hmac_sha256(format!("AWS4{}", sqrzl_secret_key()).as_bytes(), date);
     let k_region = hmac_sha256(&k_date, region);
     let k_service = hmac_sha256(&k_region, "s3");
     let k_signing = hmac_sha256(&k_service, "aws4_request");
@@ -731,9 +736,11 @@ async fn signed_gcs_request(
     use hmac::{Hmac, KeyInit, Mac};
     use sha1::Sha1;
 
-    let date = chrono::Utc::now()
-        .format("%a, %d %b %Y %H:%M:%S GMT")
-        .to_string();
+    let date = UtcDateTime::now()
+        .format(time::macros::format_description!(
+            "[weekday repr:short], [day] [month repr:short] [year] [hour]:[minute]:[second] GMT"
+        ))
+        .unwrap();
     let string_to_sign = format!("{method}\n\n{content_type}\n{date}\n{path}");
     let mut mac = Hmac::<Sha1>::new_from_slice(sqrzl_secret_key().as_bytes())
         .map_err(|error| error.to_string())?;
@@ -786,9 +793,11 @@ async fn signed_azure_request(
     use hmac::{Hmac, KeyInit, Mac};
     use sha2::Sha256;
 
-    let date = chrono::Utc::now()
-        .format("%a, %d %b %Y %H:%M:%S GMT")
-        .to_string();
+    let date = UtcDateTime::now()
+        .format(time::macros::format_description!(
+            "[weekday repr:short], [day] [month repr:short] [year] [hour]:[minute]:[second] GMT"
+        ))
+        .unwrap();
     let mut headers = vec![
         ("x-ms-date".to_string(), date),
         ("x-ms-version".to_string(), "2024-11-04".to_string()),

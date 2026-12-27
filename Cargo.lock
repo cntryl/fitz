@@ -129,9 +129,9 @@ dependencies = [
 
 [[package]]
 name = "async-trait"
-version = "0.1.92"
+version = "0.1.95"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667"
+checksum = "1e479a42d1e9018dfd6bc42c7c719078ec5a9f697a53520cbdf076569af6fcf9"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -332,9 +332,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.15.0"
+version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915"
+checksum = "7739e4728d64ba8d226aaa7b43327ae0f9c96845bd55e846e2611132900b3be4"
 dependencies = [
  "find-msvc-tools",
  "jobserver",
@@ -366,20 +366,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chrono"
-version = "0.4.46"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
-dependencies = [
- "iana-time-zone",
- "js-sys",
- "num-traits",
- "serde",
- "wasm-bindgen",
- "windows-link 0.2.1",
-]
-
-[[package]]
 name = "cmake"
 version = "0.1.58"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -407,13 +393,12 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge"
-version = "0.11.8"
+version = "0.11.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06136a8036221aaa771cad545c9a0725f716ac95843e435fec65933428012e46"
+checksum = "1a0dfb44702e951ada9930c5087c272fa93e09e1972d5218c86f541d1ac9d3ad"
 dependencies = [
  "arc-swap",
  "bytes",
- "chrono",
  "cntryl-midge-core",
  "cntryl-midge-durability",
  "cntryl-midge-storage",
@@ -431,6 +416,7 @@ dependencies = [
  "sha2",
  "sysinfo",
  "tempfile",
+ "time",
  "tracing",
  "uuid",
  "winapi",
@@ -438,18 +424,19 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-core"
-version = "0.11.8"
+version = "0.11.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "332bd189103a544d9a95b722156c62fefeafd41ff1579db906e97e3cbfa259da"
+checksum = "4881b4caf69c7c33e10321067618ba864c5cd4c0541e28b44dafe2533c9603c3"
 dependencies = [
  "bytes",
  "crc32c",
  "libc",
- "lz4_flex",
+ "lz4_flex 0.14.2",
  "opentelemetry",
  "parking_lot 0.13.0",
  "serde",
  "thiserror",
+ "time",
  "tracing",
  "winapi",
  "zstd",
@@ -457,13 +444,12 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-durability"
-version = "0.11.8"
+version = "0.11.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34cc7f16e3327933e4624c0341eb9036dafb99dd2273f952dae96e7968f15b71"
+checksum = "bc8602966376fa712c3745b80229ae6860aaa9d2be0c902e3e758741ef42feb3"
 dependencies = [
  "arc-swap",
  "bytes",
- "chrono",
  "cntryl-midge-core",
  "cntryl-midge-storage",
  "cntryl-midge-table",
@@ -477,6 +463,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "time",
  "tracing",
  "uuid",
  "xxhash-rust",
@@ -484,13 +471,12 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-storage"
-version = "0.11.8"
+version = "0.11.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dfafb5abe30adec8aa58b56dc63c18cb7a49e1d40cfaa584a5120c5bcb8bb1cb"
+checksum = "335d4f0bb529afef8bfe419027d5b40cdaff10e56dab52c380fcc0433e8f7175"
 dependencies = [
  "base64 0.23.1",
  "bytes",
- "chrono",
  "cntryl-midge-core",
  "crc32c",
  "crossbeam",
@@ -507,6 +493,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2",
+ "time",
  "tokio",
  "tracing",
  "url",
@@ -517,9 +504,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-table"
-version = "0.11.8"
+version = "0.11.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a851b56d93e1caf4145120823e728405c0ba21575ad6fb0d70e7d16b8ad98a0"
+checksum = "65eb9ce3be74f098e1ebb658a7b2d3323475baec5e210ed420f279e2a6f3acbb"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -831,7 +818,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "fitz"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "argon2",
  "async-trait",
@@ -839,7 +826,6 @@ dependencies = [
  "base64 0.23.1",
  "brotli",
  "bytes",
- "chrono",
  "cntryl-midge",
  "cntryl-stress",
  "crossbeam-channel",
@@ -883,6 +869,7 @@ dependencies = [
  "sha2",
  "socket2",
  "tempfile",
+ "time",
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
@@ -897,7 +884,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-core"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "ahash",
  "bytes",
@@ -910,16 +897,16 @@ dependencies = [
  "rustc-hash",
  "serde",
  "smallvec 2.0.0",
+ "time",
  "tracing",
 ]
 
 [[package]]
 name = "fitz-e2e"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "bytes",
- "chrono",
  "cntryl-midge",
  "cntryl-stress",
  "crossbeam-channel",
@@ -951,10 +938,9 @@ dependencies = [
 
 [[package]]
 name = "fitz-kv"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "bytes",
- "chrono",
  "cntryl-lexkey",
  "cntryl-midge",
  "cntryl-stress",
@@ -967,45 +953,45 @@ dependencies = [
  "proptest",
  "serde",
  "tempfile",
+ "time",
  "tracing",
 ]
 
 [[package]]
 name = "fitz-lease"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "bytes",
- "chrono",
  "crossbeam-channel",
  "fitz-core",
  "getrandom 0.4.4",
  "parking_lot 0.13.0",
  "serde",
+ "time",
  "tracing",
 ]
 
 [[package]]
 name = "fitz-notice"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "bytes",
- "chrono",
  "crossbeam-channel",
  "fitz-core",
  "parking_lot 0.13.0",
  "rustc-hash",
  "serde",
  "smallvec 2.0.0",
+ "time",
  "tracing",
  "tracing-subscriber",
 ]
 
 [[package]]
 name = "fitz-queue"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "bytes",
- "chrono",
  "cntryl-lexkey",
  "cntryl-midge",
  "crossbeam-channel",
@@ -1027,10 +1013,9 @@ dependencies = [
 
 [[package]]
 name = "fitz-rpc"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "bytes",
- "chrono",
  "crossbeam-channel",
  "fitz-core",
  "parking_lot 0.13.0",
@@ -1038,16 +1023,16 @@ dependencies = [
  "rustc-hash",
  "schemars",
  "serde",
+ "time",
  "tracing",
  "uuid",
 ]
 
 [[package]]
 name = "fitz-schedule"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "bytes",
- "chrono",
  "cntryl-lexkey",
  "cntryl-midge",
  "cntryl-stress",
@@ -1063,13 +1048,14 @@ dependencies = [
  "serde",
  "serial_test",
  "tempfile",
+ "time",
  "tracing",
  "tracing-subscriber",
 ]
 
 [[package]]
 name = "fitz-storage"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "bytes",
  "cntryl-lexkey",
@@ -1080,7 +1066,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-stream"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "bytes",
  "cntryl-lexkey",
@@ -1093,7 +1079,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hex",
  "hmac",
- "lz4_flex",
+ "lz4_flex 1.0.1",
  "parking_lot 0.13.0",
  "proptest",
  "schemars",
@@ -1505,30 +1491,6 @@ dependencies = [
  "tokio",
  "tower-service",
  "tracing",
-]
-
-[[package]]
-name = "iana-time-zone"
-version = "0.1.65"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e31bc9ad994ba00e440a8aa5c9ef0ec67d5cb5e5cb0cc7f8b744a35b389cc470"
-dependencies = [
- "android_system_properties",
- "core-foundation-sys",
- "iana-time-zone-haiku",
- "js-sys",
- "log",
- "wasm-bindgen",
- "windows-core 0.62.2",
-]
-
-[[package]]
-name = "iana-time-zone-haiku"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
-dependencies = [
- "cc",
 ]
 
 [[package]]
@@ -1946,6 +1908,15 @@ name = "lz4_flex"
 version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f56455fff36934a9500d69062aec1c77037179b6f0669e4d5d6b72b84722d6a3"
+dependencies = [
+ "twox-hash",
+]
+
+[[package]]
+name = "lz4_flex"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c3c60ef283d6bf3869b85affecc9245a1ea7ca0c428df9a4e201c2a8bf06d8c"
 dependencies = [
  "twox-hash",
 ]
@@ -2414,9 +2385,9 @@ dependencies = [
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.107"
+version = "1.0.112"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+checksum = "98498feb02bb59e43915480cf71e8e2f2fa2e787c29705f563aab7b4a7916263"
 dependencies = [
  "unicode-ident",
 ]
@@ -2991,7 +2962,6 @@ version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ab508826f74a77ca9d5aba6ff19b522583ee3eaf28a19384ff3d0e5835fadf6e"
 dependencies = [
- "chrono",
  "dyn-clone",
  "ref-cast",
  "schemars_derive",

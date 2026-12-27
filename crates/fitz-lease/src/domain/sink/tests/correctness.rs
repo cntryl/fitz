@@ -1,4 +1,6 @@
 use super::*;
+use fitz_core::runtime::utc::parse_rfc3339;
+use time::{SignedDuration, UtcDateTime};
 
 #[test]
 fn should_keep_sibling_lease_family_usable_when_one_family_fails_closed() {
@@ -157,8 +159,8 @@ fn should_keep_family_running_when_ttl_exceeds_calendar_range() {
     assert_eq!(renewed, LeaseResponse::Extended { fencing_token: 1 });
     assert!(sink.is_family_running(RouteFamily::new(1)));
     let expires_at = &admin_read_model.leases(None)[0].expires_at;
-    let expires_at = chrono::DateTime::parse_from_rfc3339(expires_at).expect("RFC 3339 expiry");
-    assert!(expires_at > chrono::Utc::now() + chrono::TimeDelta::days(36_500));
+    let expires_at = parse_rfc3339(expires_at).expect("RFC 3339 expiry");
+    assert!(expires_at > UtcDateTime::now() + SignedDuration::days(36_500));
 }
 
 #[test]

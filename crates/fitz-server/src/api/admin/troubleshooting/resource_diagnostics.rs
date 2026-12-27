@@ -4,7 +4,7 @@ use super::{
     DiagnosticTrend, QueueAgeBuckets,
 };
 use crate::boot::Runtime;
-use chrono::Utc;
+use time::UtcDateTime;
 
 /// Read-only transactions block nobody, so the caller must leave them out.
 pub(crate) fn kv_resource_diagnostics(read_write_transactions: usize) -> DiagnosticSnapshot {
@@ -403,14 +403,14 @@ pub(crate) fn schedule_resource_diagnostics(
     last_run: Option<&str>,
     executions_total: u64,
 ) -> DiagnosticSnapshot {
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let next_run_at = next_run.and_then(parse_rfc3339);
     let last_run_at = last_run.and_then(parse_rfc3339);
     let is_overdue = enabled && next_run_at.is_some_and(|next| next <= now);
     let age_seconds = if is_overdue {
-        next_run_at.map(|next| duration_to_u64((now - next).num_seconds()))
+        next_run_at.map(|next| duration_to_u64((now - next).whole_seconds()))
     } else {
-        last_run_at.map(|last| duration_to_u64((now - last).num_seconds()))
+        last_run_at.map(|last| duration_to_u64((now - last).whole_seconds()))
     };
 
     if !enabled && next_run_at.is_none() && last_run_at.is_none() {
