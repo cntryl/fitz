@@ -191,6 +191,7 @@ impl RpcDomain {
                             }
                         }));
                     if let Err(panic) = result {
+                        runtime.core.activity.stop();
                         runtime.reclaim_failed_family_state(handled.as_ref());
                         std::panic::resume_unwind(panic);
                     }
@@ -208,6 +209,7 @@ impl RpcDomain {
         let published_counts = config.published_counts.register(family);
         published_counts.publish(RpcLiveCounts::default());
         RpcFamilyState {
+            activity: config.admin_read_model.activity.register(family),
             family,
             state: RpcState::new(),
             cleaned_up_sessions: fitz_core::runtime::CleanedUpSessions::new(

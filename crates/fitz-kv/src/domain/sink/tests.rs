@@ -37,6 +37,31 @@ mod snapshot;
 mod storage_pressure;
 mod subscriptions;
 
+#[test]
+fn should_exclude_rolled_back_mutations_from_family_activity() {
+    // Arrange
+    let mut broker = broker::Broker::new(&[1], |sink| sink);
+    let route = "kv://acme/orders/active";
+    let abandoned = broker.begin(1, 7, route, 1);
+    broker
+        .put(1, 7, abandoned, route, (b"one", b"old"))
+        .unwrap();
+    broker.rollback(1, 7, abandoned, route).unwrap();
+    let tx = broker.begin(1, 7, route, 1);
+    broker.put(1, 7, tx, route, (b"one", b"new")).unwrap();
+    broker.put(1, 7, tx, route, (b"two", b"new")).unwrap();
+    let _ = broker.get(1, 7, tx, route, b"missing");
+
+    // Act
+    broker.commit(1, 7, tx, route).unwrap();
+
+    // Assert
+    assert_eq!(
+        fitz_core::testkit::observed_activity(&broker.read_model.activity, RouteFamily::new(1)),
+        Some([2, 1])
+    );
+}
+
 fn commit_value(
     store: crate::domain::store::KvStore,
     scope: KvResourceScope,

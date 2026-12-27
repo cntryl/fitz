@@ -149,6 +149,7 @@ impl QueueActor {
             retention: super::super::retention::QueueRetention::default(),
             retention_schedule: super::retention_cleanup::RetentionSchedule::default(),
             dedup_store,
+            activity: None,
             enqueue_success_window: RollingRateWindow::new(),
             complete_success_window: RollingRateWindow::new(),
             // Initialize deadlines to now (will process on first receive if queues are not empty)

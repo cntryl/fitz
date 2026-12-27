@@ -86,6 +86,16 @@ impl KvFamilyRuntime<'_> {
 
         match self.core.router.route(response_envelope) {
             Ok(()) => {
+                if matches!(
+                    response,
+                    KvResponse::GetResult { .. }
+                        | KvResponse::GetBatchResult { .. }
+                        | KvResponse::ScanResult { .. }
+                ) {
+                    if let Some(activity) = &self.core.activity {
+                        activity.record(0, 1);
+                    }
+                }
                 self.record_response_metrics(response, request_started);
                 tracing::debug!(
                     domain = "kv",

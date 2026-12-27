@@ -16,6 +16,7 @@ fn collect_slice_matches<T: Clone + FamilyRow>(
 
 #[derive(Default)]
 pub struct AdminReadModel {
+    pub activity: fitz_core::observability::activity::Activity,
     queues: RwLock<FamilyRows<QueueInfo>>,
     queue_inflight: RwLock<FamilyRows<QueueInflight>>,
     queue_dead_letters: RwLock<FamilyRows<QueueDeadLetter>>,

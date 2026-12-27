@@ -21,6 +21,7 @@ fn matches_realm(segment: &str, realm: &str) -> bool {
 /// it matched.
 #[derive(Default)]
 pub struct AdminReadModel {
+    pub activity: fitz_core::observability::activity::Activity,
     subscriptions: RwLock<Rows<SubscriptionRecord>>,
     routes: RwLock<Rows<RouteRecord>>,
     failed_families: RwLock<BTreeSet<u64>>,

@@ -144,6 +144,13 @@ impl QueueActor {
                     );
                 }
                 Err(error) => {
+                    if error.is_unsettled()
+                        && matches!(commit, QueueCommit::Ack | QueueCommit::Enqueue)
+                    {
+                        if let Some(activity) = &self.activity {
+                            activity.interrupt();
+                        }
+                    }
                     if error.is_admission_pressure(self.queue_key.family.id())
                         && Instant::now() >= deadline
                     {

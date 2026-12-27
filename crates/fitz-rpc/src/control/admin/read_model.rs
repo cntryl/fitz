@@ -24,6 +24,7 @@ use fitz_core::runtime::matcher::{parse_pattern_segments, PatternSegment};
 
 #[derive(Default)]
 pub struct AdminReadModel {
+    pub activity: fitz_core::observability::activity::Activity,
     rpc_workers: RwLock<FamilyRows<RpcWorker>>,
     rpc_pending: RwLock<FamilyRows<RpcPendingRequest>>,
 }

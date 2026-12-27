@@ -10,6 +10,7 @@ fn matches_realm(realm: Option<&str>, value: &str) -> bool {
 
 #[derive(Default)]
 pub struct AdminReadModel {
+    pub activity: fitz_core::observability::activity::Activity,
     schedules: RwLock<BTreeMap<ScheduleIdentity, ScheduleRow>>,
     schedule_pending_fire_counts: RwLock<BTreeMap<u64, usize>>,
 }

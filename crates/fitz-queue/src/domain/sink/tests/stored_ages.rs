@@ -32,6 +32,7 @@ fn registry(oldest: impl IntoIterator<Item = u64>) -> QueueActorRegistry {
         None,
         crate::domain::retention::QueueRetention::default(),
         stored,
+        fitz_core::observability::activity::Activity::default().register(RouteFamily::new(1)),
     )
 }
 

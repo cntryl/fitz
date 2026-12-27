@@ -36,7 +36,8 @@ import {
   timeline,
   topology,
 } from "./fixtures.ts";
-import { applyFamilyScenario } from "./scenarios.ts";
+import { applyFamilyScenario, familyScenarios } from "./scenarios.ts";
+import { familyActivity } from "./activity.ts";
 
 type ResourcePath = Readonly<{ area: string; family: number; realm: string; resource: string }>;
 
@@ -749,6 +750,14 @@ export function mockFitzResponse(
     return json({ error: "Route family is not provisioned" }, 404);
   }
   if (url.pathname === "/api/v1/all/metrics") return json(structuredMetrics);
+  if (
+    requestMethod === "GET" &&
+    concreteFamily !== undefined &&
+    url.pathname === `/api/v1/${concreteFamily}/activity`
+  ) {
+    const family = Number(concreteFamily);
+    return json(familyActivity(family, familyScenarios[family]?.state));
+  }
   const familyMetricsMatch = url.pathname.match(/^\/api\/v1\/(\d+)\/metrics$/u);
   if (familyMetricsMatch) {
     const family = routeFamilyFrom(familyMetricsMatch[1]);

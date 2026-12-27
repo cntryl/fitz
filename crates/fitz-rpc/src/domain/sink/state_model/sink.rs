@@ -24,6 +24,7 @@ pub(in crate::domain::sink) struct RpcDomainConfig {
 
 /// Mutable RPC state owned exclusively by one route-family worker.
 pub(in crate::domain::sink) struct RpcFamilyState {
+    pub(in crate::domain::sink) activity: fitz_core::observability::activity::Writer,
     pub(in crate::domain::sink) family: fitz_core::runtime::routing::RouteFamily,
     pub(in crate::domain::sink) state: RpcState,
     pub(in crate::domain::sink) cleaned_up_sessions: CleanedUpSessions,

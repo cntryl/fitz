@@ -280,6 +280,7 @@ impl StreamFamilyRuntime {
 }
 
 pub(super) struct StreamFamilyState {
+    pub(super) activity: fitz_core::observability::activity::Writer,
     pub(super) family: RouteFamily,
     pub(super) admin_provisioned_families: Vec<u64>,
     pub(super) admin_unprovisioned_owner: RouteFamily,

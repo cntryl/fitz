@@ -58,6 +58,7 @@ impl NoticeDomain {
                     NoticeFamilyRuntime { core: state }.receive(command);
                 }));
                 if let Err(panic) = result {
+                    state.activity.stop();
                     state.withdraw_failed_family();
                     // The pool keeps this state, so drop the subscriptions to
                     // stop counting them.

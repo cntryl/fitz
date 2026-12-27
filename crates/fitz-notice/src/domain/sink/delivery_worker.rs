@@ -20,6 +20,7 @@ const NOTICE_PATIENT_PUBLISHES: usize = 64;
 
 /// One publish and everybody who should get it.
 pub(super) struct NoticeDeliveryJob {
+    activity: Option<fitz_core::observability::activity::Writer>,
     targets: Vec<Arc<NoticeDeliveryTarget>>,
     route: Route,
     payload: Bytes,
@@ -33,11 +34,20 @@ impl NoticeDeliveryJob {
         payload: Bytes,
     ) -> Self {
         Self {
+            activity: None,
             targets,
             route,
             payload,
             trace_context: None,
         }
+    }
+
+    pub(super) fn with_activity(
+        mut self,
+        activity: fitz_core::observability::activity::Writer,
+    ) -> Self {
+        self.activity = Some(activity);
+        self
     }
 
     /// Pass the publisher's `trace_context` through to every subscriber.
@@ -128,8 +138,8 @@ pub(super) fn record_delivery_drops(metrics: Option<&NoticeMetrics>, count: usiz
 }
 
 enum Attempt {
-    /// The session accepted it, or no longer wants it.
-    Done,
+    Accepted,
+    Ended,
     Full,
     Failed,
 }
@@ -153,13 +163,15 @@ pub(super) fn deliver_job(
     metrics: Option<&NoticeMetrics>,
 ) {
     let mut dropped = 0;
+    let mut accepted = 0;
     let mut full = Vec::new();
     for target in &job.targets {
         target.subscriber.begin_publish();
     }
     for target in &job.targets {
         match attempt(router, job, target) {
-            Attempt::Done => {}
+            Attempt::Accepted => accepted += 1,
+            Attempt::Ended => {}
             Attempt::Full if !target.subscriber.is_stalled() => full.push(target),
             Attempt::Full | Attempt::Failed => dropped += 1,
         }
@@ -171,7 +183,11 @@ pub(super) fn deliver_job(
         is_second_attempt = false;
         std::thread::yield_now();
         full.retain(|target| match attempt(router, job, target) {
-            Attempt::Done => false,
+            Attempt::Accepted => {
+                accepted += 1;
+                false
+            }
+            Attempt::Ended => false,
             Attempt::Full => true,
             Attempt::Failed => {
                 dropped += 1;
@@ -183,6 +199,11 @@ pub(super) fn deliver_job(
         target.subscriber.still_full();
     }
 
+    if accepted > 0 {
+        if let Some(activity) = &job.activity {
+            activity.record(0, usize_to_u64(accepted));
+        }
+    }
     dropped += full.len();
     if dropped > 0 {
         record_delivery_drops(metrics, dropped);
@@ -191,7 +212,7 @@ pub(super) fn deliver_job(
 
 fn attempt(router: &Router, job: &NoticeDeliveryJob, target: &NoticeDeliveryTarget) -> Attempt {
     if target.has_ended() {
-        return Attempt::Done;
+        return Attempt::Ended;
     }
     let envelope = build_notify_envelope(target, job);
     // Resolved every time, because the session's route can change between attempts.
@@ -203,7 +224,7 @@ fn attempt(router: &Router, job: &NoticeDeliveryJob, target: &NoticeDeliveryTarg
         Ok(()) => {
             target.subscriber.accepted();
             target.record.count_received();
-            Attempt::Done
+            Attempt::Accepted
         }
         Err(RouteError::DeliveryFailed(_, DeliveryError::MailboxFull { .. })) => Attempt::Full,
         Err(_) => Attempt::Failed,

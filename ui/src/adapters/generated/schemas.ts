@@ -1,3 +1,5 @@
+export type ActivityCoverage = "complete" | "warming_up" | "interrupted" | "unavailable";
+
 export type AdminFeaturesResponse = {
   "admin_auth_required": boolean;
   "admin_auth_mode": "protected" | "open";
@@ -131,6 +133,21 @@ export type Error = {
   "error": string;
 };
 
+export type FamilyActivity = {
+  "route_family": number;
+  "as_of": string;
+  "bucket_seconds": 300;
+  "domains": {
+  "stream": StreamActivity;
+  "queue": QueueActivity;
+  "rpc": RpcActivity;
+  "kv": KvActivity;
+  "notice": NoticeActivity;
+  "lease": LeaseActivity;
+  "schedule": ScheduleActivity;
+};
+};
+
 export type GlobalStats = {
   "unanswered"?: UnansweredFamilies;
   "unavailable_fields"?: Array<string>;
@@ -158,6 +175,14 @@ export type IncidentSummary = {
   "explanation": string;
   "recommended_next_query": string | null;
   "suggested_next_queries": Array<SuggestedQuery>;
+};
+
+export type KvActivity = {
+  "coverage": ActivityCoverage;
+  "buckets": Array<{
+  "writes": number;
+  "reads": number;
+} | null>;
 };
 
 export type KvByteValue = {
@@ -244,6 +269,14 @@ export type KvTransactionsList = {
   "transactions": Array<KvTransaction>;
 };
 
+export type LeaseActivity = {
+  "coverage": ActivityCoverage;
+  "buckets": Array<{
+  "acquired": number;
+  "released": number;
+} | null>;
+};
+
 export type LeaseResourceCollection = {
   "next_cursor"?: string;
   "realm": string;
@@ -318,6 +351,14 @@ export type MessagingTopology = {
   "session_groups": Array<TopologySessionGroup>;
   "lanes": Array<TopologyLane>;
   "connections": TopologyConnectionPage;
+};
+
+export type NoticeActivity = {
+  "coverage": ActivityCoverage;
+  "buckets": Array<{
+  "published": number;
+  "fanout": number;
+} | null>;
 };
 
 export type NoticeDeliveryObservation = {
@@ -409,6 +450,14 @@ export type OperationEntry = {
   "requests_pending": number;
   "requests_handled_by_live_workers": number | null;
   "slowest_worker_average_latency_ms": number | null;
+};
+
+export type QueueActivity = {
+  "coverage": ActivityCoverage;
+  "buckets": Array<{
+  "enqueued": number;
+  "completed": number;
+} | null>;
 };
 
 export type QueueAgeBuckets = {
@@ -742,6 +791,14 @@ export type ResourceTimelineEvent = {
 
 export type ResourceTimelineKind = "observation" | "transition" | "failure" | "retry" | "ownership_change" | "state_flip" | "registration";
 
+export type RpcActivity = {
+  "coverage": ActivityCoverage;
+  "buckets": Array<{
+  "accepted": number;
+  "completed": number;
+} | null>;
+};
+
 export type RpcCallObservation = {
   "route_family": number;
   "realm": string;
@@ -864,6 +921,14 @@ export type RuntimeDrainResponse = {
   "drain_started_epoch_ms"?: number | null;
   "drain_deadline_epoch_ms"?: number | null;
   "close_reason": string;
+};
+
+export type ScheduleActivity = {
+  "coverage": ActivityCoverage;
+  "buckets": Array<{
+  "claimed": number;
+  "confirmed": number;
+} | null>;
 };
 
 export type ScheduleExecutionObservation = {
@@ -1003,6 +1068,14 @@ export type SessionsList = {
   "sessions": Array<SessionInfo>;
   "truncated": boolean;
   "limit": number;
+};
+
+export type StreamActivity = {
+  "coverage": ActivityCoverage;
+  "buckets": Array<{
+  "written": number;
+  "read": number;
+} | null>;
 };
 
 export type StreamAdminRecord = {

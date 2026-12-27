@@ -52,7 +52,6 @@ impl super::super::model::StreamFamilyRuntime {
         let handler_started = is_commit
             .then(|| start_commit_timing(envelope, meta.route_family.as_u64()))
             .flatten();
-        let mut trace_contexts = None;
         let (response, admin_dirty) = match stream_msg {
             StreamMessage::Begin {
                 family_id,
@@ -114,9 +113,9 @@ impl super::super::model::StreamFamilyRuntime {
                     cursor_fingerprint,
                     captured_watermark,
                 };
-                let (answer, listed) = self.core.handle_read_operation(envelope, request);
-                trace_contexts = listed;
-                (answer, false)
+                return self
+                    .core
+                    .handle_read_operation(envelope, meta, request_started, request);
             }
             StreamMessage::Last { family_id, route } => {
                 self.core.handle_last_operation(family_id, &route)
@@ -142,7 +141,7 @@ impl super::super::model::StreamFamilyRuntime {
             request_started,
             is_begin,
             &response,
-            trace_contexts.as_ref(),
+            None,
         );
         #[cfg(feature = "benchkit")]
         finish_commit_timing(reply_started, handler_started, meta.route_family.as_u64());
@@ -182,7 +181,9 @@ impl StreamFamilyState {
             ) => Some(*session_id),
             _ => None,
         };
-        if !self.route_stream_answer(envelope, meta, response, trace_contexts, request_started) {
+        let delivered =
+            self.route_stream_answer(envelope, meta, response, trace_contexts, request_started);
+        if !delivered {
             if let Some(session_id) = begin_session {
                 let (_, admin_dirty) = self.handle_rollback_operation(meta, session_id);
                 if admin_dirty {
@@ -344,6 +345,7 @@ impl StreamFamilyState {
                 self.session_owners.remove(session_id);
                 self.actors.remove(&owner.key);
                 self.counter_inc("fitz_stream_append_sessions_ended_total");
+                self.activity.record(commit.batch_size as u64, 0);
                 self.count_committed_events(
                     (&owner.key.realm, &owner.key.area, &owner.key.resource),
                     commit.batch_size,
@@ -459,13 +461,16 @@ impl StreamFamilyState {
         }
     }
 
-    /// The answer to a READ and its `trace_contexts` field.
+    /// Count the records handed to the caller, including replayed pages.
     fn handle_read_operation(
         &mut self,
         envelope: &Envelope,
+        meta: fitz_core::runtime::ClientFrameMeta,
+        request_started: Option<std::time::Instant>,
         request: StreamReadExecution<'_>,
-    ) -> (StreamClientResponseBody, Option<bytes::Bytes>) {
+    ) {
         let read = self.encode_read_response_data(request);
+        let count = read.as_ref().map_or(0, |read| read.items.len() as u64);
         let trace_contexts = read
             .as_ref()
             .ok()
@@ -479,7 +484,16 @@ impl StreamFamilyState {
                 )
             });
         let (answer, _) = Self::encode_operation_result(read.map(|read| read.data));
-        (answer, trace_contexts)
+        let delivered = self.route_stream_answer(
+            envelope,
+            meta,
+            &answer,
+            trace_contexts.as_ref(),
+            request_started,
+        );
+        if delivered && count > 0 {
+            self.activity.record(0, count);
+        }
     }
 
     fn handle_last_operation(

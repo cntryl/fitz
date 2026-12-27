@@ -44,6 +44,7 @@ impl LeaseDomainConfig {
 impl LeaseFamilyState {
     fn new(config: &LeaseDomainConfig, route_family: RouteFamily) -> Self {
         Self {
+            activity: config.admin_read_model.activity.register(route_family),
             route_family,
             leases: super::held_leases::HeldLeases::default(),
             reserved_held_keys: HashSet::default(),
@@ -119,6 +120,7 @@ impl LeaseDomain {
                     runtime.receive(command);
                 }));
                 if let Err(panic) = result {
+                    runtime.core.activity.stop();
                     runtime.clear_failed_family_projection();
                     std::panic::resume_unwind(panic);
                 }

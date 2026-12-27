@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { Path2D } from "@napi-rs/canvas";
 import { createDataRuntime } from "@askrjs/askr/data";
 import { createRouteRegistry, route, type RouteHandler } from "@askrjs/askr/router";
 import { renderRoute, type RenderResult } from "@askrjs/askr/testing";
@@ -21,6 +22,7 @@ let rendered: RenderResult | null = null;
 
 /** The development mock broker, refusing the reads of the paths with these endings. */
 function stubBroker(failing: readonly string[]) {
+  vi.stubGlobal("Path2D", Path2D);
   vi.stubGlobal("fetch", (request: unknown) => {
     if (!(request instanceof Request)) return Promise.reject(new Error("Expected a Request"));
     const url = new URL(request.url);

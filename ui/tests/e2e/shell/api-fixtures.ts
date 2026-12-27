@@ -6,6 +6,7 @@ import type {
 } from "@/adapters";
 import type { DeepReadonly, ReadonlyPage } from "../../readonly";
 import { dashboardDiagnostics, topologyDtoLane, topologyOverview } from "../../fixtures/topology";
+import { familyActivity } from "../../../dev/mock-api/activity";
 
 export type DomainOverviewFixture = DeepReadonly<{
   realms: (Record<string, unknown> & {
@@ -58,6 +59,11 @@ export async function mockAdminFeatures(page: ReadonlyPage) {
     await route.fulfill({
       json: adminFeatures,
     });
+  });
+
+  await page.route("**/api/v1/*/activity", async (route) => {
+    const family = Number(new URL(route.request().url()).pathname.split("/")[3]);
+    await route.fulfill({ json: familyActivity(family) });
   });
 
   await page.route("**/api/v1/*/stats", async (route) => {

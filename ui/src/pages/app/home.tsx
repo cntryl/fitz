@@ -12,6 +12,8 @@ import {
 } from "@/features/overview/overview-status";
 import { createCurrentSessionQuery } from "@/features/session/session-query";
 import HealthTrends from "@/features/overview/health-trends";
+import DomainActivity from "@/features/overview/domain-activity";
+import { createActivityQuery } from "@/features/overview/activity-query";
 import { currentRouteFamilySegment } from "@/shared/navigation/domains";
 import { createSystemOverviewQuery } from "@/features/system/system-query";
 import { createMessagingTopologyQuery } from "@/features/topology/topology-query";
@@ -146,11 +148,12 @@ function overviewFreshness({
   return hasOperationalData ? "Live" : "Loading";
 }
 
-export default function Home() {
-  const session = createCurrentSessionQuery();
+function OverviewContent() {
   const family = currentRouteFamilySegment();
   const topologyQuery = createMessagingTopologyQuery(family);
   const systemQuery = createSystemOverviewQuery(family);
+  const activityQuery = createActivityQuery(family);
+  const refreshing = topologyQuery.refreshing || systemQuery.refreshing || activityQuery.refreshing;
   const topology = topologyQuery.data;
   const system = systemQuery.data;
   const overview = buildOverviewStatus({ system, topology });
@@ -168,6 +171,80 @@ export default function Home() {
     !topology && !system && isPresent(topologyQuery.error) && isPresent(systemQuery.error);
 
   return (
+    <Block direction="column" gap="sm">
+      <DomainHeader
+        eyebrow="Operator overview"
+        title="Fitz status"
+        description="Actionable health across the selected Route Family."
+        primaryAction={{
+          busy: refreshing,
+          disabled: refreshing,
+          label: "Refresh overview",
+          onPress: () => {
+            void topologyQuery.refresh();
+            void systemQuery.refresh();
+            void activityQuery.refresh();
+          },
+        }}
+        status={
+          // Health lives in the status band below; the badge flags abnormal freshness only.
+          refreshState === "Live"
+            ? undefined
+            : {
+                label: refreshState,
+                tone:
+                  refreshState === "Refreshing" || refreshState === "Loading" ? "info" : "warning",
+              }
+        }
+      />
+
+      <Show when={operationalLoading}>
+        <QueryLoadingState layout="overview" description="Loading overview status signals..." />
+      </Show>
+
+      <Show when={operationalFailure}>
+        <QueryErrorState
+          title="Unable to load overview"
+          error={topologyQuery.error ?? systemQuery.error}
+          onRetry={() => {
+            void topologyQuery.refresh();
+            void systemQuery.refresh();
+          }}
+        />
+      </Show>
+
+      <Show when={!operationalLoading && !operationalFailure}>
+        <Show when={topologyQuery.error && !topology}>
+          <Alert
+            variant="warning"
+            title="Topology signals unavailable"
+            description={formatUnknownError(topologyQuery.error)}
+          />
+        </Show>
+        <Show when={systemQuery.error && !system}>
+          <Alert
+            variant="warning"
+            title="System counters unavailable"
+            description={formatUnknownError(systemQuery.error)}
+          />
+        </Show>
+
+        {renderUnansweredNote(topology?.unanswered, system?.unanswered)}
+        <OverviewStatusBand overview={overview} />
+      </Show>
+      <DomainActivity family={family} query={activityQuery} overview={overview} />
+      <Show when={!operationalLoading && !operationalFailure}>
+        <OverviewIssues overview={overview} />
+        {system ? <HealthTrends family={family} system={system} /> : null}
+        <BrokerVitals overview={overview} />
+      </Show>
+    </Block>
+  );
+}
+
+export default function Home() {
+  const session = createCurrentSessionQuery();
+  return (
     <DomainPageFrame>
       <Show when={session.loading}>
         <QueryLoadingState layout="overview" description="Loading admin dashboard..." />
@@ -176,72 +253,7 @@ export default function Home() {
         <QueryErrorState error={session.error} onRetry={() => void session.refresh()} />
       </Show>
       <Show when={Boolean(session.data)}>
-        <Block direction="column" gap="sm">
-          <DomainHeader
-            eyebrow="Operator overview"
-            title="Fitz status"
-            description="Actionable health across the selected Route Family."
-            primaryAction={{
-              busy: topologyQuery.refreshing || systemQuery.refreshing,
-              disabled: topologyQuery.refreshing || systemQuery.refreshing,
-              label: "Refresh overview",
-              onPress: () => {
-                void topologyQuery.refresh();
-                void systemQuery.refresh();
-              },
-            }}
-            status={
-              // Health lives in the status band below; the badge flags abnormal freshness only.
-              refreshState === "Live"
-                ? undefined
-                : {
-                    label: refreshState,
-                    tone:
-                      refreshState === "Refreshing" || refreshState === "Loading"
-                        ? "info"
-                        : "warning",
-                  }
-            }
-          />
-
-          <Show when={operationalLoading}>
-            <QueryLoadingState layout="overview" description="Loading overview status signals..." />
-          </Show>
-
-          <Show when={operationalFailure}>
-            <QueryErrorState
-              title="Unable to load overview"
-              error={topologyQuery.error ?? systemQuery.error}
-              onRetry={() => {
-                void topologyQuery.refresh();
-                void systemQuery.refresh();
-              }}
-            />
-          </Show>
-
-          <Show when={!operationalLoading && !operationalFailure}>
-            <Show when={topologyQuery.error && !topology}>
-              <Alert
-                variant="warning"
-                title="Topology signals unavailable"
-                description={formatUnknownError(topologyQuery.error)}
-              />
-            </Show>
-            <Show when={systemQuery.error && !system}>
-              <Alert
-                variant="warning"
-                title="System counters unavailable"
-                description={formatUnknownError(systemQuery.error)}
-              />
-            </Show>
-
-            {renderUnansweredNote(topology?.unanswered, system?.unanswered)}
-            <OverviewStatusBand overview={overview} />
-            <OverviewIssues overview={overview} />
-            {system ? <HealthTrends family={family} system={system} /> : null}
-            <BrokerVitals overview={overview} />
-          </Show>
-        </Block>
+        <OverviewContent />
       </Show>
     </DomainPageFrame>
   );

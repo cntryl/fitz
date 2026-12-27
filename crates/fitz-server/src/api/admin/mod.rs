@@ -3,6 +3,7 @@
 //! Provides HTTP endpoints for observability, health checks, and operational control.
 //! All endpoints coexist with data plane on same port (path-based routing).
 
+mod activity;
 mod assets;
 pub(crate) mod observation_metrics;
 pub(crate) use list::{queue_dead_letters_truncated, snapshot_detail, MAX_ADMIN_RECORD_LIMIT};

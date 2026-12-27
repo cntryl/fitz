@@ -30,6 +30,16 @@ npm run dev:mock
 The mock server returns DTO-shaped admin payloads for the shell, overview, diagnostics, metrics,
 and domain inventory/resource pages.
 
+## Domain activity
+
+Overview shows 5-, 10- and 30-minute totals from `GET /api/v1/{family}/activity`.
+Select a domain to inspect the six five-minute intervals and choose **View data**
+for exact values. On a narrow screen, the time selector changes every row at once.
+The broker collects history continuously, including when the page is closed.
+After a restart, a dash marks a window that still needs more observations.
+An activity refresh failure leaves the last successful reading and its timestamp
+visible with a retry action. The health column uses current Overview diagnostics.
+
 ## Health trends
 
 The overview keeps up to 60 readings for the selected route family in page memory. It polls every

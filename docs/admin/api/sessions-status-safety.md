@@ -55,6 +55,7 @@ Operator tooling should not call `/admin/sessions/{id}/close` or
 - `GET /api/v1/features` - Admin feature metadata.
 
 ### Runtime And Observability Routes
+- `GET /api/v1/{family}/activity` - Six five-minute groups of operation counts for one authorized numeric Route Family. See [Route Family activity](overview-probes-metrics.md#route-family-activity).
 - `GET /api/v1/{family}/metrics` - Structured metrics for one authorized family.
 - `GET /api/v1/all/metrics` - Broker-wide structured metrics; wildcard authority required.
 - `POST /api/v1/runtime/drain` - Begin the planned runtime drain and continue automatically through session, listener, domain, and storage shutdown after the configured grace. Every live session receives a `GOAWAY` control message (code 0054 `DRAINING`, the remaining grace in milliseconds, and the configured close reason) the moment the drain begins.

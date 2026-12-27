@@ -186,6 +186,7 @@ pub(super) fn decode_queue_watch_delivery_counts(
 }
 
 struct QueueWatchHarness {
+    admin: Arc<crate::control::admin::AdminReadModel>,
     family: RouteFamily,
     queue_address: RouteAddress,
     watcher_address: RouteAddress,
@@ -213,9 +214,10 @@ impl QueueWatchHarness {
         router.register(sender_address.clone(), sender_mailbox.clone());
         router.register(worker_address.clone(), worker_mailbox.clone());
         let admin_read_model = crate::control::admin::AdminReadModel::new();
-        let sink = new_queue_domain_sink(store, router, admin_read_model);
+        let sink = new_queue_domain_sink(store, router, admin_read_model.clone());
 
         Self {
+            admin: admin_read_model,
             family,
             queue_address,
             watcher_address,
@@ -332,6 +334,26 @@ impl QueueWatchHarness {
     fn assert_no_watch_notification(&self) {
         assert!(self.watcher_mailbox.receiver().try_recv().is_err());
     }
+}
+
+#[test]
+fn should_count_a_repeated_completion_only_once_in_family_activity() {
+    // Arrange
+    let harness = QueueWatchHarness::new();
+    let route = "queue://acme/jobs/worker";
+    harness.send(route, b"job");
+    harness.send_delayed(route, b"later", 600);
+    let (id, token) = harness.reserve_one(route);
+    harness.complete(route, id, token);
+
+    // Act
+    harness.complete(route, id, token);
+
+    // Assert
+    assert_eq!(
+        fitz_core::testkit::observed_activity(&harness.admin.activity, harness.family),
+        Some([2, 1])
+    );
 }
 
 pub(super) fn force_actor_idle(sink: &QueueDomain, queue_route: &str, family: RouteFamily) {

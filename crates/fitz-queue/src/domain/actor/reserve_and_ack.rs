@@ -836,6 +836,9 @@ impl QueueActor {
         self.retention_schedule.schedule(id, None);
         let now_epoch_ms = self.clock.now_epoch_ms();
         self.complete_success_window.record(now_epoch_ms, 1);
+        if let Some(activity) = &self.activity {
+            activity.record(0, 1);
+        }
 
         let response = QueueResponse::Acked;
         if let Some(bytes) = encode_cached_response(&response) {

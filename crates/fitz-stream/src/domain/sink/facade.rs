@@ -30,6 +30,7 @@ impl StreamFamilyState {
         );
         dirty.store(true, Ordering::Release);
         Self {
+            activity: config.admin_projection.read_model.activity.register(family),
             family,
             admin_provisioned_families: config.admin_provisioned_families.clone(),
             admin_unprovisioned_owner: config.admin_unprovisioned_owner,

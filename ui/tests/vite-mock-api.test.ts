@@ -85,6 +85,17 @@ describe("Vite mock API", () => {
     expect(at(body, "observations", 0)).toHaveProperty("delivery_mode");
   });
 
+  it("returns independent activity snapshots for the requested family", () => {
+    const response = mockFitzResponse("GET", "/api/v1/2/activity");
+    expect(response?.status).toBe(200);
+    const data = jsonBody(response);
+    expect(at(data, "route_family")).toBe(2);
+    expect(at(data, "bucket_seconds")).toBe(300);
+    for (const domain of domains) {
+      expect(listAt(data, "domains", domain, "buckets")).toHaveLength(6);
+    }
+  });
+
   it("returns typed structured family metrics", () => {
     const response = mockFitzResponse("GET", "/api/v1/2/metrics");
 

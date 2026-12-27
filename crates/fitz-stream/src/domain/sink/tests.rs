@@ -477,6 +477,7 @@ fn stream_read_response(
 }
 
 mod active_subscriptions;
+mod activity;
 mod actor_retention;
 mod admin_sample;
 mod adversarial_drop;

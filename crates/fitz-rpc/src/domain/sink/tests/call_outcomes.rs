@@ -25,6 +25,26 @@ const FIRST: Uuid = Uuid::from_u128(1);
 const SECOND: Uuid = Uuid::from_u128(2);
 const THIRD: Uuid = Uuid::from_u128(3);
 
+#[test]
+fn should_count_only_accepted_calls_with_terminal_responses_in_family_activity() {
+    // Arrange
+    let broker = Broker::start();
+    broker.worker(true);
+    broker.call(FIRST);
+    broker.call(SECOND);
+    broker.call(THIRD);
+    broker.respond(FIRST, 0, b"partial".to_vec(), false);
+
+    // Act
+    broker.respond(FIRST, 1, b"last".to_vec(), true);
+
+    // Assert
+    assert_eq!(
+        fitz_core::testkit::observed_activity(&broker.admin.activity, family()),
+        Some([2, 1])
+    );
+}
+
 /// What happens, and how many calls then are successes, failures, cancelled and
 /// still open.
 type Ending = (&'static str, fn(&Broker), [u64; 4]);

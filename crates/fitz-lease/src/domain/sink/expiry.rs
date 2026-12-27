@@ -85,6 +85,7 @@ impl LeaseFamilyRuntime<'_> {
             fencing_token: waiter.queued_token,
         };
         if self.send_waiter_response(waiter, &granted) {
+            self.core.activity.record(1, 0);
             // A queued waiter is only created behind an existing holder, so a
             // delivered grant completes an ownership handoff to a genuinely
             // different owner.

@@ -204,6 +204,44 @@ GET /health
 ```
 **Authentication**: None (public endpoint for load balancers)
 **Purpose**: Legacy alias for `/healthz`.
+### Route Family activity
+
+`GET /api/v1/{family}/activity` returns one snapshot for a concrete, provisioned
+Route Family authorized by the admin session. It covers all realms and resources
+in that family. The broker updates counts as work happens, independently of
+admin requests and inventory page limits.
+
+The response gives `route_family`, a UTC `as_of`, `bucket_seconds` (300), and
+`domains`. Each domain has `coverage` and six `buckets` in chronological order.
+The latest bucket covers the five minutes ending at `as_of`. Each interval includes
+its start and excludes its end. The broker uses a monotonic clock and closes a
+bucket every five seconds. The response uses six five-minute groups of these
+closed buckets, so the cutoff can lag the request by up to five seconds.
+
+Use the last one, two or six buckets for 5-, 10- or 30-minute totals. Each bucket
+contains the two counts below. A `null` bucket means that interval is incomplete.
+Only sum windows with all their buckets present. Two zero counts mean the broker
+observed no matching work.
+
+| Domain | First count | Second count |
+| --- | --- | --- |
+| Stream | `written` events in successful commits | `read` records in client READ pages handed to the caller, including replay |
+| Queue | `enqueued` messages, including delayed messages | `completed` messages on their first successful COMPLETE |
+| RPC | `accepted` calls, including queued calls | `completed` calls with a terminal worker response forwarded to the caller |
+| KV | `writes` from committed mutations | `reads` counting successful GET, GET_BATCH and SCAN requests, including empty results |
+| Notice | `published` accepted publishes, including those with no subscribers | `fanout` successful subscriber handoffs |
+| Lease | `acquired` new grants handed to holders, including promoted waiters | `released` explicit releases of live leases by their holders |
+| Schedule | `claimed` new due-fire claims | `confirmed` claims acknowledged after handoff |
+
+Each side counts work at its own time. A read may replay older events and a
+completion may finish work accepted before the window. Manual Schedule runs,
+admin reads and restore operations are outside these counts. A handoff records
+broker acceptance. The history lives in memory and begins again on restart.
+
+Coverage is `complete` when all six groups are known, `warming_up` while history
+accumulates, `interrupted` when an interval has a gap, and `unavailable` when
+the family has no activity publisher for that domain.
+
 ### Metrics
 
 Raw Prometheus is served only by the dedicated listener configured with

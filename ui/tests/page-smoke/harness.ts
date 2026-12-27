@@ -35,6 +35,10 @@ vi.mock("@/features/system/system-query", () => ({
   createSystemOverviewQuery: () => mocks.queryStates.system,
 }));
 
+vi.mock("@/features/overview/activity-query", () => ({
+  createActivityQuery: () => mocks.queryStates.activity,
+}));
+
 vi.mock("@/features/topology/topology-query", () => ({
   createMessagingTopologyQuery: () => mocks.queryStates.topology,
 }));
@@ -292,6 +296,7 @@ export function resetQueries() {
   );
   mocks.queryStates.activeSessions = mockQuery(activeSessions, queryOptions());
   mocks.queryStates.system = mockQuery(systemOverview, queryOptions());
+  mocks.queryStates.activity = mockQuery.loading(queryOptions());
   mocks.queryStates.topology = mockQuery(topologyOverview, queryOptions());
   mocks.queryStates.metrics = mockQuery(metricsOverview, queryOptions());
   resetSearchQuery();

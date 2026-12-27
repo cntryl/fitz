@@ -247,7 +247,7 @@ impl QueueProjectionState {
 type QueueBeforePublishHook = Arc<dyn Fn(u32) + Send + Sync>;
 
 pub(crate) struct QueueAdminProjection {
-    read_model: Arc<AdminReadModel>,
+    pub(super) read_model: Arc<AdminReadModel>,
     family_states: Mutex<BTreeMap<u32, QueueProjectionState>>,
     dirty_families: Mutex<HashSet<u32>>,
     publication: Mutex<()>,

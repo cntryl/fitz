@@ -37,7 +37,7 @@ struct Observed {
 }
 
 pub(super) struct StreamAdminProjection {
-    read_model: Arc<AdminReadModel>,
+    pub(super) read_model: Arc<AdminReadModel>,
     durable_metrics: Arc<StreamDurableMetrics>,
     observed: Mutex<Observed>,
 }

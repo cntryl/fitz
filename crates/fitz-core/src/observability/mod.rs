@@ -2,6 +2,7 @@
 ///
 /// This module defines span and metric names, attributes, and instrumentation
 /// helpers.
+pub mod activity;
 mod gauge_share;
 pub mod global;
 mod histogram;

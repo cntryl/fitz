@@ -689,6 +689,7 @@ pub struct QueueActor {
     /// Deduplication store for context-dependent operations (e.g., COMPLETE)
     dedup_store: Arc<crate::utils::idempotency::DedupStore>,
 
+    pub(in crate::domain) activity: Option<fitz_core::observability::activity::Writer>,
     /// Current-process successful enqueue accounting for admin visibility.
     enqueue_success_window: RollingRateWindow,
 

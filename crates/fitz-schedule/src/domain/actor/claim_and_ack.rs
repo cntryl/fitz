@@ -73,6 +73,10 @@ fn short_list_position(route: &str) -> String {
 pub(crate) type ScheduleListPage = (Arc<Vec<Arc<ScheduleListEntry>>>, bool, Option<String>);
 
 impl ScheduleActor {
+    pub(crate) fn unknown_commit_generation(&self) -> u64 {
+        self.store.unknown_commit_generation()
+    }
+
     pub(crate) fn reconcile_unknown_commit(&mut self) -> Result<bool, String> {
         if self.reconciled_commit_generation == self.store.unknown_commit_generation() {
             return Ok(false);
