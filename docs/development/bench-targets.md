@@ -26,6 +26,20 @@ Manual benchmark runs default to `standard`. Use `smoke`, `standard`, or
 Gates, and Endurance runs use `standard`; scheduled Soak uses `full`.
 Existing benchmark target and workload names remain valid.
 
+For repeated measurements, run `gh workflow run bench-endurance.yml -f profile=lab`.
+Each of the seven domain jobs runs two warmups and ten measured sweeps,
+starting a fresh broker for each sweep. The 270-second budget covers 1, 2, 4,
+8, 16, 32 and 64 active lanes. Stream, RPC, Notice and Lease also run 128
+and 256 lanes. A lane is one client workload with one cycle in flight.
+The report includes throughput, confidence intervals, latency bounds and
+capacity rejections. Check the quality rating and rejection counts before
+choosing a load. The raw phase reports include startup and recovery probes.
+If RPC setup stalls for five seconds, the benchmark replaces that lane once
+with fresh connections and a separate route before measurement. The raw report
+lists replaced lane indices in `setup_replacements`. The replacement must pass
+the same readiness probe within the original 60-second setup deadline.
+The other Endurance profiles run one sweep and the six fixed Queue drains.
+
 ```sh
 gh workflow run bench-gates.yml -f profile=smoke
 ```

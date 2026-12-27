@@ -22,7 +22,7 @@ on:
         type: string
         default: ""
       profile:
-        description: smoke, standard, or full
+        description: smoke, standard, full, or lab for domain concurrency sweeps
         type: string
         required: true
       artifact:
@@ -78,10 +78,22 @@ jobs:
           done
           cargo bench --locked --no-fail-fast -p "$PACKAGE" --features "$FEATURES" "${args[@]}"
 
-      # Stress binaries default to one sample on local disk; the profile sets
-      # only the workload duration (60s, 600s, 3600s) and its overall timeout.
+      - name: Measure domain concurrency in lab mode
+        if: inputs.profile == 'lab' && inputs.workload != ''
+        env:
+          WORKLOAD: ${{ inputs.workload }}
+          STRESS_PROFILE: lab
+          STRESS_SAMPLES: "10"
+          STRESS_WARMUP_SAMPLES: "2"
+          STRESS_COOLDOWN_SAMPLES: "0"
+          FITZ_STRESS_DURATION_SECS: "270"
+          STRESS_TIMEOUT_SECS: "4500"
+        run: |
+          lscpu > target-runner.txt
+          cargo bench --locked -p "$PACKAGE" --bench "$BENCHES" --features "$FEATURES" -- --workload "$WORKLOAD"
+
       - name: Run stress workload
-        if: inputs.workload != ''
+        if: inputs.workload != '' && inputs.profile != 'lab'
         env:
           WORKLOAD: ${{ inputs.workload }}
           FITZ_STRESS_DURATION_SECS: ${{ inputs.profile == 'smoke' && '60' || inputs.profile == 'standard' && '600' || '3600' }}
@@ -96,4 +108,5 @@ jobs:
           path: |
             target/stress/**
             target/fitz-stress/**
+            target-runner.txt
           if-no-files-found: warn

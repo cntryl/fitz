@@ -15,6 +15,21 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 const LOADS: [usize; 7] = [1, 2, 4, 8, 16, 32, 64];
+const EXTENDED_LOADS: [usize; 9] = [1, 2, 4, 8, 16, 32, 64, 128, 256];
+
+fn loads(domain: Domain, tier: u8) -> &'static [usize] {
+    if tier != 5 {
+        return &[8];
+    }
+    if matches!(
+        domain,
+        Domain::Lease | Domain::Notice | Domain::Rpc | Domain::Stream
+    ) && std::env::var("STRESS_PROFILE").is_ok_and(|profile| profile == "lab")
+    {
+        return &EXTENDED_LOADS;
+    }
+    &LOADS
+}
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(60);
 const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(5);
 const VERIFY_INTERVAL: Duration = Duration::from_secs(30);
@@ -526,7 +541,10 @@ fn phase(
     };
     report.wall_elapsed_ns = started.elapsed().as_nanos();
     (report.process_rss_bytes, report.process_peak_rss_bytes) = memory_sample();
-    record_phase(ctx, &report);
+    // Single-cycle probes verify readiness and recovery, not sustained throughput.
+    if !settings.duration.is_zero() || artifacts.tier != 5 {
+        record_phase(ctx, &report);
+    }
     artifacts.current = None;
     artifacts.phases.push(report);
     let saved = artifacts.save();
@@ -566,20 +584,47 @@ fn prepare_drivers(
     address: SocketAddr,
     maximum: usize,
     drivers: &mut Vec<Driver>,
+    setup_replacements: &mut Vec<usize>,
+    progress: &ProgressHandle,
 ) -> Result<(), BenchFailure> {
-    let preparations = shared_bench_runtime().block_on(join_all(
-        (0..maximum).map(|lane| bounded(Driver::connect(domain, address, lane))),
-    ));
-    let mut failure = None;
-    for preparation in preparations {
-        match preparation {
-            Ok(driver) => drivers.push(driver),
-            Err(error) => {
-                failure.get_or_insert(error);
+    // Each RPC lane opens a caller and a worker, then verifies a round trip.
+    // Keep that burst below the family's 32 concurrent RPC handoffs.
+    let window = if domain == Domain::Rpc { 16 } else { 64 };
+    for start in (0..maximum).step_by(window) {
+        let end = (start + window).min(maximum);
+        let preparations =
+            shared_bench_runtime().block_on(join_all((start..end).map(|lane| async move {
+                let driver = bounded(Driver::connect(domain, address, lane))
+                    .await
+                    .map_err(|mut error| {
+                        error.detail =
+                            format!("{} lane {lane} setup: {}", domain.label(), error.detail);
+                        error
+                    })?;
+                // A verified lane is progress even before the first timed batch.
+                progress.advance();
+                Ok(driver)
+            })));
+        let mut failure = None;
+        for (lane, preparation) in (start..end).zip(preparations) {
+            match preparation {
+                Ok(driver) => {
+                    if matches!(&driver, Driver::Ephemeral(EphemeralDriver::Rpc(rpc)) if rpc.replaced)
+                    {
+                        setup_replacements.push(lane);
+                    }
+                    drivers.push(driver);
+                }
+                Err(error) => {
+                    failure.get_or_insert(error);
+                }
             }
         }
+        if let Some(error) = failure {
+            return Err(error);
+        }
     }
-    failure.map_or(Ok(()), Err)
+    Ok(())
 }
 
 fn run_phases(
@@ -588,7 +633,7 @@ fn run_phases(
     drivers: &mut [Driver],
     duration: Duration,
     progress_timeout: Duration,
-    tier: u8,
+    loads: &[usize],
 ) -> Result<(), BenchFailure> {
     let mut sequences = vec![1; drivers.len()];
     let progress = ctx.progress_handle();
@@ -605,7 +650,6 @@ fn run_phases(
             false,
         ),
     )?;
-    let loads: &[usize] = if tier == 5 { &LOADS } else { &[8] };
     let count = u32::try_from(loads.len()).map_err(BenchFailure::transport)?;
     let per_stage = duration / count;
     for (index, clients) in loads.iter().copied().enumerate() {
@@ -624,7 +668,7 @@ fn run_phases(
                 format!("active_{clients}_clients"),
                 budget,
                 progress_timeout,
-                tier == 5,
+                artifacts.tier == 5,
             ),
         )?;
     }
@@ -796,19 +840,87 @@ pub(crate) fn run(ctx: &mut StressContext, domain: Domain, tier: u8) -> StressRe
         Ok(fixture) => fixture,
         Err(error) => return finalize(&mut artifacts, Err(error)),
     };
-    let maximum = if tier == 5 { 64 } else { 8 };
+    let loads = loads(domain, tier);
+    let maximum = loads.last().copied().expect("nonempty concurrency sweep");
     let mut drivers = Vec::with_capacity(maximum);
-    let result =
-        prepare_drivers(domain, fixture.tcp_addr(), maximum, &mut drivers).and_then(|()| {
-            run_phases(
-                ctx,
-                &mut artifacts,
-                &mut drivers,
-                duration,
-                progress_timeout,
-                tier,
-            )
-        });
+    let result = prepare_drivers(
+        domain,
+        fixture.tcp_addr(),
+        maximum,
+        &mut drivers,
+        &mut artifacts.setup_replacements,
+        &ctx.progress_handle(),
+    )
+    .and_then(|()| {
+        run_phases(
+            ctx,
+            &mut artifacts,
+            &mut drivers,
+            duration,
+            progress_timeout,
+            loads,
+        )
+    });
     let result = close_fixture(drivers, fixture, result, &mut artifacts);
     finalize(&mut artifacts, result)
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn should_replace_a_stalled_rpc_lane_before_measuring_it() {
+        use super::{Domain, Driver, EphemeralDriver};
+        use fitz_e2e::testkit::TestServer;
+        use std::time::Duration;
+
+        // Arrange
+        let server = TestServer::start_with_write_heavy_memory().await.unwrap();
+        let backlog = server.hold_domain_requests("rpc").unwrap();
+        let release = async {
+            // Hold the original subscription until a fresh worker registers.
+            while backlog.waiting() < 2 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            drop(backlog);
+        };
+
+        // Act
+        let setup = Driver::connect(Domain::Rpc, server.tcp_addr, 45);
+        let mut driver = tokio::time::timeout(Duration::from_secs(12), async {
+            tokio::join!(setup, release).0
+        })
+        .await
+        .expect("RPC setup stalled")
+        .unwrap();
+        let replaced =
+            matches!(&driver, Driver::Ephemeral(EphemeralDriver::Rpc(rpc)) if rpc.replaced);
+        let cycle = driver.step(1).await;
+        driver.close().await.unwrap();
+        server.shutdown().await.unwrap();
+
+        // Assert
+        assert!(replaced);
+        assert!(cycle.unwrap().is_completed());
+    }
+
+    #[tokio::test]
+    async fn should_replay_history_on_the_last_stream_lab_lane() {
+        use super::{bounded, Domain, Driver, EXTENDED_LOADS};
+        use fitz_e2e::testkit::TestServer;
+
+        // Arrange
+        let server = TestServer::start_with_write_heavy_memory().await.unwrap();
+        let lane = EXTENDED_LOADS.last().unwrap() - 1;
+
+        // Act
+        let mut driver = bounded(Driver::connect(Domain::Stream, server.tcp_addr, lane))
+            .await
+            .unwrap();
+        let replay = bounded(driver.step(1)).await;
+        bounded(driver.close()).await.unwrap();
+        server.shutdown().await.unwrap();
+
+        // Assert
+        assert!(replay.unwrap().is_completed());
+    }
 }
