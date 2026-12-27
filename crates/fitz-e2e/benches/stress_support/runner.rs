@@ -584,6 +584,7 @@ fn prepare_drivers(
     address: SocketAddr,
     maximum: usize,
     drivers: &mut Vec<Driver>,
+    setup_replacements: &mut Vec<usize>,
     progress: &ProgressHandle,
 ) -> Result<(), BenchFailure> {
     // Each RPC lane opens a caller and a worker, then verifies a round trip.
@@ -605,9 +606,15 @@ fn prepare_drivers(
                 Ok(driver)
             })));
         let mut failure = None;
-        for preparation in preparations {
+        for (lane, preparation) in (start..end).zip(preparations) {
             match preparation {
-                Ok(driver) => drivers.push(driver),
+                Ok(driver) => {
+                    if matches!(&driver, Driver::Ephemeral(EphemeralDriver::Rpc(rpc)) if rpc.replaced)
+                    {
+                        setup_replacements.push(lane);
+                    }
+                    drivers.push(driver);
+                }
                 Err(error) => {
                     failure.get_or_insert(error);
                 }
@@ -841,6 +848,7 @@ pub(crate) fn run(ctx: &mut StressContext, domain: Domain, tier: u8) -> StressRe
         fixture.tcp_addr(),
         maximum,
         &mut drivers,
+        &mut artifacts.setup_replacements,
         &ctx.progress_handle(),
     )
     .and_then(|()| {
@@ -859,6 +867,42 @@ pub(crate) fn run(ctx: &mut StressContext, domain: Domain, tier: u8) -> StressRe
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn should_replace_a_stalled_rpc_lane_before_measuring_it() {
+        use super::{Domain, Driver, EphemeralDriver};
+        use fitz_e2e::testkit::TestServer;
+        use std::time::Duration;
+
+        // Arrange
+        let server = TestServer::start_with_write_heavy_memory().await.unwrap();
+        let backlog = server.hold_domain_requests("rpc").unwrap();
+        let release = async {
+            // Hold the original subscription until a fresh worker registers.
+            while backlog.waiting() < 2 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            drop(backlog);
+        };
+
+        // Act
+        let setup = Driver::connect(Domain::Rpc, server.tcp_addr, 45);
+        let mut driver = tokio::time::timeout(Duration::from_secs(12), async {
+            tokio::join!(setup, release).0
+        })
+        .await
+        .expect("RPC setup stalled")
+        .unwrap();
+        let replaced =
+            matches!(&driver, Driver::Ephemeral(EphemeralDriver::Rpc(rpc)) if rpc.replaced);
+        let cycle = driver.step(1).await;
+        driver.close().await.unwrap();
+        server.shutdown().await.unwrap();
+
+        // Assert
+        assert!(replaced);
+        assert!(cycle.unwrap().is_completed());
+    }
+
     #[tokio::test]
     async fn should_replay_history_on_the_last_stream_lab_lane() {
         use super::{bounded, Domain, Driver, EXTENDED_LOADS};

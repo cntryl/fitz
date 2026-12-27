@@ -13,9 +13,13 @@ use fitz::protocol::payload_codec::{PayloadDecoder, PayloadEncoder};
 use fitz_e2e::testkit::transport::FrameBuilder;
 use fitz_e2e::testkit::TestClient;
 use std::net::SocketAddr;
+use std::time::Duration;
 use uuid::Uuid;
 
+const SETUP_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub(crate) struct RpcDriver {
+    pub(in crate::stress_support) replaced: bool,
     worker: TestClient,
     caller: TestClient,
     route: String,
@@ -34,7 +38,17 @@ enum FirstFrame {
 
 impl RpcDriver {
     pub(super) async fn connect(addr: SocketAddr, lane: usize) -> Result<Self, BenchFailure> {
-        let route = format!("rpc://stress-bench/load/lane-{lane}");
+        match tokio::time::timeout(SETUP_TIMEOUT, Self::open(addr, lane, false)).await {
+            Ok(result) => result,
+            // Abandon the original sockets and route. A late registration or
+            // reply from the setup probe must never reach the replacement.
+            Err(_) => Self::open(addr, lane, true).await,
+        }
+    }
+
+    async fn open(addr: SocketAddr, lane: usize, replaced: bool) -> Result<Self, BenchFailure> {
+        let suffix = if replaced { "-replacement" } else { "" };
+        let route = format!("rpc://stress-bench/load/lane-{lane}{suffix}");
         let mut worker = TestClient::new(addr)
             .await
             .map_err(BenchFailure::transport)?;
@@ -51,6 +65,7 @@ impl RpcDriver {
             .map_err(BenchFailure::transport)?;
         require_registration_success(&frame, 300)?;
         let mut driver = Self {
+            replaced,
             worker,
             caller,
             route,

@@ -34,6 +34,10 @@ and 256 lanes. A lane is one client workload with one cycle in flight.
 The report includes throughput, confidence intervals, latency bounds and
 capacity rejections. Check the quality rating and rejection counts before
 choosing a load. The raw phase reports include startup and recovery probes.
+If RPC setup stalls for five seconds, the benchmark replaces that lane once
+with fresh connections and a separate route before measurement. The raw report
+lists replaced lane indices in `setup_replacements`. The replacement must pass
+the same readiness probe within the original 60-second setup deadline.
 The other Endurance profiles run one sweep and the six fixed Queue drains.
 
 ```sh
