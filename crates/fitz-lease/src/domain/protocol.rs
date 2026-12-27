@@ -328,190 +328,6 @@ pub(crate) fn holder_incarnation(
     hasher.hash_one(session_id)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use fitz_core::runtime::routing::Route;
-
-    #[test]
-    fn should_compare_keys_exactly_like_their_segments() {
-        // Arrange
-        let parts = ["", "/", "a", "a/", "a/b", "a-", "a.b", "b", "é", "\0", "*"];
-        let mut segments = Vec::new();
-        for realm in parts {
-            for area in parts {
-                segments.extend(parts.map(|resource| (1, realm, area, resource)));
-            }
-        }
-        segments.push((2, "a", "a", "a"));
-        let hasher = std::hash::RandomState::new();
-        let key = |(family, realm, area, resource): (u32, &str, &str, &str)| {
-            LeaseKey::from_parts(RouteFamily::new(family), realm, area, resource)
-        };
-
-        // Act
-        let mismatch = segments.iter().find_map(|&left| {
-            let left_key = key(left);
-            let same_parts = (left_key.realm(), left_key.area(), left_key.resource())
-                == (left.1, left.2, left.3);
-            let differs = segments.iter().find(|&&right| {
-                let right_key = key(right);
-                let same_hash = std::hash::BuildHasher::hash_one(&hasher, &left_key)
-                    == std::hash::BuildHasher::hash_one(&hasher, &right_key);
-                left_key.cmp(&right_key) != left.cmp(&right)
-                    || (left_key == right_key) != (left == right)
-                    || same_hash != (left == right)
-            });
-            (!same_parts || differs.is_some()).then_some((left, differs))
-        });
-
-        // Assert
-        assert_eq!(mismatch, None);
-    }
-
-    #[test]
-    fn should_round_trip_logical_owner_id_through_session_scoping() {
-        // Arrange
-        let owners = ["owner1", ""];
-
-        // Act
-        let round_tripped = owners.map(|owner| {
-            let scoped = session_scoped_owner_id(7, owner);
-            logical_owner_id(&scoped).to_owned()
-        });
-
-        // Assert
-        assert_eq!(round_tripped, owners);
-    }
-
-    #[test]
-    fn should_preserve_colons_in_logical_owner_id() {
-        // Arrange
-        let scoped = session_scoped_owner_id(42, "team:renderers");
-
-        // Act
-        let logical = logical_owner_id(&scoped);
-
-        // Assert
-        assert_eq!(logical, "team:renderers");
-    }
-
-    #[test]
-    fn should_derive_stable_holder_incarnation_per_session() {
-        // Arrange
-        let first_process = std::collections::hash_map::RandomState::new();
-        let second_process = std::collections::hash_map::RandomState::new();
-
-        // Act
-        let first = holder_incarnation(&first_process, 7);
-
-        // Assert: stable within one broker process, distinct for another
-        // session, and keyed differently after a broker restart.
-        assert_eq!(first, holder_incarnation(&first_process, 7));
-        assert_ne!(first, holder_incarnation(&first_process, 8));
-        assert_ne!(first, holder_incarnation(&second_process, 7));
-    }
-
-    #[test]
-    fn should_parse_lease_route_with_scheme() {
-        // Arrange
-        let route = Route::new("lease://acme/locks/db-migration");
-        let family = RouteFamily::new(1);
-
-        // Act
-        let key = LeaseKey::from_route(family, &route);
-
-        // Assert
-        assert!(key.is_some());
-        let key = key.unwrap();
-        assert_eq!(key.realm(), "acme");
-        assert_eq!(key.area(), "locks");
-        assert_eq!(key.resource(), "db-migration");
-    }
-
-    #[test]
-    fn should_reject_lease_route_without_exact_lease_scheme() {
-        // Arrange
-        let routes = [
-            "acme/locks/db-migration",
-            "/acme/locks/db-migration",
-            "kv://acme/locks/db-migration",
-            "LEASE://acme/locks/db-migration",
-            "Lease://acme/locks/db-migration",
-            "lease:/acme/locks/db-migration",
-            " lease://acme/locks/db-migration",
-        ];
-
-        // Act
-        let keys = routes.map(|route| LeaseKey::from_route_str(RouteFamily::new(1), route));
-
-        // Assert
-        assert_eq!(keys, routes.map(|_| None));
-    }
-
-    #[test]
-    fn should_reject_lease_route_with_empty_segment() {
-        // Arrange
-        let routes = [
-            "lease:///acme/locks/db-migration",
-            "lease:////acme/locks/db-migration",
-            "lease://acme//db-migration",
-            "lease://acme/locks/",
-        ];
-
-        // Act
-        let keys = routes.map(|route| LeaseKey::from_route_str(RouteFamily::new(1), route));
-
-        // Assert
-        assert_eq!(keys, routes.map(|_| None));
-    }
-
-    #[test]
-    fn should_accept_lease_routes_up_to_the_shared_length_limit() {
-        // Arrange
-        let limit = fitz_core::utils::route_shape::MAX_ROUTE_BYTES;
-        let route_of = |length: usize| format!("{:x<length$}", "lease://acme/locks/");
-        let parse = |route: &str| LeaseKey::from_route_str(RouteFamily::new(1), route);
-
-        // Act
-        let longest = parse(&route_of(limit));
-        let too_long = parse(&route_of(limit + 1));
-
-        // Assert
-        assert_eq!(
-            longest.map(|key| key.to_route()),
-            Some(Route::new(route_of(limit)))
-        );
-        assert_eq!(too_long, None);
-    }
-
-    #[test]
-    fn should_reject_lease_route_with_too_few_segments() {
-        // Arrange
-        let route = Route::new("lease://acme/locks");
-        let family = RouteFamily::new(1);
-
-        // Act
-        let key = LeaseKey::from_route(family, &route);
-
-        // Assert
-        assert!(key.is_none());
-    }
-
-    #[test]
-    fn should_reject_lease_route_with_trailing_segment() {
-        // Arrange
-        let route = Route::new("lease://acme/locks/db-migration/trailing");
-        let family = RouteFamily::new(1);
-
-        // Act
-        let key = LeaseKey::from_route(family, &route);
-
-        // Assert
-        assert!(key.is_none());
-    }
-}
-
 /// Lease domain messages
 ///
 /// All lease operations are handled synchronously by the owning family actor
@@ -830,4 +646,188 @@ pub enum LeaseResponse {
 
     /// Successfully unsubscribed from lease notifications
     UnsubscribeOk,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fitz_core::runtime::routing::Route;
+
+    #[test]
+    fn should_compare_keys_exactly_like_their_segments() {
+        // Arrange
+        let parts = ["", "/", "a", "a/", "a/b", "a-", "a.b", "b", "é", "\0", "*"];
+        let mut segments = Vec::new();
+        for realm in parts {
+            for area in parts {
+                segments.extend(parts.map(|resource| (1, realm, area, resource)));
+            }
+        }
+        segments.push((2, "a", "a", "a"));
+        let hasher = std::hash::RandomState::new();
+        let key = |(family, realm, area, resource): (u32, &str, &str, &str)| {
+            LeaseKey::from_parts(RouteFamily::new(family), realm, area, resource)
+        };
+
+        // Act
+        let mismatch = segments.iter().find_map(|&left| {
+            let left_key = key(left);
+            let same_parts = (left_key.realm(), left_key.area(), left_key.resource())
+                == (left.1, left.2, left.3);
+            let differs = segments.iter().find(|&&right| {
+                let right_key = key(right);
+                let same_hash = std::hash::BuildHasher::hash_one(&hasher, &left_key)
+                    == std::hash::BuildHasher::hash_one(&hasher, &right_key);
+                left_key.cmp(&right_key) != left.cmp(&right)
+                    || (left_key == right_key) != (left == right)
+                    || same_hash != (left == right)
+            });
+            (!same_parts || differs.is_some()).then_some((left, differs))
+        });
+
+        // Assert
+        assert_eq!(mismatch, None);
+    }
+
+    #[test]
+    fn should_round_trip_logical_owner_id_through_session_scoping() {
+        // Arrange
+        let owners = ["owner1", ""];
+
+        // Act
+        let round_tripped = owners.map(|owner| {
+            let scoped = session_scoped_owner_id(7, owner);
+            logical_owner_id(&scoped).to_owned()
+        });
+
+        // Assert
+        assert_eq!(round_tripped, owners);
+    }
+
+    #[test]
+    fn should_preserve_colons_in_logical_owner_id() {
+        // Arrange
+        let scoped = session_scoped_owner_id(42, "team:renderers");
+
+        // Act
+        let logical = logical_owner_id(&scoped);
+
+        // Assert
+        assert_eq!(logical, "team:renderers");
+    }
+
+    #[test]
+    fn should_derive_stable_holder_incarnation_per_session() {
+        // Arrange
+        let first_process = std::collections::hash_map::RandomState::new();
+        let second_process = std::collections::hash_map::RandomState::new();
+
+        // Act
+        let first = holder_incarnation(&first_process, 7);
+
+        // Assert: stable within one broker process, distinct for another
+        // session, and keyed differently after a broker restart.
+        assert_eq!(first, holder_incarnation(&first_process, 7));
+        assert_ne!(first, holder_incarnation(&first_process, 8));
+        assert_ne!(first, holder_incarnation(&second_process, 7));
+    }
+
+    #[test]
+    fn should_parse_lease_route_with_scheme() {
+        // Arrange
+        let route = Route::new("lease://acme/locks/db-migration");
+        let family = RouteFamily::new(1);
+
+        // Act
+        let key = LeaseKey::from_route(family, &route);
+
+        // Assert
+        assert!(key.is_some());
+        let key = key.unwrap();
+        assert_eq!(key.realm(), "acme");
+        assert_eq!(key.area(), "locks");
+        assert_eq!(key.resource(), "db-migration");
+    }
+
+    #[test]
+    fn should_reject_lease_route_without_exact_lease_scheme() {
+        // Arrange
+        let routes = [
+            "acme/locks/db-migration",
+            "/acme/locks/db-migration",
+            "kv://acme/locks/db-migration",
+            "LEASE://acme/locks/db-migration",
+            "Lease://acme/locks/db-migration",
+            "lease:/acme/locks/db-migration",
+            " lease://acme/locks/db-migration",
+        ];
+
+        // Act
+        let keys = routes.map(|route| LeaseKey::from_route_str(RouteFamily::new(1), route));
+
+        // Assert
+        assert_eq!(keys, routes.map(|_| None));
+    }
+
+    #[test]
+    fn should_reject_lease_route_with_empty_segment() {
+        // Arrange
+        let routes = [
+            "lease:///acme/locks/db-migration",
+            "lease:////acme/locks/db-migration",
+            "lease://acme//db-migration",
+            "lease://acme/locks/",
+        ];
+
+        // Act
+        let keys = routes.map(|route| LeaseKey::from_route_str(RouteFamily::new(1), route));
+
+        // Assert
+        assert_eq!(keys, routes.map(|_| None));
+    }
+
+    #[test]
+    fn should_accept_lease_routes_up_to_the_shared_length_limit() {
+        // Arrange
+        let limit = fitz_core::utils::route_shape::MAX_ROUTE_BYTES;
+        let route_of = |length: usize| format!("{:x<length$}", "lease://acme/locks/");
+        let parse = |route: &str| LeaseKey::from_route_str(RouteFamily::new(1), route);
+
+        // Act
+        let longest = parse(&route_of(limit));
+        let too_long = parse(&route_of(limit + 1));
+
+        // Assert
+        assert_eq!(
+            longest.map(|key| key.to_route()),
+            Some(Route::new(route_of(limit)))
+        );
+        assert_eq!(too_long, None);
+    }
+
+    #[test]
+    fn should_reject_lease_route_with_too_few_segments() {
+        // Arrange
+        let route = Route::new("lease://acme/locks");
+        let family = RouteFamily::new(1);
+
+        // Act
+        let key = LeaseKey::from_route(family, &route);
+
+        // Assert
+        assert!(key.is_none());
+    }
+
+    #[test]
+    fn should_reject_lease_route_with_trailing_segment() {
+        // Arrange
+        let route = Route::new("lease://acme/locks/db-migration/trailing");
+        let family = RouteFamily::new(1);
+
+        // Act
+        let key = LeaseKey::from_route(family, &route);
+
+        // Assert
+        assert!(key.is_none());
+    }
 }

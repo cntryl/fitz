@@ -16,7 +16,7 @@ members = [
 default-members = ["crates/fitz-server"]
 
 [workspace.package]
-version = "0.5.4"
+version = "0.6.0"
 edition = "2021"
 license-file = "LICENSE"
 repository = "https://github.com/cntryl/fitz"
@@ -37,7 +37,7 @@ base64 = "0.23.1"
 brotli = "9"
 bytes = "1.12"
 chrono = { version = "0.4", features = ["serde"] }
-cntryl-midge = "0.11.8"
+cntryl-midge = "0.11.9"
 cntryl-stress = "0.5.1"
 crossbeam-channel = "0.5"
 dashmap = "6.2.1"
@@ -54,7 +54,7 @@ jsonschema = { version = "0.67.0", default-features = false }
 jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs", "use_pem"] }
 lexkey = { package = "cntryl-lexkey", version = "0.1.1" }
 libc = "0.2"
-lz4_flex = "0.14.2"
+lz4_flex = "1.0.0"
 num-traits = "0.2"
 once_cell = "1.21"
 opentelemetry = { version = "0.33", features = ["metrics", "trace"] }
@@ -95,13 +95,13 @@ uuid = { version = "1", features = ["v4", "serde"] }
 proptest = "1"
 serial_test = "4.0.1"
 
-fitz-core = { path = "crates/fitz-core", version = "0.5.4" }
-fitz-storage = { path = "crates/fitz-storage", version = "0.5.4" }
-fitz-kv = { path = "crates/fitz-kv", version = "0.5.4" }
-fitz-lease = { path = "crates/fitz-lease", version = "0.5.4" }
-fitz-notice = { path = "crates/fitz-notice", version = "0.5.4" }
-fitz-queue = { path = "crates/fitz-queue", version = "0.5.4" }
-fitz-rpc = { path = "crates/fitz-rpc", version = "0.5.4" }
-fitz-schedule = { path = "crates/fitz-schedule", version = "0.5.4" }
-fitz-stream = { path = "crates/fitz-stream", version = "0.5.4" }
-fitz = { path = "crates/fitz-server", version = "0.5.4" }
+fitz-core = { path = "crates/fitz-core", version = "0.6.0" }
+fitz-storage = { path = "crates/fitz-storage", version = "0.6.0" }
+fitz-kv = { path = "crates/fitz-kv", version = "0.6.0" }
+fitz-lease = { path = "crates/fitz-lease", version = "0.6.0" }
+fitz-notice = { path = "crates/fitz-notice", version = "0.6.0" }
+fitz-queue = { path = "crates/fitz-queue", version = "0.6.0" }
+fitz-rpc = { path = "crates/fitz-rpc", version = "0.6.0" }
+fitz-schedule = { path = "crates/fitz-schedule", version = "0.6.0" }
+fitz-stream = { path = "crates/fitz-stream", version = "0.6.0" }
+fitz = { path = "crates/fitz-server", version = "0.6.0" }

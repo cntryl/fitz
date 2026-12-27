@@ -3,6 +3,17 @@
 This guide covers safe upgrades between Fitz releases. Upgrades to 0.4.0 and
 earlier are in the [guide for older releases](migration-guide-older.md).
 
+For **0.5.4 to 0.6.0**, review the changes below through
+[Admin search](#admin-search-matches-route-prefixes). Before switching binaries,
+stop writers, shut the broker down cleanly and keep a verified backup. If the
+new broker crashes, recover with 0.6.0 and shut it down cleanly before rolling
+back. Check the [cloud database exception](#midge-0113-to-0114) for stores
+previously opened in salvage mode.
+
+For Stream exports, keep a pre-upgrade copy if you may need to restore it with
+0.5.4. That version rejects [artifacts with discriminators](../development/domain-snapshots.md)
+even though it can read the existing Stream database.
+
 ## Waiting frames can use more memory
 
 Check the memory limit of small brokers before upgrading. Frames that wait in TCP
@@ -365,6 +376,18 @@ need an update. Storage failures still answer `2006`.
   Schedule definitions](operations-runbook.md#repair-damaged-schedule-definitions).
 - The `fitz` program now rejects arguments it does not know instead of ignoring
   them and starting the broker.
+
+## Midge 0.11.8 to 0.11.9
+
+Both releases use the same database format. Midge 0.11.9 drains recovered
+and retried cloud log uploads before sealing the log at shutdown. If a
+writer loses its lease after publishing an entry, it stops taking writes
+and fails outstanding durability waits. Let the current lease holder
+recover the published entry before resuming traffic.
+
+After a crash, finish recovery with 0.11.9 and stop it cleanly before
+rolling back. If recovery fails, restore a verified backup. See the
+[Midge migration guide](https://github.com/cntryl/midge/blob/v0.11.9/docs/operations/migration-guide.md#0118-to-0119).
 
 ## Midge 0.11.7 to 0.11.8
 

@@ -137,6 +137,7 @@ impl LeaseFamilyRuntime<'_> {
     pub(in crate::domain::sink) fn live_counts(&mut self) -> LeaseLiveCounts {
         LeaseLiveCounts {
             leases: self.lease_count(),
+            #[cfg(any(test, feature = "test-support"))]
             subscriptions: self.subscription_count(),
             waiters: self.waiter_count(),
         }
@@ -188,6 +189,7 @@ impl LeaseFamilyRuntime<'_> {
         self.core.leases.len()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn subscription_count(&mut self) -> usize {
         let families = &mut self.core.families;
         families

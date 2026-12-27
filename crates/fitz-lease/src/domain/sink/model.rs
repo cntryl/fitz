@@ -295,6 +295,7 @@ pub(super) struct LeaseFamilyRuntime<'a> {
 #[derive(Clone, Copy, Default)]
 pub(super) struct LeaseLiveCounts {
     pub(super) leases: usize,
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) subscriptions: usize,
     pub(super) waiters: usize,
 }

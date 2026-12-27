@@ -113,6 +113,88 @@ fn schedule_run_now_error_response(error: &ScheduleRunNowError) -> Response {
     super::super::error_response(hyper::StatusCode::SERVICE_UNAVAILABLE, &message)
 }
 
+#[derive(Debug, Serialize)]
+struct ScheduleRunNowResponse {
+    route_family: u64,
+    route: String,
+    delivery_mode: crate::domains::schedule::ScheduleDeliveryMode,
+    triggered_at: String,
+    outcome: &'static str,
+    matched_subscriptions: usize,
+    attempted_handoffs: usize,
+    accepted_handoffs: usize,
+}
+
+impl ScheduleRunNowResponse {
+    fn from_result(route_family: u64, route: String, result: ScheduleRunNowResult) -> Self {
+        let outcome = match result.outcome {
+            ScheduleRunNowOutcome::HandoffAccepted => "handoff_accepted",
+            ScheduleRunNowOutcome::NoLiveSubscriptions => "no_live_subscriptions",
+            ScheduleRunNowOutcome::NoHandoffAccepted => "no_handoff_accepted",
+        };
+        Self {
+            route_family,
+            route,
+            delivery_mode: result.delivery_mode,
+            triggered_at: Utc::now().to_rfc3339(),
+            outcome,
+            matched_subscriptions: result.matched_subscriptions,
+            attempted_handoffs: result.attempted_handoffs,
+            accepted_handoffs: result.accepted_handoffs,
+        }
+    }
+}
+
+pub(super) async fn handle_hierarchical_delete<B>(
+    req: &hyper::Request<B>,
+    runtime: Arc<Runtime>,
+    principal: &AdminPrincipal,
+) -> Result<Response, Infallible> {
+    let Some(permit) = runtime.try_acquire_admin_blocking_permit() else {
+        return Ok(super::super::error_response(
+            hyper::StatusCode::SERVICE_UNAVAILABLE,
+            "Admin blocking executor is saturated",
+        ));
+    };
+    let uri = req.uri().clone();
+    let principal = principal.clone();
+    match tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        handle_hierarchical_delete_blocking(&uri, &runtime, &principal)
+    })
+    .await
+    {
+        Ok(result) => Ok(result),
+        Err(error) => Ok(super::super::error_response(
+            hyper::StatusCode::SERVICE_UNAVAILABLE,
+            &format!("Admin blocking executor failed: {error}"),
+        )),
+    }
+}
+
+fn handle_hierarchical_delete_blocking(
+    uri: &hyper::Uri,
+    runtime: &Arc<Runtime>,
+    principal: &AdminPrincipal,
+) -> Response {
+    let path = uri.path();
+    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let (scope, scheme, tail) = match parse_domain_path(&segments, principal, runtime) {
+        Ok(parsed) => parsed,
+        Err(response) => return *response,
+    };
+    let tail: Vec<&str> = tail.iter().map(AsRef::as_ref).collect();
+
+    match tail.as_slice() {
+        ["realms", realm, "areas", area, "resources", resource, "dead-letters", message_id]
+            if scheme == "queue" =>
+        {
+            handle_queue_dead_letter_purge(uri, runtime, scope, realm, area, resource, message_id)
+        }
+        _ => super::not_found(),
+    }
+}
+
 #[cfg(test)]
 mod run_now_error_tests {
     use super::*;
@@ -205,87 +287,5 @@ mod run_now_error_tests {
         let message = String::from_utf8(body.to_vec()).unwrap();
         assert!(message.contains("reply channel disconnected"));
         assert!(!message.contains("outcome may be unknown"));
-    }
-}
-
-#[derive(Debug, Serialize)]
-struct ScheduleRunNowResponse {
-    route_family: u64,
-    route: String,
-    delivery_mode: crate::domains::schedule::ScheduleDeliveryMode,
-    triggered_at: String,
-    outcome: &'static str,
-    matched_subscriptions: usize,
-    attempted_handoffs: usize,
-    accepted_handoffs: usize,
-}
-
-impl ScheduleRunNowResponse {
-    fn from_result(route_family: u64, route: String, result: ScheduleRunNowResult) -> Self {
-        let outcome = match result.outcome {
-            ScheduleRunNowOutcome::HandoffAccepted => "handoff_accepted",
-            ScheduleRunNowOutcome::NoLiveSubscriptions => "no_live_subscriptions",
-            ScheduleRunNowOutcome::NoHandoffAccepted => "no_handoff_accepted",
-        };
-        Self {
-            route_family,
-            route,
-            delivery_mode: result.delivery_mode,
-            triggered_at: Utc::now().to_rfc3339(),
-            outcome,
-            matched_subscriptions: result.matched_subscriptions,
-            attempted_handoffs: result.attempted_handoffs,
-            accepted_handoffs: result.accepted_handoffs,
-        }
-    }
-}
-
-pub(super) async fn handle_hierarchical_delete<B>(
-    req: &hyper::Request<B>,
-    runtime: Arc<Runtime>,
-    principal: &AdminPrincipal,
-) -> Result<Response, Infallible> {
-    let Some(permit) = runtime.try_acquire_admin_blocking_permit() else {
-        return Ok(super::super::error_response(
-            hyper::StatusCode::SERVICE_UNAVAILABLE,
-            "Admin blocking executor is saturated",
-        ));
-    };
-    let uri = req.uri().clone();
-    let principal = principal.clone();
-    match tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        handle_hierarchical_delete_blocking(&uri, &runtime, &principal)
-    })
-    .await
-    {
-        Ok(result) => Ok(result),
-        Err(error) => Ok(super::super::error_response(
-            hyper::StatusCode::SERVICE_UNAVAILABLE,
-            &format!("Admin blocking executor failed: {error}"),
-        )),
-    }
-}
-
-fn handle_hierarchical_delete_blocking(
-    uri: &hyper::Uri,
-    runtime: &Arc<Runtime>,
-    principal: &AdminPrincipal,
-) -> Response {
-    let path = uri.path();
-    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-    let (scope, scheme, tail) = match parse_domain_path(&segments, principal, runtime) {
-        Ok(parsed) => parsed,
-        Err(response) => return *response,
-    };
-    let tail: Vec<&str> = tail.iter().map(AsRef::as_ref).collect();
-
-    match tail.as_slice() {
-        ["realms", realm, "areas", area, "resources", resource, "dead-letters", message_id]
-            if scheme == "queue" =>
-        {
-            handle_queue_dead_letter_purge(uri, runtime, scope, realm, area, resource, message_id)
-        }
-        _ => super::not_found(),
     }
 }

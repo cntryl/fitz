@@ -17,7 +17,7 @@ COPY ui/ ./
 
 RUN npm run build
 
-# Keep the Rust tag on the toolchain pinned in .github/workflows/ci.yml.
+# Bootstrap rustup from the published image and use the same toolchain as CI.
 FROM rust:1.100.1-slim-trixie AS chef
 
 RUN apt-get update \
@@ -28,9 +28,11 @@ RUN apt-get update \
   pkg-config \
   && rm -rf /var/lib/apt/lists/*
 
-RUN cargo install --locked cargo-chef --version 0.1.79
-
 WORKDIR /usr/src/fitz
+
+COPY rust-toolchain.toml ./
+RUN rustup toolchain install \
+  && cargo install --locked cargo-chef --version 0.1.79
 
 FROM chef AS planner
 
