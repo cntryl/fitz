@@ -294,6 +294,8 @@ The connection stays open.
   5057, and the scan can be restarted. If the unserved items alone exceed
   the session limit, increase the first page size or narrow the selector. If
   the page already fills its byte budget, narrow the selector.
+  A continuation page counts toward the limits until the caller's mailbox
+  accepts the reply. This leaves room to restore the page if delivery fails.
 - A cursor reused with a different `pattern`, a different `RouteFamily`, an
   unknown or already-exhausted `snapshot_id`, or after a broker restart
   (snapshot IDs do not survive restart) fails explicitly with error 5057

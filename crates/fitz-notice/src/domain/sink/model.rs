@@ -16,6 +16,7 @@ pub(super) struct NoticeSubscriber {
     pub(super) session_id: u64,
     pub(super) address: RouteAddress,
     stalled: AtomicBool,
+    accepted_this_publish: AtomicBool,
 }
 
 impl NoticeSubscriber {
@@ -24,6 +25,7 @@ impl NoticeSubscriber {
             session_id,
             address,
             stalled: AtomicBool::new(false),
+            accepted_this_publish: AtomicBool::new(false),
         }
     }
 
@@ -33,8 +35,21 @@ impl NoticeSubscriber {
         self.stalled.load(Ordering::Relaxed)
     }
 
-    pub(super) fn set_stalled(&self, stalled: bool) {
-        self.stalled.store(stalled, Ordering::Relaxed);
+    pub(super) fn begin_publish(&self) {
+        self.accepted_this_publish.store(false, Ordering::Relaxed);
+    }
+
+    pub(super) fn accepted(&self) {
+        self.accepted_this_publish.store(true, Ordering::Relaxed);
+        self.stalled.store(false, Ordering::Relaxed);
+    }
+
+    pub(super) fn still_full(&self) {
+        // A sibling registration can have accepted this publish while this
+        // target was waiting for a retry.
+        if !self.accepted_this_publish.load(Ordering::Relaxed) {
+            self.stalled.store(true, Ordering::Relaxed);
+        }
     }
 }
 

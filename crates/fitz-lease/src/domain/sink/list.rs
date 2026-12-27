@@ -93,7 +93,7 @@ impl LeaseFamilyRuntime<'_> {
         let mut snapshots = self.core.list_snapshots.lock();
 
         match (cursor, delivered) {
-            (Some(cursor), false) => {
+            (Some(cursor), delivered) => {
                 let Some(snapshot) = snapshots.get_mut(&cursor.snapshot_id) else {
                     return;
                 };
@@ -107,19 +107,16 @@ impl LeaseFamilyRuntime<'_> {
                 {
                     return;
                 }
-                let restored_bytes = items.iter().map(encoded_item_bytes).sum::<usize>();
-                snapshot.items.splice(0..0, items.iter().cloned());
-                snapshot.retained_bytes = snapshot.retained_bytes.saturating_add(restored_bytes);
-                snapshot.served_count = cursor.offset;
-                snapshot.last_touched_at = Instant::now();
-            }
-            (Some(cursor), true) if next_cursor.is_none() => {
-                if snapshots.get(&cursor.snapshot_id).is_some_and(|snapshot| {
-                    snapshot.session_id == session_id
-                        && snapshot.family_id == family_id
-                        && snapshot.pattern_route == pattern_route
-                }) {
+                snapshot.items_in_delivery = 0;
+                if !delivered {
+                    snapshot.items.splice(0..0, items.iter().cloned());
+                    snapshot.served_count = cursor.offset;
+                    snapshot.last_touched_at = Instant::now();
+                } else if next_cursor.is_none() {
                     snapshots.remove(&cursor.snapshot_id);
+                } else {
+                    let served_bytes = items.iter().map(encoded_item_bytes).sum::<usize>();
+                    snapshot.retained_bytes = snapshot.retained_bytes.saturating_sub(served_bytes);
                 }
             }
             (None, false) => {
@@ -271,12 +268,10 @@ impl LeaseFamilyRuntime<'_> {
         snapshot.last_touched_at = Instant::now();
 
         let end = Self::budgeted_page_end(&snapshot.items, page_size);
-        let drained_bytes = snapshot.items[..end]
-            .iter()
-            .map(encoded_item_bytes)
-            .sum::<usize>();
+        // Other families can admit snapshots while the reply is in transit.
+        // Keep this page charged until delivery can no longer roll back.
+        snapshot.items_in_delivery = end;
         let page: Vec<_> = snapshot.items.drain(..end).collect();
-        snapshot.retained_bytes = snapshot.retained_bytes.saturating_sub(drained_bytes);
         snapshot.served_count = snapshot
             .served_count
             .saturating_add(usize_to_u32_saturating(end));
@@ -348,6 +343,7 @@ impl LeaseFamilyRuntime<'_> {
                 family_id,
                 pattern_route: pattern_route.to_string(),
                 items: remainder,
+                items_in_delivery: 0,
                 retained_bytes,
                 served_count,
                 last_touched_at: Instant::now(),
@@ -384,7 +380,7 @@ impl LeaseFamilyRuntime<'_> {
         loop {
             let total_items: usize = snapshots
                 .values()
-                .map(|snapshot| snapshot.items.len())
+                .map(|snapshot| snapshot.items.len() + snapshot.items_in_delivery)
                 .sum();
             let total_bytes = snapshots
                 .values()

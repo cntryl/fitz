@@ -1,5 +1,115 @@
 use super::*;
 
+struct BlockedMailbox {
+    entered: crossbeam_channel::Sender<()>,
+    release: crossbeam_channel::Receiver<()>,
+}
+impl MailboxSink for BlockedMailbox {
+    fn deliver(&self, _: Envelope) -> Result<(), fitz_core::runtime::DeliveryError> {
+        self.entered.send(()).unwrap();
+        self.release.recv_timeout(Duration::from_secs(5)).unwrap();
+        Err(fitz_core::runtime::DeliveryError::MailboxFull {
+            capacity: 1,
+            current_len: 1,
+        })
+    }
+    fn deliver_high_priority(
+        &self,
+        envelope: Envelope,
+    ) -> Result<(), fitz_core::runtime::DeliveryError> {
+        self.deliver(envelope)
+    }
+}
+
+#[test]
+fn should_bound_snapshot_retention_across_failed_delivery() {
+    // Arrange
+    use crate::domain::protocol::LEASE_LIST_MAX_RETAINED_ITEMS_TOTAL as LIMIT;
+    let first = RouteFamily::new(1);
+    let other = RouteFamily::new(2);
+    let router = Arc::new(Router::new());
+    let sink = LeaseDomain::new_with_families(
+        router.clone(),
+        crate::control::admin::AdminReadModel::new(),
+        &[first, other],
+    );
+    let pattern = "lease://acme/jobs/*";
+    for family in [first, other] {
+        for item in 0..50 {
+            acquire_immediate(
+                &sink,
+                family,
+                &format!("lease://acme/jobs/{item}"),
+                1,
+                "owner",
+            );
+        }
+    }
+    let scan = |family, session, size| {
+        let LeaseResponse::ListPage {
+            next_cursor: Some(cursor),
+            ..
+        } = sink.list_for_tests(family, Route::new(pattern), None, Some(size), session)
+        else {
+            panic!("expected a continuation")
+        };
+        cursor
+    };
+    let cursor = scan(first, 7, 1);
+    for session in 10..19 {
+        scan(other, session, 1);
+    }
+    scan(other, 19, 40);
+    let retained = || {
+        sink.config
+            .list_snapshots
+            .lock()
+            .values()
+            .map(|s| s.items.len())
+            .sum::<usize>()
+    };
+    assert_eq!(retained(), LIMIT);
+
+    let (entered, delivering) = crossbeam_channel::bounded(1);
+    let (release, blocked) = crossbeam_channel::bounded(1);
+    let source = RouteAddress::new(first, Route::new("inbox://session/7"));
+    router.register(
+        source.clone(),
+        Arc::new(BlockedMailbox {
+            entered,
+            release: blocked,
+        }),
+    );
+    let payload = continuation_payload(pattern, cursor, 1);
+
+    // Act
+    sink.deliver(Envelope::from_route(
+        source,
+        RouteAddress::new(first, Route::new("lease://inbound")),
+        FrameContext::new(
+            7,
+            ChannelId::Lease,
+            MessageType::new(crate::wire::lease_codec::msg_type::LIST),
+            payload,
+            first,
+        ),
+    ))
+    .unwrap();
+    delivering.recv_timeout(Duration::from_secs(5)).unwrap();
+    scan(other, 20, 49);
+    release.send(()).unwrap();
+    sink.await_normal_lane_for_tests(first);
+    let after_failure = retained();
+    let retry = sink.list_for_tests(first, Route::new(pattern), Some(cursor), Some(1), 7);
+
+    // Assert
+    assert!(matches!(retry, LeaseResponse::ListPage { .. }));
+    assert!(
+        after_failure <= LIMIT,
+        "retained {after_failure} items against a {LIMIT} item cap"
+    );
+}
+
 #[test]
 fn should_reject_cursor_with_a_tampered_offset() {
     // Arrange

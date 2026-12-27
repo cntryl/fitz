@@ -475,6 +475,11 @@ impl ScheduleActor {
         self.claim_due_fires_at(self.clock.now_epoch_ms())
     }
 
+    /// A claim can fail to reload the family partway through a scan.
+    pub(crate) fn reload_failed(&self) -> bool {
+        self.reload_failing
+    }
+
     /// Whether the last scan stopped at its limit with work possibly left.
     pub(crate) fn has_due_backlog(&self) -> bool {
         self.due_backlog

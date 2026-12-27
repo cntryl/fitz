@@ -171,7 +171,14 @@ impl RpcState {
             })
             .cloned()
             .collect::<Vec<_>>();
-        let registration_id = self.registrations.insert(key, registration);
+        let registration_id = self.registrations.insert(key.clone(), registration);
+        let held = self.pending.restore_cleanup_credit(&key, registration_id);
+        if held > 0 {
+            self.registrations
+                .get_mut(registration_id)
+                .expect("new registration")
+                .restore_cleanup_slots(held);
+        }
         for route_key in matching_routes {
             if let Some(route_state) = self.routes.get_mut(&route_key) {
                 route_state.add_registration(registration_id);
@@ -453,9 +460,7 @@ impl RpcState {
         };
         self.remove_registration_from_routes(registration_id);
         let family = *registration.addr.family();
-        let pending_cleanup = self
-            .pending
-            .cleanup_registrations(&HashSet::from([registration_id]));
+        let pending_cleanup = self.pending.cleanup_registration(key, registration_id);
         self.refresh_ready_routes_for_family(family);
         self.prune_unused_routes_for_family(family);
 

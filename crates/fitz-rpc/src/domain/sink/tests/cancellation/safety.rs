@@ -120,6 +120,33 @@ fn should_ignore_stale_worker_responses_after_caller_correlation_is_reused() {
     assert_eq!(&h.caller.frames.lock()[0].payload[..16], id.as_bytes());
 }
 
+#[test]
+fn should_hold_credit_across_reregistration_until_cleanup() {
+    // Arrange
+    let h = Harness::new();
+    let first = uuid::Uuid::new_v4();
+    h.request(first);
+    h.cancel(first);
+    let invocation = uuid::Uuid::from_slice(&h.worker.frames.lock()[0].payload[..16]).unwrap();
+    let old = h
+        .sink
+        .apply_worker_unsubscribe(&RouteAddress::new(h.family, h.route.clone()), 42);
+    assert_eq!(old.removed_registrations, 1);
+
+    // Act
+    h.sink.register_registration_for_tests(
+        test_rpc_worker(h.family, &h.route, 42).with_cancellation_support(true),
+    );
+    h.request(uuid::Uuid::new_v4());
+    let before = h.worker_request_count();
+    h.ack_as(42, invocation);
+    let after = h.worker_request_count();
+
+    // Assert
+    assert_eq!(h.capacity(), 1);
+    assert_eq!([before, after], [1, 2]);
+}
+
 struct Harness {
     sink: RpcDomain,
     router: Arc<Router>,
