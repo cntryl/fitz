@@ -4,9 +4,10 @@ use super::{
     StreamInfo, StreamRealmWatermarkDetail,
 };
 use crate::session::session::SessionInfo as RuntimeSessionInfo;
-use chrono::{DateTime, Utc};
+use fitz_core::runtime::utc::rfc3339;
 use parking_lot::RwLock;
 use std::sync::Arc;
+use time::UtcDateTime;
 
 mod bounded;
 mod family_rows;
@@ -297,7 +298,7 @@ impl AdminReadModel {
     }
 
     pub fn record_session_open(&self, session: &RuntimeSessionInfo) {
-        let connected_at = DateTime::<Utc>::from(session.connected_at()).to_rfc3339();
+        let connected_at = rfc3339(UtcDateTime::from(session.connected_at()));
         self.sessions.write().insert(
             session.session_id,
             snapshot_session_info(session, connected_at),
@@ -306,7 +307,7 @@ impl AdminReadModel {
 
     pub fn record_session_update(&self, session: &RuntimeSessionInfo) {
         let connected_at = self.sessions.read().get(session.session_id).map_or_else(
-            || DateTime::<Utc>::from(session.connected_at()).to_rfc3339(),
+            || rfc3339(UtcDateTime::from(session.connected_at())),
             |info| info.connected_at.clone(),
         );
 

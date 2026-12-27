@@ -2,14 +2,15 @@
 
 use super::{analyze_rpc, DiagnosisLabel, DiagnosticHotspot};
 use crate::api::admin::list::RpcPendingRequest;
-use chrono::Utc;
+use fitz_core::runtime::utc::rfc3339;
+use time::UtcDateTime;
 
 fn waiting_call(route: &str) -> RpcPendingRequest {
     RpcPendingRequest {
         route_family: 1,
         correlation_id: route.to_string(),
         route: route.to_string(),
-        submitted_at: Utc::now().to_rfc3339(),
+        submitted_at: rfc3339(UtcDateTime::now()),
         age_seconds: 0,
         worker_session_id: None,
     }
@@ -17,7 +18,7 @@ fn waiting_call(route: &str) -> RpcPendingRequest {
 
 fn entries(routes: &[&str]) -> Vec<DiagnosticHotspot> {
     let calls: Vec<_> = routes.iter().copied().map(waiting_call).collect();
-    analyze_rpc(&[], &calls, 0, 0, 0, 0, 0, 0, Utc::now())
+    analyze_rpc(&[], &calls, 0, 0, 0, 0, 0, 0, UtcDateTime::now())
         .hotspots
         .into_iter()
         .map(|item| item.hotspot)

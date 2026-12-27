@@ -2,7 +2,6 @@ use argon2::{
     password_hash::{phc::PasswordHash, PasswordHasher, PasswordVerifier},
     Argon2,
 };
-use chrono::{Duration, Utc};
 use hyper::StatusCode;
 use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
@@ -10,6 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::time::{Duration as StdDuration, Instant};
+use time::{SignedDuration, UtcDateTime};
 use uuid::Uuid;
 
 mod config;
@@ -446,14 +446,14 @@ impl AdminAuth {
             .as_ref()
             .as_ref()
             .ok_or(AuthFailure::Unavailable)?;
-        let issued_at = Utc::now();
-        let expires_at = issued_at + Duration::seconds(settings.session_ttl_secs);
+        let issued_at = UtcDateTime::now();
+        let expires_at = issued_at + SignedDuration::seconds(settings.session_ttl_secs);
         let claims = AdminSessionClaims {
             sub: principal.username.clone(),
             role: "admin".to_string(),
             route_families: principal.route_family_access.clone(),
-            iat: issued_at.timestamp(),
-            exp: expires_at.timestamp(),
+            iat: issued_at.unix_timestamp(),
+            exp: expires_at.unix_timestamp(),
         };
 
         let key = EncodingKey::from_secret(settings.jwt_secret.as_bytes())

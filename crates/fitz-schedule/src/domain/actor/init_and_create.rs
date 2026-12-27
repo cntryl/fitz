@@ -13,10 +13,12 @@ use crate::domain::store::{
 };
 use fitz_core::runtime::clock::{Clock, SystemClock};
 use fitz_core::runtime::routing::RouteFamily;
+use fitz_core::runtime::utc::{from_epoch_ms, MAX_TIMESTAMP};
 use rustc_hash::FxBuildHasher;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
 use std::sync::Arc;
 use std::time::Instant;
+use time::UtcDateTime;
 
 /// How far back the wall clock may step across a restart before an occurrence
 /// that already fired can fire again.
@@ -259,11 +261,11 @@ impl ScheduleActor {
         }
     }
 
-    fn timestamp(epoch_ms: u64) -> chrono::DateTime<chrono::Utc> {
+    fn timestamp(epoch_ms: u64) -> UtcDateTime {
         i64::try_from(epoch_ms)
             .ok()
-            .and_then(chrono::DateTime::from_timestamp_millis)
-            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
+            .and_then(from_epoch_ms)
+            .unwrap_or(MAX_TIMESTAMP)
     }
 
     fn preload_schedule(

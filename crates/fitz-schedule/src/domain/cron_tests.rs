@@ -3,12 +3,13 @@ use super::*;
 #[path = "cron_oracle_tests.rs"]
 mod oracle;
 
-fn utc(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> u64 {
-    let time = NaiveDate::from_ymd_opt(year, month, day)
-        .and_then(|date| date.and_hms_opt(hour, minute, 0))
+fn utc(year: i32, month: u8, day: u8, hour: u8, minute: u8) -> u64 {
+    let time = Date::from_calendar_date(year, month.try_into().unwrap(), day)
+        .unwrap()
+        .with_hms(hour, minute, 0)
         .expect("valid time")
-        .and_utc();
-    u64::try_from(time.timestamp_millis()).expect("time after 1970")
+        .as_utc();
+    u64::try_from(epoch_ms(time)).expect("time after 1970")
 }
 
 fn next_after(expression: &str, after_ms: u64) -> u64 {
@@ -150,6 +151,22 @@ fn should_not_return_the_minute_it_starts_from() {
     // Assert
     assert_eq!(from_before, minute);
     assert_eq!(from_minute, utc(2026, 4, 1, 6, 0));
+}
+
+#[test]
+fn should_stop_at_the_last_supported_calendar_minute() {
+    // Arrange
+    let schedule = CronSchedule::parse("0 0 1 1 *").expect("valid cron");
+    let after = utc(262_142, 12, 31, 23, 58);
+
+    // Act
+    let result = schedule.next_fire_ms(after);
+
+    // Assert
+    assert_eq!(
+        result,
+        Err("Cron schedule has no next fire time in the calendar".to_string())
+    );
 }
 
 #[test]

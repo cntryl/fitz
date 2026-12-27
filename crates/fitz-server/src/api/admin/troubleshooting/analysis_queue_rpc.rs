@@ -1,7 +1,7 @@
 use super::model::DiagnosticSnapshotInput;
 use crate::runtime::matcher::Pattern;
-use chrono::{DateTime, Duration, Utc};
 use std::collections::HashMap;
+use time::{SignedDuration, UtcDateTime};
 
 use super::{
     is_recent, parse_rfc3339, score_u64, score_usize, DiagnosisLabel, DiagnosticHotspot,
@@ -29,12 +29,12 @@ pub(crate) fn analyze_queue(
     queues: &[QueueInfo],
     inflight: &[QueueInflight],
     dead_letters: &[QueueDeadLetter],
-    now: DateTime<Utc>,
+    now: UtcDateTime,
 ) -> DomainAnalysis {
     let inflight_by_resource = group_queue_inflight_by_resource(inflight);
     let dead_letters_by_resource = group_queue_dead_letters_by_resource(dead_letters);
     let mut hotspots = Vec::new();
-    let mut last_changed_at: Option<DateTime<Utc>> = None;
+    let mut last_changed_at: Option<UtcDateTime> = None;
 
     for queue in queues {
         let resource_key = queue_key(queue.family, &queue.realm, &queue.area, &queue.resource);
@@ -112,8 +112,8 @@ fn score_queue_hotspot(
     queue: &QueueInfo,
     queue_inflight: &[&QueueInflight],
     queue_dead_letters: &[&QueueDeadLetter],
-    now: DateTime<Utc>,
-    last_changed_at: &mut Option<DateTime<Utc>>,
+    now: UtcDateTime,
+    last_changed_at: &mut Option<UtcDateTime>,
 ) -> ScoredHotspot {
     // No worker can take a delayed message yet, so it is no sign of trouble.
     let backlog = queue.messages_ready;
@@ -125,7 +125,7 @@ fn score_queue_hotspot(
         .filter_map(|item| parse_rfc3339(&item.dead_lettered_at))
         .max();
     let last_change_from_age = if queue.oldest_backlog_age_seconds > 0 {
-        Some(now - Duration::seconds(i64_from_u64(queue.oldest_backlog_age_seconds)))
+        Some(now - SignedDuration::seconds(i64_from_u64(queue.oldest_backlog_age_seconds)))
     } else {
         None
     };
@@ -205,7 +205,7 @@ fn score_queue_hotspot(
 fn count_recent_queue_transitions(
     queue_inflight: &[&QueueInflight],
     queue_dead_letters: &[&QueueDeadLetter],
-    now: DateTime<Utc>,
+    now: UtcDateTime,
 ) -> u64 {
     let dead_letter_transitions = u64_from_usize(
         queue_dead_letters
@@ -402,7 +402,7 @@ pub(crate) fn analyze_rpc(
     wrong_worker_rejects_total: u64,
     responses_dropped_closed_caller_total: u64,
     responses_missing_pending_total: u64,
-    now: DateTime<Utc>,
+    now: UtcDateTime,
 ) -> DomainAnalysis {
     let registrations = RpcRegistrations::new(workers);
     let mut pending_by_route: HashMap<RpcRouteKey, Vec<&RpcPendingRequest>> = HashMap::new();
@@ -418,7 +418,7 @@ pub(crate) fn analyze_rpc(
     }
 
     let mut hotspots = Vec::new();
-    let mut last_changed_at: Option<DateTime<Utc>> = None;
+    let mut last_changed_at: Option<UtcDateTime> = None;
     let response_loss_pressure = responses_missing_pending_total;
     let correlation_pressure = duplicate_correlation_rejects_total + wrong_worker_rejects_total;
     let transport_pressure = request_timeouts_total + backpressure_rejects_total;

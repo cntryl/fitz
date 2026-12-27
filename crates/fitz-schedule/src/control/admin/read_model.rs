@@ -1,8 +1,8 @@
 use super::model::{ScheduleIdentity, ScheduleInfo, ScheduleRow};
-use chrono::Utc;
 use parking_lot::{RwLock, RwLockReadGuard};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use time::UtcDateTime;
 
 fn matches_realm(realm: Option<&str>, value: &str) -> bool {
     realm.is_none_or(|needle| value == needle)
@@ -68,7 +68,7 @@ impl AdminReadModel {
             ScheduleRow {
                 cron: cron.into(),
                 delivery_mode: crate::domain::ScheduleDeliveryMode::Broadcast,
-                next_run: Utc::now(),
+                next_run: UtcDateTime::now(),
                 last_run: None,
                 executions_total: 0,
                 enabled: true,

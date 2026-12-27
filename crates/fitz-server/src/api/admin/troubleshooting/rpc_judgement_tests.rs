@@ -6,7 +6,8 @@ use super::{
 };
 use crate::api::admin::list::{RpcPendingRequest, RpcWorker};
 use crate::api::admin::ResourcePath;
-use chrono::Utc;
+use fitz_core::runtime::utc::rfc3339;
+use time::UtcDateTime;
 
 const ROUTE: &str = "rpc://prod/api/users/get";
 
@@ -15,7 +16,7 @@ fn call(correlation_id: u32, worker: Option<&str>, age_seconds: u64) -> RpcPendi
         route_family: 1,
         correlation_id: correlation_id.to_string(),
         route: ROUTE.to_string(),
-        submitted_at: Utc::now().to_rfc3339(),
+        submitted_at: rfc3339(UtcDateTime::now()),
         age_seconds,
         worker_session_id: worker.map(str::to_string),
     }
@@ -31,14 +32,14 @@ fn worker(route: &str) -> RpcWorker {
         session_id: "9001".to_string(),
         realm: "prod".to_string(),
         route: route.to_string(),
-        registered_at: Utc::now().to_rfc3339(),
+        registered_at: rfc3339(UtcDateTime::now()),
         requests_handled: 12,
         average_latency_ms: 4.5,
     }
 }
 
 fn route_entry(workers: &[RpcWorker], calls: &[RpcPendingRequest]) -> DiagnosticHotspot {
-    let analysis = analyze_rpc(workers, calls, 0, 0, 0, 0, 0, 0, Utc::now());
+    let analysis = analyze_rpc(workers, calls, 0, 0, 0, 0, 0, 0, UtcDateTime::now());
     analysis
         .hotspots
         .into_iter()

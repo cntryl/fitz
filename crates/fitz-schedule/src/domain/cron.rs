@@ -1,6 +1,7 @@
 //! Validated cron expressions and deterministic next-occurrence calculation.
 
-use chrono::{DateTime, Datelike, Months, NaiveDate, Timelike, Utc};
+use fitz_core::runtime::utc::{epoch_ms, from_epoch_ms, MAX_TIMESTAMP};
+use time::{Date, UtcDateTime};
 
 const MS_PER_MINUTE: u64 = 60_000;
 /// Days in each month, with February in a leap year.
@@ -174,18 +175,18 @@ impl CronSchedule {
     /// Returns an error if no occurrence is left in the supported calendar.
     pub fn next_fire_ms(&self, after_epoch_ms: u64) -> Result<u64, String> {
         self.next_minute_after(after_epoch_ms)
-            .and_then(|fire| u64::try_from(fire.timestamp_millis()).ok())
+            .and_then(|fire| u64::try_from(epoch_ms(fire)).ok())
             .ok_or_else(|| "Cron schedule has no next fire time in the calendar".to_string())
     }
 
-    fn next_minute_after(&self, after_epoch_ms: u64) -> Option<DateTime<Utc>> {
+    fn next_minute_after(&self, after_epoch_ms: u64) -> Option<UtcDateTime> {
         let next_minute_ms = (after_epoch_ms / MS_PER_MINUTE + 1).checked_mul(MS_PER_MINUTE)?;
-        let start = DateTime::from_timestamp_millis(i64::try_from(next_minute_ms).ok()?)?;
-        let today = start.date_naive();
+        let start = from_epoch_ms(i64::try_from(next_minute_ms).ok()?)?;
+        let today = start.date();
 
         let rest_of_today = self
             .matches_date(today)
-            .then(|| self.time_at_or_after(start.hour(), start.minute()))
+            .then(|| self.time_at_or_after(u32::from(start.hour()), u32::from(start.minute())))
             .flatten();
         let (date, (hour, minute)) = match rest_of_today {
             Some(time) => (today, time),
@@ -194,7 +195,11 @@ impl CronSchedule {
                 (self.hours.first(), self.minutes.first()),
             ),
         };
-        Some(date.and_hms_opt(hour, minute, 0)?.and_utc())
+        let fire = date
+            .with_hms(u8::try_from(hour).ok()?, u8::try_from(minute).ok()?, 0)
+            .ok()?
+            .as_utc();
+        (fire <= MAX_TIMESTAMP).then_some(fire)
     }
 
     fn time_at_or_after(&self, hour: u32, minute: u32) -> Option<(u32, u32)> {
@@ -207,30 +212,32 @@ impl CronSchedule {
         Some((hour, self.minutes.first()))
     }
 
-    fn next_matching_date(&self, after: NaiveDate) -> Option<NaiveDate> {
-        let mut date = after.succ_opt()?;
+    fn next_matching_date(&self, after: Date) -> Option<Date> {
+        let mut date = after.next_day()?;
         while !self.matches_date(date) {
-            date = if self.months.contains(date.month()) {
-                date.succ_opt()?
+            date = if self.months.contains(u32::from(u8::from(date.month()))) {
+                date.next_day()?
             } else {
-                date.with_day(1)?.checked_add_months(Months::new(1))?
+                date.replace_day(date.month().length(date.year()))
+                    .ok()?
+                    .next_day()?
             };
         }
         Some(date)
     }
 
-    fn matches_date(&self, date: NaiveDate) -> bool {
-        let day = self.days.contains(date.day());
+    fn matches_date(&self, date: Date) -> bool {
+        let day = self.days.contains(u32::from(date.day()));
         let weekday = self
             .weekdays
-            .contains(date.weekday().num_days_from_sunday());
+            .contains(u32::from(date.weekday().number_days_from_sunday()));
         let matches_day = if self.day_of_month.is_any() || self.day_of_week.is_any() {
             // `*` contains every value, so only the other field decides.
             day && weekday
         } else {
             day || weekday
         };
-        matches_day && self.months.contains(date.month())
+        matches_day && self.months.contains(u32::from(u8::from(date.month())))
     }
 
     /// Whether any date can match. Every month contains each weekday, so only

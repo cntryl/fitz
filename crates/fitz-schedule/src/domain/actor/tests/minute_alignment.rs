@@ -5,7 +5,7 @@
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const NINE: (i32, u32, u32) = (2026, 6, 2);
+const NINE: (i32, u8, u8) = (2026, 6, 2);
 
 struct MovingClock {
     base: Instant,

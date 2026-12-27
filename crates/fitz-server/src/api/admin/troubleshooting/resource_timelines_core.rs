@@ -1,6 +1,5 @@
 use crate::api::admin::ResourcePath;
-
-use chrono::{DateTime, Utc};
+use time::UtcDateTime;
 
 use super::{
     kv_resource_diagnostics, parse_rfc3339, rfc3339, route_quad, DiagnosticSnapshot, KvTransaction,
@@ -33,7 +32,7 @@ pub(crate) fn build_resource_timeline(
 }
 
 pub(crate) fn timeline_candidate(
-    observed_at: DateTime<Utc>,
+    observed_at: UtcDateTime,
     priority: u8,
     event: ResourceTimelineEvent,
 ) -> TimelineCandidate {
@@ -75,12 +74,12 @@ pub(crate) fn kv_resource_timeline(
     path: &ResourcePath<'_>,
     limit: usize,
 ) -> ResourceTimeline {
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let mut candidates = Vec::new();
     let mut open_transactions = 0usize;
     let mut read_write_transactions = 0usize;
     let mut oldest_idle_seconds = 0u64;
-    let mut latest_started_at: Option<DateTime<Utc>> = None;
+    let mut latest_started_at: Option<UtcDateTime> = None;
 
     for tx in transactions
         .iter()

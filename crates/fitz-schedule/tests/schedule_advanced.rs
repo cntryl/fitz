@@ -7,14 +7,15 @@
 //! - Timing and scheduling edge cases
 
 use bytes::Bytes;
-use chrono::TimeZone;
 use fitz_core::runtime::routing::RouteFamily;
+use fitz_core::runtime::utc::from_epoch_ms;
 use fitz_schedule::domain::protocol::{Clock, CronSchedule};
 use fitz_schedule::domain::ScheduleMessage;
 use fitz_schedule::testkit::create_test_engine_with_cfs;
 use fitz_schedule::testkit::domain_internals::{ScheduleActor, ScheduleStore};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use time::UtcDateTime;
 
 // ========== Helper ==========
 
@@ -85,13 +86,13 @@ impl Clock for MockClock {
     }
 }
 
-fn epoch_ms(year: i32, month: u32, day: u32, hour: u32, minute: u32, second: u32) -> u64 {
-    let millis = chrono::Utc
-        .with_ymd_and_hms(year, month, day, hour, minute, second)
-        .single()
-        .expect("valid datetime")
-        .timestamp_millis();
-    u64::try_from(millis).expect("test datetime should be after unix epoch")
+fn epoch_ms(year: i32, month: u8, day: u8, hour: u8, minute: u8, second: u8) -> u64 {
+    let time = time::Date::from_calendar_date(year, month.try_into().unwrap(), day)
+        .unwrap()
+        .with_hms(hour, minute, second)
+        .unwrap()
+        .as_utc();
+    u64::try_from(fitz_core::runtime::utc::epoch_ms(time)).expect("time after the Unix epoch")
 }
 
 fn make_schedule_actor_with_clock(clock: Arc<dyn Clock>) -> ScheduleActor {
@@ -124,7 +125,7 @@ fn should_calculate_next_fire_time_for_every_minute() {
     // Arrange
     let cron = CronSchedule::parse("* * * * *").unwrap();
     let clock = MockClock::new(epoch_ms(2025, 1, 6, 2, 47, 37));
-    let expected = chrono::Utc.with_ymd_and_hms(2025, 1, 6, 2, 48, 0).unwrap();
+    let expected = time::macros::utc_datetime!(2025-01-06 02:48:00);
 
     // Act
     let next_fire = cron.next_fire_ms(clock.now_epoch_ms()).expect("next fire");
@@ -138,7 +139,7 @@ fn should_calculate_next_fire_at_specific_utc_hour_on_following_day() {
     // Arrange
     let cron = CronSchedule::parse("0 3 * * *").unwrap();
     let clock = MockClock::new(epoch_ms(2025, 1, 6, 3, 0, 1));
-    let expected = chrono::Utc.with_ymd_and_hms(2025, 1, 7, 3, 0, 0).unwrap();
+    let expected = time::macros::utc_datetime!(2025-01-07 03:00:00);
 
     // Act
     let next_fire = cron.next_fire_ms(clock.now_epoch_ms()).expect("next fire");
@@ -222,17 +223,12 @@ fn should_allow_creating_schedule_with_complex_cron() {
 /// Resolve a fire time into a real calendar date/time, so tests can assert the
 /// *specific* day the scheduler landed on rather than just "some time in the
 /// future".
-fn resolve_fire_time(next_ms: u64) -> chrono::DateTime<chrono::Utc> {
-    chrono::Utc
-        .timestamp_millis_opt(i64::try_from(next_ms).expect("epoch ms fits in i64"))
-        .single()
-        .expect("valid datetime")
+fn resolve_fire_time(next_ms: u64) -> UtcDateTime {
+    from_epoch_ms(i64::try_from(next_ms).expect("epoch ms fits in i64")).expect("valid datetime")
 }
 
 #[test]
 fn should_find_next_fire_for_business_hours_schedule() {
-    use chrono::{Datelike, Timelike};
-
     // Arrange: Monday 2025-01-06 08:00 UTC, before the 9am window opens.
     let clock = MockClock::new(epoch_ms(2025, 1, 6, 8, 0, 0));
     let cron = CronSchedule::parse("0 9-17 * * 1-5").unwrap(); // 9-5 weekdays
@@ -243,7 +239,7 @@ fn should_find_next_fire_for_business_hours_schedule() {
 
     // Assert: fires the same day at 9am, still within the Mon-Fri window.
     assert_eq!(resolved.year(), 2025);
-    assert_eq!(resolved.month(), 1);
+    assert_eq!(resolved.month(), time::Month::January);
     assert_eq!(resolved.day(), 6);
     assert_eq!(resolved.hour(), 9);
     let weekday = resolved.weekday().number_from_monday(); // 1=Mon .. 5=Fri
@@ -257,8 +253,6 @@ fn should_find_next_fire_for_business_hours_schedule() {
 
 #[test]
 fn should_handle_leap_year_february() {
-    use chrono::Datelike;
-
     // Arrange: start from a non-leap year so the schedule must skip forward.
     let clock = MockClock::new(epoch_ms(2025, 1, 1, 0, 0, 0));
     let cron = CronSchedule::parse("0 0 29 2 *").unwrap(); // Feb 29
@@ -268,11 +262,10 @@ fn should_handle_leap_year_february() {
     let resolved = resolve_fire_time(next_fire);
 
     // Assert: lands on the next actual leap day, not just "later".
-    assert_eq!(resolved.month(), 2);
+    assert_eq!(resolved.month(), time::Month::February);
     assert_eq!(resolved.day(), 29);
     assert!(
-        chrono::NaiveDate::from_ymd_opt(resolved.year(), 1, 1).is_some()
-            && chrono::NaiveDate::from_ymd_opt(resolved.year(), 2, 29).is_some(),
+        time::util::is_leap_year(resolved.year()),
         "resolved year {} must actually be a leap year",
         resolved.year()
     );
@@ -280,8 +273,6 @@ fn should_handle_leap_year_february() {
 
 #[test]
 fn should_handle_month_end_schedule() {
-    use chrono::Datelike;
-
     // Arrange: January has 31 days, so this should fire later in the same month.
     let clock = MockClock::new(epoch_ms(2025, 1, 1, 0, 0, 0));
     let cron = CronSchedule::parse("0 0 31 * *").unwrap(); // 31st of month
@@ -293,13 +284,11 @@ fn should_handle_month_end_schedule() {
     // Assert: lands specifically on the 31st, skipping any shorter months.
     assert_eq!(resolved.day(), 31);
     assert_eq!(resolved.year(), 2025);
-    assert_eq!(resolved.month(), 1);
+    assert_eq!(resolved.month(), time::Month::January);
 }
 
 #[test]
 fn should_handle_weekend_only_schedule() {
-    use chrono::{Datelike, Weekday};
-
     // Arrange: Monday 2025-01-06, so the next weekend is a few days out.
     let clock = MockClock::new(epoch_ms(2025, 1, 6, 0, 0, 0));
     let cron = CronSchedule::parse("0 0 * * 0,6").unwrap(); // Saturday and Sunday
@@ -310,7 +299,10 @@ fn should_handle_weekend_only_schedule() {
 
     // Assert: actually lands on a Saturday or Sunday, not just "later".
     assert!(
-        matches!(resolved.weekday(), Weekday::Sat | Weekday::Sun),
+        matches!(
+            resolved.weekday(),
+            time::Weekday::Saturday | time::Weekday::Sunday
+        ),
         "expected a weekend day, got {:?}",
         resolved.weekday()
     );
@@ -320,8 +312,6 @@ fn should_handle_weekend_only_schedule() {
 
 #[test]
 fn should_handle_year_end_schedule() {
-    use chrono::Datelike;
-
     // Arrange
     let clock = MockClock::new(epoch_ms(2025, 1, 1, 0, 0, 0));
     let cron = CronSchedule::parse("0 0 31 12 *").unwrap(); // New Year's Eve
@@ -332,7 +322,7 @@ fn should_handle_year_end_schedule() {
 
     // Assert: lands specifically on December 31st of the same year.
     assert_eq!(resolved.year(), 2025);
-    assert_eq!(resolved.month(), 12);
+    assert_eq!(resolved.month(), time::Month::December);
     assert_eq!(resolved.day(), 31);
 }
 

@@ -2,8 +2,6 @@
 
 use super::locks::KvResourceLockKey;
 use super::state::KvFamilyRuntime;
-#[cfg(test)]
-use chrono::Utc;
 
 impl KvFamilyRuntime<'_> {
     pub(super) fn counter_inc(&self, name: &str) {
@@ -49,7 +47,10 @@ impl KvFamilyRuntime<'_> {
 
     #[cfg(test)]
     pub(super) fn sync_admin_snapshot(&self) {
-        let started_at = Utc::now().to_rfc3339();
+        use fitz_core::runtime::utc::rfc3339;
+        use time::UtcDateTime;
+
+        let started_at = rfc3339(UtcDateTime::now());
         let actors: Vec<_> = self
             .core
             .actors

@@ -4,7 +4,7 @@ use super::super::{
     ResourceTimeline, ResourceTimelineEvent, ResourceTimelineKind, TimelineCandidate,
 };
 use crate::api::admin::list::{RpcPendingRequest, RpcWorker};
-use chrono::Utc;
+use time::UtcDateTime;
 
 #[inline]
 fn i64_to_u64_non_negative(seconds: i64) -> u64 {
@@ -22,7 +22,7 @@ pub(crate) fn rpc_resource_timeline(
     path: &ResourcePath<'_>,
     limit: usize,
 ) -> ResourceTimeline {
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let matching_workers: Vec<_> = workers
         .iter()
         .filter(|worker| matches_rpc(path, &worker.route))
@@ -139,7 +139,7 @@ fn resource_latency_ms(workers: &[&RpcWorker]) -> Option<f64> {
 
 fn build_rpc_timeline_candidates(
     path: &ResourcePath<'_>,
-    now: chrono::DateTime<chrono::Utc>,
+    now: UtcDateTime,
     matching_workers: &[&RpcWorker],
     matching_pending: &[&RpcPendingRequest],
     oldest_pending_age: &mut u64,
@@ -162,7 +162,7 @@ fn build_rpc_timeline_candidates(
                     None,
                     parse_rpc_operation(&worker.route),
                     Some(i64_to_u64_non_negative(
-                        now.signed_duration_since(registered_at).num_seconds(),
+                        (now - registered_at).whole_seconds(),
                     )),
                     None,
                     Some(worker.session_id.clone()),
@@ -176,7 +176,7 @@ fn build_rpc_timeline_candidates(
     }
     for request in matching_pending {
         if let Some(submitted_at) = parse_rfc3339(&request.submitted_at) {
-            let age_seconds = i64_to_u64_non_negative((now - submitted_at).num_seconds());
+            let age_seconds = i64_to_u64_non_negative((now - submitted_at).whole_seconds());
             *oldest_pending_age = (*oldest_pending_age).max(age_seconds);
             candidates.push(timeline_candidate(
                 submitted_at,

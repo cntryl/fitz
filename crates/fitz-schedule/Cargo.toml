@@ -21,7 +21,6 @@ bench-no-snapshot = []
 fitz-core.workspace = true
 fitz-storage.workspace = true
 bytes.workspace = true
-chrono.workspace = true
 cntryl-midge.workspace = true
 crossbeam-channel.workspace = true
 hex.workspace = true
@@ -30,6 +29,7 @@ parking_lot.workspace = true
 rustc-hash.workspace = true
 schemars.workspace = true
 serde.workspace = true
+time.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

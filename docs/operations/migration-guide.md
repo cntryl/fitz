@@ -14,6 +14,11 @@ For Stream exports, keep a pre-upgrade copy if you may need to restore it with
 0.5.4. That version rejects [artifacts with discriminators](../development/domain-snapshots.md)
 even though it can read the existing Stream database.
 
+Fitz 0.6.0 uses Midge 0.11.10. Lease records, backup manifests and admin
+responses keep their UTC timestamp format. The updated LZ4 compressor can
+produce different bytes for the same Stream page. Both broker versions read
+the compressed pages using the existing storage format.
+
 ## Waiting frames can use more memory
 
 Check the memory limit of small brokers before upgrading. Frames that wait in TCP
@@ -376,6 +381,14 @@ need an update. Storage failures still answer `2006`.
   Schedule definitions](operations-runbook.md#repair-damaged-schedule-definitions).
 - The `fitz` program now rejects arguments it does not know instead of ignoring
   them and starting the broker.
+
+## Midge 0.11.9 to 0.11.10
+
+The timestamp library changed for lease checks, backups and cloud request
+signing. Stop the broker cleanly before switching versions. If a writer
+crashes, finish recovery with the version that wrote the database and shut
+it down before rolling back. See the
+[Midge migration guide](https://github.com/cntryl/midge/blob/v0.11.10/docs/operations/migration-guide.md#0119-to-01110).
 
 ## Midge 0.11.8 to 0.11.9
 

@@ -4,7 +4,7 @@ use super::super::{
     ResourceTimelineKind, TimelineCandidate,
 };
 use crate::api::admin::list::{QueueDeadLetter, QueueInflight, QueueInfo};
-use chrono::Utc;
+use time::UtcDateTime;
 
 pub(crate) fn queue_resource_timeline(
     queues: &[QueueInfo],
@@ -14,7 +14,7 @@ pub(crate) fn queue_resource_timeline(
     family: Option<u64>,
     limit: usize,
 ) -> ResourceTimeline {
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let matching_queues: Vec<_> = queues
         .iter()
         .filter(|queue| matches_queue(path, family, queue))
@@ -140,7 +140,7 @@ fn summarize_queue_timeline(
 fn build_queue_timeline_events(
     path: &ResourcePath<'_>,
     family: Option<u64>,
-    now: chrono::DateTime<chrono::Utc>,
+    now: UtcDateTime,
     summary: &QueueTimelineSummary,
 ) -> Vec<TimelineCandidate> {
     let mut candidates = Vec::new();

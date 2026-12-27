@@ -1,4 +1,6 @@
 use super::*;
+use fitz_core::runtime::utc::parse_rfc3339;
+use time::UtcDateTime;
 
 #[test]
 fn should_use_family_runtime_for_every_provisioned_family() {
@@ -201,10 +203,8 @@ fn should_track_rpc_registration_count_through_session_lifecycle() {
     assert_eq!(state.registration_count_for_session(session_id), 0);
 }
 
-pub(super) fn test_rpc_timestamp() -> chrono::DateTime<chrono::Utc> {
-    chrono::DateTime::parse_from_rfc3339("2026-03-14T12:00:00Z")
-        .expect("test timestamp")
-        .with_timezone(&chrono::Utc)
+pub(super) fn test_rpc_timestamp() -> UtcDateTime {
+    parse_rfc3339("2026-03-14T12:00:00Z").expect("test timestamp")
 }
 
 pub(super) fn test_pending_request(

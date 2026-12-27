@@ -2,14 +2,15 @@
 
 use super::{analyze_rpc, DiagnosisLabel, DiagnosticSeverity};
 use crate::api::admin::list::RpcPendingRequest;
-use chrono::Utc;
+use fitz_core::runtime::utc::rfc3339;
+use time::UtcDateTime;
 
 fn data_loss_severities(responses_missing_pending: u64) -> Vec<DiagnosticSeverity> {
     let calls = [RpcPendingRequest {
         route_family: 1,
         correlation_id: "1".to_string(),
         route: "rpc://prod/api/users/get".to_string(),
-        submitted_at: Utc::now().to_rfc3339(),
+        submitted_at: rfc3339(UtcDateTime::now()),
         age_seconds: 0,
         worker_session_id: Some("9001".to_string()),
     }];
@@ -22,7 +23,7 @@ fn data_loss_severities(responses_missing_pending: u64) -> Vec<DiagnosticSeverit
         0,
         0,
         responses_missing_pending,
-        Utc::now(),
+        UtcDateTime::now(),
     )
     .hotspots
     .into_iter()

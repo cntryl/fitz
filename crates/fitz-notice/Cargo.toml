@@ -19,12 +19,12 @@ benchkit = []
 [dependencies]
 fitz-core.workspace = true
 bytes.workspace = true
-chrono.workspace = true
 crossbeam-channel.workspace = true
 parking_lot.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
 smallvec.workspace = true
+time.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

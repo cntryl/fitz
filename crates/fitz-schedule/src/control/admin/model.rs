@@ -1,6 +1,7 @@
-use chrono::{DateTime, Utc};
+use fitz_core::runtime::utc::{parse_rfc3339, rfc3339};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use time::UtcDateTime;
 
 fn saturating_usize(value: u64) -> usize {
     usize::try_from(value).unwrap_or(usize::MAX)
@@ -100,8 +101,8 @@ pub type ScheduleIdentity = (u64, String, String, String, String);
 pub struct ScheduleRow {
     pub cron: Arc<str>,
     pub delivery_mode: crate::domain::ScheduleDeliveryMode,
-    pub next_run: DateTime<Utc>,
-    pub last_run: Option<DateTime<Utc>>,
+    pub next_run: UtcDateTime,
+    pub last_run: Option<UtcDateTime>,
     pub executions_total: u64,
     pub enabled: bool,
 }
@@ -118,8 +119,8 @@ impl ScheduleRow {
             operation,
             cron: self.cron.to_string(),
             delivery_mode: self.delivery_mode,
-            next_run: self.next_run.to_rfc3339(),
-            last_run: self.last_run.map(|last_run| last_run.to_rfc3339()),
+            next_run: rfc3339(self.next_run),
+            last_run: self.last_run.map(rfc3339),
             executions_total: self.executions_total,
             enabled: self.enabled,
         }
@@ -139,9 +140,7 @@ impl ScheduleInfo {
     /// The stored form of this schedule. A date that is not RFC 3339 becomes the
     /// UNIX epoch.
     pub(super) fn into_row(self) -> (ScheduleIdentity, ScheduleRow) {
-        let time = |text: &str| {
-            DateTime::parse_from_rfc3339(text).map_or(DateTime::UNIX_EPOCH, |time| time.to_utc())
-        };
+        let time = |text: &str| parse_rfc3339(text).unwrap_or(UtcDateTime::UNIX_EPOCH);
         let row = ScheduleRow {
             cron: self.cron.into(),
             delivery_mode: self.delivery_mode,

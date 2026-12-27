@@ -1,4 +1,6 @@
 use super::*;
+use fitz_core::runtime::utc::parse_rfc3339;
+use time::SignedDuration;
 
 #[test]
 fn should_read_admin_waiters_through_family_command() {
@@ -266,9 +268,9 @@ fn should_show_the_new_expiry_to_admins_when_a_lease_is_renewed() {
 
     // Assert
     assert_eq!(extended, LeaseResponse::Extended { fencing_token: 1 });
-    let parse = |date: &str| chrono::DateTime::parse_from_rfc3339(date).unwrap();
+    let parse = |date: &str| parse_rfc3339(date).unwrap();
     assert!(
-        parse(&after) - parse(&before) > chrono::TimeDelta::seconds(3_200),
+        parse(&after) - parse(&before) > SignedDuration::seconds(3_200),
         "{before} {after}"
     );
 }

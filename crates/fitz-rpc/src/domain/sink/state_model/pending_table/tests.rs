@@ -2,6 +2,7 @@ use super::super::requests::RpcPendingRequestInit;
 use super::*;
 use fitz_core::runtime::routing::RouteAddress;
 use std::time::{Duration, Instant};
+use time::UtcDateTime;
 
 #[test]
 fn should_reserve_correlation_while_request_is_queued() {
@@ -98,7 +99,7 @@ fn should_preserve_legacy_pending_request_when_cancellation_is_unsupported() {
         registration_addr: worker_addr,
         registration_session_id: 42,
         registration_id: 1,
-        submitted_at: chrono::Utc::now(),
+        submitted_at: UtcDateTime::now(),
         submitted_at_instant: Instant::now(),
         expires_at,
     });
@@ -228,7 +229,7 @@ fn make_pending_request(
         registration_addr: worker_addr,
         registration_session_id: 8,
         registration_id: 9,
-        submitted_at: chrono::Utc::now(),
+        submitted_at: UtcDateTime::now(),
         submitted_at_instant: now,
         expires_at,
     })

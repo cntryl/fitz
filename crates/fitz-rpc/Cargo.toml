@@ -20,12 +20,12 @@ bench-no-snapshot = []
 [dependencies]
 fitz-core.workspace = true
 bytes.workspace = true
-chrono.workspace = true
 crossbeam-channel.workspace = true
 parking_lot.workspace = true
 rustc-hash.workspace = true
 schemars.workspace = true
 serde.workspace = true
+time.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 

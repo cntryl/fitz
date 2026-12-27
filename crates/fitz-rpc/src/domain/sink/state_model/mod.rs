@@ -1,6 +1,5 @@
 use crate::domain::RpcClientResponseBody;
 pub(super) type RpcDeliveryOutcome = (Option<RpcClientResponseBody>, Option<bool>, bool);
-use chrono::{DateTime, Utc};
 use fitz_core::runtime::routing::{Route, RouteAddress, RouteFamily};
 use fitz_core::runtime::{DeliveryError, Envelope, FamilyActorPoolRuntime, Router};
 use rustc_hash::FxBuildHasher;

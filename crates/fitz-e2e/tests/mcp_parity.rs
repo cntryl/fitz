@@ -5,6 +5,7 @@ use fitz::api::mcp::{McpCapabilityPolicy, McpExecutionContext, McpToolRegistry};
 use fitz::auth::default_anonymous_permissions;
 use fitz::boot::Runtime;
 use fitz::runtime::Router;
+use fitz_core::runtime::utc::parse_rfc3339;
 use fitz_e2e::testkit::body;
 use hyper::header::COOKIE;
 use hyper::{Method, StatusCode};
@@ -99,10 +100,8 @@ const UNAVAILABLE_GLOBAL_STATS_FIELDS: [&str; 4] = [
 
 fn validated_facts(value: &Value, partial: bool, unavailable: &[&str]) -> Value {
     let metadata = value.get("_meta").expect("observation metadata");
-    chrono::DateTime::parse_from_rfc3339(
-        metadata["observed_at"].as_str().expect("collection time"),
-    )
-    .expect("RFC3339 collection time");
+    parse_rfc3339(metadata["observed_at"].as_str().expect("collection time"))
+        .expect("RFC3339 collection time");
     let evidence = metadata["evidence_id"]
         .as_str()
         .expect("evidence identifier")

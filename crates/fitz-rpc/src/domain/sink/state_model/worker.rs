@@ -1,5 +1,9 @@
-use super::{DateTime, Route, RouteAddress, RouteFamily, Utc};
+use super::{Route, RouteAddress, RouteFamily};
 use fitz_core::runtime::matcher::Pattern;
+#[cfg(test)]
+use fitz_core::runtime::utc::parse_rfc3339;
+use fitz_core::runtime::utc::rfc3339_z;
+use time::UtcDateTime;
 
 pub(in crate::domain::sink) type RpcRegistrationId = u64;
 
@@ -46,7 +50,7 @@ pub(in crate::domain::sink) struct RpcWorker {
     pub(in crate::domain::sink) addr: RouteAddress,
     pub(in crate::domain::sink) inbox_addr: RouteAddress,
     pub(in crate::domain::sink) session_id: u64,
-    pub(in crate::domain::sink) registered_at: DateTime<Utc>,
+    pub(in crate::domain::sink) registered_at: UtcDateTime,
     pub(in crate::domain::sink) requests_handled: u64,
     pub(in crate::domain::sink) total_latency_us: u64,
     pattern: Pattern,
@@ -95,7 +99,7 @@ impl RpcWorker {
             addr,
             inbox_addr,
             session_id,
-            registered_at: Utc::now(),
+            registered_at: UtcDateTime::now(),
             requests_handled: 0,
             total_latency_us: 0,
             pattern,
@@ -122,9 +126,8 @@ impl RpcWorker {
         total_latency_us: u64,
     ) -> Self {
         let registered_at = registered_at.into();
-        let registered_at = chrono::DateTime::parse_from_rfc3339(&registered_at)
-            .expect("test RPC worker timestamp must be RFC3339")
-            .with_timezone(&Utc);
+        let registered_at =
+            parse_rfc3339(&registered_at).expect("test RPC worker timestamp must be RFC3339");
         let pattern = Pattern::new(addr.route().as_str());
         Self {
             registration_id: 0,
@@ -204,8 +207,7 @@ impl RpcWorker {
 
     #[cfg_attr(feature = "bench-no-snapshot", allow(dead_code))]
     pub(in crate::domain::sink) fn registered_at_rfc3339(&self) -> String {
-        self.registered_at
-            .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
+        rfc3339_z(self.registered_at)
     }
 
     pub(in crate::domain::sink) fn dispatch_view(&self) -> RpcWorkerDispatch {

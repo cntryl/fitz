@@ -11,7 +11,8 @@ use crate::api::admin::list::{
     ScheduleInfo, ScheduleLatencyBuckets, StreamInfo, StreamLatencyBuckets,
 };
 use crate::api::admin::QueueAgeBuckets;
-use chrono::{Duration, Utc};
+use fitz_core::runtime::utc::{epoch_ms, rfc3339};
+use time::{SignedDuration, UtcDateTime};
 
 #[test]
 fn should_mark_empty_snapshot_healthy() {
@@ -149,7 +150,7 @@ fn should_classify_queue_backlog_growth() {
 #[test]
 fn should_classify_queue_dead_letter_pressure_for_the_affected_queue() {
     // Arrange
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let queues = [
         QueueInfo {
             family: 1,
@@ -183,7 +184,7 @@ fn should_classify_queue_dead_letter_pressure_for_the_affected_queue() {
         realm: "prod".to_string(),
         area: "jobs".to_string(),
         resource: "worker".to_string(),
-        dead_lettered_at: (now - Duration::seconds(15)).to_rfc3339(),
+        dead_lettered_at: rfc3339(now - SignedDuration::seconds(15)),
         attempts: 3,
         reason: "max_attempts_exceeded".to_string(),
     }];
@@ -235,7 +236,7 @@ fn should_not_classify_stream_latency_as_pressure_when_watermarks_are_caught_up(
     };
 
     // Act
-    let analysis = analyze_stream(&streams, latency_buckets, Utc::now());
+    let analysis = analyze_stream(&streams, latency_buckets, UtcDateTime::now());
 
     // Assert
     assert!(analysis.hotspots.is_empty());
@@ -339,7 +340,7 @@ fn should_classify_rpc_worker_latency_pressure() {
 #[test]
 fn should_classify_rpc_data_loss_risk() {
     // Arrange
-    let now = Utc::now();
+    let now = UtcDateTime::now();
 
     // Act
     let analysis = analyze_rpc(&[], &[], 0, 0, 0, 0, 3, 2, now);
@@ -367,7 +368,7 @@ fn should_classify_rpc_data_loss_risk() {
 #[test]
 fn should_not_classify_expected_closed_caller_responses_as_data_loss() {
     // Arrange
-    let now = Utc::now();
+    let now = UtcDateTime::now();
 
     // Act
     let analysis = analyze_rpc(&[], &[], 0, 0, 0, 0, 3, 0, now);
@@ -418,7 +419,7 @@ fn should_not_classify_renewals_alone_as_lease_churn() {
 fn should_not_rank_lease_hotspot_as_churn_when_only_renewals_present() {
     // Arrange: one actively renewed lease is not ownership churn — churn is
     // a transfer to a genuinely different owner, not renewal by the holder.
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let leases = vec![LeaseInfo {
         route_family: 1,
         realm: "prod".to_string(),
@@ -426,8 +427,8 @@ fn should_not_rank_lease_hotspot_as_churn_when_only_renewals_present() {
         resource: "cache".to_string(),
         owner_id: String::new(),
         owner_session_id: "session-1".to_string(),
-        acquired_at: (now - Duration::seconds(40)).to_rfc3339(),
-        expires_at: (now + Duration::seconds(50)).to_rfc3339(),
+        acquired_at: rfc3339(now - SignedDuration::seconds(40)),
+        expires_at: rfc3339(now + SignedDuration::seconds(50)),
         renewals: 4,
         fencing_token: 11,
     }];
@@ -449,11 +450,11 @@ fn should_not_rank_lease_hotspot_as_churn_when_only_renewals_present() {
 #[test]
 fn should_classify_schedule_stale_handoff() {
     // Arrange
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let snapshot = schedule_resource_diagnostics(
         true,
-        Some(&(now - Duration::seconds(45)).to_rfc3339()),
-        Some(&(now - Duration::seconds(90)).to_rfc3339()),
+        Some(&rfc3339(now - SignedDuration::seconds(45))),
+        Some(&rfc3339(now - SignedDuration::seconds(90))),
         4,
     );
 
@@ -469,7 +470,7 @@ fn should_classify_schedule_stale_handoff() {
 #[test]
 fn should_classify_notice_route_concentration() {
     // Arrange
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let subscriptions = vec![
         NoticeSubscription {
             route_family: 1,
@@ -477,7 +478,7 @@ fn should_classify_notice_route_concentration() {
             session_id: "sub-1".to_string(),
             realm: "prod".to_string(),
             pattern: "notice://prod/events/orders/created".to_string(),
-            created_at: (now - Duration::seconds(5)).to_rfc3339(),
+            created_at: rfc3339(now - SignedDuration::seconds(5)),
             notifications_received: 3,
         },
         NoticeSubscription {
@@ -486,7 +487,7 @@ fn should_classify_notice_route_concentration() {
             session_id: "sub-2".to_string(),
             realm: "prod".to_string(),
             pattern: "notice://prod/events/orders/created".to_string(),
-            created_at: (now - Duration::seconds(3)).to_rfc3339(),
+            created_at: rfc3339(now - SignedDuration::seconds(3)),
             notifications_received: 1,
         },
         NoticeSubscription {
@@ -495,7 +496,7 @@ fn should_classify_notice_route_concentration() {
             session_id: "sub-3".to_string(),
             realm: "prod".to_string(),
             pattern: "notice://prod/events/orders/updated".to_string(),
-            created_at: (now - Duration::seconds(2)).to_rfc3339(),
+            created_at: rfc3339(now - SignedDuration::seconds(2)),
             notifications_received: 0,
         },
     ];
@@ -535,7 +536,7 @@ fn should_classify_notice_route_concentration() {
 #[test]
 fn should_rank_schedule_with_pending_claim_pressure() {
     // Arrange
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let schedules = vec![ScheduleInfo {
         route_family: 1,
         realm: "prod".to_string(),
@@ -544,8 +545,8 @@ fn should_rank_schedule_with_pending_claim_pressure() {
         operation: "send".to_string(),
         cron: "0 * * * *".to_string(),
         delivery_mode: crate::domains::schedule::ScheduleDeliveryMode::Broadcast,
-        next_run: (now - Duration::seconds(45)).to_rfc3339(),
-        last_run: Some((now - Duration::seconds(90)).to_rfc3339()),
+        next_run: rfc3339(now - SignedDuration::seconds(45)),
+        last_run: Some(rfc3339(now - SignedDuration::seconds(90))),
         executions_total: 7,
         enabled: true,
     }];
@@ -555,7 +556,7 @@ fn should_rank_schedule_with_pending_claim_pressure() {
         route: "schedule://prod/jobs/billing/send".to_string(),
         delivery_mode: crate::domains::schedule::ScheduleDeliveryMode::Broadcast,
         fire_ms,
-        claimed_at_ms: u64::try_from(now.timestamp_millis()).expect("time") - 45_000,
+        claimed_at_ms: u64::try_from(epoch_ms(now)).expect("time") - 45_000,
     };
 
     // Act
@@ -589,7 +590,7 @@ fn should_rank_schedule_with_pending_claim_pressure() {
 #[test]
 fn should_classify_schedule_latency_pressure() {
     // Arrange
-    let now = Utc::now();
+    let now = UtcDateTime::now();
     let schedules = vec![ScheduleInfo {
         route_family: 1,
         realm: "prod".to_string(),
@@ -598,8 +599,8 @@ fn should_classify_schedule_latency_pressure() {
         operation: "send".to_string(),
         cron: "0 * * * *".to_string(),
         delivery_mode: crate::domains::schedule::ScheduleDeliveryMode::Broadcast,
-        next_run: (now + Duration::seconds(30)).to_rfc3339(),
-        last_run: Some((now - Duration::seconds(60)).to_rfc3339()),
+        next_run: rfc3339(now + SignedDuration::seconds(30)),
+        last_run: Some(rfc3339(now - SignedDuration::seconds(60))),
         executions_total: 7,
         enabled: true,
     }];
@@ -756,7 +757,7 @@ fn should_classify_rpc_transport_backpressure() {
     // `transport_pressure` and then used only in a hint string, so a broker
     // shedding load under transport saturation still reported healthy with a
     // zero failure count.
-    let now = Utc::now();
+    let now = UtcDateTime::now();
 
     // Act
     let analysis = analyze_rpc(&[], &[], 4, 7, 0, 0, 0, 0, now);
@@ -869,7 +870,7 @@ fn should_not_list_scheduled_messages_as_a_starved_hotspot() {
     let queues = [queue_with_scheduled_messages()];
 
     // Act
-    let analysis = analyze_queue(&queues, &[], &[], Utc::now());
+    let analysis = analyze_queue(&queues, &[], &[], UtcDateTime::now());
 
     // Assert
     let starved = analysis

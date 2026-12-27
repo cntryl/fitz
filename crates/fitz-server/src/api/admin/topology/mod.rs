@@ -13,8 +13,9 @@ pub(crate) use types::MessagingTopology;
 
 use crate::api::http::Response;
 use crate::boot::Runtime;
-use chrono::Utc;
+use fitz_core::runtime::utc::rfc3339;
 use std::time::Instant;
+use time::UtcDateTime;
 use types::TopologyConnectionBuilder;
 
 const CONNECTION_LIMIT: usize = 250;
@@ -40,7 +41,7 @@ pub(crate) fn mcp_topology_value(runtime: &Runtime, family: Option<u64>) -> serd
     let topology = build_snapshot_topology(runtime, &snapshot, family, true, false);
     let mut value = serde_json::to_value(topology).expect("topology DTO serializes");
     value["_meta"] = serde_json::json!({
-        "observed_at": Utc::now().to_rfc3339(),
+        "observed_at": rfc3339(UtcDateTime::now()),
         "partial": snapshot.truncated,
         "collection_limit": snapshot.limit_per_collection,
         "unavailable": ["unattributed broker counters and domain latency histories"],
@@ -146,7 +147,7 @@ fn build_snapshot_topology(
     let unavailable_fields = unmeasured::topology_pointers(&stats.unavailable_fields, &lanes);
     MessagingTopology {
         unavailable_fields,
-        generated_at: Utc::now().to_rfc3339(),
+        generated_at: rfc3339(UtcDateTime::now()),
         broker: stats.broker,
         diagnostics: stats.diagnostics,
         session_groups: sessions::session_groups(sessions),

@@ -5,9 +5,10 @@ use super::{
 use crate::api::admin::auth::AdminPrincipal;
 use crate::domains::schedule::{ScheduleRunNowError, ScheduleRunNowOutcome, ScheduleRunNowResult};
 use crate::runtime::routing::RouteFamily;
-use chrono::Utc;
+use fitz_core::runtime::utc::rfc3339;
 use serde::Serialize;
 use std::sync::Arc;
+use time::UtcDateTime;
 
 pub(super) async fn handle_hierarchical_post<B>(
     req: &hyper::Request<B>,
@@ -136,7 +137,7 @@ impl ScheduleRunNowResponse {
             route_family,
             route,
             delivery_mode: result.delivery_mode,
-            triggered_at: Utc::now().to_rfc3339(),
+            triggered_at: rfc3339(UtcDateTime::now()),
             outcome,
             matched_subscriptions: result.matched_subscriptions,
             attempted_handoffs: result.attempted_handoffs,

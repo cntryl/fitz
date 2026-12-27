@@ -1,8 +1,7 @@
-use chrono::{DateTime, Utc};
-
 use crate::api::admin::ResourcePath;
 use num_traits::ToPrimitive;
 use serde::{Deserialize, Serialize};
+use time::UtcDateTime;
 
 use super::{
     DiagnosticHotspot, DiagnosticSeverity, DiagnosticSnapshot, DiagnosticTrend, DomainDiagnostics,
@@ -259,7 +258,7 @@ fn u64_to_f64(value: u64) -> f64 {
 
 #[derive(Clone)]
 pub(crate) struct TimelineCandidate {
-    pub(crate) observed_at: DateTime<Utc>,
+    pub(crate) observed_at: UtcDateTime,
     pub(crate) priority: u8,
     pub(crate) event: ResourceTimelineEvent,
 }
@@ -268,13 +267,13 @@ pub(crate) struct TimelineCandidate {
 pub(crate) struct ScoredHotspot {
     pub(crate) score: f64,
     pub(crate) hotspot: DiagnosticHotspot,
-    pub(crate) last_changed_at: Option<DateTime<Utc>>,
+    pub(crate) last_changed_at: Option<UtcDateTime>,
 }
 
 pub(crate) struct DomainAnalysis {
     pub(crate) diagnostics: DomainDiagnostics,
     pub(crate) hotspots: Vec<ScoredHotspot>,
-    pub(crate) last_changed_at: Option<DateTime<Utc>>,
+    pub(crate) last_changed_at: Option<UtcDateTime>,
 }
 
 impl DomainAnalysis {

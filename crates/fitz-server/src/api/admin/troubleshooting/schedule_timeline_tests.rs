@@ -3,7 +3,8 @@
 use super::{schedule_resource_timeline, ResourceTimeline};
 use crate::api::admin::list::ScheduleInfo;
 use crate::api::admin::ResourcePath;
-use chrono::{DateTime, Duration, Utc};
+use fitz_core::runtime::utc::rfc3339;
+use time::{SignedDuration, UtcDateTime};
 
 const PATH: ResourcePath<'static> = ResourcePath {
     realm: "acme",
@@ -11,7 +12,7 @@ const PATH: ResourcePath<'static> = ResourcePath {
     resource: "invoices",
 };
 
-fn schedule(operation: &str, next_run: DateTime<Utc>) -> ScheduleInfo {
+fn schedule(operation: &str, next_run: UtcDateTime) -> ScheduleInfo {
     ScheduleInfo {
         route_family: 1,
         realm: "acme".to_string(),
@@ -20,7 +21,7 @@ fn schedule(operation: &str, next_run: DateTime<Utc>) -> ScheduleInfo {
         operation: operation.to_string(),
         cron: "0 * * * *".to_string(),
         delivery_mode: crate::domains::schedule::ScheduleDeliveryMode::Broadcast,
-        next_run: next_run.to_rfc3339(),
+        next_run: rfc3339(next_run),
         last_run: None,
         executions_total: 0,
         enabled: true,
@@ -34,8 +35,8 @@ fn timeline(schedules: &[ScheduleInfo]) -> ResourceTimeline {
 #[test]
 fn should_pair_the_named_operation_with_its_own_next_run() {
     // Arrange
-    let soon = Utc::now() + Duration::minutes(5);
-    let later = Utc::now() + Duration::days(300);
+    let soon = UtcDateTime::now() + SignedDuration::minutes(5);
+    let later = UtcDateTime::now() + SignedDuration::days(300);
     let schedules = [schedule("yearly", later), schedule("hourly", soon)];
 
     // Act
@@ -48,7 +49,7 @@ fn should_pair_the_named_operation_with_its_own_next_run() {
             timeline.events[0].operation.as_deref()
         ),
         (
-            format!("hourly next runs at {}", soon.to_rfc3339()),
+            format!("hourly next runs at {}", rfc3339(soon)),
             Some("hourly")
         )
     );
@@ -57,8 +58,8 @@ fn should_pair_the_named_operation_with_its_own_next_run() {
 #[test]
 fn should_report_an_overdue_operation_when_a_sibling_runs_later() {
     // Arrange
-    let overdue = Utc::now() - Duration::minutes(10);
-    let later = Utc::now() + Duration::days(300);
+    let overdue = UtcDateTime::now() - SignedDuration::minutes(10);
+    let later = UtcDateTime::now() + SignedDuration::days(300);
     let schedules = [schedule("yearly", later), schedule("hourly", overdue)];
 
     // Act

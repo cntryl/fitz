@@ -1,6 +1,8 @@
 //! What waiters, watchers, admins and metrics see as a contended lease ends.
 
 use super::*;
+use fitz_core::runtime::utc::parse_rfc3339;
+use time::{SignedDuration, UtcDateTime};
 
 const ERR_WAIT_EXPIRED: u16 = crate::wire::error_codes::lease::ERR_ACQUIRE_WAIT_EXPIRED;
 const CONTENDED: &str = "lease://acme/locks/contended";
@@ -324,7 +326,7 @@ fn should_start_the_ttl_at_the_grant_when_the_lease_expired_earlier() {
     lease
         .sink
         .backdate_for_tests(&lease.key, ago(20), &[ago(10), ago(10)]);
-    let granted_after = chrono::Utc::now();
+    let granted_after = UtcDateTime::now();
 
     // Act
     lease.sink.sweep_expired_state();
@@ -334,9 +336,9 @@ fn should_start_the_ttl_at_the_grant_when_the_lease_expired_earlier() {
     let held = lease.admin.leases(None);
 
     // Assert
-    let expires_at = chrono::DateTime::parse_from_rfc3339(&held[0].expires_at).expect("expiry");
+    let expires_at = parse_rfc3339(&held[0].expires_at).expect("expiry");
     assert_eq!(held[0].owner_session_id, "8");
-    assert!(expires_at > granted_after + chrono::TimeDelta::seconds(28));
+    assert!(expires_at > granted_after + SignedDuration::seconds(28));
 }
 
 #[test]

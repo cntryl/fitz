@@ -1,6 +1,8 @@
 use super::model::DiagnosticSnapshotInput;
-use chrono::{DateTime, Duration, Utc};
+use fitz_core::runtime::utc::epoch_ms;
+pub(crate) use fitz_core::runtime::utc::{parse_rfc3339, rfc3339};
 use std::collections::{BTreeSet, HashMap};
+use time::{SignedDuration, UtcDateTime};
 
 use crate::boot::Runtime;
 use crate::control::admin::SchedulePendingClaimInfo;
@@ -16,7 +18,7 @@ use super::{
 /// this long after its expiry is overdue.
 const LEASE_EXPIRY_GRACE_SECS: i64 = 5;
 
-pub(crate) fn analyze_lease(leases: &[LeaseInfo], now: DateTime<Utc>) -> DomainAnalysis {
+pub(crate) fn analyze_lease(leases: &[LeaseInfo], now: UtcDateTime) -> DomainAnalysis {
     let mut grouped: HashMap<(u64, String, String, String), Vec<&LeaseInfo>> = HashMap::new();
     for lease in leases {
         grouped
@@ -31,7 +33,7 @@ pub(crate) fn analyze_lease(leases: &[LeaseInfo], now: DateTime<Utc>) -> DomainA
     }
 
     let mut hotspots = Vec::new();
-    let mut last_changed_at: Option<DateTime<Utc>> = None;
+    let mut last_changed_at: Option<UtcDateTime> = None;
 
     for ((family, realm, area, resource), items) in grouped {
         let (mut hotspot, last_change) = build_lease_hotspot(&realm, &area, &resource, &items, now);
@@ -131,7 +133,7 @@ pub(crate) fn analyze_schedule(
     notify_failures: u64,
     ack_failures: u64,
     overdue_normalizations: u64,
-    now: DateTime<Utc>,
+    now: UtcDateTime,
 ) -> DomainAnalysis {
     let mut grouped: HashMap<ScheduleKey, ScheduleEvidence<'_>> = HashMap::new();
     for schedule in schedules {
@@ -164,13 +166,13 @@ pub(crate) fn analyze_schedule(
     }
 
     let mut hotspots = Vec::new();
-    let mut last_changed_at: Option<DateTime<Utc>> = None;
+    let mut last_changed_at: Option<UtcDateTime> = None;
     let latency_total = request_latency_buckets.total();
     let latency_tail_count = request_latency_buckets.slow_tail_count();
     let latency_tail_ratio = request_latency_buckets.slow_tail_ratio();
     let latency_pressure =
         super::slow_requests_are_pressure(latency_tail_count, latency_total, latency_tail_ratio);
-    let now_ms = u64::try_from(now.timestamp_millis()).unwrap_or(0);
+    let now_ms = u64::try_from(epoch_ms(now)).unwrap_or(0);
 
     for ((family, realm, area, resource, operation), (items, claimed_at_ms)) in grouped {
         let context = ScheduleHotspotContext {
@@ -213,28 +215,15 @@ pub(crate) fn trend_from_pressure(waiter_count: usize, age_seconds: u64) -> Diag
     }
 }
 
-pub(crate) fn is_recent(timestamp: DateTime<Utc>, now: DateTime<Utc>) -> bool {
-    now.signed_duration_since(timestamp) <= Duration::seconds(RECENT_WINDOW_SECS)
-}
-
-pub(crate) fn parse_rfc3339(value: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value)
-        .ok()
-        .map(|timestamp| timestamp.with_timezone(&Utc))
+pub(crate) fn is_recent(timestamp: UtcDateTime, now: UtcDateTime) -> bool {
+    (now - timestamp) <= SignedDuration::seconds(RECENT_WINDOW_SECS)
 }
 
 pub(crate) fn age_seconds_since(timestamp: &str) -> Option<u64> {
     let timestamp = parse_rfc3339(timestamp)?;
     Some(seconds_to_u64(
-        Utc::now()
-            .signed_duration_since(timestamp)
-            .num_seconds()
-            .max(0),
+        (UtcDateTime::now() - timestamp).whole_seconds().max(0),
     ))
-}
-
-pub(crate) fn rfc3339(timestamp: DateTime<Utc>) -> String {
-    timestamp.to_rfc3339()
 }
 
 fn usize_to_u64(value: usize) -> u64 {
@@ -246,8 +235,8 @@ fn seconds_to_u64(seconds: i64) -> u64 {
 }
 
 fn update_last_changed(
-    current_last_changed: &mut Option<DateTime<Utc>>,
-    candidate: Option<DateTime<Utc>>,
+    current_last_changed: &mut Option<UtcDateTime>,
+    candidate: Option<UtcDateTime>,
 ) {
     if let Some(candidate_changed_at) = candidate {
         let merged = match *current_last_changed {
@@ -276,8 +265,8 @@ fn build_lease_hotspot(
     area: &str,
     resource: &str,
     items: &[&LeaseInfo],
-    now: DateTime<Utc>,
-) -> (ScoredHotspot, Option<DateTime<Utc>>) {
+    now: UtcDateTime,
+) -> (ScoredHotspot, Option<UtcDateTime>) {
     let active_leases = items.len();
     let renewals = items.iter().map(|lease| lease.renewals).sum::<usize>();
     let last_change = items
@@ -285,17 +274,17 @@ fn build_lease_hotspot(
         .filter_map(|lease| parse_rfc3339(&lease.acquired_at))
         .max();
     let age_seconds =
-        last_change.map(|changed| seconds_to_u64((now - changed).num_seconds().max(0)));
+        last_change.map(|changed| seconds_to_u64((now - changed).whole_seconds().max(0)));
     let remaining_seconds = items
         .iter()
         .filter_map(|lease| parse_rfc3339(&lease.expires_at))
-        .map(|expires| seconds_to_u64((expires - now).num_seconds().max(0)))
+        .map(|expires| seconds_to_u64((expires - now).whole_seconds().max(0)))
         .min();
     // A lease renewed on time is never overdue, however short its TTL is.
     let overdue = items
         .iter()
         .filter_map(|lease| parse_rfc3339(&lease.expires_at))
-        .any(|expires| (now - expires).num_seconds() >= LEASE_EXPIRY_GRACE_SECS);
+        .any(|expires| (now - expires).whole_seconds() >= LEASE_EXPIRY_GRACE_SECS);
     // Renewals alone are not ownership churn: a lease renewed by its
     // existing holder keeps the same owner and fencing token, so
     // `renewals` cannot be used as a churn/pressure signal here. Multiple
@@ -392,9 +381,9 @@ fn build_schedule_hotspot(
     resource: &str,
     operation: &str,
     items: &[&ScheduleInfo],
-    now: DateTime<Utc>,
+    now: UtcDateTime,
     context: &ScheduleHotspotContext,
-) -> (ScoredHotspot, Option<DateTime<Utc>>) {
+) -> (ScoredHotspot, Option<UtcDateTime>) {
     let ScheduleHotspotContext {
         oldest_pending_claim_age_seconds,
         pending_fire_claims,
@@ -419,12 +408,12 @@ fn build_schedule_hotspot(
     let age_seconds = next_run
         .and_then(|due| {
             if due <= now {
-                Some(seconds_to_u64((now - due).num_seconds().max(0)))
+                Some(seconds_to_u64((now - due).whole_seconds().max(0)))
             } else {
-                last_run.map(|run| seconds_to_u64((now - run).num_seconds().max(0)))
+                last_run.map(|run| seconds_to_u64((now - run).whole_seconds().max(0)))
             }
         })
-        .or_else(|| last_run.map(|run| seconds_to_u64((now - run).num_seconds().max(0))));
+        .or_else(|| last_run.map(|run| seconds_to_u64((now - run).whole_seconds().max(0))));
     let age_seconds = match (oldest_pending_claim_age_seconds, age_seconds) {
         (0, age_seconds) => age_seconds,
         (pending_age, _) => Some(pending_age),

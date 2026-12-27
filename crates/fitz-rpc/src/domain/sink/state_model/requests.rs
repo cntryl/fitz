@@ -1,5 +1,7 @@
-use super::{DateTime, Instant, Route, RouteAddress, RpcRegistrationId, RpcWorkerDispatch, Utc};
+use super::{Instant, Route, RouteAddress, RpcRegistrationId, RpcWorkerDispatch};
 use crate::wire::rpc_codec::RpcCancellationReason;
+use fitz_core::runtime::utc::rfc3339_z;
+use time::UtcDateTime;
 
 /// What a dispatched call is waiting for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,7 +31,7 @@ pub(in crate::domain::sink) struct RpcPendingRequest {
     pub(in crate::domain::sink) next_expected_seq: u64,
     /// Consecutive failures delivering the current chunk to the caller.
     pub(in crate::domain::sink) delivery_retries: u32,
-    pub(in crate::domain::sink) submitted_at: DateTime<Utc>,
+    pub(in crate::domain::sink) submitted_at: UtcDateTime,
     pub(in crate::domain::sink) expires_at: Instant,
     pub(in crate::domain::sink) supports_cancellation: bool,
     pub(in crate::domain::sink) phase: RpcCallPhase,
@@ -73,7 +75,7 @@ pub(in crate::domain::sink) struct RpcPendingRequestInit {
     pub(in crate::domain::sink) registration_addr: RouteAddress,
     pub(in crate::domain::sink) registration_session_id: u64,
     pub(in crate::domain::sink) registration_id: RpcRegistrationId,
-    pub(in crate::domain::sink) submitted_at: DateTime<Utc>,
+    pub(in crate::domain::sink) submitted_at: UtcDateTime,
     pub(in crate::domain::sink) submitted_at_instant: Instant,
     pub(in crate::domain::sink) expires_at: Instant,
 }
@@ -132,7 +134,7 @@ impl RpcPendingRequest {
             registration_addr: registration.addr.clone(),
             registration_session_id: registration.session_id,
             registration_id: registration.registration_id,
-            submitted_at: Utc::now(),
+            submitted_at: UtcDateTime::now(),
             submitted_at_instant,
             expires_at,
         });
@@ -146,8 +148,7 @@ impl RpcPendingRequest {
 
     #[cfg_attr(feature = "bench-no-snapshot", allow(dead_code))]
     pub(in crate::domain::sink) fn submitted_at_rfc3339(&self) -> String {
-        self.submitted_at
-            .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
+        rfc3339_z(self.submitted_at)
     }
 
     #[cfg_attr(feature = "bench-no-snapshot", allow(dead_code))]
@@ -163,7 +164,7 @@ pub(in crate::domain::sink) struct RpcQueuedRequest {
     pub(in crate::domain::sink) request: crate::domain::protocol::RpcRequest,
     pub(in crate::domain::sink) caller_session_id: u64,
     pub(in crate::domain::sink) caller_inbox_addr: RouteAddress,
-    pub(in crate::domain::sink) submitted_at: DateTime<Utc>,
+    pub(in crate::domain::sink) submitted_at: UtcDateTime,
     pub(in crate::domain::sink) submitted_at_instant: Instant,
     /// See [`RpcPendingDispatchInfo::answered_by_ingress`].
     pub(in crate::domain::sink) answered_by_ingress: bool,
@@ -203,7 +204,7 @@ impl RpcQueuedRequest {
             request,
             caller_session_id,
             caller_inbox_addr,
-            submitted_at: Utc::now(),
+            submitted_at: UtcDateTime::now(),
             submitted_at_instant: Instant::now(),
             answered_by_ingress: false,
             expires_at,
@@ -213,8 +214,7 @@ impl RpcQueuedRequest {
 
     #[cfg_attr(feature = "bench-no-snapshot", allow(dead_code))]
     pub(in crate::domain::sink) fn submitted_at_rfc3339(&self) -> String {
-        self.submitted_at
-            .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
+        rfc3339_z(self.submitted_at)
     }
 
     #[cfg_attr(feature = "bench-no-snapshot", allow(dead_code))]

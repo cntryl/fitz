@@ -366,20 +366,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chrono"
-version = "0.4.46"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
-dependencies = [
- "iana-time-zone",
- "js-sys",
- "num-traits",
- "serde",
- "wasm-bindgen",
- "windows-link 0.2.1",
-]
-
-[[package]]
 name = "cmake"
 version = "0.1.58"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -407,13 +393,12 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge"
-version = "0.11.9"
+version = "0.11.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8bc90d350ac5304f197f818c1313b3b3a34f04c07abde4adb07a7c01a119be18"
+checksum = "1a0dfb44702e951ada9930c5087c272fa93e09e1972d5218c86f541d1ac9d3ad"
 dependencies = [
  "arc-swap",
  "bytes",
- "chrono",
  "cntryl-midge-core",
  "cntryl-midge-durability",
  "cntryl-midge-storage",
@@ -431,6 +416,7 @@ dependencies = [
  "sha2",
  "sysinfo",
  "tempfile",
+ "time",
  "tracing",
  "uuid",
  "winapi",
@@ -438,9 +424,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-core"
-version = "0.11.9"
+version = "0.11.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7640665dd272503a85ec8b0adabfa63dd1a77c218180fda38a4db28c3b9d43cb"
+checksum = "4881b4caf69c7c33e10321067618ba864c5cd4c0541e28b44dafe2533c9603c3"
 dependencies = [
  "bytes",
  "crc32c",
@@ -450,6 +436,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "serde",
  "thiserror",
+ "time",
  "tracing",
  "winapi",
  "zstd",
@@ -457,13 +444,12 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-durability"
-version = "0.11.9"
+version = "0.11.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12dd1017dc74a486a39350266500e379be62141580a3ebabcb6df635d91461c8"
+checksum = "bc8602966376fa712c3745b80229ae6860aaa9d2be0c902e3e758741ef42feb3"
 dependencies = [
  "arc-swap",
  "bytes",
- "chrono",
  "cntryl-midge-core",
  "cntryl-midge-storage",
  "cntryl-midge-table",
@@ -477,6 +463,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "time",
  "tracing",
  "uuid",
  "xxhash-rust",
@@ -484,13 +471,12 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-storage"
-version = "0.11.9"
+version = "0.11.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac00e063701724b44909523537927404300ccc1d7931fe8afa6e01ce72750009"
+checksum = "335d4f0bb529afef8bfe419027d5b40cdaff10e56dab52c380fcc0433e8f7175"
 dependencies = [
  "base64 0.23.1",
  "bytes",
- "chrono",
  "cntryl-midge-core",
  "crc32c",
  "crossbeam",
@@ -507,6 +493,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2",
+ "time",
  "tokio",
  "tracing",
  "url",
@@ -517,9 +504,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-table"
-version = "0.11.9"
+version = "0.11.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ccb9c7f80a545b49314ba4828f929f85a6a3f54afedad02466e475f1b83ecab8"
+checksum = "65eb9ce3be74f098e1ebb658a7b2d3323475baec5e210ed420f279e2a6f3acbb"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -839,7 +826,6 @@ dependencies = [
  "base64 0.23.1",
  "brotli",
  "bytes",
- "chrono",
  "cntryl-midge",
  "cntryl-stress",
  "crossbeam-channel",
@@ -883,6 +869,7 @@ dependencies = [
  "sha2",
  "socket2",
  "tempfile",
+ "time",
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
@@ -910,6 +897,7 @@ dependencies = [
  "rustc-hash",
  "serde",
  "smallvec 2.0.0",
+ "time",
  "tracing",
 ]
 
@@ -919,7 +907,6 @@ version = "0.6.0"
 dependencies = [
  "async-trait",
  "bytes",
- "chrono",
  "cntryl-midge",
  "cntryl-stress",
  "crossbeam-channel",
@@ -954,7 +941,6 @@ name = "fitz-kv"
 version = "0.6.0"
 dependencies = [
  "bytes",
- "chrono",
  "cntryl-lexkey",
  "cntryl-midge",
  "cntryl-stress",
@@ -967,6 +953,7 @@ dependencies = [
  "proptest",
  "serde",
  "tempfile",
+ "time",
  "tracing",
 ]
 
@@ -975,12 +962,12 @@ name = "fitz-lease"
 version = "0.6.0"
 dependencies = [
  "bytes",
- "chrono",
  "crossbeam-channel",
  "fitz-core",
  "getrandom 0.4.4",
  "parking_lot 0.13.0",
  "serde",
+ "time",
  "tracing",
 ]
 
@@ -989,13 +976,13 @@ name = "fitz-notice"
 version = "0.6.0"
 dependencies = [
  "bytes",
- "chrono",
  "crossbeam-channel",
  "fitz-core",
  "parking_lot 0.13.0",
  "rustc-hash",
  "serde",
  "smallvec 2.0.0",
+ "time",
  "tracing",
  "tracing-subscriber",
 ]
@@ -1005,7 +992,6 @@ name = "fitz-queue"
 version = "0.6.0"
 dependencies = [
  "bytes",
- "chrono",
  "cntryl-lexkey",
  "cntryl-midge",
  "crossbeam-channel",
@@ -1030,7 +1016,6 @@ name = "fitz-rpc"
 version = "0.6.0"
 dependencies = [
  "bytes",
- "chrono",
  "crossbeam-channel",
  "fitz-core",
  "parking_lot 0.13.0",
@@ -1038,6 +1023,7 @@ dependencies = [
  "rustc-hash",
  "schemars",
  "serde",
+ "time",
  "tracing",
  "uuid",
 ]
@@ -1047,7 +1033,6 @@ name = "fitz-schedule"
 version = "0.6.0"
 dependencies = [
  "bytes",
- "chrono",
  "cntryl-lexkey",
  "cntryl-midge",
  "cntryl-stress",
@@ -1063,6 +1048,7 @@ dependencies = [
  "serde",
  "serial_test",
  "tempfile",
+ "time",
  "tracing",
  "tracing-subscriber",
 ]
@@ -1505,30 +1491,6 @@ dependencies = [
  "tokio",
  "tower-service",
  "tracing",
-]
-
-[[package]]
-name = "iana-time-zone"
-version = "0.1.65"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e31bc9ad994ba00e440a8aa5c9ef0ec67d5cb5e5cb0cc7f8b744a35b389cc470"
-dependencies = [
- "android_system_properties",
- "core-foundation-sys",
- "iana-time-zone-haiku",
- "js-sys",
- "log",
- "wasm-bindgen",
- "windows-core 0.62.2",
-]
-
-[[package]]
-name = "iana-time-zone-haiku"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
-dependencies = [
- "cc",
 ]
 
 [[package]]
@@ -3000,7 +2962,6 @@ version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ab508826f74a77ca9d5aba6ff19b522583ee3eaf28a19384ff3d0e5835fadf6e"
 dependencies = [
- "chrono",
  "dyn-clone",
  "ref-cast",
  "schemars_derive",

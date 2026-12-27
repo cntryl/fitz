@@ -17,7 +17,6 @@ fitz = { workspace = true, features = ["test-support"] }
 fitz-core = { workspace = true, features = ["bench-support"] }
 async-trait.workspace = true
 bytes.workspace = true
-chrono.workspace = true
 cntryl-midge.workspace = true
 crossbeam-channel.workspace = true
 futures-util.workspace = true

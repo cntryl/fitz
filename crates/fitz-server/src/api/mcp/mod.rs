@@ -9,10 +9,12 @@ use crate::api::admin::auth::AdminPrincipal;
 use crate::api::admin::troubleshooting::kv_resource_timeline;
 use crate::auth::Access;
 use crate::boot::Runtime;
+use fitz_core::runtime::utc::rfc3339;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fmt;
+use time::UtcDateTime;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -777,7 +779,7 @@ fn attach_observation_metadata(value: &mut Value, tool_name: &str, family: Optio
         .expect("MCP read tools return objects")
         .entry("_meta")
         .or_insert_with(|| serde_json::json!({}));
-    metadata["observed_at"] = serde_json::json!(chrono::Utc::now().to_rfc3339());
+    metadata["observed_at"] = serde_json::json!(rfc3339(UtcDateTime::now()));
     metadata["evidence_id"] = serde_json::json!(format!("sha256:{evidence}"));
     metadata["source_updated_at"] = Value::Null;
     if metadata.get("cached_projection").is_none() {

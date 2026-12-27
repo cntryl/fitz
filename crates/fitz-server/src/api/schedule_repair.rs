@@ -7,6 +7,7 @@ use crate::boot::runtime::StorageMode;
 use crate::boot::{BootConfig, BootResult};
 use crate::domains::schedule::{DamagedDefinition, DefinitionReport, Removal, ScheduleRepair};
 use crate::runtime::routing::RouteFamily;
+use fitz_core::runtime::utc::{from_epoch_ms, rfc3339};
 use std::io::Write;
 use std::sync::Arc;
 
@@ -126,8 +127,8 @@ fn describe(definition: &DamagedDefinition) -> String {
     let time = |epoch_ms: u64| {
         i64::try_from(epoch_ms)
             .ok()
-            .and_then(chrono::DateTime::from_timestamp_millis)
-            .map_or_else(|| format!("{epoch_ms} ms"), |time| time.to_rfc3339())
+            .and_then(from_epoch_ms)
+            .map_or_else(|| format!("{epoch_ms} ms"), rfc3339)
     };
     format!(
         "{} (next fire {}, last fire {}, {} executions)",

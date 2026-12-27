@@ -4,8 +4,10 @@ use crate::api::http::Response;
 use crate::boot::Runtime;
 use crate::runtime::routing::RouteFamily;
 use fitz_core::observability::activity::{Activity, Coverage, Cutoff, GROUP_SECONDS};
+use fitz_core::runtime::utc::rfc3339;
 use serde::Serialize;
 use std::collections::BTreeMap;
+use time::UtcDateTime;
 
 #[derive(Serialize)]
 struct ActivityReport {
@@ -25,7 +27,7 @@ pub(super) fn handle(runtime: &Runtime, family: u64) -> Response {
     let family = RouteFamily::try_from(family).expect("validated route family");
     let model = runtime.admin_read_model();
     let cutoff = Cutoff::now();
-    let as_of = chrono::Utc::now() - cutoff.lag();
+    let as_of = UtcDateTime::now() - cutoff.lag();
     let series = |activity: &Activity, names: [&'static str; 2]| {
         let snapshot = activity.snapshot(family, cutoff);
         DomainActivity {
@@ -37,7 +39,7 @@ pub(super) fn handle(runtime: &Runtime, family: u64) -> Response {
     };
     super::json_response(ActivityReport {
         route_family: family.as_u64(),
-        as_of: as_of.to_rfc3339(),
+        as_of: rfc3339(as_of),
         bucket_seconds: GROUP_SECONDS,
         domains: BTreeMap::from([
             ("kv", series(&model.kv.activity, ["writes", "reads"])),
