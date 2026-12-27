@@ -584,13 +584,24 @@ fn prepare_drivers(
     address: SocketAddr,
     maximum: usize,
     drivers: &mut Vec<Driver>,
+    progress: &ProgressHandle,
 ) -> Result<(), BenchFailure> {
     // A lane can open two sockets. Bound pending handshakes during setup.
     for start in (0..maximum).step_by(64) {
         let end = (start + 64).min(maximum);
-        let preparations = shared_bench_runtime().block_on(join_all(
-            (start..end).map(|lane| bounded(Driver::connect(domain, address, lane))),
-        ));
+        let preparations =
+            shared_bench_runtime().block_on(join_all((start..end).map(|lane| async move {
+                let driver = bounded(Driver::connect(domain, address, lane))
+                    .await
+                    .map_err(|mut error| {
+                        error.detail =
+                            format!("{} lane {lane} setup: {}", domain.label(), error.detail);
+                        error
+                    })?;
+                // A verified lane is progress even before the first timed batch.
+                progress.advance();
+                Ok(driver)
+            })));
         let mut failure = None;
         for preparation in preparations {
             match preparation {
@@ -823,17 +834,47 @@ pub(crate) fn run(ctx: &mut StressContext, domain: Domain, tier: u8) -> StressRe
     let loads = loads(domain, tier);
     let maximum = loads.last().copied().expect("nonempty concurrency sweep");
     let mut drivers = Vec::with_capacity(maximum);
-    let result =
-        prepare_drivers(domain, fixture.tcp_addr(), maximum, &mut drivers).and_then(|()| {
-            run_phases(
-                ctx,
-                &mut artifacts,
-                &mut drivers,
-                duration,
-                progress_timeout,
-                loads,
-            )
-        });
+    let result = prepare_drivers(
+        domain,
+        fixture.tcp_addr(),
+        maximum,
+        &mut drivers,
+        &ctx.progress_handle(),
+    )
+    .and_then(|()| {
+        run_phases(
+            ctx,
+            &mut artifacts,
+            &mut drivers,
+            duration,
+            progress_timeout,
+            loads,
+        )
+    });
     let result = close_fixture(drivers, fixture, result, &mut artifacts);
     finalize(&mut artifacts, result)
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn should_replay_history_on_the_last_stream_lab_lane() {
+        use super::{bounded, Domain, Driver, EXTENDED_LOADS};
+        use fitz_e2e::testkit::TestServer;
+
+        // Arrange
+        let server = TestServer::start_with_write_heavy_memory().await.unwrap();
+        let lane = EXTENDED_LOADS.last().unwrap() - 1;
+
+        // Act
+        let mut driver = bounded(Driver::connect(Domain::Stream, server.tcp_addr, lane))
+            .await
+            .unwrap();
+        let replay = bounded(driver.step(1)).await;
+        bounded(driver.close()).await.unwrap();
+        server.shutdown().await.unwrap();
+
+        // Assert
+        assert!(replay.unwrap().is_completed());
+    }
 }

@@ -29,9 +29,6 @@ impl DurableDriver {
         addr: SocketAddr,
         lane: usize,
     ) -> Result<Self, BenchFailure> {
-        if lane >= 64 {
-            return Err(BenchFailure::validation("durable lane must be below 64"));
-        }
         match domain {
             Domain::Queue => queue::QueueDriver::connect(addr, lane)
                 .await
