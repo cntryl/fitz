@@ -2,7 +2,7 @@ use super::{
     BinaryHeap, ExpiringPendingRequest, FxBuildHasher, HashMap, HashSet, Route, RouteFamily,
     RpcCallPhase, RpcCancellationDisposition, RpcCorrelationKey, RpcFastMap,
     RpcPendingCleanupResult, RpcPendingDispatchInfo, RpcPendingErrorDelivery, RpcPendingRequest,
-    RpcQueuedRequest, RpcRegistrationId, RPC_MAX_CANCELLATION_GRACE_DEFERRAL,
+    RpcQueuedRequest, RpcRegistrationId, RpcWorkerKey, RPC_MAX_CANCELLATION_GRACE_DEFERRAL,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
@@ -13,6 +13,9 @@ const EXPIRATION_HEAP_LIVE_ENTRY_MULTIPLIER: usize = 2;
 /// Owns live queued and dispatched requests and their expiration indexes.
 pub(in crate::domain::sink) struct RpcPendingTable {
     pending: RpcFastMap<RpcCorrelationKey, RpcPendingRequest>,
+    /// Cancelled calls whose registration was removed before cleanup. Index
+    /// just these calls so new registrations need no scan of pending work.
+    unregistered: RpcFastMap<RpcWorkerKey, HashSet<RpcCorrelationKey>>,
     worker_invocations: RpcFastMap<RpcCorrelationKey, RpcCorrelationKey>,
     expirations: BinaryHeap<ExpiringPendingRequest>,
     route_counts: RpcFastMap<(RouteFamily, Route), usize>,
@@ -45,6 +48,7 @@ impl RpcPendingTable {
     pub(in crate::domain::sink) fn new() -> Self {
         Self {
             pending: HashMap::with_capacity_and_hasher(256, FxBuildHasher),
+            unregistered: HashMap::with_hasher(FxBuildHasher),
             worker_invocations: HashMap::with_capacity_and_hasher(256, FxBuildHasher),
             expirations: BinaryHeap::with_capacity(256),
             route_counts: HashMap::with_capacity_and_hasher(64, FxBuildHasher),
@@ -632,6 +636,15 @@ impl RpcPendingTable {
         key: &RpcCorrelationKey,
     ) -> Option<RpcPendingRequest> {
         let pending = self.pending.remove(key)?;
+        if pending.phase.awaits_cleanup() && !self.unregistered.is_empty() {
+            let worker = RpcWorkerKey::from_parts(&pending.worker_addr, pending.worker_session_id);
+            if let Some(calls) = self.unregistered.get_mut(&worker) {
+                calls.remove(key);
+                if calls.is_empty() {
+                    self.unregistered.remove(&worker);
+                }
+            }
+        }
         self.worker_invocations.remove(&RpcCorrelationKey {
             family: key.family,
             correlation_id: pending.dispatch_info.worker_correlation_id,
@@ -736,7 +749,8 @@ impl RpcPendingTable {
         &mut self,
         session_id: u64,
     ) -> RpcPendingCleanupResult {
-        let mut cleanup = self.remove_matching(|pending| pending.worker_session_id == session_id);
+        let mut cleanup =
+            self.remove_matching(|_, pending| pending.worker_session_id == session_id);
         // A session that called itself is gone as a caller too.
         let mut own_calls = 0;
         cleanup.disconnect_deliveries.retain(|delivery| {
@@ -748,27 +762,56 @@ impl RpcPendingTable {
         cleanup
     }
 
-    pub(in crate::domain::sink) fn cleanup_registrations(
+    pub(in crate::domain::sink) fn cleanup_registration(
         &mut self,
-        registration_ids: &HashSet<RpcRegistrationId>,
+        worker: RpcWorkerKey,
+        registration_id: RpcRegistrationId,
     ) -> RpcPendingCleanupResult {
         // Unregistering stops future dispatch; it is not a cleanup
         // acknowledgment for execution already canceled by the broker.
-        self.remove_matching(|pending| {
-            !pending.phase.awaits_cleanup()
-                && registration_ids.contains(&pending.dispatch_info.registration_id)
-        })
+        let mut awaiting_cleanup = HashSet::new();
+        let cleanup = self.remove_matching(|key, pending| {
+            if pending.dispatch_info.registration_id != registration_id {
+                return false;
+            }
+            if pending.phase.awaits_cleanup() {
+                awaiting_cleanup.insert(key);
+                return false;
+            }
+            true
+        });
+        if !awaiting_cleanup.is_empty() {
+            self.unregistered.insert(worker, awaiting_cleanup);
+        }
+        cleanup
+    }
+
+    /// Transfer only outstanding cleanup slots to a new registration of the
+    /// same session and pattern. Keep the original invocation identities.
+    pub(super) fn restore_cleanup_credit(
+        &mut self,
+        worker: &RpcWorkerKey,
+        registration_id: RpcRegistrationId,
+    ) -> usize {
+        let Some(calls) = self.unregistered.remove(worker) else {
+            return 0;
+        };
+        for key in &calls {
+            let pending = self.pending.get_mut(key).expect("indexed cleanup call");
+            pending.dispatch_info.registration_id = registration_id;
+        }
+        calls.len()
     }
 
     /// Removes the selected calls and lists the callers that still need an answer.
     fn remove_matching(
         &mut self,
-        selected: impl Fn(&RpcPendingRequest) -> bool,
+        mut selected: impl FnMut(RpcCorrelationKey, &RpcPendingRequest) -> bool,
     ) -> RpcPendingCleanupResult {
         let keys: Vec<_> = self
             .pending
             .iter()
-            .filter_map(|(key, pending)| selected(pending).then_some(*key))
+            .filter_map(|(key, pending)| selected(*key, pending).then_some(*key))
             .collect();
         let mut disconnect_deliveries = Vec::new();
         let mut routes = Vec::new();

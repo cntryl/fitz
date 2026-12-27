@@ -26,7 +26,7 @@ impl ScheduleDomain {
             .expect("Schedule family test inspection reply");
     }
 
-    fn read_family_for_tests<T: Send + 'static>(
+    pub(super) fn read_family_for_tests<T: Send + 'static>(
         &self,
         family: RouteFamily,
         read: impl FnOnce(&mut ScheduleFamilyState) -> T + Send + 'static,

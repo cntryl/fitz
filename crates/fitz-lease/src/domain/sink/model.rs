@@ -193,7 +193,9 @@ pub(super) struct LeaseListSnapshot {
     pub(super) pattern_route: String,
     /// Only the not-yet-served remainder; see struct docs.
     pub(super) items: Vec<crate::domain::protocol::LeaseListItem>,
-    /// Encoded byte cost of `items`, maintained as pages are drained so
+    /// A continuation can still be restored until its reply is accepted.
+    pub(super) items_in_delivery: usize,
+    /// Encoded byte cost of the remaining items and any continuation in delivery, so
     /// admission can enforce global and per-session memory ceilings without
     /// repeatedly walking every retained item.
     pub(super) retained_bytes: usize,

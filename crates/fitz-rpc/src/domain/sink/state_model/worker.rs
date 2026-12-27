@@ -180,6 +180,13 @@ impl RpcWorker {
         self.credit.is_available()
     }
 
+    /// A replacement can have a lower limit than the slots still held by
+    /// cancelled calls. Dispatch waits for enough of them to finish.
+    pub(super) fn restore_cleanup_slots(&mut self, held: usize) {
+        debug_assert_eq!(self.credit.in_flight, 0);
+        self.credit.in_flight = held;
+    }
+
     /// Reserves one dispatch slot; callers must release it on every terminal path.
     pub(in crate::domain::sink) fn claim_slot(&mut self) {
         self.credit.claim();
