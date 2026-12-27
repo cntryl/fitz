@@ -98,7 +98,14 @@ impl ScheduleDomainRuntime<'_> {
             if actor.reconcile_unknown_commit().is_err() {
                 return plan;
             }
-            actor.claim_due_fires();
+            let before = actor.unknown_commit_generation();
+            let claimed = actor.claim_due_fires().len();
+            if actor.unknown_commit_generation() != before {
+                self.core.activity.interrupt();
+            }
+            if claimed > 0 {
+                self.core.activity.record(claimed as u64, 0);
+            }
             if actor.reload_failed() {
                 return plan;
             }
@@ -229,8 +236,10 @@ impl ScheduleDomainRuntime<'_> {
         let ack_batch = &ack_candidates[..ack_candidates
             .len()
             .min(crate::domain::actor::MAX_PENDING_FIRE_ACKS_PER_SCAN)];
+        let before = actor.unknown_commit_generation();
         match actor.ack_pending_fire_claims(ack_batch) {
             Ok((acked, acknowledged_at_ms)) if acked > 0 => {
+                self.core.activity.record(0, acked as u64);
                 for pending_key in ack_batch {
                     tracked.insert(pending_key.clone(), PendingFireState::Acknowledged);
                 }
@@ -243,6 +252,9 @@ impl ScheduleDomainRuntime<'_> {
                 false
             }
             Err(error) => {
+                if actor.unknown_commit_generation() != before {
+                    self.core.activity.interrupt();
+                }
                 self.core.ack_failures = self.core.ack_failures.saturating_add(1);
                 tracing::warn!(
                     route_family = family.as_u64(),

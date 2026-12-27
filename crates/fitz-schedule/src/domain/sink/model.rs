@@ -177,6 +177,7 @@ impl ScheduleSubscriptionSet {
 }
 
 pub(super) struct ScheduleFamilyState {
+    pub(super) activity: fitz_core::observability::activity::Writer,
     pub(super) route_family: fitz_core::runtime::routing::RouteFamily,
     pub(super) store: crate::domain::ScheduleStore,
     pub(super) actor: Option<crate::domain::ScheduleActor>,

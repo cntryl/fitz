@@ -99,6 +99,7 @@ impl StreamFamilyState {
     /// [`Self::count_committed_events`] is still to come.
     pub(super) fn recount_after_failed_commit(&mut self, error: &str) {
         if commit_outcome_is_unknown(error) {
+            self.activity.interrupt();
             self.recount();
         }
     }

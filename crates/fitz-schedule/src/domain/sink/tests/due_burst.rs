@@ -37,6 +37,7 @@ impl MailboxSink for Client {
 /// A family with `BURST` due schedules, and sessions that each watch all of
 /// them. The clock moves only when a test moves it.
 struct Harness {
+    admin: Arc<crate::control::admin::AdminReadModel>,
     sink: ScheduleDomain,
     store: ScheduleStore,
     router: Arc<Router>,
@@ -102,14 +103,12 @@ impl Harness {
             );
             clients.push(client);
         }
-        let sink = ScheduleDomain::new(
-            store.clone(),
-            router.clone(),
-            crate::control::admin::AdminReadModel::new(),
-        );
+        let admin = crate::control::admin::AdminReadModel::new();
+        let sink = ScheduleDomain::new(store.clone(), router.clone(), admin.clone());
         sink.insert_actor_for_tests(family(), actor);
         sink.insert_subscriptions_for_tests(family(), subscriptions);
         Self {
+            admin,
             sink,
             store,
             router,
@@ -233,6 +232,41 @@ fn client_address(session_id: u64) -> RouteAddress {
         family(),
         Route::new(format!("inbox://session/{session_id}")),
     )
+}
+
+#[test]
+fn should_count_each_occurrence_once_per_stage_in_family_activity() {
+    // Arrange
+    let harness = Harness::new();
+
+    // Act
+    harness.sink.scan_due_schedules();
+    harness.receive(BURST);
+    let _ = harness.sink.actor_pending_fire_count_for_tests(family());
+
+    // Assert
+    assert_eq!(
+        fitz_core::testkit::observed_activity(&harness.admin.activity, family()),
+        Some([BURST as u64, BURST as u64])
+    );
+}
+
+#[test]
+fn should_mark_activity_incomplete_if_the_store_loses_a_claim_response() {
+    // Arrange
+    let harness = Harness::new();
+    harness
+        .store
+        .report_unknown_after_next_applied_commit_for_tests();
+
+    // Act
+    harness.tick();
+
+    // Assert
+    assert_eq!(
+        fitz_core::testkit::observed_activity(&harness.admin.activity, family()),
+        None
+    );
 }
 
 #[test]

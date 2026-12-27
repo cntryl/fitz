@@ -239,9 +239,19 @@ impl KvFamilyRuntime<'_> {
         result: Result<(), KvError>,
     ) -> Result<(), DeliveryError> {
         let session_id = reply.meta.session_id;
+        if result.is_ok() && commit.mutation_count > 0 {
+            if let Some(activity) = &self.core.activity {
+                activity.record(commit.mutation_count, 0);
+            }
+        }
         let resource = self.forget_transaction(session_id, tx_id);
         self.repair_inventory_after_operation(session_id);
         let response = if let Err(error) = result.map_err(KvError::aborted) {
+            if matches!(&error, KvError::OutcomeUnknown(_)) {
+                if let Some(activity) = &self.core.activity {
+                    activity.interrupt();
+                }
+            }
             self.counter_inc("fitz_kv_commits_failed_total");
             self.close_scope_if_unsettled(&error, KvDropScope::of_resource(&commit.scope));
             KvResponse::Error { error }

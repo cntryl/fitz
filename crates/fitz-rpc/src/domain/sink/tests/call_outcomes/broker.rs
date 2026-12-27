@@ -39,6 +39,7 @@ pub(super) struct Totals {
 
 /// One route with at most one worker, and one caller.
 pub(super) struct Broker {
+    pub(super) admin: Arc<crate::control::admin::AdminReadModel>,
     pub(super) sink: RpcDomain,
     pub(super) metrics: MetricsCollector,
     pub(super) route: Route,
@@ -58,7 +59,7 @@ impl Broker {
         // The other family keeps the broker running when this one fails.
         let families = [family(), RouteFamily::new(2)];
         let admin = crate::control::admin::AdminReadModel::new();
-        let sink = RpcDomain::new_with_families(router.clone(), admin, &families)
+        let sink = RpcDomain::new_with_families(router.clone(), admin.clone(), &families)
             .with_route_pending_capacity(waiting_calls)
             .with_metrics(metrics.clone());
         let caller = Arc::new(Inbox::default());
@@ -66,6 +67,7 @@ impl Broker {
         router.register(session_inbox_address(family(), CALLER), caller.clone());
         router.register(session_inbox_address(family(), WORKER), worker.clone());
         Self {
+            admin,
             sink,
             metrics,
             route: Route::new("rpc://acme/work/jobs/run"),

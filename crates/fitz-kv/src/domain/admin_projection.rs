@@ -103,7 +103,7 @@ impl KvLatencyState {
 /// synchronized in production by replaying runtime updates.
 /// Projection failure must never affect domain correctness.
 pub(crate) struct KvAdminProjection {
-    read_model: Arc<AdminReadModel>,
+    pub(super) read_model: Arc<AdminReadModel>,
     #[cfg(test)]
     dirty: AtomicBool,
     latencies: Mutex<KvLatencyState>,

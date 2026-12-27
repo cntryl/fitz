@@ -204,6 +204,9 @@ impl QueueActor {
         );
 
         self.enqueue_success_window.record(now_epoch_ms, 1);
+        if let Some(activity) = &self.activity {
+            activity.record(1, 0);
+        }
 
         QueueResponse::Sent { id }
     }
@@ -308,8 +311,11 @@ impl QueueActor {
             self.index_meta_written = true;
         }
 
-        self.enqueue_success_window
-            .record(now_epoch_ms, Self::usize_to_u64(plan.ids.len()));
+        let count = Self::usize_to_u64(plan.ids.len());
+        self.enqueue_success_window.record(now_epoch_ms, count);
+        if let Some(activity) = &self.activity {
+            activity.record(count, 0);
+        }
 
         QueueResponse::SentBatch { ids: plan.ids }
     }

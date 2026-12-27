@@ -252,6 +252,7 @@ pub(super) struct LeaseAcquireRequest {
 /// releases session-owned state, restart clears ownership and waiters, and
 /// fencing tokens reset with the process.
 pub(super) struct LeaseFamilyState {
+    pub(super) activity: fitz_core::observability::activity::Writer,
     pub(super) route_family: fitz_core::runtime::routing::RouteFamily,
     pub(super) leases: HeldLeases,
     /// Keys whose global lease slot survives the handoff from one holder to

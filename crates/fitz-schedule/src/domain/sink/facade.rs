@@ -31,6 +31,7 @@ impl ScheduleFamilyState {
             });
         }
         Self {
+            activity: config.admin_read_model.activity.register(route_family),
             route_family,
             store: config.store.for_family(),
             actor: None,
@@ -136,6 +137,7 @@ impl ScheduleDomain {
                 let mut runtime = ScheduleDomainRuntime { core: state };
                 let received = catch_unwind(AssertUnwindSafe(|| runtime.receive(command)));
                 if let Err(panic) = received {
+                    runtime.core.activity.stop();
                     // The pool keeps a failed family's state but never uses it.
                     runtime.withdraw_failed_family();
                     resume_unwind(panic);

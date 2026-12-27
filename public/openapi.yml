@@ -240,6 +240,33 @@ paths:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
+  /api/v1/{family}/activity:
+    get:
+      tags: [Stats]
+      summary: Get the last 30 minutes of domain activity for one route family
+      operationId: getFamilyActivity
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/FamilyPath"
+      responses:
+        "200":
+          description: Activity for the selected numeric route family
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FamilyActivity"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
   /api/v1/{family}/stats:
     get:
       tags: [Stats]
@@ -4809,6 +4836,161 @@ components:
           $ref: "#/components/schemas/ResourceComparisonDelta"
         summary:
           type: string
+
+    FamilyActivity:
+      type: object
+      description: >-
+        Counts across all resources in one route family, in six consecutive
+        five-minute intervals ending at as_of, oldest first. Each interval
+        includes its start and excludes its end. A null interval has incomplete
+        coverage. History starts when the domain family starts and is held in
+        memory for the current broker run.
+      required: [route_family, as_of, bucket_seconds, domains]
+      properties:
+        route_family: { type: integer, x-format: int64 }
+        as_of: { type: string, format: date-time }
+        bucket_seconds: { type: integer, enum: [300] }
+        domains:
+          type: object
+          required: [stream, queue, rpc, kv, notice, lease, schedule]
+          properties:
+            stream:
+              $ref: "#/components/schemas/StreamActivity"
+            queue:
+              $ref: "#/components/schemas/QueueActivity"
+            rpc:
+              $ref: "#/components/schemas/RpcActivity"
+            kv:
+              $ref: "#/components/schemas/KvActivity"
+            notice:
+              $ref: "#/components/schemas/NoticeActivity"
+            lease:
+              $ref: "#/components/schemas/LeaseActivity"
+            schedule:
+              $ref: "#/components/schemas/ScheduleActivity"
+
+    ActivityCoverage:
+      type: string
+      enum: [complete, warming_up, interrupted, unavailable]
+
+    StreamActivity:
+      type: object
+      required: [coverage, buckets]
+      properties:
+        coverage:
+          $ref: "#/components/schemas/ActivityCoverage"
+        buckets:
+          type: array
+          minItems: 6
+          maxItems: 6
+          items:
+            type: [object, "null"]
+            required: [written, read]
+            properties:
+              written: { type: integer, minimum: 0, x-format: int64 }
+              read: { type: integer, minimum: 0, x-format: int64 }
+
+    QueueActivity:
+      type: object
+      required: [coverage, buckets]
+      properties:
+        coverage:
+          $ref: "#/components/schemas/ActivityCoverage"
+        buckets:
+          type: array
+          minItems: 6
+          maxItems: 6
+          items:
+            type: [object, "null"]
+            required: [enqueued, completed]
+            properties:
+              enqueued: { type: integer, minimum: 0, x-format: int64 }
+              completed: { type: integer, minimum: 0, x-format: int64 }
+
+    RpcActivity:
+      type: object
+      required: [coverage, buckets]
+      properties:
+        coverage:
+          $ref: "#/components/schemas/ActivityCoverage"
+        buckets:
+          type: array
+          minItems: 6
+          maxItems: 6
+          items:
+            type: [object, "null"]
+            required: [accepted, completed]
+            properties:
+              accepted: { type: integer, minimum: 0, x-format: int64 }
+              completed: { type: integer, minimum: 0, x-format: int64 }
+
+    KvActivity:
+      type: object
+      required: [coverage, buckets]
+      properties:
+        coverage:
+          $ref: "#/components/schemas/ActivityCoverage"
+        buckets:
+          type: array
+          minItems: 6
+          maxItems: 6
+          items:
+            type: [object, "null"]
+            required: [writes, reads]
+            properties:
+              writes: { type: integer, minimum: 0, x-format: int64 }
+              reads: { type: integer, minimum: 0, x-format: int64 }
+
+    NoticeActivity:
+      type: object
+      required: [coverage, buckets]
+      properties:
+        coverage:
+          $ref: "#/components/schemas/ActivityCoverage"
+        buckets:
+          type: array
+          minItems: 6
+          maxItems: 6
+          items:
+            type: [object, "null"]
+            required: [published, fanout]
+            properties:
+              published: { type: integer, minimum: 0, x-format: int64 }
+              fanout: { type: integer, minimum: 0, x-format: int64 }
+
+    LeaseActivity:
+      type: object
+      required: [coverage, buckets]
+      properties:
+        coverage:
+          $ref: "#/components/schemas/ActivityCoverage"
+        buckets:
+          type: array
+          minItems: 6
+          maxItems: 6
+          items:
+            type: [object, "null"]
+            required: [acquired, released]
+            properties:
+              acquired: { type: integer, minimum: 0, x-format: int64 }
+              released: { type: integer, minimum: 0, x-format: int64 }
+
+    ScheduleActivity:
+      type: object
+      required: [coverage, buckets]
+      properties:
+        coverage:
+          $ref: "#/components/schemas/ActivityCoverage"
+        buckets:
+          type: array
+          minItems: 6
+          maxItems: 6
+          items:
+            type: [object, "null"]
+            required: [claimed, confirmed]
+            properties:
+              claimed: { type: integer, minimum: 0, x-format: int64 }
+              confirmed: { type: integer, minimum: 0, x-format: int64 }
 
     GlobalStats:
       type: object

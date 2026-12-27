@@ -214,6 +214,18 @@ fn lease_key(family: RouteFamily, route: &str) -> LeaseKey {
 }
 
 fn lease_response_payloads(prepared: bool, frames: &[(u16, Bytes)]) -> Vec<Bytes> {
+    run_lease_frames(
+        prepared,
+        frames,
+        crate::control::admin::AdminReadModel::new(),
+    )
+}
+
+fn run_lease_frames(
+    prepared: bool,
+    frames: &[(u16, Bytes)],
+    admin_read_model: Arc<crate::control::admin::AdminReadModel>,
+) -> Vec<Bytes> {
     let family = RouteFamily::new(1);
     let session_id = 7;
     let lease_route = "lease://acme/locks/resource";
@@ -222,7 +234,6 @@ fn lease_response_payloads(prepared: bool, frames: &[(u16, Bytes)]) -> Vec<Bytes
     let subscriber_mailbox = Arc::new(Mailbox::new(8));
     let router = Arc::new(Router::new());
     router.register(subscriber_address.clone(), subscriber_mailbox.clone());
-    let admin_read_model = crate::control::admin::AdminReadModel::new();
     let sink = LeaseDomain::new(router, admin_read_model);
     let mut responses = Vec::new();
 
@@ -431,6 +442,31 @@ fn should_keep_lease_family_responsive_after_wire_ttl_rejections() {
         crate::wire::error_codes::lease::ERR_BAD_REQUEST
     );
     assert_eq!(responses[3][0], 0);
+}
+
+#[test]
+fn should_exclude_repeated_operations_from_lease_family_activity() {
+    // Arrange
+    use crate::wire::lease_codec::msg_type::{ACQUIRE, RELEASE};
+    let admin = crate::control::admin::AdminReadModel::new();
+    let route = "lease://acme/locks/resource";
+    let acquire = encode_lease_acquire(route, "owner", 30);
+    let release = encode_lease_release(route, "owner", 1);
+    let frames = [
+        (ACQUIRE, acquire.clone()),
+        (ACQUIRE, acquire),
+        (RELEASE, release.clone()),
+        (RELEASE, release),
+    ];
+
+    // Act
+    run_lease_frames(true, &frames, admin.clone());
+
+    // Assert
+    assert_eq!(
+        fitz_core::testkit::observed_activity(&admin.activity, RouteFamily::new(1)),
+        Some([1, 1])
+    );
 }
 
 #[test]

@@ -44,6 +44,7 @@ impl KvTransactionRow {
 /// Open KV transactions as admins see them.
 #[derive(Default)]
 pub struct AdminReadModel {
+    pub activity: fitz_core::observability::activity::Activity,
     transactions: RwLock<BTreeMap<KvTransactionKey, KvTransactionRow>>,
 }
 

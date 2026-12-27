@@ -71,6 +71,117 @@
   gap: var(--ak-space-2, 0.5rem);
 }
 
+.domain-activity {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ak-space-2, 0.5rem);
+}
+
+.activity-window {
+  display: none;
+  gap: var(--ak-space-2, 0.5rem);
+}
+
+.activity-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: var(--ak-font-size-sm, 0.875rem);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-table th,
+.activity-table td {
+  padding: var(--ak-space-2, 0.5rem);
+  text-align: start;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--ak-color-border);
+}
+
+.activity-table thead th {
+  color: var(--ak-color-text-muted);
+  font-size: var(--ak-font-size-xs, 0.75rem);
+  font-weight: 600;
+}
+
+.activity-table thead th:last-child {
+  width: 22%;
+}
+
+.activity-table [data-current] {
+  text-align: end;
+}
+
+.activity-table th button {
+  padding-inline: var(--ak-space-1, 0.25rem);
+  font-weight: 650;
+}
+
+.activity-table tr[data-selected="yes"],
+.activity-window [aria-pressed="true"] {
+  background: color-mix(in srgb, var(--ak-color-accent) 9%, var(--ak-color-surface));
+}
+
+.activity-table tr[data-selected="yes"] th {
+  box-shadow: inset 3px 0 var(--ak-color-accent);
+}
+
+.activity-pair > span {
+  display: block;
+}
+
+.activity-pair[data-current] {
+  font-weight: 600;
+}
+
+.activity-coverage,
+.activity-health {
+  font-size: var(--ak-font-size-xs, 0.75rem);
+  color: var(--ak-color-text-muted);
+}
+
+.activity-health[data-tone="danger"] {
+  color: var(--ak-color-danger);
+}
+
+.activity-health[data-tone="warning"] {
+  color: var(--ak-color-warning);
+}
+
+.domain-activity > .overview-action-link {
+  justify-self: end;
+}
+
+.activity-chart [data-slot="plot-data-table"] :is(th, td) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 40rem) {
+  .activity-window {
+    display: flex;
+  }
+
+  .activity-table [data-current="no"] {
+    display: none;
+  }
+
+  .activity-table th,
+  .activity-table td {
+    padding-inline: var(--ak-space-1, 0.25rem);
+    font-size: var(--ak-font-size-xs, 0.75rem);
+  }
+
+  .activity-table thead th:last-child {
+    width: 28%;
+  }
+
+  .activity-table th button {
+    font-size: inherit;
+  }
+}
+
 .overview-empty-state {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

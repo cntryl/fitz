@@ -80,6 +80,7 @@ impl KvActiveTransactions {
 }
 
 pub(super) struct KvFamilyState {
+    pub(super) activity: Option<fitz_core::observability::activity::Writer>,
     pub(super) store: crate::domain::store::KvStore,
     pub(super) actors: HashMap<u64, crate::domain::KvActor>,
     pub(super) resource_locks: HashMap<KvResourceLockKey, KvResourceLockOwner>,

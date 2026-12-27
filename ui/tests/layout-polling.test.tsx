@@ -3,6 +3,7 @@ import { cleanupApp, createSPA } from "@askrjs/askr/boot";
 import { createInvalidationRecorder } from "@askrjs/askr/testing";
 import { createRouteRegistry, route } from "@askrjs/askr/router";
 import { SYSTEM_OVERVIEW_KEY } from "@/features/system/system-query";
+import { ACTIVITY_KEY } from "@/features/overview/activity-query";
 import { MESSAGING_TOPOLOGY_KEY } from "@/features/topology/topology-query";
 import RootLayout from "@/pages/_layout";
 import { appConfig } from "@/shared/config";
@@ -69,6 +70,10 @@ describe("root layout dashboard polling", () => {
         {
           markPendingWrite: false,
           prefix: SYSTEM_OVERVIEW_KEY,
+        },
+        {
+          markPendingWrite: false,
+          prefix: ACTIVITY_KEY,
         },
       ]);
     } finally {

@@ -344,6 +344,30 @@ fn should_track_notice_publish_activity_given_matching_publish() {
 }
 
 #[test]
+fn should_count_only_accepted_handoffs_in_notice_family_activity() {
+    use super::fixture::{wait_until, Fixture, ROUTE};
+    use fitz_core::testkit::observed_activity;
+
+    // Arrange
+    let fixture = Fixture::new();
+    let _ = fixture.subscribe(7, ROUTE);
+    let _ = fixture.subscribe(8, ROUTE);
+    let _ = fixture.subscribe(9, ROUTE);
+    fixture.connect(9, Arc::new(FailingSink));
+    fixture.publish("notice://acme/app/empty", b"empty");
+
+    // Act
+    fixture.publish(ROUTE, b"event");
+    wait_until("one failed handoff", || fixture.dropped() == 1);
+
+    // Assert
+    assert_eq!(
+        observed_activity(&fixture.admin.activity, fixture.family),
+        Some([2, 2])
+    );
+}
+
+#[test]
 fn should_track_one_notice_publish_given_multiple_subscribers_on_same_pattern() {
     // Arrange
     let family = RouteFamily::new(1);

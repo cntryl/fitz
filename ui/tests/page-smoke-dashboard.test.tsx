@@ -12,6 +12,8 @@ import {
   topologyOverview,
 } from "./page-smoke/fixtures";
 import { healthyDiagnostics } from "./fixtures/topology";
+import { familyActivity } from "../dev/mock-api/activity";
+import { mapActivity } from "@/features/overview/activity-model";
 
 const mocks = pageSmokeMocks();
 
@@ -90,7 +92,54 @@ describe("admin page smoke tests", () => {
     expect(titles).not.toContain("Queue blocked");
     expect(root.querySelector(".domain-header [role='status']")).toBeNull();
   });
+});
 
+describe("admin page smoke tests: domain activity", () => {
+  it("shows the selected family's activity immediately and switches charts by domain", async () => {
+    const { default: Home } = await import("@/pages/app/home");
+    mocks.queryStates.activity = mockQuery(mapActivity(familyActivity(7)), queryOptions());
+
+    const root = await mountRoute("/admin/7", "/admin/{family}", Home);
+    const section = root.querySelector('[aria-label="Domain activity"]');
+    expect(section?.textContent).toContain("11,990");
+    expect(section?.textContent).toContain("15,250");
+    expect(section?.querySelector('[role="group"][aria-label="Stream activity"]')).toBeTruthy();
+    const queue = Array.from(section?.querySelectorAll("button") ?? []).find(
+      (button) => button.textContent === "Queue",
+    );
+    queue?.click();
+    flush();
+    expect(section?.querySelector('[role="group"][aria-label="Queue activity"]')).toBeTruthy();
+    expect(section?.querySelector('a[href="/admin/7/queue"]')).toBeTruthy();
+  });
+
+  it("keeps activity visible with unknown health when both health sources fail", async () => {
+    const { default: Home } = await import("@/pages/app/home");
+    mocks.queryStates.activity = mockQuery(mapActivity(familyActivity(7)), queryOptions());
+    mocks.queryStates.topology = mockQuery.error(new Error("offline"), undefined, queryOptions());
+    mocks.queryStates.system = mockQuery.error(new Error("offline"), undefined, queryOptions());
+
+    const root = await mountRoute("/admin/7", "/admin/{family}", Home);
+
+    expect(root.textContent).toContain("Unable to load overview");
+    const section = root.querySelector('[aria-label="Domain activity"]');
+    expect(section?.textContent).toContain("11,990");
+    expect(section?.textContent).toContain("Unknown");
+    expect(section?.textContent).not.toContain("No active issues");
+  });
+
+  it("keeps the issue list and health trends when activity is unavailable", async () => {
+    const { default: Home } = await import("@/pages/app/home");
+    mocks.queryStates.activity = mockQuery.error(new Error("Unavailable"), queryOptions());
+
+    const root = await mountRoute("/admin/1", "/admin/{family}", Home);
+    expect(root.textContent).toContain("Activity unavailable");
+    expect(root.querySelector('[aria-label="Actionable issues"]')).toBeTruthy();
+    expect(root.querySelector('[aria-label="Health trends"]')).toBeTruthy();
+  });
+});
+
+describe("admin page smoke tests: overview status", () => {
   it("renders the overview without redundant domain cards", async () => {
     const { default: Home } = await import("@/pages/app/home");
 

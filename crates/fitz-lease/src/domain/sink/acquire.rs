@@ -68,6 +68,8 @@ impl LeaseFamilyRuntime<'_> {
     ) {
         if !delivered {
             self.rollback_undeliverable_acquire(key, meta.session_id, response);
+        } else if matches!(response, LeaseResponse::Acquired { .. }) {
+            self.core.activity.record(1, 0);
         } else if let LeaseResponse::Queued { fencing_token } = response {
             let request = self.core.last_answer.hold(envelope, meta);
             self.core
@@ -371,7 +373,12 @@ impl LeaseFamilyRuntime<'_> {
 
         match authorize_owned_lease(self.core.leases.get(key), owner_id, fencing_token, now) {
             LeaseAuthorization::Missing => LeaseResponse::Released,
-            LeaseAuthorization::Expired | LeaseAuthorization::Authorized => {
+            LeaseAuthorization::Authorized => {
+                self.core.activity.record(0, 1);
+                self.end_lease(key, now);
+                LeaseResponse::Released
+            }
+            LeaseAuthorization::Expired => {
                 self.end_lease(key, now);
                 LeaseResponse::Released
             }

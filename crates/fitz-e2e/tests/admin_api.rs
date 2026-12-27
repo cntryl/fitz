@@ -1,6 +1,7 @@
 //! Integration tests for the admin REST API.
 
 mod admin_api {
+    mod activity;
     mod auth_startup;
     mod common;
     mod domain_inventory;

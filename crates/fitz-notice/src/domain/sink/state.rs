@@ -23,6 +23,7 @@ pub(super) struct NoticeDomainConfig {
 
 /// Mutable Notice state owned exclusively by one family worker.
 pub(super) struct NoticeFamilyState {
+    pub(super) activity: fitz_core::observability::activity::Writer,
     pub(super) family: RouteFamily,
     pub(super) families: HashMap<RouteFamily, RoutedSubscriptionSet<NoticeSubscription>>,
     /// Every pattern with a live subscriber.
@@ -41,6 +42,7 @@ pub(super) struct NoticeFamilyState {
 impl NoticeFamilyState {
     pub(super) fn new(family: RouteFamily, config: &NoticeDomainConfig) -> Self {
         Self {
+            activity: config.admin_read_model.activity.register(family),
             family,
             families: HashMap::new(),
             routes: HashMap::with_capacity(64),

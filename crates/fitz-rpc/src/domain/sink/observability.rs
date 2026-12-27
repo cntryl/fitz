@@ -64,6 +64,9 @@ impl RpcFamilyRuntime<'_> {
     /// Everything that ends a call goes through here exactly once. A worker can
     /// hold the slot of an ended call for longer; freeing it counts nothing.
     pub(super) fn count_call_end(&mut self, end: RpcCallEnd) {
+        if matches!(end, RpcCallEnd::Answered { .. }) {
+            self.core.activity.record(0, 1);
+        }
         let Some(metrics) = &self.core.metrics else {
             return;
         };
@@ -97,6 +100,7 @@ impl RpcFamilyRuntime<'_> {
             return;
         }
         if envelope.try_claim_reply() {
+            self.core.activity.record(1, 0);
             self.count_request();
         } else {
             let key = RpcCorrelationKey {

@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub(super) struct QueueActorRegistry {
+    pub(super) activity: Option<fitz_core::observability::activity::Writer>,
     max_attempts: Option<std::num::NonZeroU32>,
     retention: crate::domain::retention::QueueRetention,
     /// Boxed, because a map keeps the room for the most entries it ever had.
@@ -60,8 +61,10 @@ impl QueueActorRegistry {
         max_attempts: Option<std::num::NonZeroU32>,
         retention: crate::domain::retention::QueueRetention,
         stored: impl Iterator<Item = (QueueKey, StoredQueueSummary)>,
+        activity: fitz_core::observability::activity::Writer,
     ) -> Self {
         let mut registry = Self {
+            activity: Some(activity),
             max_attempts,
             retention,
             ..Self::default()
@@ -243,7 +246,8 @@ impl QueueActorRegistry {
     }
 
     /// Replace the summary of a queue by its actor.
-    fn insert(&mut self, key: &QueueKey, actor: QueueActor) {
+    fn insert(&mut self, key: &QueueKey, mut actor: QueueActor) {
+        actor.activity.clone_from(&self.activity);
         let (key, announced, listing, previous) = match self.stored.remove_entry(key) {
             Some((key, stored)) => {
                 self.stored_ages.remove(&stored.summary);

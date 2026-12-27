@@ -48,7 +48,12 @@ impl QueueFamilyState {
             store: config.family_stores[&family.id()].clone(),
 
             dedup_store: config.dedup_store.clone(),
-            actor_registry: QueueActorRegistry::new(config.max_attempts, config.retention, stored),
+            actor_registry: QueueActorRegistry::new(
+                config.max_attempts,
+                config.retention,
+                stored,
+                config.projection.read_model.activity.register(family),
+            ),
             max_empty_actors: super::model::QUEUE_MAX_EMPTY_ACTORS,
             reservation_book: ReservationBook::new(config.inventory_error.clone()),
             families: HashMap::new(),
@@ -273,6 +278,9 @@ impl QueueDomain {
             |actor, _, _, command| {
                 let received = catch_unwind(AssertUnwindSafe(|| actor.receive_command(command)));
                 if let Err(panic) = received {
+                    if let Some(activity) = &actor.core.actor_registry.activity {
+                        activity.stop();
+                    }
                     // The pool keeps a failed family's state but never uses it.
                     actor.core.withdraw_failed_family();
                     resume_unwind(panic);

@@ -21,6 +21,7 @@ fn to_infos<'a>(rows: impl IntoIterator<Item = &'a LeaseRow>) -> Vec<LeaseInfo> 
 /// them after unlocking, so a large read does not hold up lease operations.
 #[derive(Default)]
 pub struct AdminReadModel {
+    pub activity: fitz_core::observability::activity::Activity,
     leases: RwLock<BTreeMap<LeaseKey, Arc<LeaseRecord>>>,
     lease_waiter_counts: RwLock<BTreeMap<u64, usize>>,
 }

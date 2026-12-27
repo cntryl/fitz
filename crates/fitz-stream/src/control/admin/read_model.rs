@@ -19,6 +19,7 @@ fn collect_slice_matches<T: Clone + FamilyRow>(
 
 #[derive(Default)]
 pub struct AdminReadModel {
+    pub activity: fitz_core::observability::activity::Activity,
     streams: RwLock<FamilyRows<StreamInfo>>,
     /// Families whose streams the sample does not hold in full.
     partial_families: RwLock<BTreeSet<u64>>,

@@ -12,8 +12,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 impl KvFamilyState {
-    fn new(config: &KvDomainConfig) -> Self {
+    fn new(config: &KvDomainConfig, family: Option<RouteFamily>) -> Self {
         Self {
+            activity: family.map(|family| config.projection.read_model.activity.register(family)),
             store: config.store.clone(),
             actors: HashMap::new(),
             resource_locks: HashMap::new(),
@@ -40,7 +41,7 @@ impl KvFamilyState {
 
 impl KvDomain {
     pub(super) fn admin_core(&self) -> KvFamilyState {
-        KvFamilyState::new(&self.config)
+        KvFamilyState::new(&self.config, None)
     }
 
     #[must_use]
@@ -115,11 +116,14 @@ impl KvDomain {
         fitz_core::runtime::FamilyActorPoolRuntime::spawn_with_family_failed_metric(
             pool,
             active,
-            move |_family| KvFamilyState::new(&config),
+            move |family| KvFamilyState::new(&config, Some(family)),
             |state, _, _, command| {
                 let mut runtime = KvFamilyRuntime { core: state };
                 let received = catch_unwind(AssertUnwindSafe(|| runtime.receive(command)));
                 if let Err(panic) = received {
+                    if let Some(activity) = &runtime.core.activity {
+                        activity.stop();
+                    }
                     // The pool keeps a failed family's state but never uses it.
                     runtime.abandon();
                     resume_unwind(panic);

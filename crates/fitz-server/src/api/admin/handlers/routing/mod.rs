@@ -302,6 +302,16 @@ where
                 Ok(scope) => scope,
                 Err(response) => return Ok(*response),
             };
+            if segments[3] == "activity" {
+                let family = match require_concrete_route_family(scope, req.uri(), &principal) {
+                    Ok(family) => family,
+                    Err(response) => return Ok(*response),
+                };
+                return run_bounded_admin_observation(runtime, move |runtime| {
+                    super::super::activity::handle(&runtime, family)
+                })
+                .await;
+            }
             match scope {
                 AdminFamilyScope::All => match segments[3] {
                     "sessions" => {

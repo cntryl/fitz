@@ -25,8 +25,7 @@ impl NoticeFamilyState {
         trace_context: Option<&bytes::Bytes>,
     ) -> PublishOutcome {
         let Some(state) = self.families.get(&family_id) else {
-            self.admin_read_model
-                .record_publish(family_id.as_u64(), Instant::now());
+            self.record_publish(family_id, Instant::now());
             return PublishOutcome::NoSubscribers;
         };
 
@@ -40,14 +39,14 @@ impl NoticeFamilyState {
             }
         });
         if targets.is_empty() {
-            self.admin_read_model
-                .record_publish(family_id.as_u64(), Instant::now());
+            self.record_publish(family_id, Instant::now());
             return PublishOutcome::NoSubscribers;
         }
 
         let now = Instant::now();
         let target_count = targets.len();
         let job = NoticeDeliveryJob::new(targets, route.clone(), payload.clone())
+            .with_activity(self.activity.clone())
             .with_trace_context(trace_context);
         if self
             .delivery_worker()
@@ -58,13 +57,17 @@ impl NoticeFamilyState {
                     route.record_publish(now);
                 }
             }
-            self.admin_read_model
-                .record_publish(family_id.as_u64(), now);
+            self.record_publish(family_id, now);
             PublishOutcome::Accepted
         } else {
             record_delivery_drops(self.metrics.as_ref(), target_count);
             PublishOutcome::Refused
         }
+    }
+
+    fn record_publish(&self, family: fitz_core::runtime::routing::RouteFamily, now: Instant) {
+        self.activity.record(1, 0);
+        self.admin_read_model.record_publish(family.as_u64(), now);
     }
 
     fn delivery_worker(&mut self) -> Option<&NoticeDeliveryWorker> {
