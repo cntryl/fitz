@@ -10,9 +10,18 @@ async function expectChartData(
   rows: readonly (readonly [string, number])[],
 ) {
   const table = chart.getByRole("table");
+  const show = chart.getByRole("button", { name: "View data" });
+  const hide = chart.getByRole("button", { name: "Hide data" });
   await expect(table).toHaveCount(0);
-  await chart.getByRole("button", { name: "View data" }).press("Enter");
+  await expect(show).toHaveAttribute("aria-expanded", "false");
+  await expect(show).not.toHaveAttribute("aria-controls");
+
+  await show.press("Enter");
   await expect(table).toBeVisible();
+  await expect(hide).toHaveAttribute("aria-expanded", "true");
+  const panelId = await hide.getAttribute("aria-controls");
+  expect(panelId).toBeTruthy();
+  await expect(table.locator("..")).toHaveAttribute("id", panelId!);
   await expect(table.getByRole("columnheader")).toHaveText(["label", "count"]);
   await expect(table.getByRole("rowheader")).toHaveText(rows.map(([label]) => label));
   await inSequence(rows, async ([label, count]) => {
@@ -26,8 +35,10 @@ async function expectChartData(
     pageFits: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
   }));
   expect(fit).toEqual({ chartFits: true, pageFits: true });
-  await chart.getByRole("button", { name: "Hide data" }).press("Enter");
+  await hide.press("Enter");
   await expect(table).toHaveCount(0);
+  await expect(show).toHaveAttribute("aria-expanded", "false");
+  await expect(show).not.toHaveAttribute("aria-controls");
 }
 
 test("queue chart keeps measured zeroes and omits unreported gauges", async ({ page }) => {
