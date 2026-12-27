@@ -314,6 +314,10 @@ and the order of turns are lost
 on restart. A persisted pending claim may therefore be attempted again after a
 restart, but it does not provide exactly-once delivery.
 
+When storage leaves a claim's outcome unknown and the broker cannot reload
+the family, delivery and acknowledgement of pending claims pause in that
+family. A later scan resumes them after the reload succeeds.
+
 The broker does not wait for a subscriber or create a retry window. Doing so
 would make live subscriber availability create a work backlog and duplicate
 Queue's reservation, retry, and consumer-acknowledgement responsibilities. Use

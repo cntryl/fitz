@@ -510,6 +510,27 @@ fn should_keep_a_constant_burst_at_the_timer_pace_while_a_recipient_stays_full()
     assert_eq!(per_tick, [MAX_DUE_CLAIMS_PER_SCAN; 100]);
 }
 
+#[test]
+fn should_pause_pending_handoffs_when_a_claim_and_its_reload_time_out() {
+    // Arrange
+    let harness = Harness::new();
+    let pending = harness.sink.read_family_for_tests(family(), |core| {
+        core.actor.as_mut().unwrap().bench_claim_due_fires().len()
+    });
+    assert_eq!(pending, MAX_DUE_CLAIMS_PER_SCAN);
+    harness.store.delay_next_commits_for_tests(2);
+
+    // Act
+    let during_outage = harness.tick();
+    let pending_during_outage = harness.sink.actor_pending_fire_count_for_tests(family());
+    let after_reload = harness.tick();
+
+    // Assert
+    assert_eq!(during_outage, 0);
+    assert_eq!(pending_during_outage, pending);
+    assert!(after_reload >= pending);
+}
+
 /// A payload of which four claims fit one transaction when a scan has to split.
 const LARGE: usize = 60_000;
 const LARGE_CLAIMS_PER_COMMIT: usize = 4;

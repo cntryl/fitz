@@ -6,6 +6,42 @@ use crate::domain::sink::backlog::NoticeBacklog;
 use crate::domain::sink::delivery_worker::{deliver_job, NoticeDeliveryWorker};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[test]
+fn should_retry_after_one_overlapping_target_accepted_a_message() {
+    // Arrange
+    use crate::control::admin::SubscriptionRecord;
+    use crate::domain::sink::delivery_worker::NoticeDeliveryJob;
+    use crate::domain::sink::model::{NoticeDeliveryTarget, NoticeSubscriber};
+    let router = Router::new();
+    let address = RouteAddress::new(RouteFamily::new(1), Route::new("inbox://session/7"));
+    let session = Session::new(|attempt| matches!(attempt, 1 | 4));
+    router.register(address.clone(), session.clone());
+    let subscriber = Arc::new(NoticeSubscriber::new(7, address));
+    let target = |id, route| {
+        Arc::new(NoticeDeliveryTarget::new(
+            id,
+            subscriber.clone(),
+            Arc::new(SubscriptionRecord::new(id, 1, 7, route)),
+        ))
+    };
+    let job = NoticeDeliveryJob::new(
+        vec![target(1, HEALTHY), target(2, "notice://acme/healthy/*")],
+        Route::new(HEALTHY),
+        Bytes::new(),
+    );
+
+    let next = NoticeDeliveryJob::new(vec![target(1, HEALTHY)], Route::new(HEALTHY), Bytes::new());
+
+    // Act
+    deliver_job(&router, &job, Duration::ZERO, || false, None);
+    let after_first = session.attempts();
+    deliver_job(&router, &next, Duration::ZERO, || false, None);
+
+    // Assert
+    assert_eq!(after_first, 3);
+    assert_eq!(session.attempts(), 5);
+}
+
 const STALLED: &str = "notice://acme/stalled/events";
 const HEALTHY: &str = "notice://acme/healthy/events";
 const FULL: DeliveryError = DeliveryError::MailboxFull {

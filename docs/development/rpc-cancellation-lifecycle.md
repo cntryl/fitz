@@ -176,6 +176,9 @@ acknowledgments for completed calls are ignored.
 If the worker unregisters its route, canceled execution still retains its
 pending reservation until acknowledgment or session cleanup. Unregistration
 stops new dispatch and does not prove that an existing handler has stopped.
+If the same session registers the same pattern again, each outstanding
+canceled call counts against the new limit until cleanup. A different
+registration keeps its own credit.
 
 A repeated subscription for the same route replaces the registration's
 `max_concurrent` and its cancellation support for calls dispatched from then

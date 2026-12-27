@@ -302,7 +302,9 @@ the publish order for each subscriber. It offers the publish to every target
 first. Then it retries the sessions whose mailbox was full, for at most 5 ms per
 publish, or once if 64 publishes are queued behind it. A session that stays full
 loses the message, counts one drop, and is offered later messages without any
-wait until it accepts one again. One session that stops reading therefore loses
+wait until it accepts one again. If overlapping subscriptions match the same
+publish, acceptance by any one of them keeps the session eligible for retries
+on the next publish. One session that stops reading therefore loses
 only its own messages. Several of them can use up the transport limit of their
 family, and then other sessions of that family lose messages too, but not those
 of a family that holds little itself. A subscription that ended is skipped, which

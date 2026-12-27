@@ -99,6 +99,9 @@ impl ScheduleDomainRuntime<'_> {
                 return plan;
             }
             actor.claim_due_fires();
+            if actor.reload_failed() {
+                return plan;
+            }
             plan.due_backlog = actor.has_due_backlog();
             plan.burst_ended = !actor.has_due_schedule();
 

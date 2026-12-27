@@ -155,6 +155,9 @@ pub(super) fn deliver_job(
     let mut dropped = 0;
     let mut full = Vec::new();
     for target in &job.targets {
+        target.subscriber.begin_publish();
+    }
+    for target in &job.targets {
         match attempt(router, job, target) {
             Attempt::Done => {}
             Attempt::Full if !target.subscriber.is_stalled() => full.push(target),
@@ -177,7 +180,7 @@ pub(super) fn deliver_job(
         });
     }
     for target in &full {
-        target.subscriber.set_stalled(true);
+        target.subscriber.still_full();
     }
 
     dropped += full.len();
@@ -198,7 +201,7 @@ fn attempt(router: &Router, job: &NoticeDeliveryJob, target: &NoticeDeliveryTarg
     };
     match result {
         Ok(()) => {
-            target.subscriber.set_stalled(false);
+            target.subscriber.accepted();
             target.record.count_received();
             Attempt::Done
         }
