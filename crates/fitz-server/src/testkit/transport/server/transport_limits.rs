@@ -40,30 +40,12 @@ impl FrameLimits {
     }
 }
 
-struct StalledSink {
-    inner: Arc<dyn MailboxSink>,
-    released: crossbeam_channel::Receiver<()>,
-}
-
-impl MailboxSink for StalledSink {
-    fn deliver(&self, envelope: Envelope) -> Result<(), DeliveryError> {
-        // Nothing is ever sent: the wait ends when the test drops its handle,
-        // which it also does when it fails.
-        let _ = self.released.recv();
-        self.inner.deliver(envelope)
-    }
-
-    fn deliver_high_priority(&self, envelope: Envelope) -> Result<(), DeliveryError> {
-        self.inner.deliver_high_priority(envelope)
-    }
-}
-
 /// Requests to the domain wait until this handle is dropped, and each session
 /// waits with its first one.
 #[doc(hidden)]
 #[must_use = "dropping this handle lets the domain continue"]
 pub struct StalledDomain {
-    _release: crossbeam_channel::Sender<()>,
+    _permits: Vec<tokio::sync::OwnedSemaphorePermit>,
 }
 
 struct BacklogSink {
@@ -194,13 +176,9 @@ impl TestServer {
     /// Returns an error when this server has no such domain.
     #[doc(hidden)]
     pub fn stall_domain(&self, domain: &'static str) -> Result<StalledDomain, String> {
-        let inner = self.domain_sink(domain)?;
-        let (release, released) = crossbeam_channel::bounded(0);
-        let stalled = Arc::new(StalledSink { inner, released });
-        self.runtime
-            .router()
-            .register_domain_pattern(domain, stalled);
-        Ok(StalledDomain { _release: release })
+        let ingress = self.admission.upgrade().ok_or("ingress stopped")?;
+        let permits = ingress.hold_admission(domain, &self.families)?;
+        Ok(StalledDomain { _permits: permits })
     }
 
     /// Lets the requests to `domain` pile up.

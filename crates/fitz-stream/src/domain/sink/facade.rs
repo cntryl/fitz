@@ -245,14 +245,20 @@ impl StreamDomain {
         let ingress = pool.ingress();
         let idle_ingress = ingress.clone();
         let commit_ingress = ingress.clone();
+        let workers = super::storage_workers::StorageWorkers::new(
+            ingress.shard_count(),
+            ingress.family_count(),
+        );
         FamilyActorPoolRuntime::spawn_with_family_failed_metric_and_idle(
             pool,
             config.active.clone(),
             move |family| {
                 let mut runtime =
                     StreamFamilyRuntime::new(StreamFamilyState::new(&family_config, family));
-                runtime.commit_group =
-                    super::commit_group::CommitGroup::with_ingress(commit_ingress.clone());
+                runtime.commit_group = super::commit_group::CommitGroup::with_ingress(
+                    commit_ingress.clone(),
+                    workers.clone(),
+                );
                 runtime.core.refresh_metrics_gauges();
                 Some(Box::new(runtime))
             },

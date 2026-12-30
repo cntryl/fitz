@@ -40,20 +40,20 @@ impl MaintenanceTurn {
 
 impl StreamFamilyRuntime {
     pub(super) fn run_command(&mut self, family: RouteFamily, command: StreamDomainCommand) {
-        let is_delivery = matches!(command, StreamDomainCommand::Deliver(..));
-        // These observations do not depend on staged commits.
-        if !is_delivery
-            && !matches!(
-                command,
-                StreamDomainCommand::ContinueDelivery
-                    | StreamDomainCommand::ReadResourceActivity(..)
-                    | StreamDomainCommand::ReadInventoryGroups { .. }
-                    | StreamDomainCommand::ReadInventoryActivity { .. }
-            )
-        {
-            self.flush_staged_commits();
+        if let Some(command) = self.ready(command) {
+            self.execute(family, command);
         }
+    }
+
+    pub(super) fn execute(&mut self, family: RouteFamily, command: StreamDomainCommand) {
+        let is_delivery = matches!(command, StreamDomainCommand::Deliver(..));
         match command {
+            StreamDomainCommand::StorageComplete(finalize) => {
+                self.commit_group.busy = false;
+                finalize.expect("Stream storage worker failed")(self);
+                self.flush_staged_commits();
+                self.resume();
+            }
             StreamDomainCommand::ContinueDelivery => self.continuation_queued = false,
             StreamDomainCommand::Deliver(envelope, reply) => self.deliver(family, &envelope, reply),
             #[cfg(test)]
@@ -81,9 +81,7 @@ impl StreamFamilyRuntime {
                 events,
                 reply,
             } => {
-                let result = self.restore_snapshot_batch(&route, expected_offset, fence, &events);
-                self.service_watermark_timers();
-                let _ = reply.send(result);
+                self.restore_snapshot_batch(&route, expected_offset, fence, events, reply);
             }
             StreamDomainCommand::RefreshAdminSnapshotIfDirty(ticket) => {
                 ticket.run(|| self.core.refresh_admin_snapshot_if_dirty());
@@ -94,20 +92,17 @@ impl StreamFamilyRuntime {
             }
             StreamDomainCommand::ContinueMaintenance => {
                 self.maintenance_turn.queued = false;
-                self.run_maintenance_slice();
+                self.run_maintenance_slice(None, None);
             }
             StreamDomainCommand::RunMaintenance {
                 family: requested_family,
-                permit: _permit,
+                permit,
                 reply,
             } => {
                 if requested_family == family.as_u64() {
                     self.maintenance_turn.spent = Duration::ZERO;
-                    self.run_maintenance_slice();
-                    self.core.recheck_parked_slice();
-                    self.service_watermark_timers();
-                }
-                if let Some(reply) = reply {
+                    self.run_maintenance_slice(Some(permit), reply);
+                } else if let Some(reply) = reply {
                     let _ = reply.send(());
                 }
             }
@@ -148,7 +143,7 @@ impl StreamFamilyRuntime {
         self.core.refresh_metrics_gauges();
         // A staged COMMIT keeps its delivery reply until it commits.
         if let Some(reply) = self.commit_group.delivery_reply.take() {
-            let _ = reply.send(result);
+            reply.send(result);
         }
         // A continuously busy family never reaches the idle
         // handler, so service watermark coordination here as
@@ -157,10 +152,35 @@ impl StreamFamilyRuntime {
         self.service_watermark_timers();
     }
 
-    fn run_maintenance_slice(&mut self) {
+    fn run_maintenance_slice(
+        &mut self,
+        permit: Option<fitz_core::runtime::PeriodicPermit>,
+        reply: Option<crossbeam_channel::Sender<()>>,
+    ) {
         let started = Instant::now();
-        self.maintenance_turn.more = self.core.run_maintenance_slice(self.core.family.as_u64());
-        self.maintenance_turn.spent += started.elapsed();
+        let family = self.core.family.as_u64();
+        let (uncounted, compact) = self.core.prepare_maintenance(family);
+        let store = self.core.stream_store.clone();
+        self.maintenance_turn.queued = true;
+        self.persist(move || {
+            let compacting = Instant::now();
+            let outcome = compact.then(|| store.run_maintenance_classified(family));
+            Box::new(move |state| {
+                state.maintenance_turn.queued = false;
+                state.maintenance_turn.more = state
+                    .core
+                    .finish_maintenance(family, uncounted, compacting, outcome);
+                state.maintenance_turn.spent += started.elapsed();
+                if permit.is_some() {
+                    state.core.recheck_parked_slice();
+                    state.service_watermark_timers();
+                }
+                drop(permit);
+                if let Some(reply) = reply {
+                    let _ = reply.send(());
+                }
+            })
+        });
     }
 
     pub(super) fn offer_continuation(&mut self, ingress: &FamilyActorIngress<StreamDomainCommand>) {

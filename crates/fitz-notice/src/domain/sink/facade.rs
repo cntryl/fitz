@@ -4,6 +4,7 @@ use super::{
     DeliveryError, Envelope, NoticeDomain, NoticeDomainCommand, NoticeDomainConfig,
     NoticeFamilyRuntime, NoticeFamilyState, NoticeMetrics, NOTICE_ACTOR_REPLY_TIMEOUT,
 };
+use fitz_core::runtime::reply_wait::{DeliveryReceipt, DeliveryReply};
 use fitz_core::runtime::routing::RouteFamily;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -274,7 +275,8 @@ impl NoticeDomain {
         &self,
         envelope: Envelope,
         high_priority: bool,
-    ) -> Result<(), DeliveryError> {
+        reply_tx: DeliveryReply,
+    ) -> Result<DeliveryReceipt, DeliveryError> {
         let envelope = self.config.router.retain_session_work(envelope);
         let family = *envelope.destination().family();
         let lane = if high_priority {
@@ -283,19 +285,16 @@ impl NoticeDomain {
             fitz_core::runtime::FamilyActorLane::Normal
         };
         if Self::can_accept_without_reply(&envelope) {
-            let command = NoticeDomainCommand::DeliverAccepted(envelope);
-            return self.try_send(family, lane, command);
+            let command = NoticeDomainCommand::DeliverAccepted(envelope, reply_tx);
+            return self
+                .try_send(family, lane, command)
+                .map(|()| DeliveryReceipt::Complete);
         }
 
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         let command = NoticeDomainCommand::Deliver(envelope, reply_tx);
         self.try_send(family, lane, command)?;
 
-        reply_rx
-            .recv_timeout(NOTICE_ACTOR_REPLY_TIMEOUT)
-            .unwrap_or_else(|error| {
-                Err(fitz_core::runtime::reply_wait::map_reply_wait_error(error))
-            })
+        Ok(DeliveryReceipt::Pending(NOTICE_ACTOR_REPLY_TIMEOUT))
     }
 
     #[cfg(test)]
@@ -307,7 +306,7 @@ impl NoticeDomain {
         self.try_send(
             family,
             fitz_core::runtime::FamilyActorLane::Control,
-            NoticeDomainCommand::Deliver(envelope, crossbeam_channel::bounded(1).0),
+            NoticeDomainCommand::Deliver(envelope, crossbeam_channel::bounded(1).0.into()),
         )
     }
 

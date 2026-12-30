@@ -6,6 +6,11 @@ use crate::boot::runtime::{BootConfig, BootResult, CloudStorageConfig, StorageMo
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(feature = "recovery-qualification")]
+tokio::task_local! {
+    pub(crate) static OBJECTS: cntryl_midge::__internal::simulation::SimulatedObjectStore;
+}
+
 const PROVIDER: &str = "simulated";
 const BUCKET: &str = "fitz";
 
@@ -53,6 +58,13 @@ pub(super) async fn init(
         wal_seal_max_pending_writes: usize::MAX,
         ..cntryl_midge::CloudWritePolicy::default()
     });
+    #[cfg(feature = "recovery-qualification")]
+    let options = match OBJECTS
+        .try_with(cntryl_midge::__internal::simulation::SimulatedObjectStore::process)
+    {
+        Ok(objects) => options.object_store_for_testing(Arc::new(objects)),
+        Err(_) => options,
+    };
     let options = build_midge_open_options(options, config)?;
     let attempt = open_and_provision(options, config.route_families.clone(), false).await?;
     let store = finish_open_attempt(attempt, "Failed to open simulated cloud storage").await?;

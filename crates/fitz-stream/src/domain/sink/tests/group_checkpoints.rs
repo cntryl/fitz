@@ -214,6 +214,7 @@ fn should_not_restore_checkpoints_for_a_realm_dropped_after_its_commits() {
                     expected,
                 );
                 runtime.enqueue_watermark_commit(WatermarkCommit {
+                    checkpoints: None,
                     family,
                     realm: realm.into(),
                     area: "logs".into(),

@@ -354,6 +354,7 @@ impl StreamFamilyState {
                     commit.batch_size,
                 );
                 let watermark_commit = WatermarkCommit {
+                    checkpoints: None,
                     family: owner.key.family,
                     realm: owner.key.realm.clone(),
                     area: owner.key.area.clone(),

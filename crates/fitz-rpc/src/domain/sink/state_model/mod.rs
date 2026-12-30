@@ -1,7 +1,7 @@
 use crate::domain::RpcClientResponseBody;
 pub(super) type RpcDeliveryOutcome = (Option<RpcClientResponseBody>, Option<bool>, bool);
 use fitz_core::runtime::routing::{Route, RouteAddress, RouteFamily};
-use fitz_core::runtime::{DeliveryError, Envelope, FamilyActorPoolRuntime, Router};
+use fitz_core::runtime::{Envelope, FamilyActorPoolRuntime, Router};
 use rustc_hash::FxBuildHasher;
 use std::cmp::Ordering as HeapOrdering;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque};

@@ -25,10 +25,10 @@ async fn should_invalidate_queued_handoff_before_cleanup_can_run() {
     let ingress = Arc::new(super::super::RuntimeIngress::new(false).with_router(router.clone()));
     let family = ingress
         .dispatcher
-        .blocking_handoffs
+        .admissions
         .queue
         .family(RouteFamily::new(1));
-    let held = family.running.clone().acquire_owned().await.unwrap();
+    let held = family.running.clone().acquire_many_owned(64).await.unwrap();
     let source = crate::runtime::routing::session_inbox_address(RouteFamily::new(1), 42);
     let destination = RouteAddress::new(RouteFamily::new(1), Route::new("queue://in"));
     let envelope = Envelope::from_route(source, destination, ());
@@ -69,6 +69,22 @@ struct BlockingSink {
 }
 
 impl MailboxSink for BlockingSink {
+    fn admit(
+        &self,
+        envelope: Envelope,
+        reply: fitz_core::runtime::reply_wait::DeliveryReply,
+    ) -> Result<fitz_core::runtime::reply_wait::DeliveryReceipt, DeliveryError> {
+        self.entered.send(*envelope.destination().family()).unwrap();
+        let release = self.release.clone();
+        std::thread::spawn(move || {
+            let _ = release.recv();
+            reply.send(Ok(()));
+        });
+        Ok(fitz_core::runtime::reply_wait::DeliveryReceipt::Pending(
+            Duration::from_secs(60),
+        ))
+    }
+
     fn deliver(&self, envelope: Envelope) -> Result<(), DeliveryError> {
         self.entered.send(*envelope.destination().family()).unwrap();
         self.release.recv().unwrap();
@@ -93,6 +109,15 @@ fn overlapping_handoffs(second_family: u32, cancel_first: bool) -> bool {
         }),
     );
     let ingress = Arc::new(super::super::RuntimeIngress::new(false).with_router(router.clone()));
+    let running = ingress
+        .dispatcher
+        .admissions
+        .queue
+        .family(RouteFamily::new(1))
+        .running
+        .clone();
+    // Leave exactly one place to check the lifetime of the first receipt.
+    let _held = cancel_first.then(|| running.try_acquire_many_owned(63).unwrap());
     let dispatch = |family: u32| {
         let ingress = ingress.clone();
         let router = router.clone();
@@ -134,7 +159,7 @@ fn overlapping_handoffs(second_family: u32, cancel_first: bool) -> bool {
 }
 
 #[test]
-fn should_serialize_queue_handoffs_within_a_route_family() {
+fn should_allow_independent_queue_receipts_within_a_route_family() {
     // Arrange
     let family = 1;
 
@@ -143,8 +168,8 @@ fn should_serialize_queue_handoffs_within_a_route_family() {
 
     // Assert
     assert!(
-        !overlapped,
-        "one family must use one blocking Queue handoff at a time"
+        overlapped,
+        "adaptive Queue admission should be able to use the whole window"
     );
 }
 
@@ -196,7 +221,7 @@ fn should_reject_expired_queue_handoff_before_enqueue() {
     let ingress = super::super::RuntimeIngress::new(false).with_router(router.clone());
     let family = ingress
         .dispatcher
-        .blocking_handoffs
+        .admissions
         .queue
         .family(RouteFamily::new(1));
     let _active_handoff = family.running.clone().try_acquire_owned().unwrap();
@@ -330,13 +355,25 @@ fn should_pass_original_queue_reply_deadline_through_handoff() {
 }
 
 /// Blocks every delivery to family 1 until released and accepts the others.
-struct StalledFamilySink(crossbeam_channel::Receiver<()>);
+struct StalledFamilySink(parking_lot::Mutex<Option<Vec<DeliveryReply>>>);
 
 impl MailboxSink for StalledFamilySink {
-    fn deliver(&self, envelope: Envelope) -> Result<(), DeliveryError> {
+    fn admit(
+        &self,
+        envelope: Envelope,
+        reply: DeliveryReply,
+    ) -> Result<DeliveryReceipt, DeliveryError> {
         if envelope.destination().family().id() == 1 {
-            let _ = self.0.recv();
+            let mut held = self.0.lock();
+            let Some(replies) = held.as_mut() else {
+                return Ok(DeliveryReceipt::Complete);
+            };
+            replies.push(reply);
+            return Ok(DeliveryReceipt::Pending(Duration::from_secs(60)));
         }
+        Ok(DeliveryReceipt::Complete)
+    }
+    fn deliver(&self, _: Envelope) -> Result<(), DeliveryError> {
         Ok(())
     }
 
@@ -350,14 +387,14 @@ struct StalledFamily {
     ingress: Arc<super::super::RuntimeIngress>,
     router: Arc<Router>,
     domain: DispatchDomain,
-    release: crossbeam_channel::Sender<()>,
+    release: Arc<StalledFamilySink>,
 }
 
 impl StalledFamily {
     fn new(domain: DispatchDomain) -> Self {
         let router = Arc::new(Router::new());
-        let (release, released) = crossbeam_channel::bounded(0);
-        router.register_domain_pattern(domain.as_str(), Arc::new(StalledFamilySink(released)));
+        let release = Arc::new(StalledFamilySink(parking_lot::Mutex::new(Some(Vec::new()))));
+        router.register_domain_pattern(domain.as_str(), release.clone());
         Self {
             ingress: Arc::new(super::super::RuntimeIngress::new(false).with_router(router.clone())),
             router,
@@ -406,7 +443,9 @@ async fn healthy_family_result(domain: DispatchDomain) -> Result<(), RouteError>
     let healthy = tokio::time::timeout(Duration::from_secs(10), stalled.dispatch(2))
         .await
         .expect("family 2 waited for family 1");
-    drop(stalled.release);
+    for reply in stalled.release.0.lock().take().unwrap() {
+        reply.send(Ok(()));
+    }
     requests.join_all().await;
     healthy
 }
@@ -447,37 +486,11 @@ async fn should_accept_rpc_work_for_a_healthy_family_while_another_is_stalled() 
     assert_eq!(healthy, Ok(()));
 }
 
-/// Authentication and maintenance use the same pool, and would hang if stalled
-/// domains could hold every thread in it.
-#[test]
-fn should_leave_blocking_threads_for_work_outside_the_domains() {
-    // Arrange
-    const TOKIO_BLOCKING_THREADS: usize = 512;
-    const KEPT_FREE: usize = 64;
-
-    let handoffs = BlockingHandoffs::default();
-    let domains = [
-        &handoffs.stream,
-        &handoffs.queue,
-        &handoffs.rpc,
-        &handoffs.notice,
-    ];
-
-    // Act
-    let held_by_domains = domains
-        .iter()
-        .map(|domain| domain.threads.available_permits())
-        .sum::<usize>();
-
-    // Assert
-    assert!(held_by_domains <= TOKIO_BLOCKING_THREADS - KEPT_FREE);
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn should_refuse_requests_beyond_the_waiting_limit_of_their_family() {
     // Arrange
     let stalled = StalledFamily::new(DispatchDomain::Queue);
-    let running = 1;
+    let running = 64;
 
     // Act
     let mut requests = stalled.saturate().await;
@@ -493,11 +506,13 @@ async fn should_refuse_requests_beyond_the_waiting_limit_of_their_family() {
         ));
         refused += 1;
     }
-    drop(stalled.release);
+    for reply in stalled.release.0.lock().take().unwrap() {
+        reply.send(Ok(()));
+    }
     let admitted = requests.join_all().await;
 
     // Assert
-    assert_eq!(refused, WAITING_REQUESTS_PER_FAMILY);
+    assert_eq!(refused, WAITING_REQUESTS_PER_FAMILY + 1 - running);
     assert_eq!(
         admitted,
         vec![Ok(()); WAITING_REQUESTS_PER_FAMILY + running]

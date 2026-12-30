@@ -147,6 +147,9 @@ impl StreamStore {
     /// Returns an error if activation, storage access, or decoding fails.
     pub fn get_global_watermark(&self, family: u64) -> Result<u64, String> {
         self.ensure_layout_activation_for_family(family)?;
+        if let Some(ends) = self.visibility.lock().get(&family) {
+            return Ok(ends.global);
+        }
         self.flush_resolved_global_ranges(family)
     }
 
@@ -275,6 +278,14 @@ impl StreamStore {
     ) -> Result<u64, String> {
         self.ensure_layout_activation_for_family(family)?;
 
+        if let Some(end) = self
+            .visibility
+            .lock()
+            .get(&family)
+            .and_then(|ends| ends.area(realm, area))
+        {
+            return Ok(end);
+        }
         let txn = super::read_support::begin_read_tx(self, family, "Stream area watermark")?;
         Self::area_visible_end_in(&txn, realm, area)
     }
@@ -398,6 +409,14 @@ impl StreamStore {
     pub(crate) fn realm_visible_end(&self, family: u64, realm: &str) -> Result<u64, String> {
         self.ensure_layout_activation_for_family(family)?;
 
+        if let Some(end) = self
+            .visibility
+            .lock()
+            .get(&family)
+            .and_then(|ends| ends.realms.get(realm).copied())
+        {
+            return Ok(end);
+        }
         let txn = super::read_support::begin_read_tx(self, family, "Stream realm watermark")?;
         Self::realm_visible_end_in(&txn, realm)
     }
@@ -521,6 +540,19 @@ impl StreamStore {
         };
         let area_watermark = Self::area_visible_end_in(&txn, realm, area)?.saturating_sub(1);
         let realm_watermark = Self::realm_visible_end_in(&txn, realm)?.saturating_sub(1);
+        let (area_watermark, realm_watermark) =
+            self.visibility
+                .lock()
+                .get(&family)
+                .map_or((area_watermark, realm_watermark), |ends| {
+                    (
+                        ends.area(realm, area)
+                            .map_or(area_watermark, |end| end.saturating_sub(1)),
+                        ends.realms
+                            .get(realm)
+                            .map_or(realm_watermark, |end| end.saturating_sub(1)),
+                    )
+                });
         let resource_count = match (first_resource_offset, last_resource_offset) {
             (Some(first_offset), Some(last_offset)) if last_offset >= first_offset => {
                 last_offset.saturating_sub(first_offset).saturating_add(1)

@@ -575,6 +575,12 @@ Stream commit ordering is specified in
 
 ### 11.1 Snapshot boundary
 
+During Stream persistence, an exact read of an affected resource waits for
+finalization. Other resources stay readable. Area, realm and global scans use
+the pre-submission visibility ends even if new rows are already readable in
+local storage. Inline and registered filters use the same bounds.
+
+
 The first page of a global read captures the family-global watermark. Every
 global continuation is bounded by that captured watermark, producing a stable
 finite snapshot. A page that ends early, at its item limit, byte budget, or scan

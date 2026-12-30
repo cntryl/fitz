@@ -433,3 +433,5 @@ async fn should_preserve_a_page_stopped_by_the_byte_limit() {
     assert_eq!(page.last(), Some(&1));
     server.shutdown().await.unwrap();
 }
+
+mod multiplexing;

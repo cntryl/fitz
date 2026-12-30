@@ -9,6 +9,7 @@ use crate::domain::{StreamClientFrame, StreamClientRequest, StreamClientResponse
 use fitz_core::protocol::payload_codec::PayloadEncoder;
 #[cfg(test)]
 use fitz_core::protocol::FrameContext;
+use fitz_core::runtime::reply_wait::{DeliveryReceipt, DeliveryReply};
 #[cfg(test)]
 use fitz_core::runtime::routing::RouteAddress;
 use fitz_core::runtime::routing::{Route, RouteFamily};
@@ -21,12 +22,20 @@ mod session_operations;
 mod subscription_frames;
 
 impl MailboxSink for StreamDomain {
+    fn admit(
+        &self,
+        envelope: Envelope,
+        reply: DeliveryReply,
+    ) -> Result<DeliveryReceipt, DeliveryError> {
+        self.deliver_to_family(envelope, false, reply)
+    }
+
     fn deliver(&self, envelope: Envelope) -> Result<(), DeliveryError> {
-        self.deliver_to_family(envelope, false)
+        DeliveryReply::wait(|reply| self.deliver_to_family(envelope, false, reply))
     }
 
     fn deliver_high_priority(&self, envelope: Envelope) -> Result<(), DeliveryError> {
-        self.deliver_to_family(envelope, true)
+        DeliveryReply::wait(|reply| self.deliver_to_family(envelope, true, reply))
     }
 }
 
@@ -35,10 +44,10 @@ impl StreamDomain {
         &self,
         envelope: Envelope,
         high_priority: bool,
-    ) -> Result<(), DeliveryError> {
+        reply_tx: DeliveryReply,
+    ) -> Result<DeliveryReceipt, DeliveryError> {
         let envelope = self.config.router.retain_session_work(envelope);
         let runtime = &self.family_runtime;
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         let family = *envelope.destination().family();
         #[cfg(feature = "benchkit")]
         let envelope = crate::commit_timing::mark_queued(envelope);
@@ -57,10 +66,6 @@ impl StreamDomain {
         } else {
             STREAM_CLIENT_ACTOR_REPLY_TIMEOUT
         };
-        reply_rx
-            .recv_timeout(reply_timeout)
-            .unwrap_or_else(|error| {
-                Err(fitz_core::runtime::reply_wait::map_reply_wait_error(error))
-            })
+        Ok(DeliveryReceipt::Pending(reply_timeout))
     }
 }

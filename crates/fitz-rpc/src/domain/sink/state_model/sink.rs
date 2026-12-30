@@ -1,6 +1,6 @@
 use super::{
-    Arc, AtomicBool, AtomicU64, AtomicUsize, DeliveryError, Duration, Envelope,
-    FamilyActorPoolRuntime, Instant, Router, RpcCallEnd, RpcState,
+    Arc, AtomicBool, AtomicU64, AtomicUsize, Duration, Envelope, FamilyActorPoolRuntime, Instant,
+    Router, RpcCallEnd, RpcState,
 };
 #[cfg(test)]
 use super::{RouteAddress, RpcSessionCleanupResult, RpcWorkerCleanupResult};
@@ -50,10 +50,7 @@ pub(in crate::domain::sink) struct RpcFamilyState {
 }
 
 pub(in crate::domain::sink) enum RpcDomainCommand {
-    Deliver(
-        Envelope,
-        crossbeam_channel::Sender<Result<(), DeliveryError>>,
-    ),
+    Deliver(Envelope, fitz_core::runtime::reply_wait::DeliveryReply),
     /// Timer sweep. At most one per family is queued or running.
     ExpireTimedOutRequests(fitz_core::runtime::PeriodicPermit),
     #[cfg(test)]

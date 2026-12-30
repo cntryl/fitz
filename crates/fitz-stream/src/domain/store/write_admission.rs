@@ -101,7 +101,49 @@ std::thread_local! {
     static ADMISSION_BUDGET: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
     static COMMIT_OUTCOMES: std::cell::RefCell<std::collections::VecDeque<Option<cntryl_midge::MidgeError>>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
     static COMMIT_OUTCOMES_AFTER_APPLY: std::cell::RefCell<std::collections::VecDeque<Option<cntryl_midge::MidgeError>>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+    static WORKER_HOOK: std::cell::RefCell<Option<WorkerHook>> = const { std::cell::RefCell::new(None) };
     static COMMIT_HOOK: std::cell::RefCell<Option<CommitHook>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+type WorkerHook = Box<
+    dyn FnOnce(
+            cntryl_midge::Transaction,
+            cntryl_midge::WriteOptions,
+        ) -> cntryl_midge::MidgeResult<()>
+        + Send,
+>;
+
+#[cfg(test)]
+pub(in crate::domain) fn inject_worker_hook(hook: WorkerHook) {
+    WORKER_HOOK.set(Some(hook));
+}
+
+/// Carry simulated engine state with the family across storage turns.
+#[cfg(test)]
+pub(in crate::domain) struct Faults {
+    late: super::late_writes::State,
+    before: std::collections::VecDeque<Option<cntryl_midge::MidgeError>>,
+    after: std::collections::VecDeque<Option<cntryl_midge::MidgeError>>,
+    hook: Option<WorkerHook>,
+}
+
+#[cfg(test)]
+impl Faults {
+    pub(in crate::domain) fn take() -> Self {
+        Self {
+            late: super::late_writes::STATE.take(),
+            before: COMMIT_OUTCOMES.take(),
+            after: COMMIT_OUTCOMES_AFTER_APPLY.take(),
+            hook: WORKER_HOOK.take(),
+        }
+    }
+    pub(in crate::domain) fn install(self) {
+        super::late_writes::STATE.set(self.late);
+        COMMIT_OUTCOMES.set(self.before);
+        COMMIT_OUTCOMES_AFTER_APPLY.set(self.after);
+        WORKER_HOOK.set(self.hook);
+    }
 }
 
 #[cfg(test)]
@@ -198,6 +240,10 @@ impl StreamStore {
         options: cntryl_midge::WriteOptions,
     ) -> cntryl_midge::MidgeResult<()> {
         #[cfg(test)]
+        if let Some(hook) = WORKER_HOOK.take() {
+            return hook(transaction, options);
+        }
+        #[cfg(test)]
         if let Some(hook) = COMMIT_HOOK.with(|pending| pending.borrow_mut().take()) {
             return hook(transaction, options);
         }
@@ -284,7 +330,13 @@ impl StreamStore {
         }
         #[cfg(feature = "benchkit")]
         let timing = crate::commit_timing::before_sync(&self.db);
+        #[cfg(feature = "test-support")]
+        let started = std::time::Instant::now();
         let committed = Self::commit_storage_transaction(txn, write_options);
+        #[cfg(feature = "test-support")]
+        if committed.is_ok() {
+            crate::testkit::persistence::applied(started);
+        }
         #[cfg(feature = "benchkit")]
         crate::commit_timing::after_sync(timing, &self.db, family);
         committed.map_err(|error| match error {

@@ -190,16 +190,48 @@ async fn process_frame(
     received_at: Instant,
     outbound: Option<&crate::api::outbound::SessionOutboundSink>,
 ) -> Result<(), SessionError> {
+    match prepare_frame(session, &frame, ingress, received_at, outbound)? {
+        Some(prepared) => prepared.dispatch.await,
+        None => Ok(()),
+    }
+}
+
+pub(super) fn rpc_completion(kind: u16, payload: &[u8]) -> bool {
+    use crate::protocol::rpc_codec::{parse_cancellation_message, RpcCancellationMessage};
+    kind == 303
+        || (kind == 304
+            && matches!(
+                parse_cancellation_message(payload),
+                Ok(RpcCancellationMessage::WorkerCleanupAck { .. })
+            ))
+}
+
+struct Prepared<F> {
+    completion: bool,
+    publish: bool,
+    dispatch: F,
+}
+
+fn prepare_frame<'a>(
+    session: &mut Session,
+    frame: &Bytes,
+    ingress: &'a dyn Ingress,
+    received_at: Instant,
+    outbound: Option<&crate::api::outbound::SessionOutboundSink>,
+) -> Result<
+    Option<Prepared<impl std::future::Future<Output = Result<(), SessionError>> + Send + 'a>>,
+    SessionError,
+> {
     if outbound.is_some() {
-        if let Some(reason) = malformed_connect_reason(session, &frame) {
+        if let Some(reason) = malformed_connect_reason(session, frame) {
             return match ingress.reject_connect(session.info().session_id, reason) {
                 IngressDecision::Close(close) => Err(SessionError::IngressClose(close)),
                 _ => Err(SessionError::IngressClose(reason.to_owned())),
             };
         }
     }
-    let Some(message) = decode_frame_or_reject(session, &frame, outbound)? else {
-        return Ok(());
+    let Some(message) = decode_frame_or_reject(session, frame, outbound)? else {
+        return Ok(None);
     };
     let channel = message.channel;
     let mut telemetry = None;
@@ -220,59 +252,68 @@ async fn process_frame(
             .and_then(|context| context.operation.as_ref());
         if let Err(full) = admitted {
             session.release_channel(channel);
-            return refuse_busy(session, &message, outbound, operation, full, received_at);
+            return refuse_busy(session, &message, outbound, operation, full, received_at)
+                .map(|()| None);
         }
         if let Some(operation) = operation {
             outbound.connection.trace(&message, operation);
         }
     }
-    let ingress_start = Instant::now();
-    let handoff = ingress.on_frame_received_at(
-        session.info().session_id,
-        channel,
-        message.msg_type,
-        message.payload,
-        crate::protocol::wire2::header::HeaderLabels {
-            correlation: message.correlation,
-            flags: message.flags,
-            extensions: message.extensions,
-            stream_gap_seq: message.msg_type.as_u16() == 607
-                && session
-                    .supports_capability(crate::protocol::wire3::STREAM_GAP_SEQUENCE_CAPABILITY_ID),
-        },
-        received_at,
-    );
-    let decision = request_telemetry::scope(telemetry, handoff).await;
-    crate::observability::hot_path_histogram_observe_us(
-        crate::observability::METRIC_SESSION_INGRESS_HANDOFF_LATENCY,
-        u64::try_from(
-            ingress_start
-                .elapsed()
-                .as_micros()
-                .min(u128::from(u64::MAX)),
-        )
-        .unwrap_or(u64::MAX),
-    );
+    let session_id = session.info().session_id;
+    let gap_capable =
+        session.supports_capability(crate::protocol::wire3::STREAM_GAP_SEQUENCE_CAPABILITY_ID);
     session.release_channel(channel);
-
-    match decision {
-        IngressDecision::Accept => {
-            trace!(
-                session_id = session.info().session_id,
-                "Ingress accepted frame"
+    let kind = message.msg_type.as_u16();
+    Ok(Some(Prepared {
+        completion: rpc_completion(kind, &message.payload),
+        publish: kind == 500 && !message.flags.is_ack_requested(),
+        dispatch: async move {
+            let ingress_start = Instant::now();
+            let handoff = ingress.on_frame_received_at(
+                session_id,
+                channel,
+                message.msg_type,
+                message.payload,
+                crate::protocol::wire2::header::HeaderLabels {
+                    correlation: message.correlation,
+                    flags: message.flags,
+                    extensions: message.extensions,
+                    stream_gap_seq: message.msg_type.as_u16() == 607 && gap_capable,
+                },
+                received_at,
             );
-            Ok(())
-        }
-        IngressDecision::Backpressure => {
-            warn!(session_id = session.info().session_id, channel = ?channel, "Ingress backpressure");
-            Err(SessionError::Backpressure(channel))
-        }
-        IngressDecision::Close(reason) => {
-            warn!(session_id = session.info().session_id, reason = %reason, "Ingress requested close");
-            Err(SessionError::IngressClose(reason))
-        }
-    }
+            let decision = request_telemetry::scope(telemetry, handoff).await;
+            crate::observability::hot_path_histogram_observe_us(
+                crate::observability::METRIC_SESSION_INGRESS_HANDOFF_LATENCY,
+                u64::try_from(
+                    ingress_start
+                        .elapsed()
+                        .as_micros()
+                        .min(u128::from(u64::MAX)),
+                )
+                .unwrap_or(u64::MAX),
+            );
+
+            match decision {
+                IngressDecision::Accept => {
+                    trace!(session_id = session_id, "Ingress accepted frame");
+                    Ok(())
+                }
+                IngressDecision::Backpressure => {
+                    warn!(session_id = session_id, channel = ?channel, "Ingress backpressure");
+                    Err(SessionError::Backpressure(channel))
+                }
+                IngressDecision::Close(reason) => {
+                    warn!(session_id = session_id, reason = %reason, "Ingress requested close");
+                    Err(SessionError::IngressClose(reason))
+                }
+            }
+        },
+    }))
 }
+
+mod multiplex;
+pub(super) use multiplex::{admitted, extra_credit, process_frames, FrameContext};
 
 #[cfg(test)]
 mod tests {

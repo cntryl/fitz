@@ -30,6 +30,48 @@ pub fn map_reply_wait_error(error: crossbeam_channel::RecvTimeoutError) -> Deliv
     }
 }
 
+/// An accepted delivery either finished inline or left its caller a deadline.
+/// Its actor owns the sender until it finishes, even if the caller goes away.
+pub enum DeliveryReceipt {
+    Complete,
+    Pending(std::time::Duration),
+}
+
+type Outcome = Result<(), DeliveryError>;
+pub struct DeliveryReply(Box<dyn FnOnce(Outcome) + Send>);
+
+impl DeliveryReply {
+    pub fn new(observer: impl FnOnce(Outcome) + Send + 'static) -> Self {
+        Self(Box::new(observer))
+    }
+
+    pub fn send(self, result: Outcome) {
+        (self.0)(result);
+    }
+
+    /// Synchronous callers include maintenance, control commands and direct domain tests.
+    ///
+    /// # Errors
+    /// Propagates refusal, actor failure or expiry of an accepted delivery.
+    pub fn wait(admit: impl FnOnce(Self) -> Result<DeliveryReceipt, DeliveryError>) -> Outcome {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        match admit(tx.into())? {
+            DeliveryReceipt::Complete => Ok(()),
+            DeliveryReceipt::Pending(timeout) => {
+                rx.recv_timeout(timeout).map_err(map_reply_wait_error)?
+            }
+        }
+    }
+}
+
+impl From<crossbeam_channel::Sender<Outcome>> for DeliveryReply {
+    fn from(sender: crossbeam_channel::Sender<Outcome>) -> Self {
+        Self::new(move |result| {
+            let _ = sender.send(result);
+        })
+    }
+}
+
 #[cfg(test)]
 mod reply_wait_error_tests {
     use super::{map_reply_wait_error, DeliveryError};

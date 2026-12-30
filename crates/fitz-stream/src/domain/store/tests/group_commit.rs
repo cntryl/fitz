@@ -358,3 +358,64 @@ fn should_recover_the_synced_group_checkpoint_after_power_loss_before_the_replie
         .commit_records(params(RESOURCES[0], 0, &events[0]))
         .is_err());
 }
+
+#[test]
+fn should_persist_scope_checkpoints_atomically_with_the_strict_cloud_group() {
+    // Arrange
+    use cntryl_midge::WriteOptions;
+    let store =
+        store().with_write_options(WriteOptions::cloud_strict(), WriteOptions::cloud_async());
+    let events = event(b"cloud");
+    let before = store
+        .promotion_frontier_commits
+        .load(std::sync::atomic::Ordering::Acquire);
+    let acknowledge = || {
+        inject_commit_hook(Box::new(|txn, options| {
+            assert_eq!(options, WriteOptions::cloud_strict());
+            txn.commit(WriteOptions::sync())
+        }))
+    };
+
+    // Act
+    let first_hook = acknowledge();
+    let items = group(
+        &store,
+        &[(RESOURCES[0], 0, &events), (RESOURCES[1], 0, &events)],
+    );
+    let grouped = store
+        .commit_records_group(&items)
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    drop(first_hook);
+    let _single = acknowledge();
+    let next = store
+        .commit_records_fenced(params(RESOURCES[0], 1, &events), &[], items[0].drop_fence)
+        .unwrap();
+
+    // Assert
+    assert_eq!(
+        store
+            .promotion_frontier_commits
+            .load(std::sync::atomic::Ordering::Acquire)
+            - before,
+        2
+    );
+    assert_eq!(grouped[0].checkpoints.unwrap().area, None);
+    assert_eq!(grouped[0].checkpoints.unwrap().realm, None);
+    assert_eq!(grouped[1].checkpoints.unwrap().area, Some((0, 1)));
+    assert_eq!(grouped[1].checkpoints.unwrap().realm, Some((0, 1)));
+    assert_eq!(next.checkpoints.unwrap().area, Some((1, 2)));
+    assert_eq!(next.checkpoints.unwrap().realm, Some((1, 2)));
+    assert_eq!(
+        store
+            .get_persisted_area_watermark(1, "north", "orders")
+            .unwrap(),
+        Some(2)
+    );
+    assert_eq!(
+        store.get_persisted_realm_watermark(1, "north").unwrap(),
+        Some(2)
+    );
+    assert_eq!(area_bodies(&store).len(), 3);
+}

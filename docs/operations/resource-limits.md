@@ -68,6 +68,29 @@ and p50 and p99 latency. Pass `-- --legacy` to run only the unfiltered and small
 inline-filter workloads. Run the matcher comparison separately with
 `cargo test --release -p fitz-stream --features benchkit should_accelerate_large_exact_exclusion_sets -- --ignored --nocapture`.
 
+## Connection multiplexing
+
+TCP and WebSocket use the same fixed windows. All transport byte limits still
+apply. No additional configuration is required.
+
+| Work | Limit | Scope |
+| --- | ---: | --- |
+| Requests awaiting terminal responses | 64 | Connection |
+| RPC worker responses and cleanup acknowledgements | 64 | Connection |
+| Unacknowledged Notice publishes | 64 | Connection |
+| Waiting admission turns | 256 | Route family per domain with receipts |
+| Outstanding Stream deliveries including deferred work | 256 | Route family |
+| Outstanding ordinary RPC or Notice deliveries | 256 | Route family per domain |
+| Queue deliveries | 1–64, adaptive | Route family |
+| Active Stream storage groups | 1 | Route family |
+| Stream storage workers | Stream shard count | Broker |
+
+RPC completions have a separate family allowance of 64 and a five-second
+admission deadline. Expiry closes the worker session. A registered Stream
+filter remains charged after RELEASE until its last deferred read completes or
+the session closes. A storage group can contain at most 64 distinct Sync
+resources and remains subject to the Stream batch byte limit.
+
 ## Open KV transactions
 
 The connection limit of 64 requests in flight counts a BEGIN until the

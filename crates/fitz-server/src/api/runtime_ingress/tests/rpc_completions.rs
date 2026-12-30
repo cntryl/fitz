@@ -4,7 +4,7 @@
 //! them the way it refuses a request.
 
 use super::*;
-use crate::api::runtime_ingress::blocking_domain_dispatch::{FrameRole, COMPLETION_WAIT};
+use crate::api::runtime_ingress::admission::{FrameRole, COMPLETION_WAIT};
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::Instant;
 
@@ -89,11 +89,11 @@ impl RpcEdge {
         let rpc = self
             .ingress
             .dispatcher
-            .blocking_handoffs
+            .admissions
             .of(DispatchDomain::Rpc)
             .expect("RPC handoffs")
             .family(RouteFamily::new(FAMILY));
-        [&rpc.running, &rpc.waiting].map(|places| {
+        [&rpc.completions, &rpc.waiting].map(|places| {
             let all = u32::try_from(places.available_permits()).unwrap();
             places.clone().try_acquire_many_owned(all).expect("places")
         })
@@ -190,7 +190,7 @@ async fn should_not_answer_a_completion_the_domain_did_not_confirm() {
     }
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn should_answer_the_caller_when_a_response_cannot_be_accepted() {
     // Arrange
     let router = Arc::new(crate::runtime::Router::new());
@@ -209,6 +209,8 @@ async fn should_answer_the_caller_when_a_response_cannot_be_accepted() {
     assert_eq!(edge.send(WORKER, subscribe).await, IngressDecision::Accept);
     assert_eq!(edge.send(CALLER, call).await, IngressDecision::Accept);
     assert_eq!(domain.pending_request_count(), 1);
+    // The actor uses a real worker. Advance virtual time only for the admission wait.
+    tokio::time::pause();
     let _places = edge.occupy();
     let [response, _] = completions(id);
     let started = Instant::now();
@@ -216,6 +218,7 @@ async fn should_answer_the_caller_when_a_response_cannot_be_accepted() {
     // Act
     let decision = edge.send(WORKER, response).await;
     let waited = started.elapsed();
+    tokio::time::resume();
     edge.ingress
         .on_close(WORKER, CloseReason::ServerClose("refused".to_string()))
         .await;

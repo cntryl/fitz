@@ -389,6 +389,7 @@ impl StreamTTL {
 
 #[derive(Debug, Clone)]
 pub struct CommitResponse {
+    pub(crate) checkpoints: Option<ScopeCheckpoints>,
     pub first_resource_offset: u64,
     pub last_resource_offset: u64,
     pub first_area_offset: u64,
@@ -411,6 +412,7 @@ pub struct StreamAdminRecord {
 }
 
 pub struct StreamStore {
+    visibility: Mutex<HashMap<u64, visibility::Frontiers>>,
     response_payload_limit: usize,
     db: fitz_storage::storage::FitzStorageEngine,
     sync_write_options: cntryl_midge::WriteOptions,
@@ -830,6 +832,7 @@ pub use inventory::{
 pub(in crate::domain) mod late_writes;
 mod maintenance;
 mod maintenance_queue;
+mod visibility;
 pub(in crate::domain) mod write_admission;
 #[cfg(test)]
 pub(super) use maintenance::MaintenanceFailureStage;
@@ -846,3 +849,11 @@ mod watermarks_and_metadata;
 
 #[cfg(test)]
 mod tests;
+
+/// Advisory rows written with a strict cloud transaction. Only the final
+/// member of each scope publishes that scope's step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ScopeCheckpoints {
+    pub area: Option<(u64, u64)>,
+    pub realm: Option<(u64, u64)>,
+}

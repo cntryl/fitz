@@ -31,9 +31,9 @@ impl super::super::model::StreamFamilyRuntime {
         &mut self,
         envelope: &Envelope,
     ) -> Result<(), DeliveryError> {
-        self.flush_staged_commits_before(envelope);
         let _operation = envelope.enter_operation();
         if self.core.handle_cleanup_envelope(envelope) {
+            self.discard_disconnected();
             return Ok(());
         }
         self.core.ensure_active()?;
@@ -95,8 +95,13 @@ impl super::super::model::StreamFamilyRuntime {
 
         match parsed_frame {
             StreamClientFrame::ReadFilter(filter) => {
-                self.core
-                    .handle_read_filter_request(envelope, meta, request_started, filter);
+                self.core.handle_read_filter_request(
+                    envelope,
+                    meta,
+                    request_started,
+                    filter,
+                    self.commit_group.resuming.is_some(),
+                );
                 Ok(())
             }
             StreamClientFrame::Drop(request) => {

@@ -1,62 +1,29 @@
 //! One-shot gate for a real Stream COMMIT on a transport session.
 
 use super::TestServer;
-use crate::domains::stream::protocol::StreamMessage;
-use crate::domains::stream::{StreamClientFrame, StreamClientRequest};
-use crate::runtime::{DeliveryError, Envelope, MailboxSink};
+use crate::testkit::CommitProbe;
 use parking_lot::Mutex;
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
 use std::time::Duration;
 use tokio::sync::oneshot;
 
 const COMMIT_GATE_TIMEOUT: Duration = Duration::from_secs(30);
 
-struct BlockingStreamCommitSink {
-    inner: Arc<dyn MailboxSink>,
-    entered: Mutex<Option<oneshot::Sender<()>>>,
-    release: crossbeam_channel::Receiver<()>,
-}
-
-impl MailboxSink for BlockingStreamCommitSink {
-    fn deliver(&self, envelope: Envelope) -> Result<(), DeliveryError> {
-        let is_commit = envelope
-            .payload::<StreamClientRequest>()
-            .is_some_and(|request| {
-                request.meta.message_type == 602
-                    && matches!(
-                        &request.frame,
-                        Ok(StreamClientFrame::Op(StreamMessage::Commit { .. }))
-                    )
-            });
-        let entered = if is_commit {
-            self.entered.lock().take()
-        } else {
-            None
-        };
-        if let Some(entered) = entered {
-            let _ = entered.send(());
-            self.release
-                .recv_timeout(COMMIT_GATE_TIMEOUT)
-                .map_err(|_| DeliveryError::Timeout)?;
-        }
-        self.inner.deliver(envelope)
-    }
-
-    fn deliver_high_priority(&self, envelope: Envelope) -> Result<(), DeliveryError> {
-        self.inner.deliver_high_priority(envelope)
-    }
-}
-
 /// Releases a blocked COMMIT when explicitly released or dropped during unwinding.
 #[doc(hidden)]
 #[must_use = "dropping this handle releases the Stream COMMIT gate"]
 pub struct BlockedStreamCommit {
+    _probe: CommitProbe,
+    transactions: Arc<AtomicUsize>,
     entered: Option<oneshot::Receiver<()>>,
     release: crossbeam_channel::Sender<()>,
 }
 
 impl BlockedStreamCommit {
-    /// Wait until the next real Stream COMMIT reaches the forwarding gate.
+    /// Wait until the next real Stream COMMIT reaches the storage acknowledgement gate.
     ///
     /// # Errors
     /// Returns an error if this wait was already consumed, the gate disappears,
@@ -72,7 +39,17 @@ impl BlockedStreamCommit {
             .map_err(|_| "Stream COMMIT gate disappeared before entry".to_string())
     }
 
-    /// Allow the intercepted COMMIT to continue into the original Stream sink.
+    /// Continue recording storage transactions after opening the gate.
+    pub fn open(&self) {
+        let _ = self.release.try_send(());
+    }
+
+    #[must_use]
+    pub fn transactions(&self) -> usize {
+        self.transactions.load(Ordering::Acquire)
+    }
+
+    /// Allow the intercepted COMMIT to return from storage.
     pub fn release(self) {
         drop(self);
     }
@@ -92,21 +69,26 @@ impl TestServer {
     /// Returns an error when this server has no registered Stream sink.
     #[doc(hidden)]
     pub fn block_next_stream_commit(&self) -> Result<BlockedStreamCommit, String> {
-        let router = self.runtime.router();
-        let inner = router
+        self.runtime
+            .router()
             .resolve_domain_sink_for_tests("stream")
             .ok_or_else(|| "Stream sink is not registered".to_string())?;
         let (entered_tx, entered_rx) = oneshot::channel();
         let (release_tx, release_rx) = crossbeam_channel::bounded(1);
-        router.register_domain_pattern(
-            "stream",
-            Arc::new(BlockingStreamCommitSink {
-                inner,
-                entered: Mutex::new(Some(entered_tx)),
-                release: release_rx,
-            }),
-        );
+        let entered = Mutex::new(Some(entered_tx));
+        let transactions = Arc::new(AtomicUsize::new(0));
+        let seen = transactions.clone();
+        let probe = CommitProbe::install(move |_| {
+            seen.fetch_add(1, Ordering::Release);
+            let gate = entered.lock().take();
+            if let Some(sender) = gate {
+                let _ = sender.send(());
+                let _ = release_rx.recv_timeout(COMMIT_GATE_TIMEOUT);
+            }
+        });
         Ok(BlockedStreamCommit {
+            _probe: probe,
+            transactions,
             entered: Some(entered_rx),
             release: release_tx,
         })

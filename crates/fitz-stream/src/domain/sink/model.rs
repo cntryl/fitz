@@ -140,6 +140,7 @@ pub(super) struct StreamRealmScope {
 }
 
 pub(super) struct WatermarkCommit {
+    pub(super) checkpoints: Option<crate::domain::store::ScopeCheckpoints>,
     pub(super) family: RouteFamily,
     pub(super) realm: String,
     pub(super) area: String,
@@ -305,11 +306,9 @@ pub(super) struct StreamFamilyState {
 }
 
 pub(super) enum StreamDomainCommand {
+    StorageComplete(Option<super::storage_workers::Finalize>),
     ContinueDelivery,
-    Deliver(
-        Envelope,
-        crossbeam_channel::Sender<Result<(), DeliveryError>>,
-    ),
+    Deliver(Envelope, fitz_core::runtime::reply_wait::DeliveryReply),
     #[cfg(test)]
     ReadLiveCounts(crossbeam_channel::Sender<StreamLiveCounts>),
     ReadResourceActivity(

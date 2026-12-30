@@ -40,6 +40,10 @@ enum GroupAttempt {
 }
 
 impl StreamStore {
+    pub(super) fn strict_cloud(&self) -> bool {
+        self.sync_write_options == cntryl_midge::WriteOptions::cloud_strict()
+    }
+
     /// Commit staged batches for distinct resources of one family.
     ///
     /// Results are returned in item order and match what each item would get
@@ -59,7 +63,7 @@ impl StreamStore {
             (0..items.len()).map(|_| None).collect();
         let mut members: Vec<usize> = (0..items.len()).collect();
         let mut singles = Vec::new();
-        while members.len() > 1 {
+        while members.len() > 1 || (!members.is_empty() && self.strict_cloud()) {
             match self.try_commit_group(items, &members) {
                 GroupAttempt::Committed(responses) => {
                     for (index, response) in members.drain(..).zip(responses) {
@@ -89,7 +93,7 @@ impl StreamStore {
         singles.sort_unstable();
         for index in singles {
             let item = &items[index];
-            results[index] = Some(self.commit_records_fenced(
+            results[index] = Some(self.commit_individual(
                 item.params.clone(),
                 item.trace_contexts,
                 item.drop_fence,
@@ -131,10 +135,33 @@ impl StreamStore {
             .map_or(group_global.first_offset, |(_, plan)| {
                 plan.last_global_offset + 1
             });
-        let txn = match self.write_group(family, members, &planned, end_global_offset) {
+        let mut txn = match self.write_group(family, members, &planned, end_global_offset) {
             Ok(txn) => txn,
             Err(attempt) => return attempt,
         };
+        let mut steps = vec![None; planned.len()];
+        if self.strict_cloud() {
+            let mut areas = std::collections::HashSet::new();
+            let mut realms = std::collections::HashSet::new();
+            for (index, (member, plan)) in planned.iter().enumerate().rev() {
+                let mut step = super::ScopeCheckpoints::default();
+                if areas.insert((member.realm, member.area)) {
+                    let key = super::encode_watermark_key(member.realm, member.area);
+                    let Ok(area) = checkpoint(&mut txn, key, plan.last_area_offset) else {
+                        return GroupAttempt::Fallback;
+                    };
+                    step.area = Some(area);
+                }
+                if realms.insert(member.realm) {
+                    let key = crate::domain::storage::encode_realm_watermark_key(member.realm);
+                    let Ok(realm) = checkpoint(&mut txn, key, plan.last_realm_offset) else {
+                        return GroupAttempt::Fallback;
+                    };
+                    step.realm = Some(realm);
+                }
+                steps[index] = Some(step);
+            }
+        }
         if let Some(attempt) = self.commit_group_tx(family, txn) {
             return attempt;
         }
@@ -146,7 +173,13 @@ impl StreamStore {
         GroupAttempt::Committed(
             planned
                 .into_iter()
-                .map(|(member, plan)| Self::build_promotion_frontier_commit_response(member, &plan))
+                .zip(steps)
+                .map(|((member, plan), checkpoints)| {
+                    let mut response =
+                        Self::build_promotion_frontier_commit_response(member, &plan);
+                    response.checkpoints = checkpoints;
+                    response
+                })
                 .collect(),
         )
     }
@@ -157,7 +190,7 @@ impl StreamStore {
         members: &[usize],
         family: u64,
     ) -> Result<(), GroupAttempt> {
-        let eligible = self.sync_write_options.is_sync()
+        let eligible = (self.sync_write_options.is_sync() || self.strict_cloud())
             && members.iter().all(|&index| {
                 let params = &items[index].params;
                 params.family == family
@@ -362,4 +395,23 @@ impl StreamStore {
             writer_epoch,
         }))
     }
+}
+
+fn checkpoint(
+    txn: &mut cntryl_midge::Transaction,
+    key: Vec<u8>,
+    end: u64,
+) -> Result<(u64, u64), String> {
+    let previous = txn
+        .get(&key)
+        .map_err(|error| error.to_string())?
+        .map_or(Ok(0), |bytes| {
+            WatermarkValue::decode(&bytes).map(|v| v.watermark)
+        })?;
+    if previous > end {
+        return Err("checkpoint ahead of committed counter".into());
+    }
+    txn.put(key, WatermarkValue { watermark: end }.encode(), None)
+        .map_err(|error| error.to_string())?;
+    Ok((previous, end))
 }

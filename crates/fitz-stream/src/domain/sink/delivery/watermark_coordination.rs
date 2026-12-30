@@ -39,6 +39,7 @@ impl StreamFamilyRuntime {
         commit: &crate::domain::protocol::BatchCommitted,
     ) {
         self.notify_batches_committed(vec![WatermarkCommit {
+            checkpoints: None,
             family,
             realm: realm.to_owned(),
             area: area.to_owned(),
@@ -58,15 +59,28 @@ impl StreamFamilyRuntime {
         let mut delivered = Vec::with_capacity(commits.len());
         for commit in commits {
             let mut remaining = commit.targets;
+            if commit.checkpoints.is_some_and(|steps| steps.area.is_none()) {
+                remaining.area = false;
+            }
             if remaining.area {
                 if let Some(scope) = self.record_in_area_coordinator(&commit) {
-                    areas.insert(scope);
+                    if commit.checkpoints.is_none() {
+                        areas.insert(scope);
+                    }
                     remaining.area = false;
                 }
             }
+            if commit
+                .checkpoints
+                .is_some_and(|steps| steps.realm.is_none())
+            {
+                remaining.realm = false;
+            }
             if remaining.realm {
                 if let Some(scope) = self.record_in_realm_coordinator(&commit) {
-                    realms.insert(scope);
+                    if commit.checkpoints.is_none() {
+                        realms.insert(scope);
+                    }
                     remaining.realm = false;
                 }
             }
@@ -137,6 +151,10 @@ impl StreamFamilyRuntime {
                     fitz_core::runtime::actor::Context::new(address, router),
                 )
             });
+        if let Some(step) = commit.checkpoints.and_then(|steps| steps.area) {
+            coordinator.0.accept_checkpoint(step, &mut coordinator.1);
+            return Some(scope);
+        }
         coordinator.0.record_batch_committed(
             batch.first_area_offset,
             batch.last_area_offset,
@@ -190,6 +208,10 @@ impl StreamFamilyRuntime {
                     fitz_core::runtime::actor::Context::new(address, router),
                 )
             });
+        if let Some(step) = commit.checkpoints.and_then(|steps| steps.realm) {
+            coordinator.0.accept_checkpoint(step, &mut coordinator.1);
+            return Some(scope);
+        }
         coordinator.0.record_batch_committed(
             batch.first_realm_offset,
             batch.last_realm_offset,
@@ -218,6 +240,9 @@ impl StreamFamilyRuntime {
     }
 
     pub(in crate::domain::sink) fn service_watermark_timers(&mut self) {
+        if self.commit_group.busy {
+            return;
+        }
         let commits = std::mem::take(&mut self.pending_watermark_commits);
         #[cfg(feature = "benchkit")]
         let started = (!commits.is_empty())
@@ -226,26 +251,94 @@ impl StreamFamilyRuntime {
         self.notify_batches_committed(commits);
         #[cfg(feature = "benchkit")]
         crate::commit_timing::finish(started, "scope_checkpoints", self.core.family.as_u64());
+        self.fire_watermark_timers();
+        self.route_watermark_events();
+    }
+
+    fn fire_watermark_timers(&mut self) {
         // This runs after every delivered envelope, so read the clock once
         // and skip coordinators with no armed timer: the timer wheel only
         // short-circuits when a deadline exists and lies in the future.
         let now = std::time::Instant::now();
-        for (actor, context) in self.watermark_coordinators.area.values_mut() {
-            if context.timer_manager().next_deadline().is_none() {
+        let mut areas = Vec::new();
+        let mut realms = Vec::new();
+        for (scope, (actor, context)) in &mut self.watermark_coordinators.area {
+            if context
+                .timer_manager()
+                .next_deadline()
+                .is_none_or(|deadline| deadline > now)
+            {
                 continue;
             }
             for timer in context.timer_manager().fired_timers_at(now) {
-                actor.on_timer(timer, context);
+                if let Some((offset, cutoff)) = actor.handle_timer(timer, context) {
+                    areas.push((scope.clone(), offset, cutoff));
+                }
             }
         }
-        for (actor, context) in self.watermark_coordinators.realm.values_mut() {
-            if context.timer_manager().next_deadline().is_none() {
+        for (scope, (actor, context)) in &mut self.watermark_coordinators.realm {
+            if context
+                .timer_manager()
+                .next_deadline()
+                .is_none_or(|deadline| deadline > now)
+            {
                 continue;
             }
             for timer in context.timer_manager().fired_timers_at(now) {
-                actor.on_timer(timer, context);
+                if let Some((offset, cutoff)) = actor.handle_timer(timer, context) {
+                    realms.push((scope.clone(), offset, cutoff));
+                }
             }
         }
+        if !areas.is_empty() || !realms.is_empty() {
+            let store = self.core.stream_store.clone();
+            self.persist(move || {
+                let areas = areas
+                    .into_iter()
+                    .map(|(key, offset, cutoff)| {
+                        let result = store.set_watermark_fenced(
+                            key.family.as_u64(),
+                            &key.realm,
+                            &key.area,
+                            offset,
+                            cutoff,
+                        );
+                        (key, offset, result)
+                    })
+                    .collect::<Vec<_>>();
+                let realms = realms
+                    .into_iter()
+                    .map(|(key, offset, cutoff)| {
+                        let result = store.set_realm_watermark_fenced(
+                            key.family.as_u64(),
+                            &key.realm,
+                            offset,
+                            cutoff,
+                        );
+                        (key, offset, result)
+                    })
+                    .collect::<Vec<_>>();
+                Box::new(move |state| {
+                    for (key, offset, result) in areas {
+                        if let Some((actor, context)) =
+                            state.watermark_coordinators.area.get_mut(&key)
+                        {
+                            actor.finish_checkpoint(offset, result, context);
+                        }
+                    }
+                    for (key, offset, result) in realms {
+                        if let Some((actor, context)) =
+                            state.watermark_coordinators.realm.get_mut(&key)
+                        {
+                            actor.finish_checkpoint(offset, result, context);
+                        }
+                    }
+                })
+            });
+        }
+    }
+
+    fn route_watermark_events(&mut self) {
         while let Ok(event) = self.watermark_events.try_recv() {
             self.core.handle_domain_publish(&event);
             let destination = fitz_core::runtime::routing::RouteAddress::new(

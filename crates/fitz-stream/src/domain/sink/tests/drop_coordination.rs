@@ -95,12 +95,13 @@ fn should_preserve_queued_realm_coordination_when_an_area_is_dropped() {
     let family = context.family;
 
     // Act
-    let targets = context
+    context
         .sink
         .inspect_family_for_tests(family, move |runtime| {
             let StreamCoordinationMessage::BatchCommitted(batch) = old_batch();
             for area in ["logs", "other"] {
                 runtime.enqueue_watermark_commit(super::super::model::WatermarkCommit {
+                    checkpoints: None,
                     family,
                     realm: "acme".into(),
                     area: area.into(),
@@ -124,18 +125,20 @@ fn should_preserve_queued_realm_coordination_when_an_area_is_dropped() {
                 family,
             );
             runtime.handle_drop_frame(&envelope, meta, None, &request);
-            runtime
-                .pending_watermark_commits
-                .iter()
-                .map(|commit| {
-                    (
-                        commit.area.clone(),
-                        commit.targets.area,
-                        commit.targets.realm,
-                    )
-                })
-                .collect::<Vec<_>>()
         });
+    let targets = context.sink.inspect_family_for_tests(family, |runtime| {
+        runtime
+            .pending_watermark_commits
+            .iter()
+            .map(|commit| {
+                (
+                    commit.area.clone(),
+                    commit.targets.area,
+                    commit.targets.realm,
+                )
+            })
+            .collect::<Vec<_>>()
+    });
 
     // Assert
     assert_eq!(

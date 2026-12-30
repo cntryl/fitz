@@ -53,6 +53,29 @@ pub(crate) struct PendingSessionCommit {
 }
 
 impl PendingSessionCommit {
+    pub(crate) fn params<'a>(
+        &'a self,
+        family: u64,
+        realm: &'a str,
+        area: &'a str,
+        resource: &'a str,
+        mode: StreamWriteMode,
+    ) -> (CommitRecordsParams<'a>, DropFence) {
+        (
+            CommitRecordsParams {
+                family,
+                realm,
+                area,
+                resource,
+                expected_resource_next_offset: self.expected_offset,
+                events: &self.session.staged_events,
+                ingest_metadata: self.session.ingest_metadata.clone(),
+                mode,
+            },
+            self.session.drop_fence,
+        )
+    }
+
     /// Payload bytes staged in the batch.
     #[must_use]
     pub(crate) fn staged_bytes(&self) -> usize {
@@ -108,6 +131,12 @@ impl StreamActor {
             drop_fence,
             active_session: None,
         })
+    }
+
+    pub(crate) fn pending_bytes(&self) -> usize {
+        self.active_session
+            .as_ref()
+            .map_or(0, ActiveAppendSession::staged_bytes)
     }
 
     pub fn has_active_session(&self) -> bool {
@@ -322,6 +351,7 @@ impl StreamActor {
         self.commit_pending(pending, mode)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn commit_pending(
         &mut self,
         pending: PendingSessionCommit,
@@ -379,23 +409,18 @@ impl StreamActor {
 
     /// Storage parameters for a taken batch.
     #[must_use]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn commit_params<'a>(
         &'a self,
         pending: &'a PendingSessionCommit,
         mode: StreamWriteMode,
     ) -> (CommitRecordsParams<'a>, DropFence) {
-        (
-            CommitRecordsParams {
-                family: self.family_id.as_u64(),
-                realm: &self.realm,
-                area: &self.area,
-                resource: &self.resource,
-                expected_resource_next_offset: pending.expected_offset,
-                events: &pending.session.staged_events,
-                ingest_metadata: pending.session.ingest_metadata.clone(),
-                mode,
-            },
-            pending.session.drop_fence,
+        pending.params(
+            self.family_id.as_u64(),
+            &self.realm,
+            &self.area,
+            &self.resource,
+            mode,
         )
     }
 

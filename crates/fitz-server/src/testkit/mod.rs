@@ -91,3 +91,4 @@ pub(crate) fn domain_request(
         },
     )
 }
+pub use fitz_stream::testkit::persistence::CommitProbe;

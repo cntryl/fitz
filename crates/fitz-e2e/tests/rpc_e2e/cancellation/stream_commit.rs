@@ -1,6 +1,7 @@
 //! Cancellation ACKs queued behind real Stream COMMIT frames on shared connections.
 
 use super::*;
+use fitz::protocol::error_codes::{decode_wire_error, protocol};
 use fitz::protocol::payload_codec::PayloadDecoder;
 
 const RPC_ROUTE: &str = "rpc://cancel/service/stream-commit";
@@ -167,18 +168,23 @@ where
         )))
         .await
         .expect("worker frame loop waits for real COMMIT dispatch");
+    for _ in 1..64 {
+        worker
+            .send_frame(&build_stream_read(STREAM_ROUTE, 0))
+            .await
+            .unwrap();
+    }
+    let refused = worker
+        .request(&build_stream_read(STREAM_ROUTE, 0), 2000)
+        .await
+        .unwrap();
+    let (_, body) = fitz::protocol::wire3::header::decode_message(&refused, u32::MAX).unwrap();
+    assert_eq!(decode_wire_error(body).unwrap().code, protocol::ERR_BUSY);
     cancel_and_queue_cleanup_ack(&mut caller, &mut worker, cancelled_id, cancelled_worker_id).await;
 
-    // The five-second grace and two 250 ms sweeps pass with ACK still unread.
+    // The five-second grace and two 250 ms sweeps pass while the request window remains full.
     tokio::time::sleep(HOLD_PAST_GRACE).await;
     force_due_rpc_sweep(&mut caller).await;
-    commit.release();
-
-    let committed = worker
-        .recv_frame(2000)
-        .await
-        .expect("Stream COMMIT response");
-    let _ = successful_stream_payload(&committed, 602);
     worker
         .send_frame(&build_rpc_response_delivery(
             surviving_worker_id,
@@ -189,6 +195,16 @@ where
         .await
         .expect("finish second in-flight call on original worker connection");
     let survived = caller.recv_frame(2000).await.expect("second call response");
+    commit.release();
+
+    let committed = worker
+        .recv_frame(2000)
+        .await
+        .expect("Stream COMMIT response");
+    let _ = successful_stream_payload(&committed, 602);
+    for _ in 1..64 {
+        assert_committed_stream_record(&worker.recv_frame(2000).await.unwrap());
+    }
     let readback = worker
         .request(&build_stream_read(STREAM_ROUTE, 0), 2000)
         .await

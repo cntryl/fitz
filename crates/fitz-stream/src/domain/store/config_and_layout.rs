@@ -200,6 +200,7 @@ impl StreamStore {
         layout: StreamStorageLayout,
     ) -> Self {
         Self {
+            visibility: Mutex::default(),
             response_payload_limit: super::MAX_STREAM_RESPONSE_PAYLOAD_BYTES,
             db,
             sync_write_options: cntryl_midge::WriteOptions::sync(),

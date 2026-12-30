@@ -1,4 +1,4 @@
-use super::blocking_domain_dispatch::{BlockingHandoffs, FrameRole, COMPLETION_WAIT};
+use super::admission::{Admissions, FrameRole, COMPLETION_WAIT};
 use super::control_announcements::DrainAnnouncements;
 use super::domain_error_answers::DomainErrorFrame;
 use super::{
@@ -43,7 +43,7 @@ pub(super) struct DomainFrameDispatcher {
     pub(super) router: Option<std::sync::Arc<crate::runtime::Router>>,
     pub(super) registry: super::session_registry::SessionRegistry,
     pub(super) auth_required: bool,
-    pub(super) blocking_handoffs: BlockingHandoffs,
+    pub(super) admissions: Admissions,
     /// The limit HELLO advertises: the largest message, header included, the
     /// transport accepts and the outbound sink frames.
     pub(super) max_message_bytes: u32,
@@ -253,11 +253,8 @@ impl DomainFrameDispatcher {
         let (addr, source, descriptor) = self.dispatch_addressing(session_id, route_family, domain);
         let dispatch_payload = payload.into_dispatch_bytes();
         let role = FrameRole::of(domain, msg_type.as_u16(), &dispatch_payload);
-        // Transport/session queueing consumes an RPC deadline, but admission
-        // retries get their own budget starting when dispatch begins.
         let backpressure_started_at = Instant::now();
-        // Use the same clock for the retry budget and every async wait.
-        let retry_started_at = tokio::time::Instant::now();
+        let retry_started_at = role.admission_start(received_at);
         let mut retries = 0_u64;
         let policy = DomainDispatchBackpressurePolicy::for_role(role);
 

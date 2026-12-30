@@ -119,14 +119,14 @@ fn should_reject_a_queued_registration_after_disconnect_cleanup() {
         .try_enqueue(
             context.family,
             FamilyActorLane::Normal,
-            StreamDomainCommand::Deliver(queued, register_reply),
+            StreamDomainCommand::Deliver(queued, register_reply.into()),
         )
         .unwrap();
     context
         .sink
         .dispatch_family_control(
             Some(context.family),
-            StreamDomainCommand::Deliver(cleanup, cleanup_reply),
+            StreamDomainCommand::Deliver(cleanup, cleanup_reply.into()),
         )
         .unwrap();
     release.send(()).unwrap();

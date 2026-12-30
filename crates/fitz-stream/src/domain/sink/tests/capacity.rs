@@ -323,6 +323,7 @@ fn should_keep_committed_history_visible_after_pending_coordination_queue_overfl
     context.sink.inspect_family_for_tests(family, move |state| {
         for _ in 0..fitz_core::runtime::FAMILY_ACTOR_NORMAL_LANE_CAPACITY {
             state.enqueue_watermark_commit(WatermarkCommit {
+                checkpoints: None,
                 targets: WatermarkTargets::both(),
                 family,
                 realm: "capacity".to_owned(),
@@ -338,6 +339,7 @@ fn should_keep_committed_history_visible_after_pending_coordination_queue_overfl
             });
         }
         state.enqueue_watermark_commit(WatermarkCommit {
+            checkpoints: None,
             targets: WatermarkTargets::both(),
             family,
             realm: "capacity".to_owned(),

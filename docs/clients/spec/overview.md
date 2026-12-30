@@ -20,7 +20,12 @@ calls, and delivery handles are no longer valid.
 - Encode each message according to its domain specification and enforce the
   message limit reported in `HELLO`.
 - Match correlated responses by the header correlation value; do not depend on
-  response arrival order.
+  response arrival order. TCP and WebSocket can use all 64 request slots on
+  one authenticated connection. The broker admits ordinary requests in receive
+  order. A parked request or partial response keeps its slot until the terminal
+  response enters the outbound queue. At capacity a new ordinary request gets
+  retryable BUSY. RPC worker responses and cleanup acknowledgements have
+  independent capacity.
 - Route notifications by message type and domain subscription state.
 - Preserve error effect semantics. A timeout or lost connection can leave an
   operation's outcome indeterminate; retry only when the operation is safe to

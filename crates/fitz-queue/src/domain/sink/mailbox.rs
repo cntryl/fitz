@@ -3,6 +3,7 @@
 
 use super::model::{QueueDomain, QueueDomainCommand, QueueFamilyRuntime};
 use crate::domain::actor::{QUEUE_ACTOR_REPLY_TIMEOUT, QUEUE_CLIENT_ACTOR_REPLY_TIMEOUT};
+use fitz_core::runtime::reply_wait::{DeliveryReceipt, DeliveryReply};
 use fitz_core::runtime::{DeliveryError, Envelope, MailboxSink};
 use std::sync::atomic::Ordering;
 use std::time::Instant;
@@ -16,12 +17,20 @@ impl Drop for RuntimeSweepPendingReset<'_> {
 }
 
 impl MailboxSink for QueueDomain {
+    fn admit(
+        &self,
+        envelope: Envelope,
+        reply: DeliveryReply,
+    ) -> Result<DeliveryReceipt, DeliveryError> {
+        self.deliver_to_actor(envelope, false, reply)
+    }
+
     fn deliver(&self, envelope: Envelope) -> Result<(), DeliveryError> {
-        self.deliver_to_actor(envelope, false)
+        DeliveryReply::wait(|reply| self.deliver_to_actor(envelope, false, reply))
     }
 
     fn deliver_high_priority(&self, envelope: Envelope) -> Result<(), DeliveryError> {
-        self.deliver_to_actor(envelope, true)
+        DeliveryReply::wait(|reply| self.deliver_to_actor(envelope, true, reply))
     }
 }
 
@@ -33,7 +42,7 @@ impl QueueFamilyRuntime {
                 let outcome = self.core.deliver_envelope(&envelope);
                 super::model::record_service_sample(&self.core.delivery_service_us, started_at);
                 self.core.publish_live_counts();
-                let _ = reply.send(outcome);
+                reply.send(outcome);
                 // Explicit: the slot is released here, once the work is
                 // actually done, and not when the caller gave up waiting.
                 drop(admission);
@@ -89,7 +98,8 @@ impl QueueDomain {
         &self,
         envelope: Envelope,
         high_priority: bool,
-    ) -> Result<(), DeliveryError> {
+        reply_tx: DeliveryReply,
+    ) -> Result<DeliveryReceipt, DeliveryError> {
         let envelope = self.config.router.retain_session_work(envelope);
         let family = *envelope.destination().family();
         let service = &self.config.delivery_service_us[&family.id()];
@@ -120,7 +130,6 @@ impl QueueDomain {
             )?)
         };
 
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         let lane = if high_priority {
             fitz_core::runtime::FamilyActorLane::Control
         } else {
@@ -146,10 +155,6 @@ impl QueueDomain {
                     .min(QUEUE_CLIENT_ACTOR_REPLY_TIMEOUT)
             })
         };
-        reply_rx
-            .recv_timeout(reply_timeout)
-            .unwrap_or_else(|error| {
-                Err(fitz_core::runtime::reply_wait::map_reply_wait_error(error))
-            })
+        Ok(DeliveryReceipt::Pending(reply_timeout))
     }
 }

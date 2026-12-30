@@ -363,7 +363,7 @@ impl StreamStore {
         params: &ReadGlobalPostingParams<'_>,
         filter: Option<&StreamFilterSet>,
     ) -> Result<(Vec<StreamReadItem>, ReadCursor), String> {
-        self.read_global_posting_with_predicate(params, filter.map(ReadPredicate::Inline))
+        self.read_global_posting_with_predicate(params, filter.map(ReadPredicate::Inline), None)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -371,6 +371,7 @@ impl StreamStore {
         &self,
         params: &ReadGlobalPostingParams<'_>,
         filter: Option<ReadPredicate<'_>>,
+        snapshot: Option<u64>,
     ) -> Result<(Vec<StreamReadItem>, ReadCursor), String> {
         let ReadGlobalPostingParams {
             family,
@@ -381,9 +382,19 @@ impl StreamStore {
             resource,
         } = *params;
         self.ensure_layout_activation_for_family(family)?;
-        let watermark = self.get_global_watermark(family)?;
+        let watermark = match snapshot {
+            Some(end) => end,
+            None => self.get_global_watermark(family)?,
+        };
         let Some((start_key, prefix)) = global_posting_keys(area, resource, from_offset) else {
-            return self.read_global_with_predicate(family, from_offset, limit, max_bytes, filter);
+            return self.read_global_with_predicate(
+                family,
+                from_offset,
+                limit,
+                max_bytes,
+                filter,
+                Some(watermark),
+            );
         };
         let txn = begin_read_tx(self, family, "global posting")?;
         let (rows, fragments_exhausted) = bounded_posting_rows(&txn, start_key, prefix, "global")?;
@@ -496,6 +507,7 @@ impl StreamStore {
             limit,
             max_bytes,
             filter.map(ReadPredicate::Inline),
+            None,
         )
     }
 
@@ -507,9 +519,13 @@ impl StreamStore {
         limit: u64,
         max_bytes: Option<usize>,
         filter: Option<ReadPredicate<'_>>,
+        snapshot: Option<u64>,
     ) -> Result<(Vec<StreamReadItem>, ReadCursor), String> {
         self.ensure_layout_activation_for_family(family)?;
-        let watermark = self.get_global_watermark(family)?;
+        let watermark = match snapshot {
+            Some(end) => end,
+            None => self.get_global_watermark(family)?,
+        };
         let mut prefix = encode_compact_global_page_key(0);
         prefix.truncate(prefix.len().saturating_sub(24));
         let page_start = from_offset / GLOBAL_PAGE_RECORD_LIMIT * GLOBAL_PAGE_RECORD_LIMIT;

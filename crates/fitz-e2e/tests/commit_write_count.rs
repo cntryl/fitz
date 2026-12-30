@@ -232,3 +232,77 @@ async fn should_reject_a_write_count_without_negotiating_capability_six() {
     success(&mut client, &build_kv_commit(tx, KV, 0)).await;
     server.shutdown().await.unwrap();
 }
+
+async fn refused_writes<C: StreamConnector>(server: &TestServer) {
+    let mut client = C::connect_with_capabilities(server, &[COMMIT_WRITE_COUNT_CAPABILITY_ID])
+        .await
+        .unwrap();
+    let tx = parse_kv_tx_id(&success(&mut client, &build_kv_begin(KV, 1)).await).unwrap();
+    let session =
+        parse_stream_session_id(&success(&mut client, &build_stream_begin(STREAM)).await).unwrap();
+    let held = "stream://test/app/held";
+    let pending =
+        parse_stream_session_id(&success(&mut client, &build_stream_begin(held)).await).unwrap();
+    success(&mut client, &build_stream_append(pending, 0, b"held")).await;
+    let mut gate = server.block_next_stream_commit().unwrap();
+    client
+        .send_frame(&build_stream_commit(pending))
+        .await
+        .unwrap();
+    gate.wait_until_blocked(std::time::Duration::from_secs(5))
+        .await
+        .unwrap();
+    for _ in 1..64 {
+        client
+            .send_frame(&build_stream_read(held, 0))
+            .await
+            .unwrap();
+    }
+    for frame in [
+        build_stream_append(session, 0, b"missing"),
+        build_kv_put(tx, KV, b"k", b"missing"),
+    ] {
+        let busy = request(&mut client, &frame).await;
+        assert_eq!(decode_wire_error(&busy).unwrap().code, protocol::ERR_BUSY);
+    }
+    gate.release();
+    for _ in 0..64 {
+        let response = client.recv_frame(TIMEOUT_MS).await.unwrap();
+        assert_eq!(decode_message(&response, u32::MAX).unwrap().1[0], 0);
+    }
+    for (commit, code) in [
+        (
+            build_stream_commit(session),
+            stream::ERR_WRITE_COUNT_MISMATCH,
+        ),
+        (build_kv_commit(tx, KV, 1), kv::ERR_WRITE_COUNT_MISMATCH),
+    ] {
+        let body = request(&mut client, &with_write_count(&commit, 1)).await;
+        assert_mismatch(&body, code);
+    }
+    assert_eq!(stream_record_count(&mut client).await, 0);
+}
+
+#[tokio::test]
+async fn should_reject_counted_commits_after_tcp_window_refusals() {
+    // Arrange
+    let server = TestServer::start().await.unwrap();
+
+    // Act
+    refused_writes::<TcpStreamConnector>(&server).await;
+
+    // Assert
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn should_reject_counted_commits_after_websocket_window_refusals() {
+    // Arrange
+    let server = TestServer::start().await.unwrap();
+
+    // Act
+    refused_writes::<WsStreamConnector>(&server).await;
+
+    // Assert
+    server.shutdown().await.unwrap();
+}
