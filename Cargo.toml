@@ -49,7 +49,7 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["full"] }
 hyper-tungstenite = "0.30"
 hyper-util = { version = "0.1", features = ["server", "tokio"] }
-jsonschema = { version = "0.67.0", default-features = false }
+jsonschema = { version = "0.68.0", default-features = false }
 jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs", "use_pem"] }
 lexkey = { package = "cntryl-lexkey", version = "0.1.1" }
 libc = "0.2"

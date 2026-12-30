@@ -97,6 +97,7 @@ const config = {
     environment: "jsdom",
     exclude: ["**/dist/**", "**/node_modules/**", "tests/e2e/**"],
     globals: true,
+    setupFiles: ["./tests/setup.ts"],
     coverage: {
       reporter: ["text", "json", "html"],
     },
