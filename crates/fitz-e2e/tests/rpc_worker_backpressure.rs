@@ -184,10 +184,13 @@ async fn should_serve_calls_next_to_a_worker_that_does_not_read() {
 async fn should_keep_every_reading_client_when_large_calls_need_more_room_than_there_is() {
     // Arrange
     const LARGEST: usize = 256 * KIB;
+    const SESSION_BYTES: usize = 2 * LARGEST;
+    const SHARED_BYTES: usize = 4 * LARGEST;
     const CALLERS: usize = 16;
     const WORKERS: usize = 4;
     const CALLS: usize = 20;
-    let server = TestServer::start_with_transport_limits(&[("acme", 1)], 2 * LARGEST, 4 * LARGEST);
+    let server =
+        TestServer::start_with_transport_limits(&[("acme", 1)], SESSION_BYTES, SHARED_BYTES);
     let server = server.await.expect("start server");
     for _ in 0..WORKERS {
         let worker = subscribe(authenticate(&server).await, 64).await;
@@ -198,10 +201,27 @@ async fn should_keep_every_reading_client_when_large_calls_need_more_room_than_t
         || fitz::observability::metrics().counter_get("fitz_rpc_worker_queue_full_total");
     let full_queues_before = full_queues();
 
+    let mut clients = Vec::with_capacity(CALLERS);
+    for _ in 0..CALLERS {
+        clients.push(authenticate(&server).await);
+    }
+    // Start with genuine pressure even if the workers normally drain each
+    // call before the next connection finishes authenticating.
+    // A probe response can arrive just before its delivery credit returns.
+    let stalled = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(hold) = server.stall_domain("rpc") {
+                break hold;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("authentication probes release their RPC credits");
+
     // Act
     let mut callers = tokio::task::JoinSet::new();
-    for _ in 0..CALLERS {
-        let mut caller = authenticate(&server).await;
+    for mut caller in clients {
         callers.spawn(async move {
             let deadline = Instant::now() + Duration::from_secs(120);
             let mut done = 0;
@@ -228,6 +248,14 @@ async fn should_keep_every_reading_client_when_large_calls_need_more_room_than_t
             Ok((caller, done))
         });
     }
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while server.transport_bytes_held() < SHARED_BYTES + SESSION_BYTES {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the initial calls fill the family budget");
+    drop(stalled);
     let ended = callers.join_all().await;
 
     // Assert

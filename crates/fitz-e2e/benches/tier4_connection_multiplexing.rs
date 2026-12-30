@@ -32,11 +32,49 @@ fn frame(kind: u16, body: &[u8]) -> Vec<u8> {
     encode_message(kind, HeaderFlags::none(), NonZeroU64::new(1), body)
 }
 
-async fn probes<C: StreamConnector>(client: &mut C) -> [Vec<u8>; 3] {
+struct Connection<C> {
+    client: C,
+    sequence: u64,
+    pending: [Option<NonZeroU64>; WRITERS + 3],
+}
+
+impl<C: StreamConnector> Connection<C> {
+    fn label(&mut self, frame: &mut [u8]) -> NonZeroU64 {
+        self.sequence += 1;
+        frame[3..11].copy_from_slice(&self.sequence.to_be_bytes());
+        NonZeroU64::new(self.sequence).unwrap()
+    }
+
+    async fn setup(&mut self, mut frame: Vec<u8>) -> Vec<u8> {
+        let correlation = self.label(&mut frame);
+        let response = self.client.request(&frame, 5000).await.unwrap();
+        let (header, body) = decode_message(&response, u32::MAX).unwrap();
+        assert_eq!(header.correlation, Some(correlation));
+        assert_eq!(body.first(), Some(&0));
+        response
+    }
+
+    async fn issue(&mut self, id: usize, mut frame: Vec<u8>) {
+        let correlation = self.label(&mut frame);
+        assert!(self.pending[id].replace(correlation).is_none());
+        self.client.send_frame(&frame).await.unwrap();
+    }
+
+    fn complete(&mut self, correlation: NonZeroU64) -> usize {
+        let id = self
+            .pending
+            .iter()
+            .position(|&slot| slot == Some(correlation))
+            .expect("unexpected or duplicate response");
+        self.pending[id] = None;
+        id
+    }
+}
+
+async fn probes<C: StreamConnector>(client: &mut Connection<C>) -> [Vec<u8>; 3] {
     let kv = client
-        .request(&build_kv_begin("kv://mux/events/seed", 1), 5000)
-        .await
-        .unwrap();
+        .setup(build_kv_begin("kv://mux/events/seed", 1))
+        .await;
     let tx = parse_kv_tx_id(decode_message(&kv, u32::MAX).unwrap().1).unwrap();
     let mut register = PayloadEncoder::new();
     register.put_bytes(
@@ -45,10 +83,7 @@ async fn probes<C: StreamConnector>(client: &mut C) -> [Vec<u8>; 3] {
         }
         .encode(),
     );
-    let response = client
-        .request(&frame(611, &register.finish()), 5000)
-        .await
-        .unwrap();
+    let response = client.setup(frame(611, &register.finish())).await;
     let (_, body) = decode_message(&response, u32::MAX).unwrap();
     assert_eq!(body.len(), 22, "registration {body:?}");
     let mut read = PayloadEncoder::new();
@@ -73,13 +108,8 @@ struct Stats {
     peak: usize,
 }
 
-async fn issue(client: &mut impl StreamConnector, id: usize, mut frame: Vec<u8>) {
-    frame[3..11].copy_from_slice(&(id as u64 + 1).to_be_bytes());
-    client.send_frame(&frame).await.unwrap();
-}
-
 async fn drive<C: StreamConnector>(
-    mut client: C,
+    mut client: Connection<C>,
     first: usize,
     count: usize,
     reads: &[Vec<u8>; 3],
@@ -91,12 +121,12 @@ async fn drive<C: StreamConnector>(
     let mut sessions = [0; WRITERS];
     for (id, time) in started.iter_mut().enumerate().skip(first).take(count) {
         *time = Some(Instant::now());
-        issue(
-            &mut client,
-            id,
-            build_stream_begin(&format!("stream://mux/events/r{id}")),
-        )
-        .await;
+        client
+            .issue(
+                id,
+                build_stream_begin(&format!("stream://mux/events/r{id}")),
+            )
+            .await;
     }
     loop {
         let pending = started.iter().flatten().count();
@@ -104,14 +134,18 @@ async fn drive<C: StreamConnector>(
             break;
         }
         stats.peak = stats.peak.max(pending);
-        let response = client.recv_frame(10000).await.expect("request timeout");
+        let response = client
+            .client
+            .recv_frame(10000)
+            .await
+            .expect("request timeout");
         let (header, body) = decode_message(&response, u32::MAX).unwrap();
         assert_eq!(
             body.first(),
             Some(&0),
             "unexpected error or BUSY {header:?} {body:?}"
         );
-        let id = usize::try_from(header.correlation.unwrap().get() - 1).unwrap();
+        let id = client.complete(header.correlation.unwrap());
         if id >= WRITERS {
             stats.probes[id - WRITERS].push(started[id].take().unwrap().elapsed().as_micros());
             continue;
@@ -119,25 +153,19 @@ async fn drive<C: StreamConnector>(
         match header.message_type {
             600 => {
                 sessions[id] = parse_stream_session_id(body).unwrap();
-                issue(
-                    &mut client,
-                    id,
-                    build_stream_append(sessions[id], offset[id], b"item"),
-                )
-                .await;
+                client
+                    .issue(id, build_stream_append(sessions[id], offset[id], b"item"))
+                    .await;
             }
             601 => {
-                issue(
-                    &mut client,
-                    id,
-                    fitz::benchkit::build_stream_commit(sessions[id], 1),
-                )
-                .await;
+                client
+                    .issue(id, fitz::benchkit::build_stream_commit(sessions[id], 1))
+                    .await;
                 if id == 0 {
                     for (n, read) in reads.iter().enumerate() {
                         if started[WRITERS + n].is_none() {
                             started[WRITERS + n] = Some(Instant::now());
-                            issue(&mut client, WRITERS + n, read.clone()).await;
+                            client.issue(WRITERS + n, read.clone()).await;
                         }
                     }
                 }
@@ -149,12 +177,12 @@ async fn drive<C: StreamConnector>(
                 offset[id] += 1;
                 if start.elapsed() < PERIOD {
                     started[id] = Some(Instant::now());
-                    issue(
-                        &mut client,
-                        id,
-                        build_stream_begin(&format!("stream://mux/events/r{id}")),
-                    )
-                    .await;
+                    client
+                        .issue(
+                            id,
+                            build_stream_begin(&format!("stream://mux/events/r{id}")),
+                        )
+                        .await;
                 }
             }
             _ => panic!("unexpected reply {header:?}"),
@@ -201,24 +229,22 @@ async fn sample<C: StreamConnector>(
     let server = TestServer::start_with_write_heavy_memory().await.unwrap();
     let mut clients = Vec::new();
     for _ in 0..connections {
-        clients.push(
-            C::connect_with_capabilities(&server, &[STREAM_READ_FILTER_CAPABILITY_ID])
+        clients.push(Connection {
+            client: C::connect_with_capabilities(&server, &[STREAM_READ_FILTER_CAPABILITY_ID])
                 .await
                 .unwrap(),
-        );
+            sequence: 0,
+            pending: [None; WRITERS + 3],
+        });
     }
     let reads = probes(&mut clients[0]).await;
-    let seed = clients[0]
-        .request(&build_stream_begin(EXACT), 5000)
-        .await
-        .unwrap();
+    let seed = clients[0].setup(build_stream_begin(EXACT)).await;
     let session = parse_stream_session_id(decode_message(&seed, u32::MAX).unwrap().1).unwrap();
     for frame in [
         build_stream_append(session, 0, b"seed"),
         fitz::benchkit::build_stream_commit(session, 1),
     ] {
-        let response = clients[0].request(&frame, 5000).await.unwrap();
-        assert_eq!(decode_message(&response, u32::MAX).unwrap().1[0], 0);
+        clients[0].setup(frame).await;
     }
     let storage = Arc::new(Mutex::new(Vec::new()));
     let timings = storage.clone();

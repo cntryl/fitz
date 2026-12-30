@@ -437,6 +437,49 @@ impl StalledFamily {
     }
 }
 
+#[tokio::test]
+async fn should_admit_a_waiting_session_before_a_busy_session_reuses_the_last_place() {
+    // Arrange
+    let stalled = StalledFamily::new(DispatchDomain::Stream);
+    let family = RouteFamily::new(1);
+    let dispatcher = &stalled.ingress.dispatcher;
+    let running = dispatcher.admissions.stream.family(family).running.clone();
+    let _other_work = running.clone().try_acquire_many_owned(255).unwrap();
+    let dispatch = |session| {
+        let source = crate::runtime::routing::session_inbox_address(family, session);
+        let target = RouteAddress::new(family, stalled.domain.inbound_route().clone());
+        dispatcher.route_client_domain(
+            &stalled.router,
+            stalled.domain,
+            FrameRole::Request,
+            Envelope::from_route(source, target, ()),
+            Instant::now().into(),
+        )
+    };
+    let active = dispatch(10);
+    let waiting = dispatch(20);
+    tokio::pin!(active, waiting);
+    assert!(futures_util::poll!(&mut active).is_pending());
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+
+    // Act
+    let replies = stalled.release.0.lock().take().unwrap();
+    assert_eq!(replies.len(), 1);
+    for reply in replies {
+        reply.send(Ok(()));
+    }
+    active.await.unwrap();
+    let next = dispatch(10);
+    tokio::pin!(next);
+    let overtook = futures_util::poll!(&mut next).is_ready();
+
+    // Assert
+    assert!(!overtook);
+    assert_eq!(waiting.await, Ok(()));
+    assert_eq!(next.await, Ok(()));
+    assert_eq!(running.available_permits(), 1);
+}
+
 async fn healthy_family_result(domain: DispatchDomain) -> Result<(), RouteError> {
     let stalled = StalledFamily::new(domain);
     let requests = stalled.saturate().await;
