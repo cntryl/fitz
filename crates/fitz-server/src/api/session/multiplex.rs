@@ -83,10 +83,7 @@ impl FrameContext<'_> {
         let result =
             within_connect_deadline(process, false, self.connect_deadline, self.timeout_metric)
                 .await?;
-        if let Err(error) = result {
-            self.sink.connection.flush_rejection().await;
-            return Err(error.to_string());
-        }
+        result.map_err(|error| error.to_string())?;
         let Some(session) = self
             .ingress
             .get_session_info(self.session_id)
@@ -130,6 +127,20 @@ impl Order {
 }
 
 pub(in crate::api) async fn process_frames(
+    frames: mpsc::Receiver<BrokerFrame>,
+    context: FrameContext<'_>,
+) -> Result<(), String> {
+    let sink = context.sink;
+    let result = run_frames(frames, context).await;
+    if result.is_err() {
+        // A repeated CONNECT can queue a rejection after the handshake.
+        // Both transports stop the writer as soon as this future returns.
+        sink.connection.flush_rejection().await;
+    }
+    result
+}
+
+async fn run_frames(
     mut frames: mpsc::Receiver<BrokerFrame>,
     mut context: FrameContext<'_>,
 ) -> Result<(), String> {
@@ -144,15 +155,17 @@ pub(in crate::api) async fn process_frames(
     loop {
         let next = tokio::select! {
             biased;
-            Some(result)=active.next(), if !active.is_empty()=>{
-                let result:Result<(),SessionError>=result;
-                if let Err(error)=result{
-                    if super::is_stale_session_frame_error(&error){return Ok(())}
-                    return Err(error.to_string())
+            Some(result) = active.next(), if !active.is_empty() => {
+                let result: Result<(), SessionError> = result;
+                if let Err(error) = result {
+                    if super::is_stale_session_frame_error(&error) {
+                        return Ok(());
+                    }
+                    return Err(error.to_string());
                 }
-                continue
+                continue;
             }
-            next=frames.recv()=>next,
+            next = frames.recv() => next,
         };
         let Some(BrokerFrame { frame, received_at }) = next else {
             return Ok(());
@@ -191,9 +204,9 @@ pub(in crate::api) async fn process_frames(
             // credit. A completed receipt may be holding the very last one.
             loop {
                 tokio::select! {
-                    acquired=&mut permit=>break Some(Arc::new(acquired.map_err(|_|"session closed")?)),
-                    Some(result)=active.next(), if !active.is_empty()=>result.map_err(|e:SessionError|e.to_string())?,
-                    ()=tokio::time::sleep_until(deadline)=>return Err("session admission deadline expired".into()),
+                    acquired = &mut permit => break Some(Arc::new(acquired.map_err(|_| "session closed")?)),
+                    Some(result) = active.next(), if !active.is_empty() => result.map_err(|e: SessionError| e.to_string())?,
+                    () = tokio::time::sleep_until(deadline) => return Err("session admission deadline expired".into()),
                 }
             }
         } else {
