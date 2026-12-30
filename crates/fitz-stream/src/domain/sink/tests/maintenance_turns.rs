@@ -61,7 +61,9 @@ fn inspect<T: Send + 'static>(
 /// One broker tick, up to the end of its last slice. Returns the buckets left.
 fn tick(context: &TestContext) -> usize {
     context.sink.run_maintenance_slice_for_tests(context.family);
-    while inspect(context, |runtime| runtime.maintenance_turn.is_queued()) {}
+    while inspect(context, |runtime| {
+        runtime.maintenance_turn.has_pending_slice()
+    }) {}
     let store = &context.sink.config.stream_store;
     store.queued_maintenance_buckets_for_tests(1)
 }

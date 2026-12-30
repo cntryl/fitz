@@ -16,4 +16,14 @@ impl TestServer {
         ))
         .await
     }
+
+    /// Start a test broker on the supplied provider, scoped to this open.
+    #[cfg(feature = "recovery-qualification")]
+    pub fn start_with_cloud_objects(
+        cache_path: String,
+        objects: cntryl_midge::__internal::simulation::SimulatedObjectStore,
+    ) -> impl std::future::Future<Output = Result<Self, Box<dyn std::error::Error>>> {
+        crate::api::storage_runtime::simulated_cloud::OBJECTS
+            .scope(objects, Self::start_with_simulated_cloud(cache_path))
+    }
 }

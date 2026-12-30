@@ -234,34 +234,71 @@ impl StreamFamilyRuntime {
         route: &str,
         expected_offset: u64,
         fence: DropFence,
-        events: &[EventPayload],
+        events: Vec<EventPayload>,
+        reply: crossbeam_channel::Sender<Result<u64, String>>,
+    ) {
+        let Some((realm, area, name)) = parse_stream_resource_route(route) else {
+            let _ = reply.send(Err(format!(
+                "invalid Stream resource route in snapshot: {route}"
+            )));
+            return;
+        };
+        let family = self.core.family;
+        let store = self.core.stream_store.clone();
+        let key = StreamResourceScope {
+            family,
+            realm: realm.into(),
+            area: area.into(),
+            resource: name.into(),
+        };
+        self.commit_group.active.push(key.clone());
+        let captured = store.capture_frontiers(family.as_u64(), std::iter::once((realm, area)));
+        self.persist(move || {
+            let result = captured.and_then(|()| {
+                store.commit_records_fenced(
+                    CommitRecordsParams {
+                        family: family.as_u64(),
+                        realm: &key.realm,
+                        area: &key.area,
+                        resource: &key.resource,
+                        expected_resource_next_offset: expected_offset,
+                        events: &events,
+                        ingest_metadata: None,
+                        mode: crate::domain::protocol::StreamWriteMode::Sync,
+                    },
+                    &[],
+                    fence,
+                )
+            });
+            Box::new(move |state| {
+                state.commit_group.active.clear();
+                store.release_frontiers(family.as_u64());
+                let outcome = state.finish_restore(
+                    (&key.realm, &key.area, &key.resource),
+                    events.len(),
+                    result,
+                );
+                state.service_watermark_timers();
+                let _ = reply.send(outcome);
+            })
+        });
+    }
+
+    fn finish_restore(
+        &mut self,
+        (realm, area, name): (&str, &str, &str),
+        count: usize,
+        result: Result<crate::domain::store::CommitResponse, String>,
     ) -> Result<u64, String> {
-        let (realm, area, name) = parse_stream_resource_route(route)
-            .ok_or_else(|| format!("invalid Stream resource route in snapshot: {route}"))?;
-        let result = self.core.stream_store.commit_records_fenced(
-            CommitRecordsParams {
-                family: self.core.family.as_u64(),
-                realm,
-                area,
-                resource: name,
-                expected_resource_next_offset: expected_offset,
-                events,
-                ingest_metadata: None,
-                mode: crate::domain::protocol::StreamWriteMode::Sync,
-            },
-            // A snapshot does not contain trace contexts.
-            &[],
-            fence,
-        );
         // Also after a failure, because the batch may have been stored.
         self.forget_cached_resource_end((realm, area, name));
         let commit = result.inspect_err(|error| self.core.recount_after_failed_commit(error))?;
         // Storage takes writes, so maintenance need not wait any longer.
         self.core.tick_recovery.end_compaction_pause();
-        self.core
-            .count_committed_events((realm, area, name), events.len());
+        self.core.count_committed_events((realm, area, name), count);
         self.core.mark_committed_admin_snapshot_dirty();
         self.enqueue_watermark_commit(WatermarkCommit {
+            checkpoints: commit.checkpoints,
             targets: crate::domain::sink::model::WatermarkTargets::both(),
             family: self.core.family,
             realm: realm.to_string(),

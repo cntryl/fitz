@@ -890,6 +890,7 @@ impl StreamStore {
         plan: &PromotionFrontierBatchWritePlan,
     ) -> CommitResponse {
         CommitResponse {
+            checkpoints: None,
             first_resource_offset: params.first_resource_offset,
             last_resource_offset: plan.last_resource_offset,
             first_area_offset: params.first_area_offset,

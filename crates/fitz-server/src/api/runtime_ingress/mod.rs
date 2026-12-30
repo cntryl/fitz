@@ -1,5 +1,5 @@
+mod admission;
 mod auth_session_setup;
-mod blocking_domain_dispatch;
 mod builder_and_sessions;
 mod control_announcements;
 mod dispatch_policy;
@@ -32,6 +32,7 @@ use types_and_helpers::{
     DomainAuthorizationSpec, DomainDispatchPayload, DomainDispatchRequest, PendingSessionCleanup,
 };
 
+pub(in crate::api) use admission::COMPLETION_WAIT;
 pub(in crate::api) use domain_error_answers::count_call_refused_by_transport;
 pub use types_and_helpers::{Ingress, IngressDecision, RuntimeIngress, SessionEvent, SessionFrame};
 

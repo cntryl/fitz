@@ -190,12 +190,15 @@ fn should_refuse_a_mismatched_write_count_between_queued_sync_commits() {
         .filter(|frame| frame.msg_type.as_u16() == 602)
         .collect();
     assert_eq!(replies.len(), 3);
-    assert_eq!(replies[0].payload[0], 0);
+    assert_eq!(replies.iter().filter(|r| r.payload[0] == 0).count(), 2);
     assert_eq!(
-        decode_wire_error(&replies[1].payload).unwrap().code,
+        replies
+            .iter()
+            .find_map(|reply| decode_wire_error(&reply.payload).ok())
+            .unwrap()
+            .code,
         stream::ERR_WRITE_COUNT_MISMATCH
     );
-    assert_eq!(replies[2].payload[0], 0);
     assert_eq!(bodies(&context, ROUTES[0]), [Bytes::from_static(b"placed")]);
     assert_eq!(bodies(&context, ROUTES[1]), Vec::<Bytes>::new());
     assert_eq!(bodies(&context, ROUTES[2]), [Bytes::from_static(b"placed")]);
@@ -287,7 +290,7 @@ fn should_let_a_read_queued_behind_a_staged_commit_observe_it() {
 }
 
 #[test]
-fn should_keep_reply_order_when_a_session_appends_behind_its_staged_commit() {
+fn should_complete_an_independent_append_while_a_commit_is_staged() {
     // Arrange
     let context = setup_test_context();
     let session = appended_session(&context, ROUTES[0], b"placed");
@@ -303,7 +306,7 @@ fn should_keep_reply_order_when_a_session_appends_behind_its_staged_commit() {
     );
 
     // Assert
-    assert_eq!(replies(&context), [602, 601]);
+    assert_eq!(replies(&context), [601, 602]);
 }
 
 #[test]
@@ -361,9 +364,16 @@ fn should_isolate_a_dropped_stream_from_the_rest_of_a_family_group() {
         .filter(|frame| frame.msg_type.as_u16() == 602)
         .collect();
     assert_eq!(commit_replies.len(), 3);
-    assert_eq!(commit_replies[0].payload.as_ref(), &[0, 0, 0, 0, 0]);
-    assert!(decode_stream_error_message(commit_replies[1].payload.as_ref()).is_ok());
-    assert_eq!(commit_replies[2].payload.as_ref(), &[0, 0, 0, 0, 0]);
+    assert_eq!(
+        commit_replies
+            .iter()
+            .filter(|r| r.payload.as_ref() == [0, 0, 0, 0, 0])
+            .count(),
+        2
+    );
+    assert!(commit_replies
+        .iter()
+        .any(|r| decode_stream_error_message(&r.payload).is_ok()));
     assert_eq!(bodies(&context, ROUTES[0]), [Bytes::from_static(b"placed")]);
     assert_eq!(bodies(&context, ROUTES[1]), Vec::<Bytes>::new());
     assert_eq!(bodies(&context, ROUTES[2]), [Bytes::from_static(b"placed")]);
@@ -458,6 +468,42 @@ fn should_answer_a_repeated_commit_for_a_staged_session_after_the_staged_commit(
         .collect();
     assert_eq!(commits.len(), 3);
     assert_eq!(commits[0].payload.as_ref(), &[0, 0, 0, 0, 0]);
-    assert!(decode_stream_error_message(commits[1].payload.as_ref()).is_ok());
+    assert_eq!(commits[1].payload.as_ref(), &[0, 0, 0, 0, 0]);
+    assert!(decode_stream_error_message(commits[2].payload.as_ref()).is_ok());
     assert_eq!(bodies(&context, ROUTES[0]), [Bytes::from_static(b"placed")]);
+}
+
+#[test]
+fn should_release_an_accepted_delivery_if_the_storage_worker_panics() {
+    // Arrange
+    let context = setup_test_context();
+    let session = appended_session(&context, ROUTES[0], b"pending");
+    let (kind, payload) = extract_single_tlv_field(&build_stream_commit(session, 1));
+    let frame = FrameContext::new(
+        TEST_CLIENT_SESSION_ID,
+        ChannelId::Pub,
+        MessageType::new(kind),
+        payload,
+        context.family,
+    );
+    let address = RouteAddress::new(context.family, Route::new(ROUTES[0]));
+    event_totals::on_actor(&context, || {
+        crate::domain::store::write_admission::inject_worker_hook(Box::new(|_, _| {
+            panic!("injected storage failure")
+        }));
+    });
+
+    // Act
+    let result = context
+        .sink
+        .deliver(Envelope::from_route(context.source.clone(), address, frame));
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while context.sink.failed_families().is_empty() && std::time::Instant::now() < until {
+        std::thread::yield_now();
+    }
+
+    // Assert
+    assert_eq!(result, Err(DeliveryError::ActorStopped));
+    assert_eq!(context.sink.failed_families(), vec![context.family]);
+    assert_eq!(replies(&context), Vec::<u16>::new());
 }

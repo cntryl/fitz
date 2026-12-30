@@ -34,6 +34,7 @@
 //! - Router is thread-safe and cloneable
 //! - Route families are strictly isolated (no cross-family routing)
 
+use super::reply_wait::{DeliveryReceipt, DeliveryReply};
 use crate::observability as obs;
 use crate::runtime::envelope::Envelope;
 use crate::runtime::routing::RouteAddress;
@@ -74,6 +75,18 @@ fn u128_to_u64_saturating(value: u128) -> u64 {
 /// }
 /// ```
 pub trait MailboxSink: Send + Sync {
+    /// Enqueue without waiting for an actor. Immediate sinks finish inline.
+    ///
+    /// # Errors
+    /// A full lane means the envelope was refused before handoff.
+    fn admit(
+        &self,
+        envelope: Envelope,
+        _reply: DeliveryReply,
+    ) -> Result<DeliveryReceipt, DeliveryError> {
+        self.deliver(envelope).map(|()| DeliveryReceipt::Complete)
+    }
+
     /// Attempt to deliver an envelope to this mailbox
     ///
     /// Returns `Ok(())` if the envelope was accepted, or an error describing
@@ -381,9 +394,9 @@ impl Router {
         }
     }
 
-    fn catch_sink_panic(
-        delivery: impl FnOnce() -> Result<(), DeliveryError>,
-    ) -> Result<(), DeliveryError> {
+    fn catch_sink_panic<T>(
+        delivery: impl FnOnce() -> Result<T, DeliveryError>,
+    ) -> Result<T, DeliveryError> {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(delivery))
             .unwrap_or(Err(DeliveryError::SinkPanicked))
     }
@@ -651,6 +664,31 @@ impl Router {
             .get(&dest)
             .ok_or_else(|| RouteError::RouteNotFound(dest.clone()))?;
         Self::deliver_with_sink(dest, &sink, envelope, started_at)
+    }
+
+    /// Offer a client frame to its domain without waiting for the actor.
+    ///
+    /// # Errors
+    /// Returns the addressing or admission failure before the receipt is issued.
+    pub fn admit_to_domain(
+        &self,
+        domain: &str,
+        envelope: Envelope,
+        reply: DeliveryReply,
+    ) -> Result<DeliveryReceipt, RouteError> {
+        let dest = envelope.destination().clone();
+        let started = Self::route_match_started_at();
+        let span = Self::route_span(&dest, domain);
+        let _entered = span.as_ref().map(tracing::Span::enter);
+        let sink = self.registry.get_by_domain(domain).ok_or_else(|| {
+            Self::route_not_found(&dest, domain, MissingRouteKind::KnownDomainPattern)
+        })?;
+        Self::catch_sink_panic(|| sink.admit(self.retain_session_work(envelope), reply))
+            .inspect(|_| Self::record_route_match_latency(started))
+            .map_err(|error| {
+                Self::record_delivery_failure(&error);
+                RouteError::DeliveryFailed(dest, error)
+            })
     }
 
     /// Route an envelope directly via a known domain pattern.

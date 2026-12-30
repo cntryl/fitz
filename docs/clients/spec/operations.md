@@ -576,9 +576,16 @@ correlation, never by message type or arrival order:
 
 - Any number of requests may be in flight, across domains, within one domain,
   and of the same message type, up to `max_in_flight` from `HELLO`.
-- The broker does not answer same-type requests in receive order: a parked
-  Queue `RESERVE` is answered after a later one that completed immediately.
-  Correlation is what makes that safe.
+- The broker admits ordinary requests in receive order, including retries at
+  a full mailbox. Independent requests can finish out of order. For example,
+  a parked Queue `RESERVE` may finish after a later request on the same
+  connection. RPC worker results have their own admission capacity. An
+  UNREGISTER is admitted after the results sent before it.
+- A successful Sync COMMIT makes the batch visible to subsequent reads.
+  A pipelined exact read of that resource waits for the earlier commit to
+  settle. Broader reads can return the committed prefix while it is pending.
+  See [Stream concurrency](stream.md#concurrent-requests) for filters and
+  snapshot continuations.
 - Correlations start at 1 and increase monotonically for a session. They are
   never reused or wrapped; reconnect after issuing `u64::MAX`.
 - Multi-phase responses retain their pending entry through the final frame.

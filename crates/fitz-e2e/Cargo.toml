@@ -262,3 +262,8 @@ harness = false
 [[bench]]
 name = "stream_read_filters"
 harness = false
+
+[[bench]]
+name = "tier4_connection_multiplexing"
+harness = false
+required-features = ["benchkit"]

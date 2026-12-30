@@ -1,12 +1,6 @@
-//! Frame-loop busy accounting for one transport session.
-//!
-//! A session reads and processes inbound frames one at a time, so while a frame
-//! is in progress (for example a Stream commit waiting on storage) the session
-//! cannot read anything else. Domains that wait on a session's next frame use
-//! this busy time to avoid charging the session for time it could not read.
-//!
-//! It also knows when the frames that still wait for the loop arrived. No domain
-//! has seen them yet, so without this their session would look quiet.
+//! Transport stalls extend RPC cleanup grace only while the decoder cannot
+//! progress. Unadmitted frames keep their arrival times independently so
+//! ordered work waiting for admission still protects KV transactions.
 
 use parking_lot::Mutex;
 use std::collections::VecDeque;
@@ -69,6 +63,13 @@ impl FrameLoopClock {
     /// Arrival time of the oldest frame that the loop has not finished.
     pub(crate) fn unfinished_since(&self) -> Option<Instant> {
         self.state.lock().unfinished.front().copied()
+    }
+
+    pub(crate) fn admitted(&self, arrival: Instant) {
+        let mut state = self.state.lock();
+        if let Some(index) = state.unfinished.iter().position(|time| *time == arrival) {
+            state.unfinished.remove(index);
+        }
     }
 
     pub(crate) fn begin_frame(&self, now: Instant) -> FrameLoopBusy<'_> {
@@ -208,6 +209,26 @@ mod tests {
             [queued, in_progress, next_queued, quiet],
             [Some(first), Some(first), Some(second), None]
         );
+    }
+
+    #[test]
+    fn should_keep_the_oldest_waiter_when_a_later_rpc_completion_is_admitted() {
+        // Arrange
+        let clock = FrameLoopClock::default();
+        let first = Instant::now();
+        let completion = first + Duration::from_secs(1);
+        clock.frame_arrived(first);
+        clock.frame_arrived(completion);
+
+        // Act
+        clock.admitted(completion);
+        let oldest = clock.unfinished_since();
+        clock.admitted(first);
+
+        // Assert
+        assert_eq!(oldest, Some(first));
+        assert_eq!(clock.unfinished_since(), None);
+        assert_eq!(clock.busy_time(completion), Duration::ZERO);
     }
 
     #[test]

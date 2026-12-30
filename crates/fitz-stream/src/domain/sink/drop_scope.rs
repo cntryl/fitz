@@ -12,54 +12,89 @@ impl StreamFamilyRuntime {
         request_started: Option<std::time::Instant>,
         request: &StreamDropRequest,
     ) {
-        let response = self.drop_stream_scope(envelope, meta, request);
-        self.core
-            .route_stream_response(envelope, meta, &response, request_started);
+        if let Some(response) = self.drop_refusal(envelope, meta, request) {
+            self.core
+                .route_stream_response(envelope, meta, &response, request_started);
+            return;
+        }
+        let scope = request.scope.clone();
+        let mode = request.mode;
+        let counted = self.counted_events_in(&scope);
+        let store = self.core.stream_store.clone();
+        let envelope = envelope.clone_for_deferred_reply();
+        let reply = self.commit_group.delivery_reply.take();
+        self.commit_group.dropping = Some(scope.clone());
+        self.persist(move || {
+            let result = (!envelope.is_closed_session_work(meta.session_id))
+                .then(|| store.drop_scope_with_deadline(&scope, mode, envelope.deadline()));
+            Box::new(move |state| {
+                state.commit_group.dropping = None;
+                if let Some(result) = result {
+                    let response = state.finish_drop(&scope, counted, result);
+                    if !envelope.is_closed_session_work(meta.session_id) {
+                        state.core.route_stream_response(
+                            &envelope,
+                            meta,
+                            &response,
+                            request_started,
+                        );
+                    }
+                }
+                if let Some(reply) = reply {
+                    reply.send(Ok(()));
+                }
+            })
+        });
     }
 
-    fn drop_stream_scope(
-        &mut self,
+    fn drop_refusal(
+        &self,
         envelope: &Envelope,
         meta: ClientFrameMeta,
         request: &StreamDropRequest,
-    ) -> StreamClientResponseBody {
+    ) -> Option<StreamClientResponseBody> {
         let scope = &request.scope;
         if scope.route_family != meta.route_family {
-            return StreamFamilyState::stream_error_response("route family mismatch");
+            return Some(StreamFamilyState::stream_error_response(
+                "route family mismatch",
+            ));
         }
         if let Err(error) = scope.validate() {
-            return StreamFamilyState::stream_error_response(
+            return Some(StreamFamilyState::stream_error_response(
                 crate::domain::StreamClientError::new(
                     crate::domain::StreamClientErrorKind::InvalidRoute,
                     error,
                 ),
-            );
+            ));
         }
         if envelope.is_expired() {
-            return StreamFamilyState::stream_error_response(
+            return Some(StreamFamilyState::stream_error_response(
                 crate::domain::StreamClientError::new(
                     crate::domain::StreamClientErrorKind::BadRequest,
                     "Stream DROP deadline expired before admission",
                 ),
-            );
+            ));
         }
         if self.core.actors.iter().any(|(key, actor)| {
             actor.has_active_session()
                 && scope.matches_parts(key.family, &key.realm, &key.area, &key.resource)
         }) {
-            return StreamFamilyState::stream_error_response(
+            return Some(StreamFamilyState::stream_error_response(
                 crate::domain::StreamClientError::new(
                     crate::domain::StreamClientErrorKind::ConcurrencyConflict,
                     "DROP scope contains an active append session",
                 ),
-            );
+            ));
         }
-        let counted = self.counted_events_in(scope);
-        let result = self.core.stream_store.drop_scope_with_deadline(
-            scope,
-            request.mode,
-            envelope.deadline(),
-        );
+        None
+    }
+
+    fn finish_drop(
+        &mut self,
+        scope: &crate::domain::StreamDropScope,
+        counted: Option<u64>,
+        result: Result<(), String>,
+    ) -> StreamClientResponseBody {
         self.uncount_dropped_events(counted.filter(|_| result.is_ok()));
         match result {
             Ok(()) => {

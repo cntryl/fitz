@@ -159,27 +159,61 @@ impl AreaActor {
     }
 
     fn flush_candidate_watermark(&mut self, ctx: &mut Context<Self>) {
-        if !self.ensure_watermark_initialized(ctx) {
+        let Some(candidate_watermark) = self.prepare_checkpoint(ctx) else {
             return;
-        }
-
-        let candidate_watermark = match self.candidate_watermark() {
-            Ok(Some(candidate)) => candidate,
-            Ok(None) => return,
-            Err(error) => {
-                tracing::warn!(domain = "stream", %error, "Cannot recover watermark from committed records");
-                self.schedule_watermark_retry(ctx);
-                return;
-            }
         };
-
-        match self.store.set_watermark_fenced(
+        let result = self.store.set_watermark_fenced(
             self.family_id.as_u64(),
             &self.realm,
             &self.area,
             candidate_watermark,
             self.drop_cutoff.unwrap_or(0),
-        ) {
+        );
+        self.finish_checkpoint(candidate_watermark, result, ctx);
+    }
+
+    fn prepare_checkpoint(&mut self, ctx: &mut Context<Self>) -> Option<u64> {
+        if !self.ensure_watermark_initialized(ctx) {
+            return None;
+        }
+
+        let candidate_watermark = match self.candidate_watermark() {
+            Ok(Some(candidate)) => candidate,
+            Ok(None) => return None,
+            Err(error) => {
+                tracing::warn!(domain = "stream", %error, "Cannot recover watermark from committed records");
+                self.schedule_watermark_retry(ctx);
+                return None;
+            }
+        };
+
+        Some(candidate_watermark)
+    }
+
+    pub(super) fn handle_timer(
+        &mut self,
+        timer: fitz_core::runtime::context::TimerId,
+        ctx: &mut Context<Self>,
+    ) -> Option<(u64, u64)> {
+        if self.watermark_retry_timer != Some(timer) {
+            self.on_timer(timer, ctx);
+            return None;
+        }
+        self.watermark_retry_timer = None;
+        if !self.reconcile_drop(ctx) {
+            return None;
+        }
+        self.prepare_checkpoint(ctx)
+            .map(|offset| (offset, self.drop_cutoff.unwrap_or(0)))
+    }
+
+    pub(super) fn finish_checkpoint(
+        &mut self,
+        candidate_watermark: u64,
+        result: Result<(), String>,
+        ctx: &mut Context<Self>,
+    ) {
+        match result {
             Ok(()) => self.apply_persisted_watermark(candidate_watermark, ctx),
             Err(error) => {
                 tracing::warn!(
@@ -251,6 +285,21 @@ impl AreaActor {
             }
         }
         true
+    }
+
+    /// The worker already persisted this step. A newly initialized actor
+    /// reads the new value, so the transaction supplies its predecessor.
+    pub(super) fn accept_checkpoint(
+        &mut self,
+        (previous, current): (u64, u64),
+        ctx: &mut Context<Self>,
+    ) {
+        if self.area_watermark.is_some_and(|value| value > current) {
+            return;
+        }
+        self.watermark_initialized = true;
+        self.area_watermark = Some(previous);
+        self.apply_persisted_watermark(current, ctx);
     }
 
     fn apply_persisted_watermark(&mut self, current_watermark: u64, ctx: &mut Context<Self>) {

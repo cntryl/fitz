@@ -12,6 +12,20 @@ Stream supports two client workflow profiles through the same wire operations.
 
 Stream is not a queue, a broker-managed consumer group system, an exactly-once command processor, or a duplicate-suppression layer. Clients that need idempotency should include their own command/event identifiers in body or metadata and enforce that policy in their application state.
 
+#### Concurrent requests
+
+A pending Sync COMMIT delays exact READ, LAST and GET_METADATA on its resource.
+Other resources remain available, including on the same connection. Area,
+realm and global reads return the previously committed prefix. This also
+applies to inline and registered filters. An existing global continuation keeps
+its original snapshot. RELEASE retires the handle immediately for new reads.
+An earlier deferred read keeps its filter until it finishes.
+
+An accepted timeout leaves the commit outcome unknown. Verify the exact
+resource before retrying. Verification may fail until storage settles. A
+reconnected client starts a new session. When pipelining writes, use the
+negotiated COMMIT write count to detect a refused APPEND.
+
 #### Message Types
 
 | Type | Name         | Direction                  |
@@ -531,7 +545,7 @@ code from message wording.
 - 2060 = ERR_FILTER_REGISTRATION_LIMIT (a filter, session, or broker quota was reached)
 - 2005 = ERR_BUSY (retryable)
 
-`ERR_BUSY` means the domain mailbox was full and the request was never accepted. Nothing applied, so re-sending after a backoff is safe. `ERR_BACKEND_ERROR` and `ERR_TIMEOUT` have indeterminate effects; retry only when the operation is idempotent or after verifying its outcome. `ERR_TIMEOUT` retains the accepted operation's deadline failure class. To verify a COMMIT or DROP, use READ, LAST or GET_METADATA: the broker settles the earlier write before it serves them, so a success shows the final outcome, and they fail while storage cannot tell. A COMMIT retried in the same session never stores its events twice: it answers 2050 if the first one was applied.
+`ERR_BUSY` means the request was refused before admission. Nothing applied, so re-sending after a backoff is safe. `ERR_BACKEND_ERROR` and `ERR_TIMEOUT` have indeterminate effects; retry only when the operation is idempotent or after verifying its outcome. `ERR_TIMEOUT` retains the accepted operation's deadline failure class. To verify a COMMIT or DROP, use READ, LAST or GET_METADATA: the broker settles the earlier write before it serves them, so a success shows the final outcome, and they fail while storage cannot tell. A COMMIT retried in the same session never stores its events twice: it answers 2050 if the first one was applied.
 
 #### Acceptance Tests
 

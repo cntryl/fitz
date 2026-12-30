@@ -140,6 +140,7 @@ pub(super) struct StreamRealmScope {
 }
 
 pub(super) struct WatermarkCommit {
+    pub(super) checkpoints: Option<crate::domain::store::ScopeCheckpoints>,
     pub(super) family: RouteFamily,
     pub(super) realm: String,
     pub(super) area: String,
@@ -305,11 +306,9 @@ pub(super) struct StreamFamilyState {
 }
 
 pub(super) enum StreamDomainCommand {
+    StorageComplete(Option<super::storage_workers::Finalize>),
     ContinueDelivery,
-    Deliver(
-        Envelope,
-        crossbeam_channel::Sender<Result<(), DeliveryError>>,
-    ),
+    Deliver(Envelope, fitz_core::runtime::reply_wait::DeliveryReply),
     #[cfg(test)]
     ReadLiveCounts(crossbeam_channel::Sender<StreamLiveCounts>),
     ReadResourceActivity(
@@ -369,6 +368,8 @@ pub struct StreamDomain {
     pub(super) config: StreamDomainConfig,
     pub(super) active: Arc<AtomicBool>,
     pub(super) family_runtime: fitz_core::runtime::FamilyActorPoolRuntime<StreamDomainCommand>,
+    /// Declared after the actors, because it joins its threads when they are gone.
+    pub(super) storage_threads: super::storage_workers::StorageThreads,
     pub(super) family_families: Vec<RouteFamily>,
     /// Whether each of `family_families` has a maintenance tick queued or running.
     pub(super) maintenance_taken: Vec<Arc<AtomicBool>>,

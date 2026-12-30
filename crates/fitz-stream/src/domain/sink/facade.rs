@@ -6,6 +6,7 @@ use super::model::{
     AdminStreamReadRequest, StreamDomain, StreamDomainCommand, StreamDomainConfig,
     StreamFamilyRuntime, StreamFamilyState, StreamLiveCounts, StreamRuntimeLimits,
 };
+use super::storage_workers::{StorageThreads, StorageWorkers};
 use super::subscriptions::SubscriptionRegistry;
 use crate::domain::metrics::StreamDurableMetrics;
 use crate::domain::{StreamMetrics, StreamReadItem, StreamStorageLayout};
@@ -218,11 +219,13 @@ impl StreamDomain {
             durable_metrics,
             active: active.clone(),
         };
-        let family_runtime = Self::spawn_family_runtime(&config, &family_families)?;
+        let (family_runtime, storage_threads) =
+            Self::spawn_family_runtime(&config, &family_families)?;
         Ok(Self {
             config,
             active,
             family_runtime,
+            storage_threads,
             maintenance_taken: family_families.iter().map(|_| Arc::default()).collect(),
             family_families,
         })
@@ -231,7 +234,7 @@ impl StreamDomain {
     fn spawn_family_runtime(
         config: &StreamDomainConfig,
         families: &[RouteFamily],
-    ) -> Result<FamilyActorPoolRuntime<StreamDomainCommand>, String> {
+    ) -> Result<(FamilyActorPoolRuntime<StreamDomainCommand>, StorageThreads), String> {
         let pool = FamilyActorPool::new(families)
             .map_err(|error| format!("create Stream family actor pool: {error}"))?;
         Ok(Self::spawn_family_runtime_from_pool(config, pool))
@@ -240,19 +243,23 @@ impl StreamDomain {
     fn spawn_family_runtime_from_pool(
         config: &StreamDomainConfig,
         pool: FamilyActorPool<StreamDomainCommand>,
-    ) -> FamilyActorPoolRuntime<StreamDomainCommand> {
+    ) -> (FamilyActorPoolRuntime<StreamDomainCommand>, StorageThreads) {
         let family_config = config.clone();
         let ingress = pool.ingress();
         let idle_ingress = ingress.clone();
         let commit_ingress = ingress.clone();
-        FamilyActorPoolRuntime::spawn_with_family_failed_metric_and_idle(
+        let (workers, threads) =
+            StorageWorkers::spawn(ingress.shard_count(), ingress.family_count());
+        let runtime = FamilyActorPoolRuntime::spawn_with_family_failed_metric_and_idle(
             pool,
             config.active.clone(),
             move |family| {
                 let mut runtime =
                     StreamFamilyRuntime::new(StreamFamilyState::new(&family_config, family));
-                runtime.commit_group =
-                    super::commit_group::CommitGroup::with_ingress(commit_ingress.clone());
+                runtime.commit_group = super::commit_group::CommitGroup::with_ingress(
+                    commit_ingress.clone(),
+                    workers.clone(),
+                );
                 runtime.core.refresh_metrics_gauges();
                 Some(Box::new(runtime))
             },
@@ -277,13 +284,21 @@ impl StreamDomain {
                 *slot = Some(state);
             },
             crate::domain::metrics::METRIC_FAMILY_FAILED_CLOSED_TOTAL,
-        )
+        );
+        (runtime, threads)
+    }
+
+    /// Stop the family actors, then wait for the storage jobs they started.
+    fn stop_actors(&self) {
+        self.family_runtime.stop();
+        self.storage_threads.join();
     }
 
     fn rebuild_actor(&mut self) {
-        self.family_runtime.stop();
-        self.family_runtime = Self::spawn_family_runtime(&self.config, &self.family_families)
-            .expect("validated Stream family actor pool configuration");
+        self.stop_actors();
+        (self.family_runtime, self.storage_threads) =
+            Self::spawn_family_runtime(&self.config, &self.family_families)
+                .expect("validated Stream family actor pool configuration");
     }
 
     #[must_use]
@@ -291,7 +306,7 @@ impl StreamDomain {
         mut self,
         collector: fitz_core::observability::metrics::MetricsCollector,
     ) -> Self {
-        self.family_runtime.stop();
+        self.stop_actors();
         self.config.metrics = Some(StreamMetrics::new(collector));
         self.config.live_gauges = Arc::new(super::live_gauges::StreamLiveGaugeCoordinator::new(
             self.config.metrics.clone(),
@@ -302,7 +317,7 @@ impl StreamDomain {
 
     pub fn stop(&self) {
         self.active.store(false, Ordering::Relaxed);
-        self.family_runtime.stop();
+        self.stop_actors();
     }
 
     pub fn is_active(&self) -> bool {
@@ -448,16 +463,17 @@ impl StreamDomain {
         mut self,
         shard_count: std::num::NonZeroUsize,
     ) -> Self {
-        self.family_runtime.stop();
+        self.stop_actors();
         let pool = FamilyActorPool::with_shard_count_for_tests(&self.family_families, shard_count)
             .expect("create fixed topology Stream test pool");
-        self.family_runtime = Self::spawn_family_runtime_from_pool(&self.config, pool);
+        (self.family_runtime, self.storage_threads) =
+            Self::spawn_family_runtime_from_pool(&self.config, pool);
         self
     }
 
     #[cfg(test)]
     pub(super) fn stop_actor_for_tests(&self) {
-        self.family_runtime.stop();
+        self.stop_actors();
     }
 
     #[cfg(test)]

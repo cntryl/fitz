@@ -256,6 +256,25 @@ impl StreamStore {
         &self,
         params: CommitRecordsParams<'_>,
         trace_contexts: &[EventTraceContext],
+        drop_fence: super::DropFence,
+    ) -> Result<CommitResponse, String> {
+        if self.strict_cloud() && params.mode == StreamWriteMode::Sync {
+            return self
+                .commit_records_group(&[super::GroupCommitItem {
+                    params,
+                    trace_contexts,
+                    drop_fence,
+                }])
+                .pop()
+                .expect("one member");
+        }
+        self.commit_individual(params, trace_contexts, drop_fence)
+    }
+
+    pub(super) fn commit_individual(
+        &self,
+        params: CommitRecordsParams<'_>,
+        trace_contexts: &[EventTraceContext],
         expected_drop_fence: super::DropFence,
     ) -> Result<CommitResponse, String> {
         self.ensure_layout_activation_for_family(params.family)?;

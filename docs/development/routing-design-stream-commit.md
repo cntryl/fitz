@@ -8,13 +8,13 @@ appends. The broader routing and delivery rules are in
 
 ### 10.1 Watermarks do not serialize resources
 
-Resource actors remain the owners of resource-local append order. Commits to
-different resources may write storage concurrently, including resources in the
-same area, realm, or `RouteFamily`.
+Resource actors remain the owners of resource-local append order. Each family can
+prepare additional resources during storage I/O. One active group per family
+can cover resources in several areas and realms.
 
 The broader ordered scopes use two allocation mechanisms:
 
-1. The family ordering coordinator prepares the next global range. A local
+1. The family ordering coordinator prepares the next global range. An eligible local or cloud
    Sync batch can claim that range in its data transaction. Other appends
    receive a durable reservation before writing data.
 2. The data transaction reads, conditionally updates, and commits the area and
@@ -33,7 +33,7 @@ For a batch of `N` records, the resource path reserves this exact global range:
 [first_global_offset, first_global_offset + N)
 ```
 
-For a local Sync batch with no pending grant and an allocation head equal
+For a local Sync or CloudStrict batch with no pending grant and an allocation head equal
 to the visible global watermark, the coordinator returns a tentative range.
 The data transaction verifies that both the stored allocation head and global
 watermark still match the start of the range. It advances both with the batch
@@ -98,7 +98,7 @@ After the resource obtains a global range, one atomic resource transaction:
 5. Realm-resource and applicable global posting fragments.
 6. Area and realm counters plus resource metadata; the atomic scope fragments are the durable commit
    evidence used by recovery.
-7. For a tentative local Sync range, advances the global allocation head and
+7. For a tentative Sync range, advances the global allocation head and
    watermark through the batch.
 
 Each fragment is keyed by the first offset in its scope. Concurrent commits
@@ -120,7 +120,7 @@ first, global reads remain bounded below 100. When `[100, 110)` commits or is
 durably skipped, the tracker can advance through both ranges in one step.
 
 The tracker uses the persisted watermark for global visibility and watermark
-notifications. A tentative local Sync range persists it with the event. For
+notifications. A tentative Sync range persists it with the event. For
 separately reserved ranges, the tracker persists a new checkpoint once all older
 ranges are resolved. Local storage uses a buffered write for that separate
 checkpoint, so a power loss can discard it. Before accepting traffic, the
@@ -196,13 +196,14 @@ values remain fully parallel.
 
 ### 10.7 Family group commit
 
-A family actor handles one message at a time. A Sync COMMIT that arrives
-while more messages already wait in the family's mailbox is staged instead of
-committed at once. Further COMMITs are staged with it. The actor commits the
-staged group as soon as the mailbox is empty, once it has handled the messages
-that were waiting when the first COMMIT was staged, or when the group reaches
-64 COMMITs or the batch byte limit. A COMMIT with nothing queued behind it
-commits immediately, so a lone writer pays no extra wait.
+The actor validates session ownership and the optional write count, takes
+the pending batch with its expected offset and DROP fence, and captures the
+committed area, realm and global ends. A synchronous worker checks the storage
+guards and persists the group. A lone commit can start immediately. When
+messages already wait, the actor stages up to 64 distinct Sync resources within
+the batch byte limit. It flushes after that initial backlog or when the mailbox
+empties. During persistence it can prepare the next group. Buffered batches
+use their own transaction.
 
 The group is one storage transaction. It claims one contiguous global range
 for all members in the transaction (as in §10.1) and assigns each member its
@@ -222,14 +223,23 @@ Each member gets the outcome it would get alone:
 - If the storage outcome is unknown, every member reports the ambiguous
   failure and global ordering is recovered once, as for a single commit.
 
-Staged commits are never observable before they commit. The actor commits the
-group before handling any message other than a BEGIN, APPEND or COMMIT for a
-resource without a staged commit, and before a BEGIN or APPEND from a client
-session with a staged COMMIT. Reads, LAST, metadata, subscriptions, DROP,
-ROLLBACK, cleanup, admin and maintenance commands, and timers therefore see the
-state that one-at-a-time commits produce. Notification continuations do not
-flush: they deliver only records that are already committed. Replies go out in
-staging order after the transaction is durable, so each client session
-receives its responses in request order. A staged COMMIT's mailbox delivery is acknowledged only after
-its response is routed, so if the family actor stops or panics first, ingress
-reports the failed delivery exactly as it does for a message still queued.
+An eligible CloudStrict group, including a single commit, also writes one
+advisory checkpoint per affected area and realm. The last member in each scope
+carries the previous and new checkpoint into finalization. Even a coordinator
+created after the write can publish the correct step without another transaction.
+Provider acknowledgement precedes publication and success. Reservation gaps,
+DROP fences, definite conflicts and size limits retain the single-resource
+fallback. Ambiguous submissions enter recovery without blind resubmission.
+
+An exact READ, LAST or GET_METADATA on a pending resource waits with its
+delivery credit. Independent resources can finish immediately. Broader reads
+use the previously committed ends before scanning records or postings, creating
+markers, or advancing cursors. A registered filter stays charged while a read
+holds it, even if RELEASE retires the handle. A failed verification stays
+closed while storage recovery is unresolved.
+
+Finalization updates the actor, schedules notifications and routes each reply.
+The reserved completion slot bypasses both ordinary lanes. Disconnect invalidates
+unstarted work. The actor reconciles submitted writes without restoring a
+closed session. Compaction, checkpoint retries, restore batches and DROP writes
+share the bounded workers and serialize with writes for that family.

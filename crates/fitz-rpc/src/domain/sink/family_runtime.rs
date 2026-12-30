@@ -130,7 +130,7 @@ impl RpcDomain {
                                     Err(DeliveryError::ActorStopped)
                                 };
                                 runtime.publish_live_counts();
-                                let _ = reply.send(result);
+                                reply.send(result);
                             }
                             RpcDomainCommand::ExpireTimedOutRequests(_permit) => {
                                 runtime.expire_timed_out_requests_at(Instant::now());

@@ -12,10 +12,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::mpsc;
 
-pub(super) struct ReceivedFrame {
-    pub(super) frame: crate::api::buffer_budget::Incoming,
-    pub(super) received_at: Instant,
-}
+use crate::api::tcp::BrokerFrame as ReceivedFrame;
 
 pub(super) struct ReaderContext<'a> {
     pub(super) config: &'a IngressConfig,

@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::time::Duration;
 
 #[derive(Default)]
-struct State {
+pub(in crate::domain) struct State {
     /// Healthy commits left before storage gets stuck.
     stuck_after: Option<usize>,
     /// How long a commit waits for storage that is stuck.
@@ -14,7 +14,7 @@ struct State {
 }
 
 std::thread_local! {
-    static STATE: RefCell<State> = RefCell::default();
+    pub(super) static STATE: RefCell<State> = RefCell::default();
 }
 
 /// After so many more commits of this thread, queue them and let their answers

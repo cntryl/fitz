@@ -2,11 +2,8 @@ use super::NoticeFamilyState;
 use fitz_core::runtime::{DeliveryError, Envelope};
 
 pub(super) enum NoticeDomainCommand {
-    Deliver(
-        Envelope,
-        crossbeam_channel::Sender<Result<(), DeliveryError>>,
-    ),
-    DeliverAccepted(Envelope),
+    Deliver(Envelope, fitz_core::runtime::reply_wait::DeliveryReply),
+    DeliverAccepted(Envelope, fitz_core::runtime::reply_wait::DeliveryReply),
     #[cfg(any(test, feature = "test-support"))]
     ReadSubscriptionCount(crossbeam_channel::Sender<usize>),
     #[cfg(test)]
@@ -29,9 +26,9 @@ impl NoticeFamilyRuntime<'_> {
     pub(super) fn receive(&mut self, msg: NoticeDomainCommand) {
         match msg {
             NoticeDomainCommand::Deliver(envelope, reply) => {
-                let _ = reply.send(self.deliver_envelope(&envelope));
+                reply.send(self.deliver_envelope(&envelope));
             }
-            NoticeDomainCommand::DeliverAccepted(envelope) => {
+            NoticeDomainCommand::DeliverAccepted(envelope, _credit) => {
                 // The publish was already acknowledged, so there is nobody left
                 // to report to - but a failure here must still be countable,
                 // otherwise an accepted publish that never delivered looks

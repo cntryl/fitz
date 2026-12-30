@@ -259,21 +259,28 @@ pub(super) fn hydrate_realm_locator(
     Ok(())
 }
 
+/// Keep the first unpublished fragment out of the scan, including the
+/// extra row used to decide whether a cursor has more history.
+pub(super) enum ScanEnd {
+    Prefix(Vec<u8>),
+    Exclusive(Vec<u8>),
+}
+
 pub(super) fn bounded_fragment_rows(
     txn: &cntryl_midge::Transaction,
     start_key: Vec<u8>,
-    prefix: Vec<u8>,
+    end: ScanEnd,
     context: &str,
     max_rows: usize,
 ) -> Result<(Vec<(Bytes, Bytes)>, bool), String> {
-    let query_rows = max_rows.saturating_add(1);
+    let query = cntryl_midge::Query::new().limit(max_rows.saturating_add(1));
+    let query = match end {
+        ScanEnd::Prefix(prefix) => query.prefix(prefix.into()),
+        ScanEnd::Exclusive(end) if start_key >= end => return Ok((Vec::new(), false)),
+        ScanEnd::Exclusive(end) => query.end_key(end.into()),
+    };
     let mut rows = txn
-        .scan(
-            &cntryl_midge::Query::new()
-                .start_key(Bytes::from(start_key))
-                .prefix(Bytes::from(prefix))
-                .limit(query_rows),
-        )
+        .scan(&query.start_key(start_key.into()))
         .map_err(|error| format!("scan {context} postings failed: {error:?}"))?
         .try_collect()
         .map_err(|error| format!("collect {context} postings failed: {error:?}"))?;
@@ -293,13 +300,13 @@ pub(super) fn broad_scope_fragment_rows(from_offset: u64, limit: u64) -> usize {
 pub(super) fn bounded_posting_rows(
     txn: &cntryl_midge::Transaction,
     start_key: Vec<u8>,
-    prefix: Vec<u8>,
+    end_key: Vec<u8>,
     context: &str,
 ) -> Result<(Vec<(Bytes, Bytes)>, bool), String> {
     bounded_fragment_rows(
         txn,
         start_key,
-        prefix,
+        ScanEnd::Exclusive(end_key),
         context,
         crate::domain::MAX_POSTING_FRAGMENTS_FETCHED,
     )

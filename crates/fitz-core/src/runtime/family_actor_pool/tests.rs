@@ -693,3 +693,52 @@ fn should_give_refused_work_back() {
     assert_eq!(unknown, Err((FamilyActorEnqueueError::UnknownFamily, 2)));
     assert_eq!(stopped, Err((FamilyActorEnqueueError::ActorStopped, 3)));
 }
+
+#[test]
+fn should_return_reserved_completion_ahead_of_two_saturated_lanes() {
+    // Arrange
+    let mut pool = FamilyActorPool::new(&[family(1)]).unwrap();
+    let ingress = pool.ingress();
+    let mut shard = pool.take_shard(0).unwrap();
+    let slot = ingress.reserve_completion(family(1)).unwrap();
+    for (lane, limit) in [
+        (FamilyActorLane::Normal, FAMILY_ACTOR_NORMAL_LANE_CAPACITY),
+        (FamilyActorLane::Control, FAMILY_ACTOR_CONTROL_LANE_CAPACITY),
+    ] {
+        for _ in 0..limit {
+            ingress.try_enqueue(family(1), lane, false).unwrap();
+        }
+        assert!(ingress.try_enqueue(family(1), lane, false).is_err());
+    }
+
+    // Act
+    slot.complete(true);
+    let reserved = ingress.reserve_completion(family(1));
+    let first = shard.try_next().unwrap();
+
+    // Assert
+    assert!(reserved.is_none());
+    assert!(first.message);
+    assert!(ingress.reserve_completion(family(1)).is_some());
+    assert!(!shard.try_next().unwrap().message);
+}
+
+#[test]
+fn should_discard_late_completion_for_stopped_family() {
+    // Arrange
+    let mut pool = FamilyActorPool::new(&[family(1)]).unwrap();
+    let ingress = pool.ingress();
+    let slot = ingress.reserve_completion(family(1)).unwrap();
+    let (sender, receiver) = crossbeam_channel::bounded::<()>(1);
+
+    // Act
+    drop(pool.take_shard(0));
+    slot.complete(sender);
+
+    // Assert
+    assert_eq!(
+        receiver.try_recv(),
+        Err(crossbeam_channel::TryRecvError::Disconnected)
+    );
+    assert!(ingress.reserve_completion(family(1)).is_none());
+}

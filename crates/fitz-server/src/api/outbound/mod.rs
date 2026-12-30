@@ -75,6 +75,10 @@ impl SessionOutboundSink {
     }
 
     /// Counts a frame as waiting for this session's frame loop from now on.
+    pub(crate) fn admitted(&self, arrival: Instant) {
+        self.frame_loop.admitted(arrival);
+    }
+
     pub(crate) fn frame_arrived(&self, received_at: Instant) {
         self.frame_loop.frame_arrived(received_at);
     }

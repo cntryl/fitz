@@ -95,6 +95,8 @@ pub struct TestServer {
     _ws_join: tokio::task::JoinHandle<()>,
     _permit: tokio::sync::OwnedSemaphorePermit,
     transport_budget: Arc<crate::api::buffer_budget::BrokerBudget>,
+    admission: std::sync::Weak<crate::api::runtime_ingress::RuntimeIngress>,
+    families: Vec<u32>,
 }
 impl TestServer {
     /// Return an observer for bounded benchmark storage snapshots.
@@ -689,6 +691,8 @@ impl TestServer {
             _ws_join: ws_join,
             _permit: permit,
             transport_budget: ingress_config.broker_budget(),
+            admission: Arc::downgrade(&ingress),
+            families: boot_config.route_families,
         })
     }
 

@@ -17,3 +17,4 @@ pub use live_sink::*;
 
 pub mod stream;
 pub use stream::{addr_with_family, create_test_db, create_test_store, create_test_stream_actor};
+pub mod persistence;

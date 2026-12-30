@@ -3,7 +3,6 @@ use super::{MAX_WRITE_BATCH_BYTES, MAX_WRITE_BATCH_FRAMES};
 use crate::api::ingress::IngressConfig;
 use crate::api::runtime_ingress::Ingress;
 use bytes::Bytes;
-use parking_lot::Mutex;
 use std::convert::TryFrom;
 use std::sync::Arc;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
@@ -13,22 +12,6 @@ use tokio::net::TcpStream;
 // Grows automatically for larger frames; the allocation is reused across all frames
 // on the same connection so there is at most one heap allocation per connection.
 const WRITE_BUF_INIT_CAPACITY: usize = 512;
-
-#[cfg(test)]
-async fn close_tcp_session_on_frame_error(
-    ingress: &dyn Ingress,
-    session_id: u64,
-    error: crate::session::SessionError,
-) -> String {
-    let reason = error.to_string();
-    ingress
-        .on_close(
-            session_id,
-            crate::session::CloseReason::Error(format!("{error:?}")),
-        )
-        .await;
-    reason
-}
 
 fn frame_length_prefix(frame_len: usize) -> Result<[u8; 4], std::num::TryFromIntError> {
     u32::try_from(frame_len).map(u32::to_be_bytes)
@@ -127,7 +110,6 @@ struct TcpFrameTaskContext {
     channel_capacity: usize,
     runtime: Arc<crate::boot::Runtime>,
     outbound_sink: Arc<crate::api::outbound::SessionOutboundSink>,
-    registered_inboxes: Arc<Mutex<Vec<crate::runtime::routing::RouteAddress>>>,
     finalizer: Arc<super::SessionCloseFinalizer>,
     initial_family: crate::runtime::routing::RouteFamily,
     session_id: u64,
@@ -141,8 +123,6 @@ fn spawn_tcp_frame_task(
     mut close_signal: tokio::sync::watch::Receiver<Option<&'static str>>,
 ) -> tokio::task::JoinHandle<Result<(), String>> {
     tokio::spawn(async move {
-        tokio::select! {
-        result = async move {
         let session_config = crate::session::NewSessionConfig::unauthenticated(
             crate::session::TransportKind::Tcp,
             None,
@@ -154,115 +134,31 @@ fn spawn_tcp_frame_task(
         );
 
         let mut session = crate::session::Session::new(context.session_id, session_config);
-        let mut frame_rx = frame_rx;
-        let mut registered_inbox = crate::runtime::routing::session_inbox_address(
+        let mut inbox_route = crate::runtime::routing::session_inbox_address(
             context.initial_family,
             context.session_id,
         );
-
-        let mut authenticated = false;
-        let mut pending_connect = context.pending_connect;
-        loop {
-            authenticated = authenticated
-                || context
-                    .ingress
-                    .get_session_info(context.session_id)
-                    .is_some_and(|session| session.authenticated);
-            let next_frame = crate::api::ingress::within_connect_deadline(frame_rx.recv(), authenticated, context.connect_deadline, "fitz_handshake_timeouts_tcp_total").await?;
-
-            let Some(frame) = next_frame else {
-                break;
-            };
-            context.runtime.increment_messages_received();
-            context.ingress.record_frame_received(context.session_id);
-            let process = async {
-                let _busy = context.outbound_sink.begin_frame();
-                crate::api::session::process_bounded_session_frame_at(
-                    &mut session,
-                    frame.frame,
-                    context.ingress.as_ref(),
-                    frame.received_at,
-                    &context.outbound_sink,
-                ).await
-            };
-            let frame_result = crate::api::ingress::within_connect_deadline(process, authenticated, context.connect_deadline, "fitz_handshake_timeouts_tcp_total").await?;
-            if let Err(crate::session::SessionError::Unsupported {
-                message_type,
-                correlation,
-                reason,
-            }) = &frame_result
-            {
-                super::answer_unsupported_frame(
-                    &context.outbound_sink,
-                    context.session_id,
-                    *message_type,
-                    *correlation,
-                    reason,
-                )?;
-                continue;
-            }
-            if let Err(error) = frame_result {
-                context.outbound_sink.connection.flush_rejection().await;
-                if crate::api::session::is_stale_session_frame_error(&error) {
-                    tracing::debug!(
-                        session_id = context.session_id,
-                        error = %error,
-                        "TCP frame processing encountered a stale frame for an already-closed session"
-                    );
-                    return Ok(());
-                }
-                tracing::debug!(session_id = context.session_id, error = %error, "TCP frame processing error");
-                return Err(error.to_string());
-            }
-
-            if let Some(session) = context.ingress.get_session_info(context.session_id).filter(|session| session.authenticated) {
-                drop(pending_connect.take());
-                authenticated = true;
-                context.outbound_sink.join_family(session.route_family);
-            }
-
-            maybe_rebind_tcp_inbox(
-                context.ingress.as_ref(),
-                &context.runtime,
-                context.session_id,
-                &context.outbound_sink,
-                &context.registered_inboxes,
-                &mut registered_inbox,
-                &context.finalizer,
-            );
-        }
-        Ok(())
-        } => result,
+        let process = crate::api::session::process_frames(
+            frame_rx,
+            crate::api::session::FrameContext {
+                session: &mut session,
+                ingress: context.ingress.as_ref(),
+                runtime: &context.runtime,
+                router: &context.runtime.router,
+                session_id: context.session_id,
+                sink: &context.outbound_sink,
+                inbox_route: &mut inbox_route,
+                finalizer: &context.finalizer,
+                connect_deadline: context.connect_deadline,
+                pending_connect: context.pending_connect,
+                timeout_metric: "fitz_handshake_timeouts_tcp_total",
+            },
+        );
+        tokio::select! {
+        result = process => result,
         _ = close_signal.changed() => Err(close_signal.borrow().unwrap_or("session close control ended").to_string()),
         }
     })
-}
-
-fn maybe_rebind_tcp_inbox(
-    ingress: &dyn Ingress,
-    runtime: &crate::boot::Runtime,
-    session_id: u64,
-    outbound_sink: &Arc<crate::api::outbound::SessionOutboundSink>,
-    registered_inboxes: &Arc<Mutex<Vec<crate::runtime::routing::RouteAddress>>>,
-    registered_inbox: &mut crate::runtime::routing::RouteAddress,
-    finalizer: &super::SessionCloseFinalizer,
-) {
-    if let Some(updated_route_family) = ingress.get_route_family(session_id) {
-        if updated_route_family != *registered_inbox.family() {
-            runtime.router.unregister(registered_inbox);
-            *registered_inbox =
-                crate::runtime::routing::session_inbox_address(updated_route_family, session_id);
-            runtime.router.register(
-                registered_inbox.clone(),
-                outbound_sink.clone() as std::sync::Arc<dyn crate::runtime::router::MailboxSink>,
-            );
-            let mut inboxes = registered_inboxes.lock();
-            if !inboxes.contains(registered_inbox) {
-                inboxes.push(registered_inbox.clone());
-            }
-            finalizer.add_route(registered_inbox.clone());
-        }
-    }
 }
 
 async fn resolve_tcp_run_result(
@@ -277,7 +173,7 @@ async fn resolve_tcp_run_result(
         res = &mut handler_task => {
             drop(frame_tx);
             let ((), ()) = tokio::join!(
-                join_tcp_frame_task_or_abort(&mut frame_handle, session_id),
+                finish_or_abort_tcp_frames(frame_handle, session_id),
                 abort_and_join_tcp_task(writer_handle, session_id, "writer"),
             );
             match res {
@@ -334,6 +230,24 @@ async fn resolve_tcp_run_result(
     }
 }
 
+/// Give the frames that arrived before the client stopped sending time to finish.
+async fn finish_or_abort_tcp_frames(
+    mut handle: tokio::task::JoinHandle<Result<(), String>>,
+    session_id: u64,
+) {
+    const GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+    match tokio::time::timeout(GRACE, &mut handle).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => {
+            tracing::warn!(session_id, %error, "TCP frame task failed while being joined");
+        }
+        Err(_) => {
+            tracing::warn!(session_id, "TCP frame task did not finish in time");
+            abort_and_join_tcp_task(handle, session_id, "frame").await;
+        }
+    }
+}
+
 async fn abort_and_join_tcp_task(
     handle: tokio::task::JoinHandle<Result<(), String>>,
     session_id: u64,
@@ -344,18 +258,6 @@ async fn abort_and_join_tcp_task(
         if !error.is_cancelled() {
             tracing::warn!(session_id, task, %error, "TCP child task failed while being joined");
         }
-    }
-}
-
-async fn join_tcp_frame_task_or_abort(
-    handle: &mut tokio::task::JoinHandle<Result<(), String>>,
-    session_id: u64,
-) {
-    if let Err(error) = tokio::time::timeout(std::time::Duration::from_secs(1), &mut *handle).await
-    {
-        tracing::warn!(session_id, %error, "TCP frame task did not terminate in time");
-        handle.abort();
-        let _ = handle.await;
     }
 }
 
@@ -396,9 +298,6 @@ pub(super) async fn handle_tcp_connection(
         .get_route_family(session_id)
         .unwrap_or_else(|| crate::runtime::routing::RouteFamily::new(1));
     let inbox_route = crate::runtime::routing::session_inbox_address(initial_family, session_id);
-    // Tracks the pre-auth inbox plus any CONNECT-time rebind so shutdown can
-    // unregister both if authentication moves the session to a new route family.
-    let registered_inboxes = Arc::new(Mutex::new(vec![inbox_route.clone()]));
     tracing::debug!(
         session_id = session_id,
         inbox = %inbox_route,
@@ -432,7 +331,6 @@ pub(super) async fn handle_tcp_connection(
             channel_capacity: config.channel_capacity,
             runtime: runtime.clone(),
             outbound_sink: sink.clone(),
-            registered_inboxes: registered_inboxes.clone(),
             finalizer: finalizer.clone(),
             initial_family,
             session_id,
@@ -454,11 +352,7 @@ pub(super) async fn handle_tcp_connection(
     )
     .await;
 
-    let close_reason = match &run_result {
-        Ok(()) => crate::session::CloseReason::ClientClose,
-        Err(reason) if is_write_timeout(reason) => crate::session::CloseReason::Timeout,
-        Err(reason) => crate::session::CloseReason::Error(reason.clone()),
-    };
+    let close_reason = tcp_close_reason(&run_result);
     finalizer.finish(close_reason).await;
 
     drop(sink);
@@ -471,14 +365,21 @@ pub(super) async fn handle_tcp_connection(
         .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)
 }
 
+fn tcp_close_reason(run_result: &Result<(), String>) -> crate::session::CloseReason {
+    match run_result {
+        Ok(()) => crate::session::CloseReason::ClientClose,
+        Err(reason) if is_write_timeout(reason) => crate::session::CloseReason::Timeout,
+        Err(reason) => crate::session::CloseReason::Error(reason.clone()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{close_tcp_session_on_frame_error, resolve_tcp_run_result, write_tcp_frames};
-    use crate::api::runtime_ingress::{Ingress, IngressDecision};
+    use super::{resolve_tcp_run_result, tcp_close_reason, write_tcp_frames};
     use crate::protocol::frame::ChannelId;
-    use crate::session::{CloseReason, SessionError, SessionInfo};
+    use crate::session::{CloseReason, SessionError};
     use bytes::Bytes;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     use tokio::io::AsyncReadExt;
 
     struct DropSignal(Arc<std::sync::atomic::AtomicBool>);
@@ -489,64 +390,18 @@ mod tests {
         }
     }
 
-    struct RecordingIngress {
-        closes: Arc<Mutex<Vec<CloseReason>>>,
-    }
-
-    #[async_trait::async_trait]
-    impl Ingress for RecordingIngress {
-        async fn on_open(&self, _session: SessionInfo) -> Result<u64, String> {
-            Ok(1)
-        }
-
-        async fn on_frame(
-            &self,
-            _session_id: u64,
-            _channel_id: ChannelId,
-            _msg_type: crate::protocol::message::MessageType,
-            _message_payload: Bytes,
-            _correlation: Option<std::num::NonZeroU64>,
-        ) -> IngressDecision {
-            IngressDecision::Accept
-        }
-
-        async fn on_close(&self, _session_id: u64, reason: CloseReason) {
-            self.closes.lock().unwrap().push(reason);
-        }
-
-        fn get_session_info(&self, _session_id: u64) -> Option<SessionInfo> {
-            None
-        }
-
-        fn record_frame_received(&self, _session_id: u64) {}
-
-        fn record_frame_sent(&self, _session_id: u64) {}
-    }
-
-    #[tokio::test]
-    async fn should_close_tcp_session_given_backpressure_session_error() {
+    #[test]
+    fn should_close_tcp_session_given_backpressure_session_error() {
         // Arrange
-        let closes = Arc::new(Mutex::new(Vec::new()));
-        let ingress = RecordingIngress {
-            closes: closes.clone(),
-        };
+        let error = SessionError::Backpressure(ChannelId::Control);
 
         // Act
-        let reason = close_tcp_session_on_frame_error(
-            &ingress,
-            7,
-            SessionError::Backpressure(ChannelId::Control),
-        )
-        .await;
+        let reason = tcp_close_reason(&Err(error.to_string()));
 
         // Assert
-        assert_eq!(reason, "backpressure on channel control");
-        let closes = closes.lock().unwrap();
-        assert_eq!(closes.len(), 1);
-        assert!(matches!(
-            &closes[0],
-            CloseReason::Error(message) if message.contains("Backpressure")
-        ));
+        assert!(
+            matches!(reason,CloseReason::Error(message) if message=="backpressure on channel control")
+        );
     }
 
     #[test]
@@ -635,5 +490,64 @@ mod tests {
         assert_eq!(result, Ok(()));
         assert!(handler_dropped.load(std::sync::atomic::Ordering::Acquire));
         assert!(writer_dropped.load(std::sync::atomic::Ordering::Acquire));
+    }
+
+    /// Resolve a session whose client stopped sending while `frames` still runs.
+    async fn resolve_after_client_close(
+        frames: impl std::future::Future<Output = Result<(), String>> + Send + 'static,
+    ) -> Result<(), String> {
+        let (frame_tx, _frame_rx) = tokio::sync::mpsc::channel(1);
+        let runtime = Arc::new(crate::boot::Runtime::new(Arc::new(
+            crate::runtime::Router::new(),
+        )));
+        resolve_tcp_run_result(
+            frame_tx,
+            tokio::spawn(frames),
+            tokio::spawn(async { Ok(()) }),
+            tokio::spawn(std::future::pending()),
+            7,
+            runtime,
+        )
+        .await
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn should_finish_received_tcp_frames_after_the_client_stops_sending() {
+        // Arrange
+        let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let signal = finished.clone();
+
+        // Act
+        let result = resolve_after_client_close(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            signal.store(true, std::sync::atomic::Ordering::Release);
+            Ok(())
+        })
+        .await;
+
+        // Assert
+        assert_eq!(result, Ok(()));
+        assert!(finished.load(std::sync::atomic::Ordering::Acquire));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn should_abort_tcp_frames_that_do_not_finish_after_the_client_closed() {
+        // Arrange
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let signal = DropSignal(dropped.clone());
+
+        // Act
+        let resolved = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            resolve_after_client_close(async move {
+                let _signal = signal;
+                std::future::pending().await
+            }),
+        )
+        .await;
+
+        // Assert
+        assert_eq!(resolved, Ok(Ok(())));
+        assert!(dropped.load(std::sync::atomic::Ordering::Acquire));
     }
 }

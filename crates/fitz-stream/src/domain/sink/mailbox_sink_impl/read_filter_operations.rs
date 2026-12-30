@@ -9,6 +9,7 @@ impl StreamFamilyState {
         meta: ClientFrameMeta,
         request_started: Option<std::time::Instant>,
         request: StreamReadFilterRequest,
+        resuming: bool,
     ) {
         match request {
             StreamReadFilterRequest::Register(encoding) => {
@@ -61,6 +62,7 @@ impl StreamFamilyState {
                     handle,
                     meta.route_family,
                     route.as_str(),
+                    resuming,
                     &shape,
                 ) {
                     Ok(resolved) => resolved,

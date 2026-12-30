@@ -3,7 +3,7 @@
 use super::event_totals::on_actor;
 use super::unknown_commits::{ask, commit, events_by_request, staged_session, ROUTE};
 use super::*;
-use crate::domain::store::write_admission::inject_commit_hook;
+use crate::domain::store::write_admission::inject_worker_hook;
 use cntryl_midge::__internal::simulation::CrashDevice;
 use cntryl_midge::{Engine, MidgeResult, OpenOptions, TransactionMode, WriteOptions};
 use fitz_storage::storage::FitzStorageEngine;
@@ -75,7 +75,7 @@ fn commit_behind_other_work(load: &Load) -> Option<Outcome> {
     let session = staged_session(&context, 0, 1);
     let (rows, busy_engine) = (load.rows, engine.clone());
     on_actor(&context, move || {
-        inject_commit_hook(Box::new(move |transaction, options| {
+        inject_worker_hook(Box::new(move |transaction, options| {
             let threads = [(); 4].map(|()| {
                 let engine = busy_engine.clone();
                 std::thread::spawn(move || commit_other_work(&engine, rows))
@@ -85,7 +85,7 @@ fn commit_behind_other_work(load: &Load) -> Option<Outcome> {
                 std::thread::sleep(Duration::from_millis(1));
             }
             transaction.commit(options)
-        }))
+        }));
     });
 
     if commit(&context, session, 1).is_ok() {

@@ -47,19 +47,63 @@ const PATTERN_HEAD_AREA: u8 = 1;
 /// METADATA pattern-head scope byte for `stream://{realm}/*/*` and `stream://{realm}/**`.
 const PATTERN_HEAD_REALM: u8 = 2;
 
+fn read_fingerprint(request: &StreamReadExecution<'_>, shape: &StreamRouteShape<'_>) -> u64 {
+    request
+        .selector_fingerprint
+        .unwrap_or_else(|| match request.filter {
+            Some(ReadPredicate::Registered(filter)) => {
+                crate::domain::route_grammar::cursor_fingerprint_bytes(
+                    request.family_id,
+                    shape,
+                    &filter.encoding,
+                )
+            }
+            Some(ReadPredicate::Inline(filter)) => {
+                crate::domain::route_grammar::cursor_fingerprint(
+                    request.family_id,
+                    shape,
+                    Some(filter),
+                )
+            }
+            None => {
+                crate::domain::route_grammar::cursor_fingerprint(request.family_id, shape, None)
+            }
+        })
+}
+
 impl StreamFamilyState {
     /// Run one slice. Returns whether another one can make progress. After a
     /// failure the next tick retries, so a bad bucket costs one attempt a tick.
     /// Compaction and DROP cleanup that failed slowly are left alone for longer.
-    pub(in crate::domain::sink) fn run_maintenance_slice(&mut self, family: u64) -> bool {
+    pub(in crate::domain::sink) fn prepare_maintenance(&mut self, family: u64) -> (bool, bool) {
         let pending = self.stream_store.has_pending_maintenance(family);
         let recovery_needed = pending || self.event_count.needs_recovery();
         let recovered = !recovery_needed || self.recover_in_tick();
         let uncounted = self.count_stored_events();
-        let mut more = pending && recovered && !self.tick_recovery.is_compaction_paused();
-        if more {
-            let started = std::time::Instant::now();
-            match self.stream_store.run_maintenance_classified(family) {
+        (
+            uncounted,
+            pending && recovered && !self.tick_recovery.is_compaction_paused(),
+        )
+    }
+
+    pub(super) fn finish_maintenance(
+        &mut self,
+        family: u64,
+        uncounted: bool,
+        started: std::time::Instant,
+        outcome: Option<
+            Result<
+                (
+                    crate::domain::store::StreamMaintenanceResult,
+                    crate::domain::store::StreamMaintenanceKind,
+                ),
+                String,
+            >,
+        >,
+    ) -> bool {
+        let mut more = outcome.is_some();
+        if let Some(result) = outcome {
+            match result {
                 Ok((result, crate::domain::store::StreamMaintenanceKind::Regular))
                     if result.buckets_compacted > 0 =>
                 {
@@ -277,6 +321,7 @@ impl StreamFamilyState {
                     resource: route_filter_resource,
                 },
                 request.filter,
+                request.captured_watermark,
             )?,
         };
         Ok(ReadResponse { items, cursor })
@@ -321,30 +366,7 @@ impl StreamFamilyState {
             return Ok(EncodedRead::new(response, false));
         }
 
-        let selector_fingerprint =
-            request
-                .selector_fingerprint
-                .unwrap_or_else(|| match request.filter {
-                    Some(ReadPredicate::Registered(filter)) => {
-                        crate::domain::route_grammar::cursor_fingerprint_bytes(
-                            request.family_id,
-                            &shape,
-                            &filter.encoding,
-                        )
-                    }
-                    Some(ReadPredicate::Inline(filter)) => {
-                        crate::domain::route_grammar::cursor_fingerprint(
-                            request.family_id,
-                            &shape,
-                            Some(filter),
-                        )
-                    }
-                    None => crate::domain::route_grammar::cursor_fingerprint(
-                        request.family_id,
-                        &shape,
-                        None,
-                    ),
-                });
+        let selector_fingerprint = read_fingerprint(&request, &shape);
         let current_frontier = self
             .stream_store
             .get_global_watermark(request.family_id.as_u64())?;
@@ -372,6 +394,10 @@ impl StreamFamilyState {
         let mut response = if request.limit == 0 {
             empty_global_page(request.from_offset, captured_watermark)
         } else {
+            let request = StreamReadExecution {
+                captured_watermark: Some(captured_watermark),
+                ..request
+            };
             let mut response =
                 self.execute_read_plan(scope, realm, area, area_filter, resource_filter, &request)?;
             apply_global_snapshot_boundary(request.from_offset, captured_watermark, &mut response);

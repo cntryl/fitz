@@ -17,6 +17,8 @@ use std::time::Duration;
 
 mod admin_requests;
 mod lanes;
+mod shard;
+pub use lanes::CompletionSlot;
 mod refresh;
 pub use admin_requests::AdminReply;
 use lanes::{FamilyActorReceivers, FamilyActorSender};
@@ -116,6 +118,12 @@ impl<M> Clone for FamilyActorIngress<M> {
 }
 
 impl<M: Send + 'static> FamilyActorIngress<M> {
+    /// Reserve before starting an external job. At most one may be outstanding per family.
+    #[must_use]
+    pub fn reserve_completion(&self, family: RouteFamily) -> Option<CompletionSlot<M>> {
+        self.senders.get(&family.id())?.reserve()
+    }
+
     /// Enqueue work to the family selected by the caller.
     ///
     /// # Errors
@@ -816,127 +824,6 @@ impl<M: Send + 'static> FamilyActorPoolRuntime<M> {
 impl<M: Send + 'static> Drop for FamilyActorPoolRuntime<M> {
     fn drop(&mut self) {
         self.stop();
-    }
-}
-
-impl<M> Drop for FamilyActorShard<M> {
-    fn drop(&mut self) {
-        for receivers in &self.receivers {
-            receivers.close();
-        }
-    }
-}
-
-impl<M: Send + 'static> FamilyActorShard<M> {
-    fn new(
-        receivers: Vec<Arc<FamilyActorReceivers<M>>>,
-        worker: Arc<OnceLock<thread::Thread>>,
-    ) -> Self {
-        Self {
-            receivers,
-            worker,
-            cursor: 0,
-            consecutive_control_messages: 0,
-        }
-    }
-
-    #[must_use]
-    pub fn families(&self) -> Vec<RouteFamily> {
-        self.receivers.iter().map(|item| item.family).collect()
-    }
-
-    /// Drain one ready message, using a round-robin family cursor.
-    pub fn try_next(&mut self) -> Option<FamilyActorWork<M>> {
-        let len = self.receivers.len();
-        if len == 0 {
-            return None;
-        }
-
-        let lane_order = if self.consecutive_control_messages >= CONTROL_LANE_BURST_LIMIT {
-            [FamilyActorLane::Normal, FamilyActorLane::Control]
-        } else {
-            [FamilyActorLane::Control, FamilyActorLane::Normal]
-        };
-        for lane in lane_order {
-            for offset in 0..len {
-                let index = (self.cursor + offset) % len;
-                let receiver = &self.receivers[index];
-                let messages = match lane {
-                    FamilyActorLane::Normal => &receiver.normal,
-                    FamilyActorLane::Control => &receiver.control,
-                };
-                if let Ok(message) = messages.try_recv() {
-                    if receiver.is_closed() {
-                        return None;
-                    }
-                    self.cursor = (index + 1) % len;
-                    let family = receiver.family;
-                    self.record_dequeued_lane(lane);
-                    return Some(FamilyActorWork {
-                        family,
-                        lane,
-                        message,
-                    });
-                }
-            }
-        }
-        None
-    }
-
-    fn record_dequeued_lane(&mut self, lane: FamilyActorLane) {
-        match lane {
-            FamilyActorLane::Control => {
-                self.consecutive_control_messages =
-                    self.consecutive_control_messages.saturating_add(1);
-            }
-            FamilyActorLane::Normal => self.consecutive_control_messages = 0,
-        }
-    }
-
-    /// Wait for one message while preserving the same fair drain order.
-    ///
-    /// # Errors
-    ///
-    /// Returns a timeout or disconnected error when no family mailbox produces
-    /// work within the requested interval.
-    pub fn recv_timeout(
-        &mut self,
-        timeout: Duration,
-    ) -> Result<FamilyActorWork<M>, RecvTimeoutError> {
-        let _ = self.worker.set(thread::current());
-        if let Some(work) = self.try_next() {
-            return Ok(work);
-        }
-        if self.receivers.is_empty() {
-            return Err(RecvTimeoutError::Disconnected);
-        }
-        if self.receivers.len() == 1 {
-            let receiver = &self.receivers[0];
-            let work = crossbeam_channel::select! {
-                recv(receiver.control) -> message => message
-                    .map(|message| FamilyActorWork {
-                        family: receiver.family,
-                        lane: FamilyActorLane::Control,
-                        message,
-                    })
-                    .map_err(|_| RecvTimeoutError::Disconnected),
-                recv(receiver.normal) -> message => message
-                    .map(|message| FamilyActorWork {
-                        family: receiver.family,
-                        lane: FamilyActorLane::Normal,
-                        message,
-                    })
-                    .map_err(|_| RecvTimeoutError::Disconnected),
-                default(timeout) => Err(RecvTimeoutError::Timeout),
-            }?;
-            if receiver.is_closed() {
-                return Err(RecvTimeoutError::Disconnected);
-            }
-            self.record_dequeued_lane(work.lane);
-            return Ok(work);
-        }
-        thread::park_timeout(timeout);
-        self.try_next().ok_or(RecvTimeoutError::Timeout)
     }
 }
 

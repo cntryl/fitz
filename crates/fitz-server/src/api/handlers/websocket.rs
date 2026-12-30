@@ -21,10 +21,6 @@ use std::time::{Duration, Instant};
 mod batch_tests;
 mod reader;
 
-fn websocket_session_frame_error_reason(error: &crate::session::SessionError) -> String {
-    format!("session frame error: {error:?}")
-}
-
 fn websocket_close_reason(result: &Result<(), String>) -> CloseReason {
     match result {
         Ok(()) => CloseReason::ClientClose,
@@ -55,13 +51,6 @@ fn bounded_websocket_config(max_frame_size: usize) -> WebSocketConfig {
     WebSocketConfig::default()
         .max_message_size(Some(max_frame_size))
         .max_frame_size(Some(max_frame_size))
-}
-
-fn cache_websocket_authentication(authenticated: &mut bool, lookup: impl FnOnce() -> bool) -> bool {
-    if !*authenticated {
-        *authenticated = lookup();
-    }
-    *authenticated
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -481,9 +470,10 @@ where
             writer_handle.abort();
             result
         }
-        result = process_websocket_frames(
+        result = crate::api::session::process_frames(
             frame_rx,
-            WebSocketFrameContext {
+            crate::api::session::FrameContext {
+                timeout_metric:"fitz_handshake_timeouts_websocket_total",
                 session: &mut session,
                 ingress: ingress.as_ref(),
                 runtime: &runtime,
@@ -533,130 +523,11 @@ where
     result
 }
 
-struct WebSocketFrameContext<'a> {
-    session: &'a mut Session,
-    ingress: &'a dyn Ingress,
-    runtime: &'a Arc<crate::boot::Runtime>,
-    router: &'a Arc<crate::runtime::Router>,
-    session_id: u64,
-    sink: &'a Arc<crate::api::outbound::SessionOutboundSink>,
-    inbox_route: &'a mut crate::runtime::routing::RouteAddress,
-    finalizer: &'a Arc<SessionCloseFinalizer>,
-    connect_deadline: tokio::time::Instant,
-    pending_connect: Option<crate::api::ingress::PendingConnectPermit>,
-}
-
-async fn process_websocket_frames(
-    mut frames: tokio::sync::mpsc::Receiver<reader::ReceivedFrame>,
-    mut context: WebSocketFrameContext<'_>,
-) -> Result<(), String> {
-    let mut authenticated = false;
-    loop {
-        let authentication_complete = cache_websocket_authentication(&mut authenticated, || {
-            context
-                .ingress
-                .get_session_info(context.session_id)
-                .is_some_and(|session| session.authenticated)
-        });
-        let next = crate::api::ingress::within_connect_deadline(
-            frames.recv(),
-            authentication_complete,
-            context.connect_deadline,
-            "fitz_handshake_timeouts_websocket_total",
-        )
-        .await?;
-        let Some(reader::ReceivedFrame { frame, received_at }) = next else {
-            return Ok(());
-        };
-        context.runtime.increment_messages_received();
-        context.ingress.record_frame_received(context.session_id);
-        let process = async {
-            let _busy = context.sink.begin_frame();
-            crate::api::session::process_bounded_session_frame_at(
-                context.session,
-                frame,
-                context.ingress,
-                received_at,
-                context.sink,
-            )
-            .await
-        };
-        let frame_result = crate::api::ingress::within_connect_deadline(
-            process,
-            authentication_complete,
-            context.connect_deadline,
-            "fitz_handshake_timeouts_websocket_total",
-        )
-        .await?;
-        if let Err(crate::session::SessionError::Unsupported {
-            message_type,
-            correlation,
-            reason,
-        }) = &frame_result
-        {
-            if let Err(reason) = super::answer_unsupported_frame(
-                context.sink,
-                context.session_id,
-                *message_type,
-                *correlation,
-                reason,
-            ) {
-                break Err(reason);
-            }
-            continue;
-        }
-        if let Err(error) = frame_result {
-            context.sink.connection.flush_rejection().await;
-            if crate::api::session::is_stale_session_frame_error(&error) {
-                tracing::debug!(
-                    session_id = context.session_id,
-                    error = %error,
-                    "WS frame processing encountered a stale frame for an already-closed session"
-                );
-                break Ok(());
-            }
-            let reason = websocket_session_frame_error_reason(&error);
-            tracing::debug!(session_id = context.session_id, error = %reason, "WS session frame processing error");
-            break Err(reason);
-        }
-
-        if let Some(session) = context
-            .ingress
-            .get_session_info(context.session_id)
-            .filter(|session| session.authenticated)
-        {
-            drop(context.pending_connect.take());
-            authenticated = true;
-            context.sink.join_family(session.route_family);
-        }
-
-        if let Some(updated_route_family) = context.ingress.get_route_family(context.session_id) {
-            if updated_route_family != *context.inbox_route.family() {
-                context.router.unregister(context.inbox_route);
-                *context.inbox_route = crate::runtime::routing::session_inbox_address(
-                    updated_route_family,
-                    context.session_id,
-                );
-                context.router.register(
-                    context.inbox_route.clone(),
-                    context.sink.clone() as std::sync::Arc<dyn crate::runtime::router::MailboxSink>,
-                );
-                context.finalizer.add_route(context.inbox_route.clone());
-            }
-        }
-        tracing::trace!(
-            session_id = context.session_id,
-            "WS inbound frame processed successfully"
-        );
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        bounded_websocket_config, cache_websocket_authentication, finish_websocket_writer,
-        is_normal_websocket_disconnect, websocket_close_reason, websocket_origin_allowed,
-        websocket_pong_timed_out, websocket_session_frame_error_reason,
+        bounded_websocket_config, finish_websocket_writer, is_normal_websocket_disconnect,
+        websocket_close_reason, websocket_origin_allowed, websocket_pong_timed_out,
     };
     use crate::protocol::frame::ChannelId;
     use crate::session::{CloseReason, SessionError};
@@ -749,28 +620,9 @@ mod tests {
     }
 
     #[test]
-    fn should_stop_authentication_lookups_after_websocket_authenticates() {
-        // Arrange
-        let lookups = std::cell::Cell::new(0);
-        let mut authenticated = false;
-
-        // Act
-        for _ in 0..2 {
-            assert!(cache_websocket_authentication(&mut authenticated, || {
-                lookups.set(lookups.get() + 1);
-                true
-            }));
-        }
-
-        // Assert
-        assert_eq!(lookups.get(), 1);
-    }
-
-    #[test]
     fn should_treat_websocket_backpressure_as_terminal_session_error() {
         // Arrange
-        let reason =
-            websocket_session_frame_error_reason(&SessionError::Backpressure(ChannelId::Control));
+        let reason = SessionError::Backpressure(ChannelId::Control).to_string();
         let result = Err(reason.clone());
 
         // Act

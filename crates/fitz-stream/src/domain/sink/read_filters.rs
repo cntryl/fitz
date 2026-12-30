@@ -106,6 +106,8 @@ impl SharedReadFilterBudget {
 }
 
 struct Registration {
+    pins: usize,
+    retired: bool,
     filter: Arc<PreparedFilter>,
     last_selector: Option<(Box<str>, u64)>,
     bytes: Reservation,
@@ -194,6 +196,8 @@ impl ReadFilterRegistry {
         session.by_handle.insert(
             handle,
             Registration {
+                pins: 0,
+                retired: false,
                 filter,
                 last_selector: None,
                 bytes,
@@ -210,18 +214,49 @@ impl ReadFilterRegistry {
         })
     }
 
+    pub(super) fn pin(&mut self, owner: u64, handle: Handle, resuming: bool) -> bool {
+        let Some(entry) = self
+            .sessions
+            .get_mut(&owner)
+            .and_then(|s| s.by_handle.get_mut(&handle))
+        else {
+            return false;
+        };
+        if entry.retired && !resuming {
+            return false;
+        }
+        entry.pins += 1;
+        true
+    }
+
+    pub(super) fn unpin(&mut self, owner: u64, handle: Handle) {
+        let Some(entry) = self
+            .sessions
+            .get_mut(&owner)
+            .and_then(|s| s.by_handle.get_mut(&handle))
+        else {
+            return;
+        };
+        entry.pins -= 1;
+        if entry.pins == 0 && entry.retired {
+            self.release(owner, handle);
+        }
+    }
+
     pub(super) fn get(
         &mut self,
         owner: u64,
         handle: Handle,
         family: RouteFamily,
         route: &str,
+        resuming: bool,
         shape: &StreamRouteShape<'_>,
     ) -> Result<(Arc<PreparedFilter>, Option<u64>), StreamClientError> {
         let Some(entry) = self
             .sessions
             .get_mut(&owner)
             .and_then(|session| session.by_handle.get_mut(&handle))
+            .filter(|entry| resuming || !entry.retired)
         else {
             fitz_core::observability::counter_inc(
                 "fitz_stream_read_filter_invalid_reference_total",
@@ -259,11 +294,21 @@ impl ReadFilterRegistry {
         let Some(session) = self.sessions.get_mut(&owner) else {
             return;
         };
-        let Some(entry) = session.by_handle.remove(&handle) else {
+        let Some(entry) = session.by_handle.get_mut(&handle) else {
             return;
         };
+        if !entry.retired {
+            session.by_encoding.remove(entry.filter.encoding.as_ref());
+        }
+        if entry.pins > 0 {
+            entry.retired = true;
+            return;
+        }
+        let entry = session
+            .by_handle
+            .remove(&handle)
+            .expect("checked registration");
         let charge = entry.bytes.amount();
-        session.by_encoding.remove(entry.filter.encoding.as_ref());
         session.bytes -= charge;
         self.entries -= 1;
         self.bytes -= charge;
@@ -389,6 +434,36 @@ mod tests {
             StreamClientErrorKind::FilterRegistrationLimit
         );
         assert_eq!(registry.bytes, limit);
+    }
+
+    #[test]
+    fn should_hold_retired_filter_charge_until_the_last_deferred_read_returns() {
+        // Arrange
+        let filter = encoding("orders");
+        let limit = FilterAdmission::inspect(&filter).unwrap().charge;
+        let budget = SharedReadFilterBudget::new(StreamReadFilterLimits {
+            broker_bytes: limit,
+            ..Default::default()
+        })
+        .unwrap();
+        let mut registry = ReadFilterRegistry::new(budget);
+        let handle = registry.register(1, &filter).unwrap().handle;
+        assert!(registry.pin(1, handle, false));
+        assert!(registry.pin(1, handle, false));
+
+        // Act
+        registry.release(1, handle);
+        registry.unpin(1, handle);
+        let held = registry.bytes;
+        let unavailable = registry.register(2, &filter).is_err();
+        let retired = !registry.pin(1, handle, false);
+        registry.unpin(1, handle);
+
+        // Assert
+        assert_eq!(held, limit);
+        assert!(unavailable && retired);
+        assert_eq!(registry.bytes, 0);
+        assert!(registry.register(2, &filter).is_ok());
     }
 
     #[test]

@@ -3,7 +3,7 @@ use super::maintenance_clock::QueueMaintenanceClock;
 use super::reservation_book::ReservationBook;
 use crate::domain::{projection::QueueAdminProjection, MessageId, QueueKey, QueueMetrics};
 use fitz_core::domains::subscription_state::{RoutedSubscription, RoutedSubscriptionSet};
-use fitz_core::runtime::{DeliveryError, Envelope, GuardedRequest, LastAnswer, Router};
+use fitz_core::runtime::{Envelope, GuardedRequest, LastAnswer, Router};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
@@ -155,7 +155,7 @@ pub(super) struct QueueFamilyState {
 pub(super) enum QueueDomainCommand {
     Deliver(
         Envelope,
-        crossbeam_channel::Sender<Result<(), DeliveryError>>,
+        fitz_core::runtime::reply_wait::DeliveryReply,
         // Released when this command is finished with, not when the caller
         // stops waiting for it.
         Option<QueueAdmissionSlot>,

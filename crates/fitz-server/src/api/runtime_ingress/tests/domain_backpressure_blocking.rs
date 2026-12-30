@@ -1,7 +1,5 @@
 use super::*;
-use crate::api::runtime_ingress::blocking_domain_dispatch::{
-    FrameRole, WAITING_REQUESTS_PER_FAMILY,
-};
+use crate::api::runtime_ingress::admission::{FrameRole, WAITING_REQUESTS_PER_FAMILY};
 use std::time::Instant;
 
 struct BlockingDomainSink {
@@ -10,6 +8,23 @@ struct BlockingDomainSink {
 }
 
 impl MailboxSink for BlockingDomainSink {
+    fn admit(
+        &self,
+        envelope: Envelope,
+        reply: fitz_core::runtime::reply_wait::DeliveryReply,
+    ) -> Result<fitz_core::runtime::reply_wait::DeliveryReceipt, DeliveryError> {
+        let _ = envelope;
+        self.entered.send(()).unwrap();
+        let release = self.release.clone();
+        std::thread::spawn(move || {
+            let _ = release.recv();
+            reply.send(Ok(()));
+        });
+        Ok(fitz_core::runtime::reply_wait::DeliveryReceipt::Pending(
+            Duration::from_secs(60),
+        ))
+    }
+
     fn deliver(&self, _envelope: Envelope) -> Result<(), DeliveryError> {
         self.entered.send(()).expect("signal domain delivery");
         self.release.recv().expect("release domain delivery");
@@ -184,9 +199,9 @@ fn assert_rejected_before_enqueue_when_handoff_full(domain: &'static str) {
         .expect("domain kind");
     let family = ingress
         .dispatcher
-        .blocking_handoffs
+        .admissions
         .of(kind)
-        .expect("only blocking domains have a handoff")
+        .expect("domain has bounded admission")
         .family(RouteFamily::new(1));
     let _all_waiting = family
         .waiting
@@ -224,27 +239,27 @@ fn assert_rejected_before_enqueue_when_handoff_full(domain: &'static str) {
 }
 
 #[test]
-fn should_reject_stream_before_enqueue_when_blocking_handoff_is_full() {
+fn should_reject_stream_before_enqueue_when_admission_is_full() {
     assert_rejected_before_enqueue_when_handoff_full("stream");
 }
 
 #[test]
-fn should_reject_queue_before_enqueue_when_blocking_handoff_is_full() {
+fn should_reject_queue_before_enqueue_when_admission_is_full() {
     assert_rejected_before_enqueue_when_handoff_full("queue");
 }
 
 #[test]
-fn should_reject_rpc_before_enqueue_when_blocking_handoff_is_full() {
+fn should_reject_rpc_before_enqueue_when_admission_is_full() {
     assert_rejected_before_enqueue_when_handoff_full("rpc");
 }
 
 #[test]
-fn should_reject_notice_subscribe_before_enqueue_when_blocking_handoff_is_full() {
+fn should_reject_notice_subscribe_before_enqueue_when_admission_is_full() {
     assert_rejected_before_enqueue_when_handoff_full("notice-subscribe");
 }
 
 #[test]
-fn should_retain_rpc_handoff_thread_after_transport_waiter_is_canceled() {
+fn should_retain_rpc_delivery_permit_after_transport_waiter_is_canceled() {
     // Arrange
     let rt = tokio::runtime::Runtime::new().expect("runtime");
     let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
@@ -258,13 +273,13 @@ fn should_retain_rpc_handoff_thread_after_transport_waiter_is_canceled() {
         }),
     );
     let ingress = Arc::new(RuntimeIngress::new(false).with_router(router.clone()));
-    let handoffs = ingress.dispatcher.blocking_handoffs.of(DispatchDomain::Rpc);
-    let threads = handoffs
+    let handoffs = ingress.dispatcher.admissions.of(DispatchDomain::Rpc);
+    let credits = handoffs
         .expect("RPC handoffs")
         .family(RouteFamily::new(1))
         .running
         .clone();
-    let capacity = threads.available_permits();
+    let capacity = credits.available_permits();
     let dispatch = {
         let ingress = ingress.clone();
         rt.spawn(async move {
@@ -290,10 +305,10 @@ fn should_retain_rpc_handoff_thread_after_transport_waiter_is_canceled() {
 
     // Act
     dispatch.abort();
-    let held_while_sink_blocked = threads.available_permits();
+    let held_while_sink_blocked = credits.available_permits();
     release_tx.send(()).expect("release RPC sink");
     let deadline = Instant::now() + Duration::from_secs(2);
-    while threads.available_permits() != capacity && Instant::now() < deadline {
+    while credits.available_permits() != capacity && Instant::now() < deadline {
         std::thread::yield_now();
     }
 
@@ -303,5 +318,5 @@ fn should_retain_rpc_handoff_thread_after_transport_waiter_is_canceled() {
         capacity - 1,
         "cancelling the transport waiter must not recycle an active RPC handoff"
     );
-    assert_eq!(threads.available_permits(), capacity);
+    assert_eq!(credits.available_permits(), capacity);
 }

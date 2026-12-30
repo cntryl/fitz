@@ -64,7 +64,7 @@ impl RuntimeIngress {
             router: None,
             registry: registry.clone(),
             auth_required,
-            blocking_handoffs: super::blocking_domain_dispatch::BlockingHandoffs::default(),
+            admissions: super::admission::Admissions::default(),
             max_message_bytes: crate::protocol::wire2::DEFAULT_MAX_MESSAGE_BYTES,
             registration_limits: advertised_registration_limits(StreamSubscriptionLimits::default()),
             drain_announcements: Arc::new(parking_lot::Mutex::new(
