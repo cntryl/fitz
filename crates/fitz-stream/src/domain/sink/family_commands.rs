@@ -27,12 +27,19 @@ impl Default for MaintenanceTurn {
     }
 }
 
-#[cfg(test)]
 impl MaintenanceTurn {
-    pub(super) const fn is_queued(&self) -> bool {
-        self.queued
+    fn can_continue(&self) -> bool {
+        self.more && self.spent < self.budget
     }
 
+    // An inspection deferred during storage can run after the slice has
+    // completed but before this actor turn offers its continuation.
+    #[cfg(test)]
+    pub(super) fn has_pending_slice(&self) -> bool {
+        self.queued || self.can_continue()
+    }
+
+    #[cfg(test)]
     pub(super) const fn set_budget_for_tests(&mut self, budget: Duration) {
         self.budget = budget;
     }
@@ -185,7 +192,7 @@ impl StreamFamilyRuntime {
 
     pub(super) fn offer_continuation(&mut self, ingress: &FamilyActorIngress<StreamDomainCommand>) {
         let turn = &mut self.maintenance_turn;
-        if turn.more && !turn.queued && turn.spent < turn.budget {
+        if !turn.queued && turn.can_continue() {
             turn.more = false;
             turn.queued = ingress
                 .try_enqueue(

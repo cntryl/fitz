@@ -126,6 +126,49 @@ async fn should_multiplex_while_sync_is_pending_on_websocket() {
     server.shutdown().await.unwrap();
 }
 
+#[tokio::test]
+async fn should_order_a_read_behind_a_drop_queued_during_an_independent_commit() {
+    // Arrange
+    let server = TestServer::start().await.unwrap();
+    let mut client = TcpStreamConnector::connect(&server).await.unwrap();
+    let seed = staged(&mut client, SEED).await;
+    assert_eq!(request(&mut client, &seed).await[0], 0);
+    let held = staged(&mut client, ROUTE).await;
+    let mut gate = server.block_next_stream_commit().unwrap();
+    send(&mut client, 100, held).await;
+    gate.wait_until_blocked(Duration::from_secs(5))
+        .await
+        .unwrap();
+
+    // Act
+    send(&mut client, 101, fitz::benchkit::build_stream_drop(SEED, 1)).await;
+    send(&mut client, 102, build_stream_read(SEED, 0)).await;
+    send(
+        &mut client,
+        103,
+        build_stream_read("stream://test/events/free", 0),
+    )
+    .await;
+    let first = client.recv_frame(5000).await.unwrap();
+    gate.open();
+
+    // Assert
+    assert_eq!(
+        decode_message(&first, u32::MAX).unwrap().0.correlation,
+        NonZeroU64::new(103)
+    );
+    for id in 100..=102 {
+        let response = client.recv_frame(5000).await.unwrap();
+        let (header, body) = decode_message(&response, u32::MAX).unwrap();
+        assert_eq!(header.correlation, NonZeroU64::new(id));
+        assert_eq!(body[0], 0, "{body:?}");
+        if id == 102 {
+            assert_eq!(count(body), 0);
+        }
+    }
+    server.shutdown().await.unwrap();
+}
+
 async fn disconnect<C: StreamConnector>(server: &TestServer) {
     let mut original = C::connect(server).await.unwrap();
     let first = staged(&mut original, ROUTE).await;
@@ -193,6 +236,36 @@ mod cloud {
     use cntryl_midge::__internal::simulation::{
         Failure, Fate, Operation, Schedule, SimulatedObjectStore,
     };
+
+    #[tokio::test]
+    async fn should_group_concurrent_cloud_saves_from_one_tcp_connection() {
+        // Arrange
+        let dir = tempfile::tempdir().unwrap();
+        let server = TestServer::start_with_simulated_cloud(dir.path().display().to_string())
+            .await
+            .unwrap();
+
+        // Act
+        exercise::<TcpStreamConnector>(&server).await;
+
+        // Assert
+        server.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn should_group_concurrent_cloud_saves_from_one_websocket_connection() {
+        // Arrange
+        let dir = tempfile::tempdir().unwrap();
+        let server = TestServer::start_with_simulated_cloud(dir.path().display().to_string())
+            .await
+            .unwrap();
+
+        // Act
+        exercise::<WsStreamConnector>(&server).await;
+
+        // Assert
+        server.shutdown().await.unwrap();
+    }
 
     async fn withhold_acknowledgement<C: StreamConnector>(
         server: &TestServer,

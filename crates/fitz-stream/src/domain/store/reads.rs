@@ -178,6 +178,7 @@ fn global_posting_keys(
     area: Option<&str>,
     resource: Option<&str>,
     from_offset: u64,
+    end: u64,
 ) -> Option<(Vec<u8>, Vec<u8>)> {
     let page_start = from_offset / GLOBAL_PAGE_RECORD_LIMIT * GLOBAL_PAGE_RECORD_LIMIT;
     let encode = |offset| match (area, resource) {
@@ -188,10 +189,7 @@ fn global_posting_keys(
         (None, Some(resource)) => Some(encode_global_resource_posting_key(resource, offset)),
         (None, None) => None,
     };
-    let start_key = encode(page_start)?;
-    let mut prefix = encode(0)?;
-    prefix.truncate(prefix.len().saturating_sub(24));
-    Some((start_key, prefix))
+    Some((encode(page_start)?, encode(end)?))
 }
 
 impl StreamStore {
@@ -230,11 +228,10 @@ impl StreamStore {
         let posting_page_start = from_offset / super::REALM_PAGE_RECORD_LIMIT as u64
             * super::REALM_PAGE_RECORD_LIMIT as u64;
         let start_key = encode_realm_resource_posting_key(realm, resource, posting_page_start);
-        let mut prefix = encode_realm_resource_posting_key(realm, resource, 0);
-        prefix.truncate(prefix.len().saturating_sub(24));
+        let end_key = encode_realm_resource_posting_key(realm, resource, visible_end);
         let txn = begin_read_tx(self, family, "realm posting")?;
         let (rows, fragments_exhausted) =
-            bounded_posting_rows(&txn, start_key, prefix, "realm-resource")?;
+            bounded_posting_rows(&txn, start_key, end_key, "realm-resource")?;
         let item_limit = read_limit_to_usize(limit);
         let byte_limit = bounded_max_bytes(max_bytes, self.response_payload_limit);
         let mut items = Vec::with_capacity(item_limit.min(1_000));
@@ -386,7 +383,9 @@ impl StreamStore {
             Some(end) => end,
             None => self.get_global_watermark(family)?,
         };
-        let Some((start_key, prefix)) = global_posting_keys(area, resource, from_offset) else {
+        let Some((start_key, end_key)) =
+            global_posting_keys(area, resource, from_offset, watermark)
+        else {
             return self.read_global_with_predicate(
                 family,
                 from_offset,
@@ -397,7 +396,7 @@ impl StreamStore {
             );
         };
         let txn = begin_read_tx(self, family, "global posting")?;
-        let (rows, fragments_exhausted) = bounded_posting_rows(&txn, start_key, prefix, "global")?;
+        let (rows, fragments_exhausted) = bounded_posting_rows(&txn, start_key, end_key, "global")?;
         let item_limit = read_limit_to_usize(limit);
         let byte_limit = bounded_max_bytes(max_bytes, self.response_payload_limit);
         let mut items = Vec::with_capacity(item_limit.min(1_000));
@@ -526,14 +525,12 @@ impl StreamStore {
             Some(end) => end,
             None => self.get_global_watermark(family)?,
         };
-        let mut prefix = encode_compact_global_page_key(0);
-        prefix.truncate(prefix.len().saturating_sub(24));
         let page_start = from_offset / GLOBAL_PAGE_RECORD_LIMIT * GLOBAL_PAGE_RECORD_LIMIT;
         let txn = begin_read_tx(self, family, "global")?;
         let (rows, fragments_exhausted) = bounded_fragment_rows(
             &txn,
             encode_compact_global_page_key(page_start),
-            prefix,
+            super::read_support::ScanEnd::Exclusive(encode_compact_global_page_key(watermark)),
             "global",
             broad_scope_fragment_rows(from_offset, limit),
         )?;

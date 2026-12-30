@@ -125,7 +125,11 @@ impl StreamStore {
                 params.resource,
                 Self::page_start_offset(params.from_offset),
             ),
-            Self::build_compact_resource_page_prefix(params.realm, params.area, params.resource),
+            super::read_support::ScanEnd::Prefix(Self::build_compact_resource_page_prefix(
+                params.realm,
+                params.area,
+                params.resource,
+            )),
             "resource",
             broad_scope_fragment_rows(params.from_offset, params.limit),
         )?;
@@ -292,7 +296,11 @@ impl StreamStore {
                 params.area,
                 Self::page_start_offset(params.from_offset),
             ),
-            Self::build_compact_area_page_prefix(params.realm, params.area),
+            super::read_support::ScanEnd::Exclusive(encode_compact_area_page_key(
+                params.realm,
+                params.area,
+                visible_end,
+            )),
             "area",
             broad_scope_fragment_rows(params.from_offset, params.limit),
         )?;
@@ -480,7 +488,10 @@ impl StreamStore {
         let (results, fragments_exhausted) = bounded_fragment_rows(
             &txn,
             encode_compressed_compact_realm_page_key(realm, Self::page_start_offset(from_offset)),
-            Self::build_compressed_compact_realm_page_prefix(realm),
+            super::read_support::ScanEnd::Exclusive(encode_compressed_compact_realm_page_key(
+                realm,
+                visible_end,
+            )),
             "realm",
             broad_scope_fragment_rows(from_offset, limit),
         )?;

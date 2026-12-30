@@ -212,6 +212,26 @@ mod tests {
     }
 
     #[test]
+    fn should_keep_the_oldest_waiter_when_a_later_rpc_completion_is_admitted() {
+        // Arrange
+        let clock = FrameLoopClock::default();
+        let first = Instant::now();
+        let completion = first + Duration::from_secs(1);
+        clock.frame_arrived(first);
+        clock.frame_arrived(completion);
+
+        // Act
+        clock.admitted(completion);
+        let oldest = clock.unfinished_since();
+        clock.admitted(first);
+
+        // Assert
+        assert_eq!(oldest, Some(first));
+        assert_eq!(clock.unfinished_since(), None);
+        assert_eq!(clock.busy_time(completion), Duration::ZERO);
+    }
+
+    #[test]
     fn should_forget_a_frame_that_was_refused() {
         // Arrange
         let clock = FrameLoopClock::default();

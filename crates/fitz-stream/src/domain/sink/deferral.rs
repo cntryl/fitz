@@ -10,8 +10,14 @@ use fitz_core::runtime::Envelope;
 
 pub(super) struct Deferred {
     command: Command,
+    dependency: DeferredKey,
+}
+
+#[derive(Default)]
+struct DeferredKey {
     key: Option<StreamResourceScope>,
     filter: Option<(u64, [u8; 16])>,
+    drop_scope: Option<crate::domain::StreamDropScope>,
 }
 
 impl StreamFamilyRuntime {
@@ -47,33 +53,37 @@ impl StreamFamilyRuntime {
                     let bytes = self.core.actors.get(&owner.key)?.pending_bytes();
                     // Older control work gets the next turn even under a
                     // continuous stream of writes to independent resources.
-                    full = group.deferred.iter().any(|d| d.key.is_none())
-                        || !group.fits(
-                            self.core.resolve_write_mode(*mode),
-                            bytes,
-                            self.core.stream_store.batch_limits().max_batch_bytes,
-                        );
+                    full = group.deferred.iter().any(|d| {
+                        d.dependency.key.is_none()
+                            || matches!(d.command, Command::RestoreSnapshotBatch { .. })
+                    }) || !group.fits(
+                        self.core.resolve_write_mode(*mode),
+                        bytes,
+                        self.core.stream_store.batch_limits().max_batch_bytes,
+                    );
                 }
                 owner.key
             }
-            Frame::Drop(_) => {
+            Frame::Drop(request) => {
                 return Some(DeferredKey {
-                    key: None,
-                    filter: None,
-                })
+                    drop_scope: Some(request.scope),
+                    ..DeferredKey::default()
+                });
             }
             _ => return None,
         };
-        let queued = group
-            .deferred
-            .iter()
-            .any(|prior| prior.key.as_ref() == Some(&key));
-        let dropping = group.dropping.as_ref().is_some_and(|scope| {
+        let overlaps = |scope: &crate::domain::StreamDropScope| {
             scope.matches_parts(key.family, &key.realm, &key.area, &key.resource)
+        };
+        let queued = group.deferred.iter().any(|prior| {
+            prior.dependency.key.as_ref() == Some(&key)
+                || prior.dependency.drop_scope.as_ref().is_some_and(overlaps)
         });
+        let dropping = group.dropping.as_ref().is_some_and(overlaps);
         (full || queued || dropping || group.conflicts(&key)).then_some(DeferredKey {
             key: Some(key),
             filter,
+            drop_scope: None,
         })
     }
 
@@ -84,36 +94,38 @@ impl StreamFamilyRuntime {
         let dependency = match &command {
             Command::Deliver(envelope, _) => self.conflict(envelope),
             #[cfg(test)]
-            Command::InspectForTests(..) | Command::SyncAdminSnapshot(..) => Some(DeferredKey {
-                key: None,
-                filter: None,
+            Command::InspectForTests(..) | Command::SyncAdminSnapshot(..) => {
+                Some(DeferredKey::default())
+            }
+            Command::RestoreSnapshotBatch { route, .. } => Some(DeferredKey {
+                key: StreamFamilyState::actor_key_for_route(
+                    self.core.family,
+                    &fitz_core::runtime::routing::Route::new(route),
+                )
+                .ok(),
+                ..DeferredKey::default()
             }),
-            Command::RestoreSnapshotBatch { .. }
-            | Command::RefreshAdminSnapshotIfDirty(..)
+            Command::RefreshAdminSnapshotIfDirty(..)
             | Command::CountStoredEvents(..)
             | Command::ContinueMaintenance
-            | Command::RunMaintenance { .. } => Some(DeferredKey {
-                key: None,
-                filter: None,
-            }),
+            | Command::RunMaintenance { .. } => Some(DeferredKey::default()),
             _ => None,
         };
-        let Some(DeferredKey { key, filter }) = dependency else {
+        let Some(dependency) = dependency else {
             return Some(command);
         };
-        if let Some((owner, handle)) = filter {
-            if !self
-                .core
-                .read_filters
-                .pin(owner, handle, self.commit_group.resuming == filter)
-            {
+        if let Some((owner, handle)) = dependency.filter {
+            if !self.core.read_filters.pin(
+                owner,
+                handle,
+                self.commit_group.resuming == dependency.filter,
+            ) {
                 return Some(command);
             }
         }
         self.commit_group.deferred.push_back(Deferred {
             command,
-            key,
-            filter,
+            dependency,
         });
         None
     }
@@ -121,9 +133,11 @@ impl StreamFamilyRuntime {
     pub(super) fn resume(&mut self) {
         let waiting = std::mem::take(&mut self.commit_group.deferred);
         for Deferred {
-            command, filter, ..
+            command,
+            dependency,
         } in waiting
         {
+            let filter = dependency.filter;
             self.commit_group.resuming = filter;
             if let Some(command) = self.ready(command) {
                 self.execute(self.core.family, command);
@@ -145,16 +159,11 @@ impl StreamFamilyRuntime {
             };
             let closed = envelope.is_closed_session_work(request.meta.session_id);
             if closed {
-                if let Some((owner, handle)) = pending.filter {
+                if let Some((owner, handle)) = pending.dependency.filter {
                     self.core.read_filters.unpin(owner, handle);
                 }
             }
             !closed
         });
     }
-}
-
-struct DeferredKey {
-    key: Option<StreamResourceScope>,
-    filter: Option<(u64, [u8; 16])>,
 }

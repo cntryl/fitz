@@ -324,3 +324,46 @@ fn should_notify_the_step_a_whole_group_made() {
     assert_eq!(seeded, ((0, 1), (0, 1)));
     assert_eq!(notices, ((1, 4), (1, 4)));
 }
+
+#[test]
+fn should_notify_from_the_previous_checkpoint_when_coordinators_start_after_persistence() {
+    // Arrange
+    let context = setup_test_context();
+    let family = context.family;
+    let area = watch_notices(&context, "stream://bench/orders/*/watermark");
+    let realm = watch_notices(&context, "stream://bench/*/*/watermark");
+    let store = store(&context);
+    let route = ("bench", "orders", "events");
+    commit_unannounced(store, family, route, 0);
+    commit_unannounced(store, family, route, 1);
+    let batch = commit_unannounced(store, family, route, 2);
+    store
+        .set_watermark(family.as_u64(), "bench", "orders", 2)
+        .unwrap();
+    store
+        .set_realm_watermark(family.as_u64(), "bench", 2)
+        .unwrap();
+    let before = checkpoint_writes(&context);
+
+    // Act
+    context
+        .sink
+        .inspect_family_for_tests(family, move |runtime| {
+            runtime.enqueue_watermark_commit(WatermarkCommit {
+                family,
+                realm: "bench".into(),
+                area: "orders".into(),
+                batch,
+                targets: WatermarkTargets::both(),
+                checkpoints: Some(crate::domain::store::ScopeCheckpoints {
+                    area: Some((1, 2)),
+                    realm: Some((1, 2)),
+                }),
+            });
+            runtime.service_watermark_timers();
+        });
+
+    // Assert
+    assert_eq!((next_notice(&area), next_notice(&realm)), ((1, 2), (1, 2)));
+    assert_eq!(checkpoint_writes(&context), before);
+}
