@@ -16,7 +16,7 @@ members = [
 default-members = ["crates/fitz-server"]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.6.1"
 edition = "2021"
 license-file = "LICENSE"
 repository = "https://github.com/cntryl/fitz"
@@ -95,13 +95,13 @@ uuid = { version = "1", features = ["v4", "serde"] }
 proptest = "1"
 serial_test = "4.0.1"
 
-fitz-core = { path = "crates/fitz-core", version = "0.6.0" }
-fitz-storage = { path = "crates/fitz-storage", version = "0.6.0" }
-fitz-kv = { path = "crates/fitz-kv", version = "0.6.0" }
-fitz-lease = { path = "crates/fitz-lease", version = "0.6.0" }
-fitz-notice = { path = "crates/fitz-notice", version = "0.6.0" }
-fitz-queue = { path = "crates/fitz-queue", version = "0.6.0" }
-fitz-rpc = { path = "crates/fitz-rpc", version = "0.6.0" }
-fitz-schedule = { path = "crates/fitz-schedule", version = "0.6.0" }
-fitz-stream = { path = "crates/fitz-stream", version = "0.6.0" }
-fitz = { path = "crates/fitz-server", version = "0.6.0" }
+fitz-core = { path = "crates/fitz-core", version = "0.6.1" }
+fitz-storage = { path = "crates/fitz-storage", version = "0.6.1" }
+fitz-kv = { path = "crates/fitz-kv", version = "0.6.1" }
+fitz-lease = { path = "crates/fitz-lease", version = "0.6.1" }
+fitz-notice = { path = "crates/fitz-notice", version = "0.6.1" }
+fitz-queue = { path = "crates/fitz-queue", version = "0.6.1" }
+fitz-rpc = { path = "crates/fitz-rpc", version = "0.6.1" }
+fitz-schedule = { path = "crates/fitz-schedule", version = "0.6.1" }
+fitz-stream = { path = "crates/fitz-stream", version = "0.6.1" }
+fitz = { path = "crates/fitz-server", version = "0.6.1" }

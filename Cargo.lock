@@ -926,7 +926,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "fitz"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "argon2",
  "async-trait",
@@ -992,7 +992,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "ahash",
  "bytes",
@@ -1011,7 +1011,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-e2e"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1046,7 +1046,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-kv"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "bytes",
  "cntryl-lexkey",
@@ -1067,7 +1067,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-lease"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "bytes",
  "crossbeam-channel",
@@ -1081,7 +1081,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-notice"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "bytes",
  "crossbeam-channel",
@@ -1097,7 +1097,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-queue"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "bytes",
  "cntryl-lexkey",
@@ -1121,7 +1121,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-rpc"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "bytes",
  "crossbeam-channel",
@@ -1138,7 +1138,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-schedule"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "bytes",
  "cntryl-lexkey",
@@ -1163,7 +1163,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-storage"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "bytes",
  "cntryl-lexkey",
@@ -1174,7 +1174,7 @@ dependencies = [
 
 [[package]]
 name = "fitz-stream"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "bytes",
  "cntryl-lexkey",
