@@ -109,7 +109,10 @@ impl super::super::model::StreamFamilyRuntime {
                     from_offset,
                     limit,
                     max_bytes,
-                    filter: filter.as_ref(),
+                    filter: filter
+                        .as_ref()
+                        .map(crate::domain::prepared_filter::ReadPredicate::Inline),
+                    selector_fingerprint: None,
                     cursor_fingerprint,
                     captured_watermark,
                 };
@@ -462,7 +465,7 @@ impl StreamFamilyState {
     }
 
     /// Count the records handed to the caller, including replayed pages.
-    fn handle_read_operation(
+    pub(super) fn handle_read_operation(
         &mut self,
         envelope: &Envelope,
         meta: fitz_core::runtime::ClientFrameMeta,

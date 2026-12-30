@@ -3,9 +3,9 @@ use super::{
     encode_area_counter_key, encode_realm_counter_key, encode_resource_meta_key,
     usize_to_u64_saturating, AreaCounterValue, Bytes, CompactAreaPageValue,
     CompactResourcePageValue, CompressedCompactRealmPageValue, DiscriminatorWriteRowsParams, Entry,
-    EventPayload, RealmCounterValue, ResourceMetaValue, SequenceGuard, StreamFilterSet,
-    StreamStore, WatermarkValue,
+    EventPayload, RealmCounterValue, ResourceMetaValue, SequenceGuard, StreamStore, WatermarkValue,
 };
+use crate::domain::prepared_filter::ReadPredicate;
 use cntryl_midge::{Direction, Query, Transaction};
 use fitz_storage::storage::domain_scan::try_fold_scan;
 use parking_lot::Mutex;
@@ -91,7 +91,7 @@ impl StreamStore {
     /// Sidecar data is only needed when the caller supplies a read filter.
     pub(super) fn load_filtered_discriminator(
         txn: &cntryl_midge::Transaction,
-        filter: Option<&StreamFilterSet>,
+        filter: Option<ReadPredicate<'_>>,
         key: impl FnOnce() -> Vec<u8>,
     ) -> Result<Option<String>, String> {
         if filter.is_some() {
@@ -166,7 +166,7 @@ impl StreamStore {
     }
 
     pub(in crate::domain::store) fn record_matches_filter(
-        filter: Option<&StreamFilterSet>,
+        filter: Option<ReadPredicate<'_>>,
         discriminator: Option<&str>,
     ) -> bool {
         match filter {

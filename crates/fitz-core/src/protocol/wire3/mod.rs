@@ -22,6 +22,8 @@ pub const STREAM_GAP_SEQUENCE_CAPABILITY_ID: u32 = 4;
 pub const TRACE_CONTEXT_CAPABILITY_ID: u32 = 5;
 /// Check the number of writes accepted by a KV or Stream COMMIT.
 pub const COMMIT_WRITE_COUNT_CAPABILITY_ID: u32 = 6;
+/// Register and reuse session-local Stream READ filters.
+pub const STREAM_READ_FILTER_CAPABILITY_ID: u32 = 7;
 pub const BROKER_CAPABILITY_IDS: &[u32] = &[
     QUEUE_MESSAGE_TTL_CAPABILITY_ID,
     QUEUE_NACK_CAPABILITY_ID,
@@ -29,6 +31,7 @@ pub const BROKER_CAPABILITY_IDS: &[u32] = &[
     STREAM_GAP_SEQUENCE_CAPABILITY_ID,
     TRACE_CONTEXT_CAPABILITY_ID,
     COMMIT_WRITE_COUNT_CAPABILITY_ID,
+    STREAM_READ_FILTER_CAPABILITY_ID,
 ];
 
 /// Legacy capability bit fields remain zero; Wire 3 capabilities use stable

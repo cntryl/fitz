@@ -11,6 +11,21 @@ use super::{
 use super::{Route, RouteAddress};
 use fitz_core::runtime::SessionScoped as _;
 
+fn session_scoped(frame: &StreamClientFrame) -> bool {
+    matches!(
+        frame,
+        StreamClientFrame::Sub(_)
+            | StreamClientFrame::Drop(_)
+            | StreamClientFrame::ReadFilter(_)
+            | StreamClientFrame::Op(
+                crate::domain::protocol::StreamMessage::Begin { .. }
+                    | crate::domain::protocol::StreamMessage::Append { .. }
+                    | crate::domain::protocol::StreamMessage::Commit { .. }
+                    | crate::domain::protocol::StreamMessage::Rollback { .. }
+            )
+    )
+}
+
 impl super::super::model::StreamFamilyRuntime {
     pub(in crate::domain::sink) fn deliver_envelope(
         &mut self,
@@ -56,19 +71,21 @@ impl super::super::model::StreamFamilyRuntime {
             return Ok(());
         };
 
-        let session_mutation = matches!(
-            parsed_frame,
-            StreamClientFrame::Sub(_)
-                | StreamClientFrame::Drop(_)
-                | StreamClientFrame::Op(
-                    crate::domain::protocol::StreamMessage::Begin { .. }
-                        | crate::domain::protocol::StreamMessage::Append { .. }
-                        | crate::domain::protocol::StreamMessage::Commit { .. }
-                        | crate::domain::protocol::StreamMessage::Rollback { .. }
+        if session_scoped(&parsed_frame)
+            && self.core.is_cleaned_up_request(meta.session_id, envelope)
+        {
+            let response = if matches!(
+                parsed_frame,
+                StreamClientFrame::ReadFilter(
+                    crate::domain::protocol::StreamReadFilterRequest::Read { .. }
                 )
-        );
-        if session_mutation && self.core.is_cleaned_up_request(meta.session_id, envelope) {
-            let response = StreamFamilyState::stream_error_response("session has been cleaned up");
+            ) {
+                StreamClientResponseBody::Error(
+                    super::super::read_filters::ReadFilterRegistry::invalid_reference(),
+                )
+            } else {
+                StreamFamilyState::stream_error_response("session has been cleaned up")
+            };
             self.core
                 .route_stream_response(envelope, meta, &response, request_started);
             return Ok(());
@@ -77,6 +94,11 @@ impl super::super::model::StreamFamilyRuntime {
         self.core.record_operation();
 
         match parsed_frame {
+            StreamClientFrame::ReadFilter(filter) => {
+                self.core
+                    .handle_read_filter_request(envelope, meta, request_started, filter);
+                Ok(())
+            }
             StreamClientFrame::Drop(request) => {
                 self.handle_drop_frame(envelope, meta, request_started, &request);
                 Ok(())

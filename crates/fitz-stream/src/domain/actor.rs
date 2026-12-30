@@ -1,5 +1,6 @@
 //! Stream actor: live append-session owner for a single resource stream.
 
+use crate::domain::prepared_filter::ReadPredicate;
 use bytes::Bytes;
 use std::sync::Arc;
 
@@ -562,6 +563,21 @@ impl StreamActor {
         max_bytes: Option<usize>,
         filter: Option<&StreamFilterSet>,
     ) -> Result<ReadResponse, String> {
+        self.read_with_predicate(
+            from_offset,
+            limit,
+            max_bytes,
+            filter.map(ReadPredicate::Inline),
+        )
+    }
+
+    pub(super) fn read_with_predicate(
+        &self,
+        from_offset: u64,
+        limit: u64,
+        max_bytes: Option<usize>,
+        filter: Option<ReadPredicate<'_>>,
+    ) -> Result<ReadResponse, String> {
         let is_past_the_end = self
             .next_resource_offset
             .is_some_and(|next| from_offset >= next);
@@ -581,7 +597,7 @@ impl StreamActor {
             limit,
             max_bytes,
         };
-        let (items, cursor) = self.store.read_resource_with_filter(&params, filter)?;
+        let (items, cursor) = self.store.read_resource_with_predicate(&params, filter)?;
         Ok(ReadResponse { items, cursor })
     }
 

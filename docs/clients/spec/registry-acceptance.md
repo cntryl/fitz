@@ -3,7 +3,8 @@
 Released Wire 2 assignments remain unchanged in Wire 3. Wire 3 adds NACK (210),
 gated by capability 2, and GET_BATCH (113), gated by capability 3. Stream
 sequence acknowledgments (607) are extended only when capability 4 is
-negotiated. Reserved identifiers are not valid operations. The broker manifest
+negotiated. Capability 7 adds registered Stream READ filters (611–613).
+Reserved identifiers are not valid operations. The broker manifest
 in `crates/fitz-core/src/protocol/manifest.rs` is the implementation source of truth. Wire 3
 extension fields are registered separately in
 [extension-registry.md](extension-registry.md).
@@ -73,7 +74,7 @@ extension fields are registered separately in
 | 502 | UNSUBSCRIBE |
 | 503 | UNSUBSCRIBE_ALL |
 | 504 | NOTIFY |
-**Stream Domain (600–610):**
+**Stream Domain (600–613):**
 | Value | Name |
 |---:|---|
 | 600 | BEGIN |
@@ -87,6 +88,9 @@ extension fields are registered separately in
 | 608 | UNSUBSCRIBE |
 | 609 | NOTIFY |
 | 610 | DROP |
+| 611 | REGISTER_READ_FILTER (Wire 3 capability 7) |
+| 612 | RELEASE_READ_FILTER (Wire 3 capability 7) |
+| 613 | READ_WITH_FILTER (Wire 3 capability 7) |
 **Schedule Domain (700–706):**
 | Value | Name |
 |---:|---|

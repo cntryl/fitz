@@ -39,7 +39,9 @@
 pub(crate) mod actor;
 pub mod constants;
 mod drop_scope;
+mod filter_codec;
 pub mod metrics;
+pub(crate) mod prepared_filter;
 pub mod protocol;
 pub mod route_grammar;
 mod sink;
@@ -88,7 +90,7 @@ pub use route_grammar::canonical_auth_route;
 pub use store::StreamStorageLayout;
 pub(crate) use store::StreamStore;
 
-pub use sink::{StreamRuntimeLimits, StreamSubscriptionLimits};
+pub use sink::{StreamReadFilterLimits, StreamRuntimeLimits, StreamSubscriptionLimits};
 
 #[doc(hidden)]
 pub use store::StreamDomainStorage;

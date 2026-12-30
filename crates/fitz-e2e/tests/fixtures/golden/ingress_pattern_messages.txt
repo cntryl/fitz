@@ -8,6 +8,7 @@ notice 501 registration=true pattern=true literal=true
 stream 604 registration=false pattern=true literal=false
 stream 607 registration=true pattern=true literal=true
 stream 608 registration=true pattern=true literal=true
+stream 613 registration=false pattern=true literal=false
 rpc 300 registration=true pattern=true literal=true
 rpc 301 registration=true pattern=true literal=true
 lease 407 registration=true pattern=true literal=true

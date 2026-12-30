@@ -29,6 +29,43 @@ The registrations of a route family that failed closed no longer count.
 the first time the broker-wide high-water mark reaches each value. These
 counters only observe; they do not enforce any limit.
 
+## Stream READ filters
+
+These limits apply to registrations under Wire 3 capability 7.
+
+| Setting | Default | Large workload preset |
+| --- | --- | --- |
+| `FITZ_STREAM_MAX_READ_FILTERS_PER_SESSION` | 256 | 1,024 |
+| `FITZ_STREAM_READ_FILTER_BYTES_PER_SESSION` | 16 MiB (16777216) | 256 MiB (268435456) |
+| `FITZ_STREAM_READ_FILTER_BUDGET_BYTES` | 64 MiB (67108864) | 768 MiB (805306368) |
+
+Capacity is charged as encoded bytes, owned residual string bytes, 96 bytes
+per term, and 5,120 bytes per registration for indexes and a selector cache.
+Each filter is capped at 256 KiB encoded and 8,192 total clauses and
+`AnyOf` operands combined. Explicit release and disconnect return capacity.
+The large preset budgets for three sessions with 857 distinct 1,670-clause
+filters each at 64 bytes per exclusion. Provision memory for this budget
+alongside storage, transport, and subscriptions.
+
+`fitz_stream_read_filters` and `fitz_stream_read_filter_charged_bytes` expose
+current broker-wide use. The counters prefixed `fitz_stream_read_filter_`
+track registrations, reuse, limit rejections, and invalid references.
+
+To measure cold registration, warm reference reads, and legacy READ with the
+larger preset, run the release TCP benchmark:
+
+```bash
+FITZ_STREAM_MAX_READ_FILTERS_PER_SESSION=1024 \
+FITZ_STREAM_READ_FILTER_BYTES_PER_SESSION=268435456 \
+FITZ_STREAM_READ_FILTER_BUDGET_BYTES=805306368 \
+cargo bench -p fitz-e2e --bench stream_read_filters
+```
+
+The benchmark reports request bytes, charged registration bytes, throughput,
+and p50 and p99 latency. Pass `-- --legacy` to run only the unfiltered and small
+inline-filter workloads. Run the matcher comparison separately with
+`cargo test --release -p fitz-stream --features benchkit should_accelerate_large_exact_exclusion_sets -- --ignored --nocapture`.
+
 ## Open KV transactions
 
 The connection limit of 64 requests in flight counts a BEGIN until the

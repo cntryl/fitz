@@ -133,6 +133,8 @@ pub mod stream {
     pub const ERR_READ_RESPONSE_TOO_LARGE: u16 = 2057;
     /// COMMIT expected a different number of accepted writes.
     pub const ERR_WRITE_COUNT_MISMATCH: u16 = 2058;
+    pub const ERR_FILTER_REFERENCE_INVALID: u16 = 2059;
+    pub const ERR_FILTER_REGISTRATION_LIMIT: u16 = 2060;
 }
 
 /// Notice domain (block 3xxx).

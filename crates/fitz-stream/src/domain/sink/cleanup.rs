@@ -15,6 +15,7 @@ impl SessionScoped for StreamFamilyState {
     }
 
     fn release_session_resources(&mut self, session_id: u64) {
+        self.read_filters.remove_session(session_id);
         let subscriptions = self.subscriptions.remove_session(session_id);
         let subscriptions_removed = !subscriptions.is_empty();
         for (id, entry) in subscriptions {

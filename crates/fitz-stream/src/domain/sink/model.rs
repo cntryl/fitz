@@ -2,6 +2,7 @@ use super::budget::Budget;
 use super::delivery::{DeliveryQueue, SharedDeliveryBudgets};
 use super::subscriptions::{StreamSubscriptionLimits, SubscriptionRegistry};
 use crate::domain::metrics::StreamDurableMetrics;
+use crate::domain::prepared_filter::ReadPredicate;
 use crate::domain::StreamMetrics;
 use crate::domain::{StreamActor, StreamClientResponseBody, StreamStore};
 use fitz_core::runtime::routing::{Route, RouteFamily};
@@ -40,7 +41,8 @@ pub(super) struct StreamReadExecution<'a> {
     pub(super) from_offset: u64,
     pub(super) limit: u64,
     pub(super) max_bytes: Option<usize>,
-    pub(super) filter: Option<&'a crate::domain::protocol::StreamFilterSet>,
+    pub(super) filter: Option<ReadPredicate<'a>>,
+    pub(super) selector_fingerprint: Option<u64>,
     pub(super) cursor_fingerprint: Option<u64>,
     pub(super) captured_watermark: Option<u64>,
 }
@@ -289,6 +291,7 @@ pub(super) struct StreamFamilyState {
     pub(super) session_owners: super::session_owners::StreamSessionOwners,
     pub(super) cleaned_up_sessions: CleanedUpSessions,
     pub(super) subscriptions: SubscriptionRegistry,
+    pub(super) read_filters: super::read_filters::ReadFilterRegistry,
     pub(super) delivery: DeliveryQueue,
     pub(super) next_session_id: Arc<AtomicU64>,
     pub(super) cursor_integrity_key: Arc<[u8; 32]>,
@@ -375,6 +378,7 @@ pub struct StreamDomain {
 pub struct StreamRuntimeLimits {
     pub max_message_bytes: usize,
     pub subscriptions: StreamSubscriptionLimits,
+    pub read_filters: super::StreamReadFilterLimits,
 }
 
 impl From<usize> for StreamRuntimeLimits {
@@ -382,6 +386,7 @@ impl From<usize> for StreamRuntimeLimits {
         Self {
             max_message_bytes,
             subscriptions: StreamSubscriptionLimits::default(),
+            read_filters: super::StreamReadFilterLimits::default(),
         }
     }
 }
@@ -392,6 +397,7 @@ pub(super) struct StreamDomainConfig {
     pub(super) next_session_id: Arc<AtomicU64>,
     pub(super) next_subscription_id: Arc<AtomicU64>,
     pub(super) subscription_bytes: Budget,
+    pub(super) read_filter_budget: super::read_filters::SharedReadFilterBudget,
     pub(super) subscriptions_per_session: usize,
     pub(super) delivery_budgets: SharedDeliveryBudgets,
     pub(super) cursor_integrity_key: Arc<[u8; 32]>,

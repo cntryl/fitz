@@ -143,6 +143,8 @@ before a request reaches a domain.
 | 2056 | FILTER_INVALID_PAYLOAD | 8 | NOT_APPLIED | 2007 | |
 | 2057 | READ_RESPONSE_TOO_LARGE | 8 | NOT_APPLIED | 2013 | One record exceeds `max_message_bytes`; narrow the read |
 | 2058 | WRITE_COUNT_MISMATCH | 0 | NOT_APPLIED | new | COMMIT expected a different number of APPENDs. The append session stays open |
+| 2059 | FILTER_REFERENCE_INVALID | 9 | NOT_APPLIED | new | The filter handle is unavailable to the current connection |
+| 2060 | FILTER_REGISTRATION_LIMIT | 4 | NOT_APPLIED | new | A per-filter, per-session, or broker-wide filter registration limit was reached |
 
 ## Notice (3xxx)
 

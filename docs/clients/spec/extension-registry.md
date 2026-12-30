@@ -25,12 +25,12 @@ skipped after bounds validation and are not copied or retained.
 | Broker → client | NOTIFY (504) | 1 | `trace_context` | `[string traceparent][string tracestate]`, as the publisher sent it | Present only if the publisher sent it and this session negotiated 5 | No | 5 | Active |
 | Broker → client | REQUEST (302) delivered to a worker | 1 | `trace_context` | `[string traceparent][string tracestate]`, as the caller sent it | Present only if the caller sent it and this session negotiated 5 | No | 5 | Active |
 | Broker → client | Queue RESERVE (202) response | 1 | `trace_contexts` | `[u32 BE count]`, then `count` × `[u32 BE item_index][trace_context]` | Present only if a returned message has a trace context, there is room for it, and this session negotiated 5 | No | 5 | Active |
-| Broker → client | Stream READ (604) response | 1 | `trace_contexts` | `[u32 BE count]`, then `count` × `[u32 BE item_index][trace_context]` | Present only if a returned event has a trace context, there is room for it, and this session negotiated 5 | No | 5 | Active |
+| Broker → client | Stream READ (604) and READ_WITH_FILTER (613) responses | 1 | `trace_contexts` | `[u32 BE count]`, then `count` × `[u32 BE item_index][trace_context]` | Present only if a returned event has a trace context, there is room for it, and this session negotiated 5 | No | 5 | Active |
 | Broker → client | Stream NOTIFY (609) | 1 | `trace_context` | `[string traceparent][string tracestate]`, as sent with the first APPEND of the commit that has one | Present only if an APPEND of the commit had one and this session negotiated 5 | No | 5 | Active |
 
 Capability IDs are nonzero and strictly ascending within the field. The active
 set is the intersection of both peers' advertised sets. Unknown capability
-IDs are ignored. The broker advertises IDs `1` through `6`. The legacy `client_caps` and `broker_caps` fields in
+IDs are ignored. The broker advertises IDs `1` through `7`. The legacy `client_caps` and `broker_caps` fields in
 the handshake core remain zero and are not aliases for these lists.
 
 ## Assigned capabilities
@@ -43,6 +43,7 @@ the handshake core remain zero and are not aliases for these lists.
 | 4 | `stream_gap_sequence` | Stream NOTIFY JSON includes additive `seq`; when negotiated, successful SUBSCRIBE (607) appends the selector's next sequence as a trailing u64. |
 | 5 | `trace_context` | Active only when both peers advertise it. Requests may carry the caller's W3C trace context, and Notice, RPC, Queue and Stream deliveries carry it to sessions that negotiated it. |
 | 6 | `commit_write_count` | A COMMIT carrying `write_count` requires exactly that many accepted writes. |
+| 7 | `stream_read_filter_ref` | A client may register, release, and use ephemeral Stream READ filters through messages 611–613. |
 
 `registration_limits` has no capability dependency. Its components report the
 configured per-session total for each non-Stream domain (KV, Queue, RPC,

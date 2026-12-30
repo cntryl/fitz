@@ -932,3 +932,28 @@ fn should_reject_unassigned_notice_message_types() {
     // Assert
     assert!(result.is_err());
 }
+
+#[test]
+fn should_authorize_referenced_reads_using_selector_coverage() {
+    // Arrange
+    let mut payload = crate::protocol::payload_codec::PayloadEncoder::new();
+    payload.put_string("stream://acme/*/*");
+    payload.put_u64(0);
+    payload.put_u64(1);
+    payload.put_optional_u64(None);
+    payload.put_raw(&[0; 16]);
+    let payload = payload.finish();
+
+    // Act
+    let (targets, access) = RuntimeIngress::resolve_authorization_targets(
+        DispatchDomain::Stream,
+        MessageType::new(613),
+        &payload,
+        auth_spec(613).policy,
+    )
+    .unwrap();
+
+    // Assert
+    assert!(matches!(targets, AuthorizationTargets::Registration(_)));
+    assert_eq!(access, Access::Read);
+}

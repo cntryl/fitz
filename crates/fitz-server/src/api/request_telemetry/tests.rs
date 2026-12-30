@@ -64,7 +64,9 @@ fn accepts_trace_contexts(message_type: u16, negotiated: bool) -> bool {
 #[test]
 fn should_accept_stored_trace_contexts_in_answers_to_reserve_or_read_only() {
     // Arrange
-    let requests = [100, 200, 202, 204, 302, 500, 601, 604, 605, 607];
+    let requests = [
+        100, 200, 202, 204, 302, 500, 601, 604, 605, 607, 611, 612, 613,
+    ];
 
     // Act
     let accepting = requests.map(|kind| (kind, accepts_trace_contexts(kind, true)));
@@ -74,17 +76,17 @@ fn should_accept_stored_trace_contexts_in_answers_to_reserve_or_read_only() {
         .into_iter()
         .filter_map(|(kind, accepts)| accepts.then_some(kind))
         .collect();
-    assert_eq!(accepting, [202, 604]);
+    assert_eq!(accepting, [202, 604, 613]);
 }
 
 #[test]
 fn should_not_accept_stored_trace_contexts_given_no_negotiated_capability() {
     // Arrange
-    let requests = [202, 604];
+    let requests = [202, 604, 613];
 
     // Act
     let accepting = requests.map(|kind| accepts_trace_contexts(kind, false));
 
     // Assert
-    assert_eq!(accepting, [false; 2]);
+    assert_eq!(accepting, [false; 3]);
 }

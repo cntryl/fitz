@@ -460,6 +460,8 @@ pub struct BootConfig {
     pub stream_storage_layout: StreamStorageLayout,
     pub(crate) stream_subscription_limits:
         Result<crate::domains::stream::StreamSubscriptionLimits, String>,
+    pub(crate) stream_read_filter_limits:
+        Result<crate::domains::stream::StreamReadFilterLimits, String>,
     /// Whether authentication is required (default: true)
     pub auth_required: bool,
     /// Explicit auth configuration for token verification
@@ -732,6 +734,9 @@ impl Default for BootConfig {
                 crate::domains::stream::StreamSubscriptionLimits::from_lookup(
                     crate::process_env::var,
                 ),
+            stream_read_filter_limits: crate::domains::stream::StreamReadFilterLimits::from_lookup(
+                crate::process_env::var,
+            ),
             auth_required,
             auth_config: crate::auth::AuthConfig::from_env(auth_required),
             workload_identity: crate::api::workload_identity::WorkloadIdentityTrust::from_env(),
@@ -834,6 +839,9 @@ impl BootConfig {
         DrainConfig::from_boot_config(self).validate()?;
         StorageConfig::from_boot_config(self).validate()?;
         self.stream_subscription_limits
+            .as_ref()
+            .map_err(String::as_str)?;
+        self.stream_read_filter_limits
             .as_ref()
             .map_err(String::as_str)?;
         let oidc_admin_configured = crate::api::admin::auth::validate_admin_oidc_config()?;

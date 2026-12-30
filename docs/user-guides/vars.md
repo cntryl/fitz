@@ -167,6 +167,9 @@ For the auth and browser-perimeter checklist, see
 | FITZ_STREAM_STORAGE_LAYOUT | promotion-frontier or frontier | promotion-frontier | Stream layout selector. `promotion-frontier` is the only supported layout; any other value warns and falls back to it. |
 | FITZ_STREAM_MAX_SUBSCRIPTIONS_PER_SESSION | Positive integer | 10000 | Total retained Stream registrations per session across exact and wildcard selectors. |
 | FITZ_STREAM_SUBSCRIPTION_BUDGET_BYTES | Positive integer | 134217728 | Retained Stream registration charges across one broker. Each registration costs 512 bytes plus the original selector and canonical selector path lengths in bytes. |
+| FITZ_STREAM_MAX_READ_FILTERS_PER_SESSION | Positive integer | 256 | Maximum number of distinct live Stream READ filter handles per session. |
+| FITZ_STREAM_READ_FILTER_BYTES_PER_SESSION | Positive integer | 16777216 | Retained Stream READ filter charges per session. Must be at most the broker-wide budget. |
+| FITZ_STREAM_READ_FILTER_BUDGET_BYTES | Positive integer | 67108864 | Retained Stream READ filter charges across the broker. See [Stream READ filters](../operations/resource-limits.md#stream-read-filters) for the charge formula and the larger deployment preset. |
 | FITZ_MIN_MEMORY_BYTES | Unsigned integer byte count | 134217728 | Startup preflight minimum cgroup memory threshold. Set 0 to bypass memory-limit check. |
 
 For the first migration from a legacy Midge writer, stop that writer cleanly

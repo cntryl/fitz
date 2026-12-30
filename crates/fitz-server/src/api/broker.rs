@@ -201,7 +201,12 @@ fn register_domains_stage(
         Ok(limits) => *limits,
         Err(error) => return BootStage::Failed(error.clone().into()),
     };
+    let stream_read_filter_limits = match &config.stream_read_filter_limits {
+        Ok(limits) => *limits,
+        Err(error) => return BootStage::Failed(error.clone().into()),
+    };
     let options = domains::DomainSetupOptions {
+        stream_read_filter_limits,
         max_message_bytes: config.max_frame_size,
         route_families: config.route_families.clone(),
         schedule_write_policy: config.schedule_write_policy(),

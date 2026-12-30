@@ -107,7 +107,7 @@ const UNREADABLE_REQUESTS: &[UnreadableRequest] = &[
         payload: Code(stream::ERR_BAD_REQUEST),
     },
     UnreadableRequest {
-        message_ids: &[604, 605, 606, 607, 608],
+        message_ids: &[604, 605, 606, 607, 608, 613],
         route: Code(stream::ERR_INVALID_SUBSCRIPTION_PATTERN),
         payload: Code(stream::ERR_BAD_REQUEST),
     },

@@ -16,6 +16,7 @@ use fitz_core::runtime::{DeliveryError, Envelope, MailboxSink};
 use std::sync::atomic::Ordering;
 
 mod envelope_dispatch;
+mod read_filter_operations;
 mod session_operations;
 mod subscription_frames;
 

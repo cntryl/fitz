@@ -13,6 +13,7 @@ use super::{
     ReadPageState, ReadResourceParams, StreamFilterSet, StreamFilteredReason, StreamReadItem,
     StreamRecord, StreamStore,
 };
+use crate::domain::prepared_filter::ReadPredicate;
 use crate::domain::protocol::ReadCursor;
 
 fn stream_route(realm: &str, area: &str, resource: &str) -> fitz_core::runtime::routing::Route {
@@ -87,6 +88,14 @@ impl StreamStore {
         params: &ReadResourceParams,
         filter: Option<&StreamFilterSet>,
     ) -> Result<(Vec<StreamReadItem>, ReadCursor), String> {
+        self.read_resource_with_predicate(params, filter.map(ReadPredicate::Inline))
+    }
+
+    pub(crate) fn read_resource_with_predicate(
+        &self,
+        params: &ReadResourceParams,
+        filter: Option<ReadPredicate<'_>>,
+    ) -> Result<(Vec<StreamReadItem>, ReadCursor), String> {
         self.ensure_layout_activation_for_family(params.family)?;
         let txn = begin_read_tx(self, params.family, "resource")?;
         self.read_resource_from_snapshot(&txn, params, filter, self.now_epoch_ms())
@@ -97,7 +106,7 @@ impl StreamStore {
         &self,
         txn: &cntryl_midge::Transaction,
         params: &ReadResourceParams<'_>,
-        filter: Option<&StreamFilterSet>,
+        filter: Option<ReadPredicate<'_>>,
         now_epoch_ms: u64,
     ) -> Result<(Vec<StreamReadItem>, ReadCursor), String> {
         if params.limit == 0 {
@@ -244,14 +253,23 @@ impl StreamStore {
             limit,
             max_bytes,
         };
-        self.read_area_with_filter(&params, None)
+        self.read_area_with_predicate(&params, None)
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[cfg(test)]
     pub(crate) fn read_area_with_filter(
         &self,
         params: &ReadAreaParams<'_>,
         filter: Option<&StreamFilterSet>,
+    ) -> Result<(Vec<StreamReadItem>, ReadCursor), String> {
+        self.read_area_with_predicate(params, filter.map(ReadPredicate::Inline))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn read_area_with_predicate(
+        &self,
+        params: &ReadAreaParams<'_>,
+        filter: Option<ReadPredicate<'_>>,
     ) -> Result<(Vec<StreamReadItem>, ReadCursor), String> {
         self.ensure_layout_activation_for_family(params.family)?;
         let visible_end = if params.limit == 0 {
@@ -427,6 +445,26 @@ impl StreamStore {
         limit: u64,
         max_bytes: Option<usize>,
         filter: Option<&StreamFilterSet>,
+    ) -> Result<(Vec<StreamReadItem>, ReadCursor), String> {
+        self.read_realm_with_predicate(
+            family,
+            realm,
+            from_offset,
+            limit,
+            max_bytes,
+            filter.map(ReadPredicate::Inline),
+        )
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn read_realm_with_predicate(
+        &self,
+        family: u64,
+        realm: &str,
+        from_offset: u64,
+        limit: u64,
+        max_bytes: Option<usize>,
+        filter: Option<ReadPredicate<'_>>,
     ) -> Result<(Vec<StreamReadItem>, ReadCursor), String> {
         self.ensure_layout_activation_for_family(family)?;
         let visible_end = if limit == 0 {

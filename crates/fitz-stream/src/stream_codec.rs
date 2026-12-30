@@ -9,8 +9,8 @@
 use crate::domain::protocol::{
     IngestMetadata, StreamClientErrorKind, StreamClientFrame, StreamClientResponseBody,
     StreamDiscriminator, StreamDropRequest, StreamDropScope, StreamFilterSet, StreamMessage,
-    StreamSubscriptionFailure, StreamSubscriptionMessage, StreamWriteMode, ERR_DROP_ROUTE,
-    ERR_STREAM_FILTER_INVALID_PAYLOAD, ERR_STREAM_FILTER_UNSUPPORTED_VERSION,
+    StreamReadFilterRequest, StreamSubscriptionFailure, StreamSubscriptionMessage, StreamWriteMode,
+    ERR_DROP_ROUTE, ERR_STREAM_FILTER_INVALID_PAYLOAD, ERR_STREAM_FILTER_UNSUPPORTED_VERSION,
 };
 use fitz_core::protocol::frame_context::FrameContext;
 use fitz_core::protocol::payload_codec::{PayloadDecoder, PayloadEncoder};
@@ -80,6 +80,28 @@ pub fn parse_request(
                 mode,
             }))
         }
+        611 => {
+            let range = dec.get_bytes_range()?;
+            require_complete(&dec)?;
+            let filter = if ctx.payload.as_ref().as_ptr() == payload.as_ptr()
+                && ctx.payload.len() == payload.len()
+            {
+                ctx.payload.slice(range)
+            } else {
+                bytes::Bytes::copy_from_slice(&payload[range])
+            };
+            Ok(StreamClientFrame::ReadFilter(
+                StreamReadFilterRequest::Register(filter),
+            ))
+        }
+        612 => {
+            let handle = read_filter_handle(&mut dec)?;
+            require_complete(&dec)?;
+            Ok(StreamClientFrame::ReadFilter(
+                StreamReadFilterRequest::Release(handle),
+            ))
+        }
+        613 => parse_referenced_read(&mut dec),
         _ => Err(format!("Unknown operation: {}", ctx.msg_type.0)),
     }
 }
@@ -141,16 +163,29 @@ pub fn extract_auth_route(
             if dec.remaining() > 0 {
                 dec.skip_optional_bytes()?;
             }
-            if dec.remaining() > 0 {
-                dec.get_optional_u64()?;
-            }
-            if dec.remaining() > 0 {
-                dec.get_optional_u64()?;
-            }
-            if !dec.is_complete() {
-                return Err("Trailing data in message".to_string());
-            }
+            read_cursor_fields(&mut dec)?;
+            require_complete(&dec)?;
             Ok(Some(route))
+        }
+        613 => {
+            let route = dec.get_string_ref()?;
+            dec.get_u64()?;
+            dec.get_u64()?;
+            dec.get_optional_u64()?;
+            read_filter_handle(&mut dec)?;
+            read_cursor_fields(&mut dec)?;
+            require_complete(&dec)?;
+            Ok(Some(route))
+        }
+        611 => {
+            dec.skip_bytes()?;
+            require_complete(&dec)?;
+            Ok(None)
+        }
+        612 => {
+            read_filter_handle(&mut dec)?;
+            require_complete(&dec)?;
+            Ok(None)
         }
         605..=608 => {
             let route = dec.get_string_ref()?;
@@ -265,6 +300,8 @@ fn stream_error_code(kind: StreamClientErrorKind) -> u16 {
             stream::ERR_STREAM_FILTER_UNSUPPORTED_VERSION
         }
         StreamClientErrorKind::FilterInvalidPayload => stream::ERR_STREAM_FILTER_INVALID_PAYLOAD,
+        StreamClientErrorKind::FilterReferenceInvalid => stream::ERR_FILTER_REFERENCE_INVALID,
+        StreamClientErrorKind::FilterRegistrationLimit => stream::ERR_FILTER_REGISTRATION_LIMIT,
         StreamClientErrorKind::InvalidSubscriptionPattern => {
             stream::ERR_INVALID_SUBSCRIPTION_PATTERN
         }
@@ -369,20 +406,8 @@ fn parse_read(
     } else {
         None
     };
-    let cursor_fingerprint = if dec.remaining() > 0 {
-        dec.get_optional_u64()?
-    } else {
-        None
-    };
-    let captured_watermark = if dec.remaining() > 0 {
-        dec.get_optional_u64()?
-    } else {
-        None
-    };
-
-    if !dec.is_complete() {
-        return Err("Trailing data in message".to_string());
-    }
+    let (cursor_fingerprint, captured_watermark) = read_cursor_fields(dec)?;
+    require_complete(dec)?;
 
     Ok(StreamMessage::Read {
         family_id: route_family,
@@ -394,6 +419,56 @@ fn parse_read(
         cursor_fingerprint,
         captured_watermark,
     })
+}
+
+fn require_complete(dec: &PayloadDecoder<'_>) -> Result<(), String> {
+    if dec.is_complete() {
+        Ok(())
+    } else {
+        Err("Trailing data in message".to_string())
+    }
+}
+
+fn read_filter_handle(dec: &mut PayloadDecoder<'_>) -> Result<[u8; 16], String> {
+    let mut handle = [0; 16];
+    handle[..8].copy_from_slice(&dec.get_u64()?.to_be_bytes());
+    handle[8..].copy_from_slice(&dec.get_u64()?.to_be_bytes());
+    Ok(handle)
+}
+
+fn read_cursor_fields(dec: &mut PayloadDecoder<'_>) -> Result<(Option<u64>, Option<u64>), String> {
+    let cursor_fingerprint = if dec.remaining() > 0 {
+        dec.get_optional_u64()?
+    } else {
+        None
+    };
+    let captured_watermark = if dec.remaining() > 0 {
+        dec.get_optional_u64()?
+    } else {
+        None
+    };
+    Ok((cursor_fingerprint, captured_watermark))
+}
+
+fn parse_referenced_read(dec: &mut PayloadDecoder<'_>) -> Result<StreamClientFrame, String> {
+    let route = Route::new(dec.get_string()?);
+    let from_offset = dec.get_u64()?;
+    let limit = dec.get_u64()?;
+    let max_bytes = dec.get_optional_u64()?.map(u64_to_usize_saturating);
+    let handle = read_filter_handle(dec)?;
+    let (cursor_fingerprint, captured_watermark) = read_cursor_fields(dec)?;
+    require_complete(dec)?;
+    Ok(StreamClientFrame::ReadFilter(
+        StreamReadFilterRequest::Read {
+            route,
+            from_offset,
+            limit,
+            max_bytes,
+            handle,
+            cursor_fingerprint,
+            captured_watermark,
+        },
+    ))
 }
 
 /// Wire format: `[string route]`
