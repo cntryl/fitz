@@ -86,7 +86,14 @@ apply. No additional configuration is required.
 | Stream storage workers | Stream shard count | Broker |
 
 RPC completions have a separate family allowance of 64 and a five-second
-admission deadline. Expiry closes the worker session. A registered Stream
+admission deadline. Expiry closes the worker session. An UNREGISTER waits until
+the results that its session sent earlier are admitted. A Notice publish without
+an acknowledgement request waits for a free place while its family makes
+progress. When none becomes free for one second, that publish and the ones behind
+it are dropped and counted in
+`fitz_transport_dropped_messages_total{domain="notice"}` until there is a place
+again. The session stays open. The broker stops reading from a connection while
+256 of its frames wait for admission or a receipt. A registered Stream
 filter remains charged after RELEASE until its last deferred read completes or
 the session closes. A storage group can contain at most 64 distinct Sync
 resources and remains subject to the Stream batch byte limit.

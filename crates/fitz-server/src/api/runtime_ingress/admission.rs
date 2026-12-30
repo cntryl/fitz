@@ -22,7 +22,7 @@ const REQUEST_WAIT: Duration = Duration::from_secs(1);
 
 /// How long a frame that finishes work waits before its session is closed. It
 /// matches the grace period a worker has to acknowledge a cancellation.
-pub(super) const COMPLETION_WAIT: Duration = Duration::from_secs(5);
+pub(in crate::api) const COMPLETION_WAIT: Duration = Duration::from_secs(5);
 
 /// What a client frame does to the work the broker has outstanding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

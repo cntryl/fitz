@@ -1,5 +1,6 @@
 use super::commit_group::DeliveryReply;
 use super::model::{StreamDomainCommand, StreamFamilyRuntime};
+use super::storage_workers::Finalize;
 use fitz_core::runtime::routing::RouteFamily;
 use fitz_core::runtime::{DeliveryError, Envelope, FamilyActorIngress, FamilyActorLane};
 use std::time::{Duration, Instant};
@@ -168,10 +169,7 @@ impl StreamFamilyRuntime {
         let family = self.core.family.as_u64();
         let (uncounted, compact) = self.core.prepare_maintenance(family);
         let store = self.core.stream_store.clone();
-        self.maintenance_turn.queued = true;
-        self.persist(move || {
-            let compacting = Instant::now();
-            let outcome = compact.then(|| store.run_maintenance_classified(family));
+        let finish = move |compacting, outcome| -> Finalize {
             Box::new(move |state| {
                 state.maintenance_turn.queued = false;
                 state.maintenance_turn.more = state
@@ -187,6 +185,15 @@ impl StreamFamilyRuntime {
                     let _ = reply.send(());
                 }
             })
+        };
+        if !compact {
+            finish(Instant::now(), None)(self);
+            return;
+        }
+        self.maintenance_turn.queued = true;
+        self.persist(move || {
+            let compacting = Instant::now();
+            finish(compacting, Some(store.run_maintenance_classified(family)))
         });
     }
 

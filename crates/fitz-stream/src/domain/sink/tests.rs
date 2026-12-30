@@ -20,6 +20,7 @@ mod drop_coordination;
 mod drop_reclamation;
 mod drop_snapshots;
 mod review_drop_observability;
+mod storage_threads;
 mod subscription_limits;
 
 const TEST_CLIENT_SESSION_ID: u64 = 1;

@@ -173,7 +173,7 @@ async fn resolve_tcp_run_result(
         res = &mut handler_task => {
             drop(frame_tx);
             let ((), ()) = tokio::join!(
-                abort_and_join_tcp_task(frame_handle,session_id,"frame"),
+                finish_or_abort_tcp_frames(frame_handle, session_id),
                 abort_and_join_tcp_task(writer_handle, session_id, "writer"),
             );
             match res {
@@ -226,6 +226,24 @@ async fn resolve_tcp_run_result(
                 abort_and_join_tcp_task(writer_handle, session_id, "writer"),
             );
             Err("server shutdown".to_string())
+        }
+    }
+}
+
+/// Give the frames that arrived before the client stopped sending time to finish.
+async fn finish_or_abort_tcp_frames(
+    mut handle: tokio::task::JoinHandle<Result<(), String>>,
+    session_id: u64,
+) {
+    const GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+    match tokio::time::timeout(GRACE, &mut handle).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => {
+            tracing::warn!(session_id, %error, "TCP frame task failed while being joined");
+        }
+        Err(_) => {
+            tracing::warn!(session_id, "TCP frame task did not finish in time");
+            abort_and_join_tcp_task(handle, session_id, "frame").await;
         }
     }
 }
@@ -472,5 +490,64 @@ mod tests {
         assert_eq!(result, Ok(()));
         assert!(handler_dropped.load(std::sync::atomic::Ordering::Acquire));
         assert!(writer_dropped.load(std::sync::atomic::Ordering::Acquire));
+    }
+
+    /// Resolve a session whose client stopped sending while `frames` still runs.
+    async fn resolve_after_client_close(
+        frames: impl std::future::Future<Output = Result<(), String>> + Send + 'static,
+    ) -> Result<(), String> {
+        let (frame_tx, _frame_rx) = tokio::sync::mpsc::channel(1);
+        let runtime = Arc::new(crate::boot::Runtime::new(Arc::new(
+            crate::runtime::Router::new(),
+        )));
+        resolve_tcp_run_result(
+            frame_tx,
+            tokio::spawn(frames),
+            tokio::spawn(async { Ok(()) }),
+            tokio::spawn(std::future::pending()),
+            7,
+            runtime,
+        )
+        .await
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn should_finish_received_tcp_frames_after_the_client_stops_sending() {
+        // Arrange
+        let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let signal = finished.clone();
+
+        // Act
+        let result = resolve_after_client_close(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            signal.store(true, std::sync::atomic::Ordering::Release);
+            Ok(())
+        })
+        .await;
+
+        // Assert
+        assert_eq!(result, Ok(()));
+        assert!(finished.load(std::sync::atomic::Ordering::Acquire));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn should_abort_tcp_frames_that_do_not_finish_after_the_client_closed() {
+        // Arrange
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let signal = DropSignal(dropped.clone());
+
+        // Act
+        let resolved = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            resolve_after_client_close(async move {
+                let _signal = signal;
+                std::future::pending().await
+            }),
+        )
+        .await;
+
+        // Assert
+        assert_eq!(resolved, Ok(Ok(())));
+        assert!(dropped.load(std::sync::atomic::Ordering::Acquire));
     }
 }

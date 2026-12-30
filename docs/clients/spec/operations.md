@@ -579,7 +579,8 @@ correlation, never by message type or arrival order:
 - The broker admits ordinary requests in receive order, including retries at
   a full mailbox. Independent requests can finish out of order. For example,
   a parked Queue `RESERVE` may finish after a later request on the same
-  connection. RPC worker results have their own admission capacity.
+  connection. RPC worker results have their own admission capacity. An
+  UNREGISTER is admitted after the results sent before it.
 - A successful Sync COMMIT makes the batch visible to subsequent reads.
   A pipelined exact read of that resource waits for the earlier commit to
   settle. Broader reads can return the committed prefix while it is pending.

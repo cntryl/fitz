@@ -207,6 +207,7 @@ pub(super) fn rpc_completion(kind: u16, payload: &[u8]) -> bool {
 }
 
 struct Prepared<F> {
+    kind: u16,
     completion: bool,
     publish: bool,
     dispatch: F,
@@ -265,6 +266,7 @@ fn prepare_frame<'a>(
     session.release_channel(channel);
     let kind = message.msg_type.as_u16();
     Ok(Some(Prepared {
+        kind,
         completion: rpc_completion(kind, &message.payload),
         publish: kind == 500 && !message.flags.is_ack_requested(),
         dispatch: async move {

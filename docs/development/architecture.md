@@ -116,7 +116,9 @@ commits and finalize their results on that shard. A shared pool of synchronous
 storage workers executes Stream transactions. Each family reserves a completion
 slot before submitting work. The shard drains these slots before either mailbox
 lane, even under sustained control traffic. A worker panic fails the affected
-family closed. A stopped family discards late completions.
+family closed. A stopped family discards late completions. Stopping the domain
+waits for the storage jobs that have started. Ticks without compaction work
+finish on the shard.
 
 ### Metrics Boundaries
 
@@ -318,6 +320,9 @@ API-edge session management:
   finishes CONNECT, authentication, HELLO and inbox binding first. Each session
   has one writer and offers ordinary requests in receive order through retries.
   Separate turns let workers report RPC results while requests await admission.
+  An UNREGISTER also waits for the results sent before it, because it fails the
+  calls without one. When a TCP client stops sending, the frames that arrived
+  before have up to one second to finish.
 - Queue, Stream, RPC and acknowledged Notice return a receipt on mailbox
   admission. The API observes each receipt independently. Family semaphores
   give waiting sessions turns in FIFO order. A cancelled waiter leaves the
