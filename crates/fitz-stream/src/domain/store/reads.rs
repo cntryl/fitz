@@ -10,10 +10,12 @@ use super::{
     encode_global_resource_posting_key, encode_realm_resource_posting_key, read_limit_to_usize,
     record_is_expired, stream_read_item_wire_bytes, stream_response_byte_ceiling, stream_route_len,
     Bytes, CompactGlobalPageValue, CompressedCompactRealmPageValue, PostingPageValue,
-    ReadGlobalPostingParams, ReadRealmPostingParams, StreamFilterSet, StreamFilteredReason,
-    StreamReadItem, StreamRecord, StreamStore, WireBudgetDecision, GLOBAL_PAGE_RECORD_LIMIT,
+    ReadGlobalPostingParams, ReadRealmPostingParams, StreamFilteredReason, StreamReadItem,
+    StreamRecord, StreamStore, WireBudgetDecision, GLOBAL_PAGE_RECORD_LIMIT,
 };
+use crate::domain::prepared_filter::ReadPredicate;
 use crate::domain::protocol::ReadCursor;
+use crate::domain::StreamFilterSet;
 
 type CachedRealmPostingPage = Option<(u64, CompressedCompactRealmPageValue)>;
 
@@ -200,10 +202,20 @@ impl StreamStore {
     /// Returns an error when activation, posting/page reads, decoding, or
     /// discriminator loading fails.
     #[allow(clippy::too_many_lines)]
+    #[cfg(test)]
     pub(crate) fn read_realm_resource_posting(
         &self,
         params: &ReadRealmPostingParams<'_>,
         filter: Option<&StreamFilterSet>,
+    ) -> Result<(Vec<StreamReadItem>, ReadCursor), String> {
+        self.read_realm_resource_posting_with_predicate(params, filter.map(ReadPredicate::Inline))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn read_realm_resource_posting_with_predicate(
+        &self,
+        params: &ReadRealmPostingParams<'_>,
+        filter: Option<ReadPredicate<'_>>,
     ) -> Result<(Vec<StreamReadItem>, ReadCursor), String> {
         let ReadRealmPostingParams {
             family,
@@ -345,10 +357,20 @@ impl StreamStore {
     /// Returns an error when activation, posting/page reads, decoding, or
     /// discriminator loading fails.
     #[allow(clippy::too_many_lines)]
+    #[cfg(test)]
     pub(crate) fn read_global_posting(
         &self,
         params: &ReadGlobalPostingParams<'_>,
         filter: Option<&StreamFilterSet>,
+    ) -> Result<(Vec<StreamReadItem>, ReadCursor), String> {
+        self.read_global_posting_with_predicate(params, filter.map(ReadPredicate::Inline))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn read_global_posting_with_predicate(
+        &self,
+        params: &ReadGlobalPostingParams<'_>,
+        filter: Option<ReadPredicate<'_>>,
     ) -> Result<(Vec<StreamReadItem>, ReadCursor), String> {
         let ReadGlobalPostingParams {
             family,
@@ -361,7 +383,7 @@ impl StreamStore {
         self.ensure_layout_activation_for_family(family)?;
         let watermark = self.get_global_watermark(family)?;
         let Some((start_key, prefix)) = global_posting_keys(area, resource, from_offset) else {
-            return self.read_global(family, from_offset, limit, max_bytes, filter);
+            return self.read_global_with_predicate(family, from_offset, limit, max_bytes, filter);
         };
         let txn = begin_read_tx(self, family, "global posting")?;
         let (rows, fragments_exhausted) = bounded_posting_rows(&txn, start_key, prefix, "global")?;
@@ -467,6 +489,24 @@ impl StreamStore {
         limit: u64,
         max_bytes: Option<usize>,
         filter: Option<&StreamFilterSet>,
+    ) -> Result<(Vec<StreamReadItem>, ReadCursor), String> {
+        self.read_global_with_predicate(
+            family,
+            from_offset,
+            limit,
+            max_bytes,
+            filter.map(ReadPredicate::Inline),
+        )
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn read_global_with_predicate(
+        &self,
+        family: u64,
+        from_offset: u64,
+        limit: u64,
+        max_bytes: Option<usize>,
+        filter: Option<ReadPredicate<'_>>,
     ) -> Result<(Vec<StreamReadItem>, ReadCursor), String> {
         self.ensure_layout_activation_for_family(family)?;
         let watermark = self.get_global_watermark(family)?;

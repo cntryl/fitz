@@ -169,6 +169,8 @@ impl Runtime {
                 request_buffered_write_policy: crate::domains::WritePolicy::Buffered,
                 rpc_request_timeout: None,
                 stream_storage_layout: crate::domains::stream::StreamStorageLayout::default(),
+                stream_read_filter_limits: crate::domains::stream::StreamReadFilterLimits::default(
+                ),
                 stream_subscription_limits:
                     crate::domains::stream::StreamSubscriptionLimits::default(),
                 kv_idle_transaction_ttl: Duration::from_secs(20),

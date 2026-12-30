@@ -53,10 +53,7 @@ fn should_encode_the_hello_with_registration_limits_vector() {
         payload.value.as_ref(),
     );
     // Assert
-    assert_matches_vector(
-        "hello_wire3_capabilities_and_registration_limits_with_commit_count",
-        &frame,
-    );
+    assert_matches_vector("hello_wire3_capabilities_with_read_filters", &frame);
 }
 
 #[test]
@@ -561,4 +558,86 @@ fn should_decode_core_from_golden_vector_with_unknown_extension() {
     // Assert
     assert_eq!(header.correlation, NonZeroU64::new(1));
     assert_eq!(core.get(payload), Some(&b"hi"[..]));
+}
+
+#[test]
+fn should_encode_registered_filter_request_vectors() {
+    use fitz::domains::stream::{StreamFilterClause, StreamFilterSet};
+    use fitz::protocol::payload_codec::PayloadEncoder;
+
+    // Arrange
+    let filter = StreamFilterSet {
+        clauses: vec![StreamFilterClause::NotEquals("known-v1".into())],
+    };
+    let handle = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+    let mut registration = PayloadEncoder::new();
+    registration.put_bytes(&filter.encode());
+    let mut read = PayloadEncoder::new();
+    read.put_string("stream://*/events/*");
+    read.put_u64(21);
+    read.put_u64(48);
+    read.put_optional_u64(Some(512));
+    read.put_raw(&handle);
+    read.put_optional_u64(Some(42));
+    read.put_optional_u64(Some(100));
+
+    // Act
+    let requests = [registration.finish(), handle.to_vec(), read.finish()];
+    let frames = requests.into_iter().enumerate().map(|(index, payload)| {
+        encode_message(
+            611 + u16::try_from(index).unwrap(),
+            HeaderFlags::none(),
+            NonZeroU64::new(u64::try_from(index).unwrap() + 1),
+            &payload,
+        )
+    });
+
+    // Assert
+    for (frame, name) in frames.zip([
+        "stream_register_read_filter_request",
+        "stream_release_read_filter_request",
+        "stream_read_with_filter_continuation_request",
+    ]) {
+        assert_matches_vector(name, &frame);
+    }
+}
+
+#[test]
+fn should_encode_registered_filter_response_vectors() {
+    use fitz::domains::stream::protocol::StreamClientResponseBody;
+    use fitz::protocol::stream_codec;
+
+    // Arrange
+    let responses = [
+        (
+            611,
+            1,
+            (0..16).collect(),
+            "stream_register_read_filter_response",
+        ),
+        (612, 2, Vec::new(), "stream_release_read_filter_response"),
+    ];
+
+    // Act
+    let frames = responses.map(|(id, correlation, data, name)| {
+        let response = StreamClientResponseBody::Ok {
+            session_id: None,
+            data,
+        };
+        let payload = stream_codec::encode_response(id, &response);
+        (
+            encode_message(
+                id,
+                HeaderFlags::response_final(),
+                NonZeroU64::new(correlation),
+                &payload,
+            ),
+            name,
+        )
+    });
+
+    // Assert
+    for (frame, name) in frames {
+        assert_matches_vector(name, &frame);
+    }
 }

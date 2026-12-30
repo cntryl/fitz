@@ -27,6 +27,9 @@ Stream is not a queue, a broker-managed consumer group system, an exactly-once c
 |  608 | UNSUBSCRIBE  | Client → Server            |
 |  609 | NOTIFY       | Server → Client (delivery) |
 |  610 | DROP         | Client → Server            |
+|  611 | REGISTER_READ_FILTER | Client → Server |
+|  612 | RELEASE_READ_FILTER | Client → Server |
+|  613 | READ_WITH_FILTER | Client → Server |
 
 Standalone [DROP](stream-drop.md) destructively removes selected history and
 resets offsets within the selected scope. Existing message layouts are unchanged.
@@ -225,6 +228,34 @@ Clause payloads:
 - `3` = AnyOf: `[u32 BE value_count][repeat value_count times: u32 BE string_len + bytes utf8]`
 
 Missing discriminators are treated as empty strings for matching. Unsupported marker/version and malformed payloads return typed stream errors instead of closing the connection.
+
+#### Registered READ filters
+
+Wire 3 capability 7, `stream_read_filter_ref`, enables three correlated
+operations. All integers use the same byte order as READ.
+
+| Operation | Request | Success data |
+| --- | --- | --- |
+| REGISTER_READ_FILTER (611) | `[u32 length][StreamFilterSet bytes]` | 16 opaque handle bytes |
+| RELEASE_READ_FILTER (612) | `[16-byte handle]` | Empty |
+| READ_WITH_FILTER (613) | READ fields with the entire optional filter field replaced by `[16-byte handle]` | The same page format as READ |
+
+The success envelope is `[u8 status=0][u8 has_session_id=0][u32 data_len][bytes data]`.
+The operations require capability 7 on both peers. Clients can use inline READ
+independently of this capability.
+
+Handles belong to the live connection and broker-assigned route family.
+Registering byte-identical filter data in that connection returns the same
+handle. RELEASE retires the registration and succeeds for a well-formed handle
+that is already absent. Disconnect retires all handles from that connection.
+At capacity, the broker rejects a new registration and existing handles remain
+valid. See [resource limits](../../operations/resource-limits.md#stream-read-filters).
+
+The broker authorizes the requested selector on each READ_WITH_FILTER. An
+invalid reference returns 2059 before executing the read or producing a page
+cursor. Global cursors bind to the encoded effective filter, so a continuation
+can use inline bytes or another live handle for the same bytes. Trace contexts
+follow the same rules as READ.
 
 **Read page:** On success, the `data` payload is a count-prefixed sequence of
 route-prefixed tagged delivery items followed by the read cursor:
@@ -496,6 +527,8 @@ code from message wording.
 - 2007 = ERR_TIMEOUT (accepted, outcome indeterminate)
 - 2057 = ERR_READ_RESPONSE_TOO_LARGE (a single record's wire-encoded size alone exceeds `max_message_bytes` from HELLO and can never be returned by any READ call at that offset; this is distinct from `max_bytes` pagination, which stops a page early instead of failing)
 - 2058 = ERR_WRITE_COUNT_MISMATCH (the append session stays open)
+- 2059 = ERR_FILTER_REFERENCE_INVALID (the handle is unavailable to this connection)
+- 2060 = ERR_FILTER_REGISTRATION_LIMIT (a filter, session, or broker quota was reached)
 - 2005 = ERR_BUSY (retryable)
 
 `ERR_BUSY` means the domain mailbox was full and the request was never accepted. Nothing applied, so re-sending after a backoff is safe. `ERR_BACKEND_ERROR` and `ERR_TIMEOUT` have indeterminate effects; retry only when the operation is idempotent or after verifying its outcome. `ERR_TIMEOUT` retains the accepted operation's deadline failure class. To verify a COMMIT or DROP, use READ, LAST or GET_METADATA: the broker settles the earlier write before it serves them, so a success shows the final outcome, and they fail while storage cannot tell. A COMMIT retried in the same session never stores its events twice: it answers 2050 if the first one was applied.

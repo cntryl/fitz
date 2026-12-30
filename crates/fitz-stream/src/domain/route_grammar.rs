@@ -194,6 +194,15 @@ pub(crate) fn cursor_fingerprint(
     shape: &StreamRouteShape<'_>,
     filter: Option<&crate::domain::protocol::StreamFilterSet>,
 ) -> u64 {
+    let encoded = filter.map_or_default(crate::domain::protocol::StreamFilterSet::encode);
+    cursor_fingerprint_bytes(family, shape, &encoded)
+}
+
+pub(crate) fn cursor_fingerprint_bytes(
+    family: fitz_core::runtime::routing::RouteFamily,
+    shape: &StreamRouteShape<'_>,
+    filter: &[u8],
+) -> u64 {
     const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
     const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
     let mut digest = FNV_OFFSET_BASIS;
@@ -203,7 +212,7 @@ pub(crate) fn cursor_fingerprint(
         .into_iter()
         .chain(shape.canonical().bytes())
         .chain([0xff])
-        .chain(filter.map_or_default(crate::domain::protocol::StreamFilterSet::encode))
+        .chain(filter.iter().copied())
     {
         digest ^= u64::from(byte);
         digest = digest.wrapping_mul(FNV_PRIME);

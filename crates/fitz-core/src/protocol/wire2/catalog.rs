@@ -96,7 +96,7 @@ pub const PROTOCOL_ROWS: [CodeEntry; 7] = {
 };
 
 /// Domain-specific codes, by block.
-pub const DOMAIN_ROWS: [CodeEntry; 41] = {
+pub const DOMAIN_ROWS: [CodeEntry; 43] = {
     use Effect::{Indeterminate as Ind, NotApplied as No};
     use ErrorClass as C;
     [
@@ -119,6 +119,8 @@ pub const DOMAIN_ROWS: [CodeEntry; 41] = {
         row(2056, "FILTER_INVALID_PAYLOAD", C::BadRequest, No),
         row(2057, "READ_RESPONSE_TOO_LARGE", C::BadRequest, No),
         row(2058, "WRITE_COUNT_MISMATCH", C::Domain, No),
+        row(2059, "FILTER_REFERENCE_INVALID", C::NotFound, No),
+        row(2060, "FILTER_REGISTRATION_LIMIT", C::RegistrationLimit, No),
         row(3050, "TRANSPORT_CLOSED", C::Domain, No),
         row(4050, "INVALID_TOKEN", C::BadRequest, No),
         row(4051, "INFLIGHT_EXPIRED", C::Domain, No),

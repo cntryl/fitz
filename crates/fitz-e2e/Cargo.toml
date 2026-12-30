@@ -258,3 +258,7 @@ harness = false
 [[bench]]
 name = "tier4_kv_tracing"
 harness = false
+
+[[bench]]
+name = "stream_read_filters"
+harness = false

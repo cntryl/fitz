@@ -57,10 +57,13 @@ fn request(id: u16, route: &str) -> Vec<u8> {
             body.put_u8(0);
             body.put_u32(0);
         }
-        604 => {
+        604 | 613 => {
             body.put_u64(0);
             body.put_u64(1);
             body.put_u8(0);
+            if id == 613 {
+                body.put_raw(&[7; 16]);
+            }
         }
         700 | SCHEDULE_CREATE_BATCH => {
             body.put_string("0 0 * * *");

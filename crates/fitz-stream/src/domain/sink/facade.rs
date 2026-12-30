@@ -36,6 +36,9 @@ impl StreamFamilyState {
             admin_unprovisioned_owner: config.admin_unprovisioned_owner,
             stream_store: config.stream_store.clone(),
             actors: HashMap::new(),
+            read_filters: super::read_filters::ReadFilterRegistry::new(
+                config.read_filter_budget.clone(),
+            ),
             session_owners: super::session_owners::StreamSessionOwners::default(),
             cleaned_up_sessions: CleanedUpSessions::new(
                 fitz_core::domains::DOMAIN_ACTOR_MAILBOX_CAPACITY,
@@ -188,6 +191,9 @@ impl StreamDomain {
             next_session_id: Arc::new(AtomicU64::new(1)),
             next_subscription_id: Arc::new(AtomicU64::new(1)),
             subscription_bytes: Budget::new(limits.subscriptions.bytes.get()),
+            read_filter_budget: super::read_filters::SharedReadFilterBudget::new(
+                limits.read_filters,
+            )?,
             subscriptions_per_session: limits.subscriptions.per_session.get(),
             delivery_budgets: super::delivery::SharedDeliveryBudgets::default(),
             cursor_integrity_key: Arc::new(cursor_integrity_key),
@@ -581,7 +587,10 @@ impl StreamDomain {
                 from_offset,
                 limit,
                 max_bytes,
-                filter: filter.as_ref(),
+                filter: filter
+                    .as_ref()
+                    .map(crate::domain::prepared_filter::ReadPredicate::Inline),
+                selector_fingerprint: None,
                 cursor_fingerprint: None,
                 captured_watermark: None,
             });

@@ -83,6 +83,7 @@ const fn client(
         required_capability_id: match message_id {
             113 => Some(super::wire3::KV_GET_BATCH_CAPABILITY_ID),
             210 => Some(super::wire3::QUEUE_NACK_CAPABILITY_ID),
+            611..=613 => Some(super::wire3::STREAM_READ_FILTER_CAPABILITY_ID),
             _ => None,
         },
     }
@@ -446,6 +447,27 @@ pub const MESSAGE_MANIFEST: &[MessageManifestEntry] = &[
         "stream",
         Some("stream"),
         ManifestAuthorization::RouteWrite,
+        ManifestDecoder::Stream,
+    ),
+    client(
+        611,
+        "stream",
+        None,
+        ManifestAuthorization::SessionOwned,
+        ManifestDecoder::Stream,
+    ),
+    client(
+        612,
+        "stream",
+        None,
+        ManifestAuthorization::SessionOwned,
+        ManifestDecoder::Stream,
+    ),
+    client(
+        613,
+        "stream",
+        Some("stream"),
+        ManifestAuthorization::RouteRead,
         ManifestDecoder::Stream,
     ),
     client(

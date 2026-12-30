@@ -29,6 +29,7 @@ fn should_not_retain_idle_actors_after_high_cardinality_reads() {
                         limit: 10,
                         max_bytes: None,
                         filter: None,
+                        selector_fingerprint: None,
                         cursor_fingerprint: None,
                         captured_watermark: None,
                     })

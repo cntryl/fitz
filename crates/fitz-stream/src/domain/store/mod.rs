@@ -1,5 +1,6 @@
 //! Stream storage layer - STORAGE ONLY, NO SEQUENCING
 
+use crate::domain::prepared_filter::ReadPredicate;
 use bytes::Bytes;
 use parking_lot::Mutex;
 use std::collections::{hash_map::Entry, BTreeMap, HashMap, HashSet};
@@ -511,7 +512,7 @@ struct ReadPageState<'a> {
     max_bytes_limit: usize,
     response_payload_limit: usize,
     watermark: Option<u64>,
-    filter: Option<&'a StreamFilterSet>,
+    filter: Option<ReadPredicate<'a>>,
     cursor: &'a mut ReadCursorState,
     total_bytes: &'a mut usize,
     items: &'a mut Vec<StreamReadItem>,

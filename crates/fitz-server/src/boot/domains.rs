@@ -771,6 +771,7 @@ pub(crate) struct DomainSetupOptions {
     pub(crate) request_buffered_write_policy: crate::domains::WritePolicy,
     pub(crate) rpc_request_timeout: Option<std::time::Duration>,
     pub(crate) stream_storage_layout: crate::domains::stream::StreamStorageLayout,
+    pub(crate) stream_read_filter_limits: crate::domains::stream::StreamReadFilterLimits,
     pub(crate) stream_subscription_limits: crate::domains::stream::StreamSubscriptionLimits,
     pub(crate) kv_idle_transaction_ttl: std::time::Duration,
     pub(crate) schedule_preload_timeout: std::time::Duration,
@@ -807,6 +808,7 @@ fn create_stream_sink(
             crate::domains::stream::StreamRuntimeLimits {
                 max_message_bytes: options.max_message_bytes,
                 subscriptions: options.stream_subscription_limits,
+                read_filters: options.stream_read_filter_limits,
             },
         )?
         .with_metrics(metrics.clone()),

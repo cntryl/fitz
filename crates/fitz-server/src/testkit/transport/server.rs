@@ -490,6 +490,9 @@ impl TestServer {
             metrics_port: 0,
             storage_mode,
             stream_storage_layout,
+            stream_read_filter_limits: crate::domains::stream::StreamReadFilterLimits::from_lookup(
+                crate::process_env::var,
+            ),
             stream_subscription_limits: Ok(
                 crate::domains::stream::StreamSubscriptionLimits::default(),
             ),
@@ -608,6 +611,10 @@ impl TestServer {
                 request_buffered_write_policy: boot_config.request_buffered_write_policy(),
                 rpc_request_timeout,
                 stream_storage_layout: boot_config.stream_storage_layout,
+                stream_read_filter_limits: boot_config
+                    .stream_read_filter_limits
+                    .clone()
+                    .expect("valid Stream filter test settings"),
                 stream_subscription_limits: boot_config
                     .stream_subscription_limits
                     .clone()

@@ -80,6 +80,7 @@ fn setup_test_context_on_engine(
         Some(&[family, RouteFamily::new(2)]),
         StreamStorageWriteOptions::local(),
         StreamRuntimeLimits {
+            read_filters: super::StreamReadFilterLimits::default(),
             max_message_bytes: fitz_core::protocol::wire2::DEFAULT_MAX_MESSAGE_BYTES as usize,
             subscriptions,
         },

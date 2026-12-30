@@ -227,7 +227,7 @@ const INGRESS_DOMAIN_DESCRIPTORS: &[IngressDomainDescriptor; 7] = &[
         canonical_auth_route: crate::domains::stream::canonical_auth_route,
         build_request_envelope: crate::dispatch::build_request_envelope,
         pattern_registration_message_ids: &[607, 608],
-        wildcard_selector_message_ids: &[604],
+        wildcard_selector_message_ids: &[604, 613],
         multi_route_auth: None,
         terminal_reply_message_ids: &[],
     },
@@ -488,7 +488,7 @@ mod tests {
     fn should_preserve_invalid_message_rejections() {
         // Arrange
         let cases = [
-            111, 114, 199, 209, 201, 205, 299, 305, 306, 399, 409, 404, 504, 505, 609, 611, 699,
+            111, 114, 199, 209, 201, 205, 299, 305, 306, 399, 409, 404, 504, 505, 609, 614, 699,
             705, 707, 799,
         ];
 

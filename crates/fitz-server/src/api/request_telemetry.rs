@@ -80,7 +80,7 @@ pub(crate) fn begin(
 
 /// Queue RESERVE and Stream READ.
 fn answers_with_stored_records(message_type: u16) -> bool {
-    matches!(message_type, 202 | 604)
+    matches!(message_type, 202 | 604 | 613)
 }
 
 fn operation(
@@ -180,7 +180,9 @@ fn operation_name(message_type: u16) -> &'static str {
         500 => "publish",
         503 => "unsubscribe_all",
         601 => "append",
-        604 => "read",
+        604 | 613 => "read",
+        611 => "register_read_filter",
+        612 => "release_read_filter",
         605 => "last",
         606 => "get_metadata",
         700 => "create",

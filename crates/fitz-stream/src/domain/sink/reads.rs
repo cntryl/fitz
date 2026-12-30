@@ -2,6 +2,7 @@
 //! per-family actor lookup reads are executed against.
 
 use super::model::{StreamFamilyState, StreamReadExecution, StreamResourceScope};
+use crate::domain::prepared_filter::ReadPredicate;
 use crate::domain::protocol::{
     ReadCursor, ReadResponse, StreamReadItem, ERR_CONCRETE_ROUTE, ERR_RESERVED_NAME_SUFFIX,
 };
@@ -216,19 +217,20 @@ impl StreamFamilyState {
             ReadScope::Realm => {
                 let realm = route_realm.ok_or_else(|| "invalid stream route".to_string())?;
                 if let Some(resource) = route_filter_resource {
-                    self.stream_store.read_realm_resource_posting(
-                        &crate::domain::store::ReadRealmPostingParams {
-                            family: request.family_id.as_u64(),
-                            realm,
-                            resource,
-                            from_offset: request.from_offset,
-                            limit: request.limit,
-                            max_bytes: request.max_bytes,
-                        },
-                        request.filter,
-                    )?
+                    self.stream_store
+                        .read_realm_resource_posting_with_predicate(
+                            &crate::domain::store::ReadRealmPostingParams {
+                                family: request.family_id.as_u64(),
+                                realm,
+                                resource,
+                                from_offset: request.from_offset,
+                                limit: request.limit,
+                                max_bytes: request.max_bytes,
+                            },
+                            request.filter,
+                        )?
                 } else {
-                    self.stream_store.read_realm_with_filter(
+                    self.stream_store.read_realm_with_predicate(
                         request.family_id.as_u64(),
                         realm,
                         request.from_offset,
@@ -241,7 +243,7 @@ impl StreamFamilyState {
             ReadScope::Area => {
                 let realm = route_realm.ok_or_else(|| "invalid stream route".to_string())?;
                 let area = route_area.ok_or_else(|| "invalid stream route".to_string())?;
-                self.stream_store.read_area_with_filter(
+                self.stream_store.read_area_with_predicate(
                     &crate::domain::store::ReadAreaParams {
                         family: request.family_id.as_u64(),
                         realm,
@@ -256,7 +258,7 @@ impl StreamFamilyState {
             ReadScope::Resource => {
                 let key = Self::actor_key_for_route(request.family_id, request.route)?;
                 let response = self.with_read_actor(&key, |actor| {
-                    actor.read_with_filter(
+                    actor.read_with_predicate(
                         request.from_offset,
                         request.limit,
                         request.max_bytes,
@@ -265,7 +267,7 @@ impl StreamFamilyState {
                 })?;
                 (response.items, response.cursor)
             }
-            ReadScope::Global => self.stream_store.read_global_posting(
+            ReadScope::Global => self.stream_store.read_global_posting_with_predicate(
                 &crate::domain::store::ReadGlobalPostingParams {
                     family: request.family_id.as_u64(),
                     from_offset: request.from_offset,
@@ -319,11 +321,30 @@ impl StreamFamilyState {
             return Ok(EncodedRead::new(response, false));
         }
 
-        let selector_fingerprint = crate::domain::route_grammar::cursor_fingerprint(
-            request.family_id,
-            &shape,
-            request.filter,
-        );
+        let selector_fingerprint =
+            request
+                .selector_fingerprint
+                .unwrap_or_else(|| match request.filter {
+                    Some(ReadPredicate::Registered(filter)) => {
+                        crate::domain::route_grammar::cursor_fingerprint_bytes(
+                            request.family_id,
+                            &shape,
+                            &filter.encoding,
+                        )
+                    }
+                    Some(ReadPredicate::Inline(filter)) => {
+                        crate::domain::route_grammar::cursor_fingerprint(
+                            request.family_id,
+                            &shape,
+                            Some(filter),
+                        )
+                    }
+                    None => crate::domain::route_grammar::cursor_fingerprint(
+                        request.family_id,
+                        &shape,
+                        None,
+                    ),
+                });
         let current_frontier = self
             .stream_store
             .get_global_watermark(request.family_id.as_u64())?;
