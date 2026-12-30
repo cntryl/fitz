@@ -872,7 +872,7 @@ that receives Ctrl-C, SIGTERM, an authenticated runtime drain request, or a
 fatal shutdown request stops retrying, marks standby health unavailable, closes
 its early listeners, and exits without applying the active-broker drain delay.
 Once startup completes, SIGTERM and authenticated runtime drain apply
-`FITZ_DRAIN_GRACE_SECONDS` before closing ephemeral sessions. Ctrl-C and fatal
+`FITZ_DRAIN_GRACE_SECS` before closing ephemeral sessions. Ctrl-C and fatal
 actor or active writer-lease-health failures skip that delay. Both paths join
 listeners, stop domains, and explicitly shut Midge down before returning.
 Startup rollback after storage acquisition uses the same explicit cleanup path.

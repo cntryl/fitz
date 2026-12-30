@@ -23,7 +23,7 @@ fn assert_s3_compatible_config(
 #[test]
 #[serial]
 fn should_reject_zero_storage_memtable_bytes() {
-    with_config_env(&[("FITZ_STORAGE_MEMTABLE_BYTES", "0")], || {
+    with_config_env(&[("FITZ_STORAGE_MEMTABLE_MIB", "0")], || {
         // Arrange
 
         // Act
@@ -35,14 +35,14 @@ fn should_reject_zero_storage_memtable_bytes() {
         assert!(result
             .unwrap_err()
             .to_string()
-            .contains("FITZ_STORAGE_MEMTABLE_BYTES must be greater than 0"));
+            .contains("FITZ_STORAGE_MEMTABLE_MIB must be at least 1"));
     });
 }
 
 #[test]
 #[serial]
 fn should_reject_invalid_storage_memtable_bytes() {
-    with_config_env(&[("FITZ_STORAGE_MEMTABLE_BYTES", "small")], || {
+    with_config_env(&[("FITZ_STORAGE_MEMTABLE_MIB", "small")], || {
         // Arrange
 
         // Act
@@ -51,10 +51,9 @@ fn should_reject_invalid_storage_memtable_bytes() {
 
         // Assert
         assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("FITZ_STORAGE_MEMTABLE_BYTES must be an unsigned integer byte count"));
+        assert!(result.unwrap_err().to_string().contains(
+            "FITZ_STORAGE_MEMTABLE_MIB must be an unsigned integer without a unit suffix"
+        ));
     });
 }
 
@@ -63,7 +62,7 @@ fn should_reject_invalid_storage_memtable_bytes() {
 fn should_reject_invalid_storage_resource_budgets() {
     with_config_env(
         &[
-            ("FITZ_STORAGE_MEMORY_BUDGET_BYTES", "0"),
+            ("FITZ_STORAGE_MEMORY_BUDGET_MIB", "0"),
             ("FITZ_STORAGE_CPU_MILLICORES", "small"),
         ],
         || {
@@ -78,7 +77,7 @@ fn should_reject_invalid_storage_resource_budgets() {
             assert!(memory_result
                 .unwrap_err()
                 .to_string()
-                .contains("FITZ_STORAGE_MEMORY_BUDGET_BYTES"));
+                .contains("FITZ_STORAGE_MEMORY_BUDGET_MIB"));
         },
     );
 }
@@ -87,7 +86,7 @@ fn should_reject_invalid_storage_resource_budgets() {
 #[serial]
 fn should_reject_zero_cloud_wal_recovery_memory_budget() {
     with_config_env(
-        &[("FITZ_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES", "0")],
+        &[("FITZ_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_MIB", "0")],
         || {
             // Arrange
             let config = BootConfig::default();
@@ -100,7 +99,7 @@ fn should_reject_zero_cloud_wal_recovery_memory_budget() {
             assert!(result
                 .unwrap_err()
                 .to_string()
-                .contains("FITZ_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES must be greater than 0"));
+                .contains("FITZ_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_MIB must be at least 1"));
         },
     );
 }
@@ -933,7 +932,7 @@ fn should_reject_zero_stream_subscription_limit_at_startup() {
 #[test]
 #[serial]
 fn should_reject_malformed_stream_subscription_budget_at_startup() {
-    with_config_env(&[("FITZ_STREAM_SUBSCRIPTION_BUDGET_BYTES", "many")], || {
+    with_config_env(&[("FITZ_STREAM_SUBSCRIPTION_BUDGET_MIB", "many")], || {
         // Arrange
         let config = BootConfig::new();
 
@@ -944,6 +943,23 @@ fn should_reject_malformed_stream_subscription_budget_at_startup() {
         assert!(result
             .unwrap_err()
             .to_string()
-            .contains("FITZ_STREAM_SUBSCRIPTION_BUDGET_BYTES must be a positive integer"));
+            .contains("FITZ_STREAM_SUBSCRIPTION_BUDGET_MIB"));
+    });
+}
+
+#[test]
+#[serial]
+fn should_read_stream_subscription_budget_in_whole_mib() {
+    with_config_env(&[("FITZ_STREAM_SUBSCRIPTION_BUDGET_MIB", "32")], || {
+        // Arrange
+
+        // Act
+        let config = BootConfig::new();
+
+        // Assert
+        assert_eq!(
+            config.stream_subscription_limits.unwrap().budget_bytes(),
+            32 * 1024 * 1024
+        );
     });
 }

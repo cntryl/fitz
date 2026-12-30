@@ -122,7 +122,7 @@ Configure the generation at the deployment level so every replica in that
 deployment has the same value. The first migration from a legacy Midge writer
 must stop the legacy writer cleanly, then start Fitz with the first configured
 generation. `FITZ_STORAGE_WRITER_DRAIN_GRACE_MS` is optional and controls only
-Midge transaction draining. It is separate from `FITZ_DRAIN_GRACE_SECONDS`,
+Midge transaction draining. It is separate from `FITZ_DRAIN_GRACE_SECS`,
 which controls Fitz session and broker draining.
 
 The same shared storage namespace and prefix must be used by the incumbent and
@@ -154,7 +154,7 @@ env:
     value: "18"
   - name: FITZ_STORAGE_WRITER_DRAIN_GRACE_MS
     value: "250"
-  - name: FITZ_DRAIN_GRACE_SECONDS
+  - name: FITZ_DRAIN_GRACE_SECS
     value: "25"
   - name: FITZ_STORAGE_LEASE_TTL_SECS
     value: "30"
@@ -186,7 +186,7 @@ keep it on a separate private Service or without a customer-facing Service
 selector, and let the controller poll `/targetz` and `/healthz` directly.
 
 Set `terminationGracePeriodSeconds` to at least `90` with the default
-`FITZ_DRAIN_GRACE_SECONDS=25`, and increase it for observed session cleanup,
+`FITZ_DRAIN_GRACE_SECS=25`, and increase it for observed session cleanup,
 domain teardown, and provider latency. Send SIGTERM normally; do not configure
 a `preStop` hook that waits longer than the Pod termination budget.
 
@@ -246,7 +246,7 @@ Prefer one of these patterns:
 
 Do not use `/targetz` as the ALB target health check. Configure the ALB target
 group for `/healthz` and set deregistration delay close to
-`FITZ_DRAIN_GRACE_SECONDS`. Configure ECS stop timeout and container stop grace
+`FITZ_DRAIN_GRACE_SECS`. Configure ECS stop timeout and container stop grace
 period above the measured broker shutdown time; use 90 seconds as the baseline
 with the default drain settings. The ECS task stop sequence should send SIGTERM
 and allow Fitz to run its drain.
@@ -267,7 +267,7 @@ For a zero-downtime-capable custom handoff:
 
 Use `/healthz`, never `/targetz`, as the customer-facing ALB target-group health
 check. Set the external deregistration delay close to
-`FITZ_DRAIN_GRACE_SECONDS`. Use 90 seconds as the process-termination-grace
+`FITZ_DRAIN_GRACE_SECS`. Use 90 seconds as the process-termination-grace
 baseline with the default 25-second drain grace, then increase it for the
 measured peak session cleanup, domain teardown, and configured storage backend
 and provider.
@@ -288,7 +288,7 @@ provider's worst-case time and can exceed the 90-second baseline.
 
 Shutdown modes are intentionally different:
 
-- SIGTERM and `POST /api/v1/runtime/drain` gracefully withdraw traffic, wait `FITZ_DRAIN_GRACE_SECONDS` after full startup, and then clean up sessions, listeners, domains, and Midge.
+- SIGTERM and `POST /api/v1/runtime/drain` gracefully withdraw traffic, wait `FITZ_DRAIN_GRACE_SECS` after full startup, and then clean up sessions, listeners, domains, and Midge.
 - Ctrl-C and fatal actor or active writer-lease-health failures skip the drain delay and begin the same explicit cleanup immediately.
 
 During active service, when Midge reports a lease-renewal health failure, Fitz

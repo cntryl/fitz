@@ -50,7 +50,7 @@ fn read_schedule_rows<T: Default>(
                 if limit == PAGE_ROWS {
                     return Err(format!(
                         "{error}. Storage needs more memory to read the stored schedules: set \
-                         FITZ_STORAGE_MEMORY_BUDGET_BYTES to a larger value and start again"
+                         FITZ_STORAGE_MEMORY_BUDGET_MIB to a larger value and start again"
                     )
                     .into());
                 }

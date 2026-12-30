@@ -7,6 +7,7 @@ use crate::domain::route_grammar::{cursor_fingerprint_bytes, StreamRouteShape};
 use bytes::Bytes;
 use fitz_core::observability::{global::metrics, metrics::GaugeShare};
 use fitz_core::runtime::routing::RouteFamily;
+use fitz_core::utils::byte_size::ByteSizeUnit;
 use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
@@ -45,28 +46,28 @@ impl StreamReadFilterLimits {
         lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
     ) -> Result<Self, String> {
         let defaults = Self::default();
-        let positive = |name: &str, default| match lookup(name) {
-            Err(std::env::VarError::NotPresent) => Ok(default),
+        let entries = match lookup("FITZ_STREAM_MAX_READ_FILTERS_PER_SESSION") {
+            Err(std::env::VarError::NotPresent) => defaults.entries,
             value => value
                 .ok()
-                .and_then(|value| value.parse::<usize>().ok())
+                .and_then(|value| value.parse().ok())
                 .filter(|&value| value > 0)
-                .ok_or_else(|| format!("{name} must be a positive integer")),
+                .ok_or("FITZ_STREAM_MAX_READ_FILTERS_PER_SESSION must be a positive integer")?,
         };
-        let limits = Self {
-            entries: positive("FITZ_STREAM_MAX_READ_FILTERS_PER_SESSION", defaults.entries)?,
-            session_bytes: positive(
-                "FITZ_STREAM_READ_FILTER_BYTES_PER_SESSION",
-                defaults.session_bytes,
-            )?,
-            broker_bytes: positive(
-                "FITZ_STREAM_READ_FILTER_BUDGET_BYTES",
-                defaults.broker_bytes,
-            )?,
-        };
-        if limits.session_bytes > limits.broker_bytes {
-            return Err("FITZ_STREAM_READ_FILTER_BYTES_PER_SESSION exceeds FITZ_STREAM_READ_FILTER_BUDGET_BYTES".to_string());
+        let session_bytes = ByteSizeUnit::Mib
+            .read("FITZ_STREAM_READ_FILTER_BUDGET_PER_SESSION_MIB", &lookup, 1)?
+            .unwrap_or(defaults.session_bytes);
+        let broker_bytes = ByteSizeUnit::Mib
+            .read("FITZ_STREAM_READ_FILTER_BUDGET_MIB", &lookup, 1)?
+            .unwrap_or(defaults.broker_bytes);
+        if session_bytes > broker_bytes {
+            return Err("The Stream READ filter budget per session exceeds the broker-wide budget (FITZ_STREAM_READ_FILTER_BUDGET_PER_SESSION_MIB and FITZ_STREAM_READ_FILTER_BUDGET_MIB)".to_string());
         }
+        let limits = Self {
+            entries,
+            session_bytes,
+            broker_bytes,
+        };
         Ok(limits)
     }
 }
@@ -309,6 +310,41 @@ mod tests {
             clauses: vec![StreamFilterClause::NotEquals(text.to_owned())],
         }
         .encode()
+    }
+
+    #[test]
+    fn should_read_filter_budgets_in_whole_mib() {
+        // Arrange
+        let lookup = |name: &str| match name {
+            "FITZ_STREAM_MAX_READ_FILTERS_PER_SESSION" => Ok("1024".to_owned()),
+            "FITZ_STREAM_READ_FILTER_BUDGET_PER_SESSION_MIB" => Ok("256".to_owned()),
+            "FITZ_STREAM_READ_FILTER_BUDGET_MIB" => Ok("768".to_owned()),
+            _ => Err(std::env::VarError::NotPresent),
+        };
+
+        // Act
+        let limits = StreamReadFilterLimits::from_lookup(lookup).unwrap();
+
+        // Assert
+        assert_eq!(limits.entries, 1024);
+        assert_eq!(limits.session_bytes, 256 * 1024 * 1024);
+        assert_eq!(limits.broker_bytes, 768 * 1024 * 1024);
+    }
+
+    #[test]
+    fn should_reject_a_session_budget_above_the_broker_budget() {
+        // Arrange
+        let lookup = |name: &str| match name {
+            "FITZ_STREAM_READ_FILTER_BUDGET_PER_SESSION_MIB" => Ok("2".to_owned()),
+            "FITZ_STREAM_READ_FILTER_BUDGET_MIB" => Ok("1".to_owned()),
+            _ => Err(std::env::VarError::NotPresent),
+        };
+
+        // Act
+        let result = StreamReadFilterLimits::from_lookup(lookup);
+
+        // Assert
+        assert!(result.unwrap_err().contains("exceeds"));
     }
 
     #[test]

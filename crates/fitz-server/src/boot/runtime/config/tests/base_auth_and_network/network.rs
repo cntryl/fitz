@@ -235,7 +235,7 @@ pub(super) fn should_reject_public_http_ws_allowed_origin() {
 #[test]
 #[serial]
 pub(super) fn should_read_storage_memtable_bytes_from_environment() {
-    with_config_env(&[("FITZ_STORAGE_MEMTABLE_BYTES", "8388608")], || {
+    with_config_env(&[("FITZ_STORAGE_MEMTABLE_MIB", "8")], || {
         // Arrange
 
         // Act
@@ -256,8 +256,8 @@ pub(super) fn should_read_storage_memtable_bytes_from_environment() {
 pub(super) fn should_read_midge_resource_budgets_from_environment() {
     with_config_env(
         &[
-            ("FITZ_STORAGE_MEMORY_BUDGET_BYTES", "268435456"),
-            ("FITZ_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES", "536870912"),
+            ("FITZ_STORAGE_MEMORY_BUDGET_MIB", "256"),
+            ("FITZ_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_MIB", "512"),
             ("FITZ_STORAGE_CPU_MILLICORES", "750"),
         ],
         || {
@@ -293,4 +293,34 @@ fn should_keep_a_configuration_fixture_out_of_other_threads() {
 
     // Assert
     assert_eq!(seen_by_parallel_test, outside);
+}
+
+#[test]
+#[serial]
+fn should_read_max_message_limit_in_whole_kib() {
+    with_config_env(&[(ENV_MAX_MESSAGE_KIB, "2048")], || {
+        // Arrange
+
+        // Act
+        let config = BootConfig::new();
+
+        // Assert
+        assert_eq!(config.max_frame_size, 2 * 1024 * 1024);
+    });
+}
+
+#[test]
+#[serial]
+fn should_reject_malformed_max_message_bytes_at_startup() {
+    with_config_env(&[(ENV_MAX_MESSAGE_KIB, "1.5MiB")], || {
+        // Arrange
+        let config = BootConfig::new().with_auth_config(crate::auth::AuthConfig::Disabled);
+
+        // Act
+        let result = config.validate();
+
+        // Assert
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains(ENV_MAX_MESSAGE_KIB), "{error}");
+    });
 }

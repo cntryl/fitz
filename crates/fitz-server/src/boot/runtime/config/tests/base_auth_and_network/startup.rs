@@ -152,7 +152,7 @@ pub(super) fn should_read_drain_config_from_environment() {
     with_config_env(
         &[
             ("FITZ_AUTH_REQUIRED", "false"),
-            (ENV_DRAIN_GRACE_SECONDS, "45"),
+            (ENV_DRAIN_GRACE_SECS, "45"),
             (ENV_DRAIN_CLOSE_REASON, "planned deploy"),
         ],
         || {
@@ -196,7 +196,7 @@ pub(super) fn should_reject_invalid_drain_grace_from_environment() {
     with_config_env(
         &[
             ("FITZ_AUTH_REQUIRED", "false"),
-            (ENV_DRAIN_GRACE_SECONDS, "nope"),
+            (ENV_DRAIN_GRACE_SECS, "nope"),
         ],
         || {
             // Arrange
@@ -210,7 +210,7 @@ pub(super) fn should_reject_invalid_drain_grace_from_environment() {
             assert!(result
                 .unwrap_err()
                 .to_string()
-                .contains(ENV_DRAIN_GRACE_SECONDS));
+                .contains(ENV_DRAIN_GRACE_SECS));
         },
     );
 }

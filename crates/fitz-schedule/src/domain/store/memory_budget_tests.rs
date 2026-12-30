@@ -103,8 +103,5 @@ fn should_name_the_memory_setting_when_the_stored_schedules_do_not_fit() {
 
     // Assert
     assert!(error.contains("Resource limit"), "{error}");
-    assert!(
-        error.contains("FITZ_STORAGE_MEMORY_BUDGET_BYTES"),
-        "{error}"
-    );
+    assert!(error.contains("FITZ_STORAGE_MEMORY_BUDGET_MIB"), "{error}");
 }

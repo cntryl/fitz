@@ -3,9 +3,12 @@
 //! Long keys increase the cost of publishing metadata and reading file indexes.
 //! A budget that allows writes can still be too small to reload schedules.
 
+const RECOMMENDED_CLOUD_MEMORY_BUDGET_MIB: usize = 256;
+
 /// Recommended starting point. `docs/operations/performance-tuning.md` lists
 /// measurements for different key lengths and file counts.
-pub const RECOMMENDED_CLOUD_MEMORY_BUDGET_BYTES: usize = 256 * 1024 * 1024;
+pub const RECOMMENDED_CLOUD_MEMORY_BUDGET_BYTES: usize =
+    RECOMMENDED_CLOUD_MEMORY_BUDGET_MIB * 1024 * 1024;
 
 /// What an operator has to know when cloud storage opens with this budget.
 #[must_use]
@@ -14,8 +17,8 @@ pub fn cloud_memory_budget_warning(budget_bytes: usize) -> Option<String> {
         format!(
             "The storage memory budget of {budget_bytes} bytes is small for cloud storage: \
              writes can stall, and loading schedules on restart can fail. \
-             Set FITZ_STORAGE_MEMORY_BUDGET_BYTES to at least \
-             {RECOMMENDED_CLOUD_MEMORY_BUDGET_BYTES}, or without it give the container twice that"
+             Set FITZ_STORAGE_MEMORY_BUDGET_MIB to at least \
+             {RECOMMENDED_CLOUD_MEMORY_BUDGET_MIB}, or give the container twice that amount with the setting unset"
         )
     })
 }
@@ -70,7 +73,7 @@ mod tests {
         let [Some(warning), None] = warnings else {
             panic!("{warnings:?}");
         };
-        assert!(warning.contains("FITZ_STORAGE_MEMORY_BUDGET_BYTES"));
+        assert!(warning.contains("FITZ_STORAGE_MEMORY_BUDGET_MIB to at least 256"));
         assert!(warning.contains("restart"));
     }
 }

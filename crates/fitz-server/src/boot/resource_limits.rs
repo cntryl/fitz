@@ -1,11 +1,12 @@
 //! Startup resource-limit checks.
 
 use super::BootResult;
+use fitz_core::utils::byte_size::ByteSizeUnit;
 use std::path::{Path, PathBuf};
 
 const DEFAULT_MIN_MEMORY_BYTES: u64 = 128 * 1024 * 1024;
 const CGROUP_V1_UNLIMITED_THRESHOLD: u64 = 1 << 60;
-const ENV_MIN_MEMORY_BYTES: &str = "FITZ_MIN_MEMORY_BYTES";
+const ENV_MIN_MEMORY_MIB: &str = "FITZ_MIN_MEMORY_MIB";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CgroupMemoryLimit {
@@ -32,7 +33,7 @@ pub fn enforce_startup_resource_limits() -> BootResult<()> {
                 limit.bytes,
                 limit.source.display(),
                 minimum,
-                ENV_MIN_MEMORY_BYTES
+                ENV_MIN_MEMORY_MIB
             )
             .into());
         }
@@ -42,17 +43,8 @@ pub fn enforce_startup_resource_limits() -> BootResult<()> {
 }
 
 fn minimum_memory_limit_bytes_from_env() -> BootResult<u64> {
-    let Some(raw) = crate::process_env::var(ENV_MIN_MEMORY_BYTES)
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-    else {
-        return Ok(DEFAULT_MIN_MEMORY_BYTES);
-    };
-
-    raw.parse::<u64>().map_err(|_| {
-        format!("{ENV_MIN_MEMORY_BYTES} must be an unsigned integer byte count, got '{raw}'").into()
-    })
+    let bytes = ByteSizeUnit::Mib.read(ENV_MIN_MEMORY_MIB, crate::process_env::var, 0)?;
+    Ok(bytes.unwrap_or(DEFAULT_MIN_MEMORY_BYTES))
 }
 
 fn detect_cgroup_memory_limit(cgroup_root: &Path) -> Option<CgroupMemoryLimit> {
@@ -101,7 +93,7 @@ mod tests {
     #[test]
     #[serial]
     fn should_use_default_minimum_memory_limit_when_env_is_absent() {
-        with_env_var(ENV_MIN_MEMORY_BYTES, None, || {
+        with_env_var(ENV_MIN_MEMORY_MIB, None, || {
             // Arrange
 
             // Act
@@ -115,7 +107,7 @@ mod tests {
     #[test]
     #[serial]
     fn should_parse_minimum_memory_limit_from_env() {
-        with_env_var(ENV_MIN_MEMORY_BYTES, Some("8388608"), || {
+        with_env_var(ENV_MIN_MEMORY_MIB, Some("8"), || {
             // Arrange
 
             // Act
@@ -129,7 +121,7 @@ mod tests {
     #[test]
     #[serial]
     fn should_reject_invalid_minimum_memory_limit_env() {
-        with_env_var(ENV_MIN_MEMORY_BYTES, Some("tiny"), || {
+        with_env_var(ENV_MIN_MEMORY_MIB, Some("tiny"), || {
             // Arrange
 
             // Act

@@ -46,7 +46,7 @@ canceled; see [Cancellation and capacity](#cancellation-and-capacity).
 Every delivery carries a budget, so a request sent without one grows by the
 4 bytes of `remaining_budget_ms` on its way to the worker. The broker refuses a
 request whose delivery would exceed the message size limit
-(`FITZ_MAX_MESSAGE_BYTES`) when it arrives, with terminal error 6008 and effect
+(`FITZ_MAX_MESSAGE_KIB`) when it arrives, with terminal error 6008 and effect
 not applied. A request without a budget must therefore stay 4 bytes below the
 limit; a request that states a budget may use all of it.
 

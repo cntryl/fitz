@@ -405,7 +405,7 @@ caller/worker routing.
 - The broker states `max_message_bytes` in `HELLO`; it bounds header plus value
 - Client MUST NOT send a message larger than `max_message_bytes`
 - Broker closes the connection on a larger message (transport error)
-- Deployments set the limit with `FITZ_MAX_MESSAGE_BYTES`; clients read it from `HELLO` rather than assuming it
+- Deployments set the limit with `FITZ_MAX_MESSAGE_KIB`; clients read it from `HELLO` rather than assuming it
 - Clients SHOULD still expose a local ceiling so an application cannot build a message the broker will refuse
 
 **Handling large payloads:**

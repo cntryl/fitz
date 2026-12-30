@@ -17,7 +17,7 @@ skipped after bounds validation and are not copied or retained.
 | Client → broker | CONNECT (1) | 1 | `capability_ids` | `[u16 count][count × u32 capability_id]` | Required; empty list means no client capabilities | No | None | Active |
 | Broker → client | HELLO (2) | 1 | `capability_ids` | `[u16 count][count × u32 capability_id]` | Required; empty list means no broker capabilities | No | None | Active |
 | Broker → client | HELLO (2) | 2 | `registration_limits` | Exactly 24 bytes: `[u32 BE non_stream_total][u32 BE non_stream_wildcards][u64 BE stream_total][u64 BE stream_shared_budget_bytes]` | Optional; absent means limits are undisclosed | No | None | Active |
-| Client → broker | ENQUEUE (200) | 1 | `ttl_hours` | Positive `[u32 BE]`, exactly 4 bytes | Optional; absent uses `FITZ_QUEUE_MESSAGE_TTL` | No | 1 | Active |
+| Client → broker | ENQUEUE (200) | 1 | `ttl_hours` | Positive `[u32 BE]`, exactly 4 bytes | Optional; absent uses the configured broker message lifetime | No | 1 | Active |
 | Client → broker | ENQUEUE (200) | 2 | `trace_context` | `[string traceparent][string tracestate]`, at most 1,024 bytes | Optional; absent starts a new trace | No | 5 | Active |
 | Client → broker | Every other request (not CONNECT, not ENQUEUE) | 1 | `trace_context` | `[string traceparent][string tracestate]`, at most 1,024 bytes | Optional; absent starts a new trace | No | 5 | Active |
 | Client → broker | KV COMMIT (101) | 2 | `write_count` | Exactly 8 bytes, `[u64 BE]` | Optional. Omission commits the accepted writes | No | 6 | Active |

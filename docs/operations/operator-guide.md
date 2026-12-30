@@ -95,7 +95,7 @@ curl --fail http://127.0.0.1:4090/readyz
 ### Stream subscription capacity
 
 `FITZ_STREAM_MAX_SUBSCRIPTIONS_PER_SESSION` defaults to 10,000 across exact
-and wildcard selectors. `FITZ_STREAM_SUBSCRIPTION_BUDGET_BYTES` defaults to
+and wildcard selectors. `FITZ_STREAM_SUBSCRIPTION_BUDGET_MIB` defaults to
 134,217,728 bytes shared by all families. Both accept positive integers and
 are evaluated at startup. A registration costs 512 bytes plus the length of
 the original selector and the canonical selector path. Unsubscribe and

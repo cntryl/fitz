@@ -8,13 +8,13 @@ data shape, cache warmth, storage mode, and durability policy.
 Midge uses cgroup-aware memory and process/CPU-quota defaults unless Fitz
 receives an explicit override:
 
-- `FITZ_STORAGE_MEMORY_BUDGET_BYTES` sets the engine memory ceiling.
-- `FITZ_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES` sets a separate startup WAL
+- `FITZ_STORAGE_MEMORY_BUDGET_MIB` sets the engine memory ceiling.
+- `FITZ_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_MIB` sets a separate startup WAL
   recovery allowance for cloud-backed storage. If unset, Midge derives the
   recovery allowance from the engine memory budget. Explicit recovery memory
   is used during startup and is checkpointed before Midge admits runtime work.
 - `FITZ_STORAGE_CPU_MILLICORES` sets the storage worker CPU allowance.
-- `FITZ_STORAGE_MEMTABLE_BYTES` overrides the memtable size.
+- `FITZ_STORAGE_MEMTABLE_MIB` overrides the memtable size.
 
 Measure memory and CPU usage before tightening a budget. A tight memory ceiling
 can trigger earlier write or read backpressure and is not a throughput guarantee.
@@ -25,14 +25,14 @@ full, and `N` is the route family. Stream waits up to 30 seconds for a flush and
 then answers `Stream storage admission remained stalled for its 30-second budget
 in route family N`. If that error recurs, flushing does not keep up with the
 writes of all domains together. Give the engine more memory with
-`FITZ_STORAGE_MEMORY_BUDGET_BYTES`, or remove a smaller explicit
-`FITZ_STORAGE_MEMTABLE_BYTES`, and check the disk's write rate. For local
+`FITZ_STORAGE_MEMORY_BUDGET_MIB`, or remove a smaller explicit
+`FITZ_STORAGE_MEMTABLE_MIB`, and check the disk's write rate. For local
 storage there is no measured value to recommend for a given workload.
 
 ### Memory for cloud storage
 
 In cloud mode, give the engine at least 256 MiB. Set
-`FITZ_STORAGE_MEMORY_BUDGET_BYTES=268435456` or more, or leave it unset and give
+`FITZ_STORAGE_MEMORY_BUDGET_MIB=256` or more, or leave it unset and give
 the container at least 512 MiB, because the default is half of the container's
 memory limit. The broker logs a warning at startup when the budget is smaller.
 
@@ -48,7 +48,7 @@ not fit, storage can refuse writes with `Memory budget exceeded for CF N`,
 `column family N has no free L0 slot` or `pending memtable growth requires`.
 KV, Queue, Stream and Schedule share the engine. If writes stay blocked and
 the log reports a reservation larger than the available pool, raise
-`FITZ_STORAGE_MEMORY_BUDGET_BYTES` and restart.
+`FITZ_STORAGE_MEMORY_BUDGET_MIB` and restart.
 
 At startup, Schedule reads the stored definitions and pending claims. Since
 0.11.8, Midge reads the full index of one file at a time and keeps a compact
@@ -56,7 +56,7 @@ list of block locations for each overlapping file. Long routes still increase
 the memory needed to decode keys. If a scan runs out of storage memory,
 Schedule discards the partial results and retries in pages of 16 rows on
 the same snapshot. If a page also fails, the startup error names
-`FITZ_STORAGE_MEMORY_BUDGET_BYTES`. Raise it and start again.
+`FITZ_STORAGE_MEMORY_BUDGET_MIB`. Raise it and start again.
 
 Schedule retries four times per second and fires again as soon as storage accepts
 writes. After 30 seconds without success it logs `Storage keeps refusing schedule

@@ -525,6 +525,7 @@ impl TestServer {
             max_pending_connects: 256,
             max_pending_connects_error: None,
             max_frame_size: frame_limits.max_message_bytes,
+            max_frame_size_error: None,
             channel_capacity: 10_000,
             cloud_durability: crate::boot::runtime::CloudDurabilityMode::Background,
             storage_memtable: if memory_storage && write_heavy_memory {
