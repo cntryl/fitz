@@ -384,6 +384,7 @@ async fn should_return_the_registration_limit_for_an_oversized_filter() {
     let mut client = TcpStreamConnector::connect_with_capabilities(&server, &[7])
         .await
         .unwrap();
+    register(&mut client, &filter()).await;
     let filter = StreamFilterSet {
         clauses: vec![StreamFilterClause::NotEquals("x".repeat(256 * 1024))],
     };

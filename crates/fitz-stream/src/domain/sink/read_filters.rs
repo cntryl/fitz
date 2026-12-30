@@ -1,5 +1,7 @@
 use super::budget::{Budget, Reservation};
-use crate::domain::prepared_filter::{limit_error, FilterAdmission, PreparedFilter};
+use crate::domain::prepared_filter::{
+    limit_error, FilterAdmission, PreparedFilter, MAX_FILTER_BYTES,
+};
 use crate::domain::protocol::{StreamClientError, StreamClientErrorKind};
 use crate::domain::route_grammar::{cursor_fingerprint_bytes, StreamRouteShape};
 use bytes::Bytes;
@@ -12,6 +14,12 @@ use std::sync::{
 };
 
 type Handle = [u8; 16];
+
+#[derive(Debug)]
+pub(super) struct FilterRegistration {
+    pub(super) handle: Handle,
+    pub(super) inserted: bool,
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct StreamReadFilterLimits {
@@ -138,7 +146,7 @@ impl ReadFilterRegistry {
         &mut self,
         owner: u64,
         encoding: &[u8],
-    ) -> Result<Handle, StreamClientError> {
+    ) -> Result<FilterRegistration, StreamClientError> {
         let result = self.try_register(owner, encoding);
         if matches!(&result, Err(error) if error.kind == StreamClientErrorKind::FilterRegistrationLimit)
         {
@@ -147,11 +155,21 @@ impl ReadFilterRegistry {
         result
     }
 
-    fn try_register(&mut self, owner: u64, encoding: &[u8]) -> Result<Handle, StreamClientError> {
+    fn try_register(
+        &mut self,
+        owner: u64,
+        encoding: &[u8],
+    ) -> Result<FilterRegistration, StreamClientError> {
+        if encoding.len() > MAX_FILTER_BYTES {
+            return Err(limit_error());
+        }
         let existing = self.sessions.get(&owner);
         if let Some(handle) = existing.and_then(|session| session.by_encoding.get(encoding)) {
             fitz_core::observability::counter_inc("fitz_stream_read_filter_reused_total");
-            return Ok(*handle);
+            return Ok(FilterRegistration {
+                handle: *handle,
+                inserted: false,
+            });
         }
         if existing.is_some_and(|session| session.by_handle.len() >= self.shared.limits.entries) {
             return Err(limit_error());
@@ -185,7 +203,10 @@ impl ReadFilterRegistry {
         self.bytes += charge;
         self.update_gauges();
         fitz_core::observability::counter_inc("fitz_stream_read_filter_registered_total");
-        Ok(handle)
+        Ok(FilterRegistration {
+            handle,
+            inserted: true,
+        })
     }
 
     pub(super) fn get(
@@ -306,7 +327,7 @@ mod tests {
         let repeated = registry.register(1, &filter).unwrap();
 
         // Assert
-        assert_eq!(original, repeated);
+        assert_eq!(original.handle, repeated.handle);
         assert_eq!(registry.entries, 1);
     }
 

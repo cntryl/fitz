@@ -202,7 +202,9 @@ changes its ownership.
 | `Unsubscribe` | 608 | C→S | Stop watching |
 
 **Additional ops:** Begin, Commit, Rollback (session control; see stream spec);
-`Drop` (610) removes resource, area, or realm history (see [stream-drop.md](stream-drop.md))
+`Drop` (610) removes resource, area, or realm history (see [stream-drop.md](stream-drop.md)).
+Wire 3 capability 7 adds `RegisterReadFilter` (611), `ReleaseReadFilter` (612),
+and `ReadWithFilter` (613). See [registered READ filters](stream.md#registered-read-filters).
 
 **Constraints:**
 - Records are strictly ordered by offset within each resource
@@ -657,6 +659,7 @@ When a single operation generates multiple responses:
 - Queue item handles reserved before disconnect are invalid; clients must reserve again. Persisted queue messages may redeliver; unpersisted enqueues, ACKs, and ID reservations can be lost in a crash.
 - Lease handles acquired before disconnect are invalid; clients must reacquire if ownership is still required.
 - Pending RPC calls fail with a connection/interruption error instead of stalling or silently replaying.
+- Disconnect invalidates Stream READ filter handles. A client can re-register the same encoded filter on the new connection or resume with an inline filter.
 - Stream subscriptions are live wake signals only. Replay resumes through explicit `READ` calls from client-owned offsets.
 
 **Reconnection Flow:**

@@ -5,7 +5,7 @@ use bytes::Bytes;
 use fitz_core::protocol::payload_codec::PayloadDecoder;
 use std::collections::HashSet;
 
-const MAX_FILTER_BYTES: usize = 256 * 1024;
+pub(super) const MAX_FILTER_BYTES: usize = 256 * 1024;
 const MAX_TERMS: usize = 8192;
 
 pub(crate) struct PreparedFilter {

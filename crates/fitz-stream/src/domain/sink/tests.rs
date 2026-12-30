@@ -69,6 +69,21 @@ fn setup_test_context_on_engine(
     subscriptions: StreamSubscriptionLimits,
     configure: impl FnOnce(StreamDomain) -> StreamDomain,
 ) -> TestContext {
+    setup_test_context_with_runtime_limits(
+        engine,
+        StreamRuntimeLimits {
+            subscriptions,
+            ..(fitz_core::protocol::wire2::DEFAULT_MAX_MESSAGE_BYTES as usize).into()
+        },
+        configure,
+    )
+}
+
+fn setup_test_context_with_runtime_limits(
+    engine: Arc<cntryl_midge::Engine>,
+    limits: StreamRuntimeLimits,
+    configure: impl FnOnce(StreamDomain) -> StreamDomain,
+) -> TestContext {
     let family = RouteFamily::new(1);
     let router = Arc::new(Router::new());
     let admin_read_model = crate::control::admin::AdminReadModel::new();
@@ -79,11 +94,7 @@ fn setup_test_context_on_engine(
         StreamStorageLayout::default(),
         Some(&[family, RouteFamily::new(2)]),
         StreamStorageWriteOptions::local(),
-        StreamRuntimeLimits {
-            read_filters: super::StreamReadFilterLimits::default(),
-            max_message_bytes: fitz_core::protocol::wire2::DEFAULT_MAX_MESSAGE_BYTES as usize,
-            subscriptions,
-        },
+        limits,
     )
     .expect("create Stream test sink");
     let sink = Arc::new(configure(sink));
@@ -497,6 +508,7 @@ mod late_engine_commit;
 mod live_gauges;
 mod maintenance_turns;
 mod metadata_heads;
+mod read_filter_replies;
 mod realm_reads;
 mod restore_sessions;
 mod retried_commits;

@@ -12,14 +12,22 @@ impl StreamFamilyState {
     ) {
         match request {
             StreamReadFilterRequest::Register(encoding) => {
-                let response = match self.read_filters.register(meta.session_id, &encoding) {
-                    Ok(handle) => StreamClientResponseBody::Ok {
-                        session_id: None,
-                        data: handle.to_vec(),
-                    },
-                    Err(error) => StreamClientResponseBody::Error(error),
-                };
-                self.route_stream_response(envelope, meta, &response, request_started);
+                let (response, rollback) =
+                    match self.read_filters.register(meta.session_id, &encoding) {
+                        Ok(registration) => (
+                            StreamClientResponseBody::Ok {
+                                session_id: None,
+                                data: registration.handle.to_vec(),
+                            },
+                            registration.inserted.then_some(registration.handle),
+                        ),
+                        Err(error) => (StreamClientResponseBody::Error(error), None),
+                    };
+                let delivered =
+                    self.route_stream_response(envelope, meta, &response, request_started);
+                if let Some(handle) = rollback.filter(|_| !delivered) {
+                    self.read_filters.release(meta.session_id, handle);
+                }
             }
             StreamReadFilterRequest::Release(handle) => {
                 self.read_filters.release(meta.session_id, handle);
