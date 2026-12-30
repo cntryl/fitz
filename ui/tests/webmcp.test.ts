@@ -1,5 +1,6 @@
 import { navigate } from "@askrjs/askr/router";
 import { navigationTarget, registerFitzWebMCP } from "@/shared/webmcp";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("@askrjs/askr/router", async (importOriginal) => {
   const original = await importOriginal<typeof import("@askrjs/askr/router")>();

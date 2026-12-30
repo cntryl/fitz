@@ -16,3 +16,4 @@ Thumbs.db
 *~
 test_results/
 test-results/
+.vitest/
