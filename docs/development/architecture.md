@@ -328,7 +328,8 @@ API-edge session management:
   shares the actor's terminal reply claim and leaves the outcome indeterminate.
   Queued frames retain their arrival times for KV idle expiry. RPC cleanup
   grace accounts for transport stalls, excluding storage waits that leave the
-  decoder free. See [resource limits](../operations/resource-limits.md#connection-multiplexing).
+  decoder free. See [resource limits](../operations/resource-limits.md#connection-multiplexing)
+  and the [single-connection measurements](connection-multiplexing.md).
 - Frames that finish RPC work (RESPONSE 303 and a worker's cleanup
   acknowledgment, 304 kind 3) are not refused by the waiting limit, because they
   have no reply that could tell the worker. They wait up to 5 seconds. If the

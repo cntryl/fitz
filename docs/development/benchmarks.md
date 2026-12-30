@@ -11,6 +11,10 @@ gate. See [bench targets](bench-targets.md) for the workload inventory and
 [cloud catalog recovery](cloud-catalog-pressure.md) for its external-provider
 requirements.
 
+The [connection multiplexing benchmark](connection-multiplexing.md) compares
+one connection with eight at fixed aggregate concurrency, using both TCP and
+WebSocket. It runs locally and emits one JSON object per sample.
+
 Routing and framing benchmarks belong to `fitz-core`. The permissions
 benchmark belongs to `fitz`. Direct actor and store workloads belong to
 `fitz-kv`, `fitz-schedule`, and `fitz-stream`; broker dispatch and transport
