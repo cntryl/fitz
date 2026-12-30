@@ -1,7 +1,7 @@
 use super::{
     BootConfig, LocalListenerExposure, StorageMemtableConfig, StorageMode, StorageWriterHandoff,
-    StreamStorageLayout, ENV_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES, ENV_STORAGE_CPU_MILLICORES,
-    ENV_STORAGE_MEMORY_BUDGET_BYTES,
+    StreamStorageLayout, ENV_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_MIB, ENV_STORAGE_CPU_MILLICORES,
+    ENV_STORAGE_MEMORY_BUDGET_MIB,
 };
 use std::time::Duration;
 
@@ -174,17 +174,16 @@ impl BootConfig {
     #[must_use]
     pub fn with_storage_memory_budget_bytes(mut self, bytes: usize) -> Self {
         self.storage_memory_budget_bytes = Some(bytes);
-        self.storage_memory_budget_error = (bytes == 0)
-            .then(|| format!("{ENV_STORAGE_MEMORY_BUDGET_BYTES} must be greater than 0"));
+        self.storage_memory_budget_error =
+            (bytes == 0).then(|| format!("{ENV_STORAGE_MEMORY_BUDGET_MIB} must be greater than 0"));
         self
     }
 
     #[must_use]
     pub fn with_storage_cloud_wal_recovery_memory_bytes(mut self, bytes: usize) -> Self {
         self.storage_cloud_wal_recovery_memory_bytes = Some(bytes);
-        self.storage_cloud_wal_recovery_memory_error = (bytes == 0).then(|| {
-            format!("{ENV_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES} must be greater than 0")
-        });
+        self.storage_cloud_wal_recovery_memory_error = (bytes == 0)
+            .then(|| format!("{ENV_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_MIB} must be greater than 0"));
         self
     }
 

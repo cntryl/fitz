@@ -2,6 +2,8 @@
 
 This guide covers safe upgrades between Fitz releases. Upgrades to 0.4.0 and
 earlier are in the [guide for older releases](migration-guide-older.md).
+Before deploying a version with the renamed broker environment keys, update
+your deployment using the [configuration migration table](../user-guides/vars.md#migrating-renamed-settings).
 
 For **0.5.4 to 0.6.0**, review the changes below through
 [Admin search](#admin-search-matches-route-prefixes). Before switching binaries,

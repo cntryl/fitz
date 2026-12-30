@@ -1,5 +1,5 @@
-use super::env::env_non_empty;
-use super::ENV_STORAGE_MEMTABLE_BYTES;
+use super::env::positive_mib_from_env;
+use super::ENV_STORAGE_MEMTABLE_MIB;
 
 /// Optional storage memtable tuning for the embedded Midge engine.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -15,28 +15,16 @@ pub enum StorageMemtableConfig {
 
 impl StorageMemtableConfig {
     pub(super) fn from_env() -> Self {
-        let Some(value) = env_non_empty(ENV_STORAGE_MEMTABLE_BYTES) else {
-            return Self::Auto;
-        };
-
-        match value.parse::<usize>() {
-            Ok(0) => Self::Invalid {
-                reason: format!("{ENV_STORAGE_MEMTABLE_BYTES} must be greater than 0"),
-            },
-            Ok(bytes) => Self::Bytes(bytes),
-            Err(_) => Self::Invalid {
-                reason: format!(
-                    "{ENV_STORAGE_MEMTABLE_BYTES} must be an unsigned integer byte count"
-                ),
-            },
+        match positive_mib_from_env(ENV_STORAGE_MEMTABLE_MIB) {
+            Ok(None) => Self::Auto,
+            Ok(Some(bytes)) => Self::Bytes(bytes),
+            Err(reason) => Self::Invalid { reason },
         }
     }
 
     pub(super) fn validate(&self) -> Result<(), String> {
         match self {
-            Self::Bytes(0) => Err(format!(
-                "{ENV_STORAGE_MEMTABLE_BYTES} must be greater than 0"
-            )),
+            Self::Bytes(0) => Err(format!("{ENV_STORAGE_MEMTABLE_MIB} must be greater than 0")),
             Self::Auto | Self::Bytes(_) => Ok(()),
             Self::Invalid { reason } => Err(reason.clone()),
         }

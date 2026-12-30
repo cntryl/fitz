@@ -148,7 +148,7 @@ fn should_name_the_memory_budget_when_storage_stays_full() {
     assert!(first[0].starts_with("WARN"), "{first:?}");
     assert_eq!(later.len(), 1, "{later:?}");
     assert!(later[0].starts_with("ERROR"), "{later:?}");
-    assert!(later[0].contains("FITZ_STORAGE_MEMORY_BUDGET_BYTES"));
+    assert!(later[0].contains("FITZ_STORAGE_MEMORY_BUDGET_MIB"));
 }
 
 /// More memory helps neither a full disk nor a writer that lost its lease.
@@ -173,7 +173,7 @@ fn should_recommend_a_larger_budget_only_when_memory_is_short() {
         let error = log.last().expect("a report");
         assert!(error.starts_with("ERROR"), "{log:?}");
         assert!(error.contains("the real cause"), "{error}");
-        let names_budget = error.contains("FITZ_STORAGE_MEMORY_BUDGET_BYTES");
+        let names_budget = error.contains("FITZ_STORAGE_MEMORY_BUDGET_MIB");
         assert_eq!(names_budget, recommended, "{error}");
     }
 }

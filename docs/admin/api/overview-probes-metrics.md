@@ -176,7 +176,7 @@ GET /readyz
 
 #### Shutdown Modes
 
-- SIGTERM and `POST /api/v1/runtime/drain` are planned shutdowns. After startup completes, they withdraw orchestration health and readiness, wait `FITZ_DRAIN_GRACE_SECONDS`, and then clean up sessions, listeners, domains, and Midge.
+- SIGTERM and `POST /api/v1/runtime/drain` are planned shutdowns. After startup completes, they withdraw orchestration health and readiness, wait `FITZ_DRAIN_GRACE_SECS`, and then clean up sessions, listeners, domains, and Midge.
 - Ctrl-C and fatal actor or active writer-lease-health failures withdraw target and readiness probes and start cleanup immediately without the configured drain delay.
 - A standby waiting for the writer lease has no admitted data-plane sessions and skips the drain delay for every shutdown trigger. If Midge open or recovery is already in flight, Fitz must join it before exit; the underlying operation is not cooperatively cancellable.
 #### Startup Probe

@@ -2,6 +2,7 @@ use super::budget::{Budget, Reservation};
 use crate::domain::route_grammar::{classify_stream_route_shape, StreamRouteShape};
 use fitz_core::domains::subscription_state::record_registration_delta;
 use fitz_core::runtime::routing::{route_triplet, RouteAddress};
+use fitz_core::utils::byte_size::ByteSizeUnit;
 use std::collections::{BTreeSet, HashMap};
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -54,31 +55,17 @@ impl StreamSubscriptionLimits {
     ) -> Result<Self, String> {
         let defaults = Self::default();
         Ok(Self {
-            per_session: positive_value(
-                &lookup,
-                "FITZ_STREAM_MAX_SUBSCRIPTIONS_PER_SESSION",
-                defaults.per_session,
-            )?,
-            bytes: positive_value(
-                &lookup,
-                "FITZ_STREAM_SUBSCRIPTION_BUDGET_BYTES",
-                defaults.bytes,
-            )?,
+            per_session: match lookup("FITZ_STREAM_MAX_SUBSCRIPTIONS_PER_SESSION") {
+                Err(std::env::VarError::NotPresent) => defaults.per_session,
+                value => value.ok().and_then(|value| value.parse().ok()).ok_or(
+                    "FITZ_STREAM_MAX_SUBSCRIPTIONS_PER_SESSION must be a positive integer",
+                )?,
+            },
+            bytes: ByteSizeUnit::Mib
+                .read::<usize>("FITZ_STREAM_SUBSCRIPTION_BUDGET_MIB", &lookup, 1)?
+                .and_then(NonZeroUsize::new)
+                .unwrap_or(defaults.bytes),
         })
-    }
-}
-
-fn positive_value(
-    lookup: &impl Fn(&str) -> Result<String, std::env::VarError>,
-    name: &str,
-    default: NonZeroUsize,
-) -> Result<NonZeroUsize, String> {
-    match lookup(name) {
-        Err(std::env::VarError::NotPresent) => Ok(default),
-        value => value
-            .ok()
-            .and_then(|value| value.parse().ok())
-            .ok_or_else(|| format!("{name} must be a positive integer")),
     }
 }
 

@@ -70,10 +70,12 @@ extension registry.
 
 #### Message and DLQ retention
 
-`FITZ_QUEUE_MESSAGE_TTL` configures the default message lifetime in **days**.
-`FITZ_QUEUE_DLQ_TTL` configures retention after entering the DLQ in **days**.
-Each accepts an integer from `1` through `4294967295`; absent means no limit.
-Zero, empty, negative, malformed, and overflowing values fail startup.
+`FITZ_QUEUE_MESSAGE_TTL_DAYS` sets the default message lifetime in whole
+days. `FITZ_QUEUE_DLQ_TTL_DAYS` sets retention after entering the DLQ in
+whole days. Each accepts an integer from `1` through `4294967295`.
+Absent means no limit. Invalid values fail startup. See the
+[environment reference](../../user-guides/vars.md#compatibility-aliases) for the
+older day-based keys.
 
 A publisher can override the message lifetime in **hours** using Wire 3
 ENQUEUE extension field `1` (`ttl_hours`, positive `u32 BE`, exactly 4 bytes).
@@ -85,7 +87,7 @@ The original message expiry is fixed at publish time, including any initial
 delay. While in the DLQ, the effective expiry is the earlier of:
 
 - The original publish expiry, when present.
-- The DLQ entry time plus `FITZ_QUEUE_DLQ_TTL`, when configured.
+- The DLQ entry time plus the configured DLQ lifetime, when present.
 
 Use the sole deadline if only one exists. With neither, retention is unlimited.
 RESERVE, NACK, EXTEND, restart, and replay never restart the publish lifetime.

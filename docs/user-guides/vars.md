@@ -6,6 +6,15 @@ code and repository-owned deployment files.
 ## Reading the Tables
 
 - **Unset** means Fitz does not supply a value.
+- Durations, sizes, and counts take whole numbers. Duration and size keys name
+  their unit.
+  For example, `FITZ_QUEUE_MESSAGE_TTL_DAYS=7` sets seven days and
+  `FITZ_STORAGE_MEMORY_BUDGET_MIB=256` sets 256 MiB.
+- Duration suffixes are `_DAYS`, `_SECS`, and `_MS` for days, seconds, and
+  milliseconds. Size suffixes are `_KIB` (1,024 bytes) and `_MIB`
+  (1,048,576 bytes). Fitz converts sizes at startup and uses exact bytes for
+  quotas, metrics, and wire fields.
+- CPU limits use millicores. Set `1000` for one CPU core.
 - Settings marked as local-development are scoped to those repository examples.
 - Provider-specific storage settings are read only when
   `FITZ_STORAGE_MODE=cloud`.
@@ -20,19 +29,19 @@ code and repository-owned deployment files.
 | FITZ_HTTP_PORT | u16 port | 4090 | HTTP and WebSocket listener port. |
 | FITZ_TCP_ENABLED | true or false | true | Enables the raw TCP listener. HTTP, admin routes, and WebSocket remain enabled regardless. |
 | FITZ_TCP_PORT | u16 port | 4091 | Raw TCP listener port. |
-| FITZ_MAX_MESSAGE_BYTES | bytes, 524288 to 4294967295 | 1048576 | Largest wire message (15-byte header included) the broker accepts and frames. Advertised to every client in HELLO as `max_message_bytes`. The 512 KiB minimum leaves room to replay a 400 KiB Stream event with route and response metadata. |
+| FITZ_MAX_MESSAGE_KIB | Integer KiB, 512 to 4194303 | 1024 | Largest wire message (15-byte header included) the broker accepts and frames. Advertised to every client in HELLO as `max_message_bytes`. The 512 KiB minimum leaves room to replay a 400 KiB Stream event with route and response metadata. An explicitly empty, malformed, or out-of-range value fails startup. Unset the key to use the default. |
 | FITZ_BIND_ADDR | IP or hostname | 0.0.0.0 | Bind address for listeners. |
 | FITZ_ASSUME_EXTERNAL_TLS | true or false | false | Confirms that a trusted external edge terminates TLS and enables TLS-dependent browser behavior such as HSTS. Fitz refuses to start with runtime auth or protected admin on a non-loopback bind unless this is true. Loopback development can leave it unset. |
 | FITZ_ASSUME_LOCAL_LOOPBACK_EDGE | true or false | false | Confirms that a trusted local container edge publishes Fitz listeners only on host loopback. This allows authenticated local Compose without asserting TLS or enabling HSTS, and requires loopback WebSocket and admin origins. Never enable it outside local development. |
 | FITZ_WS_ALLOWED_ORIGINS | Comma-separated exact browser origins, e.g. https://app.example.com | Local loopback origins for ports 3000 and 4090 | Browser WebSocket Origin allowlist. Values are HTTP origins, not wss URLs, and must not include a path, query, fragment, or trailing slash. Public browser deployments should set this to their exact SPA origins. |
-| FITZ_DRAIN_GRACE_SECONDS | Positive integer seconds | 25 | Planned drain grace for an active broker after SIGTERM or an authenticated runtime drain request. During drain, `/targetz`, `/healthz`, and `/readyz` fail and new TCP/WebSocket sessions are rejected before active sessions are closed. Ctrl-C, fatal actor failure, active Midge writer-lease-health failure, and standby shutdown skip this delay. |
+| FITZ_DRAIN_GRACE_SECS | Positive integer seconds | 25 | Planned drain grace for an active broker after SIGTERM or an authenticated runtime drain request. During drain, `/targetz`, `/healthz`, and `/readyz` fail and new TCP/WebSocket sessions are rejected before active sessions are closed. Ctrl-C, fatal actor failure, active Midge writer-lease-health failure, and standby shutdown skip this delay. |
 | FITZ_MAX_CONNECTIONS | Positive integer | 10000 | Maximum concurrent connections shared by the TCP and HTTP listeners. |
 | FITZ_MAX_PENDING_CONNECTS | Positive integer | The smaller of 256 and `FITZ_MAX_CONNECTIONS` | Maximum concurrent TCP and WebSocket handshakes. HTTP sockets use a slot until their headers identify a non-upgrade request. Excess TCP sockets close promptly; WebSocket upgrades receive HTTP 503 with `Retry-After` when possible. |
 | FITZ_DRAIN_CLOSE_REASON | Non-empty string | broker draining for redeploy | Server close reason recorded when planned drain shutdown closes active sessions. |
 | FITZ_ROUTE_FAMILIES | Comma-separated u32 list, contiguous from 1 (example: 1,2,3) | 1 | Provisioned route-family allowlist accepted after identity resolution. |
 | FITZ_ROUTE_FAMILY_MAP | Comma-separated identity=family mappings | Empty | Maps verified identity claim values to provisioned route-family numbers. Required when generic JWT authentication is enabled. |
 | FITZ_ROUTE_FAMILY_CLAIM | JWT claim key | tid | Default identity claim key used for route-family resolution. |
-| FITZ_RPC_CANCELLATION_GRACE_MS | Integer milliseconds, 0 through 86400000 | 5000 | Grace an RPC worker gets to acknowledge cancellation cleanup after a request times out or is cancelled. Invalid values log a warning and keep the default. See [rpc-cancellation-lifecycle.md](../development/rpc-cancellation-lifecycle.md). |
+| FITZ_MIN_MEMORY_MIB | Nonnegative integer MiB | 128 | Startup preflight minimum cgroup memory threshold. Set 0 to bypass memory-limit check. |
 
 Use 90 seconds as the external process-termination-grace baseline with the
 default drain grace, then increase it for peak session cleanup, domain teardown,
@@ -50,6 +59,11 @@ Midge does not cooperatively cancel open or recovery.
 | FITZ_WORKLOAD_SUBJECT | String | Unset | Exact workload identity, or `*` for the configured AWS account or Azure tenant. |
 | FITZ_WORKLOAD_PERMISSIONS | Comma-separated permissions | Unset | Shared permissions for admitted workloads. |
 | FITZ_WORKLOAD_ROUTE_FAMILY | u32 | 1 | Shared route family for admitted workloads. |
+| FITZ_WORKLOAD_AWS_ACCOUNT_ID | AWS account ID | Unset | Required for flat AWS workload trust. |
+| FITZ_WORKLOAD_AWS_ISSUER | Exact HTTPS issuer URL | Unset | Required for flat AWS workload trust. |
+| FITZ_WORKLOAD_AZURE_TENANT_ID | Azure tenant ID | Unset | Required for flat Azure workload trust. |
+| FITZ_WORKLOAD_AZURE_CLIENT_ID | Azure client ID | Unset | Optional client ID constraint for an exact Azure workload binding. |
+| FITZ_WORKLOAD_AZURE_TOKEN_VERSION | 1.0 or 2.0 | 2.0 | Azure access token version for flat Azure workload trust. |
 | FITZ_AWS_IAM_TRUST_FILE | JSON file path | Unset | Enables AWS STS role tokens for broker CONNECT. See [AWS IAM authentication](aws-iam.md). |
 | FITZ_JWT_JWKS_MAP | Comma-separated issuer=jwks_url pairs | Unset | Preferred runtime token verification mode when `FITZ_AUTH_REQUIRED=true`. JWKS URLs must be absolute URLs without credentials or fragments. By default, only `https` is accepted. A malformed value fails startup, including when workload identity is configured. |
 | FITZ_JWT_HMAC_SECRET | Secret string | Unset | Local-development fallback. Enables HS256 tokens when JWKS is not configured. Externally reachable authenticated deployments should use issuer-scoped JWKS verification. |
@@ -154,23 +168,11 @@ For the auth and browser-perimeter checklist, see
 | FITZ_STORAGE_LEASE_TTL_SECS | Integer seconds, at least 30 | 30 | TTL for the embedded Midge primary storage-writer lease. Midge renews at one third of this interval. Increasing it reduces provider lease traffic but extends takeover after an ungraceful failure; graceful shutdown explicitly releases the lease. |
 | FITZ_STORAGE_WRITER_GENERATION | Positive unsigned integer | Unset | Enables Midge generation-ordered writer handoff for shared local or cloud storage. The operator must supply a strictly higher value for each replacement deployment and image rollback; Fitz never generates this value. Rejected in memory mode. |
 | FITZ_STORAGE_WRITER_DRAIN_GRACE_MS | Unsigned integer milliseconds | 250 ms (Midge default) | Optional transaction drain grace for a configured writer handoff. Unset preserves Midge's default; setting this without `FITZ_STORAGE_WRITER_GENERATION` fails startup. |
-| FITZ_STORAGE_MEMTABLE_BYTES | Unsigned integer byte count | Auto | Optional explicit memtable size override for embedded engine. |
-| FITZ_STORAGE_MEMORY_BUDGET_BYTES | Unsigned integer byte count | Midge `Auto` | Optional explicit Midge engine memory ceiling. In cloud mode, use at least 268435456 (256 MiB): with less, storage can stop accepting writes until a restart, and the broker logs a warning at startup. See [Memory for cloud storage](../operations/performance-tuning.md#memory-for-cloud-storage). |
+| FITZ_STORAGE_MEMTABLE_MIB | Positive integer MiB | Auto | Optional explicit memtable size override for embedded engine. |
+| FITZ_STORAGE_MEMORY_BUDGET_MIB | Positive integer MiB | Midge `Auto` | Optional explicit Midge engine memory ceiling. In cloud mode, use at least 256 MiB. At smaller budgets, storage can stop accepting writes until a restart, and the broker logs a warning at startup. See [Memory for cloud storage](../operations/performance-tuning.md#memory-for-cloud-storage). |
+| FITZ_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_MIB | Positive integer MiB | Derived from engine memory budget | Optional startup WAL recovery allowance for cloud storage. |
 | FITZ_STORAGE_CPU_MILLICORES | Unsigned integer millicore count | Midge process-affinity/CPU-quota allocation | Optional explicit Midge CPU allowance. Values are in millicores: `1000` is one CPU core. |
-| FITZ_SCHEDULE_PRELOAD_TIMEOUT_SECS | Positive integer second count | 120 | Maximum aggregate wait for required Schedule actor preload during startup. Expiry fails startup with an explicit timeout rather than leaving the broker wedged indefinitely. |
-| FITZ_QUEUE_WRITE_POLICY | legacy `fast` only | unset | Deprecated: Queue persistence is always best effort. `fast` is accepted for compatibility; `buffered`, `strict`, and other values fail startup. |
-| FITZ_QUEUE_LOSS_WINDOW_MS | Positive integer millisecond count | 100 | Target background flush interval for best-effort Queue writes; not a durability deadline. Accepted enqueues and ACKs can be lost before persistence completes. |
-| FITZ_QUEUE_MAX_ATTEMPTS | Integer, 1 to 4294967295 | Unset (unlimited) | Broker-wide reservation-count limit before a message enters best-effort dead-letter state. Applied to every queue at startup; zero, empty, malformed, and out-of-range values fail startup. See [Queue retry limits](../clients/spec/queue-rpc.md#retry-limit-and-dead-letters). |
-| FITZ_QUEUE_MESSAGE_TTL | Integer days, 1 to 4294967295 | Unset (no expiry) | Default lifetime from publish, including delayed and inflight time. A negotiated per-publish TTL in hours overrides it. Zero and invalid values fail startup. |
-| FITZ_QUEUE_DLQ_TTL | Integer days, 1 to 4294967295 | Unset (no DLQ cap) | Retention from DLQ entry, capped by the original message expiry. Both header and body use Midge TTL. Zero and invalid values fail startup. |
-| FITZ_KV_IDLE_TRANSACTION_TTL_SECS | Positive integer second count | 20 | Idle limit for a read-only or read-write KV transaction. Time spent waiting inside the broker does not count. Each route family checks every 250 ms and rolls back up to 256 idle transactions per pass. A backlog can delay release of locks and snapshots. Later requests for an expired transaction answer `1050` and the client must repeat the transaction. Set the limit above the longest client pause within a transaction and below the workload handoff timeout. See [open KV transactions](../operations/resource-limits.md#open-kv-transactions). |
 | FITZ_STREAM_STORAGE_LAYOUT | promotion-frontier or frontier | promotion-frontier | Stream layout selector. `promotion-frontier` is the only supported layout; any other value warns and falls back to it. |
-| FITZ_STREAM_MAX_SUBSCRIPTIONS_PER_SESSION | Positive integer | 10000 | Total retained Stream registrations per session across exact and wildcard selectors. |
-| FITZ_STREAM_SUBSCRIPTION_BUDGET_BYTES | Positive integer | 134217728 | Retained Stream registration charges across one broker. Each registration costs 512 bytes plus the original selector and canonical selector path lengths in bytes. |
-| FITZ_STREAM_MAX_READ_FILTERS_PER_SESSION | Positive integer | 256 | Maximum number of distinct live Stream READ filter handles per session. |
-| FITZ_STREAM_READ_FILTER_BYTES_PER_SESSION | Positive integer | 16777216 | Retained Stream READ filter charges per session. Must be at most the broker-wide budget. |
-| FITZ_STREAM_READ_FILTER_BUDGET_BYTES | Positive integer | 67108864 | Retained Stream READ filter charges across the broker. See [Stream READ filters](../operations/resource-limits.md#stream-read-filters) for the charge formula and the larger deployment preset. |
-| FITZ_MIN_MEMORY_BYTES | Unsigned integer byte count | 134217728 | Startup preflight minimum cgroup memory threshold. Set 0 to bypass memory-limit check. |
 
 For the first migration from a legacy Midge writer, stop that writer cleanly
 before starting Fitz with `FITZ_STORAGE_WRITER_GENERATION`. For each later
@@ -179,7 +181,7 @@ when rolling back to an earlier Fitz image. A handoff makes `/healthz` and
 `/readyz` unavailable while the incumbent drains; Fitz restores readiness if
 Midge resumes `Serving`, and shuts down promptly after Midge reports
 `Retired`. This uses Midge's transaction drain grace, not the longer
-`FITZ_DRAIN_GRACE_SECONDS` session drain. `/targetz` exposes the configured
+`FITZ_DRAIN_GRACE_SECS` session drain. `/targetz` exposes the configured
 generation and current writer-handoff state to a separate deployment
 controller, but Fitz does not choose or persist generations automatically.
 
@@ -218,6 +220,62 @@ age-based expiry; cancellation or deletion is the explicit resolution path.
 
 Any other provider identifier is rejected at startup. The `sqrzl-*` providers
 are local emulator settings, not external provider choices.
+
+## Domain Timeouts and Retention
+
+| Key | Allowed Values / Format | Default | Description |
+| --- | --- | --- | --- |
+| FITZ_SCHEDULE_PRELOAD_TIMEOUT_SECS | Positive integer second count | 120 | Maximum aggregate wait for required Schedule actor preload during startup. Expiry fails startup with an explicit timeout rather than leaving the broker wedged indefinitely. |
+| FITZ_QUEUE_WRITE_POLICY | legacy `fast` only | unset | Deprecated: Queue persistence is always best effort. `fast` is accepted for compatibility; `buffered`, `strict`, and other values fail startup. |
+| FITZ_QUEUE_LOSS_WINDOW_MS | Positive integer millisecond count | 100 | Target background flush interval for best-effort Queue writes; not a durability deadline. Accepted enqueues and ACKs can be lost before persistence completes. |
+| FITZ_QUEUE_MAX_ATTEMPTS | Integer, 1 to 4294967295 | Unset (unlimited) | Broker-wide reservation-count limit before a message enters best-effort dead-letter state. Applied to every queue at startup; zero, empty, malformed, and out-of-range values fail startup. See [Queue retry limits](../clients/spec/queue-rpc.md#retry-limit-and-dead-letters). |
+| FITZ_QUEUE_MESSAGE_TTL_DAYS | Integer days, 1 to 4294967295 | Unset (no expiry) | Default lifetime from publish, including delayed and inflight time. A negotiated per-publish TTL in hours overrides it. Zero and invalid values fail startup. |
+| FITZ_QUEUE_DLQ_TTL_DAYS | Integer days, 1 to 4294967295 | Unset (no DLQ cap) | Retention from DLQ entry, capped by the original message expiry. Both header and body use Midge TTL. Zero and invalid values fail startup. |
+| FITZ_KV_IDLE_TRANSACTION_TTL_SECS | Positive integer second count | 20 | Idle limit for a read-only or read-write KV transaction. Time spent waiting inside the broker does not count. Each route family checks every 250 ms and rolls back up to 256 idle transactions per pass. A backlog can delay release of locks and snapshots. Later requests for an expired transaction answer `1050` and the client must repeat the transaction. Set the limit above the longest client pause within a transaction and below the workload handoff timeout. See [open KV transactions](../operations/resource-limits.md#open-kv-transactions). |
+| FITZ_RPC_CANCELLATION_GRACE_MS | Integer milliseconds, 0 through 86400000 | 5000 | Grace an RPC worker gets to acknowledge cancellation cleanup after a request times out or is cancelled. Invalid values log a warning and keep the default. See [rpc-cancellation-lifecycle.md](../development/rpc-cancellation-lifecycle.md). |
+
+## Stream Registration Limits
+
+| Key | Allowed Values / Format | Default | Description |
+| --- | --- | --- | --- |
+| FITZ_STREAM_MAX_SUBSCRIPTIONS_PER_SESSION | Positive integer | 10000 | Total retained Stream registrations per session across exact and wildcard selectors. |
+| FITZ_STREAM_SUBSCRIPTION_BUDGET_MIB | Positive integer MiB | 128 | Retained Stream registration charges across one broker. Each registration costs 512 bytes plus the original selector and canonical selector path lengths in bytes. |
+| FITZ_STREAM_MAX_READ_FILTERS_PER_SESSION | Positive integer | 256 | Maximum number of distinct live Stream READ filter handles per session. |
+| FITZ_STREAM_READ_FILTER_BUDGET_PER_SESSION_MIB | Positive integer MiB | 16 | Retained Stream READ filter charges per session. Must be at most the broker-wide budget. |
+| FITZ_STREAM_READ_FILTER_BUDGET_MIB | Positive integer MiB | 64 | Retained Stream READ filter charges across the broker. See [Stream READ filters](../operations/resource-limits.md#stream-read-filters) for the charge formula and the larger deployment preset. |
+
+## Migrating renamed settings
+
+Replace these keys in your deployment configuration before upgrading. Fitz
+reads the new names and uses defaults when those names are absent.
+
+| New key | Previous key | Previous unit |
+| --- | --- | --- |
+| `FITZ_DRAIN_GRACE_SECS` | `FITZ_DRAIN_GRACE_SECONDS` | Seconds |
+| `FITZ_QUEUE_MESSAGE_TTL_DAYS` | `FITZ_QUEUE_MESSAGE_TTL` | Days |
+| `FITZ_QUEUE_DLQ_TTL_DAYS` | `FITZ_QUEUE_DLQ_TTL` | Days |
+| `FITZ_MAX_MESSAGE_KIB` | `FITZ_MAX_MESSAGE_BYTES` | Bytes |
+| `FITZ_MIN_MEMORY_MIB` | `FITZ_MIN_MEMORY_BYTES` | Bytes |
+| `FITZ_STORAGE_MEMTABLE_MIB` | `FITZ_STORAGE_MEMTABLE_BYTES` | Bytes |
+| `FITZ_STORAGE_MEMORY_BUDGET_MIB` | `FITZ_STORAGE_MEMORY_BUDGET_BYTES` | Bytes |
+| `FITZ_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_MIB` | `FITZ_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES` | Bytes |
+| `FITZ_STREAM_SUBSCRIPTION_BUDGET_MIB` | `FITZ_STREAM_SUBSCRIPTION_BUDGET_BYTES` | Bytes |
+| `FITZ_STREAM_READ_FILTER_BUDGET_PER_SESSION_MIB` | `FITZ_STREAM_READ_FILTER_BYTES_PER_SESSION` | Bytes |
+| `FITZ_STREAM_READ_FILTER_BUDGET_MIB` | `FITZ_STREAM_READ_FILTER_BUDGET_BYTES` | Bytes |
+
+For duration keys, copy the existing number to the new key.
+For example, if you already set `FITZ_QUEUE_MESSAGE_TTL=7` and
+`FITZ_QUEUE_DLQ_TTL=3`, the equivalent configuration is:
+
+```dotenv
+FITZ_QUEUE_MESSAGE_TTL_DAYS=7
+FITZ_QUEUE_DLQ_TTL_DAYS=3
+```
+
+For size keys, divide the old byte count by 1,024 for `_KIB` or by 1,048,576
+for `_MIB`. For example, `FITZ_STREAM_READ_FILTER_BUDGET_BYTES=805306368`
+becomes `FITZ_STREAM_READ_FILTER_BUDGET_MIB=768`. If the result has a remainder,
+choose a whole number within the supported range before upgrading.
 
 ## Observability and Telemetry
 

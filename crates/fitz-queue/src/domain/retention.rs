@@ -1,4 +1,4 @@
-//! Queue lifetimes. Public configuration uses days; publish overrides use hours.
+//! Configure Queue retention in days. Publish overrides arrive in hours.
 
 use std::num::NonZeroU32;
 

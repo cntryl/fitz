@@ -3,7 +3,7 @@ use super::*;
 #[test]
 #[serial]
 fn should_convert_queue_message_ttl_days_to_seconds() {
-    with_config_env(&[("FITZ_QUEUE_MESSAGE_TTL", "2")], || {
+    with_config_env(&[("FITZ_QUEUE_MESSAGE_TTL_DAYS", "2")], || {
         // Arrange
         // Act
         let config = BootConfig::new();
@@ -15,7 +15,7 @@ fn should_convert_queue_message_ttl_days_to_seconds() {
 #[test]
 #[serial]
 fn should_convert_queue_dlq_ttl_days_to_seconds() {
-    with_config_env(&[("FITZ_QUEUE_DLQ_TTL", "3")], || {
+    with_config_env(&[("FITZ_QUEUE_DLQ_TTL_DAYS", "3")], || {
         // Arrange
         // Act
         let config = BootConfig::new();
@@ -51,29 +51,43 @@ fn rejects_retention(key: &str, value: &str) {
 #[test]
 #[serial]
 fn should_reject_zero_queue_message_ttl() {
-    rejects_retention("FITZ_QUEUE_MESSAGE_TTL", "0");
+    rejects_retention("FITZ_QUEUE_MESSAGE_TTL_DAYS", "0");
 }
 
 #[test]
 #[serial]
 fn should_reject_zero_queue_dlq_ttl() {
-    rejects_retention("FITZ_QUEUE_DLQ_TTL", "0");
+    rejects_retention("FITZ_QUEUE_DLQ_TTL_DAYS", "0");
 }
 
 #[test]
 #[serial]
 fn should_reject_empty_queue_message_ttl() {
-    rejects_retention("FITZ_QUEUE_MESSAGE_TTL", "");
+    rejects_retention("FITZ_QUEUE_MESSAGE_TTL_DAYS", "");
 }
 
 #[test]
 #[serial]
 fn should_reject_negative_queue_dlq_ttl() {
-    rejects_retention("FITZ_QUEUE_DLQ_TTL", "-1");
+    rejects_retention("FITZ_QUEUE_DLQ_TTL_DAYS", "-1");
 }
 
 #[test]
 #[serial]
 fn should_reject_overflowing_queue_message_ttl() {
-    rejects_retention("FITZ_QUEUE_MESSAGE_TTL", "4294967296");
+    rejects_retention("FITZ_QUEUE_MESSAGE_TTL_DAYS", "4294967296");
+}
+
+#[test]
+#[serial]
+fn should_ignore_the_removed_queue_message_ttl_key() {
+    with_config_env(&[("FITZ_QUEUE_MESSAGE_TTL", "2")], || {
+        // Arrange
+
+        // Act
+        let config = BootConfig::new();
+
+        // Assert
+        assert_eq!(config.queue_retention.message_seconds, None);
+    });
 }

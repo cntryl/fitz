@@ -43,7 +43,7 @@ Use one of these deployment patterns:
 3. As the simple fallback, use a stop-first ECS deployment, accept the resulting downtime, and start or admit the replacement only after the old task exits.
 
 In every pattern, use `/healthz` for customer traffic admission, configure the
-external deregistration delay close to `FITZ_DRAIN_GRACE_SECONDS`, use 90 seconds
+external deregistration delay close to `FITZ_DRAIN_GRACE_SECS`, use 90 seconds
 as the termination-grace baseline with the default 25-second drain grace, then
 increase it for peak session cleanup, domain teardown, and storage/provider
 latency. Run a smoke check after strict readiness succeeds.
@@ -63,7 +63,7 @@ AWS ECS/EC2, ECS on Fargate, and other container orchestrators:
   the writer lease.
 - Keep `/targetz` on an internal control path only.
 - Use `/livez` for liveness and restart decisions.
-- Set the platform stop timeout above `FITZ_DRAIN_GRACE_SECONDS`.
+- Set the platform stop timeout above `FITZ_DRAIN_GRACE_SECS`.
 
 The detailed topology and probe examples are in
 [Planned Maintenance](../../operations/operations-runbook.md#planned-maintenance).
@@ -97,7 +97,7 @@ not replace the Midge generation.
 Use separate standby and production target groups or an external controller.
 Do not use `/targetz` as an ALB health check. Configure `/healthz` on the
 production target group, set deregistration delay close to
-`FITZ_DRAIN_GRACE_SECONDS`, and give ECS enough stop grace time to SIGTERM Fitz.
+`FITZ_DRAIN_GRACE_SECS`, and give ECS enough stop grace time to SIGTERM Fitz.
 A standard one-target-group ECS rolling deployment cannot wait for the old
 writer and preserve zero downtime.
 

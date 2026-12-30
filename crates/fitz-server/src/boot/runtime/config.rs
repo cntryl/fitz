@@ -11,18 +11,18 @@ const DEFAULT_SQRZL_EMULATOR_SECRET_KEY: &str = "sqrzl-secret";
 const DEFAULT_SQRZL_EMULATOR_BUCKET: &str = "fitz";
 const DEFAULT_METRICS_BIND_ADDR: &str = "127.0.0.1";
 const DEFAULT_METRICS_PORT: u16 = 9090;
-const ENV_STORAGE_MEMTABLE_BYTES: &str = "FITZ_STORAGE_MEMTABLE_BYTES";
+const ENV_STORAGE_MEMTABLE_MIB: &str = "FITZ_STORAGE_MEMTABLE_MIB";
 const ENV_STORAGE_LEASE_TTL_SECS: &str = "FITZ_STORAGE_LEASE_TTL_SECS";
-const ENV_STORAGE_MEMORY_BUDGET_BYTES: &str = "FITZ_STORAGE_MEMORY_BUDGET_BYTES";
-const ENV_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES: &str =
-    "FITZ_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES";
+const ENV_STORAGE_MEMORY_BUDGET_MIB: &str = "FITZ_STORAGE_MEMORY_BUDGET_MIB";
+const ENV_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_MIB: &str =
+    "FITZ_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_MIB";
 const ENV_STORAGE_CPU_MILLICORES: &str = "FITZ_STORAGE_CPU_MILLICORES";
 const ENV_QUEUE_WRITE_POLICY: &str = "FITZ_QUEUE_WRITE_POLICY";
 const ENV_QUEUE_LOSS_WINDOW_MS: &str = "FITZ_QUEUE_LOSS_WINDOW_MS";
 const ENV_QUEUE_MAX_ATTEMPTS: &str = "FITZ_QUEUE_MAX_ATTEMPTS";
 const ENV_KV_IDLE_TRANSACTION_TTL_SECS: &str = "FITZ_KV_IDLE_TRANSACTION_TTL_SECS";
 const ENV_SCHEDULE_PRELOAD_TIMEOUT_SECS: &str = "FITZ_SCHEDULE_PRELOAD_TIMEOUT_SECS";
-const ENV_DRAIN_GRACE_SECONDS: &str = "FITZ_DRAIN_GRACE_SECONDS";
+const ENV_DRAIN_GRACE_SECS: &str = "FITZ_DRAIN_GRACE_SECS";
 const ENV_DRAIN_CLOSE_REASON: &str = "FITZ_DRAIN_CLOSE_REASON";
 const DEFAULT_QUEUE_LOSS_WINDOW_MS: u64 = 100;
 const DEFAULT_STORAGE_LEASE_TTL_SECS: u64 = 30;
@@ -255,8 +255,8 @@ use validation::{
     validate_public_origin_security,
 };
 
-/// Environment key for the largest wire message the broker accepts and frames.
-pub const ENV_MAX_MESSAGE_BYTES: &str = "FITZ_MAX_MESSAGE_BYTES";
+/// Environment key for the largest wire message the broker accepts, in KiB.
+pub const ENV_MAX_MESSAGE_KIB: &str = "FITZ_MAX_MESSAGE_KIB";
 /// Default wire message limit, header included.
 pub const DEFAULT_MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 /// The smallest deployment limit, leaving room for a 400 KiB Stream event
@@ -289,11 +289,16 @@ impl<'a> TransportConfig<'a> {
         if config.metrics_bind_addr.trim().is_empty() {
             return Err("FITZ_METRICS_BIND_ADDR must not be empty".into());
         }
+        if let Some(error) = &config.max_frame_size_error {
+            return Err(error.clone().into());
+        }
         if config.max_frame_size < MIN_MAX_MESSAGE_BYTES
             || config.max_frame_size > MAX_MAX_MESSAGE_BYTES
         {
             return Err(format!(
-                "{ENV_MAX_MESSAGE_BYTES} must be between {MIN_MAX_MESSAGE_BYTES} and {MAX_MAX_MESSAGE_BYTES} bytes"
+                "{ENV_MAX_MESSAGE_KIB} must be between {} and {} KiB",
+                MIN_MAX_MESSAGE_BYTES / 1024,
+                MAX_MAX_MESSAGE_BYTES / 1024
             )
             .into());
         }
@@ -426,7 +431,7 @@ impl<'a> DrainConfig<'a> {
             return Err(error.clone().into());
         }
         if config.drain_grace_seconds == 0 {
-            return Err(format!("{ENV_DRAIN_GRACE_SECONDS} must be greater than 0").into());
+            return Err(format!("{ENV_DRAIN_GRACE_SECS} must be greater than 0").into());
         }
         if config.drain_close_reason.trim().is_empty() {
             return Err(format!("{ENV_DRAIN_CLOSE_REASON} must not be empty").into());
@@ -484,6 +489,7 @@ pub struct BootConfig {
     pub(crate) max_pending_connects_error: Option<String>,
     /// Frame size limit in bytes
     pub max_frame_size: usize,
+    pub(crate) max_frame_size_error: Option<String>,
     /// Channel capacity between transport and runtime
     pub channel_capacity: usize,
     /// Provider-ack durability behavior for cloud-backed sync writes.
@@ -587,56 +593,6 @@ impl BootConfig {
     }
 }
 
-fn storage_memory_budget_bytes_from_env() -> (Option<usize>, Option<String>) {
-    let Ok(raw) = crate::process_env::var(ENV_STORAGE_MEMORY_BUDGET_BYTES) else {
-        return (None, None);
-    };
-    if raw.trim().is_empty() {
-        return (None, None);
-    }
-
-    match raw.parse::<usize>() {
-        Ok(0) => (
-            None,
-            Some(format!(
-                "{ENV_STORAGE_MEMORY_BUDGET_BYTES} must be greater than 0"
-            )),
-        ),
-        Ok(bytes) => (Some(bytes), None),
-        Err(_) => (
-            None,
-            Some(format!(
-                "{ENV_STORAGE_MEMORY_BUDGET_BYTES} must be an unsigned integer byte count"
-            )),
-        ),
-    }
-}
-
-fn storage_cloud_wal_recovery_memory_bytes_from_env() -> (Option<usize>, Option<String>) {
-    let Ok(raw) = crate::process_env::var(ENV_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES) else {
-        return (None, None);
-    };
-    if raw.trim().is_empty() {
-        return (None, None);
-    }
-
-    match raw.parse::<usize>() {
-        Ok(0) => (
-            None,
-            Some(format!(
-                "{ENV_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES} must be greater than 0"
-            )),
-        ),
-        Ok(bytes) => (Some(bytes), None),
-        Err(_) => (
-            None,
-            Some(format!(
-                "{ENV_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BYTES} must be an unsigned integer byte count"
-            )),
-        ),
-    }
-}
-
 fn storage_cpu_millicores_from_env() -> (Option<u32>, Option<String>) {
     let Ok(raw) = crate::process_env::var(ENV_STORAGE_CPU_MILLICORES) else {
         return (None, None);
@@ -681,14 +637,15 @@ fn route_families_from_env() -> Vec<u32> {
 }
 
 fn apply_storage_resource_tuning_from_env(config: &mut BootConfig) {
-    let (memory_budget_bytes, memory_budget_error) = storage_memory_budget_bytes_from_env();
-    let (cloud_wal_recovery_memory_bytes, cloud_wal_recovery_memory_error) =
-        storage_cloud_wal_recovery_memory_bytes_from_env();
+    let memory_budget = env::positive_mib_from_env(ENV_STORAGE_MEMORY_BUDGET_MIB);
+    let cloud_wal_recovery_memory =
+        env::positive_mib_from_env(ENV_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_MIB);
     let (cpu_millicores, cpu_error) = storage_cpu_millicores_from_env();
-    config.storage_memory_budget_bytes = memory_budget_bytes;
-    config.storage_memory_budget_error = memory_budget_error;
-    config.storage_cloud_wal_recovery_memory_bytes = cloud_wal_recovery_memory_bytes;
-    config.storage_cloud_wal_recovery_memory_error = cloud_wal_recovery_memory_error;
+    config.storage_memory_budget_bytes = memory_budget.as_ref().ok().copied().flatten();
+    config.storage_memory_budget_error = memory_budget.err();
+    config.storage_cloud_wal_recovery_memory_bytes =
+        cloud_wal_recovery_memory.as_ref().ok().copied().flatten();
+    config.storage_cloud_wal_recovery_memory_error = cloud_wal_recovery_memory.err();
     config.storage_cpu_millicores = cpu_millicores;
     config.storage_cpu_error = cpu_error;
 }
@@ -702,6 +659,7 @@ impl Default for BootConfig {
         let (max_connections, max_connections_error) = max_connections_from_env();
         let (max_pending_connects, max_pending_connects_error) =
             max_pending_connects_from_env(max_connections);
+        let (max_frame_size, max_frame_size_error) = max_frame_size_from_env();
         let bind_addr =
             crate::process_env::var("FITZ_BIND_ADDR").unwrap_or_else(|_| "0.0.0.0".to_string());
         let (metrics_bind_addr, metrics_port) = metrics_listener_from_env();
@@ -747,7 +705,8 @@ impl Default for BootConfig {
             max_connections_error,
             max_pending_connects,
             max_pending_connects_error,
-            max_frame_size: max_frame_size_from_env(),
+            max_frame_size,
+            max_frame_size_error,
             channel_capacity: 1000,
             cloud_durability: CloudDurabilityMode::from_env(),
             storage_memtable: StorageMemtableConfig::from_env(),

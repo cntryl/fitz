@@ -1,10 +1,11 @@
 use super::{
     DEFAULT_DRAIN_CLOSE_REASON, DEFAULT_DRAIN_GRACE_SECONDS, DEFAULT_KV_IDLE_TRANSACTION_TTL_SECS,
     DEFAULT_MAX_MESSAGE_BYTES, DEFAULT_QUEUE_LOSS_WINDOW_MS, DEFAULT_STORAGE_LEASE_TTL_SECS,
-    ENV_DRAIN_CLOSE_REASON, ENV_DRAIN_GRACE_SECONDS, ENV_KV_IDLE_TRANSACTION_TTL_SECS,
-    ENV_MAX_MESSAGE_BYTES, ENV_QUEUE_LOSS_WINDOW_MS, ENV_SCHEDULE_PRELOAD_TIMEOUT_SECS,
+    ENV_DRAIN_CLOSE_REASON, ENV_DRAIN_GRACE_SECS, ENV_KV_IDLE_TRANSACTION_TTL_SECS,
+    ENV_MAX_MESSAGE_KIB, ENV_QUEUE_LOSS_WINDOW_MS, ENV_SCHEDULE_PRELOAD_TIMEOUT_SECS,
     ENV_STORAGE_LEASE_TTL_SECS,
 };
+use fitz_core::utils::byte_size::ByteSizeUnit;
 
 pub(super) fn env_non_empty(key: &str) -> Option<String> {
     crate::process_env::var(key)
@@ -42,11 +43,10 @@ pub(super) fn env_bool(key: &str, default: bool) -> Result<bool, String> {
 }
 
 pub(super) fn drain_grace_seconds_from_env() -> (u64, Option<String>) {
-    positive_u64_from_env(
-        ENV_DRAIN_GRACE_SECONDS,
-        DEFAULT_DRAIN_GRACE_SECONDS,
-        "second count",
-    )
+    match optional_positive_integer_from_env(ENV_DRAIN_GRACE_SECS, u64::MAX) {
+        Ok(seconds) => (seconds.unwrap_or(DEFAULT_DRAIN_GRACE_SECONDS), None),
+        Err(error) => (0, Some(error)),
+    }
 }
 
 pub(super) fn queue_loss_window_ms_from_env() -> (u64, Option<String>) {
@@ -58,36 +58,44 @@ pub(super) fn queue_loss_window_ms_from_env() -> (u64, Option<String>) {
 }
 
 pub(super) fn queue_max_attempts_from_env() -> (Option<std::num::NonZeroU32>, Option<String>) {
-    optional_positive_u32_from_env(super::ENV_QUEUE_MAX_ATTEMPTS)
+    match optional_positive_integer_from_env(super::ENV_QUEUE_MAX_ATTEMPTS, u32::MAX) {
+        Ok(attempts) => (attempts.and_then(std::num::NonZeroU32::new), None),
+        Err(error) => (None, Some(error)),
+    }
 }
 
 pub(super) fn queue_retention_from_env() -> (
     crate::domains::queue::retention::QueueRetention,
     Option<String>,
 ) {
-    let (message, message_error) = optional_positive_u32_from_env("FITZ_QUEUE_MESSAGE_TTL");
-    let (dlq, dlq_error) = optional_positive_u32_from_env("FITZ_QUEUE_DLQ_TTL");
-    (
-        crate::domains::queue::retention::QueueRetention::from_days(message, dlq),
-        message_error.or(dlq_error),
-    )
+    let message = queue_retention_days("FITZ_QUEUE_MESSAGE_TTL_DAYS");
+    let dlq = queue_retention_days("FITZ_QUEUE_DLQ_TTL_DAYS");
+    let retention = crate::domains::queue::retention::QueueRetention::from_days(
+        message.as_ref().ok().copied().flatten(),
+        dlq.as_ref().ok().copied().flatten(),
+    );
+    (retention, message.err().or_else(|| dlq.err()))
 }
 
-fn optional_positive_u32_from_env(key: &str) -> (Option<std::num::NonZeroU32>, Option<String>) {
-    let invalid = || {
-        Some(format!(
-            "{key} must be an integer between 1 and {}",
-            u32::MAX
-        ))
-    };
-    let value = match crate::process_env::var(key) {
-        Ok(value) => value,
-        Err(std::env::VarError::NotPresent) => return (None, None),
-        Err(std::env::VarError::NotUnicode(_)) => return (None, invalid()),
-    };
-    match value.trim().parse::<std::num::NonZeroU32>() {
-        Ok(limit) => (Some(limit), None),
-        Err(_) => (None, invalid()),
+fn queue_retention_days(key: &str) -> Result<Option<std::num::NonZeroU32>, String> {
+    Ok(optional_positive_integer_from_env(key, u32::MAX)?.and_then(std::num::NonZeroU32::new))
+}
+
+fn optional_positive_integer_from_env<T>(key: &str, max: T) -> Result<Option<T>, String>
+where
+    T: Copy + From<u8> + Ord + std::fmt::Display + std::str::FromStr,
+{
+    let invalid = || format!("{key} must be an integer between 1 and {max}");
+    match crate::process_env::var(key) {
+        Ok(value) => value
+            .trim()
+            .parse::<T>()
+            .ok()
+            .filter(|value| (T::from(1)..=max).contains(value))
+            .map(Some)
+            .ok_or_else(invalid),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(invalid()),
     }
 }
 
@@ -107,25 +115,11 @@ fn positive_u64_from_env(key: &str, default: u64, unit_noun: &str) -> (u64, Opti
 }
 
 pub(super) fn kv_idle_transaction_ttl_seconds_from_env() -> (u64, Option<String>) {
-    let Some(value) = env_non_empty(ENV_KV_IDLE_TRANSACTION_TTL_SECS) else {
-        return (DEFAULT_KV_IDLE_TRANSACTION_TTL_SECS, None);
-    };
-
-    match value.parse::<u64>() {
-        Ok(0) => (
-            0,
-            Some(format!(
-                "{ENV_KV_IDLE_TRANSACTION_TTL_SECS} must be greater than 0"
-            )),
-        ),
-        Ok(seconds) => (seconds, None),
-        Err(_) => (
-            0,
-            Some(format!(
-                "{ENV_KV_IDLE_TRANSACTION_TTL_SECS} must be an unsigned integer second count"
-            )),
-        ),
-    }
+    positive_u64_from_env(
+        ENV_KV_IDLE_TRANSACTION_TTL_SECS,
+        DEFAULT_KV_IDLE_TRANSACTION_TTL_SECS,
+        "second count",
+    )
 }
 
 pub(super) fn schedule_preload_timeout_seconds_from_env() -> (u64, Option<String>) {
@@ -173,9 +167,13 @@ pub(super) fn max_pending_connects_from_env(max_connections: usize) -> (usize, O
     )
 }
 
-pub(super) fn max_frame_size_from_env() -> usize {
-    crate::process_env::var(ENV_MAX_MESSAGE_BYTES)
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(DEFAULT_MAX_MESSAGE_BYTES)
+pub(super) fn positive_mib_from_env(key: &str) -> Result<Option<usize>, String> {
+    ByteSizeUnit::Mib.read(key, crate::process_env::var, 1)
+}
+
+pub(super) fn max_frame_size_from_env() -> (usize, Option<String>) {
+    match ByteSizeUnit::Kib.read(ENV_MAX_MESSAGE_KIB, crate::process_env::var, 1) {
+        Ok(bytes) => (bytes.unwrap_or(DEFAULT_MAX_MESSAGE_BYTES), None),
+        Err(error) => (DEFAULT_MAX_MESSAGE_BYTES, Some(error)),
+    }
 }

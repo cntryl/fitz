@@ -15,7 +15,7 @@ checked before any limit is charged.
 | Stream | 10,000 by default (`FITZ_STREAM_MAX_SUBSCRIPTIONS_PER_SESSION`) | no separate cap | `2004` |
 
 Stream registrations are also charged against a broker-wide byte budget
-(`FITZ_STREAM_SUBSCRIPTION_BUDGET_BYTES`, 128 MiB by default). A rejection can
+(`FITZ_STREAM_SUBSCRIPTION_BUDGET_MIB`, 128 MiB by default). A rejection can
 come from either the per-session limit or the shared budget. See the
 [operator guide](operator-guide.md#stream-subscription-capacity) for the
 charge per registration.
@@ -36,8 +36,8 @@ These limits apply to registrations under Wire 3 capability 7.
 | Setting | Default | Large workload preset |
 | --- | --- | --- |
 | `FITZ_STREAM_MAX_READ_FILTERS_PER_SESSION` | 256 | 1,024 |
-| `FITZ_STREAM_READ_FILTER_BYTES_PER_SESSION` | 16 MiB (16777216) | 256 MiB (268435456) |
-| `FITZ_STREAM_READ_FILTER_BUDGET_BYTES` | 64 MiB (67108864) | 768 MiB (805306368) |
+| `FITZ_STREAM_READ_FILTER_BUDGET_PER_SESSION_MIB` | `16` | `256` |
+| `FITZ_STREAM_READ_FILTER_BUDGET_MIB` | `64` | `768` |
 
 Capacity is charged as encoded bytes, owned residual string bytes, 96 bytes
 per term, and 5,120 bytes per registration for indexes and a selector cache.
@@ -48,16 +48,18 @@ filters each at 64 bytes per exclusion. Provision memory for this budget
 alongside storage, transport, and subscriptions.
 
 `fitz_stream_read_filters` and `fitz_stream_read_filter_charged_bytes` expose
-current broker-wide use. The counters prefixed `fitz_stream_read_filter_`
-track registrations, reuse, limit rejections, and invalid references.
+current broker-wide use. For a dashboard in MiB, use
+`fitz_stream_read_filter_charged_bytes / 1048576`. The counters prefixed
+`fitz_stream_read_filter_` track registrations, reuse, limit rejections, and
+invalid references.
 
 To measure cold registration, warm reference reads, and legacy READ with the
 larger preset, run the release TCP benchmark:
 
 ```bash
 FITZ_STREAM_MAX_READ_FILTERS_PER_SESSION=1024 \
-FITZ_STREAM_READ_FILTER_BYTES_PER_SESSION=268435456 \
-FITZ_STREAM_READ_FILTER_BUDGET_BYTES=805306368 \
+FITZ_STREAM_READ_FILTER_BUDGET_PER_SESSION_MIB=256 \
+FITZ_STREAM_READ_FILTER_BUDGET_MIB=768 \
 cargo bench -p fitz-e2e --bench stream_read_filters
 ```
 
@@ -160,8 +162,8 @@ schedule matches fewer subscriptions.
 
 TCP and WebSocket count the frames that wait in the broker: incoming ones until
 their domain has taken them, and outgoing ones until they are written to the
-socket. `FITZ_MAX_MESSAGE_BYTES` (_m_ in the table) raises the limits when it is
-above 4 MiB. Nothing else configures them.
+socket. The configured wire message limit (_m_ in the table, set by
+`FITZ_MAX_MESSAGE_KIB`) raises the limits when it is above 4 MiB.
 
 | Who holds the frames | Limit | With a larger _m_ |
 | --- | --- | --- |
@@ -223,7 +225,7 @@ message that has arrived so far. The write buffer has a copy of the frames that
 are being written, up to one message and 64 KiB, and keeps its largest size until
 the connection ends. If all of the 1,000 connections send and receive messages of
 1 MiB, their buffers use about 2 GiB more. Only `FITZ_MAX_CONNECTIONS` and
-`FITZ_MAX_MESSAGE_BYTES` limit them.
+`FITZ_MAX_MESSAGE_KIB` limit them.
 
 Connections that never authenticate can hold 33 MiB of frames plus 8 KiB each,
 whatever they send, and `FITZ_MAX_PENDING_CONNECTS` limits their number.

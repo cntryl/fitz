@@ -43,7 +43,7 @@ impl ClaimOutage {
             return;
         }
         let advice = if failure.out_of_memory {
-            ". If this does not end, storage may need a larger FITZ_STORAGE_MEMORY_BUDGET_BYTES and a restart"
+            ". If this does not end, storage may need a larger FITZ_STORAGE_MEMORY_BUDGET_MIB and a restart"
         } else {
             ""
         };

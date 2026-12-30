@@ -514,7 +514,7 @@ fn build_midge_open_options(
         Some(bytes) => {
             info!(
                 memory_budget_bytes = bytes,
-                "Configuring Midge memory budget from FITZ_STORAGE_MEMORY_BUDGET_BYTES"
+                "Configuring explicit Midge memory budget"
             );
             open_options.memory_budget(cntryl_midge::MemoryBudget::Bytes(bytes))
         }
@@ -558,7 +558,7 @@ fn build_midge_open_options(
         Some(memtable_bytes) => {
             info!(
                 memtable_bytes = memtable_bytes,
-                "Configuring Midge memtable size from FITZ_STORAGE_MEMTABLE_BYTES"
+                "Configuring explicit Midge memtable size"
             );
             open_options.with_memtable_size_limit(memtable_bytes)
         }
