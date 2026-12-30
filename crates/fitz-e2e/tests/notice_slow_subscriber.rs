@@ -14,6 +14,8 @@ const PUBLISHES: u32 = 1_000;
 /// Enough 64 KiB messages to fill the socket buffers and the outbound byte
 /// budget of a session that does not read.
 const FILLERS: usize = 2_000;
+/// Not one of the numbered publishes.
+const MARKER: u32 = u32::MAX;
 
 async fn subscribe(server: &TestServer, route: &str) -> TestClient {
     let mut client = TestClient::new(server.tcp_addr).await.expect("connect");
@@ -33,6 +35,24 @@ async fn publish(publisher: &mut TestClient, route: &str, payload: &[u8]) {
         .expect("publish");
 }
 
+fn number(frame: &[u8]) -> u32 {
+    let payload = parse_notice_delivery(frame).expect("delivery").body;
+    u32::from_be_bytes(payload[..].try_into().expect("number"))
+}
+
+/// Wait until the family has handled the fillers. It delivers in publish order,
+/// and it may refuse any publish while they fill its backlog.
+async fn wait_for_backlog(publisher: &mut TestClient, healthy: &mut TestClient) {
+    for _ in 0..200 {
+        publish(publisher, HEALTHY, &MARKER.to_be_bytes()).await;
+        if let Ok(frame) = healthy.recv_frame(100).await {
+            assert_eq!(number(&frame), MARKER);
+            return;
+        }
+    }
+    panic!("the family did not catch up");
+}
+
 #[tokio::test]
 async fn should_deliver_to_a_reading_subscriber_while_another_session_stops_reading() {
     // Arrange
@@ -44,6 +64,7 @@ async fn should_deliver_to_a_reading_subscriber_while_another_session_stops_read
     for _ in 0..FILLERS {
         publish(&mut publisher, STALLED, &large).await;
     }
+    wait_for_backlog(&mut publisher, &mut healthy).await;
     let last = PUBLISHES - 1;
     let reader = tokio::spawn(async move {
         let mut received = Vec::new();
@@ -51,8 +72,11 @@ async fn should_deliver_to_a_reading_subscriber_while_another_session_stops_read
             let Ok(frame) = healthy.recv_frame(20_000).await else {
                 break;
             };
-            let payload = parse_notice_delivery(&frame).expect("delivery").body;
-            received.push(u32::from_be_bytes(payload[..].try_into().expect("number")));
+            // Markers sent while the backlog was full can arrive late.
+            let number = number(&frame);
+            if number != MARKER {
+                received.push(number);
+            }
         }
         received
     });

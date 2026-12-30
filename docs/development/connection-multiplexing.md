@@ -67,6 +67,19 @@ was 4.715 ms. The proposed targets are less than 100 ms for those probes,
 at least 80% of the eight-connection save rate on one connection and no
 more than a 10% throughput regression on fast storage.
 
+The candidate was measured again at `b3cfe0c5`, which bounds pending frames and
+drains received ones at disconnect. Medians, without errors:
+
+| Transport | Delay (ms) | Saves/s, 1 conn. | Saves/s, 8 | 1 as % of 8 |
+| --- | ---: | ---: | ---: | ---: |
+| TCP | 0 | 18,812.49 | 16,285.20 | 115.5% |
+| WebSocket | 0 | 18,453.73 | 14,778.40 | 124.9% |
+| TCP | 200 | 20.02 | 16.81 | 119.1% |
+| WebSocket | 200 | 18.23 | 17.15 | 106.3% |
+
+With 200 ms of delay, the highest p95 across READ and GET samples was 6.899 ms.
+The tables below are from `c217b72c`.
+
 ### Multiplexed latency
 
 Each cell shows p50 / p95 / p99 in microseconds.
