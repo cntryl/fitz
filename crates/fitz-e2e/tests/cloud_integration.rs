@@ -22,11 +22,9 @@ async fn request(client: &mut TestClient, frame: &[u8], expected: u16) -> Vec<u8
 ///
 /// An existing Azure container cannot become versioned, so Azure gets a new one.
 async fn use_versioned_namespace(provider: &mut cntryl_midge::CloudProviderConfig) {
-    let sqrzl = Sqrzl {
-        endpoint: std::env::var("FITZ_STORAGE_ENDPOINT").expect("emulator endpoint"),
-        access_key: "admin".to_string(),
-        secret_key: "sqrzl-secret".to_string(),
-    };
+    let sqrzl = Sqrzl::with_default_credentials(
+        std::env::var("FITZ_STORAGE_ENDPOINT").expect("emulator endpoint"),
+    );
     if matches!(provider, cntryl_midge::CloudProviderConfig::AzureBlob(_)) {
         *provider = cntryl_midge::CloudProviderConfig::azure_blob_shared_key(
             &sqrzl.access_key,

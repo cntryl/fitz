@@ -11,6 +11,21 @@ pub struct Sqrzl {
     pub secret_key: String,
 }
 
+impl Sqrzl {
+    /// The emulator at `endpoint` with the credentials that the broker uses.
+    #[must_use]
+    pub fn with_default_credentials(endpoint: String) -> Self {
+        use crate::boot::runtime::{
+            DEFAULT_SQRZL_EMULATOR_ACCESS_KEY, DEFAULT_SQRZL_EMULATOR_SECRET_KEY,
+        };
+        Self {
+            endpoint,
+            access_key: DEFAULT_SQRZL_EMULATOR_ACCESS_KEY.to_string(),
+            secret_key: DEFAULT_SQRZL_EMULATOR_SECRET_KEY.to_string(),
+        }
+    }
+}
+
 /// Create the bucket or container that `provider` names, with object versioning.
 ///
 /// Midge refuses table storage without immutable object versions. An Azure
