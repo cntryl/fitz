@@ -230,6 +230,25 @@ async fn should_discard_unstarted_commits_on_websocket_disconnect() {
     server.shutdown().await.unwrap();
 }
 
+#[tokio::test]
+async fn should_not_gate_a_commit_to_another_store() {
+    // Arrange
+    let server = TestServer::start().await.unwrap();
+    let store = Arc::new(StreamStore::new(fitz_e2e::testkit::create_test_db()));
+    let mut actor = make_stream_actor(store, "test", "events", "elsewhere");
+    actor.begin_append_session(10, 100, None).unwrap();
+    append_for_owner(&mut actor, 10, 100, 0, Bytes::from_static(b"other"));
+    let gate = server.block_next_stream_commit().unwrap();
+
+    // Act
+    commit_for_owner(&mut actor, 10, 100);
+
+    // Assert
+    assert_eq!(gate.transactions(), 0);
+    drop(gate);
+    server.shutdown().await.unwrap();
+}
+
 #[cfg(feature = "recovery-qualification")]
 mod cloud {
     use super::*;

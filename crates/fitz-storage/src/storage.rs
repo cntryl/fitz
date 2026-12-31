@@ -35,6 +35,12 @@ impl FitzStorageEngine {
         Self { inner }
     }
 
+    /// Whether this handle uses the given engine.
+    #[must_use]
+    pub fn uses(&self, engine: &std::sync::Weak<cntryl_midge::Engine>) -> bool {
+        std::ptr::eq(Arc::as_ptr(&self.inner), engine.as_ptr())
+    }
+
     ///
     /// # Errors
     /// Returns an error if Midge cannot enumerate the provisioned families.

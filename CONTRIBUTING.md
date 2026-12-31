@@ -45,6 +45,7 @@ cargo run --locked -p fitz --bin fitz
 cargo build --locked -p fitz --release --bin fitz --bin fitz-mcp-stdio
 cargo test --locked --workspace
 cargo test --locked -p fitz-queue
+cargo test --locked -p fitz-e2e --features recovery-qualification --test stream_e2e
 cargo test --locked -p fitz-e2e --features benchkit,stress-soak --test queue_drain_latency_artifacts --test queue_pressure_accounting --test queue_pacing --test queue_pressure_envelopes
 ```
 

@@ -335,7 +335,7 @@ impl StreamStore {
         let committed = Self::commit_storage_transaction(txn, write_options);
         #[cfg(feature = "test-support")]
         if committed.is_ok() {
-            crate::testkit::persistence::applied(started);
+            crate::testkit::persistence::applied(&self.db, started);
         }
         #[cfg(feature = "benchkit")]
         crate::commit_timing::after_sync(timing, &self.db, family);
