@@ -491,7 +491,7 @@ impl StreamStore {
     ///
     /// Returns an error if activation, watermark loading, storage scanning,
     /// page decoding, discriminator loading, or route construction fails.
-    #[allow(clippy::too_many_lines)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn read_global(
         &self,
         family: u64,

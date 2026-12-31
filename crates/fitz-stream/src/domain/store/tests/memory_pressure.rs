@@ -1,6 +1,6 @@
 //! Stream behavior while Midge rejects writes for temporary memory pressure.
 //!
-//! Midge reports this pressure as `WriteStall("Memory budget exceeded for CF N")`
+//! Midge reports this pressure as `WriteStall("write stalled for CF N due to ...")`
 //! before it submits the transaction, so a rejected write never took effect.
 
 use super::super::write_admission::{inject_commit_outcomes, override_admission_budget};
@@ -81,7 +81,9 @@ impl PressureEngine {
 }
 
 fn memory_rejection() -> cntryl_midge::MidgeError {
-    cntryl_midge::MidgeError::WriteStall("Memory budget exceeded for CF 1".to_string())
+    cntryl_midge::MidgeError::WriteStall(
+        "write stalled for CF 1 due to memtable memory pressure".to_string(),
+    )
 }
 
 fn l0_rejection() -> cntryl_midge::MidgeError {

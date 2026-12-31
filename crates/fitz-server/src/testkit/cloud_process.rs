@@ -1,5 +1,8 @@
 //! External resource-capped broker lifecycle and disposable S3 evidence helpers.
 //! Only compiled for the opt-in recovery driver; not a production API.
+pub mod backlog;
+
+use cntryl_midge::CloudObjectLayout;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
@@ -22,8 +25,7 @@ fn command(program: &str, args: &[&str]) -> Vec<u8> {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Snapshot {
-    pub serialized_catalog_bytes: u64,
-    pub catalog_bytes: u64,
+    pub wal_history_bytes: u64,
     pub remote_wal_bytes: u64,
     pub remote_wal_objects: usize,
     pub sst_objects: usize,
@@ -49,75 +51,7 @@ impl Campaign {
         &self.prefix
     }
 
-    #[cfg(feature = "recovery-qualification")]
-    #[must_use]
-    pub fn location(&self) -> cntryl_midge::CloudStorageLocation {
-        cntryl_midge::CloudStorageLocation::new(
-            cntryl_midge::CloudProviderConfig::s3_compatible_static(
-                &self.bucket,
-                &self.endpoint,
-                "admin",
-                "easy-peasy",
-            ),
-            self.prefix.clone(),
-        )
-    }
-
-    #[cfg(feature = "recovery-qualification")]
-    /// Read and retain an object from the disposable provider.
-    ///
-    /// # Panics
-    /// Panics if the CLI request, temporary file, or local read fails.
-    #[must_use]
-    pub fn download_object(&self, key: &str) -> Vec<u8> {
-        let file = tempfile::NamedTempFile::new().unwrap();
-        self.aws(&[
-            "s3api",
-            "get-object",
-            "--bucket",
-            &self.bucket,
-            "--key",
-            &format!("{}{key}", self.prefix),
-            file.path().to_str().unwrap(),
-        ]);
-        std::fs::read(file.path()).unwrap()
-    }
-
-    #[cfg(feature = "recovery-qualification")]
-    /// Publish an offline fixture object to the disposable provider.
-    ///
-    /// # Panics
-    /// Panics if the temporary file or CLI upload fails.
-    pub fn upload_object(&self, key: &str, bytes: &[u8]) {
-        let file = tempfile::NamedTempFile::new().unwrap();
-        std::fs::write(file.path(), bytes).unwrap();
-        self.aws(&[
-            "s3api",
-            "put-object",
-            "--bucket",
-            &self.bucket,
-            "--key",
-            &format!("{}{key}", self.prefix),
-            "--body",
-            file.path().to_str().unwrap(),
-        ]);
-    }
-
-    /// Upload an offline fixture using the CLI's bounded concurrent transfers.
-    ///
-    /// # Panics
-    /// Panics if the directory path is not Unicode or a CLI transfer fails.
-    pub fn upload_directory(&self, directory: &std::path::Path) {
-        self.aws(&[
-            "s3",
-            "sync",
-            directory.to_str().unwrap(),
-            &format!("s3://{}/{}", self.bucket, self.prefix),
-            "--only-show-errors",
-        ]);
-    }
-
-    /// Create an isolated provider bucket and evidence directory.
+    /// Create an isolated, versioned provider bucket and evidence directory.
     ///
     /// # Panics
     /// Panics on missing configuration, a non-loopback endpoint, or setup failure.
@@ -141,6 +75,15 @@ impl Campaign {
             id,
         };
         campaign.aws(&["s3api", "create-bucket", "--bucket", &campaign.bucket]);
+        // Midge selects each SST by its immutable object version.
+        campaign.aws(&[
+            "s3api",
+            "put-bucket-versioning",
+            "--bucket",
+            &campaign.bucket,
+            "--versioning-configuration",
+            "Status=Enabled",
+        ]);
         campaign
     }
 
@@ -171,26 +114,15 @@ impl Campaign {
         result.stdout
     }
 
-    /// Save and decode catalog authority alongside the remote object inventory.
+    /// Save and summarize the current remote object inventory.
+    ///
+    /// Midge deletes retired objects after it publishes the root without them,
+    /// so the inventory can briefly include WAL that recovery no longer needs.
     ///
     /// # Panics
-    /// Panics if inventory, catalog decoding, or evidence persistence fails.
+    /// Panics if inventory, key decoding, or evidence persistence fails.
+    #[must_use]
     pub fn snapshot(&self, phase: &str) -> Snapshot {
-        let catalog_path = self.directory.join(format!("{phase}-catalog.json"));
-        self.aws(&[
-            "s3api",
-            "get-object",
-            "--bucket",
-            &self.bucket,
-            "--key",
-            &format!("{}wal/publication-catalog.v1.json", self.prefix),
-            catalog_path.to_str().unwrap(),
-        ]);
-        let catalog = cntryl_midge::__internal::wal::catalog::WalPublicationCatalog::decode(
-            &std::fs::read(&catalog_path).unwrap(),
-        )
-        .unwrap();
-        let segments = catalog.entries();
         let listing = self.aws(&[
             "s3api",
             "list-objects-v2",
@@ -211,36 +143,31 @@ impl Campaign {
             .as_array()
             .expect("nonempty cloud store");
         let mut snapshot = Snapshot {
-            serialized_catalog_bytes: std::fs::metadata(&catalog_path).unwrap().len(),
-            catalog_bytes: segments
-                .iter()
-                .map(cntryl_midge::__internal::wal::catalog::CatalogEntry::size_bytes)
-                .sum(),
+            wal_history_bytes: 0,
             remote_wal_bytes: 0,
             remote_wal_objects: 0,
             sst_objects: 0,
-            segment_ids: segments
-                .iter()
-                .map(cntryl_midge::__internal::wal::catalog::CatalogEntry::id)
-                .collect(),
+            segment_ids: Vec::new(),
         };
-        snapshot.segment_ids.sort_unstable();
         for object in objects {
             let key = object["Key"].as_str().unwrap();
-            let extension = std::path::Path::new(key)
-                .extension()
-                .and_then(|value| value.to_str());
-            if extension == Some("wal") {
-                snapshot.remote_wal_bytes += object["Size"].as_u64().unwrap();
+            let key = key.strip_prefix(&self.prefix).expect("campaign prefix");
+            let size = object["Size"].as_u64().unwrap();
+            if let Some(segment) = key.strip_prefix(CloudObjectLayout::WAL_PREFIX) {
+                let (id, _digest) = segment.split_once('-').expect("WAL segment key");
+                snapshot.segment_ids.push(id.parse().unwrap());
+                snapshot.remote_wal_bytes += size;
                 snapshot.remote_wal_objects += 1;
-            }
-            if extension == Some("sst") {
+            } else if key.starts_with(CloudObjectLayout::HISTORY_PREFIX) {
+                snapshot.wal_history_bytes += size;
+            } else if key.starts_with(CloudObjectLayout::SST_PREFIX) {
                 snapshot.sst_objects += 1;
             }
         }
+        snapshot.segment_ids.sort_unstable();
         println!(
-            "S3 {phase}: catalog_bytes={}, remote_wal_bytes={}, WAL objects={}, SSTs={}",
-            snapshot.catalog_bytes,
+            "S3 {phase}: wal_history_bytes={}, remote_wal_bytes={}, WAL objects={}, SSTs={}",
+            snapshot.wal_history_bytes,
             snapshot.remote_wal_bytes,
             snapshot.remote_wal_objects,
             snapshot.sst_objects

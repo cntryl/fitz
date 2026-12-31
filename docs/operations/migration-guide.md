@@ -5,6 +5,27 @@ earlier are in the [guide for older releases](migration-guide-older.md).
 Before deploying a version with the renamed broker environment keys, update
 your deployment using the [configuration migration table](../user-guides/vars.md#migrating-renamed-settings).
 
+## Midge 0.12.0 needs new storage (breaking)
+
+The release after Fitz 0.6.1 uses Midge 0.12.0, which opens only database
+FORMAT 12. It refuses a database, cache or backup of an earlier version with
+`Compatibility error` and does not change it. There is no migration and no
+rollback of a FORMAT 12 database to an older broker.
+
+- **Local storage:** set `FITZ_STORAGE_PATH` to a new, empty directory.
+- **Cloud storage:** use a new, empty prefix and a new, empty cache. An
+  S3-compatible bucket or an Azure account must have object versioning enabled
+  before the first start.
+- **Planned cloud handoff:** give each replacement a new, empty cache.
+- **Rollback:** keep the old storage and run the old broker on it. Data written
+  since the switch stays in the new storage.
+- **Buffered cloud commits** now wait for the sync of the local log, so the
+  speed of the cache disk affects them.
+
+See the [Midge migration guide](https://github.com/cntryl/midge/blob/v0.12.0/docs/operations/migration-guide.md#0120-hard-break).
+
+## Upgrading from 0.5.4 to 0.6.0
+
 For **0.5.4 to 0.6.0**, review the changes below through
 [Admin search](#admin-search-matches-route-prefixes). Before switching binaries,
 stop writers, shut the broker down cleanly and keep a verified backup. If the

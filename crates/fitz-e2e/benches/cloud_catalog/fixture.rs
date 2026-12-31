@@ -1,19 +1,13 @@
-//! Supported-format history with many small segments and a bounded logical state.
-use cntryl_midge::__internal::wal::{
-    catalog::{CatalogEntry, WalPublicationCatalog},
-    segment::SegmentBuilder,
-    WalOpKind, WalRecord,
-};
-use cntryl_midge::{Engine, MemoryBudget, OpenOptions, TransactionMode, WriteOptions};
+//! A long WAL history of small segments with a bounded logical state.
+use cntryl_stress::ProgressHandle;
 use fitz::utils::storage_key::{self, DomainKeyspace};
-use fitz_e2e::testkit::cloud_process::Campaign;
+use fitz_e2e::testkit::cloud_process::{backlog::BacklogWriter, Campaign};
 use serde::Serialize;
-use std::time::Duration;
 
 pub(super) const ROUTE: &str = "kv://test/catalog/state";
 pub(super) const KEYS: u32 = 32;
-// The logged decode request was 139,236,128 = 16 * encoded catalog + 4,096.
-pub(super) const INCIDENT_CATALOG_BYTES: u64 = 8_702_002;
+/// One page of WAL history. A longer history links several pages.
+pub(super) const HISTORY_PAGE_BYTES: u64 = 64 * 1024;
 
 pub(super) fn key(slot: u32) -> Vec<u8> {
     let mut encoder = storage_key::domain_marker_encoder("test", DomainKeyspace::Kv, 1, 16);
@@ -36,76 +30,29 @@ pub(super) fn expected(records: u32, slot: u32) -> Vec<u8> {
 #[derive(Serialize)]
 pub(super) struct Fixture {
     pub segments: u32,
-    pub serialized_catalog_bytes: u64,
+    pub wal_history_bytes: u64,
     pub wal_bytes: u64,
     pub logical_keys: u32,
 }
 
-pub(super) fn publish(campaign: &Campaign, segments: u32) -> Fixture {
+pub(super) fn publish(campaign: &Campaign, segments: u32, progress: &ProgressHandle) -> Fixture {
     assert!(segments >= KEYS && segments.is_multiple_of(KEYS));
-    let cache = tempfile::tempdir().unwrap();
-    let mut engine = Engine::open(
-        OpenOptions::cloud(cache.path(), campaign.location())
-            .memory_budget(MemoryBudget::Bytes(256 * 1024 * 1024))
-            .lease_ttl(Duration::from_secs(59))
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
-    let cf = engine.create_column_family("tenant_default").unwrap();
-    assert_eq!(cf.id(), 1);
-    let mut tx = engine
-        .begin_tx(cf.id(), TransactionMode::ReadWrite)
-        .unwrap();
-    tx.put(key(u32::MAX), b"seed".to_vec(), None).unwrap();
-    tx.commit(WriteOptions::cloud_strict()).unwrap();
-    engine.flush_cf(&cf).unwrap();
-    engine.shutdown(Duration::from_secs(30)).unwrap();
-    drop(engine);
-
-    // Fixture publication happens offline, with no active writer. It changes
-    // neither engine limits nor the broker's normal rotation/flush settings.
-    let mut catalog =
-        WalPublicationCatalog::decode(&campaign.download_object("wal/publication-catalog.v1.json"))
-            .unwrap();
-    let epoch = catalog.fencing_epoch();
-    let first_id = catalog.next_segment_id();
-    let first_sequence = catalog.seq_floor().max(catalog.head().last_seq) + 1;
-    let mut previous = catalog.head();
-    let files = tempfile::tempdir().unwrap();
-    let mut entries = Vec::with_capacity(usize::try_from(segments).unwrap());
-    let mut wal_bytes = 0;
+    let mut writer = BacklogWriter::start(env!("CARGO_BIN_EXE_wal_backlog_writer"), campaign);
+    // Each strict commit seals one segment.
     for index in 0..segments {
-        let sequence = first_sequence + u64::from(index);
-        let mut record = WalRecord::new(
-            WalOpKind::Put,
-            key(index % KEYS).into(),
-            Some(value(index).into()),
-            sequence,
-        );
-        record.cf_id = cf.id();
-        let (bytes, link) = SegmentBuilder::new(first_id + u64::from(index), epoch, previous)
-            .first_seq(sequence)
-            .record(&record)
-            .seal();
-        let entry = CatalogEntry::from_sealed_bytes(&bytes).unwrap();
-        let path = files.path().join(entry.object_key());
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, &bytes).unwrap();
-        wal_bytes += u64::try_from(bytes.len()).unwrap();
-        entries.push(entry);
-        previous = link;
+        writer.commit(&[(key(index % KEYS), value(index))]);
+        if index.is_multiple_of(128) {
+            progress.advance();
+        }
     }
-    catalog.append(epoch, &entries).unwrap();
-    let encoded = catalog.encode().unwrap();
-    // Upload every immutable segment before installing either authority copy.
-    campaign.upload_directory(files.path());
-    campaign.upload_object("wal/publication-catalog.v1.json", &encoded);
-    campaign.upload_object("wal/publication-catalog.v1.mirror.json", &encoded);
+    let published = campaign.snapshot("published");
+    assert_eq!(published.sst_objects, 0, "the rows are in WAL only");
+    assert!(published.remote_wal_objects >= usize::try_from(segments).unwrap());
+    writer.crash();
     Fixture {
         segments,
-        serialized_catalog_bytes: u64::try_from(encoded.len()).unwrap(),
-        wal_bytes,
+        wal_history_bytes: published.wal_history_bytes,
+        wal_bytes: published.remote_wal_bytes,
         logical_keys: KEYS,
     }
 }

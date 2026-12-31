@@ -399,9 +399,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge"
-version = "0.11.10"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a0dfb44702e951ada9930c5087c272fa93e09e1972d5218c86f541d1ac9d3ad"
+checksum = "87a3b18a3ef15fddca10c83d17f71a6cebf6d8acdf2088a96da1cb005edb1cca"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -430,9 +430,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-core"
-version = "0.11.10"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4881b4caf69c7c33e10321067618ba864c5cd4c0541e28b44dafe2533c9603c3"
+checksum = "e3512c68069b8982ab8f8e5c58abf55e2d57b88b0c80d91cb99f80165025db31"
 dependencies = [
  "bytes",
  "crc32c",
@@ -450,9 +450,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-durability"
-version = "0.11.10"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc8602966376fa712c3745b80229ae6860aaa9d2be0c902e3e758741ef42feb3"
+checksum = "dcfc5119ca14dd63ad89bfdd8e88d88ccfc22b39c922d508f41d569be1faf6e1"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -468,24 +468,21 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "tempfile",
  "time",
  "tracing",
  "uuid",
- "xxhash-rust",
 ]
 
 [[package]]
 name = "cntryl-midge-storage"
-version = "0.11.10"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "335d4f0bb529afef8bfe419027d5b40cdaff10e56dab52c380fcc0433e8f7175"
+checksum = "b6dd55fa0ca9a7a59bd25e54350853f175d9c7be10d03bee4116ee0324de1ece"
 dependencies = [
  "base64 0.23.1",
  "bytes",
  "cntryl-midge-core",
  "crc32c",
- "crossbeam",
  "hex",
  "hmac",
  "libc",
@@ -510,9 +507,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-table"
-version = "0.11.10"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65eb9ce3be74f098e1ebb658a7b2d3323475baec5e210ed420f279e2a6f3acbb"
+checksum = "6baf293e1facb7652a00b3fe76012e5eb228096f288e045287a5156ae3f933e3"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -524,7 +521,6 @@ dependencies = [
  "rand 0.10.5",
  "serde",
  "tracing",
- "uuid",
  "xxhash-rust",
 ]
 

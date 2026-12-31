@@ -10,14 +10,17 @@ pub fn is_l0_admission_rejection(error: &cntryl_midge::MidgeError, family: u32) 
         if detail.starts_with(&format!("column family {family} has no free L0 slot (")))
 }
 
-/// Whether Midge rejected a write for memory pressure before WAL submission.
+/// Whether Midge rejected a write for passing pressure before WAL submission.
 ///
-/// The first wording reports pressure seen by the family's previous write. The
-/// second reports flushed memtables that readers still hold.
+/// The first wording reports pressure that the family's previous write left
+/// behind. Memory is the usual cause, but Midge can name others, or none when it
+/// got no answer. The second reports flushed memtables that readers still hold.
 #[must_use]
 pub fn is_memory_admission_rejection(error: &cntryl_midge::MidgeError, family: u32) -> bool {
     matches!(error, cntryl_midge::MidgeError::WriteStall(detail)
-        if *detail == format!("Memory budget exceeded for CF {family}")
+        if detail
+            .strip_prefix(&format!("write stalled for CF {family}"))
+            .is_some_and(|causes| causes.is_empty() || causes.starts_with(" due to "))
             || detail == "memtable memory is held by retired generations")
 }
 
@@ -100,6 +103,27 @@ mod tests {
         // Assert
         assert!(is_memory_admission_rejection(&rejection, 1), "{rejection}");
         assert!(!is_memory_admission_rejection(&rejection, 2));
+    }
+
+    #[test]
+    fn should_match_ingest_stalls_of_the_exact_family_only() {
+        // Arrange
+        let stall = |detail: &str| cntryl_midge::MidgeError::WriteStall(detail.to_string());
+        let own = [
+            stall("write stalled for CF 1"),
+            stall("write stalled for CF 1 due to memtable memory pressure, no free L0 slot"),
+        ];
+        let other = stall("write stalled for CF 10 due to memtable memory pressure");
+
+        // Act
+        let own_matched = own
+            .iter()
+            .all(|error| is_memory_admission_rejection(error, 1));
+        let other_matched = is_memory_admission_rejection(&other, 1);
+
+        // Assert
+        assert!(own_matched);
+        assert!(!other_matched);
     }
 
     #[test]

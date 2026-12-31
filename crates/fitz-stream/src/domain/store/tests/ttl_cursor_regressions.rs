@@ -144,7 +144,7 @@ fn should_not_regress_realm_read_cursor_past_expired_records_before_from_offset(
 #[test]
 fn should_not_regress_resource_read_cursor_past_expired_records_before_from_offset() {
     // Arrange
-    // `StreamActor::read_with_filter` short-circuits reads at or past its live
+    // `StreamActor::read` short-circuits reads at or past its live
     // next-offset, but the admin surface calls `read_resource_with_filter`
     // straight through with a caller-supplied offset.
     let db = create_test_engine_with_cfs(vec![1]);

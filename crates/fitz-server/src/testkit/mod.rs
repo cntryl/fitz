@@ -14,6 +14,7 @@ pub mod golden;
 pub mod midge;
 pub mod notice;
 pub mod operator_seed;
+pub mod sqrzl;
 pub mod stream;
 pub mod transport;
 

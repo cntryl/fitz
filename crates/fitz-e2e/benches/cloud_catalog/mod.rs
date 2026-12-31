@@ -13,18 +13,18 @@ use serde_json::{json, Value};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::time::{Duration, Instant};
 
-const STAGES: [u32; 3] = [1_024, 8_192, 32_768];
+const STAGES: [u32; 3] = [256, 1_024, 2_048];
 const WINDOW: Duration = Duration::from_mins(20);
 
 fn stages() -> Result<Vec<u32>, StressError> {
     match std::env::var("FITZ_CATALOG_SEGMENTS") {
         Ok(raw) => {
-            let segments = raw.parse::<u32>().map_err(|_| {
-                StressError::new("FITZ_CATALOG_SEGMENTS must be 1024, 8192 or 32768")
-            })?;
+            let segments = raw
+                .parse::<u32>()
+                .map_err(|_| StressError::new("FITZ_CATALOG_SEGMENTS must be 256, 1024 or 2048"))?;
             if !STAGES.contains(&segments) {
                 return Err(StressError::new(
-                    "FITZ_CATALOG_SEGMENTS must be 1024, 8192 or 32768",
+                    "FITZ_CATALOG_SEGMENTS must be 256, 1024 or 2048",
                 ));
             }
             Ok(vec![segments])
@@ -41,13 +41,9 @@ fn configure(ctx: &mut StressContext) {
     ctx.parameter("swap_bytes", 0);
     ctx.parameter("readiness_deadline_seconds", 180);
     ctx.parameter("campaign_deadline_seconds", WINDOW.as_secs());
-    ctx.parameter("incident_catalog_bytes", fixture::INCIDENT_CATALOG_BYTES);
     ctx.metadata("target_class", "stress_characterization");
     ctx.metadata("durability_scope", "cloud_strict_kv_fresh_cache_recovery");
-    ctx.metadata(
-        "fixture_scope",
-        "offline_supported_format_many_small_segments",
-    );
+    ctx.metadata("fixture_scope", "killed_writer_many_small_segments");
     ctx.metadata(
         "elapsed_scope",
         "startup, exact reads, strict commit, crash, cold recovery; excludes fixture upload",
@@ -64,7 +60,6 @@ pub(super) fn run(ctx: &mut StressContext) -> StressResult {
         let campaign = Campaign::new(&format!("catalog-{segments}"));
         let mut report = json!({
             "status": "preparing", "segments": segments,
-            "incident_catalog_bytes": fixture::INCIDENT_CATALOG_BYTES,
             "driver_head": git(&["rev-parse", "HEAD"]),
             "driver_changes": git(&["status", "--porcelain=v1"]),
             "runtime_image": std::env::var("FITZ_TEST_IMAGE").ok(),
@@ -74,11 +69,11 @@ pub(super) fn run(ctx: &mut StressContext) -> StressResult {
         progress.advance();
         let mut measured = None;
         let result = catch_unwind(AssertUnwindSafe(|| {
-            let prepared = fixture::publish(&campaign, segments);
+            let prepared = fixture::publish(&campaign, segments, &progress);
             if segments == *STAGES.last().unwrap() {
                 assert!(
-                    prepared.serialized_catalog_bytes >= fixture::INCIDENT_CATALOG_BYTES,
-                    "largest stage must reach the incident's encoded catalog size"
+                    prepared.wal_history_bytes > 2 * fixture::HISTORY_PAGE_BYTES,
+                    "largest stage must link several history pages"
                 );
             }
             report["fixture"] = serde_json::to_value(&prepared).unwrap();
@@ -119,10 +114,10 @@ pub(super) fn run(ctx: &mut StressContext) -> StressResult {
                 .validation_errors(failed),
         );
         ctx.parameter("catalog_segments", segments);
-        if let Some(bytes) = report["fixture"]["serialized_catalog_bytes"].as_u64() {
+        if let Some(bytes) = report["fixture"]["wal_history_bytes"].as_u64() {
             #[allow(clippy::cast_precision_loss)]
             ctx.record_observation(
-                "serialized_catalog_bytes",
+                "wal_history_bytes",
                 bytes as f64,
                 ObservationUnit::Bytes,
                 ObservationDirection::Informational,

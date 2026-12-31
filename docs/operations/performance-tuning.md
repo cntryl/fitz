@@ -20,7 +20,7 @@ Measure memory and CPU usage before tightening a budget. A tight memory ceiling
 can trigger earlier write or read backpressure and is not a throughput guarantee.
 
 All route families share the memory for writes that are not flushed yet. Midge
-rejects a commit with `Memory budget exceeded for CF N` while that memory is
+rejects a commit with `write stalled for CF N` while that memory is
 full, and `N` is the route family. Stream waits up to 30 seconds for a flush and
 then answers `Stream storage admission remained stalled for its 30-second budget
 in route family N`. If that error recurs, flushing does not keep up with the
@@ -44,7 +44,7 @@ filled the space available to them. Compaction still uses a fifth of the
 storage budget, up to 256 MiB.
 
 Long keys and many files increase the space needed. If the reservation does
-not fit, storage can refuse writes with `Memory budget exceeded for CF N`,
+not fit, storage can refuse writes with `write stalled for CF N`,
 `column family N has no free L0 slot` or `pending memtable growth requires`.
 KV, Queue, Stream and Schedule share the engine. If writes stay blocked and
 the log reports a reservation larger than the available pool, raise
@@ -118,12 +118,13 @@ Both 0.11.8 runs reloaded all 1,000 schedules with no pending claims. At
 The number of overlapping files varies, so check more than one restart
 before choosing a smaller budget.
 
-A separate 8 MiB test rewrote 48 schedules with long routes and 30,000-byte
+A separate 8 MiB test with Midge 0.11.8 rewrote 48 schedules with long routes and 30,000-byte
 payloads across 17 files. The full scan ran out of memory for decoded keys.
 The smaller pages loaded all 48 schedules. After startup updated the overdue
 fire times, the next shutdown exceeded 30 seconds because the metadata
-needed more than the entire maintenance pool. Use the recommended budget
-for cloud storage. See [Midge issue 1408](https://github.com/cntryl/midge/issues/1408).
+needed more than the entire maintenance pool. With Midge 0.12.0 the same
+schedules do not load at 20 MiB or less, and load at 24 MiB. Use the recommended
+budget for cloud storage. See [Midge issue 1408](https://github.com/cntryl/midge/issues/1408).
 
 ## Measuring changes
 

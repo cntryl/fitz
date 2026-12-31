@@ -122,7 +122,15 @@ async fn should_refuse_to_start_when_the_write_ahead_log_is_missing() {
     let path = directory.path().join("fitz-local");
     let store = init(&config(&path)).await.expect("open store");
     shutdown_store(store);
-    std::fs::remove_dir_all(path.join("wal")).expect("lose the write-ahead log");
+    let segments: Vec<_> = std::fs::read_dir(&path)
+        .expect("read the database directory")
+        .map(|entry| entry.expect("directory entry"))
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("WAL-"))
+        .collect();
+    assert!(!segments.is_empty(), "the database has a write-ahead log");
+    for segment in segments {
+        std::fs::remove_file(segment.path()).expect("lose the write-ahead log");
+    }
 
     // Act
     let refusal = init(&config(&path))
@@ -132,5 +140,5 @@ async fn should_refuse_to_start_when_the_write_ahead_log_is_missing() {
 
     // Assert
     let refusal = refusal.expect("a start without the log");
-    assert!(refusal.contains("wal"), "{refusal}");
+    assert!(refusal.contains("WAL"), "{refusal}");
 }

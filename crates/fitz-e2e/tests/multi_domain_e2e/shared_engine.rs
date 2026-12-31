@@ -65,7 +65,7 @@ fn should_keep_stream_usable_after_fast_queue_sst_publication() {
     store.flush_family(1).unwrap();
     // Complete SST publication before probing the Stream write path.
     engine.flush_cf(&family).unwrap();
-    assert!(std::fs::read_dir(directory.path().join("sst"))
+    assert!(std::fs::read_dir(directory.path())
         .unwrap()
         .any(|entry| entry
             .unwrap()

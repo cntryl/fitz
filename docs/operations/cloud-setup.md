@@ -64,7 +64,8 @@ Use only the keys required by the selected provider. `FITZ_STORAGE_BUCKET` and `
 For an AWS S3 deployment, see
 [S3 backup and point-in-time recovery](operations-runbook.md#s3-backup-and-point-in-time-recovery)
 for backup configuration, restore verification, and broker cutover.
-Enable S3 bucket versioning before first use, retain noncurrent versions for
+Object versioning is required for S3-compatible and Azure storage. Enable it
+before first use, because Midge selects each table file by its version. Retain noncurrent versions for
 the backup and recovery window, and use AWS Backup for timestamped
 whole-bucket recovery points. Versioning protects replaced and deleted Midge
 objects but does not by itself provide a consistent database-wide recovery
@@ -89,11 +90,9 @@ and give each broker its own persistent local cache volume. The generic
 `compose.cloud.yml` profile remains available for compatibility and supports
 provider selection through `FITZ_SQRZL_PROVIDER`.
 
-The S3 profile reaches readiness with the current `sqrzl-emulator` image. The
-same image currently renders missing Azure Blob and GCS objects as HTTP 500
-instead of provider-compatible not-found responses. Midge checks for absent
-lease and metadata objects during first-start recovery, so `compose.azure.yml`
-and `compose.gcs.yml` restart until that upstream emulator behavior is fixed.
+The GCS profile reaches readiness as it is. The emulator creates the namespaces
+of the S3 and Azure profiles without object versioning, so their brokers exit
+with `enable object versioning on its bucket or container` until you enable it.
 Do not substitute the S3 provider in those profiles; that would test different
 provider semantics.
 
@@ -147,7 +146,7 @@ state still fails startup. Repair may repeat after another crash.
 ## Operations Checklist
 
 1. Set `FITZ_ROUTE_FAMILIES=1,2,...` as a contiguous allowlist before startup.
-2. Give each broker process its own `FITZ_STORAGE_CACHE_PATH`.
+2. Give each broker process its own `FITZ_STORAGE_CACHE_PATH`. It must be new and empty for each planned handoff replacement.
 3. Use a stable `FITZ_STORAGE_PREFIX` per environment, such as `dev`, `staging`, or `prod`.
 4. Configure provider namespace, endpoint, region, and credentials outside the image.
 5. Configure `/livez`, `/targetz`, `/startupz`, `/healthz`, and `/readyz` on the HTTP listener, plus `FITZ_METRICS_BIND_ADDR:FITZ_METRICS_PORT/metrics` for Prometheus before customer traffic.

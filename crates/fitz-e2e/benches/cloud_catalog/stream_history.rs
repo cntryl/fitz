@@ -16,7 +16,10 @@ use std::time::{Duration, Instant};
 
 const TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
 const WAL_LIMIT: u64 = 128 * 1024 * 1024;
-const CATALOG_LIMIT: u64 = 1024 * 1024;
+/// Midge flushes the oldest families once the history has four pages.
+const HISTORY_LIMIT: u64 = 4 * super::fixture::HISTORY_PAGE_BYTES;
+/// The format allows no more than 14 pages.
+const GROWTH_HISTORY_LIMIT: u64 = 14 * super::fixture::HISTORY_PAGE_BYTES;
 const WINDOW: Duration = Duration::from_hours(1);
 
 pub(crate) fn run(ctx: &mut StressContext) -> StressResult {
@@ -31,11 +34,8 @@ pub(crate) fn run(ctx: &mut StressContext) -> StressResult {
     ctx.parameter("events_per_stream", io::EVENTS);
     ctx.parameter("event_bytes", io::BODY_BYTES);
     ctx.parameter("post_load_wal_limit_bytes", WAL_LIMIT);
-    ctx.parameter("catalog_json_limit_bytes", CATALOG_LIMIT);
-    ctx.parameter(
-        "growth_catalog_limit_bytes",
-        super::fixture::INCIDENT_CATALOG_BYTES,
-    );
+    ctx.parameter("history_limit_bytes", HISTORY_LIMIT);
+    ctx.parameter("growth_history_limit_bytes", GROWTH_HISTORY_LIMIT);
     ctx.parameter("campaign_deadline_seconds", WINDOW.as_secs());
     ctx.metadata(
         "fixture_scope",
@@ -101,7 +101,7 @@ async fn seed(
     let original = campaign.snapshot("stream-first-commit");
     assert!(
         !original.segment_ids.is_empty(),
-        "need catalog-authorized history to prove later automatic retirement"
+        "need published history to prove later automatic retirement"
     );
     report["original"] = serde_json::to_value(&original).unwrap();
     report["growth_samples"] = json!([]);
@@ -115,7 +115,7 @@ async fn seed(
             () = &mut seed => break,
             _ = tick.tick() => {
                 let sample = campaign.snapshot(&format!("stream-growing-{}", accepted.load(Ordering::Acquire)));
-                assert!(sample.serialized_catalog_bytes < super::fixture::INCIDENT_CATALOG_BYTES, "catalog reached incident size during live writes: {} bytes", sample.serialized_catalog_bytes);
+                assert!(sample.wal_history_bytes < GROWTH_HISTORY_LIMIT, "WAL history reached the format limit during live writes: {} bytes", sample.wal_history_bytes);
                 report["growth_samples"].as_array_mut().unwrap().push(serde_json::to_value(sample).unwrap());
                 report["accepted_sync_events"] = json!(accepted.load(Ordering::Acquire));
                 campaign.report(report);
@@ -139,7 +139,7 @@ async fn retire(campaign: &Campaign, original: &Snapshot, broker: &Broker) -> Sn
             .iter()
             .all(|id| !sample.segment_ids.contains(id))
             && sample.remote_wal_bytes <= WAL_LIMIT
-            && sample.serialized_catalog_bytes <= CATALOG_LIMIT
+            && sample.wal_history_bytes <= HISTORY_LIMIT
             && sample.sst_objects > 0
         {
             return sample;
