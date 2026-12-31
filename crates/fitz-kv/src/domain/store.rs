@@ -189,6 +189,21 @@ impl KvTransaction {
             .map_err(|error| KvStore::map_error(&error))
     }
 
+    /// Read `keys` from this transaction's snapshot, in order. Keys that share
+    /// stored data share the reads for it. All values are in memory at once, so
+    /// the caller bounds how many it asks for.
+    pub(crate) fn batch_get(&self, keys: &[&[u8]]) -> Result<Vec<Option<Bytes>>, KvError> {
+        #[cfg(test)]
+        if let Some(observer) = &self.store.get_observer {
+            for _ in keys {
+                observer();
+            }
+        }
+        self.inner
+            .batch_get(keys)
+            .map_err(|error| KvStore::map_error(&error))
+    }
+
     // The three operations below remember a write only after storage has staged
     // it. Midge stages each one entirely or not at all, even when moving earlier
     // writes to disk fails, so a refused one must leave no trace here either.

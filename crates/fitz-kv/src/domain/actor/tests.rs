@@ -9,6 +9,7 @@ pub(super) fn test_actor() -> KvActor {
 mod commit_persistence;
 mod conflict_and_error_paths;
 mod get_batch;
+mod get_batch_groups;
 mod inventory;
 mod inventory_double_count;
 mod lifecycle;
