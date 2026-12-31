@@ -30,6 +30,9 @@ static TEST_SERVER_SEMAPHORE: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::
 static AUTH_JWT_TEST_CACHE: Once = Once::new();
 
 const STORE_SHUTDOWN_RELEASE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Cloud storage uploads its last writes before it stops, which takes over a
+/// second. The broker itself allows 30 seconds.
+const STORE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 const STORE_SHUTDOWN_RELEASE_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 fn test_server_semaphore() -> &'static Arc<tokio::sync::Semaphore> {
@@ -965,9 +968,7 @@ impl TestServer {
         drop(permit);
         let mut store = wait_for_exclusive_store(store).await?;
         store
-            .shutdown(crate::testkit::scaled_test_timeout(
-                STORE_SHUTDOWN_RELEASE_TIMEOUT,
-            ))
+            .shutdown(crate::testkit::scaled_test_timeout(STORE_SHUTDOWN_TIMEOUT))
             .map_err(|error| format!("Midge shutdown failed: {error}"))?;
         Ok(())
     }

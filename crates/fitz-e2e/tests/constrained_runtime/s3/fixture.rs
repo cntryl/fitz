@@ -1,5 +1,5 @@
-//! An offline, catalog-authorized fixture using the pinned engine's codecs.
-//! Construct outside the broker cap; recover using the ordinary runtime image.
+//! A WAL backlog that a real writer leaves when it is killed.
+//! Write outside the broker cap; recover using the ordinary runtime image.
 use super::{
     support::{Broker, Campaign},
     workload, CAMPAIGN_LIMIT, MIB,
@@ -7,17 +7,15 @@ use super::{
 use crate::fixtures::transport::{
     build_kv_begin, build_kv_get, build_kv_rollback, extract_kv_value, parse_kv_tx_id,
 };
-use cntryl_midge::__internal::wal::{
-    catalog::{CatalogEntry, WalPublicationCatalog},
-    segment::SegmentBuilder,
-    WalOpKind, WalRecord,
-};
-use cntryl_midge::{Engine, MemoryBudget, OpenOptions, TransactionMode, WriteOptions};
+use cntryl_midge::{Engine, OpenOptions, TransactionMode};
 use fitz::utils::storage_key::{self, DomainKeyspace};
+use fitz_e2e::testkit::cloud_process::backlog::BacklogWriter;
 use serde_json::json;
 use std::time::Duration;
 
 const RECORDS: u32 = 40_960;
+/// 16 MiB of values for each commit, and so for each WAL segment.
+const COMMIT_RECORDS: u32 = 1_024;
 const ROUTE: &str = "kv://test/s3/large";
 
 fn scoped_key(index: u32) -> Vec<u8> {
@@ -29,67 +27,31 @@ fn scoped_key(index: u32) -> Vec<u8> {
     key
 }
 
+/// Leave `records` rows in unflushed WAL and return the size of their values.
 pub(super) fn publish(campaign: &Campaign, records: u32) -> u64 {
-    let cache = tempfile::tempdir().unwrap();
-    let options = OpenOptions::cloud(cache.path(), campaign.location())
-        .memory_budget(MemoryBudget::Bytes(256 * 1024 * 1024))
-        .lease_ttl(Duration::from_secs(59))
-        .build()
-        .unwrap();
-    let mut engine = Engine::open(options).unwrap();
-    let cf = engine.create_column_family("tenant_default").unwrap();
-    assert_eq!(cf.id(), 1);
-    let mut tx = engine
-        .begin_tx(cf.id(), TransactionMode::ReadWrite)
-        .unwrap();
-    tx.put(scoped_key(u32::MAX), b"seed".to_vec(), None)
-        .unwrap();
-    tx.commit(WriteOptions::cloud_strict()).unwrap();
-    engine.flush_cf(&cf).unwrap();
-    engine.shutdown(Duration::from_secs(30)).unwrap();
-    drop(engine);
-
-    // No writer runs while this immutable synthetic fixture is published.
-    let mut catalog =
-        WalPublicationCatalog::decode(&campaign.download_object("wal/publication-catalog.v1.json"))
-            .unwrap();
-    let epoch = catalog.fencing_epoch();
-    let mut segment_id = catalog.next_segment_id();
-    let mut sequence = catalog.seq_floor().max(catalog.head().last_seq) + 1;
-    let mut builder = SegmentBuilder::new(segment_id, epoch, catalog.head()).first_seq(sequence);
-    let mut actual_bytes = 0;
-    for index in 0..records {
-        let mut record = WalRecord::new(
-            WalOpKind::Put,
-            scoped_key(index).into(),
-            Some(workload::body(index).into()),
-            sequence,
-        );
-        record.cf_id = cf.id();
-        builder = builder.record(&record);
-        sequence += 1;
-        if builder.body_len() >= 16 * 1024 * 1024 || index + 1 == records {
-            let (bytes, link) = builder.seal();
-            let entry = CatalogEntry::from_sealed_bytes(&bytes).unwrap();
-            campaign.upload_object(&entry.object_key(), &bytes);
-            catalog.append(epoch, &[entry]).unwrap();
-            actual_bytes += u64::try_from(bytes.len()).unwrap();
-            segment_id += 1;
-            builder = SegmentBuilder::new(segment_id, epoch, link).first_seq(sequence);
-        }
+    let mut writer = BacklogWriter::start(env!("CARGO_BIN_EXE_wal_backlog_writer"), campaign);
+    let mut value_bytes = 0;
+    for first in (0..records).step_by(usize::try_from(COMMIT_RECORDS).unwrap()) {
+        let rows: Vec<_> = (first..records.min(first + COMMIT_RECORDS))
+            .map(|index| (scoped_key(index), workload::body(index)))
+            .collect();
+        writer.commit(&rows);
+        value_bytes += rows
+            .iter()
+            .map(|(_, value)| u64::try_from(value.len()).unwrap())
+            .sum::<u64>();
     }
-    let bytes = catalog.encode().unwrap();
-    campaign.upload_object("wal/publication-catalog.v1.json", &bytes);
-    campaign.upload_object("wal/publication-catalog.v1.mirror.json", &bytes);
-    actual_bytes
+    writer.crash();
+    value_bytes
 }
 
 #[test]
-fn should_recover_catalog_authorized_fixture_with_current_midge_format() {
+fn should_recover_the_backlog_of_a_killed_writer_from_an_empty_cache() {
     // Arrange
     let campaign = Campaign::new("fixture-format");
     let published_bytes = publish(&campaign, 32);
     let snapshot = campaign.snapshot("published");
+    assert_eq!(snapshot.sst_objects, 0, "the rows are in WAL only");
     let cache = tempfile::tempdir().unwrap();
 
     // Act
@@ -107,7 +69,7 @@ fn should_recover_catalog_authorized_fixture_with_current_midge_format() {
     engine.shutdown(Duration::from_secs(30)).unwrap();
 
     // Assert
-    assert!(snapshot.catalog_bytes >= published_bytes);
+    assert!(snapshot.remote_wal_bytes >= published_bytes);
     assert_eq!(values.len(), 32);
     for (index, value) in (0..32).zip(values) {
         assert_eq!(value.as_ref(), workload::body(index));
@@ -149,13 +111,14 @@ async fn recover() -> serde_json::Value {
     let wal_bytes = publish(&campaign, RECORDS);
     let backlog = campaign.snapshot("large-backlog");
     assert!(wal_bytes > 512 * MIB);
-    assert!(backlog.catalog_bytes >= wal_bytes);
+    assert!(backlog.remote_wal_bytes >= wal_bytes);
+    assert_eq!(backlog.sst_objects, 0, "the rows are in WAL only");
     let mut broker = Broker::start(&campaign);
     let ready_seconds = broker.ready().await;
     verify(&broker, RECORDS).await;
     super::super::smoke(broker.address(), &format!("large-{}", campaign.id)).await;
     let after = super::super::inspect_container(&broker.name);
-    let report = json!({ "synthetic_offline_wal": true, "wal_bytes": wal_bytes,
+    let report = json!({ "killed_writer_wal": true, "wal_bytes": wal_bytes,
         "exact_kv_values_verified": RECORDS, "ready_seconds": ready_seconds,
         "backlog": backlog, "after": after });
     campaign.report(&report);

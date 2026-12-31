@@ -3,7 +3,7 @@ use super::*;
 use crate::domain::actor::recovery_store::QueueStore;
 
 pub(super) fn local_engine(path: &std::path::Path) -> Arc<cntryl_midge::Engine> {
-    local_engine_with_ttl(path, Duration::from_secs(1))
+    local_engine_with_ttl(path, Duration::from_secs(10))
 }
 
 fn local_engine_with_ttl(path: &std::path::Path, ttl: Duration) -> Arc<cntryl_midge::Engine> {

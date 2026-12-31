@@ -60,7 +60,7 @@ async fn should_reject_legacy_store_without_changing_persisted_data() {
 
     // Assert
     assert!(
-        error.contains("unsupported on-disk format version 8"),
+        error.contains("Compatibility error") && error.contains("FORMAT 12"),
         "{error}"
     );
     for (relative_path, contents) in LEGACY_FILES {

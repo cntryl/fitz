@@ -3,6 +3,7 @@ mod fixtures;
 mod readback;
 
 use fitz::boot::runtime::StorageMode;
+use fitz_e2e::testkit::sqrzl::{ensure_sqrzl_namespace, Sqrzl};
 use fixtures::transport::*;
 
 const KV: &str = "kv://test/cloud/state";
@@ -17,12 +18,34 @@ async fn request(client: &mut TestClient, frame: &[u8], expected: u16) -> Vec<u8
     payload
 }
 
+/// Point the configured emulator provider at a versioned namespace.
+///
+/// An existing Azure container cannot become versioned, so Azure gets a new one.
+async fn use_versioned_namespace(provider: &mut cntryl_midge::CloudProviderConfig) {
+    let sqrzl = Sqrzl::with_default_credentials(
+        std::env::var("FITZ_STORAGE_ENDPOINT").expect("emulator endpoint"),
+    );
+    if matches!(provider, cntryl_midge::CloudProviderConfig::AzureBlob(_)) {
+        *provider = cntryl_midge::CloudProviderConfig::azure_blob_shared_key(
+            &sqrzl.access_key,
+            format!("fitz-{}", uuid::Uuid::new_v4()),
+            &sqrzl.secret_key,
+        )
+        .with_endpoint(&sqrzl.endpoint)
+        .expect("Azure Blob supports endpoint overrides");
+    }
+    ensure_sqrzl_namespace(&sqrzl, provider)
+        .await
+        .expect("versioned emulator namespace");
+}
+
 #[tokio::test]
 async fn should_recover_committed_domain_data_from_cloud_with_a_fresh_cache() {
     // Arrange
     let StorageMode::CloudBacked(mut config) = StorageMode::from_env() else {
         panic!("cloud integration requires valid cloud storage configuration");
     };
+    use_versioned_namespace(&mut config.provider_config).await;
     let cache = tempfile::tempdir().unwrap();
     config.local_cache_path = cache.path().to_string_lossy().into_owned();
     config.prefix = Some(format!("integration/{}/", uuid::Uuid::new_v4()));

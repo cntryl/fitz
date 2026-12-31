@@ -8,8 +8,8 @@ use fitz_core::runtime::routing::RouteFamily;
 
 use super::protocol::{
     CommitSessionResponse, GetMetadataResponse, IngestMetadata, PeekResponse, ReadResponse,
-    StreamClientError, StreamClientErrorKind, StreamDiscriminator, StreamFilterSet,
-    StreamWriteMode, ERR_BATCH_TOO_LARGE, ERR_EMPTY_BATCH, MAX_EVENT_SIZE,
+    StreamClientError, StreamClientErrorKind, StreamDiscriminator, StreamWriteMode,
+    ERR_BATCH_TOO_LARGE, ERR_EMPTY_BATCH, MAX_EVENT_SIZE,
 };
 use super::store::write_admission::commit_outcome_is_unknown;
 use super::store::{
@@ -575,25 +575,7 @@ impl StreamActor {
         limit: u64,
         max_bytes: Option<usize>,
     ) -> Result<ReadResponse, String> {
-        self.read_with_filter(from_offset, limit, max_bytes, None)
-    }
-
-    /// # Errors
-    ///
-    /// Returns an error when the underlying durable read fails.
-    pub fn read_with_filter(
-        &self,
-        from_offset: u64,
-        limit: u64,
-        max_bytes: Option<usize>,
-        filter: Option<&StreamFilterSet>,
-    ) -> Result<ReadResponse, String> {
-        self.read_with_predicate(
-            from_offset,
-            limit,
-            max_bytes,
-            filter.map(ReadPredicate::Inline),
-        )
+        self.read_with_predicate(from_offset, limit, max_bytes, None)
     }
 
     pub(super) fn read_with_predicate(

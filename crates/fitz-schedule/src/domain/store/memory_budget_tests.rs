@@ -66,11 +66,11 @@ fn store_schedules(
 #[test]
 fn should_reload_the_latest_schedules_at_the_write_budget_after_overlapping_flushes() {
     // Arrange
-    const BUDGET: usize = 8 * 1024 * 1024;
+    const BUDGET: usize = 32 * 1024 * 1024;
     const GENERATIONS: u64 = 17;
     let directory = tempfile::tempdir().expect("create Midge directory");
-    // Keep all 17 files overlapping. The full scan exceeds the read pool,
-    // but the same snapshot fits when read in smaller parts.
+    // Keep all 17 files overlapping. A scan holds a cursor in each of them, and
+    // with keys this long the cursors alone need more than 20 MiB of budget.
     let routes = store_schedules(open(directory.path(), BUDGET), 48, 30_000, GENERATIONS);
     let store = ScheduleStore::new(open(directory.path(), BUDGET));
 
@@ -91,7 +91,13 @@ fn should_reload_the_latest_schedules_at_the_write_budget_after_overlapping_flus
 fn should_name_the_memory_setting_when_the_stored_schedules_do_not_fit() {
     // Arrange
     let directory = tempfile::tempdir().expect("create Midge directory");
-    store_schedules(open(directory.path(), 256 * 1024 * 1024), 500, 64 * 1024, 1);
+    // One payload is larger than all the memory for reads.
+    store_schedules(
+        open(directory.path(), 256 * 1024 * 1024),
+        1,
+        4 * 1024 * 1024,
+        1,
+    );
     let store = ScheduleStore::new(open(directory.path(), 4 * 1024 * 1024));
 
     // Act

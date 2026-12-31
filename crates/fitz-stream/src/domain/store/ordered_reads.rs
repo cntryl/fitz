@@ -444,7 +444,7 @@ impl StreamStore {
     /// Returns an error if layout activation, realm watermark loading,
     /// storage transaction creation, page scanning, page decoding, or
     /// discriminator loading fails.
-    #[allow(clippy::too_many_lines)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn read_realm_with_filter(
         &self,
         family: u64,

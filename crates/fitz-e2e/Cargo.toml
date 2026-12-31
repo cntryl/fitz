@@ -53,6 +53,12 @@ recovery-qualification = ["fitz/recovery-qualification"]
 [lib]
 bench = false
 
+[[bin]]
+name = "wal_backlog_writer"
+bench = false
+test = false
+required-features = ["recovery-qualification"]
+
 [[test]]
 name = "cloud_integration"
 required-features = ["cloud-integration"]

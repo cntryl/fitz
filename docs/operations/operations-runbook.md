@@ -322,7 +322,7 @@ for the database storage requirements.
 S3 versioning does not require stopping Fitz once versioning is enabled and
 has propagated. Midge is designed to use provider object version identity
 where needed and can tolerate object replacement. Do not disable versioning
-because it also protects WAL catalog and writer-authority objects from
+because Midge needs the versions of its table files, and it also protects WAL history and writer-authority objects from
 accidental deletion or lifecycle mistakes.
 
 ### Configure backup
@@ -332,7 +332,7 @@ accidental deletion or lifecycle mistakes.
    versioning behavior before starting Fitz. There is no Fitz-specific writer
    pause after versioning is operational.
 2. Apply lifecycle rules only to noncurrent versions. Keep all current Midge
-   objects, including the WAL catalog, SST/WAL objects, and writer lease or
+   objects, including the roots, manifests, WAL history, SST/WAL objects, and writer lease or
    authority markers. Retain noncurrent versions long enough to cover the AWS
    Backup and recovery window; a practical starting point is seven days.
    Retention can depend on WAL churn and backup cadence; monitor Midge object
@@ -352,19 +352,19 @@ Use one of these recovery methods deliberately:
 
 | Method | Use | Limitation |
 | --- | --- | --- |
-| Restore an object version manually | Revert an accidental single-object overwrite or delete during an incident. | It does not select a consistent database-wide recovery point and can mix catalog, WAL, SST, and authority state. |
+| Restore an object version manually | Revert an accidental single-object overwrite or delete during an incident. | It does not select a consistent database-wide recovery point and can mix manifest, WAL, SST, and authority state. |
 | AWS Backup continuous recovery point | Select a UTC timestamp within the continuous window for database point-in-time recovery. | AWS may have approximately 15 minutes of lag at the newest edge and continuous backup may fall back to snapshots. |
 | AWS Backup daily or dated snapshot | Reproduce a named recovery point for longer-retention rollback or disaster recovery. | A failed or delayed snapshot may leave the latest usable point more than one day old. |
 | Cross-account or cross-Region AWS Backup copy | Recover to a separate account or Region. | Continuous recovery points can become dated snapshots after copy. Verify the exact recovery boundary. |
 
 For a Fitz database, do not choose object versions independently by bucket
 listing or restore only the latest versions into the live bucket. That can
-produce an inconsistent WAL/catalog/SST set. Prefer AWS Backup restoring the
+produce an inconsistent WAL/manifest/SST set. Prefer AWS Backup restoring the
 whole bucket into a new, empty, versioned bucket. This also keeps the original
 bucket and live writer isolated.
 
 S3 native object versions can still be useful for diagnosis or narrowly scoped
-damage. If an operator restores a lease or catalog object manually, stop Fitz,
+damage. If an operator restores a lease or manifest object manually, stop Fitz,
 restore the matching versions of the required database objects, validate the
 bucket as an isolated recovery, and start with an empty local cache. Do not
 restore individual versions into the production bucket while Midge is running.

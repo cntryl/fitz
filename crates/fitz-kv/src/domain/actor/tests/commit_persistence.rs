@@ -12,7 +12,7 @@ fn commit_with_policy(policy: CommitPersistence) -> (u64, u64, Vec<cntryl_midge:
         cntryl_midge::Engine::open(
             cntryl_midge::OpenOptions::local(directory.path())
                 .background_compaction(false)
-                .lease_ttl(Duration::from_secs(1))
+                .lease_ttl(Duration::from_secs(10))
                 .build()
                 .unwrap(),
         )

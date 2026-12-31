@@ -48,7 +48,9 @@ const FAULTS: [Fault; 7] = [
     Fault {
         name: "no memory",
         before: |context, commits| {
-            let error = MidgeError::WriteStall("Memory budget exceeded for CF 1".into());
+            let error = MidgeError::WriteStall(
+                "write stalled for CF 1 due to memtable memory pressure".into(),
+            );
             fail_a_commit_after(context, commits, error);
         },
         after: |_| {},
