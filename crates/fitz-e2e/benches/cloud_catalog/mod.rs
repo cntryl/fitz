@@ -72,7 +72,7 @@ pub(super) fn run(ctx: &mut StressContext) -> StressResult {
             let prepared = fixture::publish(&campaign, segments, &progress);
             if segments == *STAGES.last().unwrap() {
                 assert!(
-                    prepared.wal_history_bytes > 2 * fixture::HISTORY_PAGE_BYTES,
+                    prepared.largest_history_page_bytes >= fixture::FULL_HISTORY_PAGE_BYTES,
                     "largest stage must link several history pages"
                 );
             }
@@ -114,10 +114,10 @@ pub(super) fn run(ctx: &mut StressContext) -> StressResult {
                 .validation_errors(failed),
         );
         ctx.parameter("catalog_segments", segments);
-        if let Some(bytes) = report["fixture"]["wal_history_bytes"].as_u64() {
+        if let Some(bytes) = report["fixture"]["largest_history_page_bytes"].as_u64() {
             #[allow(clippy::cast_precision_loss)]
             ctx.record_observation(
-                "wal_history_bytes",
+                "largest_history_page_bytes",
                 bytes as f64,
                 ObservationUnit::Bytes,
                 ObservationDirection::Informational,

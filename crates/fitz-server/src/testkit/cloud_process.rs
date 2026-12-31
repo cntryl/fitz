@@ -25,7 +25,8 @@ fn command(program: &str, args: &[&str]) -> Vec<u8> {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Snapshot {
-    pub wal_history_bytes: u64,
+    /// Replaced pages can stay listed, so their sum says nothing.
+    pub largest_history_page_bytes: u64,
     pub remote_wal_bytes: u64,
     pub remote_wal_objects: usize,
     pub sst_objects: usize,
@@ -143,7 +144,7 @@ impl Campaign {
             .as_array()
             .expect("nonempty cloud store");
         let mut snapshot = Snapshot {
-            wal_history_bytes: 0,
+            largest_history_page_bytes: 0,
             remote_wal_bytes: 0,
             remote_wal_objects: 0,
             sst_objects: 0,
@@ -159,15 +160,15 @@ impl Campaign {
                 snapshot.remote_wal_bytes += size;
                 snapshot.remote_wal_objects += 1;
             } else if key.starts_with(CloudObjectLayout::HISTORY_PREFIX) {
-                snapshot.wal_history_bytes += size;
+                snapshot.largest_history_page_bytes = snapshot.largest_history_page_bytes.max(size);
             } else if key.starts_with(CloudObjectLayout::SST_PREFIX) {
                 snapshot.sst_objects += 1;
             }
         }
         snapshot.segment_ids.sort_unstable();
         println!(
-            "S3 {phase}: wal_history_bytes={}, remote_wal_bytes={}, WAL objects={}, SSTs={}",
-            snapshot.wal_history_bytes,
+            "S3 {phase}: largest_history_page_bytes={}, remote_wal_bytes={}, WAL objects={}, SSTs={}",
+            snapshot.largest_history_page_bytes,
             snapshot.remote_wal_bytes,
             snapshot.remote_wal_objects,
             snapshot.sst_objects

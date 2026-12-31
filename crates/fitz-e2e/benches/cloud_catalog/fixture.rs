@@ -6,8 +6,9 @@ use serde::Serialize;
 
 pub(super) const ROUTE: &str = "kv://test/catalog/state";
 pub(super) const KEYS: u32 = 32;
-/// One page of WAL history. A longer history links several pages.
-pub(super) const HISTORY_PAGE_BYTES: u64 = 64 * 1024;
+/// A page of WAL history holds 64 KiB. One this large is full, so the history
+/// links several pages.
+pub(super) const FULL_HISTORY_PAGE_BYTES: u64 = 63 * 1024;
 
 pub(super) fn key(slot: u32) -> Vec<u8> {
     let mut encoder = storage_key::domain_marker_encoder("test", DomainKeyspace::Kv, 1, 16);
@@ -30,7 +31,7 @@ pub(super) fn expected(records: u32, slot: u32) -> Vec<u8> {
 #[derive(Serialize)]
 pub(super) struct Fixture {
     pub segments: u32,
-    pub wal_history_bytes: u64,
+    pub largest_history_page_bytes: u64,
     pub wal_bytes: u64,
     pub logical_keys: u32,
 }
@@ -51,7 +52,7 @@ pub(super) fn publish(campaign: &Campaign, segments: u32, progress: &ProgressHan
     writer.crash();
     Fixture {
         segments,
-        wal_history_bytes: published.wal_history_bytes,
+        largest_history_page_bytes: published.largest_history_page_bytes,
         wal_bytes: published.remote_wal_bytes,
         logical_keys: KEYS,
     }
