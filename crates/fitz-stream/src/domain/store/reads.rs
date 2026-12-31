@@ -1,3 +1,4 @@
+use super::payload_read_ahead::{PayloadReadAhead, Plane, ReadRoom};
 use super::read_support::{
     begin_read_tx, bounded_fragment_rows, bounded_posting_rows, broad_scope_fragment_rows,
     hydrate_realm_locator, load_global_locator_header, locator_is_dropped, resolve_blob_payload,
@@ -543,6 +544,7 @@ impl StreamStore {
         let mut previous_fragment_end = None;
         let now_epoch_ms = self.now_epoch_ms();
         let mut cutoffs = super::drop_scope::ReadCutoffCache::default();
+        let mut payloads = PayloadReadAhead::new(Plane::Global, now_epoch_ms, &rows);
         'pages: for (key, value) in rows {
             let first = decode_realm_offset_from_key(&key)?;
             let page = CompactGlobalPageValue::try_decode(&value)?;
@@ -577,7 +579,11 @@ impl StreamStore {
                     has_more = true;
                     break 'pages;
                 }
-                resolve_blob_payload(&txn, &mut record.body, &mut record.metadata)?;
+                payloads.room = ReadRoom {
+                    items: item_limit - items.len(),
+                    bytes: byte_limit.saturating_sub(bytes_read),
+                };
+                payloads.resolve(&txn, &mut record.body, &mut record.metadata)?;
                 let route = fitz_core::runtime::routing::Route::new(format!(
                     "stream://{}/{}/{}",
                     record.realm, record.area, record.resource

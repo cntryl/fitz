@@ -71,6 +71,7 @@ mod memory_pressure;
 mod model_based;
 mod offsets_and_reads;
 mod overflow_and_recovery;
+mod payload_read_ahead;
 mod power_loss;
 mod single_event_sync;
 mod trace_contexts;
