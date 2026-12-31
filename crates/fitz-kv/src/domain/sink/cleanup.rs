@@ -4,6 +4,7 @@
 //! owned by [`fitz_core::runtime::SessionScoped`]; this file only releases state,
 //! also when the family itself stops or fails.
 
+use super::deferral::KvDeferredRequests;
 use super::state::{KvFamilyRuntime, KvFamilyState};
 use fitz_core::runtime::{CleanedUpSessions, SessionScoped};
 
@@ -46,7 +47,10 @@ impl KvFamilyRuntime<'_> {
     /// another request. Its transactions would otherwise keep storage memory
     /// that all families share, and its parked commits would stay unanswered.
     pub(super) fn abandon(&mut self) {
+        self.end_cloud_commits();
         self.abort_parked_commits();
+        // Each of them answers its client when it is dropped.
+        self.core.deferred_requests = KvDeferredRequests::default();
         let sessions: Vec<u64> = self.core.actors.keys().copied().collect();
         for session_id in sessions {
             self.release_session_resources(session_id);
@@ -66,6 +70,8 @@ impl KvFamilyRuntime<'_> {
 
 impl Drop for KvFamilyState {
     fn drop(&mut self) {
-        KvFamilyRuntime { core: self }.abort_parked_commits();
+        let mut runtime = KvFamilyRuntime { core: self };
+        runtime.end_cloud_commits();
+        runtime.abort_parked_commits();
     }
 }

@@ -26,12 +26,20 @@ impl KvFamilyRuntime<'_> {
             .get_mut(&session_id)
             .map_or_default(KvActor::take_inventory_repairs);
         for (column_family, scope) in repairs {
-            self.counter_inc(crate::domain::metrics::METRIC_INVENTORY_UPDATE_FAILURES_TOTAL);
-            self.core.pending_inventory_repairs.insert(
-                KvResourceLockKey::from_scope(&scope),
-                (column_family, scope),
-            );
+            self.keep_inventory_repair(column_family, scope);
         }
+    }
+
+    pub(super) fn keep_inventory_repair(
+        &mut self,
+        column_family: u32,
+        scope: crate::domain::KvResourceScope,
+    ) {
+        self.counter_inc(crate::domain::metrics::METRIC_INVENTORY_UPDATE_FAILURES_TOTAL);
+        self.core.pending_inventory_repairs.insert(
+            KvResourceLockKey::from_scope(&scope),
+            (column_family, scope),
+        );
     }
 
     /// Persist pending repairs; keep any that still fail and back off.

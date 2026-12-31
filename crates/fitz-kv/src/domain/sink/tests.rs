@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 mod admin_row_errors;
 mod admin_transactions;
 mod broker;
+mod cloud_commits;
 mod commit_admission;
 mod configuration;
 mod correctness;

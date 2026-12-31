@@ -12,6 +12,8 @@ pub(super) enum KvDomainCommand {
         Option<super::waiting_requests::KvWaitingRequest>,
     ),
     CleanupSession(u64, crossbeam_channel::Sender<()>),
+    /// A cloud commit has ended. Its result waits in the family's state.
+    CloudCommitEnded,
     /// End idle transactions and retry parked commits.
     Maintain(fitz_core::runtime::PeriodicPermit),
     CaptureSnapshot(

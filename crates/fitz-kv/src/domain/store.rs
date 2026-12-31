@@ -38,6 +38,8 @@ pub(crate) struct KvStore {
     #[cfg(test)]
     get_observer: Option<Arc<dyn Fn() + Send + Sync>>,
     #[cfg(test)]
+    commit_gate: Option<Arc<dyn Fn() + Send + Sync>>,
+    #[cfg(test)]
     late_writes: LateWrites,
 }
 
@@ -59,6 +61,8 @@ impl KvStore {
             #[cfg(test)]
             get_observer: None,
             #[cfg(test)]
+            commit_gate: None,
+            #[cfg(test)]
             late_writes: LateWrites::default(),
         }
     }
@@ -72,6 +76,13 @@ impl KvStore {
     #[cfg(test)]
     pub(crate) fn with_get_observer(mut self, observer: Arc<dyn Fn() + Send + Sync>) -> Self {
         self.get_observer = Some(observer);
+        self
+    }
+
+    /// Call `gate` on the thread that submits a commit, before it does.
+    #[cfg(test)]
+    pub(crate) fn with_commit_gate(mut self, gate: Arc<dyn Fn() + Send + Sync>) -> Self {
+        self.commit_gate = Some(gate);
         self
     }
 

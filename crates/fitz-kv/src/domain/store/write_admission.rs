@@ -98,6 +98,10 @@ impl KvTransaction {
     pub(crate) fn submit(self, policy: WritePolicy) -> Result<(), KvError> {
         let options = policy.into();
         #[cfg(test)]
+        if let Some(gate) = &self.store.commit_gate {
+            gate();
+        }
+        #[cfg(test)]
         if let Some(observer) = &self.store.commit_observer {
             observer.lock().push(options);
         }
