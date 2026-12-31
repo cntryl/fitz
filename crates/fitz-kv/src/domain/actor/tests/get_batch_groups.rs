@@ -1,7 +1,7 @@
 //! How `GET_BATCH` groups its storage reads.
 
 use super::*;
-use cntryl_midge::__internal::simulation::{Schedule, SimulatedObjectStore};
+use cntryl_midge::__internal::simulation::{Operation, Schedule, SimulatedObjectStore};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -102,6 +102,8 @@ impl ColdBucket {
         let cache = tempfile::tempdir().unwrap();
         let options = cntryl_midge::OpenOptions::cloud_simulated(cache.path(), "kv", "batch")
             .object_store_for_testing(Arc::new(self.objects.process()))
+            // Compaction reads the same tables at any time.
+            .background_compaction(false)
             .build()
             .unwrap();
         let budget = options.runtime_response_timeout();
@@ -118,7 +120,7 @@ impl ColdBucket {
             let trace = objects.trace();
             trace
                 .iter()
-                .filter(|(id, _)| id.key.contains("sst/"))
+                .filter(|(id, _)| id.operation == Operation::RangeRead && id.key.contains("sst/"))
                 .count()
         };
         let mut requests = 0;
