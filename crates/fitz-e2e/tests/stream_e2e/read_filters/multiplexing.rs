@@ -267,6 +267,41 @@ mod cloud {
         server.shutdown().await.unwrap();
     }
 
+    #[tokio::test]
+    async fn should_upload_the_log_once_for_each_lone_save() {
+        // Arrange
+        let dir = tempfile::tempdir().unwrap();
+        let objects = SimulatedObjectStore::versioned(Schedule::Eager);
+        let server = TestServer::start_with_cloud_objects(
+            dir.path().display().to_string(),
+            objects.process(),
+        )
+        .await
+        .unwrap();
+        let mut client = TcpStreamConnector::connect(&server).await.unwrap();
+        let mut commits = Vec::new();
+        for index in 0..5 {
+            commits.push(staged(&mut client, &format!("stream://test/events/lone-{index}")).await);
+        }
+        let uploads = || {
+            let trace = objects.trace();
+            trace
+                .iter()
+                .filter(|(id, _)| id.operation == Operation::Put && id.key.starts_with("wal/"))
+                .count()
+        };
+        let before = uploads();
+
+        // Act
+        for commit in &commits {
+            assert_eq!(request(&mut client, commit).await[0], 0);
+        }
+
+        // Assert
+        assert_eq!(uploads() - before, commits.len());
+        server.shutdown().await.unwrap();
+    }
+
     async fn withhold_acknowledgement<C: StreamConnector>(
         server: &TestServer,
         objects: &SimulatedObjectStore,
@@ -330,7 +365,7 @@ mod cloud {
     async fn should_publish_only_after_cloud_acknowledgement_on_tcp() {
         // Arrange
         let dir = tempfile::tempdir().unwrap();
-        let objects = SimulatedObjectStore::eager();
+        let objects = SimulatedObjectStore::versioned(Schedule::Eager);
         let server = TestServer::start_with_cloud_objects(
             dir.path().display().to_string(),
             objects.process(),
@@ -349,7 +384,7 @@ mod cloud {
     async fn should_publish_only_after_cloud_acknowledgement_on_websocket() {
         // Arrange
         let dir = tempfile::tempdir().unwrap();
-        let objects = SimulatedObjectStore::eager();
+        let objects = SimulatedObjectStore::versioned(Schedule::Eager);
         let server = TestServer::start_with_cloud_objects(
             dir.path().display().to_string(),
             objects.process(),
