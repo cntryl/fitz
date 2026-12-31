@@ -25,10 +25,15 @@ attributing a result to the broker.
 ## Cloud recovery
 
 The `cloud-integration` feature selects broker recovery tests that require a
-Sqrzl service and `FITZ_STORAGE_PROVIDER`. The `recovery-qualification` feature
-selects the resource-capped S3 recovery target, which also needs Docker, the
-AWS CLI, and the pinned images configured by its workflow. CI invokes both
-targets directly.
+Sqrzl service and `FITZ_STORAGE_PROVIDER`. CI runs them for each provider.
+
+The `recovery-qualification` feature adds two sets of tests:
+
+- Stream tests on simulated cloud storage, in `stream_e2e`. They need no
+  service, and CI runs them.
+- The resource-capped S3 recovery target, `constrained_runtime`. It also needs
+  Docker, the AWS CLI, and the pinned images configured by its workflow, which
+  is started by hand.
 
 ## Stream Sync latency
 

@@ -91,7 +91,7 @@ pub struct TestServer {
     pub tcp_addr: SocketAddr,
     pub ws_addr: SocketAddr,
     pub runtime: Arc<crate::boot::Runtime>,
-    store: Arc<cntryl_midge::Engine>,
+    pub(super) store: Arc<cntryl_midge::Engine>,
     _tcp_shutdown: tokio::sync::oneshot::Sender<()>,
     _ws_shutdown: tokio::sync::oneshot::Sender<()>,
     _tcp_join: tokio::task::JoinHandle<()>,

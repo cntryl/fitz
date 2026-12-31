@@ -1,12 +1,14 @@
-//! An isolated transport test server holds the process-wide server permit.
+//! Observe the commits of one storage engine. Other stores of the process,
+//! which tests may write to directly, do not reach the observer.
 //! Delay publication after the storage call has made the rows locally readable.
+use fitz_storage::storage::FitzStorageEngine;
 use parking_lot::Mutex;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 type Observer = Arc<dyn Fn(Duration) + Send + Sync>;
 static ADMISSIONS: Mutex<Option<Vec<u128>>> = Mutex::new(None);
-static OBSERVER: Mutex<Option<Observer>> = Mutex::new(None);
+static OBSERVER: Mutex<Option<(Weak<cntryl_midge::Engine>, Observer)>> = Mutex::new(None);
 
 #[must_use]
 pub struct CommitProbe;
@@ -25,10 +27,14 @@ impl CommitProbe {
         }
     }
 
-    /// Install while holding the test server permit.
-    pub fn install(observer: impl Fn(Duration) + Send + Sync + 'static) -> Self {
+    /// Observe commits to `engine`. Install while holding the test server
+    /// permit: the process has one probe at a time.
+    pub fn install(
+        engine: &Arc<cntryl_midge::Engine>,
+        observer: impl Fn(Duration) + Send + Sync + 'static,
+    ) -> Self {
         *ADMISSIONS.lock() = Some(Vec::new());
-        *OBSERVER.lock() = Some(Arc::new(observer));
+        *OBSERVER.lock() = Some((Arc::downgrade(engine), Arc::new(observer)));
         Self
     }
 }
@@ -40,9 +46,11 @@ impl Drop for CommitProbe {
     }
 }
 
-pub(crate) fn applied(start: Instant) {
+pub(crate) fn applied(db: &FitzStorageEngine, start: Instant) {
     let observer = OBSERVER.lock().clone();
-    if let Some(observer) = observer {
-        observer(start.elapsed());
+    if let Some((engine, observer)) = observer {
+        if db.uses(&engine) {
+            observer(start.elapsed());
+        }
     }
 }

@@ -105,6 +105,9 @@ jobs:
       - name: Test broker integration
         run: cargo test --locked -p fitz-e2e
 
+      - name: Test Stream on simulated cloud storage
+        run: cargo test --locked -p fitz-e2e --features recovery-qualification --test stream_e2e
+
       - name: Queue diagnostic artifact regressions
         run: >
           cargo test --locked -p fitz-e2e --features benchkit,stress-soak

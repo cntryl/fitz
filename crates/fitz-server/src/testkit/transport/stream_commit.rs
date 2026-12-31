@@ -63,6 +63,15 @@ impl Drop for BlockedStreamCommit {
 }
 
 impl TestServer {
+    /// Call `observer` with the storage time of each Stream commit of this server.
+    #[doc(hidden)]
+    pub fn observe_stream_commits(
+        &self,
+        observer: impl Fn(Duration) + Send + Sync + 'static,
+    ) -> CommitProbe {
+        CommitProbe::install(&self.store, observer)
+    }
+
     /// Gate one COMMIT while forwarding every request to the real Stream domain.
     ///
     /// # Errors
@@ -78,7 +87,7 @@ impl TestServer {
         let entered = Mutex::new(Some(entered_tx));
         let transactions = Arc::new(AtomicUsize::new(0));
         let seen = transactions.clone();
-        let probe = CommitProbe::install(move |_| {
+        let probe = self.observe_stream_commits(move |_| {
             seen.fetch_add(1, Ordering::Release);
             let gate = entered.lock().take();
             if let Some(sender) = gate {

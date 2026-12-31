@@ -9,7 +9,6 @@ use fitz::protocol::wire3::{
     header::{decode_message, encode_message, HeaderFlags},
     STREAM_READ_FILTER_CAPABILITY_ID,
 };
-use fitz::testkit::CommitProbe;
 use fixtures::transport::{
     build_kv_begin, build_kv_get, build_stream_append, build_stream_begin, build_stream_read,
     parse_kv_tx_id, parse_stream_session_id, StreamConnector, TcpStreamConnector, TestServer,
@@ -248,7 +247,7 @@ async fn sample<C: StreamConnector>(
     }
     let storage = Arc::new(Mutex::new(Vec::new()));
     let timings = storage.clone();
-    let probe = CommitProbe::install(move |elapsed| {
+    let probe = server.observe_stream_commits(move |elapsed| {
         let start = Instant::now();
         if delay_ms > 0 {
             std::thread::sleep(Duration::from_millis(delay_ms));
