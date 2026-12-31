@@ -2,7 +2,9 @@
 
 mod admin;
 mod cleanup;
+mod cloud_commits;
 mod commands;
+mod deferral;
 mod delivery;
 mod drop_scope;
 mod inventory_repair;

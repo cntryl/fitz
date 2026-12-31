@@ -5,6 +5,7 @@
 //! keeps its write lock but no open transaction, whose snapshot could hold the
 //! very memory it waits for.
 
+use super::cloud_commits::KvCloudRequest;
 use super::state::KvFamilyRuntime;
 use crate::domain::actor::KvCommit;
 use crate::domain::store::{DetachedWrites, KvTransaction, ADMISSION_PROBE, MAX_DETACHED_BYTES};
@@ -36,11 +37,16 @@ pub(super) struct KvReply {
     pub(super) operation_started: Instant,
 }
 
-struct KvParkedCommit {
-    envelope: Envelope,
-    reply: KvReply,
-    tx_id: u64,
-    commit: KvCommit,
+/// A COMMIT that is answered later, because it waits or runs elsewhere.
+pub(super) struct KvCommitRequest {
+    pub(super) envelope: Envelope,
+    pub(super) reply: KvReply,
+    pub(super) tx_id: u64,
+    pub(super) commit: Arc<KvCommit>,
+}
+
+pub(super) struct KvParkedCommit {
+    pub(super) request: KvCommitRequest,
     writes: DetachedWrites,
     give_up_at: Instant,
 }
@@ -56,6 +62,16 @@ pub(super) struct KvParkedCommits {
     paused_until: Option<Instant>,
 }
 
+impl KvParkedCommit {
+    pub(super) const fn bytes(&self) -> usize {
+        self.writes.bytes()
+    }
+
+    pub(super) fn gives_up(&self) -> bool {
+        self.give_up_at <= Instant::now()
+    }
+}
+
 impl KvParkedCommits {
     fn retry_is_due(&self) -> bool {
         !self.waiting.is_empty()
@@ -66,18 +82,25 @@ impl KvParkedCommits {
 
     /// Bytes that may still be parked. They are the broker's own memory, which
     /// storage does not count, so the family's commits share one allowance.
-    fn free_bytes(&self) -> usize {
+    /// `running` is what those that now run on cloud storage still keep.
+    fn free_bytes(&self, running: usize) -> usize {
         let parked = self.waiting.iter().map(|commit| commit.writes.bytes());
-        MAX_DETACHED_BYTES.saturating_sub(parked.sum())
+        MAX_DETACHED_BYTES.saturating_sub(parked.sum::<usize>() + running)
+    }
+
+    /// Take back a commit for which storage had no room after all.
+    pub(super) fn park_again(&mut self, parked: Arc<KvParkedCommit>) {
+        self.waiting.push_front(parked);
+        self.paused_until = Some(Instant::now() + RETRY_PAUSE);
     }
 
     /// Discard what a session has parked, and return its transactions.
     pub(super) fn discard_session(&mut self, session_id: u64) -> Vec<u64> {
         let mut discarded = Vec::new();
         self.waiting.retain(|parked| {
-            let keep = parked.reply.meta.session_id != session_id;
+            let keep = parked.request.reply.meta.session_id != session_id;
             if !keep {
-                discarded.push(parked.tx_id);
+                discarded.push(parked.request.tx_id);
             }
             keep
         });
@@ -116,16 +139,28 @@ impl KvFamilyRuntime<'_> {
             Ok(false)
         };
         let result = match admitted {
+            Ok(true) if commit.waits_for_cloud() && tx.has_writes() => {
+                let request = KvCommitRequest {
+                    envelope: envelope.clone_for_deferred_reply(),
+                    reply,
+                    tx_id,
+                    commit: Arc::new(commit),
+                };
+                self.submit_to_cloud(KvCloudRequest::Direct(Box::new(request)), tx);
+                return Ok(());
+            }
             Ok(true) => self
                 .actor_for_session(reply.meta.session_id, "commit")
                 .finish_commit(&commit, tx),
-            Ok(false) => match tx.detach(self.core.parked_commits.free_bytes()) {
+            Ok(false) => match tx.detach(self.free_parking_bytes()) {
                 Ok(Some(writes)) => {
                     let parked = Arc::new(KvParkedCommit {
-                        envelope: envelope.clone_for_deferred_reply(),
-                        reply,
-                        tx_id,
-                        commit,
+                        request: KvCommitRequest {
+                            envelope: envelope.clone_for_deferred_reply(),
+                            reply,
+                            tx_id,
+                            commit: Arc::new(commit),
+                        },
                         writes,
                         give_up_at: Instant::now() + PARK_LIMIT,
                     });
@@ -144,6 +179,11 @@ impl KvFamilyRuntime<'_> {
         self.answer_commit(envelope, reply, tx_id, &commit, result)
     }
 
+    fn free_parking_bytes(&self) -> usize {
+        let running = self.core.cloud_commits.parked_bytes();
+        self.core.parked_commits.free_bytes(running)
+    }
+
     /// Submit parked commits, oldest first, while storage has room for them.
     /// Runs after every request, because each one may have freed the memory.
     pub(super) fn retry_parked_commits(&mut self) {
@@ -153,6 +193,9 @@ impl KvFamilyRuntime<'_> {
         let started = Instant::now();
         let mut has_room = true;
         while !has_room || started.elapsed() < RETRY_PASS_LIMIT {
+            if has_room && self.core.cloud_commits.is_full() {
+                break;
+            }
             let Some(parked) = self.core.parked_commits.waiting.pop_front() else {
                 break;
             };
@@ -165,33 +208,38 @@ impl KvFamilyRuntime<'_> {
                 RETRY_PROBE
             };
             let result = if has_room {
-                self.retry_parked_commit(&parked, probe)
+                self.retry_parked_commit(&parked, probe).transpose()
             } else {
-                Err(no_room())
+                Some(Err(no_room()))
+            };
+            let Some(result) = result else {
+                // It runs elsewhere now, and is answered when it ends.
+                self.core.parked_commits.in_retry = None;
+                continue;
             };
             if matches!(result, Err(KvError::Busy(_))) {
                 has_room = false;
                 if !gives_up {
-                    let parked_commits = &mut self.core.parked_commits;
-                    parked_commits.in_retry = None;
-                    parked_commits.waiting.push_front(parked);
-                    parked_commits.paused_until = Some(Instant::now() + RETRY_PAUSE);
+                    self.core.parked_commits.in_retry = None;
+                    self.core.parked_commits.park_again(parked);
                     break;
                 }
             }
-            self.answer_parked_commit(&parked, result);
+            self.answer_request(&parked.request, result);
             self.core.parked_commits.in_retry = None;
         }
     }
 
-    /// Returns [`KvError::Busy`] when nothing was submitted for lack of memory.
+    /// Returns `None` when the commit now runs on a thread of its own, and
+    /// [`KvError::Busy`] when nothing was submitted for lack of memory.
     fn retry_parked_commit(
         &mut self,
-        parked: &KvParkedCommit,
+        parked: &Arc<KvParkedCommit>,
         probe: Duration,
-    ) -> Result<(), KvError> {
+    ) -> Result<Option<()>, KvError> {
+        let commit = &parked.request.commit;
         let store = &self.core.store;
-        let has_room = store.has_write_room(parked.commit.column_family, probe);
+        let has_room = store.has_write_room(commit.column_family, probe);
         // An error here says nothing about the commit, which was not submitted.
         if !has_room.unwrap_or(false) {
             return Err(no_room());
@@ -199,8 +247,13 @@ impl KvFamilyRuntime<'_> {
         let tx = store
             .reattach(&parked.writes)
             .map_err(|error| KvError::Aborted(error.to_string()))?;
-        self.actor_for_session(parked.reply.meta.session_id, "commit")
-            .finish_commit(&parked.commit, tx)
+        if commit.waits_for_cloud() {
+            self.submit_to_cloud(KvCloudRequest::Parked(parked.clone()), tx);
+            return Ok(None);
+        }
+        self.actor_for_session(parked.request.reply.meta.session_id, "commit")
+            .finish_commit(commit, tx)
+            .map(Some)
     }
 
     /// Give up on every parked commit, because the family stops serving.
@@ -208,24 +261,29 @@ impl KvFamilyRuntime<'_> {
         if let Some(interrupted) = self.core.parked_commits.in_retry.take() {
             let failed = KvError::BackendError("the broker failed during the commit".to_string());
             let unknown = KvError::OutcomeUnknown(Box::new(failed));
-            self.answer_parked_commit(&interrupted, Err(unknown));
+            self.answer_request(&interrupted.request, Err(unknown));
         }
         while let Some(parked) = self.core.parked_commits.waiting.pop_front() {
             let stopped = KvError::Aborted("the broker stopped before it could commit".to_string());
-            self.answer_parked_commit(&parked, Err(stopped));
+            self.answer_request(&parked.request, Err(stopped));
         }
     }
 
-    fn answer_parked_commit(&mut self, parked: &KvParkedCommit, result: Result<(), KvError>) {
-        let _operation = parked.envelope.enter_operation();
+    /// Answer a COMMIT that was not answered while its request was delivered.
+    pub(super) fn answer_request(
+        &mut self,
+        request: &KvCommitRequest,
+        result: Result<(), KvError>,
+    ) {
+        let _operation = request.envelope.enter_operation();
         if let Err(error) = self.answer_commit(
-            &parked.envelope,
-            parked.reply,
-            parked.tx_id,
-            &parked.commit,
+            &request.envelope,
+            request.reply,
+            request.tx_id,
+            &request.commit,
             result,
         ) {
-            tracing::warn!(domain = "kv", error = %error, "KV answer to a parked COMMIT was not delivered");
+            tracing::warn!(domain = "kv", error = %error, "KV answer to a delayed COMMIT was not delivered");
         }
     }
 

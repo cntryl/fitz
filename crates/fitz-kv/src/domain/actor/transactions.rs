@@ -3,7 +3,7 @@
 use super::{ActiveKvTx, KvActor, KvInventoryDelta};
 use crate::control::admin::KvTransactionActivity;
 use crate::domain::key_layout;
-use crate::domain::store::KvTransaction;
+use crate::domain::store::{KvStore, KvTransaction};
 use crate::domain::{KvError, KvResourceScope, KvResponse, TxMode};
 use fitz_core::auth::validate_realm_format;
 use std::sync::Arc;
@@ -13,6 +13,13 @@ use std::time::Duration;
 /// itself. A family parks its commits instead.
 const DIRECT_ADMISSION_LIMIT: Duration = Duration::from_secs(30);
 
+/// Whether the inventory estimate followed a stored commit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KvEstimate {
+    Updated,
+    NeedsRepair,
+}
+
 /// What COMMIT needs besides the writes themselves.
 pub(crate) struct KvCommit {
     pub(crate) scope: KvResourceScope,
@@ -21,6 +28,16 @@ pub(crate) struct KvCommit {
     pub(crate) column_family: u32,
     inventory_delta: KvInventoryDelta,
     write_policy: fitz_storage::domains::WritePolicy,
+}
+
+impl KvCommit {
+    /// Whether storage answers only after a round trip to the cloud provider.
+    pub(crate) const fn waits_for_cloud(&self) -> bool {
+        matches!(
+            self.write_policy,
+            fitz_storage::domains::WritePolicy::CloudStrict
+        )
+    }
 }
 
 impl KvActor {
@@ -148,14 +165,32 @@ impl KvActor {
     ///
     /// # Errors
     ///
-    /// Returns [`KvError::Busy`] or [`KvError::Aborted`] when the client can
-    /// repeat the transaction, [`KvError::OutcomeUnknown`] when it may still be
-    /// applied, and otherwise the reason why storage refused it.
+    /// Returns the errors of [`Self::store_commit`].
     pub(crate) fn finish_commit(
         &mut self,
         commit: &KvCommit,
-        mut tx: KvTransaction,
+        tx: KvTransaction,
     ) -> Result<(), KvError> {
+        if Self::store_commit(&self.store, commit, tx)? == KvEstimate::NeedsRepair {
+            self.inventory_repairs
+                .push((commit.column_family, commit.scope.clone()));
+        }
+        Ok(())
+    }
+
+    /// The storage work of a COMMIT. It needs nothing of the session, so it can
+    /// run on any thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KvError::Busy`] or [`KvError::Aborted`] when the client can
+    /// repeat the transaction, [`KvError::OutcomeUnknown`] when it may still be
+    /// applied, and otherwise the reason why storage refused it.
+    pub(crate) fn store_commit(
+        store: &KvStore,
+        commit: &KvCommit,
+        mut tx: KvTransaction,
+    ) -> Result<KvEstimate, KvError> {
         if !commit.inventory_delta.is_empty() {
             Self::stage_outdated_estimate(&mut tx, &commit.scope)
                 .map_err(|error| KvError::Aborted(error.to_string()))?;
@@ -165,7 +200,7 @@ impl KvActor {
         Self::panic_after_data_commit_if_requested_for_tests();
 
         if let Err(error) = Self::apply_inventory_delta(
-            &self.store,
+            store,
             commit.column_family,
             &commit.scope,
             &commit.inventory_delta,
@@ -177,10 +212,9 @@ impl KvActor {
                 resource = %commit.scope.resource,
                 "KV inventory estimate update failed after successful data commit; queued a repair that marks the estimate for rescan"
             );
-            self.inventory_repairs
-                .push((commit.column_family, commit.scope.clone()));
+            return Ok(KvEstimate::NeedsRepair);
         }
-        Ok(())
+        Ok(KvEstimate::Updated)
     }
 
     pub(super) fn handle_rollback(&mut self, tx_id: u64, scope: &KvResourceScope) -> KvResponse {

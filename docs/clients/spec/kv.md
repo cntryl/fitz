@@ -34,7 +34,8 @@ A success response follows completion of the selected storage commit boundary.
 
 GET_BATCH reads current values for multiple concrete resources in one
 RouteFamily. It does not open a client transaction or wait for ReadWrite
-resource locks.
+resource locks. It does wait for a COMMIT that storage already works on, see
+[conflict resolution](#isolation-levels).
 
 ```
 [u32 BE] count (1..=1,024)
@@ -432,6 +433,11 @@ Response (error):
   many outcomes are unknown, the answer can also concern another resource.
 - A ReadOnly BEGIN always succeeds next to a ReadWrite transaction, and reads
   the data committed before it began.
+- Once storage works on a COMMIT, the transaction is no longer active for these
+  rules. A BEGIN, GET_BATCH or DROP that touches the resource waits until that
+  COMMIT has ended, and then sees its result. Requests for other resources, and
+  those of transactions that are already open, do not wait for a Sync COMMIT on
+  cloud storage, so their answers can arrive first.
 
 ##### Idle Transactions
 

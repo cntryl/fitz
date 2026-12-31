@@ -25,7 +25,7 @@ mod transactions;
 use inventory_delta::KvInventoryDelta;
 #[cfg(test)]
 use scan::MAX_SCAN_ITEMS;
-pub(crate) use transactions::KvCommit;
+pub(crate) use transactions::{KvCommit, KvEstimate};
 
 #[cfg(test)]
 use super::protocol::{KvError, ScanQuery};

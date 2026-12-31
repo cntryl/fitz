@@ -111,7 +111,15 @@ unbounded async queue. Managed domain actors fail closed: a panic marks
 readiness unhealthy, stops new data-plane work, begins drain, and does not
 silently restart the failed actor.
 
-KV commits wait for storage on the owning shard. Stream actors prepare
+KV commits wait for storage on the owning shard, except those that need a cloud
+acknowledgement (`CloudStrict`). Each of these runs on a short-lived thread, at
+most 16 at a time for each family. The family keeps the write lock and the
+answer. Requests that start on the same resource wait until the commit has
+ended, because storage can show it before the provider confirms it. When the
+family stops or fails, it waits for the commits that run and answers them. DROP
+and snapshot restore still wait on the shard.
+
+Stream actors prepare
 commits and finalize their results on that shard. A shared pool of synchronous
 storage workers executes Stream transactions. Each family reserves a completion
 slot before submitting work. The shard drains these slots before either mailbox

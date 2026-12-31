@@ -1,6 +1,8 @@
 //! Sink construction, pre-registration configuration, and family lifecycle.
 
+use super::cloud_commits::{KvCloudCommits, KvFamilyWaker};
 use super::commands::KvDomainCommand;
+use super::deferral::KvDeferredRequests;
 use super::parked_commits::KvParkedCommits;
 use super::state::{KvDomain, KvDomainConfig, KvFamilyRuntime, KvFamilyState};
 use super::waiting_requests::KvWaitingRequests;
@@ -12,13 +14,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 impl KvFamilyState {
-    fn new(config: &KvDomainConfig, family: Option<RouteFamily>) -> Self {
+    fn new(
+        config: &KvDomainConfig,
+        family: Option<RouteFamily>,
+        waker: Option<KvFamilyWaker>,
+    ) -> Self {
         Self {
             activity: family.map(|family| config.projection.read_model.activity.register(family)),
             store: config.store.clone(),
             actors: HashMap::new(),
             resource_locks: HashMap::new(),
             parked_commits: KvParkedCommits::default(),
+            cloud_commits: KvCloudCommits::new(waker),
+            deferred_requests: KvDeferredRequests::default(),
             unsettled_writes: config.unsettled_writes.clone(),
             waiting_requests: config.waiting_requests.clone(),
             watch_registries: HashMap::new(),
@@ -41,7 +49,7 @@ impl KvFamilyState {
 
 impl KvDomain {
     pub(super) fn admin_core(&self) -> KvFamilyState {
-        KvFamilyState::new(&self.config, None)
+        KvFamilyState::new(&self.config, None, None)
     }
 
     #[must_use]
@@ -113,10 +121,14 @@ impl KvDomain {
     ) -> fitz_core::runtime::FamilyActorPoolRuntime<KvDomainCommand> {
         let pool = fitz_core::runtime::FamilyActorPool::new(route_families)
             .expect("validated KV family actor pool configuration");
+        let ingress = pool.ingress();
         fitz_core::runtime::FamilyActorPoolRuntime::spawn_with_family_failed_metric(
             pool,
             active,
-            move |family| KvFamilyState::new(&config, Some(family)),
+            move |family| {
+                let waker = KvFamilyWaker::new(ingress.clone(), family);
+                KvFamilyState::new(&config, Some(family), Some(waker))
+            },
             |state, _, _, command| {
                 let mut runtime = KvFamilyRuntime { core: state };
                 let received = catch_unwind(AssertUnwindSafe(|| runtime.receive(command)));
