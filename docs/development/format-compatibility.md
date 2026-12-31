@@ -196,13 +196,13 @@ same position. This is a clean client wire break; older CREATE payloads are
 rejected and there is no negotiation shim. New writes use versioned rows that
 persist the mode.
 
-## Midge 0.12.0
+## Midge 0.12.1
 
-`cntryl-midge` 0.12.0 creates and opens only database FORMAT 12 with SST V12.
+`cntryl-midge` 0.12.1 creates and opens only database FORMAT 12 with SST V12.
 It refuses earlier formats and leaves them unchanged. Upgrade and rollback
-between 0.11.x and 0.12.0 databases are unsupported. The encoding of Fitz rows
+between 0.11.x and 0.12.1 databases are unsupported. The encoding of Fitz rows
 does not change. See the
-[migration guide](../operations/migration-guide.md#midge-0120-needs-new-storage-breaking).
+[migration guide](../operations/migration-guide.md#midge-0121-needs-new-storage-breaking).
 
 ## Midge 0.11.4
 

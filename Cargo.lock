@@ -399,9 +399,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge"
-version = "0.12.0"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "87a3b18a3ef15fddca10c83d17f71a6cebf6d8acdf2088a96da1cb005edb1cca"
+checksum = "5d908ca657d0fb2012545aed626bb6b604827b1a9a4ae957e70eeddf67ffdd48"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -430,9 +430,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-core"
-version = "0.12.0"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e3512c68069b8982ab8f8e5c58abf55e2d57b88b0c80d91cb99f80165025db31"
+checksum = "db2f6b492a03d0f74c728514031a073dd181901e4a142b214d72be7515ddbcef"
 dependencies = [
  "bytes",
  "crc32c",
@@ -450,9 +450,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-durability"
-version = "0.12.0"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dcfc5119ca14dd63ad89bfdd8e88d88ccfc22b39c922d508f41d569be1faf6e1"
+checksum = "bbfe08f947f4fe4fdab1263fec08e2c21f1cacc50e49b38e066b615ebb8d51a7"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -475,9 +475,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-storage"
-version = "0.12.0"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6dd55fa0ca9a7a59bd25e54350853f175d9c7be10d03bee4116ee0324de1ece"
+checksum = "ee66273970012c64d47f792494bd565189445cd2b553dd27489be15f62b228a1"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -507,9 +507,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-table"
-version = "0.12.0"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6baf293e1facb7652a00b3fe76012e5eb228096f288e045287a5156ae3f933e3"
+checksum = "905bb2f3ae79aaab082ec65c45231b6022ab3a8aef419a79c9fdcae5a5f0f6a6"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -1047,6 +1047,7 @@ dependencies = [
  "bytes",
  "cntryl-lexkey",
  "cntryl-midge",
+ "cntryl-midge-core",
  "cntryl-stress",
  "crossbeam-channel",
  "fitz-core",
