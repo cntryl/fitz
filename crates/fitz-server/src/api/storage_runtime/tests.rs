@@ -246,12 +246,11 @@ fn should_respect_cloud_memtable_override_before_tuning() {
 }
 
 #[test]
-fn should_reduce_cloud_wal_flush_churn_with_throughput_tuning_on_cloud_simulated_storage() {
+fn should_avoid_a_cloud_memtable_flush_with_throughput_tuning() {
     // Arrange
     let tempdir = TempDir::new().expect("tempdir");
     let burst_value = vec![b'x'; 1024 * 1024];
-    let write_count = 80;
-    let budget = MemoryBudget::Bytes(512 * 1024 * 1024);
+    let budget = MemoryBudget::Bytes(384 * 1024 * 1024);
 
     let mut config = BootConfig::default().with_storage_mode(StorageMode::CloudBacked(Box::new(
         CloudStorageConfig {
@@ -284,34 +283,27 @@ fn should_reduce_cloud_wal_flush_churn_with_throughput_tuning_on_cloud_simulated
 
     assert_eq!(baseline_opts.wal_buffer_size(), 128 * 1024);
     assert_eq!(tuned_opts.wal_buffer_size(), 1024 * 1024);
+    // More than a memtable holds without tuning, less than one holds with it.
+    let write_count = baseline_opts.memtable_size_limit() / burst_value.len() + 4;
+    assert!(write_count * burst_value.len() < tuned_opts.memtable_size_limit());
 
     // Act
-    let baseline_metrics = exercise_cloud_burst(
+    let baseline_flushes = flushes_after_cloud_burst(
         baseline_opts,
         write_count,
         &burst_value,
-        Duration::from_secs(2),
+        crate::testkit::scaled_test_timeout(Duration::from_secs(10)),
     );
-    let tuned_metrics = exercise_cloud_burst(
+    let tuned_flushes = flushes_after_cloud_burst(
         tuned_opts,
         write_count,
         &burst_value,
-        Duration::from_secs(2),
+        Duration::from_secs(1),
     );
 
     // Assert
-    assert!(
-        baseline_metrics.sst_count >= tuned_metrics.sst_count,
-        "expected no more SST churn with throughput tuning; baseline={} tuned={}",
-        baseline_metrics.sst_count,
-        tuned_metrics.sst_count
-    );
-    assert!(
-        baseline_metrics.pending_cloud_uploads >= tuned_metrics.pending_cloud_uploads,
-        "expected no more pending cloud uploads with throughput tuning; baseline={} tuned={}",
-        baseline_metrics.pending_cloud_uploads,
-        tuned_metrics.pending_cloud_uploads
-    );
+    assert!(baseline_flushes > 0, "the burst must fill a memtable");
+    assert_eq!(tuned_flushes, 0);
 }
 
 #[test]
@@ -480,12 +472,14 @@ async fn should_recover_marker_from_sqrzl_gcs_after_cache_loss() {
     assert_eq!(recovered, Some(b"value".to_vec()));
 }
 
-fn exercise_cloud_burst(
+/// Write a burst and return how many memtable flushes it started. Waits up to
+/// `wait_time` for the first, because a flush starts after the commit returns.
+fn flushes_after_cloud_burst(
     engine_opts: cntryl_midge::OpenOptions,
     write_count: usize,
     value: &[u8],
     wait_time: Duration,
-) -> cntryl_midge::RuntimeMetricsSnapshot {
+) -> u64 {
     let mut engine = cntryl_midge::Engine::open(engine_opts).expect("open cloud-simulated engine");
     let cf = engine.get_column_family("default").expect("default cf");
 
@@ -500,15 +494,22 @@ fn exercise_cloud_burst(
             .expect("commit burst value");
     }
 
-    std::thread::sleep(wait_time);
-    let metrics = engine
-        .metrics()
-        .get_runtime_metrics()
-        .expect("runtime metrics");
+    let deadline = std::time::Instant::now() + wait_time;
+    let flushes = loop {
+        let metrics = engine
+            .metrics()
+            .get_runtime_metrics()
+            .expect("runtime metrics");
+        if metrics.flush_enqueued_total > 0 || std::time::Instant::now() >= deadline {
+            break metrics.flush_enqueued_total;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // The whole burst may still have to be written out.
     engine
-        .shutdown(crate::testkit::scaled_test_timeout(Duration::from_secs(10)))
+        .shutdown(crate::testkit::scaled_test_timeout(Duration::from_secs(60)))
         .expect("shutdown cloud-simulated engine");
-    metrics
+    flushes
 }
 
 async fn recover_marker_from_sqrzl(
