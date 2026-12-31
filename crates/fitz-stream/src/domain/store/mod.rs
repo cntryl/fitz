@@ -738,7 +738,7 @@ where
     FLoadDiscriminator: FnMut(u64, &R) -> Result<Option<String>, String>,
     // Hydrates an examined record and returns its wire cost, including
     // validation when the record becomes a filter-excluded marker.
-    FHydrateAndMeasure: FnMut(&mut R, bool) -> Result<usize, String>,
+    FHydrateAndMeasure: FnMut(&mut R, bool, ReadRoom) -> Result<usize, String>,
     FUpdateCursor: FnMut(&mut ReadCursorState, u64, &R),
     FFilteredItem: FnMut(u64, &R) -> StreamReadItem,
     FEventItem: FnMut(u64, R) -> StreamReadItem,
@@ -782,7 +782,11 @@ where
             StreamStore::record_matches_filter(state.filter, discriminator.as_deref());
         // Offset, visibility, and item-limit checks precede payload hydration.
         // The byte budget needs the hydrated size of the next examined item.
-        let item_bytes = hydrate_and_measure(&mut record, matches_filter)?;
+        let room = ReadRoom {
+            items: state.limit - state.items.len(),
+            bytes: state.max_bytes_limit.saturating_sub(*state.total_bytes),
+        };
+        let item_bytes = hydrate_and_measure(&mut record, matches_filter, room)?;
         match charge_wire_budget(
             offset,
             item_bytes,
@@ -839,6 +843,8 @@ pub(super) use maintenance::MaintenanceFailureStage;
 pub(crate) use maintenance::StreamMaintenanceKind;
 pub use maintenance::StreamMaintenanceResult;
 mod ordered_reads;
+mod payload_read_ahead;
+use payload_read_ahead::ReadRoom;
 mod read_support;
 mod reads;
 mod resource_guards;

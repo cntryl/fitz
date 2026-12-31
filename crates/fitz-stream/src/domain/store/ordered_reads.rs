@@ -1,7 +1,8 @@
+use super::payload_read_ahead::{PayloadReadAhead, Plane};
 use super::read_support::{
     begin_read_tx, bounded_fragment_rows, broad_scope_fragment_rows, hydrate_area_locator,
-    hydrate_realm_locator, locator_is_dropped, page_slot_offset, resolve_blob_payload,
-    validate_fragment_range, GlobalFragmentCache,
+    hydrate_realm_locator, locator_is_dropped, page_slot_offset, validate_fragment_range,
+    GlobalFragmentCache,
 };
 use super::{
     bounded_max_bytes, collect_filtered_read_page_items, decode_area_offset_from_key,
@@ -141,6 +142,7 @@ impl StreamStore {
         let max_bytes_limit = bounded_max_bytes(params.max_bytes, self.response_payload_limit);
         let mut has_more = false;
         let mut previous_fragment_end = None;
+        let mut payloads = PayloadReadAhead::new(Plane::Resource, now_epoch_ms, &results);
 
         'page_scan: for (key_bytes, value_bytes) in results {
             let page_start = decode_resource_offset_from_key(&key_bytes)?;
@@ -192,8 +194,9 @@ impl StreamStore {
                         ),
                     )
                 },
-                |page_record, matches_filter| {
-                    resolve_blob_payload(txn, &mut page_record.body, &mut page_record.metadata)?;
+                |page_record, matches_filter, room| {
+                    payloads.room = room;
+                    payloads.resolve(txn, &mut page_record.body, &mut page_record.metadata)?;
                     Ok(stream_read_item_wire_bytes(
                         matches_filter,
                         route.as_str().len(),
@@ -312,9 +315,16 @@ impl StreamStore {
         let max_bytes_limit = bounded_max_bytes(params.max_bytes, self.response_payload_limit);
         let mut has_more = false;
         let mut previous_fragment_end = None;
-        let mut global_cache = GlobalFragmentCache::new();
         let mut cutoffs = super::drop_scope::ReadCutoffCache::default();
         let now_epoch_ms = self.now_epoch_ms();
+        let mut global_cache = GlobalFragmentCache::with_payloads(PayloadReadAhead::new(
+            Plane::Area {
+                realm: params.realm.to_string(),
+                area: params.area.to_string(),
+            },
+            now_epoch_ms,
+            &results,
+        ));
 
         'page_scan: for (key_bytes, value_bytes) in results {
             let page_start = decode_area_offset_from_key(&key_bytes)?;
@@ -372,7 +382,8 @@ impl StreamStore {
                         ),
                     )
                 },
-                |page_record, matches_filter| {
+                |page_record, matches_filter, room| {
+                    global_cache.payloads.room = room;
                     hydrate_area_locator(
                         &txn,
                         params.realm,
@@ -503,9 +514,15 @@ impl StreamStore {
         let max_bytes_limit = bounded_max_bytes(max_bytes, self.response_payload_limit);
         let mut has_more = false;
         let mut previous_fragment_end = None;
-        let mut global_cache = GlobalFragmentCache::new();
         let mut cutoffs = super::drop_scope::ReadCutoffCache::default();
         let now_epoch_ms = self.now_epoch_ms();
+        let mut global_cache = GlobalFragmentCache::with_payloads(PayloadReadAhead::new(
+            Plane::Realm {
+                realm: realm.to_string(),
+            },
+            now_epoch_ms,
+            &results,
+        ));
 
         'page_scan: for (key_bytes, value_bytes) in results {
             let page_start = decode_realm_offset_from_key(&key_bytes)?;
@@ -562,7 +579,8 @@ impl StreamStore {
                         ),
                     )
                 },
-                |page_record, matches_filter| {
+                |page_record, matches_filter, room| {
+                    global_cache.payloads.room = room;
                     hydrate_realm_locator(&txn, realm, page_record, &mut global_cache)?;
                     Ok(stream_read_item_wire_bytes(
                         matches_filter,

@@ -1,3 +1,4 @@
+use super::payload_read_ahead::PayloadReadAhead;
 use super::{
     decode_realm_offset_from_key, encode_compact_global_page_key, family_to_storage_partition,
     read_limit_to_usize, usize_to_u64_saturating, Bytes, CompactGlobalPageValue, StreamStore,
@@ -10,11 +11,19 @@ use std::sync::Arc;
 pub(super) struct GlobalFragmentCache {
     pub(super) parent_hints: HashMap<u64, (u64, Arc<CompactGlobalPageValue>)>,
     decoded_buckets: HashMap<u64, Arc<CompactGlobalPageValue>>,
+    pub(super) payloads: PayloadReadAhead,
 }
 
 impl GlobalFragmentCache {
     pub(super) fn new() -> Self {
         Self::default()
+    }
+
+    pub(super) fn with_payloads(payloads: PayloadReadAhead) -> Self {
+        Self {
+            payloads,
+            ..Self::default()
+        }
     }
 }
 
@@ -75,7 +84,9 @@ pub(super) fn load_global_locator_record(
     cache: &mut GlobalFragmentCache,
 ) -> Result<super::CompactGlobalPageRecord, String> {
     let mut record = load_global_locator_header(txn, global_offset, parent_fragment_start, cache)?;
-    resolve_blob_payload(txn, &mut record.body, &mut record.metadata)?;
+    cache
+        .payloads
+        .resolve(txn, &mut record.body, &mut record.metadata)?;
     Ok(record)
 }
 
@@ -183,28 +194,13 @@ fn find_compacted_global_fragment(
     Err("ERR_STREAM_CORRUPT_LOCATOR: missing global parent fragment".to_string())
 }
 
+/// Load one payload on its own.
 pub(super) fn resolve_blob_payload(
     txn: &cntryl_midge::Transaction,
     body: &mut Bytes,
     metadata: &mut Option<Bytes>,
 ) -> Result<(), String> {
-    let Some((global_offset, expected_checksum)) = super::decode_payload_blob_ref(body)? else {
-        return Ok(());
-    };
-    if metadata.is_some() {
-        return Err("ERR_STREAM_CORRUPT_BLOB: blob reference carries metadata".to_string());
-    }
-    let value = txn
-        .get(&super::encode_payload_blob_key(global_offset))
-        .map_err(|error| format!("read Stream payload blob failed: {error:?}"))?
-        .ok_or_else(|| "ERR_STREAM_CORRUPT_BLOB: missing payload blob".to_string())?;
-    let (stored_body, stored_metadata, actual_checksum) = super::decode_payload_blob(&value)?;
-    if actual_checksum != expected_checksum {
-        return Err("ERR_STREAM_CORRUPT_BLOB: reference checksum mismatch".to_string());
-    }
-    *body = stored_body;
-    *metadata = stored_metadata;
-    Ok(())
+    PayloadReadAhead::default().resolve(txn, body, metadata)
 }
 
 pub(super) fn hydrate_area_locator(
