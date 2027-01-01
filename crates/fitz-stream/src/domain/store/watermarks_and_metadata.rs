@@ -230,13 +230,13 @@ impl StreamStore {
                     return Err("Injected global watermark persistence failure".to_string());
                 }
             }
-            match Self::commit_storage_transaction(txn, options) {
+            match Self::commit_storage_transaction(txn, admission.limit(options)) {
                 Ok(()) => return Ok(()),
                 Err(cntryl_midge::MidgeError::WriteConflict(_)) => {}
-                Err(error) if admission.is_rejection(&error) => {
-                    admission.wait_after_rejection(&self.db)?;
-                }
                 Err(error) => {
+                    if let Some(refusal) = admission.refusal(&error) {
+                        return Err(refusal);
+                    }
                     let prefix = if matches!(&error, cntryl_midge::MidgeError::Timeout(_)) {
                         crate::domain::protocol::ERR_STREAM_TIMEOUT
                     } else {

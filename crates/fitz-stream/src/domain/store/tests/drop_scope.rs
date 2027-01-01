@@ -595,34 +595,6 @@ fn should_reclaim_retained_discriminator_ranges_without_deleting_neighboring_eve
 }
 
 #[test]
-fn should_retry_drop_rejected_before_storage_admission() {
-    // Arrange
-    let store = StreamStore::new(create_test_engine_with_cfs(vec![1]));
-    append(&store, "north", "orders", "created", 0);
-    let _outcomes = super::super::write_admission::inject_commit_outcomes([Some(
-        cntryl_midge::MidgeError::from(
-            cntryl_midge::WriteStall::new(
-                cntryl_midge::WriteStallReason::L0Slots,
-                "column family 1 has no free L0 slot (15/14)".to_string(),
-            )
-            .with_family(1),
-        ),
-    )]);
-
-    // Act
-    let result = store.drop_scope(&selector("stream://north/*"), StreamWriteMode::Sync);
-
-    // Assert
-    assert!(result.is_ok(), "{result:?}");
-    assert_eq!(
-        store
-            .get_next_resource_offset(1, "north", "orders", "created")
-            .unwrap(),
-        0
-    );
-}
-
-#[test]
 fn should_preserve_the_configured_sync_policy_for_drop() {
     // Arrange
     let store = StreamStore::new(create_test_engine_with_cfs(vec![1]));
@@ -635,7 +607,7 @@ fn should_preserve_the_configured_sync_policy_for_drop() {
     let capture = observed.clone();
     let _hook =
         super::super::write_admission::inject_commit_hook(Box::new(move |transaction, options| {
-            *capture.borrow_mut() = Some(options);
+            *capture.borrow_mut() = Some(options.policy());
             transaction.commit(cntryl_midge::WriteOptions::sync())
         }));
 
@@ -647,7 +619,7 @@ fn should_preserve_the_configured_sync_policy_for_drop() {
     // Assert
     assert_eq!(
         *observed.borrow(),
-        Some(cntryl_midge::WriteOptions::cloud_strict())
+        Some(cntryl_midge::WriteOptions::cloud_strict().policy())
     );
 }
 

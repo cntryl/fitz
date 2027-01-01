@@ -136,7 +136,7 @@ impl StreamStore {
                 .checked_add(count)
                 .ok_or_else(|| "ERR_STREAM_OFFSET_EXHAUSTED".to_string())?;
             stage_global_head(&mut txn, observed, next)?;
-            match Self::commit_storage_transaction(txn, self.sync_write_options) {
+            match Self::commit_storage_transaction(txn, admission.limit(self.sync_write_options)) {
                 Ok(()) => {
                     return Ok(GlobalReservation {
                         first_offset: first,
@@ -145,10 +145,10 @@ impl StreamStore {
                     })
                 }
                 Err(cntryl_midge::MidgeError::WriteConflict(_)) => {}
-                Err(error) if admission.is_rejection(&error) => {
-                    admission.wait_after_rejection(&self.db)?;
-                }
                 Err(error) => {
+                    if let Some(refusal) = admission.refusal(&error) {
+                        return Err(refusal);
+                    }
                     let prefix = if matches!(&error, cntryl_midge::MidgeError::Timeout(_)) {
                         crate::domain::protocol::ERR_STREAM_TIMEOUT
                     } else {

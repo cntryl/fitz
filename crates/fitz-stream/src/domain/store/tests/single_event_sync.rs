@@ -186,7 +186,7 @@ fn should_recover_the_synced_event_checkpoint_after_power_loss_before_the_reply(
     let captured = image.clone();
     let device = fixture.device.clone();
     let _hook = inject_commit_hook(Box::new(move |txn, options| {
-        assert_eq!(options, cntryl_midge::WriteOptions::sync());
+        assert!(options.is_sync());
         txn.commit(options)?;
         *captured.lock() = Some(device.fork());
         Ok(())
@@ -332,7 +332,7 @@ fn should_use_buffered_durability_for_a_local_contiguous_checkpoint() {
     let observed = std::rc::Rc::new(std::cell::Cell::new(None));
     let captured = observed.clone();
     let _hook = inject_commit_hook(Box::new(move |txn, options| {
-        captured.set(Some(options));
+        captured.set(Some(options.policy()));
         txn.commit(options)
     }));
 
@@ -343,7 +343,10 @@ fn should_use_buffered_durability_for_a_local_contiguous_checkpoint() {
         .unwrap();
 
     // Assert
-    assert_eq!(observed.get(), Some(cntryl_midge::WriteOptions::buffered()));
+    assert_eq!(
+        observed.get(),
+        Some(cntryl_midge::WriteOptions::buffered().policy())
+    );
     assert_eq!(fixture.store.get_global_watermark(1).unwrap(), 1);
 }
 

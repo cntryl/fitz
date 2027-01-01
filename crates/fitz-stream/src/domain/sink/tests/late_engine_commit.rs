@@ -49,7 +49,8 @@ fn delay_next_commit(context: &TestContext, engine: Arc<Engine>, disk: SlowDisk)
             disk.slow_down(APPEND_TIME);
             std::thread::spawn(move || commit_other_work(&engine));
             disk.wait_for_append();
-            transaction.commit(options)
+            // The engine adds a wait for room to its time for an answer.
+            transaction.commit(options.with_admission_timeout(Duration::ZERO))
         }));
     });
 }

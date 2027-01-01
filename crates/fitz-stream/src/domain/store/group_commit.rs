@@ -33,10 +33,8 @@ enum GroupAttempt {
     Single(usize),
     /// The group cannot be carried; commit every member alone.
     Fallback,
-    /// The storage outcome is unknown for every member.
-    Ambiguous(String),
-    /// Storage admission rejected the write; wait and retry the group.
-    Retry,
+    /// Every member gets this error.
+    Failed(String),
 }
 
 impl StreamStore {
@@ -57,14 +55,14 @@ impl StreamStore {
         let Some(first) = items.first() else {
             return Vec::new();
         };
-        // One budget for the whole group, however often storage rejects it.
+        // One budget for the group, however often it loses a member.
         let admission = super::write_admission::StreamWriteAdmission::new(first.params.family);
         let mut results: Vec<Option<Result<CommitResponse, String>>> =
             (0..items.len()).map(|_| None).collect();
         let mut members: Vec<usize> = (0..items.len()).collect();
         let mut singles = Vec::new();
         while members.len() > 1 || (!members.is_empty() && self.strict_cloud()) {
-            match self.try_commit_group(items, &members) {
+            match self.try_commit_group(items, &members, &admission) {
                 GroupAttempt::Committed(responses) => {
                     for (index, response) in members.drain(..).zip(responses) {
                         results[index] = Some(Ok(response));
@@ -75,16 +73,9 @@ impl StreamStore {
                     singles.push(index);
                 }
                 GroupAttempt::Fallback => singles.append(&mut members),
-                GroupAttempt::Ambiguous(error) => {
+                GroupAttempt::Failed(error) => {
                     for index in members.drain(..) {
                         results[index] = Some(Err(error.clone()));
-                    }
-                }
-                GroupAttempt::Retry => {
-                    if let Err(error) = admission.wait_after_rejection(&self.db) {
-                        for index in members.drain(..) {
-                            results[index] = Some(Err(error.clone()));
-                        }
                     }
                 }
             }
@@ -105,7 +96,12 @@ impl StreamStore {
             .collect()
     }
 
-    fn try_commit_group(&self, items: &[GroupCommitItem<'_>], members: &[usize]) -> GroupAttempt {
+    fn try_commit_group(
+        &self,
+        items: &[GroupCommitItem<'_>],
+        members: &[usize],
+        admission: &super::write_admission::StreamWriteAdmission,
+    ) -> GroupAttempt {
         let family = items[members[0]].params.family;
         if let Err(attempt) = self.check_group_eligible(items, members, family) {
             return attempt;
@@ -162,7 +158,7 @@ impl StreamStore {
                 steps[index] = Some(step);
             }
         }
-        if let Some(attempt) = self.commit_group_tx(family, txn) {
+        if let Some(attempt) = self.commit_group_tx(family, txn, admission) {
             return attempt;
         }
 
@@ -334,11 +330,16 @@ impl StreamStore {
 
     /// Commit the group durably. Returns the attempt's outcome when it did not
     /// commit.
-    fn commit_group_tx(&self, family: u64, txn: cntryl_midge::Transaction) -> Option<GroupAttempt> {
-        match self.commit_promotion_frontier_tx(txn, family, StreamWriteMode::Sync) {
+    fn commit_group_tx(
+        &self,
+        family: u64,
+        txn: cntryl_midge::Transaction,
+        admission: &super::write_admission::StreamWriteAdmission,
+    ) -> Option<GroupAttempt> {
+        match self.commit_promotion_frontier_tx(txn, StreamWriteMode::Sync, admission) {
             Ok(()) => None,
-            Err(PromotionTransactionFailure::AdmissionRejected) => Some(GroupAttempt::Retry),
-            Err(PromotionTransactionFailure::Ambiguous(error)) => Some(GroupAttempt::Ambiguous(
+            Err(PromotionTransactionFailure::NoRoom(error)) => Some(GroupAttempt::Failed(error)),
+            Err(PromotionTransactionFailure::Ambiguous(error)) => Some(GroupAttempt::Failed(
                 match self.recover_global_ordering_after_unknown_commit(family) {
                     Ok(()) => error,
                     Err(recovery_error) => {
