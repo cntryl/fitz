@@ -54,9 +54,8 @@ At startup, Schedule reads the stored definitions and pending claims. Since
 0.11.8, Midge reads the full index of one file at a time and keeps a compact
 list of block locations for each overlapping file. Long routes still increase
 the memory needed to decode keys. If a scan runs out of storage memory,
-Schedule discards the partial results and retries in pages of 16 rows on
-the same snapshot. If a page also fails, the startup error names
-`FITZ_STORAGE_MEMORY_BUDGET_MIB`. Raise it and start again.
+the startup error names `FITZ_STORAGE_MEMORY_BUDGET_MIB`. Raise it and start
+again.
 
 Schedule retries four times per second and fires again as soon as storage accepts
 writes. After 30 seconds without success it logs `Storage keeps refusing schedule
@@ -120,10 +119,12 @@ before choosing a smaller budget.
 
 A separate 8 MiB test with Midge 0.11.8 rewrote 48 schedules with long routes and 30,000-byte
 payloads across 17 files. The full scan ran out of memory for decoded keys.
-The smaller pages loaded all 48 schedules. After startup updated the overdue
+Fitz then read them in smaller pages, which loaded all 48 schedules. After startup updated the overdue
 fire times, the next shutdown exceeded 30 seconds because the metadata
 needed more than the entire maintenance pool. With Midge 0.12.0 the same
-schedules do not load at 20 MiB or less, and load at 24 MiB. Use the recommended
+schedules do not load at 20 MiB or less, and load at 24 MiB. With Midge revision
+ee35c6ff they load at 12 MiB and not at 8 MiB. Smaller pages no longer helped in
+any case we tried, so Fitz does not retry with them any more. Use the recommended
 budget for cloud storage. See [Midge issue 1408](https://github.com/cntryl/midge/issues/1408).
 
 ## Measuring changes

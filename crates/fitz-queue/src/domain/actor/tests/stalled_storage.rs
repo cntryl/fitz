@@ -148,3 +148,18 @@ fn should_return_all_expired_leases_after_storage_recovers() {
     );
     assert_eq!(counts.inflight, 0);
 }
+
+#[test]
+fn should_pause_the_due_work_of_all_queues_after_one_found_storage_stalled() {
+    // Arrange
+    let mut stalled = queue_with_expired_leases_on_stalled_storage();
+    let other_queue = stalled.actor.persistence.store.clone();
+    let paused_before = other_queue.due_work_is_paused();
+
+    // Act
+    stalled.actor.process_due_work();
+
+    // Assert
+    assert!(!paused_before);
+    assert!(other_queue.due_work_is_paused());
+}

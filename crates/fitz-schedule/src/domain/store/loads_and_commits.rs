@@ -4,62 +4,44 @@ use super::model::{
     PENDING_FIRE_PREFIX,
 };
 use fitz_storage::domains::WritePolicy;
-use fitz_storage::storage::domain_scan::{visit_domain_marker_rows_from, ScanBudget};
+use fitz_storage::storage::domain_scan::visit_domain_marker_rows;
 use fitz_storage::storage::write_admission::is_commit_refusal;
 use fitz_storage::utils::storage_key::{self, DomainKeyspace};
 use std::collections::BTreeMap;
 
 const SCAN_CONTEXT: &str = "scan schedule rows failed";
 
-/// Retry a storage resource limit in small pages on the same snapshot.
-/// Discard partial results so a retry cannot duplicate claims or cleanup keys.
+/// Collect rows from one scan, and name the setting to change when storage has
+/// too little memory for it.
 fn read_schedule_rows<T: Default>(
     transaction: &impl cntryl_midge::TransactionApi,
     include_marker: impl Fn(u8) -> bool,
     mut visit: impl FnMut(&mut T, &[u8], &[u8]) -> Result<(), String>,
 ) -> Result<T, SchedulePersistenceError> {
-    const PAGE_ROWS: usize = 16;
     let mut rows = T::default();
-    let mut start = None;
-    let mut limit = usize::MAX;
-    loop {
-        let page = visit_domain_marker_rows_from(
-            transaction,
-            DomainKeyspace::Schedule,
-            &include_marker,
-            SCAN_CONTEXT,
-            start,
-            ScanBudget {
-                rows: limit,
-                bytes: usize::MAX,
-            },
-            |key, value| visit(&mut rows, key, value),
-        );
-        match page {
-            Ok(None) => return Ok(rows),
-            Ok(Some(next)) => start = Some(next),
-            Err(error) => {
-                // The scanner prefixes storage errors only. A malformed row
-                // must fail immediately, even if its contents mention a limit.
-                if !error
-                    .strip_prefix(SCAN_CONTEXT)
-                    .is_some_and(|reason| reason.starts_with(": Resource limit: "))
-                {
-                    return Err(error.into());
-                }
-                if limit == PAGE_ROWS {
-                    return Err(format!(
-                        "{error}. Storage needs more memory to read the stored schedules: set \
-                         FITZ_STORAGE_MEMORY_BUDGET_MIB to a larger value and start again"
-                    )
-                    .into());
-                }
-                rows = T::default();
-                start = None;
-                limit = PAGE_ROWS;
-            }
+    visit_domain_marker_rows(
+        transaction,
+        DomainKeyspace::Schedule,
+        include_marker,
+        SCAN_CONTEXT,
+        |key, value| visit(&mut rows, key, value),
+    )
+    .map_err(|error| {
+        // The scanner prefixes storage errors only. A malformed row can mention
+        // a limit too.
+        if error
+            .strip_prefix(SCAN_CONTEXT)
+            .is_some_and(|reason| reason.starts_with(": Resource limit: "))
+        {
+            format!(
+                "{error}. Storage needs more memory to read the stored schedules: set \
+                 FITZ_STORAGE_MEMORY_BUDGET_MIB to a larger value and start again"
+            )
+        } else {
+            error
         }
-    }
+    })?;
+    Ok(rows)
 }
 
 impl ScheduleStore {
