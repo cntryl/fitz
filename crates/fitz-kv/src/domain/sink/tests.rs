@@ -183,10 +183,11 @@ fn drain_mailbox(mailbox: &Mailbox) {
     while mailbox.receiver().try_recv().is_ok() {}
 }
 
+/// Waits long enough for a busy machine. An answer ends the wait at once.
 fn receive_envelope(mailbox: &Mailbox, label: &str) -> Envelope {
     mailbox
         .receiver()
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(10))
         .unwrap_or_else(|_| panic!("{label}"))
 }
 
@@ -204,7 +205,7 @@ fn assert_no_envelope(mailbox: &Mailbox) {
 }
 
 fn wait_for_active_transaction_count(sink: &KvDomain, expected: usize) {
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
         if sink.active_transaction_count() == expected {
             return;

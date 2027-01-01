@@ -461,6 +461,7 @@ Stop the broker cleanly before upgrading or rolling back. Both versions use
 the same database format and durability rules. Midge 0.11.8 reads one full
 file index at a time during scans and compaction. If the first Schedule scan
 runs out of storage memory, Fitz retries in small pages on the same snapshot.
+Later Fitz versions do not retry, because current Midge versions no longer need it.
 Keep the existing budget. See the
 [cloud storage measurements](performance-tuning.md#memory-for-cloud-storage)
 and the [Midge changelog](https://github.com/cntryl/midge/blob/v0.11.8/CHANGELOG.md#0118---2026-12-25).

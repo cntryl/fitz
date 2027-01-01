@@ -17,6 +17,8 @@ pub(super) const STORAGE_WAIT: Duration = Duration::from_secs(30);
 /// Wait of due work while storage is known to be stalled: long enough to see
 /// that it recovered, short enough not to hold up the family.
 const STALLED_STORAGE_PROBE: Duration = Duration::from_millis(1);
+/// Without this pause, each waiting queue of a family would probe in turn, and
+/// a thousand of them would hold it up for over a second.
 const STALLED_STORAGE_PAUSE: Duration = Duration::from_secs(1);
 
 /// Set while storage refuses writes: when due work may try again.
