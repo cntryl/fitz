@@ -21,6 +21,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
+ "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -400,7 +401,7 @@ dependencies = [
 [[package]]
 name = "cntryl-midge"
 version = "0.12.1"
-source = "git+https://github.com/cntryl/midge?branch=main#8ced1b93e60efbecb7a369d387c21d20a3090fc4"
+source = "git+https://github.com/cntryl/midge?branch=main#5b28c3c9744068e3dfda0ce21973981c1d79d0ec"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -430,13 +431,13 @@ dependencies = [
 [[package]]
 name = "cntryl-midge-core"
 version = "0.12.1"
-source = "git+https://github.com/cntryl/midge?branch=main#8ced1b93e60efbecb7a369d387c21d20a3090fc4"
+source = "git+https://github.com/cntryl/midge?branch=main#5b28c3c9744068e3dfda0ce21973981c1d79d0ec"
 dependencies = [
  "bytes",
  "core-foundation",
  "crc32c",
  "libc",
- "lz4_flex 0.14.2",
+ "lz4_flex",
  "opentelemetry",
  "parking_lot 0.13.0",
  "serde",
@@ -450,7 +451,7 @@ dependencies = [
 [[package]]
 name = "cntryl-midge-durability"
 version = "0.12.1"
-source = "git+https://github.com/cntryl/midge?branch=main#8ced1b93e60efbecb7a369d387c21d20a3090fc4"
+source = "git+https://github.com/cntryl/midge?branch=main#5b28c3c9744068e3dfda0ce21973981c1d79d0ec"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -474,7 +475,7 @@ dependencies = [
 [[package]]
 name = "cntryl-midge-storage"
 version = "0.12.1"
-source = "git+https://github.com/cntryl/midge?branch=main#8ced1b93e60efbecb7a369d387c21d20a3090fc4"
+source = "git+https://github.com/cntryl/midge?branch=main#5b28c3c9744068e3dfda0ce21973981c1d79d0ec"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -505,7 +506,7 @@ dependencies = [
 [[package]]
 name = "cntryl-midge-table"
 version = "0.12.1"
-source = "git+https://github.com/cntryl/midge?branch=main#8ced1b93e60efbecb7a369d387c21d20a3090fc4"
+source = "git+https://github.com/cntryl/midge?branch=main#5b28c3c9744068e3dfda0ce21973981c1d79d0ec"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -1181,7 +1182,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hex",
  "hmac",
- "lz4_flex 1.0.1",
+ "lz4_flex",
  "parking_lot 0.13.0",
  "proptest",
  "schemars",
@@ -2011,15 +2012,6 @@ name = "lru-slab"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
-
-[[package]]
-name = "lz4_flex"
-version = "0.14.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f56455fff36934a9500d69062aec1c77037179b6f0669e4d5d6b72b84722d6a3"
-dependencies = [
- "twox-hash",
-]
 
 [[package]]
 name = "lz4_flex"
@@ -3494,7 +3486,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
