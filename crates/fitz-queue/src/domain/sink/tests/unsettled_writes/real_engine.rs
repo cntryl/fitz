@@ -25,8 +25,8 @@ enum Outcome {
 fn engine(directory: &std::path::Path, load: &Load) -> Arc<cntryl_midge::Engine> {
     let options = cntryl_midge::OpenOptions::local(directory)
         .filesystem_for_testing(Arc::new(CrashDevice::new().fs()))
-        .storage_io_timeout(load.response_limit.mul_f32(0.9))
-        .runtime_response_timeout(load.response_limit)
+        .storage_io_timeout_for_testing(load.response_limit.mul_f32(0.9))
+        .runtime_response_timeout_for_testing(load.response_limit)
         .build()
         .expect("options");
     Arc::new(cntryl_midge::Engine::open(options).expect("engine"))

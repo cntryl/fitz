@@ -71,6 +71,7 @@ fitz-schedule.workspace = true
 fitz-stream.workspace = true
 
 [dev-dependencies]
+cntryl-midge = { workspace = true, features = ["internal-testing"] }
 aws-lc-rs.workspace = true
 fitz-kv = { workspace = true, features = ["test-support"] }
 fitz-lease = { workspace = true, features = ["test-support", "benchkit"] }
@@ -92,7 +93,7 @@ bench-no-snapshot = ["fitz-rpc/bench-no-snapshot", "fitz-schedule/bench-no-snaps
 benchkit = ["fitz-stream/benchkit", "fitz-lease/benchkit", "fitz-queue/benchkit"]
 stress-soak = []
 recovery-qualification = ["cntryl-midge/internal-testing"]
-test-support = ["fitz-kv/test-support", "fitz-lease/test-support", "fitz-notice/test-support", "fitz-queue/test-support", "fitz-rpc/test-support", "fitz-schedule/test-support", "fitz-stream/test-support"]
+test-support = ["cntryl-midge/internal-testing", "fitz-kv/test-support", "fitz-lease/test-support", "fitz-notice/test-support", "fitz-queue/test-support", "fitz-rpc/test-support", "fitz-schedule/test-support", "fitz-stream/test-support"]
 
 [[bench]]
 name = "tier1_hotpath_permissions"

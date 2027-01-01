@@ -416,6 +416,7 @@ pub struct StreamStore {
     visibility: Mutex<HashMap<u64, visibility::Frontiers>>,
     response_payload_limit: usize,
     db: fitz_storage::storage::FitzStorageEngine,
+    sync_policy: fitz_storage::domains::WritePolicy,
     sync_write_options: cntryl_midge::WriteOptions,
     buffered_write_options: cntryl_midge::WriteOptions,
     limits: BatchLimits,
@@ -473,13 +474,9 @@ impl StreamDomainStorage {
         let cloud = sync.is_cloud() || buffered.is_cloud();
         Arc::new(
             StreamStore::with_storage_layout(self.engine, layout)
-                .with_write_options(
-                    fitz_storage::domains::CommitPersistence::Sync
-                        .storage_policy(cloud)
-                        .into(),
-                    fitz_storage::domains::CommitPersistence::Buffered
-                        .storage_policy(cloud)
-                        .into(),
+                .with_write_policies(
+                    fitz_storage::domains::CommitPersistence::Sync.storage_policy(cloud),
+                    fitz_storage::domains::CommitPersistence::Buffered.storage_policy(cloud),
                 )
                 .with_max_message_bytes(max_message_bytes),
         )

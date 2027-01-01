@@ -185,6 +185,7 @@ impl ScheduleStore {
             .begin_tx(cf_id_u32, cntryl_midge::TransactionMode::ReadWrite)
             .map_err(|e| format!("begin schedule commit tx failed: {e:?}"))?;
         txn.commit(write_policy.into())
+            .map(drop)
             .map_err(|e| format!("commit schedule column family failed: {e:?}"))
     }
 
@@ -279,7 +280,7 @@ impl ScheduleStore {
         txn: cntryl_midge::Transaction,
         write_policy: WritePolicy,
     ) -> Result<(), SchedulePersistenceError> {
-        self.submit_or_inject(move || txn.commit(write_policy.into()))
+        self.submit_or_inject(move || txn.commit(write_policy.into()).map(drop))
     }
 
     #[cfg(test)]

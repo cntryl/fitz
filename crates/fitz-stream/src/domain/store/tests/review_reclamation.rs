@@ -100,7 +100,7 @@ fn should_allow_normal_compaction_after_a_drop_sweep_decode_error() {
         )
         .unwrap();
     transaction
-        .commit(cntryl_midge::WriteOptions::sync())
+        .commit(cntryl_midge::WriteOptions::strict())
         .unwrap();
 
     // Act
@@ -130,7 +130,7 @@ fn should_compact_unrelated_fragments_despite_a_corrupt_queued_global_group() {
         )
         .unwrap();
     transaction
-        .commit(cntryl_midge::WriteOptions::sync())
+        .commit(cntryl_midge::WriteOptions::strict())
         .unwrap();
     let mut errors = 0;
 
@@ -264,7 +264,7 @@ fn should_queue_reclamation_for_an_append_committed_after_an_empty_scope_snapsho
                 })
                 .map_err(super::super::PromotionCommitFailure::into_message)
                 .unwrap();
-            transaction.commit(options)
+            transaction.commit(options).map(drop)
         }));
 
     // Act
@@ -308,7 +308,7 @@ fn should_reclaim_recoverable_history_when_resource_metadata_is_missing() {
             .delete(encode_resource_meta_key("north", "orders", "recovered"))
             .unwrap();
         transaction
-            .commit(cntryl_midge::WriteOptions::sync())
+            .commit(cntryl_midge::WriteOptions::strict())
             .unwrap();
         assert_eq!(
             store

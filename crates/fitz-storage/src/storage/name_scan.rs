@@ -137,7 +137,7 @@ mod tests {
         ] {
             tx.put(key.to_vec(), vec![0], None).unwrap();
         }
-        tx.commit(WriteOptions::sync()).unwrap();
+        tx.commit(WriteOptions::strict()).unwrap();
         let tx = engine.begin_tx(1, TransactionMode::ReadOnly).unwrap();
         lowers
             .iter()
@@ -173,11 +173,7 @@ mod tests {
             unreachable!("a seek only scans")
         }
 
-        fn commit(self, _: WriteOptions) -> MidgeResult<()> {
-            unreachable!("a seek only scans")
-        }
-
-        fn commit_with_sequence(self, _: WriteOptions) -> MidgeResult<u64> {
+        fn commit(self, _: WriteOptions) -> MidgeResult<u64> {
             unreachable!("a seek only scans")
         }
 
@@ -197,7 +193,7 @@ mod tests {
                 tx.put(key.into_bytes(), vec![0], None).unwrap();
             }
         }
-        tx.commit(WriteOptions::sync()).unwrap();
+        tx.commit(WriteOptions::strict()).unwrap();
         let tx = engine.begin_tx(1, TransactionMode::ReadOnly).unwrap();
         let counting = Counting {
             inner: &tx,

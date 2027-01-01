@@ -21,7 +21,7 @@ pub fn run(count: usize, warmups: usize) -> Result<()> {
             txn.put(vec![prefix], i.to_be_bytes().to_vec(), None)?;
         }
         let start = Instant::now();
-        txn.commit(WriteOptions::sync())?;
+        txn.commit(WriteOptions::strict())?;
         Ok(start.elapsed().as_micros())
     };
     for i in 0..warmups {

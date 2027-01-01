@@ -242,7 +242,7 @@ fn should_hold_group_visibility_behind_a_concurrent_durable_grant() {
             concurrent.reserve_global_range(1, 1).unwrap().first_offset,
             0
         );
-        txn.commit(options)
+        txn.commit(options).map(drop)
     }));
 
     // Act
@@ -310,7 +310,7 @@ fn should_leave_no_allocation_on_power_loss_before_the_group_commit() {
     let device = fixture.device.clone();
     let _hook = inject_commit_hook(Box::new(move |txn, options| {
         *captured.lock() = Some(device.fork());
-        txn.commit(options)
+        txn.commit(options).map(drop)
     }));
 
     // Act
@@ -336,7 +336,10 @@ fn should_recover_the_synced_group_checkpoint_after_power_loss_before_the_replie
     let captured = image.clone();
     let device = fixture.device.clone();
     let _hook = inject_commit_hook(Box::new(move |txn, options| {
-        assert!(options.is_sync());
+        assert_eq!(
+            durability(options),
+            durability(cntryl_midge::WriteOptions::strict())
+        );
         txn.commit(options)?;
         *captured.lock() = Some(device.fork());
         Ok(())
@@ -363,16 +366,16 @@ fn should_recover_the_synced_group_checkpoint_after_power_loss_before_the_replie
 fn should_persist_scope_checkpoints_atomically_with_the_strict_cloud_group() {
     // Arrange
     use cntryl_midge::WriteOptions;
-    let store =
-        store().with_write_options(WriteOptions::cloud_strict(), WriteOptions::cloud_async());
+    use fitz_storage::domains::WritePolicy;
+    let store = store().with_write_policies(WritePolicy::CloudStrict, WritePolicy::CloudBuffered);
     let events = event(b"cloud");
     let before = store
         .promotion_frontier_commits
         .load(std::sync::atomic::Ordering::Acquire);
     let acknowledge = || {
         inject_commit_hook(Box::new(|txn, options| {
-            assert_eq!(options.policy(), WriteOptions::cloud_strict().policy());
-            txn.commit(WriteOptions::sync())
+            assert_eq!(durability(options), durability(WriteOptions::strict()));
+            txn.commit(WriteOptions::strict()).map(drop)
         }))
     };
 

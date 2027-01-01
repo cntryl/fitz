@@ -43,7 +43,7 @@ fn cloud_domain_setup_options() -> DomainSetupOptions {
         queue_retention: crate::domains::queue::retention::QueueRetention::default(),
 
         request_sync_write_policy: crate::domains::WritePolicy::CloudStrict,
-        request_buffered_write_policy: crate::domains::WritePolicy::CloudAsync,
+        request_buffered_write_policy: crate::domains::WritePolicy::CloudBuffered,
         rpc_request_timeout: None,
         stream_storage_layout: crate::domains::stream::StreamStorageLayout::default(),
         stream_read_filter_limits: crate::domains::stream::StreamReadFilterLimits::default(),
@@ -60,7 +60,7 @@ fn with_cloud_domains<T>(inspect: impl FnOnce(&Arc<Router>, &BrokerDomains) -> T
         cntryl_midge::OpenOptions::cloud_simulated(tempdir.path(), "fitz-domain-bootstrap", "db")
             .build()
             .expect("build cloud-simulated options");
-    let shutdown_budget = options.runtime_response_timeout();
+    let shutdown_budget = options.operation_timeout();
     let store = Arc::new(cntryl_midge::Engine::open(options).expect("open cloud-simulated engine"));
     crate::api::storage_runtime::ensure_route_family(&store, RouteFamily::new(1))
         .expect("provision route family");

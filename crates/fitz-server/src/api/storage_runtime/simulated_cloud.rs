@@ -52,7 +52,7 @@ pub(super) async fn init(
         BUCKET,
         "broker",
     )
-    .cloud_write_policy(cntryl_midge::CloudWritePolicy {
+    .cloud_write_policy_for_testing(cntryl_midge::CloudWritePolicy {
         wal_seal_min_segment_bytes: usize::MAX,
         wal_seal_max_flush_delay: Duration::from_hours(1),
         wal_seal_max_pending_writes: usize::MAX,

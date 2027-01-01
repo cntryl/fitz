@@ -252,7 +252,7 @@ impl StreamStore {
         #[cfg(test)]
         return super::late_writes::commit(transaction, options);
         #[cfg(not(test))]
-        transaction.commit(options)
+        transaction.commit(options).map(drop)
     }
 }
 

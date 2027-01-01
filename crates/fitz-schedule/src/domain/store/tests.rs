@@ -31,6 +31,7 @@ fn put_raw(
         .map_err(|e| format!("put failed: {e:?}"))?;
     txn.commit(WritePolicy::Buffered.into())
         .map_err(|e| format!("commit failed: {e:?}"))
+        .map(drop)
 }
 
 fn read_raw_value(db: &Arc<cntryl_midge::Engine>, cf_id: u64, key: &[u8]) -> Option<Vec<u8>> {

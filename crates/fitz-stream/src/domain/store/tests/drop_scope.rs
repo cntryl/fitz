@@ -599,16 +599,18 @@ fn should_preserve_the_configured_sync_policy_for_drop() {
     // Arrange
     let store = StreamStore::new(create_test_engine_with_cfs(vec![1]));
     append(&store, "north", "orders", "created", 0);
-    let store = store.with_write_options(
-        cntryl_midge::WriteOptions::cloud_strict(),
-        cntryl_midge::WriteOptions::cloud_async(),
+    let store = store.with_write_policies(
+        fitz_storage::domains::WritePolicy::CloudStrict,
+        fitz_storage::domains::WritePolicy::CloudBuffered,
     );
     let observed = std::rc::Rc::new(std::cell::RefCell::new(None));
     let capture = observed.clone();
     let _hook =
         super::super::write_admission::inject_commit_hook(Box::new(move |transaction, options| {
-            *capture.borrow_mut() = Some(options.policy());
-            transaction.commit(cntryl_midge::WriteOptions::sync())
+            *capture.borrow_mut() = Some(durability(options));
+            transaction
+                .commit(cntryl_midge::WriteOptions::strict())
+                .map(drop)
         }));
 
     // Act
@@ -619,7 +621,7 @@ fn should_preserve_the_configured_sync_policy_for_drop() {
     // Assert
     assert_eq!(
         *observed.borrow(),
-        Some(cntryl_midge::WriteOptions::cloud_strict().policy())
+        Some(durability(cntryl_midge::WriteOptions::strict()))
     );
 }
 

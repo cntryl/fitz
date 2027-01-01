@@ -5,11 +5,10 @@ use fitz_storage::domains::WritePolicy;
 fn should_preserve_each_write_guarantee_at_the_engine_boundary() {
     // Arrange
     let cases = [
-        (WritePolicy::Sync, WriteOptions::sync()),
+        (WritePolicy::Sync, WriteOptions::strict()),
         (WritePolicy::Buffered, WriteOptions::buffered()),
-        (WritePolicy::CloudBuffered, WriteOptions::cloud_buffered()),
-        (WritePolicy::CloudAsync, WriteOptions::cloud_async()),
-        (WritePolicy::CloudStrict, WriteOptions::cloud_strict()),
+        (WritePolicy::CloudBuffered, WriteOptions::buffered()),
+        (WritePolicy::CloudStrict, WriteOptions::strict()),
     ];
 
     // Act

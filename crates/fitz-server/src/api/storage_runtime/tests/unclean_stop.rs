@@ -49,7 +49,7 @@ async fn crashed_database(directory: &TempDir, config: impl Fn(&Path) -> BootCon
         family.id(),
         b"marker",
         b"value",
-        WriteOptions::sync(),
+        WriteOptions::strict(),
     );
     let crashed = directory.path().join("crashed");
     copy_directory(&running, &crashed);

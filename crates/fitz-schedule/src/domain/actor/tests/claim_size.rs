@@ -85,7 +85,7 @@ fn fire_together(memory_budget_mib: usize, sizes: &[(String, usize)]) -> [Vec<St
     let mut actor = ScheduleActor::new_with_clock(
         RouteFamily::new(1),
         ScheduleStore::new(engine),
-        WritePolicy::CloudAsync,
+        WritePolicy::CloudBuffered,
         clock.clone(),
     );
     for (route, payload_len) in sizes {

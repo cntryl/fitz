@@ -21,7 +21,7 @@ fn should_reject_commit_given_resource_offset_exhaustion() {
         None,
     )
     .expect("write exhausted resource metadata");
-    txn.commit(cntryl_midge::WriteOptions::sync())
+    txn.commit(cntryl_midge::WriteOptions::strict())
         .expect("commit exhausted resource metadata");
     let events = single_event(b"overflow");
 
@@ -71,7 +71,7 @@ fn should_reject_commit_given_committed_size_exhaustion() {
         None,
     )
     .expect("write exhausted resource metadata");
-    txn.commit(cntryl_midge::WriteOptions::sync())
+    txn.commit(cntryl_midge::WriteOptions::strict())
         .expect("commit exhausted resource metadata");
     let events = single_event(b"overflow");
 
@@ -121,7 +121,7 @@ fn should_not_reuse_resolved_global_reservation_after_terminal_plan_failure() {
         None,
     )
     .expect("write exhausted resource metadata");
-    txn.commit(cntryl_midge::WriteOptions::sync())
+    txn.commit(cntryl_midge::WriteOptions::strict())
         .expect("commit exhausted resource metadata");
     let events = single_event(b"overflow");
     let commit = || {
@@ -231,7 +231,7 @@ fn should_ignore_empty_tail_page_during_resource_recovery() {
         None,
     )
     .expect("write empty tail page");
-    txn.commit(cntryl_midge::WriteOptions::sync())
+    txn.commit(cntryl_midge::WriteOptions::strict())
         .expect("commit sparse page transaction");
 
     // Act
@@ -271,7 +271,7 @@ fn store_without_counters() -> StreamStore {
     txn.delete(encode_area_counter_key("test", "events"))
         .unwrap();
     txn.delete(encode_realm_counter_key("test")).unwrap();
-    txn.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+    txn.commit(cntryl_midge::WriteOptions::strict()).unwrap();
     store
 }
 
@@ -336,7 +336,7 @@ fn should_recover_original_resource_size_for_blob_backed_events() {
         .unwrap();
     txn.delete(encode_resource_meta_key("test", "events", "orders"))
         .unwrap();
-    txn.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+    txn.commit(cntryl_midge::WriteOptions::strict()).unwrap();
 
     // Act
     let (recovered, missing) = store
@@ -376,7 +376,7 @@ fn should_resume_offsets_when_an_expired_blob_is_gone_during_metadata_recovery()
         .unwrap();
     txn.delete(encode_payload_blob_key(committed.first_global_offset))
         .unwrap();
-    txn.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+    txn.commit(cntryl_midge::WriteOptions::strict()).unwrap();
 
     // Act
     let next = append_orders(&store, 1, &single_event(b"next"));

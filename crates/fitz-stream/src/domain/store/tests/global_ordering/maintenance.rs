@@ -26,7 +26,7 @@ fn should_fail_closed_when_large_payload_blob_is_missing() {
         .expect("begin blob deletion");
     txn.delete(encode_payload_blob_key(0))
         .expect("delete payload blob");
-    txn.commit(cntryl_midge::WriteOptions::sync())
+    txn.commit(cntryl_midge::WriteOptions::strict())
         .expect("commit blob deletion");
 
     // Act

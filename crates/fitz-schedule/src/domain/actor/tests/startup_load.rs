@@ -59,7 +59,7 @@ fn restart_with_overdue_definitions(
 ) -> Result<(usize, u64), String> {
     let (_directory, engine) = cloud_storage(32);
     let store = ScheduleStore::new(engine);
-    let policy = WritePolicy::CloudAsync;
+    let policy = WritePolicy::CloudBuffered;
     let clock = Arc::new(MockClock::new(epoch_ms(2026, 6, 1, 8, 59, 30)));
     let mut actor = start(&store, policy, &clock).expect("first start");
     let entries: Vec<_> = routes.into_iter().map(entry).collect();

@@ -128,7 +128,7 @@ mod tests {
             transaction
                 .put(b"shared-key".to_vec(), value.to_vec(), None)
                 .unwrap();
-            transaction.commit(WriteOptions::sync()).unwrap();
+            transaction.commit(WriteOptions::strict()).unwrap();
         }
         let storage = FitzStorageEngine::new(engine);
 

@@ -22,5 +22,8 @@ lexkey.workspace = true
 parking_lot = { workspace = true, optional = true }
 tempfile.workspace = true
 
+[dev-dependencies]
+cntryl-midge = { workspace = true, features = ["internal-testing"] }
+
 [lib]
 bench = false

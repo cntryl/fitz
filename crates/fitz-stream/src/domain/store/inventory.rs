@@ -621,7 +621,7 @@ mod tests {
                 None,
             )
             .unwrap();
-        transaction.commit(WriteOptions::sync()).unwrap();
+        transaction.commit(WriteOptions::strict()).unwrap();
 
         // Act
         let page = store
@@ -668,7 +668,7 @@ mod tests {
                 )
                 .unwrap();
         }
-        transaction.commit(WriteOptions::sync()).unwrap();
+        transaction.commit(WriteOptions::strict()).unwrap();
 
         // Act
         let first = store
@@ -758,7 +758,7 @@ mod tests {
                 None,
             )
             .unwrap();
-        transaction.commit(WriteOptions::sync()).unwrap();
+        transaction.commit(WriteOptions::strict()).unwrap();
 
         // Act
         let page = store
@@ -797,7 +797,7 @@ mod tests {
                 None,
             )
             .unwrap();
-        transaction.commit(WriteOptions::sync()).unwrap();
+        transaction.commit(WriteOptions::strict()).unwrap();
 
         // Act
         let page = store

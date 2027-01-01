@@ -36,9 +36,9 @@ impl CrashStore {
 
     fn open(path: &tempfile::TempDir, device: &CrashDevice, clock: &SimulatedClock) -> Arc<Engine> {
         let options = OpenOptions::local(path.path())
-            .background_compaction(false)
+            .background_compaction_for_testing(false)
             .lease_ttl(Duration::from_secs(1))
-            .lease_clock_skew_tolerance(Duration::ZERO)
+            .lease_clock_skew_tolerance_for_testing(Duration::ZERO)
             .lease_clock_for_testing(Arc::new(clock.clone()))
             .filesystem_for_testing(Arc::new(device.fs()))
             .build()
@@ -180,7 +180,7 @@ fn should_leave_no_allocation_on_power_loss_before_the_event_commit() {
     let device = fixture.device.clone();
     let _hook = inject_commit_hook(Box::new(move |txn, options| {
         *captured.lock() = Some(device.fork());
-        txn.commit(options)
+        txn.commit(options).map(drop)
     }));
 
     // Act
@@ -206,7 +206,10 @@ fn should_recover_the_synced_event_checkpoint_after_power_loss_before_the_reply(
     let captured = image.clone();
     let device = fixture.device.clone();
     let _hook = inject_commit_hook(Box::new(move |txn, options| {
-        assert!(options.is_sync());
+        assert_eq!(
+            durability(options),
+            durability(cntryl_midge::WriteOptions::strict())
+        );
         txn.commit(options)?;
         *captured.lock() = Some(device.fork());
         Ok(())
@@ -298,7 +301,7 @@ fn should_yield_a_tentative_offset_to_a_concurrent_durable_grant() {
             concurrent.reserve_global_range(1, 1).unwrap().first_offset,
             0
         );
-        txn.commit(options)
+        txn.commit(options).map(drop)
     }));
 
     // Act
@@ -327,7 +330,7 @@ fn should_fence_a_tentative_first_event_when_its_empty_resource_is_dropped() {
         concurrent
             .drop_scope(&scope, StreamWriteMode::Sync)
             .unwrap();
-        txn.commit(options)
+        txn.commit(options).map(drop)
     }));
 
     // Act
@@ -352,8 +355,8 @@ fn should_use_buffered_durability_for_a_local_contiguous_checkpoint() {
     let observed = std::rc::Rc::new(std::cell::Cell::new(None));
     let captured = observed.clone();
     let _hook = inject_commit_hook(Box::new(move |txn, options| {
-        captured.set(Some(options.policy()));
-        txn.commit(options)
+        captured.set(Some(durability(options)));
+        txn.commit(options).map(drop)
     }));
 
     // Act
@@ -365,7 +368,7 @@ fn should_use_buffered_durability_for_a_local_contiguous_checkpoint() {
     // Assert
     assert_eq!(
         observed.get(),
-        Some(cntryl_midge::WriteOptions::buffered().policy())
+        Some(durability(cntryl_midge::WriteOptions::buffered()))
     );
     assert_eq!(fixture.store.get_global_watermark(1).unwrap(), 1);
 }
@@ -389,10 +392,10 @@ fn should_fence_a_recreated_empty_stream_on_a_second_drop_during_commit() {
             concurrent
                 .drop_scope(&scope, StreamWriteMode::Sync)
                 .unwrap();
-            event.commit(options)
+            event.commit(options).map(drop)
         };
         if txn.get(&key)?.is_some() {
-            drop_before_event(txn, options)
+            drop_before_event(txn, options).map(drop)
         } else {
             // Allow a separate grant to release its coordinator before interleaving DROP.
             txn.commit(options)?;

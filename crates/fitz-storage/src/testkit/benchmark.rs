@@ -59,7 +59,6 @@ pub fn create_write_heavy_bench_store_with_cfs(
     create_store_with_cfs(
         cntryl_midge::OpenOptions::in_memory()
             .goal(cntryl_midge::Goal::Throughput)
-            .workload(cntryl_midge::WorkloadProfile::WriteHeavy)
             .memory_budget(cntryl_midge::MemoryBudget::Bytes(
                 WRITE_HEAVY_BENCH_MEMORY_BUDGET_BYTES,
             ))

@@ -22,7 +22,7 @@ fn should_use_cloud_write_policies_for_cloud_storage() {
             assert_eq!(
                 policies,
                 [
-                    crate::domains::WritePolicy::CloudAsync,
+                    crate::domains::WritePolicy::CloudBuffered,
                     crate::domains::WritePolicy::CloudStrict,
                 ]
             );

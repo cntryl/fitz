@@ -109,18 +109,18 @@ impl ColdBucket {
         let options = cntryl_midge::OpenOptions::cloud_simulated(cache.path(), "stream", "ahead")
             .object_store_for_testing(Arc::new(self.0.process()))
             // Compaction reads the same tables at any time.
-            .background_compaction(false)
+            .background_compaction_for_testing(false)
             .build()
             .unwrap();
-        let budget = options.runtime_response_timeout();
+        let budget = options.operation_timeout();
         let engine = Arc::new(cntryl_midge::Engine::open(options).unwrap());
         if engine.get_column_family("tenant_default").is_none() {
             engine.create_column_family("tenant_default").unwrap();
         }
         let store = StreamDomainStorage::from(engine.clone()).into_store(
             StreamStorageLayout::PromotionFrontier,
-            WritePolicy::CloudAsync,
-            WritePolicy::CloudAsync,
+            WritePolicy::CloudBuffered,
+            WritePolicy::CloudBuffered,
             fitz_core::protocol::wire2::DEFAULT_MAX_MESSAGE_BYTES as usize,
         );
         store
@@ -213,7 +213,7 @@ fn should_fail_only_reads_that_reach_an_unreadable_payload() {
             Some(value) => txn.put(key, value, None).unwrap(),
             None => txn.delete(key).unwrap(),
         }
-        txn.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+        txn.commit(cntryl_midge::WriteOptions::strict()).unwrap();
 
         // Act
         let reads = VIEWS.map(|view| {

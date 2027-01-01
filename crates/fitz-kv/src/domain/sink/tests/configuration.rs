@@ -147,8 +147,8 @@ fn should_resolve_explicit_commit_persistence_for_background_cloud_storage() {
         crate::control::admin::AdminReadModel::new(),
     )
     .with_write_policies(
-        fitz_storage::domains::WritePolicy::CloudAsync,
-        fitz_storage::domains::WritePolicy::CloudAsync,
+        fitz_storage::domains::WritePolicy::CloudBuffered,
+        fitz_storage::domains::WritePolicy::CloudBuffered,
     );
     let choices = [
         fitz_storage::domains::CommitPersistence::Buffered,
@@ -162,7 +162,7 @@ fn should_resolve_explicit_commit_persistence_for_background_cloud_storage() {
     assert_eq!(
         resolved,
         [
-            Some(fitz_storage::domains::WritePolicy::CloudAsync),
+            Some(fitz_storage::domains::WritePolicy::CloudBuffered),
             Some(fitz_storage::domains::WritePolicy::CloudStrict)
         ]
     );

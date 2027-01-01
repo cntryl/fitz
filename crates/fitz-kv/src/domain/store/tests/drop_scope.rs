@@ -52,7 +52,7 @@ fn should_submit_drop_as_one_atomic_storage_commit() {
     // Assert
     assert!(result.is_ok());
     assert_eq!(observed.lock().len(), 1);
-    assert_eq!(observed.lock()[0], cntryl_midge::WriteOptions::sync());
+    assert_eq!(observed.lock()[0], cntryl_midge::WriteOptions::strict());
     drop(store);
     crate::testkit::midge::shutdown_test_engine(engine);
 }

@@ -46,7 +46,7 @@ mod tests {
 
     const MEMTABLE_BYTES: usize = 1024 * 1024;
 
-    fn commit_row(engine: &Engine, family: u32, bytes: usize) -> cntryl_midge::MidgeResult<()> {
+    fn commit_row(engine: &Engine, family: u32, bytes: usize) -> cntryl_midge::MidgeResult<u64> {
         let mut txn = engine
             .begin_tx(family, TransactionMode::ReadWrite)
             .expect("begin write");
@@ -59,7 +59,6 @@ mod tests {
     fn small_engine(directory: &tempfile::TempDir) -> Engine {
         let options = OpenOptions::local(directory.path())
             .with_memtable_size_limit(MEMTABLE_BYTES)
-            .with_memtable_flush_threshold(MEMTABLE_BYTES)
             .build()
             .expect("build Midge options");
         let engine = Engine::open(options).expect("open Midge engine");
@@ -161,7 +160,7 @@ mod tests {
         // Arrange: an engine that stops without waiting for its transactions.
         let directory = tempfile::tempdir().expect("create Midge directory");
         let options = OpenOptions::local(directory.path())
-            .drop_transaction_wait_timeout(std::time::Duration::ZERO)
+            .drop_transaction_wait_timeout_for_testing(std::time::Duration::ZERO)
             .build()
             .expect("build Midge options");
         let engine = Engine::open(options.clone()).expect("open Midge engine");
@@ -179,7 +178,7 @@ mod tests {
 
         // Act
         let rejection = txn
-            .commit(WriteOptions::sync())
+            .commit(WriteOptions::strict())
             .expect_err("the engine has stopped");
 
         // Assert

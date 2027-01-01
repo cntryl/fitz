@@ -88,8 +88,8 @@ impl ColdBucket {
         bucket.open(|engine| {
             let family = engine.create_column_family("tenant_default").unwrap();
             let mut actor = KvActor::new(engine.clone()).with_write_policies(
-                fitz_storage::domains::WritePolicy::CloudAsync,
-                fitz_storage::domains::WritePolicy::CloudAsync,
+                fitz_storage::domains::WritePolicy::CloudBuffered,
+                fitz_storage::domains::WritePolicy::CloudBuffered,
             );
             put_rows(&mut actor, family.id(), rows, value_len);
             engine.flush_cf(&family).unwrap();
@@ -103,10 +103,10 @@ impl ColdBucket {
         let options = cntryl_midge::OpenOptions::cloud_simulated(cache.path(), "kv", "batch")
             .object_store_for_testing(Arc::new(self.objects.process()))
             // Compaction reads the same tables at any time.
-            .background_compaction(false)
+            .background_compaction_for_testing(false)
             .build()
             .unwrap();
-        let budget = options.runtime_response_timeout();
+        let budget = options.operation_timeout();
         let engine = Arc::new(cntryl_midge::Engine::open(options).unwrap());
         self.family = run(&engine);
         crate::testkit::midge::shutdown_test_engine_with_timeout(engine, budget);

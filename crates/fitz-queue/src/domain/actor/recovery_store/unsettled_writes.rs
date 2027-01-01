@@ -78,7 +78,9 @@ impl WriteTracker {
         policy: WritePolicy,
         room_within: Duration,
     ) -> MidgeResult<()> {
-        transaction.commit(WriteOptions::from(policy).with_admission_timeout(room_within))
+        transaction
+            .commit(WriteOptions::from(policy).with_admission_timeout(room_within))
+            .map(drop)
     }
 
     #[cfg(test)]

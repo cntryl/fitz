@@ -118,8 +118,7 @@ pub fn run_backlog_writer() {
         .memory_budget(MemoryBudget::Bytes(6 * GIB))
         .local_storage_budget(16 * 1024 * 1024 * 1024)
         .with_memtable_size_limit(GIB)
-        .with_memtable_flush_threshold(GIB)
-        .cloud_write_policy(CloudWritePolicy {
+        .cloud_write_policy_for_testing(CloudWritePolicy {
             eventual_flush_segment_gap: u64::MAX,
             ..CloudWritePolicy::default()
         })
@@ -144,7 +143,7 @@ pub fn run_backlog_writer() {
             transaction.put(key, value, None).expect("stage row");
         }
         transaction
-            .commit(WriteOptions::cloud_strict())
+            .commit(WriteOptions::strict())
             .expect("commit rows");
         output.write_all(&[1]).expect("acknowledge");
         output.flush().expect("acknowledge");

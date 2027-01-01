@@ -108,7 +108,7 @@ impl LateWrites {
         match state.next.take() {
             _ if state.is_stuck => state.queued.push((transaction, policy)),
             Some(Unconfirmed::Queued) => state.queued.push((transaction, policy)),
-            Some(Unconfirmed::Applied) => transaction.commit(policy.into())?,
+            Some(Unconfirmed::Applied) => transaction.commit(policy.into()).map(drop)?,
             None => return Ok(transaction),
         }
         Err(MidgeError::OutcomeUnknown("no answer in time".into()))

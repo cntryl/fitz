@@ -42,7 +42,7 @@ fn broker() -> (Broker, Storage) {
         let _ = permit_rx.recv_timeout(Duration::from_secs(20));
     }));
     let broker = Broker::with_store(store, &[1], |sink| {
-        sink.with_write_policies(WritePolicy::CloudStrict, WritePolicy::CloudAsync)
+        sink.with_write_policies(WritePolicy::CloudStrict, WritePolicy::CloudBuffered)
     });
     let storage = Storage {
         entered,
