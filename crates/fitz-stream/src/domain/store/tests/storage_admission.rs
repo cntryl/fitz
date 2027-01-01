@@ -76,14 +76,12 @@ fn should_resolve_applied_unknown_global_reservation_before_later_commit() {
     assert!(failed
         .expect_err("reservation result must remain unknown")
         .contains("OutcomeUnknown"));
+    let later = later.expect("later append should commit after the lost reservation");
     assert!(
-        later.is_ok(),
-        "later append should commit after the lost reservation"
-    );
-    assert_eq!(
-        watermark, 2,
+        later.first_global_offset > 0,
         "the applied reservation must be resolved as a skip"
     );
+    assert_eq!(watermark, later.first_global_offset + 1);
     assert_eq!(event_records(records).len(), 1);
 }
 
@@ -174,8 +172,11 @@ fn should_clear_a_reserved_offset_after_an_unknown_commit_on_a_second_resource()
 
     // Assert
     assert!(uncertain.unwrap_err().contains("OutcomeUnknown"));
-    assert_eq!(retry.first_global_offset, 2);
-    assert_eq!(store.get_global_watermark(1).unwrap(), 3);
+    assert!(retry.first_global_offset > 1);
+    assert_eq!(
+        store.get_global_watermark(1).unwrap(),
+        retry.first_global_offset + 1
+    );
     let visible: Vec<_> = event_records(items)
         .into_iter()
         .map(|row| (row.global_offset, row.body))
@@ -184,7 +185,10 @@ fn should_clear_a_reserved_offset_after_an_unknown_commit_on_a_second_resource()
         visible,
         [
             (Some(1), Bytes::from_static(b"second")),
-            (Some(2), Bytes::from_static(b"first")),
+            (
+                Some(retry.first_global_offset),
+                Bytes::from_static(b"first")
+            ),
         ]
     );
 }
@@ -234,8 +238,9 @@ fn should_retry_unapplied_unknown_promotion_after_resolving_its_reservation() {
     assert!(uncertain
         .expect_err("promotion result must remain unknown")
         .contains("OutcomeUnknown"));
-    assert!(retried.is_ok(), "unapplied event should be retryable");
-    assert_eq!(watermark, 2);
+    let retried = retried.expect("unapplied event should be retryable");
+    assert!(retried.first_global_offset > 0);
+    assert_eq!(watermark, retried.first_global_offset + 1);
     assert_eq!(event_records(records).len(), 1);
 }
 

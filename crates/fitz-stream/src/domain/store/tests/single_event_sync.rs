@@ -132,23 +132,43 @@ pub(super) fn reserve_for_next_sync_event(store: &StreamStore, resource: &str, o
 fn should_acknowledge_one_uncontended_event_with_one_strict_wal_receipt() {
     // Arrange
     let fixture = CrashStore::new();
-    // Count strict receipts independently of Midge background flush scheduling.
-    let receipts = || {
-        fixture
-            .engine
-            .metrics()
-            .get_runtime_metrics()
-            .unwrap()
-            .wal_sync_phases
-            .receipt_delivery_count
-    };
-    let before = receipts();
+    let before = strict_receipts(&fixture);
 
     // Act
     write(&fixture.store, 0, b"placed").unwrap();
 
     // Assert
-    assert_eq!(receipts() - before, 1);
+    assert_eq!(strict_receipts(&fixture) - before, 1);
+}
+
+/// Counts strict receipts independently of Midge background flush scheduling.
+fn strict_receipts(fixture: &CrashStore) -> u64 {
+    fixture
+        .engine
+        .metrics()
+        .get_runtime_metrics()
+        .unwrap()
+        .wal_sync_phases
+        .receipt_delivery_count
+}
+
+#[test]
+fn should_wait_for_the_disk_only_once_for_many_buffered_commits() {
+    // Arrange
+    let fixture = CrashStore::new();
+    fixture
+        .store
+        .ensure_layout_activation_for_family(1)
+        .unwrap();
+    let before = strict_receipts(&fixture);
+
+    // Act
+    for offset in 0..20 {
+        write_buffered(&fixture.store, "order-1", offset, &single_event(b"placed")).unwrap();
+    }
+
+    // Assert
+    assert_eq!(strict_receipts(&fixture) - before, 1);
 }
 
 #[test]
@@ -387,4 +407,64 @@ fn should_fence_a_recreated_empty_stream_on_a_second_drop_during_commit() {
     // Assert
     assert_eq!(commit.unwrap_err(), "ERR_STREAM_DROPPED");
     assert_eq!(posted(&store, 0), []);
+}
+
+fn write_buffered(
+    store: &StreamStore,
+    resource: &str,
+    offset: u64,
+    events: &[EventPayload],
+) -> Result<CommitResponse, String> {
+    store.commit_records(CommitRecordsParams {
+        family: 1,
+        realm: "north",
+        area: "orders",
+        resource,
+        expected_resource_next_offset: offset,
+        events,
+        ingest_metadata: None,
+        mode: StreamWriteMode::Buffered,
+    })
+}
+
+#[test]
+fn should_show_new_events_to_a_global_reader_after_losing_the_buffered_ones_it_had_read() {
+    // Arrange
+    let fixture = CrashStore::new();
+    write_buffered(&fixture.store, "order-1", 0, &single_event(b"lost")).unwrap();
+    let position = fixture.store.get_global_watermark(1).unwrap();
+
+    // Act
+    let recovered = fixture.recover(&fixture.device.fork());
+    let next = write_buffered(&recovered, "order-1", 0, &single_event(b"new")).unwrap();
+
+    // Assert
+    assert_eq!(position, 1);
+    assert_eq!(
+        posted(&recovered, position),
+        [(next.first_global_offset, Bytes::from_static(b"new"))]
+    );
+}
+
+#[test]
+fn should_not_reuse_global_offsets_of_lost_events_beyond_the_first_reserved_block() {
+    // Arrange
+    let fixture = CrashStore::new();
+    let batch = vec![single_event(b"lost").remove(0); 1_500];
+    for commit in 0..4 {
+        write_buffered(&fixture.store, "lost", commit * 1_500, &batch).unwrap();
+    }
+    let position = fixture.store.get_global_watermark(1).unwrap();
+
+    // Act
+    let recovered = fixture.recover(&fixture.device.fork());
+    let next = write_buffered(&recovered, "order-1", 0, &single_event(b"new")).unwrap();
+
+    // Assert
+    assert_eq!(position, 6_000);
+    assert!(
+        next.first_global_offset >= position,
+        "{}",
+        next.first_global_offset
+    );
 }

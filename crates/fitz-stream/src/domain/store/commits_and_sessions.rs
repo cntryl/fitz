@@ -160,7 +160,8 @@ impl StreamStore {
         key: &SequenceGuardKey,
         resource_offset: u64,
         event_count: usize,
-        sync_event_fence: Option<super::DropFence>,
+        mode: StreamWriteMode,
+        drop_fence: Option<super::DropFence>,
     ) -> Result<GlobalReservation, String> {
         let pending = self.pending_global_reservations.lock().remove(key);
         if let Some(pending) = pending {
@@ -168,10 +169,11 @@ impl StreamStore {
                 return Ok(pending.reservation);
             }
             self.resolve_pending_global_reservation(key, pending)?;
-            return self.reserve_global_range(family, event_count);
+            return self.allocate_global_range(family, event_count, mode, None, None);
         }
-        let event_fence = sync_event_fence.filter(|_| self.sync_write_options.is_sync());
-        self.allocate_global_range(family, event_count, event_fence, None)
+        let event_fence = drop_fence
+            .filter(|_| mode == StreamWriteMode::Sync && self.sync_write_options.is_sync());
+        self.allocate_global_range(family, event_count, mode, event_fence, None)
     }
 
     pub(crate) fn abandon_pending_global_reservation(
@@ -212,6 +214,7 @@ impl StreamStore {
             &key,
             first_resource_offset,
             session.staged_events.len(),
+            StreamWriteMode::Sync,
             None,
         )?;
         Ok(PreparedSessionReservation { key, reservation })
@@ -322,7 +325,8 @@ impl StreamStore {
             &reservation_key,
             expected_resource_next_offset,
             events.len(),
-            (mode == StreamWriteMode::Sync).then_some(expected_drop_fence),
+            mode,
+            Some(expected_drop_fence),
         )?;
         #[cfg(feature = "benchkit")]
         crate::commit_timing::finish(allocation_started, "allocation", family);
@@ -352,6 +356,7 @@ impl StreamStore {
                     global_reservation = self.allocate_global_range(
                         family,
                         events.len(),
+                        mode,
                         None,
                         Some(global_reservation.writer_epoch),
                     )?;

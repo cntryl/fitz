@@ -162,6 +162,13 @@ durability contract.
 - **Sync (mode=1)**: COMMIT uses the broker's sync write policy before success is returned. Stronger crash durability.
 - **Buffered (mode=0)**: COMMIT uses the broker's buffered write policy. Best-effort durability until the buffered write is persisted.
 
+A crash can lose recent Buffered events that readers have already received. New
+events never get the global offsets of lost ones, so a global position saved
+before the crash stays valid. Resource, area and realm offsets of lost events
+are used again. A reader that saved a position behind lost events in one of
+these scopes would miss the events that replace them. Use Sync when such a
+position must stay valid across a crash.
+
 **COMMIT after a refused APPEND:** Without a write count, send COMMIT only
 after every APPEND of the session was answered with success. COMMIT can
 otherwise succeed with just the accepted prefix. APPENDs after a refusal can also fail with
@@ -511,7 +518,7 @@ class StreamSession:
 
 - **Atomicity**: Appends are atomic; partial writes never visible
 - **Ordering**: Records strictly ordered by offset within resource
-- **Commit-Time Global Order**: Area and realm offsets are assigned durably at COMMIT time and remain monotonic across restart, except for deliberate scope resets by [DROP](stream-drop.md).
+- **Commit-Time Global Order**: Area and realm offsets are assigned at COMMIT time and become as durable as the events. They remain monotonic across restart, except for deliberate scope resets by [DROP](stream-drop.md) and for Buffered events lost in a crash.
 - **Watermarks**: Reads stop at the current committed watermark; reading past it returns an empty success
 - **Optimistic Concurrency**: `expected_offset` on APPEND prevents lost updates
 - **Filtered Replay**: `StreamFilterSet` clauses are conjunctive and operate on the optional append discriminator sidecar

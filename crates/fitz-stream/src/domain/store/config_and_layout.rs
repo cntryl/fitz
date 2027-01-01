@@ -310,6 +310,7 @@ impl StreamStore {
             if receipt.as_deref() == Some(&STREAM_VALIDATION_VERSION) {
                 for key in [
                     super::encode_global_counter_key(),
+                    super::encode_global_ceiling_key(),
                     super::encode_global_watermark_key(),
                     super::encode_family_writer_epoch_key(),
                 ] {
@@ -474,7 +475,7 @@ impl StreamStore {
             | KeyPrefix::GlobalAreaResourcePostingPage => PostingPageValue::try_decode(value)
                 .map(|_| ())
                 .map_err(|error| ("posting_page", error)),
-            KeyPrefix::GlobalCounter | KeyPrefix::FamilyWriterEpoch => {
+            KeyPrefix::GlobalCounter | KeyPrefix::GlobalCeiling | KeyPrefix::FamilyWriterEpoch => {
                 RealmCounterValue::decode(value)
                     .map(|_| ())
                     .map_err(|error| ("global_counter_or_epoch", error))
@@ -685,6 +686,7 @@ impl StreamStore {
             KeyPrefix::CompressedCompactRealmPage as u8,
             KeyPrefix::CompactResourcePage as u8,
             KeyPrefix::GlobalCounter as u8,
+            KeyPrefix::GlobalCeiling as u8,
             KeyPrefix::GlobalWatermark as u8,
             KeyPrefix::GlobalDiscriminator as u8,
             KeyPrefix::FamilyWriterEpoch as u8,

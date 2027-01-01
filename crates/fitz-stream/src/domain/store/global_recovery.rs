@@ -82,6 +82,7 @@ impl StreamStore {
             .map_or(Ok(0), |bytes| {
                 RealmCounterValue::decode(&bytes).map(|value| value.next_offset)
             })?;
+        let ceiling = super::global_allocation::read_global_ceiling(&txn)?;
         let mut prefix = encode_compact_global_page_key(0);
         prefix.truncate(prefix.len().saturating_sub(24));
         // Delay staging writes until after the scan so Midge can read the
@@ -118,7 +119,9 @@ impl StreamStore {
         // missing ranges are therefore resolved skips, so the repaired global
         // watermark intentionally advances to the allocation head rather than
         // stopping at the highest record-bearing fragment.
-        let repaired_head = persisted_head.max(durable_head);
+        // A crash can lose Buffered events together with their grants. Readers
+        // may have seen them, so continue at the synced ceiling above them.
+        let repaired_head = persisted_head.max(durable_head).max(ceiling);
         txn.put(
             counter_key,
             RealmCounterValue {
