@@ -616,19 +616,15 @@ impl StreamStore {
             if let Some(hook) = BEFORE_LAYOUT_COMMIT.with(|pending| pending.borrow_mut().take()) {
                 hook();
             }
-            match txn.commit(self.sync_write_options) {
+            match txn.commit(admission.limit(self.sync_write_options)) {
                 Ok(()) => {}
                 Err(cntryl_midge::MidgeError::WriteConflict(_)) => continue,
-                Err(error) if admission.is_rejection(&error) => {
-                    admission
-                        .wait_after_rejection(&self.db)
-                        .map_err(LayoutActivationFailure::Other)?;
-                    continue;
-                }
                 Err(error) => {
-                    return Err(LayoutActivationFailure::Other(format!(
-                        "midge commit error: {error:?}"
-                    )))
+                    return Err(LayoutActivationFailure::Other(
+                        admission
+                            .refusal(&error)
+                            .unwrap_or_else(|| format!("midge commit error: {error:?}")),
+                    ))
                 }
             }
 
@@ -641,39 +637,34 @@ impl StreamStore {
         family: u64,
         admission: &super::write_admission::StreamWriteAdmission,
     ) -> Result<(), LayoutActivationFailure> {
-        loop {
-            let mut txn = self
-                .db
-                .begin_tx(
-                    u64_to_u32_saturating(family),
-                    cntryl_midge::TransactionMode::ReadWrite,
-                )
-                .map_err(|error| {
-                    LayoutActivationFailure::Other(format!("cursor tx failed: {error:?}"))
-                })?;
-            let key = encode_cursor_state_key();
-            let state = txn.get(&key).map_err(|error| {
-                LayoutActivationFailure::Other(format!("cursor read failed: {error:?}"))
+        let mut txn = self
+            .db
+            .begin_tx(
+                u64_to_u32_saturating(family),
+                cntryl_midge::TransactionMode::ReadWrite,
+            )
+            .map_err(|error| {
+                LayoutActivationFailure::Other(format!("cursor tx failed: {error:?}"))
             })?;
-            if let Some(state) = state {
-                return Self::validate_cursor_state(&state)
-                    .map_err(|(_, error)| LayoutActivationFailure::Other(error));
-            }
-            txn.put(key, vec![1, 1], None).map_err(|error| {
-                LayoutActivationFailure::Other(format!("cursor write failed: {error:?}"))
-            })?;
-            match txn.commit(self.sync_write_options) {
-                Ok(()) => return Ok(()),
-                Err(error) if admission.is_rejection(&error) => admission
-                    .wait_after_rejection(&self.db)
-                    .map_err(LayoutActivationFailure::Other)?,
-                Err(error) => {
-                    return Err(LayoutActivationFailure::Other(format!(
-                        "cursor commit failed: {error:?}"
-                    )))
-                }
-            }
+        let key = encode_cursor_state_key();
+        let state = txn.get(&key).map_err(|error| {
+            LayoutActivationFailure::Other(format!("cursor read failed: {error:?}"))
+        })?;
+        if let Some(state) = state {
+            return Self::validate_cursor_state(&state)
+                .map_err(|(_, error)| LayoutActivationFailure::Other(error));
         }
+        txn.put(key, vec![1, 1], None).map_err(|error| {
+            LayoutActivationFailure::Other(format!("cursor write failed: {error:?}"))
+        })?;
+        txn.commit(admission.limit(self.sync_write_options))
+            .map_err(|error| {
+                LayoutActivationFailure::Other(
+                    admission
+                        .refusal(&error)
+                        .unwrap_or_else(|| format!("cursor commit failed: {error:?}")),
+                )
+            })
     }
 
     pub(super) fn txn_has_stream_data(txn: &cntryl_midge::Transaction) -> Result<bool, String> {

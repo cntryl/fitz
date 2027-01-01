@@ -1,7 +1,9 @@
 use super::{
     family_to_storage_partition, PromotionTransactionFailure, StreamStore, StreamWriteMode,
 };
-use fitz_storage::storage::write_admission::{is_commit_refusal, is_transaction_size_rejection};
+use fitz_storage::storage::write_admission::{
+    is_commit_refusal, is_passing_stall, is_transaction_size_rejection,
+};
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
@@ -21,15 +23,9 @@ pub(in crate::domain) fn commit_outcome_is_unknown(error: &str) -> bool {
 
 /// One storage operation's budget for waiting out Midge write pressure.
 pub(super) struct StreamWriteAdmission {
-    family: u32,
+    family: u64,
     deadline: Instant,
-    expired: fn(u32) -> String,
-}
-
-/// Whether Midge rejected the write before WAL submission, so that rebuilding
-/// and retrying it cannot apply it twice.
-fn is_pre_wal_rejection(error: &cntryl_midge::MidgeError, family: u32) -> bool {
-    fitz_storage::storage::write_admission::is_passing_stall(error, family)
+    expired: fn(u64) -> String,
 }
 
 impl StreamWriteAdmission {
@@ -40,7 +36,7 @@ impl StreamWriteAdmission {
             .with(std::cell::Cell::get)
             .unwrap_or(budget);
         Self {
-            family: family_to_storage_partition(family),
+            family,
             deadline: Instant::now() + budget,
             expired: |family| {
                 format!(
@@ -64,32 +60,17 @@ impl StreamWriteAdmission {
         }
     }
 
-    pub(super) fn is_rejection(&self, error: &cntryl_midge::MidgeError) -> bool {
-        is_pre_wal_rejection(error, self.family)
+    /// Let storage keep a commit until it has room, within what is left of the
+    /// budget.
+    pub(super) fn limit(&self, options: cntryl_midge::WriteOptions) -> cntryl_midge::WriteOptions {
+        options.with_admission_timeout(self.deadline.saturating_duration_since(Instant::now()))
     }
 
-    /// Wait until Midge admits writes again, within the original budget.
-    pub(super) fn wait_after_rejection(
-        &self,
-        storage: &fitz_storage::storage::FitzStorageEngine,
-    ) -> Result<(), String> {
-        // Pending flush slots can briefly outlive the write-stall hint.
-        // Yield to storage work without restarting the admission budget.
-        std::thread::sleep(
-            self.deadline
-                .saturating_duration_since(Instant::now())
-                .min(Duration::from_millis(1)),
-        );
-        let remaining = self.deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero()
-            || !storage
-                .wait_for_write_stall_clear(self.family, remaining)
-                .map_err(|error| format!("Stream storage admission failed: {error:?}"))?
-            || Instant::now() >= self.deadline
-        {
-            return Err((self.expired)(self.family));
-        }
-        Ok(())
+    /// The error of an operation if storage had no room for its commit in time.
+    /// Storage applied nothing of it.
+    pub(super) fn refusal(&self, error: &cntryl_midge::MidgeError) -> Option<String> {
+        is_passing_stall(error, family_to_storage_partition(self.family))
+            .then(|| (self.expired)(self.family))
     }
 }
 
@@ -286,8 +267,8 @@ impl StreamStore {
     pub(super) fn commit_promotion_frontier_tx(
         &self,
         txn: cntryl_midge::Transaction,
-        family: u64,
         mode: StreamWriteMode,
+        admission: &StreamWriteAdmission,
     ) -> Result<(), PromotionTransactionFailure> {
         let write_options = match mode {
             StreamWriteMode::Sync => self.sync_write_options,
@@ -314,7 +295,7 @@ impl StreamStore {
                 .fence_next_promotion_frontier_commit
                 .swap(false, Ordering::AcqRel)
             {
-                self.advance_family_writer_epoch(family)
+                self.advance_family_writer_epoch(admission.family)
                     .map_err(PromotionTransactionFailure::Other)?;
                 return Err(PromotionTransactionFailure::WriteConflict);
             }
@@ -329,19 +310,22 @@ impl StreamStore {
         let timing = crate::commit_timing::before_sync(&self.db);
         #[cfg(feature = "test-support")]
         let started = std::time::Instant::now();
-        let committed = Self::commit_storage_transaction(txn, write_options);
+        let committed = Self::commit_storage_transaction(txn, admission.limit(write_options));
         #[cfg(feature = "test-support")]
         if committed.is_ok() {
             crate::testkit::persistence::applied(&self.db, started);
         }
         #[cfg(feature = "benchkit")]
-        crate::commit_timing::after_sync(timing, &self.db, family);
-        committed.map_err(|error| match error {
+        crate::commit_timing::after_sync(timing, &self.db, admission.family);
+        let Err(error) = committed else {
+            return Ok(());
+        };
+        if let Some(refusal) = admission.refusal(&error) {
+            return Err(PromotionTransactionFailure::NoRoom(refusal));
+        }
+        Err(match error {
             cntryl_midge::MidgeError::WriteConflict(_) => {
                 PromotionTransactionFailure::WriteConflict
-            }
-            other if is_pre_wal_rejection(&other, family_to_storage_partition(family)) => {
-                PromotionTransactionFailure::AdmissionRejected
             }
             other if is_transaction_size_rejection(&other) => {
                 PromotionTransactionFailure::TooLarge(format!("midge commit error: {other:?}"))
@@ -359,8 +343,6 @@ impl StreamStore {
                     "{prefix}{COMMIT_OUTCOME_UNKNOWN}{error:?}"
                 ))
             }
-        })?;
-
-        Ok(())
+        })
     }
 }

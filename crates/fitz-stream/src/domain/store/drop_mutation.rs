@@ -318,13 +318,13 @@ impl StreamStore {
             if Instant::now() >= deadline {
                 return Err(timeout());
             }
-            match Self::commit_storage_transaction(transaction, options) {
+            match Self::commit_storage_transaction(transaction, admission.limit(options)) {
                 Ok(()) => return Ok(()),
                 Err(cntryl_midge::MidgeError::WriteConflict(_)) => {}
-                Err(error) if admission.is_rejection(&error) => {
-                    admission.wait_after_rejection(&self.db)?;
-                }
                 Err(error) => {
+                    if let Some(refusal) = admission.refusal(&error) {
+                        return Err(refusal);
+                    }
                     if !is_commit_refusal(&error) {
                         self.mark_unsettled(u64::from(family));
                     }

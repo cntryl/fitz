@@ -336,7 +336,7 @@ fn should_recover_the_synced_group_checkpoint_after_power_loss_before_the_replie
     let captured = image.clone();
     let device = fixture.device.clone();
     let _hook = inject_commit_hook(Box::new(move |txn, options| {
-        assert_eq!(options, cntryl_midge::WriteOptions::sync());
+        assert!(options.is_sync());
         txn.commit(options)?;
         *captured.lock() = Some(device.fork());
         Ok(())
@@ -371,7 +371,7 @@ fn should_persist_scope_checkpoints_atomically_with_the_strict_cloud_group() {
         .load(std::sync::atomic::Ordering::Acquire);
     let acknowledge = || {
         inject_commit_hook(Box::new(|txn, options| {
-            assert_eq!(options, WriteOptions::cloud_strict());
+            assert_eq!(options.policy(), WriteOptions::cloud_strict().policy());
             txn.commit(WriteOptions::sync())
         }))
     };

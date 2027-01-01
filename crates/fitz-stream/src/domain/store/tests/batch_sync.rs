@@ -95,7 +95,7 @@ fn should_replay_the_synced_batch_after_power_loss_before_the_reply() {
     let captured = image.clone();
     let device = fixture.device.clone();
     let _hook = inject_commit_hook(Box::new(move |txn, options| {
-        assert_eq!(options, cntryl_midge::WriteOptions::sync());
+        assert!(options.is_sync());
         txn.commit(options)?;
         *captured.lock() = Some(device.fork());
         Ok(())
