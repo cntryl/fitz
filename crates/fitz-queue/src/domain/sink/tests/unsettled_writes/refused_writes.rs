@@ -24,7 +24,10 @@ fn should_keep_a_queue_open_after_storage_refused_a_write() {
         MidgeError::WriteConflict("row changed".into()),
         MidgeError::Aborted("transaction ended".into()),
         MidgeError::InvalidArgument("value too large".into()),
-        MidgeError::ResourceLimit("transaction too large".into()),
+        cntryl_midge::MidgeError::resource_limit(
+            cntryl_midge::ResourceLimitReason::TransactionTooLarge { bytes: 9, limit: 8 },
+            "transaction too large".into(),
+        ),
         MidgeError::NoSpace("disk is full".into()),
         MidgeError::Fenced("another writer took over".into()),
     ];

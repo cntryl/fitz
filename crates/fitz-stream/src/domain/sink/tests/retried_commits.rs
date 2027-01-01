@@ -48,8 +48,12 @@ const FAULTS: [Fault; 7] = [
     Fault {
         name: "no memory",
         before: |context, commits| {
-            let error = MidgeError::WriteStall(
-                "write stalled for CF 1 due to memtable memory pressure".into(),
+            let error = cntryl_midge::MidgeError::from(
+                cntryl_midge::WriteStall::new(
+                    cntryl_midge::WriteStallReason::MemtableMemory,
+                    "write stalled for CF 1 due to memtable memory pressure".into(),
+                )
+                .with_family(1),
             );
             fail_a_commit_after(context, commits, error);
         },

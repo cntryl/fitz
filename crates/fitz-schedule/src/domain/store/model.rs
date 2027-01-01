@@ -123,22 +123,25 @@ pub struct ScheduleStore {
 #[derive(Debug)]
 pub struct SchedulePersistenceError {
     operation: &'static str,
-    source: Option<cntryl_midge::MidgeError>,
+    source: Option<Box<cntryl_midge::MidgeError>>,
     detail: Option<String>,
 }
 
 impl SchedulePersistenceError {
-    pub(crate) const fn midge(operation: &'static str, source: cntryl_midge::MidgeError) -> Self {
+    pub(crate) fn midge(operation: &'static str, source: cntryl_midge::MidgeError) -> Self {
         Self {
             operation,
-            source: Some(source),
+            source: Some(Box::new(source)),
             detail: None,
         }
     }
 
     #[must_use]
     pub fn is_write_stall(&self) -> bool {
-        matches!(self.source, Some(cntryl_midge::MidgeError::WriteStall(_)))
+        matches!(
+            self.source.as_deref(),
+            Some(cntryl_midge::MidgeError::WriteStall(_))
+        )
     }
 
     /// Whether storage had no room for a write of this size, either ever or right
@@ -147,7 +150,7 @@ impl SchedulePersistenceError {
     pub fn is_refused_for_size(&self) -> bool {
         use cntryl_midge::MidgeError;
         matches!(
-            self.source,
+            self.source.as_deref(),
             Some(MidgeError::ResourceLimit(_) | MidgeError::NoSpace(_))
         )
     }
@@ -157,7 +160,7 @@ impl SchedulePersistenceError {
     pub fn is_out_of_memory(&self) -> bool {
         use cntryl_midge::MidgeError;
         matches!(
-            self.source,
+            self.source.as_deref(),
             Some(MidgeError::WriteStall(_) | MidgeError::ResourceLimit(_))
         )
     }
@@ -166,12 +169,15 @@ impl SchedulePersistenceError {
     #[must_use]
     pub fn exceeds_transaction_limit(&self) -> bool {
         self.source
-            .as_ref()
+            .as_deref()
             .is_some_and(fitz_storage::storage::write_admission::is_transaction_size_rejection)
     }
 
     fn classified_message(&self) -> String {
-        let category = if matches!(&self.source, Some(cntryl_midge::MidgeError::Timeout(_))) {
+        let category = if matches!(
+            self.source.as_deref(),
+            Some(cntryl_midge::MidgeError::Timeout(_))
+        ) {
             "SCHEDULE_TIMEOUT:"
         } else {
             "SCHEDULE_BACKEND:"

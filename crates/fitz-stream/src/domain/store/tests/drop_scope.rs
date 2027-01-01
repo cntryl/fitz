@@ -600,8 +600,12 @@ fn should_retry_drop_rejected_before_storage_admission() {
     let store = StreamStore::new(create_test_engine_with_cfs(vec![1]));
     append(&store, "north", "orders", "created", 0);
     let _outcomes = super::super::write_admission::inject_commit_outcomes([Some(
-        cntryl_midge::MidgeError::WriteStall(
-            "column family 1 has no free L0 slot (15/14)".to_string(),
+        cntryl_midge::MidgeError::from(
+            cntryl_midge::WriteStall::new(
+                cntryl_midge::WriteStallReason::L0Slots,
+                "column family 1 has no free L0 slot (15/14)".to_string(),
+            )
+            .with_family(1),
         ),
     )]);
 

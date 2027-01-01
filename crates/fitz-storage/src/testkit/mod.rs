@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+pub mod held_memory;
 pub mod midge;
 #[cfg(feature = "slow-disk")]
 pub mod slow_disk;

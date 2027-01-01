@@ -3,7 +3,10 @@
 
 use super::late_commit::logged;
 use super::*;
-use cntryl_midge::{Engine, MidgeError, OpenOptions, Transaction, TransactionMode, WriteOptions};
+use cntryl_midge::{
+    Engine, MidgeError, OpenOptions, ResourceLimitReason, TransactionMode, WriteOptions,
+};
+use fitz_storage::testkit::held_memory::HeldMemory;
 
 const MEMTABLE_BYTES: usize = 1024 * 1024;
 const ROUTE: &str = "schedule://acme/jobs/report/run";
@@ -48,8 +51,8 @@ impl Family {
     }
 
     /// Fill the memory for writes, as another domain could. It stays full for as
-    /// long as the returned reader lives.
-    fn fill_storage(&self) -> Transaction {
+    /// long as the returned scan is open.
+    fn fill_storage(&self) -> HeldMemory {
         let mut write = self
             .engine
             .begin_tx(1, TransactionMode::ReadWrite)
@@ -60,16 +63,13 @@ impl Family {
         write
             .commit(WriteOptions::best_effort())
             .expect("fill the memory");
-        let reader = self
-            .engine
-            .begin_tx(1, TransactionMode::ReadOnly)
-            .expect("begin read");
+        let scan = HeldMemory::of_family(&self.engine, 1);
         let families = self.engine.list_column_families().expect("list families");
         let family = families.iter().find(|family| family.id() == 1);
         self.engine
             .flush_cf(family.expect("family 1 exists"))
-            .expect("retire the memtable that the reader holds");
-        reader
+            .expect("retire the memtable that the scan holds");
+        scan
     }
 
     fn wait_until_storage_accepts_writes(&self) {
@@ -82,11 +82,11 @@ impl Family {
     /// Storage was full for long enough to be reported, and accepts writes again.
     fn after_a_reported_outage() -> Self {
         let mut family = Self::new();
-        let reader = family.fill_storage();
+        let scan = family.fill_storage();
         let (fired, log) = family.scan_for(Duration::from_secs(31));
         assert_eq!(fired, 0);
         assert!(log.iter().any(|line| line.starts_with("ERROR")), "{log:?}");
-        drop(reader);
+        drop(scan);
         family.wait_until_storage_accepts_writes();
         family
     }
@@ -121,11 +121,11 @@ impl Family {
 fn should_fire_again_without_a_restart_after_storage_was_full() {
     // Arrange
     let mut family = Family::new();
-    let reader = family.fill_storage();
+    let scan = family.fill_storage();
     let (fired_while_full, _) = family.scan_for(Duration::from_secs(1));
 
     // Act
-    drop(reader);
+    drop(scan);
     family.wait_until_storage_accepts_writes();
     let (fired, _) = family.scan_for(Duration::from_millis(250));
 
@@ -137,7 +137,7 @@ fn should_fire_again_without_a_restart_after_storage_was_full() {
 fn should_name_the_memory_budget_when_storage_stays_full() {
     // Arrange
     let mut family = Family::new();
-    let _reader = family.fill_storage();
+    let _scan = family.fill_storage();
     let (_, first) = family.scan_for(Duration::from_secs(29));
 
     // Act
@@ -156,7 +156,10 @@ fn should_name_the_memory_budget_when_storage_stays_full() {
 fn should_recommend_a_larger_budget_only_when_memory_is_short() {
     type Refusal = fn(String) -> MidgeError;
     for (refusal, recommended) in [
-        (MidgeError::ResourceLimit as Refusal, true),
+        (
+            (|cause| MidgeError::resource_limit(ResourceLimitReason::Memory, cause)) as Refusal,
+            true,
+        ),
         (MidgeError::NoSpace, false),
         (MidgeError::Fenced, false),
     ] {

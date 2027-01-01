@@ -341,7 +341,10 @@ fn should_replay_a_dead_letter_whose_trace_context_cannot_be_read() {
 /// Storage refuses the next write for its size, as in cloud mode.
 fn refuse_next_write_for_its_size() {
     let refusal = "transaction needs 9 WAL replay bytes; recovery replays at most 8 bytes";
-    let refusal = cntryl_midge::MidgeError::ResourceLimit(refusal.to_string());
+    let refusal = cntryl_midge::MidgeError::resource_limit(
+        cntryl_midge::ResourceLimitReason::TransactionTooLarge { bytes: 9, limit: 8 },
+        refusal.to_string(),
+    );
     QueueStore::fail_next_commit_for_tests(refusal);
 }
 
@@ -396,7 +399,10 @@ fn should_dead_letter_a_message_whose_trace_context_is_too_large_for_storage() {
 /// Storage has no L0 slot free for the next write.
 fn refuse_next_write_for_a_missing_slot() {
     let refusal = "column family 1 has no free L0 slot (15/14)";
-    QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::WriteStall(refusal.into()));
+    QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::from(
+        cntryl_midge::WriteStall::new(cntryl_midge::WriteStallReason::L0Slots, refusal.into())
+            .with_family(1),
+    ));
 }
 
 #[test]

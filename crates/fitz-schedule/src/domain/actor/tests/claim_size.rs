@@ -278,7 +278,8 @@ fn should_claim_in_one_transaction_again_after_passing_memory_pressure() {
     scan.next_minute();
     scan.actor
         .store
-        .refuse_next_commit_for_tests(cntryl_midge::MidgeError::ResourceLimit(
+        .refuse_next_commit_for_tests(cntryl_midge::MidgeError::resource_limit(
+            cntryl_midge::ResourceLimitReason::Memory,
             "pending memtable growth requires 9 bytes with 8 of 8 bytes already reserved"
                 .to_string(),
         ));

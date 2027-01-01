@@ -51,9 +51,12 @@ fn should_know_the_outcome_of_a_commit_only_when_storage_refused_it() {
     let message = String::new;
     let refused = [
         cntryl_midge::MidgeError::InvalidArgument(message()),
-        cntryl_midge::MidgeError::ResourceLimit(message()),
+        cntryl_midge::MidgeError::resource_limit(
+            cntryl_midge::ResourceLimitReason::Memory,
+            message(),
+        ),
         cntryl_midge::MidgeError::NoSpace(message()),
-        cntryl_midge::MidgeError::WriteStall(message()),
+        cntryl_midge::MidgeError::write_stall(cntryl_midge::WriteStallReason::Deferred, message()),
         cntryl_midge::MidgeError::Busy(message()),
         cntryl_midge::MidgeError::Fenced(message()),
         cntryl_midge::MidgeError::Closed(message()),

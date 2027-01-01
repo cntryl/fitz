@@ -29,10 +29,7 @@ pub(super) struct StreamWriteAdmission {
 /// Whether Midge rejected the write before WAL submission, so that rebuilding
 /// and retrying it cannot apply it twice.
 fn is_pre_wal_rejection(error: &cntryl_midge::MidgeError, family: u32) -> bool {
-    use fitz_storage::storage::write_admission as rejections;
-
-    rejections::is_l0_admission_rejection(error, family)
-        || rejections::is_memory_admission_rejection(error, family)
+    fitz_storage::storage::write_admission::is_passing_stall(error, family)
 }
 
 impl StreamWriteAdmission {

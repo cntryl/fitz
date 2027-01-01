@@ -15,8 +15,9 @@ pub(super) fn memory_limited_engine(directory: &std::path::Path) -> Arc<cntryl_m
     engine
 }
 
-/// Write in family 1 until the engine keeps refusing, or 40 MiB are stored.
-pub(super) fn fill_until_refused(engine: &cntryl_midge::Engine) -> bool {
+/// Write in family 1 until the engine has refused for as long as `patience`, or
+/// 40 MiB are stored.
+pub(super) fn fill_until_refused(engine: &cntryl_midge::Engine, patience: Duration) -> bool {
     (0..700_u32).any(|index| {
         let mut fill = engine
             .begin_tx(1, cntryl_midge::TransactionMode::ReadWrite)
@@ -25,7 +26,7 @@ pub(super) fn fill_until_refused(engine: &cntryl_midge::Engine) -> bool {
             .expect("stage fill");
         fill.commit(cntryl_midge::WriteOptions::buffered()).is_err()
             && !engine
-                .wait_for_write_stall_clear(1, Duration::from_millis(500))
+                .wait_for_write_stall_clear(1, patience)
                 .expect("wait for memory")
     })
 }

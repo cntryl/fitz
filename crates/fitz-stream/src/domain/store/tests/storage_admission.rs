@@ -2,7 +2,13 @@ use super::super::write_admission::{inject_commit_outcomes, override_admission_b
 use super::*;
 
 fn rejection() -> cntryl_midge::MidgeError {
-    cntryl_midge::MidgeError::WriteStall("column family 1 has no free L0 slot (15/14)".to_string())
+    cntryl_midge::MidgeError::from(
+        cntryl_midge::WriteStall::new(
+            cntryl_midge::WriteStallReason::L0Slots,
+            "column family 1 has no free L0 slot (15/14)".to_string(),
+        )
+        .with_family(1),
+    )
 }
 
 fn store() -> StreamStore {

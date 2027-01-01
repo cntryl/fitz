@@ -93,8 +93,12 @@ fn should_count_l0_admission_retry_given_rejection_before_commit() {
             // Arrange
             let mut actor = actor();
             let before = admission_counters();
-            QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::WriteStall(
-                "column family 1 has no free L0 slot (15/14)".into(),
+            QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::from(
+                cntryl_midge::WriteStall::new(
+                    cntryl_midge::WriteStallReason::L0Slots,
+                    "column family 1 has no free L0 slot (15/14)".into(),
+                )
+                .with_family(1),
             ));
 
             // Act
@@ -124,8 +128,12 @@ fn should_count_admission_budget_exhaustion_given_l0_rejections_past_deadline() 
             // Act
             let result = actor.commit_ack_with_admission_budget(Duration::from_millis(30), |txn| {
                 attempts += 1;
-                QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::WriteStall(
-                    "column family 1 has no free L0 slot (15/14)".into(),
+                QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::from(
+                    cntryl_midge::WriteStall::new(
+                        cntryl_midge::WriteStallReason::L0Slots,
+                        "column family 1 has no free L0 slot (15/14)".into(),
+                    )
+                    .with_family(1),
                 ));
                 txn.delete(actor.cached_header_key(id))
                     .map_err(|error| error.to_string())
@@ -194,9 +202,16 @@ fn should_not_count_unclassified_commit_errors_as_admission_pressure() {
             let before = admission_counters();
             let errors = [
                 cntryl_midge::MidgeError::WriteConflict("record changed".into()),
-                cntryl_midge::MidgeError::WriteStall("post-write durability is stalled".into()),
-                cntryl_midge::MidgeError::WriteStall(
-                    "column family 2 has no free L0 slot (15/14)".into(),
+                cntryl_midge::MidgeError::write_stall(
+                    cntryl_midge::WriteStallReason::CloudWal,
+                    "post-write durability is stalled".into(),
+                ),
+                cntryl_midge::MidgeError::from(
+                    cntryl_midge::WriteStall::new(
+                        cntryl_midge::WriteStallReason::L0Slots,
+                        "column family 2 has no free L0 slot (15/14)".into(),
+                    )
+                    .with_family(2),
                 ),
                 // Last, because the actor takes no request after it.
                 cntryl_midge::MidgeError::Timeout("commit outcome unknown".into()),

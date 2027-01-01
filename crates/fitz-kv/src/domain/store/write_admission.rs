@@ -3,9 +3,7 @@
 
 use super::{KvError, KvStore, KvTransaction};
 use fitz_storage::domains::WritePolicy;
-use fitz_storage::storage::write_admission::{
-    is_commit_refusal, is_l0_admission_rejection, is_memory_admission_rejection,
-};
+use fitz_storage::storage::write_admission::{is_commit_refusal, is_passing_stall};
 use std::time::Duration;
 
 /// Longest a write waits for storage memory while the rest of its family waits
@@ -122,7 +120,7 @@ impl KvTransaction {
 /// Closing a resource for a moment is harmless, but reopening it too early
 /// loses writes, so everything but a refusal counts as an unknown outcome.
 pub(super) fn submission_error(error: &cntryl_midge::MidgeError, family: u32) -> KvError {
-    if is_l0_admission_rejection(error, family) || is_memory_admission_rejection(error, family) {
+    if is_passing_stall(error, family) {
         KvError::Busy(error.to_string())
     } else if is_commit_refusal(error) {
         KvStore::map_error(error)

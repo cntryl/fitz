@@ -1,11 +1,12 @@
 //! Stream behavior while Midge rejects writes for temporary memory pressure.
 //!
-//! Midge reports this pressure as `WriteStall("write stalled for CF N due to ...")`
-//! before it submits the transaction, so a rejected write never took effect.
+//! Midge reports this pressure as a `WriteStall` before it submits the
+//! transaction, so a rejected write never took effect.
 
 use super::super::write_admission::{inject_commit_outcomes, override_admission_budget};
 use super::*;
 use cntryl_midge::{Engine, OpenOptions, TransactionMode, WriteOptions};
+use fitz_storage::testkit::held_memory::HeldMemory;
 use std::time::Duration;
 
 const MEMTABLE_BYTES: usize = 1024 * 1024;
@@ -58,14 +59,11 @@ impl PressureEngine {
             .expect("commit foreign row");
     }
 
-    /// Keep family 1 under pressure for as long as the returned reader lives:
-    /// it holds the flushed memtable in memory.
-    fn apply_lasting_pressure(&self) -> cntryl_midge::Transaction {
+    /// Keep family 1 under pressure for as long as the returned scan is open: it
+    /// holds the flushed memtable in memory.
+    fn apply_lasting_pressure(&self) -> HeldMemory {
         self.apply_foreign_pressure(1);
-        let reader = self
-            .engine
-            .begin_tx(1, TransactionMode::ReadOnly)
-            .expect("begin foreign read");
+        let scan = HeldMemory::of_family(&self.engine, 1);
         let family = self
             .engine
             .list_column_families()
@@ -76,18 +74,28 @@ impl PressureEngine {
         self.engine
             .flush_cf(&family)
             .expect("retire the held memtable");
-        reader
+        scan
     }
 }
 
 fn memory_rejection() -> cntryl_midge::MidgeError {
-    cntryl_midge::MidgeError::WriteStall(
-        "write stalled for CF 1 due to memtable memory pressure".to_string(),
+    cntryl_midge::MidgeError::from(
+        cntryl_midge::WriteStall::new(
+            cntryl_midge::WriteStallReason::MemtableMemory,
+            "write stalled for CF 1 due to memtable memory pressure".to_string(),
+        )
+        .with_family(1),
     )
 }
 
 fn l0_rejection() -> cntryl_midge::MidgeError {
-    cntryl_midge::MidgeError::WriteStall("column family 1 has no free L0 slot (15/14)".to_string())
+    cntryl_midge::MidgeError::from(
+        cntryl_midge::WriteStall::new(
+            cntryl_midge::WriteStallReason::L0Slots,
+            "column family 1 has no free L0 slot (15/14)".to_string(),
+        )
+        .with_family(1),
+    )
 }
 
 fn store() -> StreamStore {

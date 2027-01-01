@@ -24,26 +24,20 @@ fn delay_requests(broker: &mut Broker, queue: impl FnOnce(&mut Broker)) {
 }
 
 #[test]
-fn should_accept_a_write_in_another_family_after_an_abandoned_reader_expires() {
+fn should_let_storage_free_its_memory_while_a_reader_is_idle() {
     // Arrange
     let directory = tempfile::tempdir().expect("directory");
     let engine = memory_limited_engine(directory.path());
-    let mut broker = Broker::with_store(engine.clone(), &[1, 2], |sink| {
-        // Long enough that the writer does not expire too on a busy machine.
-        sink.with_idle_transaction_ttl(Duration::from_secs(1))
-    });
-    broker.begin(1, 7, "kv://acme/app/reader", 0);
-    assert!(
-        fill_until_refused(&engine),
-        "the open reader must hold enough memory"
-    );
-    broker.maintained = true;
+    let mut broker = Broker::with_store(engine.clone(), &[1, 2], |sink| sink);
+    let reader = broker.begin(1, 7, "kv://acme/app/reader", 0);
 
-    // Act
-    let result = broker.write(2, 8, "kv://acme/app/writer", b"key", b"value");
+    // Act: store ten times the memory for writes.
+    let refused = fill_until_refused(&engine, Duration::from_secs(20));
 
     // Assert
-    assert!(result.is_ok(), "{result:?}");
+    let read = broker.get(1, 7, reader, "kv://acme/app/reader", b"missing");
+    assert!(!refused, "the idle reader must not hold memory");
+    assert_eq!(read, None);
 }
 
 #[test]
