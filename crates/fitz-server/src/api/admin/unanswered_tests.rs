@@ -33,8 +33,7 @@ impl Broker {
         let options = DomainSetupOptions {
             max_message_bytes: crate::protocol::wire2::DEFAULT_MAX_MESSAGE_BYTES as usize,
             route_families: vec![1, 2],
-            schedule_write_policy: crate::domains::WritePolicy::BestEffort,
-            queue_fast_flush_interval: Some(std::time::Duration::from_millis(100)),
+            broker_write_policy: crate::domains::WritePolicy::Buffered,
             queue_max_attempts: None,
             queue_retention: crate::domains::queue::retention::QueueRetention::default(),
             request_sync_write_policy: crate::domains::WritePolicy::Sync,

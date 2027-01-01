@@ -23,14 +23,17 @@ and flag 1 is Sync. Missing, unknown, and trailing values are rejected. There
 is no default choice or begin-time policy stored on a KV transaction.
 
 The configured storage backend fixes the mapping: local commits use Buffered
-or Sync; cloud commits use CloudAsync or CloudStrict. Background cloud durability
-does not weaken an explicit Sync choice. Client COMMIT accepts only these two
-choices, rather than internal BestEffort or cloud policy variants.
+or Sync; cloud commits use CloudAsync or CloudStrict. Client COMMIT accepts only
+these two choices, rather than the storage policies behind them.
 
 Conversion from the resolved Fitz policy to Midge `WriteOptions` lives in
 `crates/fitz-storage/src/storage/write_policy.rs`. Domain stores use that resolved policy when
 committing engine transactions. Midge remains the concrete storage engine
-behind those adapters. Queue persistence is always best effort.
+behind those adapters.
+
+Clients of Queue and Schedule do not choose a policy. Their writes always use
+Buffered on local and in-memory storage, and CloudBuffered on cloud storage
+(`BootConfig::broker_write_policy`).
 
 ## Queue recovery
 
@@ -51,24 +54,18 @@ the recovered queue; this is not a constant-memory recovery guarantee.
 `QueueActor` owns index-counter validation, fallback selection, live ready and
 delayed state reconstruction, and the recovered ID boundary. `QueuePersistence`
 groups the concrete engine, cached persistence keys, and recovery store. All
-Queue writes, including index rebuilds and startup repair, use Midge
-`WriteOptions::best_effort()`; Queue has no configurable persistence policy.
+Queue writes, including index rebuilds and startup repair, use the buffered
+policy of the storage mode; it is not configurable.
 The recovery store receives
 a borrowed index-rebuild description and commits stale-index deletion, new
 entries, and metadata together. A failed replacement commit does not publish a
 partially replaced index. Recovery assumes the existing single-owner queue
 lifecycle; snapshot consistency does not authorize concurrent queue writers.
 
-Queue acknowledgements are always best effort: a crash can lose accepted
-messages, ACKs, or ID reservations. Persisted messages may be redelivered, and
+Queue writes are always buffered: a crash can lose the messages, ACKs, or ID
+reservations that were accepted just before it. Persisted messages may be redelivered, and
 IDs from lost reservations may be reused. Storage formats, RouteFamily
 isolation, and ephemeral inflight ownership are unchanged.
-
-Family actors submit dirty column families to one bounded
-Queue-domain flush worker. A family has at most one flush in flight; new writes
-stay dirty for a later pass, and a full worker queue leaves work pending for
-retry. The storage flush no longer occupies the Queue request actor, but slow or
-failed storage can delay persistence without a fixed loss-window bound.
 
 ## Required transport outcomes
 

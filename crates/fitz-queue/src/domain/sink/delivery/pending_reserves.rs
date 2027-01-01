@@ -146,7 +146,7 @@ impl QueueFamilyState {
             }
             if let Some(outcome) = attempt(self, &mut pending) {
                 if outcome.state_changed {
-                    self.mark_operation_dirty();
+                    self.mark_admin_snapshot_dirty();
                 }
                 let goes_on = pending.waits || outcome.continues_without_wait();
                 if !goes_on || !outcome.is_empty() {

@@ -7,7 +7,7 @@
 //! - **At-least-once delivery**: Messages may be delivered multiple times
 //! - **Minimal fairness**: Messages distributed fairly among consumers (not strict FIFO)
 //! - **Atomic batch operations**: All-or-nothing for ID allocation + message writes
-//! - **Best-effort persistence**: Accepted mutations can be lost before background persistence completes
+//! - **Buffered persistence**: A crash can lose mutations accepted just before it
 //!
 //! # Competing Consumer Model
 //!
@@ -32,11 +32,9 @@
 //!
 //! - **Not strict FIFO**: Multiple competing consumers naturally break FIFO ordering.
 //!   Messages are delivered in ready-queue order, but reserve order is non-deterministic.
-//! - **Best-effort persistence**: Uses atomic batch operations (ID allocation + writes commit together).
-//!   Success responses are returned after local acceptance, independently of storage durability settings.
-//!   Queue skips WAL on the hot path and flushes dirty queue column families
-//!   in the background, so accepted recent mutations can be lost on process or host crash before
-//!   background persistence completes. The flush interval is a target, not a durability deadline.
+//! - **Buffered persistence**: Uses atomic batch operations (ID allocation + writes commit together).
+//!   Success responses are returned once the change is in the local log, which storage syncs in the
+//!   background. A process or host crash before that sync loses the change.
 //! - **Automatic redelivery**: Inflight expiration automatically returns messages (ephemeral inflight state).
 //!   Crashes automatically trigger redelivery (inflight state not persisted).
 //! - **Fair distribution**: Reserve operations pop from front of ready queue (simple FIFO internally).
@@ -48,7 +46,7 @@
 //! # Intent vs Events
 //!
 //! Queues represent **intent** (work to be done), not events of record.
-//! - Queue persistence is always best effort
+//! - Queue writes are always buffered
 //! - Accepted enqueues and ACKs can be lost; lost ACKs can cause redelivery
 //! - Producers can regenerate lost work items
 //! - Inflight entries and inflight tokens remain broker-local, in-memory coordination state
@@ -120,11 +118,11 @@
 //! When creating a `QueueActor` with `max_attempts: Some(n)`:
 //! - Only RESERVE increments `attempts`; NACK and expiry preserve the count
 //! - When `attempts >= max_attempts`:
-//!   - Message transitions into best-effort persisted DLQ state
+//!   - Message transitions into persisted DLQ state
 //!   - Header and body remain in storage with DLQ metadata
 //!   - Log message emitted: `DLQ: queue={...} message_id={...} attempts={...}`
 //!   - Message is NOT re-enqueued
-//! - `QueueActor` retains DLQ rows with best-effort persistence and keeps them out of reserve/redelivery
+//! - `QueueActor` retains DLQ rows and keeps them out of reserve/redelivery
 //! - Higher-level admin, replay, and purge surfaces build on top of this retained state
 //!
 //! When `max_attempts: None` (default):

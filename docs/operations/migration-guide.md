@@ -31,6 +31,28 @@ rollback of a FORMAT 12 database to an older broker.
 
 See the [Midge migration guide](https://github.com/cntryl/midge/blob/v0.12.1/docs/operations/migration-guide.md#0120-hard-break).
 
+## Queue and Schedule writes are always buffered
+
+Queue and Schedule now answer a request once its change is in the local log.
+Storage syncs the log, and uploads it in cloud mode, in the background.
+
+- **Queue** used to skip the log and write its data in the background every
+  100 ms. A crash now normally loses less, but each write costs more: in a test
+  on Linux, the requests of a single client took about twice as long.
+- **Schedule** used to wait for the sync of the log, and in cloud mode for the
+  provider with `FITZ_STORAGE_CLOUD_DURABILITY=strict`. A crash can now lose a
+  CREATE or CANCEL accepted just before it, and can repeat or skip an occurrence
+  that was due just before it.
+- **Removed settings:** `FITZ_STORAGE_CLOUD_DURABILITY`, `FITZ_QUEUE_WRITE_POLICY`,
+  and `FITZ_QUEUE_LOSS_WINDOW_MS`. The broker ignores them, except that the value
+  `strict` stops the start, because it asks for more than the broker now does.
+- **Removed metric:** `fitz_queue_fast_flush_failures_total`. Remove alerts on it.
+- **Embedding API:** `WritePolicy::BestEffort`, `CloudDurabilityMode`, and the
+  `BootConfig` fields and methods for the removed settings are gone.
+  `BootConfig::broker_write_policy` returns the policy of both domains.
+
+KV and Stream are not affected.
+
 ## Upgrading from 0.5.4 to 0.6.0
 
 For **0.5.4 to 0.6.0**, review the changes below through
@@ -872,20 +894,6 @@ respectively.
 2. Verify metrics continuity.
 3. Record upgrade notes and any required mitigations.
 
-## Queue persistence is always best effort
-
-Remove `FITZ_QUEUE_WRITE_POLICY=buffered` or `strict` before upgrading; those
-settings now fail startup. The legacy value `fast` is accepted, and leaving the
-setting unset selects the same unconditional best-effort behavior. Queue skips
-WAL in both local and cloud storage and persists in the background.
-
-An enqueue or ACK response does not guarantee crash recovery. Unpersisted
-mutations and ID reservations can be lost, lost ACKs can cause redelivery, and
-unpersisted IDs can be reused after a crash. Producers must regenerate missing
-work and consumers must tolerate duplicates. `FITZ_QUEUE_LOSS_WINDOW_MS` sets a
-target flush interval, not a durability deadline. Strict cloud durability for
-other domains does not change Queue acceptance.
-
 ## Breaking change: explicit KV and Stream COMMIT persistence
 
 KV BEGIN now contains `[u32 route_len][route][u8 mode]` only. Remove its old
@@ -899,9 +907,7 @@ BEGIN creates scope and transaction/isolation state without choosing persistence
 Call COMMIT with an explicit Buffered or Sync choice for each transaction. Do not
 silently commit a context-managed transaction on scope exit; explicitly commit
 inside the scope, or roll back unfinished work. Local choices map to Buffered/Sync;
-cloud choices map to CloudAsync/CloudStrict. `FITZ_STORAGE_CLOUD_DURABILITY`
-continues to select Schedule's server-owned policy and cannot downgrade a KV or
-Stream Sync commit. Queue persistence remains always best effort.
+cloud choices map to CloudAsync/CloudStrict.
 
 Server implementation: [Fitz #471](https://github.com/cntryl/fitz/issues/471).
 Coordinated SDK updates: [.NET #54](https://github.com/cntryl/fitz-dotnet/issues/54),

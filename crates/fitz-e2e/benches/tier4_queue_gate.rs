@@ -10,40 +10,40 @@ use crate::tier4_support::{LayerKind, StorageProfile, TransportKind};
 use cntryl_stress::{stress, StressContext};
 
 #[stress(tier = 4)]
-fn should_measure_memory_direct_best_effort_lifecycle(ctx: &mut StressContext) {
+fn should_measure_memory_direct_buffered_lifecycle(ctx: &mut StressContext) {
     measure_direct_lifecycle(
         ctx,
         dimensions(
             "enqueue_reserve_ack_lifecycle",
             StorageProfile::Memory,
             LayerKind::Direct,
-            "best_effort",
+            "buffered",
             CANONICAL_PAYLOAD_SIZE,
             1,
             "enqueue_reserve_ack",
             "queue_lifecycle",
             "regression_gate",
         ),
-        "memory_direct_best_effort_queue_lifecycle",
+        "memory_direct_buffered_queue_lifecycle",
     );
 }
 
 #[stress(tier = 4)]
-fn should_measure_local_disk_encoded_best_effort_lifecycle(ctx: &mut StressContext) {
+fn should_measure_local_disk_encoded_buffered_lifecycle(ctx: &mut StressContext) {
     measure_encoded_lifecycle(
         ctx,
         dimensions(
             "enqueue_reserve_ack_lifecycle",
             StorageProfile::LocalDisk,
             LayerKind::Encoded,
-            "best_effort",
+            "buffered",
             CANONICAL_PAYLOAD_SIZE,
             1,
             "enqueue_reserve_ack",
             "queue_lifecycle",
             "regression_gate",
         ),
-        "local_disk_encoded_best_effort_queue_lifecycle",
+        "local_disk_encoded_buffered_queue_lifecycle",
     );
 }
 
@@ -55,7 +55,7 @@ fn should_measure_memory_tcp_queue_lifecycle(ctx: &mut StressContext) {
             "enqueue_reserve_ack_lifecycle",
             StorageProfile::Memory,
             LayerKind::Tcp,
-            "best_effort",
+            "buffered",
             CANONICAL_PAYLOAD_SIZE,
             1,
             "enqueue_reserve_ack",
@@ -75,7 +75,7 @@ fn should_measure_memory_ws_queue_lifecycle(ctx: &mut StressContext) {
             "enqueue_reserve_ack_lifecycle",
             StorageProfile::Memory,
             LayerKind::WebSocket,
-            "best_effort",
+            "buffered",
             CANONICAL_PAYLOAD_SIZE,
             1,
             "enqueue_reserve_ack",

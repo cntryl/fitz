@@ -23,8 +23,7 @@ the restart those schedules stay silent.
 - `fitz_router_backpressure_total` and `fitz_router_high_lane_backpressure_total` stay flat. Increases mean a full inbound lane refused deliveries.
 - `fitz_queue_messages_pending` remains bounded.
 - Authentication failures remain near expected baseline.
-- Queue persistence is always best effort; producers can regenerate lost work and consumers tolerate redelivery after lost ACKs.
-- `fitz_queue_fast_flush_failures_total` stays flat. Any sustained increase means Queue background persistence is failing; check disk space and storage health. The flush interval does not guarantee a maximum loss window.
+- Queue and Schedule writes are always buffered; producers can regenerate lost work and consumers tolerate redelivery after lost ACKs.
 - `fitz_queue_l0_admission_retries_total` stays low. It counts commits of Queue ENQUEUE, RESERVE, ACK, and NACK requests that Midge rejected before WAL submission for a missing L0 slot and that the actor restaged inside the same 30-second admission budget. A sustained rate means Queue writes are encountering L0 admission pressure; check storage health and compaction progress.
 - `fitz_queue_admission_budget_exhausted_total` stays flat. It counts commits of Queue ENQUEUE, RESERVE, ACK, and NACK requests that failed because the shared 30-second storage-admission budget ran out while Midge was still stalled or still rejecting the write for a missing L0 slot. Clients received an error for those operations, except for a RESERVE that could not move its first message to the dead letters: it answered without messages. Treat any increase as storage saturation.
 - `fitz_kv_inventory_estimate_update_failures_total` stays flat. Increases mean admin KV estimates are being repaired by rescan; user data is unaffected.
@@ -445,7 +444,7 @@ clients and resume workers after checking the effects of rollback.
 | --- | --- |
 | KV | Verify the expected values and have clients reopen transactions and watches. |
 | Stream | Reconcile client-owned checkpoints with the restored history before resuming readers. A checkpoint can refer to events beyond the restored tail. |
-| Queue | Reconcile accepted work and acknowledgements with the producer or consumer record. Queue uses best-effort persistence, and restored messages can redeliver. |
+| Queue | Reconcile accepted work and acknowledgements with the producer or consumer record. Queue uses buffered persistence, and restored messages can redeliver. |
 | Schedule | Reconcile pending claims with actions already performed outside Fitz before reconnecting subscribers. |
 
 See [recovery internals](../development/recovery-internals.md) for live session

@@ -1,9 +1,8 @@
 use super::{
     DEFAULT_DRAIN_CLOSE_REASON, DEFAULT_DRAIN_GRACE_SECONDS, DEFAULT_KV_IDLE_TRANSACTION_TTL_SECS,
-    DEFAULT_MAX_MESSAGE_BYTES, DEFAULT_QUEUE_LOSS_WINDOW_MS, DEFAULT_STORAGE_LEASE_TTL_SECS,
-    ENV_DRAIN_CLOSE_REASON, ENV_DRAIN_GRACE_SECS, ENV_KV_IDLE_TRANSACTION_TTL_SECS,
-    ENV_MAX_MESSAGE_KIB, ENV_QUEUE_LOSS_WINDOW_MS, ENV_SCHEDULE_PRELOAD_TIMEOUT_SECS,
-    ENV_STORAGE_LEASE_TTL_SECS,
+    DEFAULT_MAX_MESSAGE_BYTES, DEFAULT_STORAGE_LEASE_TTL_SECS, ENV_DRAIN_CLOSE_REASON,
+    ENV_DRAIN_GRACE_SECS, ENV_KV_IDLE_TRANSACTION_TTL_SECS, ENV_MAX_MESSAGE_KIB,
+    ENV_SCHEDULE_PRELOAD_TIMEOUT_SECS, ENV_STORAGE_LEASE_TTL_SECS,
 };
 use fitz_core::utils::byte_size::ByteSizeUnit;
 
@@ -47,14 +46,6 @@ pub(super) fn drain_grace_seconds_from_env() -> (u64, Option<String>) {
         Ok(seconds) => (seconds.unwrap_or(DEFAULT_DRAIN_GRACE_SECONDS), None),
         Err(error) => (0, Some(error)),
     }
-}
-
-pub(super) fn queue_loss_window_ms_from_env() -> (u64, Option<String>) {
-    positive_u64_from_env(
-        ENV_QUEUE_LOSS_WINDOW_MS,
-        DEFAULT_QUEUE_LOSS_WINDOW_MS,
-        "millisecond count",
-    )
 }
 
 pub(super) fn queue_max_attempts_from_env() -> (Option<std::num::NonZeroU32>, Option<String>) {

@@ -8,8 +8,6 @@ use crate::testkit::domain_internals::queue::QueueActor;
 /// Create a `QueueActor` for benchmarking with ephemeral in-memory commits.
 ///
 /// Creates an actor with in-memory storage suitable for performance testing.
-/// In-memory engines are already ephemeral, so the queue can use best-effort
-/// commits to avoid WAL work that cannot survive process exit.
 ///
 /// # Arguments
 /// * `realm` - Realm name for the queue

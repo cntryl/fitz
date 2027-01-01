@@ -1,4 +1,4 @@
-//! `QueueActor`: manages a single message queue with best-effort persistence
+//! `QueueActor`: manages a single message queue with buffered persistence
 //!
 //! Each queue has:
 //! - Identity: (realm, area, resource) from route
@@ -18,7 +18,7 @@
 //! # Intent vs Events
 //!
 //! Queues represent **intent** (work to be done), not events of record.
-//! Persistence is always best effort; producers must be able to regenerate lost work.
+//! Writes are always buffered; producers must be able to regenerate lost work.
 //! Messages commit together with any required ID-reservation extension.
 //! Crashes may lose reservations and permit ID reuse; IDs are not durable deduplication keys.
 //!
@@ -574,7 +574,7 @@ pub struct QueueActor {
     /// Queue identity
     queue_key: QueueKey,
 
-    /// Queue persistence adapter; every write is best effort.
+    /// Queue persistence adapter; every write is buffered.
     persistence: recovery_store::QueuePersistence,
 
     /// `false` while certainly no stored message has a trace context.

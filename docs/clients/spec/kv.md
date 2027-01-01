@@ -8,7 +8,7 @@ DROP is a standalone operation with its own explicit persistence choice.
 BEGIN selects scope and transaction mode only. Every COMMIT explicitly selects
 Buffered or Sync. Missing choices, values other than 0/1, and trailing bytes are
 rejected. Local Buffered/Sync map to buffered WAL/synced WAL; cloud Buffered/Sync
-map to CloudAsync/CloudStrict even when background cloud durability is configured.
+map to CloudAsync/CloudStrict.
 A success response follows completion of the selected storage commit boundary.
 
 #### Message Types
@@ -497,8 +497,7 @@ BEGIN has no persistence selector.
 **Sync (`persistence=1`):**
 
 - Local storage waits for the WAL fsync before returning.
-- Cloud storage waits for the CloudStrict acknowledgement before returning,
-  including when background cloud durability is configured.
+- Cloud storage waits for the CloudStrict acknowledgement before returning.
 - The configured storage layer determines the resulting recovery guarantees.
 
 **Buffered (`persistence=0`):**

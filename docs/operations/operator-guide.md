@@ -17,8 +17,8 @@ and links to the detailed procedures for each area.
   reconnect and rebuild subscriptions and other session-owned state.
 - Fitz does not make all domains durable in the same way. Notice, RPC, and
   Lease are ephemeral; Stream and KV persist committed state according to
-  their write mode; Queue persistence is best effort; Schedule persists
-  definitions and pending fire claims. See [durability](../user-guides/durability.md)
+  their write mode; Queue persists its backlog, and Schedule its definitions and
+  pending fire claims, with buffered writes. See [durability](../user-guides/durability.md)
   before deciding what work can be safely retried or regenerated.
 
 ## Choose and Protect Storage
@@ -38,13 +38,10 @@ the same container after its restart, wait for lease expiry. That is 1.5 times t
 TTL after the last renewal, up to 45 seconds by default. Allow twice the TTL for
 startup, and at least 60 seconds.
 
-`FITZ_STORAGE_CLOUD_DURABILITY=background` is the default for broker-selected
-durable cloud writes; `strict` waits for provider acknowledgement for those
-writes. KV and Stream commits still honor the client's explicit buffered or
-sync choice. Queue is always best effort, regardless of this setting: accepted
-enqueues and ACKs can be lost before background persistence finishes, and lost
-ACKs can cause redelivery. The Queue flush interval is a target, not a loss
-guarantee.
+KV and Stream commits honor the client's explicit buffered or sync choice. Queue
+and Schedule writes are always buffered: a crash can lose those that storage has
+not synced yet. Lost ACKs can cause redelivery. See
+[durability](../user-guides/durability.md#queue-and-schedule-writes).
 
 For provider settings, lease behavior, and handoff constraints, see [cloud
 storage setup](cloud-setup.md) and the [operations runbook](operations-runbook.md).
@@ -84,8 +81,8 @@ curl --fail http://127.0.0.1:4090/readyz
   full. MCP also exposes its own admission counters. A rising count means
   reduce the rate or concurrency of admin polling and retry with bounded
   backoff; it does not by itself mean customer data-plane work was rejected.
-- Watch `fitz_queue_fast_flush_failures_total` and
-  `fitz_queue_admission_budget_exhausted_total` for Queue persistence pressure.
+- Watch `fitz_queue_admission_budget_exhausted_total` for Queue persistence
+  pressure.
   See [observability](observability.md) and the [operations runbook](operations-runbook.md#steady-state-signals)
   for other signals and their meanings.
 - Admin projections are observations, not authoritative domain state. Use

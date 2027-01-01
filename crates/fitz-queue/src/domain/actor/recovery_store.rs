@@ -6,6 +6,7 @@ use super::{
 };
 use bytes::Bytes;
 use cntryl_midge::Query;
+use fitz_storage::domains::WritePolicy;
 use std::collections::VecDeque;
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -24,6 +25,7 @@ type StorageStall = Arc<parking_lot::Mutex<Option<Instant>>>;
 #[derive(Clone)]
 pub struct QueueStore {
     engine: fitz_storage::storage::FitzStorageEngine,
+    write_policy: WritePolicy,
     writes: unsettled_writes::WriteTracker,
     stall: StorageStall,
 }
@@ -35,6 +37,7 @@ pub(crate) struct QueueTransaction {
     read_only: bool,
     leaves_out_trace_contexts: bool,
     writes: unsettled_writes::WriteTracker,
+    write_policy: WritePolicy,
     stall: StorageStall,
 }
 
@@ -56,7 +59,6 @@ pub struct QueueStoreError {
 
 #[cfg(test)]
 std::thread_local! {
-    static FAIL_NEXT_FLUSH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static NEXT_COMMIT_ERRORS: std::cell::RefCell<VecDeque<cntryl_midge::MidgeError>> = const { std::cell::RefCell::new(VecDeque::new()) };
     static DURING_NEXT_COMMIT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     static UNREADABLE_KEY: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) };
@@ -141,11 +143,19 @@ impl QueueStore {
         fitz_storage::storage::FitzStorageEngine::new(engine).into()
     }
 
+    /// Write with `write_policy`, which has to fit the storage mode.
+    #[must_use]
+    pub(crate) fn with_write_policy(mut self, write_policy: WritePolicy) -> Self {
+        self.write_policy = write_policy;
+        self
+    }
+
     /// The store of one route family. Its queues share what they learn about
     /// stalled storage, because storage refuses writes per family.
     pub(crate) fn for_family(&self) -> Self {
         Self {
             engine: self.engine.clone(),
+            write_policy: self.write_policy,
             writes: self.writes.for_family(),
             stall: StorageStall::default(),
         }
@@ -154,6 +164,7 @@ impl QueueStore {
     fn for_actor(&self) -> Self {
         Self {
             engine: self.engine.clone(),
+            write_policy: self.write_policy,
             writes: self.writes.for_queue(),
             stall: self.stall.clone(),
         }
@@ -195,6 +206,7 @@ impl QueueStore {
                 read_only,
                 leaves_out_trace_contexts: false,
                 writes: self.writes.clone(),
+                write_policy: self.write_policy,
                 stall: self.stall.clone(),
             })
             .map_err(QueueStoreError::from_midge)
@@ -205,37 +217,6 @@ impl QueueStore {
             .list_column_families()
             .map(|families| families.into_iter().map(|family| family.id()).collect())
             .map_err(QueueStoreError::from_midge)
-    }
-
-    ///
-    /// # Errors
-    /// Returns the storage engine error if the family cannot be flushed.
-    pub fn flush_family(&self, family_id: u32) -> Result<bool, QueueStoreError> {
-        #[cfg(test)]
-        if FAIL_NEXT_FLUSH.with(|cell| cell.replace(false)) {
-            return Err(QueueStoreError {
-                message: "Injected queue fast flush failure".to_string(),
-                midge_error: None,
-                admission_stalled: false,
-                unsettled: false,
-            });
-        }
-        let families = self
-            .engine
-            .list_column_families()
-            .map_err(QueueStoreError::from_midge)?;
-        let Some(family) = families.iter().find(|family| family.id() == family_id) else {
-            return Ok(false);
-        };
-        self.engine
-            .flush_cf(family)
-            .map(|()| true)
-            .map_err(QueueStoreError::from_midge)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn fail_next_flush_for_tests() {
-        FAIL_NEXT_FLUSH.with(|cell| cell.set(true));
     }
 
     /// Called twice, it fails the next two commits in this order.
@@ -303,6 +284,7 @@ impl From<fitz_storage::storage::FitzStorageEngine> for QueueStore {
     fn from(engine: fitz_storage::storage::FitzStorageEngine) -> Self {
         Self {
             engine,
+            write_policy: WritePolicy::Buffered,
             writes: unsettled_writes::WriteTracker::default(),
             stall: StorageStall::default(),
         }
@@ -396,7 +378,7 @@ impl QueueTransaction {
         }
         super::ack_timing::measure(ack, super::ack_timing::Phase::Commit, || {
             self.writes
-                .commit(self.inner)
+                .commit(self.inner, self.write_policy)
                 .map_err(QueueStoreError::from_midge)
         })
     }

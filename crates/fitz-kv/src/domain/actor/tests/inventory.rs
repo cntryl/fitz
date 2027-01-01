@@ -8,9 +8,9 @@ fn should_map_inventory_write_policy_to_matching_local_or_cloud_class() {
     let local_policies = [
         fitz_storage::domains::WritePolicy::Sync,
         fitz_storage::domains::WritePolicy::Buffered,
-        fitz_storage::domains::WritePolicy::BestEffort,
     ];
     let cloud_policies = [
+        fitz_storage::domains::WritePolicy::CloudBuffered,
         fitz_storage::domains::WritePolicy::CloudAsync,
         fitz_storage::domains::WritePolicy::CloudStrict,
     ];
@@ -22,11 +22,11 @@ fn should_map_inventory_write_policy_to_matching_local_or_cloud_class() {
     // Assert
     assert_eq!(
         local_inventory_policies,
-        [fitz_storage::domains::WritePolicy::Buffered; 3]
+        [fitz_storage::domains::WritePolicy::Buffered; 2]
     );
     assert_eq!(
         cloud_inventory_policies,
-        [fitz_storage::domains::WritePolicy::CloudAsync; 2]
+        [fitz_storage::domains::WritePolicy::CloudAsync; 3]
     );
 }
 

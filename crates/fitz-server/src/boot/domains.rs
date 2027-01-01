@@ -762,9 +762,8 @@ impl DomainAdminPorts {
 pub(crate) struct DomainSetupOptions {
     pub(crate) max_message_bytes: usize,
     pub(crate) route_families: Vec<u32>,
-    pub(crate) schedule_write_policy: crate::domains::WritePolicy,
-
-    pub(crate) queue_fast_flush_interval: Option<std::time::Duration>,
+    /// Write policy of Queue and Schedule.
+    pub(crate) broker_write_policy: crate::domains::WritePolicy,
     pub(crate) queue_max_attempts: Option<std::num::NonZeroU32>,
     pub(crate) queue_retention: crate::domains::queue::retention::QueueRetention,
     pub(crate) request_sync_write_policy: crate::domains::WritePolicy,
@@ -869,6 +868,7 @@ pub(crate) fn setup(
     let queue_sink = Arc::new(
         QueueDomain::try_new_with_engine(
             storage.clone(),
+            options.broker_write_policy,
             router.clone(),
             admin_read_model.queue.clone(),
             crate::utils::idempotency::default_dedup_store(),
@@ -876,7 +876,6 @@ pub(crate) fn setup(
         .with_max_message_bytes(options.max_message_bytes)
         .with_max_attempts(options.queue_max_attempts)
         .with_retention(options.queue_retention)
-        .with_fast_flush_interval(options.queue_fast_flush_interval)
         .with_metrics(metrics.clone())
         .without_startup_list(),
     );
@@ -932,7 +931,7 @@ pub(crate) fn setup(
             admin_read_model.schedule.clone(),
             &route_families,
         )
-        .with_write_policy(options.schedule_write_policy)
+        .with_write_policy(options.broker_write_policy)
         .with_metrics(metrics.clone()),
     );
     register_domain_sink(DomainKind::Schedule, router, schedule_sink.clone());

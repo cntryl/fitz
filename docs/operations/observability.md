@@ -87,14 +87,13 @@ follow a request to the provider, take the `midge.commit` beneath its operation
 span and look for the upload that links to it. The link is only on the upload.
 `midge.cloud.commits` is the number of commits it carries.
 
-A `Sync` COMMIT waits for its upload. A `Buffered` COMMIT is answered first, and
-its upload normally starts within about half a second. A failed upload has an error
+A `Sync` COMMIT waits for its upload. A `Buffered` COMMIT and every Queue and
+Schedule write are answered first, and their upload normally starts within about
+half a second. A failed upload has an error
 status, and its retry is a new span with the same links.
 
 These have no link:
 
-- Queue writes. They skip the write-ahead log and reach the provider when storage
-  flushes its memory. No `midge.cloud.upload` span covers them.
 - Uploads of data files and storage metadata. They have no span of this kind.
 - Commits beyond 128 in one upload, or beyond 1,024 in all uploads that are not
   complete, as in a provider outage. `midge.cloud.commits` still counts them.

@@ -143,7 +143,7 @@ impl QueueFamilyState {
             self.actor_registry.announce_next_arrival(key);
         }
         if outcome.state_changed {
-            self.mark_operation_dirty();
+            self.mark_admin_snapshot_dirty();
         }
         self.announce_arrivals();
 

@@ -7,7 +7,7 @@ fn should_preserve_each_write_guarantee_at_the_engine_boundary() {
     let cases = [
         (WritePolicy::Sync, WriteOptions::sync()),
         (WritePolicy::Buffered, WriteOptions::buffered()),
-        (WritePolicy::BestEffort, WriteOptions::best_effort()),
+        (WritePolicy::CloudBuffered, WriteOptions::cloud_buffered()),
         (WritePolicy::CloudAsync, WriteOptions::cloud_async()),
         (WritePolicy::CloudStrict, WriteOptions::cloud_strict()),
     ];

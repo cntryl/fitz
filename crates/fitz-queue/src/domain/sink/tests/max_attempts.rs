@@ -19,7 +19,6 @@ fn configured_sink(limit: Option<NonZeroU32>) -> QueueDomain {
     )
     .with_max_attempts(limit)
     .with_max_message_bytes(1024 * 1024)
-    .with_fast_flush_interval(None)
 }
 
 fn expire_one_delivery(actor: &mut QueueActor) {

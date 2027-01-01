@@ -62,7 +62,7 @@ fn should_inventory_only_authoritative_non_empty_queue_rows() {
 }
 
 #[test]
-fn should_mark_fast_flush_plus_admin_dirty_when_wildcard_poll_only_expires_work() {
+fn should_refresh_the_admin_view_when_wildcard_poll_only_expires_work() {
     // Arrange
     let family = RouteFamily::new(1);
     let key = crate::domain::QueueKey {
@@ -96,10 +96,8 @@ fn should_mark_fast_flush_plus_admin_dirty_when_wildcard_poll_only_expires_work(
     let sink = new_queue_domain_sink(
         store,
         router,
-        admin_read_model.clone(),)
-    .with_fast_flush_interval(Some(Duration::from_millis(100)));
+        admin_read_model.clone(),);
     sink.install_actor_for_tests(key, actor);
-    sink.clear_dirty_fast_flush_for_tests();
     clock.advance(Duration::from_secs(2));
 
     // Act
@@ -120,7 +118,6 @@ fn should_mark_fast_flush_plus_admin_dirty_when_wildcard_poll_only_expires_work(
 
     // Assert
     assert_eq!(decode_routed_reserve_response(&response), Vec::new());
-    assert!(sink.dirty_fast_flush_contains_family_for_tests(1));
     assert_eq!(admin_read_model.queues(None)[0].messages_dead_lettered, 1);
 }
 

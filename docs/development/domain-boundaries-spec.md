@@ -42,7 +42,7 @@ These rules apply to every domain in this document:
 | Notice | Live fanout to connected subscribers | None | subscriptions and delivery state | Client re-subscribes |
 | Stream | Durable append and replay | committed records, offsets, watermarks | append sessions and live subscriptions | Client resumes from its own offsets |
 | KV | Current authoritative state | committed values | open transactions and live locks | Broker recovers committed state; client restarts transactions |
-| Queue | Work delivery with reservation and redelivery | messages and indexes persisted in the background on a best-effort basis | inflight ownership, tokens, warm actors, unpersisted mutations | Broker recovers persisted backlog; client handles loss and redelivery |
+| Queue | Work delivery with reservation and redelivery | messages and indexes, synced in the background | inflight ownership, tokens, warm actors, unpersisted mutations | Broker recovers persisted backlog; client handles loss and redelivery |
 | RPC | Live request and response dispatch | None | workers, pending requests, reply routing | Caller and worker retry explicitly |
 | Lease | Single-broker ownership coordination | None | ownership, fencing tokens, waiters | Client reacquires |
 | Schedule | Durable timing intent (except explicit memory mode) | definitions and pending fire claims when persistence is enabled | live subscriptions | Broker reloads timing intent; client rebuilds subscriptions |
@@ -64,7 +64,7 @@ KV provides transactional storage for current authoritative state. It is the sys
 
 ### Queue
 
-Queue provides competing-consumer work delivery with best-effort persistence, reservation, retry, redelivery, and optional dead-letter handling. It exists to manage work backlog and work lifecycle, not to expose durable history or live request-response semantics.
+Queue provides competing-consumer work delivery with buffered persistence, reservation, retry, redelivery, and optional dead-letter handling. It exists to manage work backlog and work lifecycle, not to expose durable history or live request-response semantics.
 
 ### RPC
 
@@ -77,12 +77,9 @@ Lease provides single-broker ownership coordination with TTL expiry and process-
 ### Schedule
 
 Schedule provides timing intent for future work without becoming workflow
-orchestration or durable downstream delivery. In `memory` storage mode it is
-explicitly best-effort and is not recovered after restart. In persistent local
-mode, and in cloud mode after the configured local cloud commit barrier or
-provider acknowledgement,
-definitions and pending fire claims are recovered before schedule traffic is
-accepted.
+orchestration or durable downstream delivery. In `memory` storage mode it is not
+recovered after restart. In local and cloud mode, definitions and pending fire
+claims that storage has synced are recovered before schedule traffic is accepted.
 
 Five-field cron expressions are evaluated in UTC. A definition has no
 per-schedule timezone, and daylight-saving transitions do not change its
@@ -470,16 +467,17 @@ KV does NOT guarantee:
 
 Queue guarantees:
 
-- best-effort persistence of backlog, independently of local or cloud durability settings
+- buffered persistence of backlog in every storage mode
 - at-least-once delivery of retained work; crash loss can remove accepted work or resurrect ACKed work
 - exclusive live reservation per active inflight token
 - retry and redelivery after inflight expiry
 - optional dead-letter transition when retry policy is exhausted
-- Queue mutations skip WAL and are flushed in the background; the
-  `FITZ_QUEUE_LOSS_WINDOW_MS` interval is a target, not a durability deadline
-- incomplete split message remnants are discarded on startup with best-effort
-  writes and affected indexes are rebuilt; other malformed authoritative state
-  fails closed. Repair can repeat after another crash
+- a mutation is answered once it is in the local log, which storage syncs, and
+  in cloud mode uploads, in the background; there is no fixed limit on how long
+  that takes
+- incomplete split message remnants, which older brokers could leave, are
+  discarded on startup and affected indexes are rebuilt; other malformed
+  authoritative state fails closed. Repair can repeat after another crash
 
 Queue does NOT guarantee:
 
@@ -549,8 +547,8 @@ Lease does NOT guarantee:
 
 Schedule guarantees:
 
-- persistent-mode schedule definitions survive restart after their configured
-  acknowledgement boundary
+- persistent-mode schedule definitions survive restart once storage has synced
+  them
 - execution does not occur before due time, which is an exact UTC minute
 - overdue schedules normalize forward rather than replaying every missed interval
 - a wall clock that steps back by at most five minutes across a restart does not
@@ -561,11 +559,12 @@ Schedule guarantees:
 - cancel and upsert produce one durable definition outcome per route
 - persisted schedules are preloaded on broker start before schedule traffic is required
 
-Storage acknowledgement is explicit: memory mode uses best-effort writes and
-does not promise recovery; local mode waits for local sync; background-cloud
-mode completes at the local cloud commit barrier while provider upload continues
-asynchronously; strict-cloud mode waits for provider acknowledgement. Pending claims have no
-age-based expiry or cleanup path.
+Writes are always buffered: a request is answered once its change is in the local
+log, which storage syncs, and in cloud mode uploads, in the background. A crash
+before that can lose the latest definitions and cancellations. It can also lose a
+claim or its acknowledgement, and then the occurrence can fire again or be
+skipped. Memory mode does not promise recovery. Pending claims have no age-based
+expiry or cleanup path.
 
 Schedule does NOT guarantee:
 
@@ -605,7 +604,7 @@ Schedule does NOT guarantee:
 
 ### Queue + RPC
 
-- Queue distributes work with unconditional best-effort persistence.
+- Queue distributes work with buffered persistence.
 - RPC executes work that a live worker must answer now.
 - Queue must not become RPC with hidden backlog.
 - RPC must not become a durable retry system.
@@ -662,7 +661,7 @@ If you need one of these, do NOT choose the adjacent domain:
 
 - replay -> not Notice -> use Stream
 - retries -> not RPC -> use Queue
-- durable message history -> Stream; work delivery with best-effort persistence -> Queue
+- durable message history -> Stream; work delivery with buffered persistence -> Queue
 - current authoritative state -> not Stream -> use KV
 - coordination or fencing -> not Queue -> use Lease
 - durable future intent -> not Notice or RPC -> use Schedule
@@ -807,7 +806,7 @@ Place a new feature in the domain that owns its primary guarantee:
 - if it requires replay -> Stream
 - if it requires durable ordering of committed history -> Stream
 - if it requires current authoritative state -> KV
-- if it requires retries or backlog with best-effort persistence -> Queue
+- if it requires retries or backlog with buffered persistence -> Queue
 - if it requires live request execution -> RPC
 - if it requires ownership or fencing -> Lease
 - if it requires timing intent -> Schedule

@@ -43,14 +43,14 @@ fn should_apply_queue_attempt_limit_from_domain_setup_options() {
     enqueue.put_u32(3);
     enqueue.extend_from_slice(b"job");
     deliver_queue_request(&domains, &inbox, 200, enqueue);
-    receive_kv_response(&mailbox, "enqueue reply");
+    receive_response(&mailbox, "enqueue reply");
     let mut reserve = Vec::new();
     reserve.put_u32(usize_to_u32_saturating(route.len()));
     reserve.extend_from_slice(route);
     reserve.put_u64(0);
     reserve.extend_from_slice(&[0, 0]);
     deliver_queue_request(&domains, &inbox, 202, reserve);
-    receive_kv_response(&mailbox, "reserve reply");
+    receive_response(&mailbox, "reserve reply");
 
     // Act
     domains.queue.sweep_runtime_state();

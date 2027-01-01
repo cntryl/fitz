@@ -40,7 +40,7 @@ fn put_queue_validation_row_for_realm(
 }
 
 #[test]
-fn should_reconcile_missing_queue_body_for_fast_policy_during_preflight() {
+fn should_reconcile_missing_queue_body_during_preflight() {
     // Arrange
     let store = create_test_engine_with_cfs(vec![1]);
     let header_suffix = authoritative_queue_validation_suffix(QUEUE_KEY_FAMILY_HEADER, Some(1));
@@ -60,7 +60,7 @@ fn should_reconcile_missing_queue_body_for_fast_policy_during_preflight() {
 
     // Act
     QueueActor::prepare_persisted_state_for_existing_families(store.clone())
-        .expect("fast queue preflight should reconcile a missing body");
+        .expect("queue preflight should reconcile a missing body");
 
     // Assert
     assert!(read_queue_validation_row(store.as_ref(), &header_suffix).is_none());
@@ -70,7 +70,7 @@ fn should_reconcile_missing_queue_body_for_fast_policy_during_preflight() {
 }
 
 #[test]
-fn should_reconcile_orphan_queue_body_for_fast_policy_during_preflight() {
+fn should_reconcile_orphan_queue_body_during_preflight() {
     // Arrange
     let store = create_test_engine_with_cfs(vec![1]);
     let body_suffix = authoritative_queue_validation_suffix(QUEUE_KEY_FAMILY_BODY, Some(1));
@@ -81,7 +81,7 @@ fn should_reconcile_orphan_queue_body_for_fast_policy_during_preflight() {
 
     // Act
     QueueActor::prepare_persisted_state_for_existing_families(store.clone())
-        .expect("fast queue preflight should reconcile an orphan body");
+        .expect("queue preflight should reconcile an orphan body");
 
     // Assert
     assert!(read_queue_validation_row(store.as_ref(), &body_suffix).is_none());
@@ -91,7 +91,7 @@ fn should_reconcile_orphan_queue_body_for_fast_policy_during_preflight() {
 }
 
 #[test]
-fn should_reconcile_orphan_queue_body_with_background_cloud_recovery() {
+fn should_reconcile_orphan_queue_body_on_cloud_storage() {
     // Arrange
     let tempdir = tempfile::TempDir::new().expect("create cloud simulation directory");
     let options = cntryl_midge::OpenOptions::cloud_simulated(
@@ -127,7 +127,10 @@ fn should_reconcile_orphan_queue_body_with_background_cloud_recovery() {
     }
 
     // Act
-    let result = QueueActor::prepare_persisted_state_for_existing_families(store.clone());
+    let result = QueueActor::prepare_persisted_state_for_existing_families(
+        crate::domain::actor::recovery_store::QueueStore::new(store.clone())
+            .with_write_policy(fitz_storage::domains::WritePolicy::CloudBuffered),
+    );
 
     // Assert
     assert!(
@@ -137,30 +140,6 @@ fn should_reconcile_orphan_queue_body_with_background_cloud_recovery() {
     assert!(read_queue_validation_row(store.as_ref(), &body_suffix).is_none());
     assert!(read_queue_validation_row(store.as_ref(), &ready_index_suffix).is_none());
     crate::testkit::midge::shutdown_test_engine_with_timeout(store, shutdown_budget);
-}
-
-#[test]
-fn should_reconcile_partial_queue_state_with_best_effort_persistence() {
-    // Arrange
-    let store = create_test_engine_with_cfs(vec![1]);
-    let header_suffix = authoritative_queue_validation_suffix(QUEUE_KEY_FAMILY_HEADER, Some(1));
-    put_queue_validation_row(
-        store.as_ref(),
-        &header_suffix,
-        QueueActor::encode_record_header(&QueueRecord::ready(
-            Bytes::from_static(b"payload"),
-            1,
-            1,
-            1_700_000_000_000,
-        )),
-    );
-
-    // Act
-    let result = QueueActor::prepare_persisted_state_for_existing_families(store.clone());
-
-    // Assert
-    result.expect("best-effort startup repair should succeed");
-    assert!(read_queue_validation_row(store.as_ref(), &header_suffix).is_none());
 }
 
 #[test]
@@ -224,7 +203,7 @@ fn should_preserve_queue_realm_isolation_given_split_record_recovery() {
 }
 
 #[test]
-fn should_recover_queue_reconciliation_after_explicit_flush() {
+fn should_keep_queue_reconciliation_after_a_restart() {
     // Arrange
     let temp_dir = tempfile::tempdir().expect("create queue recovery temp dir");
     let store = cntryl_midge::Engine::open(
@@ -251,10 +230,7 @@ fn should_recover_queue_reconciliation_after_explicit_flush() {
         )),
     );
     QueueActor::prepare_persisted_state_for_existing_families(store.clone())
-        .expect("reconcile best-effort queue state before restart");
-    store
-        .flush_cf(&family)
-        .expect("explicitly persist the repaired fixture");
+        .expect("reconcile queue state before restart");
     crate::testkit::midge::shutdown_test_engine(store);
 
     // Act
@@ -269,7 +245,7 @@ fn should_recover_queue_reconciliation_after_explicit_flush() {
     let result = QueueActor::validate_persisted_state_for_existing_families(reopened.clone());
 
     // Assert
-    result.expect("explicitly flushed reconciliation should survive restart");
+    result.expect("reconciliation should survive a restart");
     assert!(
         read_queue_validation_row_for_realm(reopened.as_ref(), "test", &header_suffix).is_none()
     );

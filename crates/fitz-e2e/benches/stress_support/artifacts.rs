@@ -95,7 +95,7 @@ impl Artifacts {
             configured_seconds: duration.as_secs(),
             storage_profile: storage_profile.label(),
             local_storage_path: None,
-            queue_write_policy: "fast",
+            queue_write_policy: "buffered",
             transport: "tcp",
             status: "running",
             setup_replacements: Vec::new(),

@@ -38,8 +38,8 @@ impl ScheduleDomain {
         value_rx.recv().expect("Schedule family test read")
     }
 
-    pub(super) fn write_policy_are_cloud_strict_for_tests(&self) -> bool {
-        self.config.write_policy == fitz_storage::domains::WritePolicy::CloudStrict
+    pub(super) fn write_policy_for_tests(&self) -> fitz_storage::domains::WritePolicy {
+        self.config.write_policy
     }
 
     pub(super) fn insert_actor_for_tests(

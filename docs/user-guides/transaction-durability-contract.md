@@ -1,8 +1,8 @@
 # Transaction Durability Contract
 
 This page defines the external contract for KV and Stream transaction durability.
-Queue operations always use best-effort persistence; their success responses are
-not durability confirmations. See [durability.md](durability.md).
+Queue and Schedule writes are always buffered; their success responses are not
+durability confirmations. See [durability.md](durability.md#queue-and-schedule-writes).
 
 ## Contract Summary
 
@@ -20,6 +20,5 @@ For implementation detail see [development/storage-invariants.md](../development
 
 KV BEGIN selects scope and transaction mode without persistence state. KV and
 Stream COMMIT each require explicit Buffered or Sync persistence. Local commits
-map to Buffered/Sync and cloud commits to CloudAsync/CloudStrict, independently
-of background cloud configuration. The success response follows the selected
+map to Buffered/Sync and cloud commits to CloudAsync/CloudStrict. The success response follows the selected
 storage commit boundary. No implicit or missing choice is accepted on the wire.

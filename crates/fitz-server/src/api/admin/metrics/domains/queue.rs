@@ -143,15 +143,6 @@ fn append_counter_metrics(output: &mut String, runtime: &Runtime) {
     );
     output.push('\n');
 
-    output.push_str("# HELP fitz_queue_fast_flush_failures_total Total failed fast-mode Queue flush attempts; a sustained non-zero rate means accepted writes are outliving the loss window unflushed\n");
-    output.push_str("# TYPE fitz_queue_fast_flush_failures_total counter\n");
-    let _ = writeln!(
-        output,
-        "fitz_queue_fast_flush_failures_total {}",
-        runtime.queue_fast_flush_failures_total()
-    );
-    output.push('\n');
-
     output.push_str("# HELP fitz_queue_l0_admission_retries_total Total Queue commits of client requests restaged after Midge rejected them for a missing L0 slot\n");
     output.push_str("# TYPE fitz_queue_l0_admission_retries_total counter\n");
     let _ = writeln!(

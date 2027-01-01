@@ -86,7 +86,7 @@ async fn recovery(cold: bool) -> serde_json::Value {
     let recovered = campaign.snapshot("recovered");
     let report = serde_json::json!({
         "cold_cache": cold, "accepted_and_verified_acked": RECORDS,
-        "queue_persistence": "best_effort", "fixture_checkpoint": "orderly_shutdown_before_crash",
+        "queue_persistence": "cloud_buffered", "fixture_checkpoint": "orderly_shutdown_before_crash",
         "remaining": 0, "accepted_payload_bytes": u64::from(RECORDS) * 16 * 1024,
         "ready_seconds": ready_seconds, "crash_to_ready_seconds": crash_to_ready_seconds,
         "restart_to_ready_seconds": restart_to_ready_seconds,
@@ -189,7 +189,7 @@ async fn retention() -> serde_json::Value {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn should_retire_historical_s3_wal_during_best_effort_queue_churn() {
+async fn should_retire_historical_s3_wal_during_queue_churn() {
     // Arrange
     let deadline = CAMPAIGN_LIMIT;
 

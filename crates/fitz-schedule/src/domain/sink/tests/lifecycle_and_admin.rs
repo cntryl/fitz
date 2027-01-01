@@ -211,7 +211,7 @@ fn should_retain_schedule_cursor_while_registration_still_matches() {
 }
 
 #[test]
-fn should_store_cloud_strict_write_policy_given_strict_cloud_policy() {
+fn should_keep_the_configured_write_policy() {
     // Arrange
     let store = crate::testkit::create_test_engine_with_cfs(vec![1]);
     let router = Arc::new(Router::new());
@@ -223,10 +223,13 @@ fn should_store_cloud_strict_write_policy_given_strict_cloud_policy() {
         router,
         admin_read_model,
     )
-    .with_write_policy(fitz_storage::domains::WritePolicy::CloudStrict);
+    .with_write_policy(fitz_storage::domains::WritePolicy::CloudBuffered);
 
     // Assert
-    assert!(sink.write_policy_are_cloud_strict_for_tests());
+    assert_eq!(
+        sink.write_policy_for_tests(),
+        fitz_storage::domains::WritePolicy::CloudBuffered
+    );
 }
 
 #[test]

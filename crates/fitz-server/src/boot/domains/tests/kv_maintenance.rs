@@ -30,7 +30,7 @@ fn should_end_an_idle_kv_transaction_when_the_broker_runs_its_maintenance() {
             ),
         ))
         .expect("route BEGIN");
-    receive_kv_response(&mailbox, "BEGIN reply");
+    receive_response(&mailbox, "BEGIN reply");
     let opened = domains.kv.active_transaction_count();
 
     // Act
