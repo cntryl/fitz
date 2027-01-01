@@ -307,16 +307,15 @@ readable. Upgrading in place requires starting from a fresh storage path.
   (definition `V3`, body `V2`, pending-fire `V3`). Inline definition rows and
   the `sched:m` / `sched:idx:` key families are neither read nor rejected —
   they are ignored, so schedules stored that way are lost.
-- **Schedule fire times**: the row format is unchanged. Older brokers could
-  store a time a few milliseconds off its minute. Startup moves such a time onto
-  the minute, and older brokers can read the result.
-- **Schedule due index**: due rows (row marker `0x03`) are no longer read or
-  written. Startup deletes the ones an older broker left. The other Schedule
-  rows are unchanged, and older brokers rebuild due rows from the definitions
-  when they start.
+- **Schedule due index**: due rows (row marker `0x03`) are neither read nor
+  written. They cannot occur in a database that this version opens, because
+  brokers stopped writing them before Midge FORMAT 12.
 - **Stream layout**: `promotion-frontier` is the only layout. The
   `legacy-covering` layout and the `0xD1` generation marker are no longer
   recognized.
+- **Stream global pages**: only compressed pages (value marker `0xED`) are read.
+  The uncompressed form (`0xEB`) cannot occur in a database that this version
+  opens, because brokers stopped writing it before Midge FORMAT 12.
 
 Rollback requires restoring the pre-upgrade store snapshot together with the
 old broker.

@@ -78,8 +78,8 @@ fn should_reload_the_latest_schedules_at_the_write_budget_after_overlapping_flus
     let loaded = store.load_all(1).expect("reload at the original budget");
 
     // Assert
-    assert_eq!(loaded.schedules.len(), routes.len());
-    for (schedule, route) in loaded.schedules.iter().zip(routes) {
+    assert_eq!(loaded.len(), routes.len());
+    for (schedule, route) in loaded.iter().zip(routes) {
         assert_eq!(schedule.route, route);
         assert_eq!(schedule.executions_total, GENERATIONS);
         assert_eq!(schedule.next_fire_ms, GENERATIONS * 60_000);
@@ -103,7 +103,7 @@ fn should_name_the_memory_setting_when_the_stored_schedules_do_not_fit() {
     // Act
     let error = store
         .load_all(1)
-        .map(|loaded| loaded.schedules.len())
+        .map(|loaded| loaded.len())
         .expect_err("the stored schedules do not fit")
         .to_string();
 

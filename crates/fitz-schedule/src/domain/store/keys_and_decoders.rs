@@ -177,13 +177,6 @@ impl ScheduleStore {
         )
     }
 
-    /// Build a due-index key. Production never writes one; this exists so
-    /// tests can seed the rows an older broker leaves and assert on them.
-    #[cfg(test)]
-    pub(crate) fn encode_due_key(next_fire_ms: u64, route: &str) -> Vec<u8> {
-        Self::encode_prefixed_timed_route_key(next_fire_ms, route, super::model::DUE_PREFIX)
-    }
-
     pub(crate) fn encode_pending_fire_key(fire_ms: u64, route: &str) -> Vec<u8> {
         Self::encode_prefixed_timed_route_key(fire_ms, route, PENDING_FIRE_PREFIX)
     }

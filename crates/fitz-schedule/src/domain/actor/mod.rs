@@ -33,9 +33,11 @@ const fn row_commit_bytes(key_len: usize, value_len: usize) -> usize {
     2 * (key_len + value_len) + FIXED_BYTES_PER_ROW
 }
 
-/// Splits startup writes into transactions within both limits. `key_len` is the
-/// length of a row's route or key, which is all of a row that varies in size.
-fn startup_batches<T>(rows: &[T], key_len: impl Fn(&T) -> usize) -> impl Iterator<Item = &[T]> {
+/// Splits startup writes into transactions within both limits. Only the route of
+/// such a row varies in size.
+fn startup_batches(
+    rows: &[crate::domain::store::ScheduleNormalization],
+) -> impl Iterator<Item = &[crate::domain::store::ScheduleNormalization]> {
     let mut rest = rows;
     std::iter::from_fn(move || {
         let mut bytes = 0;
@@ -43,7 +45,7 @@ fn startup_batches<T>(rows: &[T], key_len: impl Fn(&T) -> usize) -> impl Iterato
             .iter()
             .take(MAX_STARTUP_ROWS_PER_COMMIT)
             .take_while(|row| {
-                bytes += row_commit_bytes(key_len(row), 0);
+                bytes += row_commit_bytes(row.route.len(), 0);
                 bytes <= MAX_BYTES_PER_COMMIT
             })
             .count()

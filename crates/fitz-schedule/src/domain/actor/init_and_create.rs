@@ -8,8 +8,7 @@ use crate::domain::cron::CronSchedule;
 use crate::domain::protocol::ScheduleCreateEntry;
 use crate::domain::route_grammar::parse_concrete_schedule_route;
 use crate::domain::store::{
-    LoadedSchedules, PersistedSchedule, ScheduleNormalization, SchedulePersistenceError,
-    ScheduleStore,
+    PersistedSchedule, ScheduleNormalization, SchedulePersistenceError, ScheduleStore,
 };
 use fitz_core::runtime::clock::{Clock, SystemClock};
 use fitz_core::runtime::routing::RouteFamily;
@@ -23,10 +22,6 @@ use time::UtcDateTime;
 /// How far back the wall clock may step across a restart before an occurrence
 /// that already fired can fire again.
 const CLOCK_STEP_TOLERANCE_MS: u64 = 5 * 60 * 1_000;
-
-/// Older brokers could store a fire time a millisecond off its minute. Half a
-/// minute is the largest distance at which the intended minute is certain.
-const HALF_MINUTE_MS: u64 = 30_000;
 
 /// Definitions whose stored fire time a start had to change.
 #[derive(Default)]
@@ -45,10 +40,10 @@ struct ResumedFireTimes {
 fn resumed_fire_ms(cron: &CronSchedule, stored_ms: u64, now_ms: u64) -> Result<u64, String> {
     let next = cron.next_fire_ms(now_ms)?;
     let latest_plausible = cron.next_fire_ms(now_ms.saturating_add(CLOCK_STEP_TOLERANCE_MS))?;
-    if stored_ms <= next || stored_ms > latest_plausible + HALF_MINUTE_MS {
+    if stored_ms <= next || stored_ms > latest_plausible {
         return Ok(next);
     }
-    cron.next_fire_ms(stored_ms - HALF_MINUTE_MS)
+    Ok(stored_ms)
 }
 
 impl ScheduleActor {
@@ -174,18 +169,14 @@ impl ScheduleActor {
     /// normalized, or when pending claimed occurrences cannot be loaded.
     pub(super) fn preload_from_store(&mut self, fire_times: StoredFireTimes) -> Result<(), String> {
         let now_ms = self.clock.now_epoch_ms();
-        let LoadedSchedules {
-            schedules,
-            obsolete_due_keys,
-        } = self.store.load_all(self.family.as_u64())?;
         let mut resumed = ResumedFireTimes::default();
-        for schedule in schedules {
+        for schedule in self.store.load_all(self.family.as_u64())? {
             // A stored row this broker cannot use is a backend failure, not a bad request.
             self.preload_schedule(schedule, now_ms, fire_times, &mut resumed)
                 .map_err(SchedulePersistenceError::from)?;
         }
         if fire_times == StoredFireTimes::Resume {
-            self.persist_startup_rows(&resumed.moved, &obsolete_due_keys)?;
+            self.persist_moved_fire_times(&resumed.moved)?;
             if resumed.moved_back > 0 {
                 tracing::warn!(
                     route_family = self.family.id(),
@@ -299,7 +290,7 @@ impl ScheduleActor {
         };
         if next_fire_ms != stored_ms {
             self.overdue_normalizations += u64::from(stored_ms <= now_ms);
-            resumed.moved_back += usize::from(next_fire_ms + HALF_MINUTE_MS < stored_ms);
+            resumed.moved_back += usize::from(next_fire_ms < stored_ms);
             resumed.moved.push(ScheduleNormalization {
                 route: route.clone(),
                 next_fire_ms,
@@ -322,31 +313,15 @@ impl ScheduleActor {
         Ok(())
     }
 
-    /// Write what startup changed, in bounded transactions. Every batch is
-    /// valid on its own, so a start that stops halfway resumes on the next one.
-    ///
-    /// Nothing reads due rows, so failing to delete them is not a reason to
-    /// stop the broker. The next start tries again.
-    fn persist_startup_rows(
-        &mut self,
-        moved: &[ScheduleNormalization],
-        obsolete_due_keys: &[Vec<u8>],
-    ) -> Result<(), String> {
-        let family_id = self.family.as_u64();
-        for batch in super::startup_batches(moved, |row| row.route.len()) {
+    /// Write the fire times that startup changed, in bounded transactions. Every
+    /// batch is valid on its own, so a start that stops halfway resumes on the
+    /// next one.
+    fn persist_moved_fire_times(&self, moved: &[ScheduleNormalization]) -> Result<(), String> {
+        for batch in super::startup_batches(moved) {
             super::retry_startup_write(|| {
                 self.store
-                    .normalize_batch(family_id, batch, self.write_policy)
+                    .normalize_batch(self.family.as_u64(), batch, self.write_policy)
             })?;
-        }
-        for batch in super::startup_batches(obsolete_due_keys, Vec::len) {
-            if let Err(error) = super::retry_startup_write(|| {
-                self.store
-                    .delete_obsolete_due_keys(family_id, batch, self.write_policy)
-            }) {
-                tracing::warn!(family_id, %error, "Obsolete schedule due rows were not deleted; the next start tries again");
-                break;
-            }
         }
         Ok(())
     }

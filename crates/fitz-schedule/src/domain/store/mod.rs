@@ -10,9 +10,9 @@ mod tests;
 pub use repair::{DefinitionReport, Removal, ScheduleRepair};
 
 pub use model::{
-    DamagedDefinition, LoadedSchedules, PersistedPendingFireClaim, PersistedSchedule,
-    ScheduleAckDefinition, ScheduleFireClaim, ScheduleInsert, ScheduleNormalization,
-    SchedulePendingFireClaimAck, SchedulePersistence, SchedulePersistenceError, ScheduleStore,
+    DamagedDefinition, PersistedPendingFireClaim, PersistedSchedule, ScheduleAckDefinition,
+    ScheduleFireClaim, ScheduleInsert, ScheduleNormalization, SchedulePendingFireClaimAck,
+    SchedulePersistence, SchedulePersistenceError, ScheduleStore,
 };
 
 #[cfg(test)]

@@ -61,7 +61,7 @@ pub(super) struct PendingScheduleFire {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum StoredFireTimes {
     /// Process start: skip occurrences missed while the broker was down, and
-    /// repair times that an older broker or a wrong clock left behind.
+    /// correct times that a wrong clock left behind.
     Resume,
     /// Reload while running: a passed occurrence is still owed, so keep its
     /// fire time and let the next scan claim it.

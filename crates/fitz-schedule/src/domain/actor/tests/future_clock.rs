@@ -23,7 +23,7 @@ fn create(actor: &mut ScheduleActor, cron: &str) {
 }
 
 fn stored_fire_ms(store: &ScheduleStore) -> u64 {
-    store.load_all(1).expect("load").schedules[0].next_fire_ms
+    store.load_all(1).expect("load")[0].next_fire_ms
 }
 
 /// Created normally in 2026, then one boot with the clock ten years ahead.

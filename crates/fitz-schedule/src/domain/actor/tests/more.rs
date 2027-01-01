@@ -461,8 +461,7 @@ fn should_reconcile_schedule_after_cancel_commit_outcome_is_unknown() {
     let persisted = actor
         .store
         .load_all(actor.family.as_u64())
-        .expect("read persisted schedules")
-        .schedules;
+        .expect("read persisted schedules");
 
     // Assert
     assert!(result.is_err(), "cancel should report the ambiguous outcome");
