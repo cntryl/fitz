@@ -529,7 +529,9 @@ async fn should_accept_rpc_work_for_a_healthy_family_while_another_is_stalled() 
     assert_eq!(healthy, Ok(()));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+/// One thread, because a request that starts to run gives up its waiting place a
+/// moment later. Another thread could find that place still taken.
+#[tokio::test]
 async fn should_refuse_requests_beyond_the_waiting_limit_of_their_family() {
     // Arrange
     let stalled = StalledFamily::new(DispatchDomain::Queue);

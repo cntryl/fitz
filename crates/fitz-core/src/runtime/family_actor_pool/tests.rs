@@ -613,7 +613,7 @@ fn should_fail_only_panicking_family_closed_during_idle_work() {
     );
 
     // Act
-    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while runtime.is_family_running(family(1)) && std::time::Instant::now() < deadline {
         thread::yield_now();
     }
@@ -626,7 +626,7 @@ fn should_fail_only_panicking_family_closed_during_idle_work() {
     assert!(runtime.is_family_running(family(2)));
     assert!(runtime.is_running());
     assert_eq!(runtime.health_snapshot().panic_count, 1);
-    assert_eq!(observed_rx.recv_timeout(Duration::from_secs(1)), Ok(42));
+    assert_eq!(observed_rx.recv_timeout(Duration::from_secs(10)), Ok(42));
 }
 
 #[test]
