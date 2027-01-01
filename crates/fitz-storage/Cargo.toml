@@ -10,13 +10,16 @@ autobenches = false
 workspace = true
 
 [features]
+slow-disk = ["cntryl-midge/internal-testing", "dep:cntryl-midge-core", "dep:parking_lot"]
 benchkit = []
 
 [dependencies]
 bytes.workspace = true
 cntryl-midge.workspace = true
+cntryl-midge-core = { workspace = true, optional = true }
 fitz-core.workspace = true
 lexkey.workspace = true
+parking_lot = { workspace = true, optional = true }
 tempfile.workspace = true
 
 [lib]

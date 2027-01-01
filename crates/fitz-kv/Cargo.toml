@@ -32,8 +32,8 @@ tracing.workspace = true
 
 [dev-dependencies]
 cntryl-midge = { workspace = true, features = ["internal-testing"] }
-cntryl-midge-core.workspace = true
 fitz-core = { workspace = true, features = ["bench-support"] }
+fitz-storage = { workspace = true, features = ["slow-disk"] }
 fitz-kv = { workspace = true, features = ["test-support"] }
 cntryl-stress.workspace = true
 proptest.workspace = true

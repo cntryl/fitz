@@ -1,6 +1,8 @@
 use std::time::Duration;
 
 pub mod midge;
+#[cfg(feature = "slow-disk")]
+pub mod slow_disk;
 pub use midge::*;
 
 /// Scale a test deadline by `FITZ_TEST_TIMEOUT_MULTIPLIER`.

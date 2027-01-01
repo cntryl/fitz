@@ -1,12 +1,15 @@
 //! A simulated disk on which each append can take a set time.
 
-use super::*;
+use bytes::Bytes;
 use cntryl_midge::__internal::io::{
     open_persistent_handle, DirEntry, Durability, File, Fs, FsPath, FsResult, Metadata,
     OpenOptions, PersistentHandleFs, ReadFile, ReadFs,
 };
 use cntryl_midge::__internal::simulation::CrashDevice;
 use cntryl_midge_core::io::traits::FsLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 
 #[derive(Default)]
 struct Appends {
@@ -25,19 +28,19 @@ impl Appends {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct SlowDisk {
+pub struct SlowDisk {
     device: CrashDevice,
     appends: Arc<Appends>,
 }
 
 impl SlowDisk {
     /// Make every later append take this long.
-    pub(super) fn slow_down(&self, time: Duration) {
+    pub fn slow_down(&self, time: Duration) {
         *self.appends.time.lock() = time;
     }
 
     /// Return once an append has started since [`Self::slow_down`].
-    pub(super) fn wait_for_append(&self) {
+    pub fn wait_for_append(&self) {
         while self.appends.started.load(Ordering::Acquire) == 0 {
             std::thread::sleep(Duration::from_millis(1));
         }

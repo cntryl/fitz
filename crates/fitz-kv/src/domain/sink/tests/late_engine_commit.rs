@@ -3,10 +3,7 @@
 use super::broker::Broker;
 use super::*;
 use crate::domain::store::{inject_admission, KvStore};
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-mod slow_disk;
-use slow_disk::SlowDisk;
+use fitz_storage::testkit::slow_disk::SlowDisk;
 
 const ROUTE: &str = "kv://acme/app/counter";
 const KEY: &[u8] = b"count";
