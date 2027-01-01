@@ -67,9 +67,12 @@ impl QueueFamilyState {
                         )
                     {
                         stored
-                            .entry(queue_key)
+                            .entry(queue_key.clone())
                             .or_default()
-                            .add_header(value, now_ms);
+                            .add_header(value, now_ms)
+                            .map_err(|error| {
+                                format!("unreadable message header: family={family} queue={queue_key:?} error={error}")
+                            })?;
                     }
                     Ok(())
                 },

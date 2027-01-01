@@ -51,8 +51,6 @@ impl Fixture {
 
     /// The queue after a start of the broker. A message has one attempt.
     fn load(&self) -> QueueActor {
-        QueueActor::prepare_persisted_state_for_existing_families(self.store.clone())
-            .expect("reconcile stored queues");
         QueueActor::with_clock(
             self.key.family,
             self.key.clone(),
@@ -569,24 +567,4 @@ fn should_stop_listing_when_the_answer_is_full() {
     assert_eq!(messages.len(), 2);
     assert!(!complete);
     assert_eq!(list.finish(), Some(only(0)));
-}
-
-#[test]
-fn should_discard_the_trace_context_of_a_message_that_an_older_broker_deleted() {
-    // Arrange
-    let fixture = Fixture::new();
-    send(&mut fixture.load(), b"kept", None);
-    let prefix = QueueActor::trace_context_key_prefix(&fixture.key);
-    fixture.put(
-        QueueActor::cached_id_key(&prefix, MessageId::new(9)),
-        vec![0xff],
-    );
-
-    // Act
-    let mut actor = fixture.load();
-
-    // Assert
-    assert_eq!(fixture.rows(QUEUE_KEY_FAMILY_TRACE_CONTEXT).len(), 0);
-    assert_eq!(actor.recovery_path, RecoveryPath::IndexHit);
-    assert_eq!(reserve(&mut actor)[0].body, b"kept"[..]);
 }

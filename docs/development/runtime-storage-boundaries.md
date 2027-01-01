@@ -54,7 +54,7 @@ the recovered queue; this is not a constant-memory recovery guarantee.
 `QueueActor` owns index-counter validation, fallback selection, live ready and
 delayed state reconstruction, and the recovered ID boundary. `QueuePersistence`
 groups the concrete engine, cached persistence keys, and recovery store. All
-Queue writes, including index rebuilds and startup repair, use the buffered
+Queue writes, including index rebuilds, use the buffered
 policy of the storage mode; it is not configurable.
 The recovery store receives
 a borrowed index-rebuild description and commits stale-index deletion, new
