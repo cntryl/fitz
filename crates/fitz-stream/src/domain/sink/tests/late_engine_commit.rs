@@ -86,11 +86,10 @@ fn should_show_an_event_that_the_engine_applies_after_the_error() {
     let find = || Some(events_by_request(&context)).filter(|found| found.iter().all(Result::is_ok));
     let after_error = wait_for(find);
     let storage = FitzStorageEngine::new(engine);
-    let policy = fitz_storage::domains::WritePolicy::Buffered;
-    wait_for(|| storage.commit_barrier(1, b"unread".to_vec(), policy).ok());
-    let after_barrier = wait_for(find);
+    wait_for(|| storage.settle_commits(1).ok());
+    let after_settling = wait_for(find);
 
     // Assert
     assert_eq!(late_commit, Err(2006));
-    assert_eq!([after_error, after_barrier], [[Ok(1); 4]; 2]);
+    assert_eq!([after_error, after_settling], [[Ok(1); 4]; 2]);
 }

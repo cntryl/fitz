@@ -55,7 +55,7 @@ impl LargeScan {
         when_accepted(|| {
             self.actor
                 .store
-                .commit_barrier(1, WritePolicy::CloudStrict)
+                .delete_obsolete_due_keys(1, &[b"unread".to_vec()], WritePolicy::CloudStrict)
                 .map_err(String::from)
         });
     }

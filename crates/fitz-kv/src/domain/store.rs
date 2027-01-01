@@ -121,17 +121,13 @@ impl KvStore {
     /// # Errors
     ///
     /// Returns a storage error. Earlier writes may then still be waiting.
-    pub(crate) fn settle_writes(
-        &self,
-        column_family: u32,
-        policy: fitz_storage::domains::WritePolicy,
-    ) -> Result<(), KvError> {
+    pub(crate) fn settle_writes(&self, column_family: u32) -> Result<(), KvError> {
         #[cfg(test)]
         self.late_writes
             .settle()
             .map_err(|error| Self::map_error(&error))?;
         self.engine
-            .commit_barrier(column_family, super::key_layout::barrier_key(), policy)
+            .settle_commits(column_family)
             .map_err(|error| Self::map_error(&error))
     }
 
