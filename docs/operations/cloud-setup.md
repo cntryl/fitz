@@ -120,11 +120,6 @@ increasing the TTL reduces coordination requests while extending takeover time
 after a crash or failed release. A graceful shutdown conditionally expires the
 lease immediately; it does not wait for the TTL.
 
-Brokers that wrote Queue data without the log could leave one side of a split
-Queue record after a crash. Startup discards such a remnant, invalidates its
-derived indexes, logs the discarded message ID, and continues. Other malformed authoritative
-state still fails startup. Repair may repeat after another crash.
-
 ## Operations Checklist
 
 1. Set `FITZ_ROUTE_FAMILIES=1,2,...` as a contiguous allowlist before startup.

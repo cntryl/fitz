@@ -100,7 +100,7 @@ impl QueueDomain {
     }
 
     /// Build the Queue domain on the broker's provisioned storage engine.
-    /// Every write uses `write_policy`, including startup repair.
+    /// Every write uses `write_policy`.
     ///
     /// # Errors
     /// Returns a storage initialization error.
@@ -127,7 +127,6 @@ impl QueueDomain {
         dedup_store: Arc<crate::utils::idempotency::DedupStore>,
     ) -> Result<Self, String> {
         let store = store.into();
-        crate::domain::QueueActor::prepare_persisted_state_for_existing_families(store.clone())?;
         let stored_queues = QueueFamilyState::inventory_stored_queues(&store)?;
         Ok(Self::new_with_storage_and_inventory(
             store,

@@ -41,25 +41,6 @@ impl QueueActor {
         ))
     }
 
-    pub(in crate::domain::actor) fn validate_authoritative_message_id(
-        family: u32,
-        category: &str,
-        bytes: &[u8],
-    ) -> Result<(), String> {
-        if bytes.len() != 8 {
-            return Err(format!(
-                "queue validation failed: family={family} key_category={category} error=invalid message id"
-            ));
-        }
-        let id = u64::from_be_bytes(bytes.try_into().unwrap());
-        if id == 0 {
-            return Err(format!(
-                "queue validation failed: family={family} key_category={category} error=invalid message id"
-            ));
-        }
-        Ok(())
-    }
-
     #[inline]
     pub(in crate::domain::actor) fn reserved_id_limit_for(
         &self,
