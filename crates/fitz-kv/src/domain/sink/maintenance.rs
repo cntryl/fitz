@@ -10,7 +10,7 @@ use std::time::Instant;
 const MAX_EXPIRED_PER_RUN: usize = 256;
 
 impl KvDomain {
-    /// Ask every family to end its idle transactions and retry parked commits.
+    /// Ask every family to end its idle transactions.
     /// A family still busy with the previous request is skipped.
     ///
     /// The request overtakes client requests, so that a family with a full

@@ -10,6 +10,7 @@ use fitz_core::runtime::{Envelope, Mailbox, MailboxSink, Router};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod accepted_writes;
 mod admin_row_errors;
 mod admin_transactions;
 mod broker;
@@ -31,7 +32,6 @@ mod live_gauges;
 mod maintenance_after_failure;
 mod metadata_inventory;
 mod metadata_inventory_pages;
-mod parked_commit_rows;
 mod refused_writes;
 mod request_errors;
 mod snapshot;

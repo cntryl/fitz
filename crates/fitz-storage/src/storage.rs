@@ -35,6 +35,12 @@ impl FitzStorageEngine {
         Self { inner }
     }
 
+    /// The engine, for a holder that must not keep it from shutting down.
+    #[must_use]
+    pub fn downgrade(&self) -> std::sync::Weak<cntryl_midge::Engine> {
+        Arc::downgrade(&self.inner)
+    }
+
     /// Whether this handle uses the given engine.
     #[must_use]
     pub fn uses(&self, engine: &std::sync::Weak<cntryl_midge::Engine>) -> bool {

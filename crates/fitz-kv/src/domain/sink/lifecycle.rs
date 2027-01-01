@@ -1,9 +1,8 @@
 //! Sink construction, pre-registration configuration, and family lifecycle.
 
-use super::cloud_commits::{KvCloudCommits, KvFamilyWaker};
 use super::commands::KvDomainCommand;
 use super::deferral::KvDeferredRequests;
-use super::parked_commits::KvParkedCommits;
+use super::open_commits::{KvFamilyWaker, KvOpenCommits};
 use super::state::{KvDomain, KvDomainConfig, KvFamilyRuntime, KvFamilyState};
 use super::waiting_requests::KvWaitingRequests;
 use fitz_core::runtime::routing::RouteFamily;
@@ -24,8 +23,9 @@ impl KvFamilyState {
             store: config.store.clone(),
             actors: HashMap::new(),
             resource_locks: HashMap::new(),
-            parked_commits: KvParkedCommits::default(),
-            cloud_commits: KvCloudCommits::new(waker),
+            open_commits: KvOpenCommits::new(waker),
+            admission_limit: super::commits::ADMISSION_LIMIT,
+            stop_limit: super::open_commits::STOP_LIMIT,
             deferred_requests: KvDeferredRequests::default(),
             unsettled_writes: config.unsettled_writes.clone(),
             waiting_requests: config.waiting_requests.clone(),

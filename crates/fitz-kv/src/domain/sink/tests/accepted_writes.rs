@@ -1,19 +1,17 @@
-//! A parked COMMIT stores exactly what a direct COMMIT stores.
+//! A COMMIT stores exactly the writes that the broker accepted.
 //!
-//! The same requests go to two resources. One COMMIT is parked and the other is
-//! not. Each resource must then hold the rows of a plain map to which the
-//! requests that the broker accepted were applied in order.
+//! The resource must hold the rows of a plain map to which those requests were
+//! applied in order, and nothing of a request that storage refused.
 
 use super::broker::{encode_kv_fields, Broker};
 use super::*;
 use crate::domain::inventory::decode_estimate;
 use crate::domain::key_layout;
-use crate::domain::store::{inject_admission, KvStore};
+use crate::domain::store::KvStore;
 use crate::domain::TxMode;
 use cntryl_midge::__internal::simulation::{CrashDevice, Fault, FaultEffect, FaultError, FaultOp};
 use proptest::prelude::*;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 type Rows = BTreeMap<Vec<u8>, Vec<u8>>;
 
@@ -170,23 +168,17 @@ fn stored(store: &KvStore, name: &str) -> (Rows, bool) {
 
 /// Run the steps in one transaction and commit it. Return the rows that the
 /// resource must have now, and how many requests storage refused.
-fn run(
-    storage: &Storage,
-    broker: &mut Broker,
-    name: &str,
-    steps: &[Step],
-    parks: bool,
-) -> (Rows, usize) {
-    let route = format!("kv://acme/app/{name}");
+fn run(storage: &Storage, broker: &mut Broker, steps: &[Step]) -> (Rows, usize) {
+    let route = "kv://acme/app/rows";
     let mut rows = Rows::new();
     for key in [&b"a"[..], b"b", b"c"] {
-        broker.write(1, 8, &route, key, b"seed").expect("seed");
+        broker.write(1, 8, route, key, b"seed").expect("seed");
         rows.insert(key.to_vec(), b"seed".to_vec());
     }
-    let tx = broker.begin(1, 8, &route, 1);
-    let (mut has_writes, mut refused) = (false, 0);
+    let tx = broker.begin(1, 8, route, 1);
+    let mut refused = 0;
     for Step { operation, is_full } in steps {
-        let (message_type, payload) = operation.request(tx, &route);
+        let (message_type, payload) = operation.request(tx, route);
         let call = || broker.call(1, 8, message_type, payload);
         let answer = if *is_full {
             storage.while_full(call)
@@ -202,7 +194,6 @@ fn run(
             (_, Ok(_)) => {
                 assert_eq!(operation.own_error(&rows), None, "{operation:?}");
                 operation.apply(&mut rows);
-                has_writes = true;
             }
             (_, Err((code, _))) if operation.own_error(&rows).is_some() => {
                 assert_eq!(operation.own_error(&rows), Some(code), "{operation:?}");
@@ -213,38 +204,19 @@ fn run(
             }
         }
     }
-    let was_parked = Arc::new(AtomicBool::new(false));
-    // A transaction without writes never waits.
-    if parks && has_writes {
-        let was_parked = was_parked.clone();
-        let family = RouteFamily::new(1);
-        broker.sink.run_on_family_for_tests(family, move |_| {
-            // The COMMIT runs after this closure, and uses the hook up.
-            std::mem::forget(inject_admission(Box::new(move |_, _| {
-                was_parked.store(true, Ordering::SeqCst);
-                Ok(false)
-            })));
-        });
-    }
-    broker.maintained = true;
-    broker.commit(1, 8, tx, &route).expect("COMMIT");
-    broker.maintained = false;
-    assert_eq!(was_parked.load(Ordering::SeqCst), parks && has_writes);
+    broker.commit(1, 8, tx, route).expect("COMMIT");
     (rows, refused)
 }
 
-/// Check both ways to commit, and return how many requests storage refused.
+/// Compare the rows, and return how many requests storage refused.
 fn check(storage: &Storage, steps: &[Step]) -> usize {
     let store = KvStore::new(storage.engine().clone());
     let mut broker = Broker::with_store(store.clone(), &[1], |sink| sink);
-    let (direct_rows, direct_refused) = run(storage, &mut broker, "direct", steps, false);
-    let (parked_rows, parked_refused) = run(storage, &mut broker, "parked", steps, true);
-    let (direct, parked) = (stored(&store, "direct"), stored(&store, "parked"));
-    assert!(direct.0 == direct_rows, "direct: {steps:?}");
-    assert!(parked.0 == parked_rows, "parked: {steps:?}");
-    assert!(direct.1 && parked.1, "{steps:?}");
-    assert_eq!(direct_refused, parked_refused, "{steps:?}");
-    direct_refused
+    let (accepted, refused) = run(storage, &mut broker, steps);
+    let (rows, is_outdated) = stored(&store, "rows");
+    assert!(rows == accepted, "{steps:?}");
+    assert!(is_outdated, "{steps:?}");
+    refused
 }
 
 fn key() -> impl Strategy<Value = &'static [u8]> {
@@ -276,12 +248,12 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
 
     #[test]
-    fn should_store_the_rows_of_a_direct_commit_when_memory_is_full_at_times(steps in steps()) {
+    fn should_store_only_accepted_writes_when_memory_is_full_at_times(steps in steps()) {
         check(&Storage::memory(), &steps);
     }
 
     #[test]
-    fn should_store_the_rows_of_a_direct_commit_when_the_disk_is_full_at_times(
+    fn should_store_only_accepted_writes_when_the_disk_is_full_at_times(
         steps in steps(),
         // Everything goes to disk, or only what does not fit into memory.
         pool in prop::sample::select(vec![1, 2 * 1024, 64 * 1024]),
@@ -298,7 +270,7 @@ proptest! {
 }
 
 #[test]
-fn should_store_the_rows_of_a_direct_commit_whichever_write_is_refused() {
+fn should_store_only_accepted_writes_whichever_one_is_refused() {
     // Arrange
     let operations = [
         Operation::Put(b"ab", b"before a range".to_vec()),
@@ -330,32 +302,4 @@ fn should_store_the_rows_of_a_direct_commit_whichever_write_is_refused() {
 
     // Assert
     assert_eq!(refused, vec![[1, 1]; operations.len()]);
-}
-
-/// Requests of a run that failed once: one COMMIT saw three requests refused
-/// and the other four.
-#[test]
-fn should_refuse_as_often_for_both_commits_in_a_recorded_run() {
-    // Arrange
-    let step = |operation, is_full| Step { operation, is_full };
-    let steps = [
-        step(Operation::DeleteRange(b"\x00", END), true),
-        step(Operation::Get(b"\x00"), false),
-        step(Operation::DeleteRange(b"ab", b"\x00"), false),
-        step(Operation::Get(b"b"), false),
-        step(Operation::Insert(b"ba", b"NN".to_vec()), false),
-        step(Operation::DeleteRange(b"ab", b"b"), false),
-        step(Operation::DeleteRange(b"c", END), true),
-        step(Operation::Insert(b"c", vec![121; 14]), false),
-        step(Operation::Put(b"\x00", vec![164; 15]), true),
-        step(Operation::Put(b"c", vec![83; 19]), false),
-        step(Operation::Insert(b"c", vec![128; 3]), false),
-        step(Operation::DeleteRange(b"ab", b"b"), true),
-    ];
-
-    // Act
-    let refused = check(&Storage::memory(), &steps);
-
-    // Assert: `check` compares the rows and the refusals of both commits.
-    assert_eq!(refused, 4);
 }

@@ -2,7 +2,6 @@ use super::*;
 use fitz_storage::domains::WritePolicy;
 use std::sync::Arc;
 
-mod detached_writes;
 mod drop_adversarial;
 mod drop_coordination;
 mod drop_delayed_outcome;
@@ -241,48 +240,6 @@ fn should_complete_read_only_transaction_without_waiting_for_write_admission() {
 
     // Assert
     assert!(result.is_ok());
-    drop(store);
-    crate::testkit::midge::shutdown_test_engine(engine);
-}
-
-#[test]
-fn should_refuse_submission_when_admission_reports_an_unknown_error() {
-    // Arrange
-    let (engine, store, _directory) = local_store();
-    let mut transaction = store.begin(1, TxMode::ReadWrite).unwrap();
-    transaction.put(b"key".to_vec(), b"value".to_vec()).unwrap();
-    let _hook = write_admission::inject_admission(Box::new(|_, _| {
-        Err(cntryl_midge::MidgeError::Timeout(
-            "unknown admission outcome".into(),
-        ))
-    }));
-    let before = engine
-        .metrics()
-        .get_runtime_metrics()
-        .unwrap()
-        .wal_append_count;
-
-    // Act
-    let result = transaction.commit(WritePolicy::Sync);
-
-    // Assert
-    assert!(matches!(result, Err(KvError::Timeout(_))));
-    assert_eq!(
-        engine
-            .metrics()
-            .get_runtime_metrics()
-            .unwrap()
-            .wal_append_count,
-        before
-    );
-    assert_eq!(
-        store
-            .begin(1, TxMode::ReadOnly)
-            .unwrap()
-            .get(b"key")
-            .unwrap(),
-        None
-    );
     drop(store);
     crate::testkit::midge::shutdown_test_engine(engine);
 }

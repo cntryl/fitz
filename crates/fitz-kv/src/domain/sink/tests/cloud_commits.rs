@@ -221,10 +221,10 @@ fn should_refuse_later_requests_of_a_transaction_that_is_being_committed() {
 }
 
 #[test]
-fn should_start_a_commit_over_the_limit_when_another_one_ends() {
+fn should_answer_commits_over_the_thread_limit_when_others_end() {
     // Arrange
     let (mut broker, storage) = broker();
-    let limit = crate::domain::sink::cloud_commits::MAX_RUNNING;
+    let limit = crate::domain::sink::open_commits::MAX_THREADS;
     let sessions = 10..=10 + limit as u64;
     for session in sessions.clone() {
         send_save(&mut broker, session, &format!("{SAVED}-{session}"), b"1");

@@ -479,14 +479,14 @@ Once COMMIT takes the transaction for storage admission, no later request can
 use its `tx_id`. While storage has no memory for the writes, the broker keeps the
 COMMIT waiting for up to 30 seconds. It serves other requests meanwhile, so
 their answers can arrive first. The transaction keeps its lock during that
-time, and a disconnect discards it.
+time. A disconnect does not take the COMMIT back: it can still be applied, and
+the resource stays locked until it has ended.
 
 A COMMIT answers 1057 `ERR_TRANSACTION_ABORTED` when nothing of it was applied
-and nothing will be: storage had no memory in time, the transaction is too
-large to wait, or the broker stopped serving. Repeat the whole transaction
-after a backoff. A transaction may be too large to wait when it holds more than
-64 MiB, or fewer bytes while other COMMITs of the same route family wait, or
-tens of thousands of keys.
+and nothing will be, for example because storage had no memory in time. Repeat
+the whole transaction after a backoff. If the broker stops while a COMMIT waits
+and storage does not answer soon, the COMMIT answers 1006, because it may still
+be applied.
 
 ##### Commit Persistence
 

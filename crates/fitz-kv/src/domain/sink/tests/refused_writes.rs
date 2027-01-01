@@ -32,16 +32,13 @@ fn should_accept_the_next_writer_after_storage_refuses_a_commit_that_is_too_larg
 }
 
 #[test]
-fn should_accept_writers_after_a_drop_that_was_never_submitted() {
+fn should_accept_writers_after_storage_had_no_room_for_a_drop() {
     // Arrange
     let mut broker = Broker::new(&[1], |sink| sink);
     broker
         .sink
         .run_on_family_for_tests(RouteFamily::new(1), |_| {
-            let refuse = inject_admission(Box::new(|_, _| {
-                let reason = "runtime request queue is full".to_string();
-                Err(cntryl_midge::MidgeError::Internal(reason))
-            }));
+            let refuse = inject_admission(Box::new(|_, _| Ok(false)));
             // The DROP runs after this closure, and uses the hook up.
             std::mem::forget(refuse);
         });
@@ -51,6 +48,6 @@ fn should_accept_writers_after_a_drop_that_was_never_submitted() {
     let next_writer = broker.try_begin(1, 8, ROUTE, 1);
 
     // Assert
-    assert_eq!(dropped.map_err(|(code, _)| code), Err(1006));
+    assert_eq!(dropped.map_err(|(code, _)| code), Err(1005));
     assert!(next_writer.is_ok(), "{next_writer:?}");
 }

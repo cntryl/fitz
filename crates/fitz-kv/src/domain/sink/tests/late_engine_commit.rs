@@ -47,7 +47,8 @@ fn delay_next_commit(broker: &Broker, engine: Arc<cntryl_midge::Engine>, disk: S
     };
     broker
         .sink
-        .run_on_family_for_tests(RouteFamily::new(1), move |_| {
+        .run_on_family_for_tests(RouteFamily::new(1), move |runtime| {
+            runtime.core.admission_limit = Duration::ZERO;
             // The COMMIT runs after this closure, and uses the hook up.
             std::mem::forget(inject_admission(Box::new(start_other_work)));
         });
@@ -59,7 +60,11 @@ fn should_reopen_a_resource_only_after_the_engine_has_applied_a_late_commit() {
     let directory = tempfile::tempdir().expect("directory");
     let disk = SlowDisk::default();
     let engine = engine(directory.path(), &disk);
-    let mut broker = Broker::with_store(KvStore::new(engine.clone()), &[1], |sink| sink);
+    let mut broker = Broker::with_store(
+        KvStore::new(engine.clone()).with_answer_limit(ANSWER_LIMIT),
+        &[1],
+        |sink| sink,
+    );
     let tx = broker.begin(1, 7, ROUTE, 1);
     broker.put(1, 7, tx, ROUTE, (KEY, b"1")).expect("PUT");
     delay_next_commit(&broker, engine, disk);

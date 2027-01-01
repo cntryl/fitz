@@ -1,7 +1,7 @@
 //! BEGIN, ROLLBACK, data operations, and the end of a transaction.
 
+use super::commits::KvReply;
 use super::locks::{KvResourceLockKey, KvResourceLockOwner};
-use super::parked_commits::KvReply;
 use super::state::KvFamilyRuntime;
 use crate::domain::{KvDropScope, KvError, KvMessage, KvResourceScope, KvResponse, TxMode};
 use fitz_core::runtime::{DeliveryError, Envelope};
@@ -37,7 +37,7 @@ impl KvFamilyRuntime<'_> {
                 let actor = self.actor_for_session(session_id, "commit");
                 match actor.take_for_commit(tx_id, &scope, persistence, expected_write_count) {
                     Ok((commit, tx)) => {
-                        return self.commit_or_park(envelope, reply, tx_id, commit, tx);
+                        return self.commit_transaction(envelope, reply, tx_id, commit, tx);
                     }
                     Err(error) => KvResponse::Error { error },
                 }

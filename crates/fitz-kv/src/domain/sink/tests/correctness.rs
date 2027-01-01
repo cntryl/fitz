@@ -119,7 +119,7 @@ fn should_roll_back_read_write_begin_when_response_cannot_be_delivered() {
     let result = sink.run_on_family_for_tests(family, move |runtime| {
         runtime.handle_actor_operation_frame(
             &request,
-            super::super::parked_commits::KvReply {
+            super::super::commits::KvReply {
                 meta,
                 request_started: Instant::now(),
                 operation_started: Instant::now(),
@@ -168,7 +168,7 @@ fn should_roll_back_read_only_begin_when_response_cannot_be_delivered() {
     let result = sink.run_on_family_for_tests(family, move |runtime| {
         runtime.handle_actor_operation_frame(
             &request,
-            super::super::parked_commits::KvReply {
+            super::super::commits::KvReply {
                 meta,
                 request_started: Instant::now(),
                 operation_started: Instant::now(),

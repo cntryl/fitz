@@ -7,11 +7,10 @@
 // intentionally discards that state on disconnect, and broker restart clears
 // it wholesale instead of attempting transaction recovery.
 
-use super::cloud_commits::KvCloudCommits;
 use super::commands::KvDomainCommand;
 use super::deferral::KvDeferredRequests;
 use super::locks::{KvResourceLockKey, KvResourceLockOwner};
-use super::parked_commits::KvParkedCommits;
+use super::open_commits::KvOpenCommits;
 use super::unsettled_writes::KvUnsettledWrites;
 use super::waiting_requests::KvWaitingRequests;
 use fitz_core::runtime::{CleanedUpSessions, LastAnswer, Router};
@@ -86,8 +85,11 @@ pub(super) struct KvFamilyState {
     pub(super) store: crate::domain::store::KvStore,
     pub(super) actors: HashMap<u64, crate::domain::KvActor>,
     pub(super) resource_locks: HashMap<KvResourceLockKey, KvResourceLockOwner>,
-    pub(super) parked_commits: KvParkedCommits,
-    pub(super) cloud_commits: KvCloudCommits,
+    pub(super) open_commits: KvOpenCommits,
+    /// Longest a COMMIT waits for storage memory.
+    pub(super) admission_limit: std::time::Duration,
+    /// Longest to wait for open commits when the family stops.
+    pub(super) stop_limit: std::time::Duration,
     pub(super) deferred_requests: KvDeferredRequests,
     pub(super) unsettled_writes: Arc<KvUnsettledWrites>,
     pub(super) waiting_requests: Arc<KvWaitingRequests>,

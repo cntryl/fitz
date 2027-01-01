@@ -13,8 +13,8 @@ pub(super) enum KvDomainCommand {
     ),
     CleanupSession(u64, crossbeam_channel::Sender<()>),
     /// A cloud commit has ended. Its result waits in the family's state.
-    CloudCommitEnded,
-    /// End idle transactions and retry parked commits.
+    CommitEnded,
+    /// End idle transactions.
     Maintain(fitz_core::runtime::PeriodicPermit),
     CaptureSnapshot(
         crate::snapshot::SnapshotSelector,

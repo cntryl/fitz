@@ -37,15 +37,14 @@ impl MailboxSink for KvDomain {
 
 impl KvFamilyRuntime<'_> {
     pub(super) fn receive(&mut self, msg: KvDomainCommand) {
-        self.finish_cloud_commits();
+        self.finish_open_commits();
         self.run_or_defer(msg);
-        self.retry_parked_commits();
     }
 
     pub(super) fn run(&mut self, msg: KvDomainCommand) {
         match msg {
             // Every command first looks for results.
-            KvDomainCommand::CloudCommitEnded => {}
+            KvDomainCommand::CommitEnded => {}
             KvDomainCommand::Deliver(request, _waiting) => {
                 if let Err(error) = self.deliver_envelope(&request) {
                     tracing::warn!(domain = "kv", error = %error, "KV actor delivery failed");

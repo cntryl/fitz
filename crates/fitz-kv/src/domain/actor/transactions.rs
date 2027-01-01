@@ -3,14 +3,14 @@
 use super::{ActiveKvTx, KvActor, KvInventoryDelta};
 use crate::control::admin::KvTransactionActivity;
 use crate::domain::key_layout;
-use crate::domain::store::{KvStore, KvTransaction};
+use crate::domain::store::{KvStore, KvTransaction, SubmittedCommit};
 use crate::domain::{KvError, KvResourceScope, KvResponse, TxMode};
 use fitz_core::auth::validate_realm_format;
 use std::sync::Arc;
 use std::time::Duration;
 
 /// Longest a COMMIT waits for storage memory when it is run on the actor
-/// itself. A family parks its commits instead.
+/// itself. A family serves other requests meanwhile.
 const DIRECT_ADMISSION_LIMIT: Duration = Duration::from_secs(30);
 
 /// Whether the inventory estimate followed a stored commit.
@@ -102,12 +102,14 @@ impl KvActor {
         let committed = self
             .take_for_commit(tx_id, scope, persistence, None)
             .and_then(|(commit, tx)| {
-                match tx.is_admitted(DIRECT_ADMISSION_LIMIT) {
-                    Ok(true) => self.finish_commit(&commit, tx),
-                    Ok(false) => Err(KvError::Busy("storage has no memory for it".to_string())),
-                    Err(error) => Err(KvError::Aborted(error.to_string())),
+                Self::submit_commit(&commit, tx, DIRECT_ADMISSION_LIMIT)
+                    .and_then(SubmittedCommit::wait)
+                    .map_err(KvError::aborted)?;
+                if Self::update_estimate(&self.store, &commit) == KvEstimate::NeedsRepair {
+                    self.inventory_repairs
+                        .push((commit.column_family, commit.scope));
                 }
-                .map_err(KvError::aborted)
+                Ok(())
             });
         match committed {
             Ok(()) => KvResponse::CommitOk,
@@ -161,41 +163,28 @@ impl KvActor {
         self.transactions.remove(&tx_id).ok_or(KvError::InvalidTxId)
     }
 
-    /// Submit the writes in `tx`, which storage has admitted.
-    ///
-    /// # Errors
-    ///
-    /// Returns the errors of [`Self::store_commit`].
-    pub(crate) fn finish_commit(
-        &mut self,
-        commit: &KvCommit,
-        tx: KvTransaction,
-    ) -> Result<(), KvError> {
-        if Self::store_commit(&self.store, commit, tx)? == KvEstimate::NeedsRepair {
-            self.inventory_repairs
-                .push((commit.column_family, commit.scope.clone()));
-        }
-        Ok(())
-    }
-
-    /// The storage work of a COMMIT. It needs nothing of the session, so it can
-    /// run on any thread.
+    /// Hand the writes in `tx` to storage, which waits up to `limit` for room.
     ///
     /// # Errors
     ///
     /// Returns [`KvError::Busy`] or [`KvError::Aborted`] when the client can
     /// repeat the transaction, [`KvError::OutcomeUnknown`] when it may still be
     /// applied, and otherwise the reason why storage refused it.
-    pub(crate) fn store_commit(
-        store: &KvStore,
+    pub(crate) fn submit_commit(
         commit: &KvCommit,
         mut tx: KvTransaction,
-    ) -> Result<KvEstimate, KvError> {
+        limit: Duration,
+    ) -> Result<SubmittedCommit, KvError> {
         if !commit.inventory_delta.is_empty() {
             Self::stage_outdated_estimate(&mut tx, &commit.scope)
                 .map_err(|error| KvError::Aborted(error.to_string()))?;
         }
-        tx.submit(commit.write_policy)?;
+        tx.submit(commit.write_policy, limit)
+    }
+
+    /// Let the inventory estimate follow a stored commit. It needs nothing of
+    /// the session, so it can run on any thread.
+    pub(crate) fn update_estimate(store: &KvStore, commit: &KvCommit) -> KvEstimate {
         #[cfg(test)]
         Self::panic_after_data_commit_if_requested_for_tests();
 
@@ -212,9 +201,9 @@ impl KvActor {
                 resource = %commit.scope.resource,
                 "KV inventory estimate update failed after successful data commit; queued a repair that marks the estimate for rescan"
             );
-            return Ok(KvEstimate::NeedsRepair);
+            return KvEstimate::NeedsRepair;
         }
-        Ok(KvEstimate::Updated)
+        KvEstimate::Updated
     }
 
     pub(super) fn handle_rollback(&mut self, tx_id: u64, scope: &KvResourceScope) -> KvResponse {
