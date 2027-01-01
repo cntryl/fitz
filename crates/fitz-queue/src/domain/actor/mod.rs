@@ -99,7 +99,7 @@ const QUEUE_KEY_FAMILY_BODY: u8 = 0x04;
 const QUEUE_KEY_FAMILY_TRACE_CONTEXT: u8 = 0x05;
 const QUEUE_KEY_FAMILY_READY_INDEX: u8 = 0x10;
 const QUEUE_KEY_FAMILY_DELAYED_INDEX: u8 = 0x11;
-const QUEUE_KEY_FAMILY_INFLIGHT_INDEX: u8 = 0x12;
+// 0x12 was an index of reserved messages. Do not use it again.
 const QUEUE_KEY_FAMILY_DLQ_INDEX: u8 = 0x13;
 
 fn encode_cached_response(response: &QueueResponse) -> Option<Vec<u8>> {
@@ -725,7 +725,6 @@ mod reservation_batch;
 mod reserve_and_ack;
 mod retention;
 mod retention_cleanup;
-mod startup_reconciliation;
 mod storage_keys;
 pub(crate) mod stored_summary;
 mod trace_context;

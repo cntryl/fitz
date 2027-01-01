@@ -111,17 +111,6 @@ impl QueueStoreError {
         self.admission_stalled || self.is_l0_admission_rejection(family)
     }
 
-    /// Whether storage had no room for the write just now. It applied nothing.
-    pub(super) fn is_out_of_room(&self, family: u32) -> bool {
-        use fitz_storage::storage::write_admission::is_memory_admission_rejection;
-
-        self.is_l0_admission_rejection(family)
-            || self
-                .midge_error
-                .as_ref()
-                .is_some_and(|error| is_memory_admission_rejection(error, family))
-    }
-
     /// Whether storage never accepts a transaction of this size. It applied
     /// nothing.
     pub(super) fn is_too_large(&self) -> bool {

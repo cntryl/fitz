@@ -475,9 +475,8 @@ Queue guarantees:
 - a mutation is answered once it is in the local log, which storage syncs, and
   in cloud mode uploads, in the background; there is no fixed limit on how long
   that takes
-- incomplete split message remnants, which older brokers could leave, are
-  discarded on startup and affected indexes are rebuilt; other malformed
-  authoritative state fails closed. Repair can repeat after another crash
+- a stored message header that cannot be read stops the start, and a queue with
+  an invalid ID reservation refuses its requests; nothing is repaired
 
 Queue does NOT guarantee:
 
