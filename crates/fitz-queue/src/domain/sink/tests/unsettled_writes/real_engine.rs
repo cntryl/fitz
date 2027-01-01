@@ -68,6 +68,8 @@ fn enqueue_behind_other_work(load: &Load) -> Outcome {
     }
     let bench = Bench::on(engine.clone());
     let client = bench.client(2);
+    // The engine adds that wait to its time for an answer.
+    bench.late_writes().limit_wait_for_room(Duration::ZERO);
     let (busy_engine, rows) = (engine.clone(), load.rows);
     bench
         .late_writes()

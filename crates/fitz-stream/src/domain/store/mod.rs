@@ -189,7 +189,8 @@ impl From<String> for PromotionWriteFailure {
 }
 
 enum PromotionTransactionFailure {
-    AdmissionRejected,
+    /// Storage had no room for the transaction in time.
+    NoRoom(String),
     /// Storage never accepts a transaction of this size.
     TooLarge(String),
     WriteConflict,

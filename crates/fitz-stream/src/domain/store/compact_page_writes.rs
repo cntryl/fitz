@@ -450,13 +450,8 @@ impl StreamStore {
             let resource_meta_after =
                 Self::persist_promotion_frontier_counters_and_metadata(&mut txn, &params, &plan)
                     .map_err(PromotionCommitFailure::Retryable)?;
-            match self.commit_promotion_frontier_tx(txn, params.family, params.mode) {
+            match self.commit_promotion_frontier_tx(txn, params.mode, &admission) {
                 Ok(()) => break resource_meta_after,
-                Err(PromotionTransactionFailure::AdmissionRejected) => {
-                    admission
-                        .wait_after_rejection(&self.db)
-                        .map_err(PromotionCommitFailure::Retryable)?;
-                }
                 Err(PromotionTransactionFailure::WriteConflict) => {
                     let epoch_key = encode_family_writer_epoch_key();
                     match self.verify_current_writer_epoch(
@@ -489,7 +484,8 @@ impl StreamStore {
                     params.trace_contexts = &[];
                 }
                 Err(
-                    PromotionTransactionFailure::TooLarge(error)
+                    PromotionTransactionFailure::NoRoom(error)
+                    | PromotionTransactionFailure::TooLarge(error)
                     | PromotionTransactionFailure::Other(error),
                 ) => {
                     return Err(PromotionCommitFailure::Retryable(error));

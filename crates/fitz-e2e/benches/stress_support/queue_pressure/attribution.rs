@@ -29,7 +29,6 @@ impl Snapshot {
         let ack_phases = phase_snapshot(
             "ack",
             &[
-                "admission",
                 "commit",
                 "preparation",
                 "dispatch_waiting",
@@ -203,7 +202,6 @@ mod tests {
                 > before.runtime.as_ref().unwrap().current_sequence
         );
         for phase in [
-            "admission",
             "commit",
             "preparation",
             "dispatch_waiting",
@@ -224,7 +222,7 @@ mod tests {
             );
         }
         let delta = super::Delta::between(&before, &after);
-        assert_eq!(delta.ack_phases["admission"].observations, Some(1));
+        assert_eq!(delta.ack_phases["commit"].observations, Some(1));
         assert_eq!(delta.reserve_phases["hydration"].observations, Some(1));
         assert!(delta.runtime_counters.as_ref().unwrap()["current_sequence"].unwrap() > 0);
         client.close().await.unwrap();
@@ -271,7 +269,6 @@ mod tests {
         // Assert
         assert!(id.is_some());
         for phase in [
-            "admission",
             "commit",
             "preparation",
             "dispatch_waiting",

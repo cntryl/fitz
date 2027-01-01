@@ -59,7 +59,7 @@ impl QueueActor {
         let commit = QueueCommit::Redelivery;
         match cause {
             DeadLetterCause::Nack => {
-                self.commit_prepared_with_admission_retry(txn, commit, prepare)?;
+                self.commit_prepared(txn, commit, prepare)?;
             }
             DeadLetterCause::LeaseExpired => {
                 Self::commit_transaction(txn, commit)

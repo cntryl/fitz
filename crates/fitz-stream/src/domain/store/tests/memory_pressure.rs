@@ -88,16 +88,6 @@ fn memory_rejection() -> cntryl_midge::MidgeError {
     )
 }
 
-fn l0_rejection() -> cntryl_midge::MidgeError {
-    cntryl_midge::MidgeError::from(
-        cntryl_midge::WriteStall::new(
-            cntryl_midge::WriteStallReason::L0Slots,
-            "column family 1 has no free L0 slot (15/14)".to_string(),
-        )
-        .with_family(1),
-    )
-}
-
 fn store() -> StreamStore {
     let store = StreamStore::new(create_test_engine_with_cfs(vec![1]));
     store.ensure_layout_activation_for_family(1).unwrap();
@@ -216,36 +206,14 @@ fn should_stop_drop_at_its_deadline_when_a_cold_family_stays_under_pressure() {
 }
 
 #[test]
-fn should_retry_commit_rejected_for_memory_before_wal() {
-    // Arrange
-    let store = store();
-    let events = single_event(b"placed");
-    let _outcomes = inject_commit_outcomes([Some(memory_rejection())]);
-
-    // Act
-    let committed = store.commit_records(params("order-1", 0, &events));
-
-    // Assert
-    assert_eq!(
-        committed.map(|response| response.first_global_offset),
-        Ok(0)
-    );
-}
-
-#[test]
 fn should_read_global_events_when_the_watermark_write_was_rejected_for_memory() {
     // Arrange
     let store = store();
     let events = single_event(b"placed");
     // A buffered commit writes its global reservation, its events and then the
-    // watermark separately. Only the watermark meets pressure, once from the
-    // commit and once from the read that retries it.
-    let _outcomes = inject_commit_outcomes([
-        None,
-        None,
-        Some(memory_rejection()),
-        Some(memory_rejection()),
-    ]);
+    // watermark separately. Only the watermark meets pressure, and the read
+    // writes it again.
+    let _outcomes = inject_commit_outcomes([None, None, Some(memory_rejection())]);
     store
         .commit_records(CommitRecordsParams {
             mode: StreamWriteMode::Buffered,
@@ -262,9 +230,11 @@ fn should_read_global_events_when_the_watermark_write_was_rejected_for_memory() 
 }
 
 #[test]
-fn should_stop_group_retry_at_the_original_admission_deadline() {
+fn should_answer_every_member_of_a_group_when_the_pressure_outlasts_its_budget() {
     // Arrange
-    let store = store();
+    let fixture = PressureEngine::new(1);
+    let store = StreamStore::new(fixture.engine.clone());
+    store.ensure_layout_activation_for_family(1).unwrap();
     let events = single_event(b"placed");
     let items: Vec<_> = ["order-1", "order-2"]
         .into_iter()
@@ -276,9 +246,8 @@ fn should_stop_group_retry_at_the_original_admission_deadline() {
                 .unwrap(),
         })
         .collect();
-    // Every rejection sleeps for at least 1 ms, so these outlast the budget.
-    let _budget = override_admission_budget(Duration::from_millis(25));
-    let _outcomes = inject_commit_outcomes((0..200).map(|_| Some(l0_rejection())));
+    let _reader = fixture.apply_lasting_pressure();
+    let _budget = override_admission_budget(Duration::from_millis(50));
 
     // Act
     let results = store.commit_records_group(&items);
@@ -288,7 +257,7 @@ fn should_stop_group_retry_at_the_original_admission_deadline() {
         results.iter().all(|result| result
             .as_ref()
             .is_err_and(|error| error.contains("admission remained stalled"))),
-        "group retried past its budget"
+        "{results:?}"
     );
 }
 
@@ -297,7 +266,6 @@ fn should_name_the_route_family_that_stays_under_pressure() {
     // Arrange
     let store = store();
     let events = single_event(b"placed");
-    let _budget = override_admission_budget(Duration::ZERO);
     let _outcomes = inject_commit_outcomes([Some(memory_rejection())]);
 
     // Act

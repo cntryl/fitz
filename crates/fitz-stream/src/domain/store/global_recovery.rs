@@ -34,17 +34,18 @@ impl StreamStore {
         let admission = super::write_admission::StreamWriteAdmission::within_drop(family, deadline);
         loop {
             let (txn, repaired_head) = self.prepare_global_recovery(family)?;
-            match Self::submit(txn, self.sync_write_options) {
+            match Self::submit(txn, admission.limit(self.sync_write_options)) {
                 Ok(()) => return self.finish_recovery_cache(family, repaired_head, deadline),
                 Err(cntryl_midge::MidgeError::WriteConflict(_)) => {
                     if deadline.is_some_and(|limit| std::time::Instant::now() >= limit) {
                         return Err(super::drop_mutation::timeout());
                     }
                 }
-                Err(error) if admission.is_rejection(&error) => {
-                    admission.wait_after_rejection(&self.db)?;
+                Err(error) => {
+                    return Err(admission
+                        .refusal(&error)
+                        .unwrap_or_else(|| format!("commit global recovery failed: {error:?}")))
                 }
-                Err(error) => return Err(format!("commit global recovery failed: {error:?}")),
             }
         }
     }

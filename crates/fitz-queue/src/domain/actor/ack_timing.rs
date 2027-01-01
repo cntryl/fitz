@@ -2,7 +2,6 @@
 
 #[derive(Clone, Copy)]
 pub(in crate::domain) enum Phase {
-    Admission,
     Commit,
     Preparation,
     ReserveHydration,
@@ -36,10 +35,6 @@ pub(in crate::domain) fn measure<T>(
 #[cfg(feature = "benchkit")]
 pub(in crate::domain) fn observe(phase: Phase, elapsed: std::time::Duration) {
     let (histogram, total) = match phase {
-        Phase::Admission => (
-            "fitz_queue_diagnostic_ack_admission_us",
-            "fitz_queue_diagnostic_ack_admission_total_ns",
-        ),
         Phase::Commit => (
             "fitz_queue_diagnostic_ack_commit_us",
             "fitz_queue_diagnostic_ack_commit_total_ns",

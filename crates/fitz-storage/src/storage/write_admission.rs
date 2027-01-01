@@ -1,13 +1,6 @@
 //! Midge write rejections that prove the write never took effect.
 
-use cntryl_midge::{MidgeError, ResourceLimitReason, WriteStallReason};
-
-/// Whether `family` had no free L0 slot. Compaction frees one.
-#[must_use]
-pub fn is_l0_admission_rejection(error: &MidgeError, family: u32) -> bool {
-    matches!(error, MidgeError::WriteStall(stall)
-        if stall.reason() == WriteStallReason::L0Slots && stall.family() == Some(family))
-}
+use cntryl_midge::{MidgeError, ResourceLimitReason};
 
 /// Whether Midge refused a write to `family` for pressure that passes without
 /// any help, such as a missing L0 slot or full memtable memory.
@@ -47,7 +40,9 @@ pub fn is_commit_refusal(error: &MidgeError) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cntryl_midge::{Engine, OpenOptions, TransactionMode, WriteOptions, WriteStall};
+    use cntryl_midge::{
+        Engine, OpenOptions, TransactionMode, WriteOptions, WriteStall, WriteStallReason,
+    };
 
     const MEMTABLE_BYTES: usize = 1024 * 1024;
 

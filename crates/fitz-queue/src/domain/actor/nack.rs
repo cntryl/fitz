@@ -163,7 +163,7 @@ impl QueueActor {
         if let Err(message) = prepare(&mut txn) {
             return Err(message.into());
         }
-        self.commit_prepared_with_admission_retry(txn, QueueCommit::Redelivery, prepare)?;
+        self.commit_prepared(txn, QueueCommit::Redelivery, prepare)?;
         Ok(())
     }
 

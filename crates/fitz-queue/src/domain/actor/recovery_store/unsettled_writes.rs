@@ -6,11 +6,12 @@
 //! rejected the late write.
 
 use super::{QueueStore, QueueStoreError};
-use cntryl_midge::{MidgeResult, Transaction};
+use cntryl_midge::{MidgeResult, Transaction, WriteOptions};
 use fitz_storage::domains::WritePolicy;
 use fitz_storage::storage::write_admission::is_commit_refusal;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Submits the writes of one queue and remembers the last unconfirmed one.
 #[derive(Clone, Default)]
@@ -54,9 +55,15 @@ impl WriteTracker {
         }
     }
 
-    /// Unless storage refused a failed commit, it can still apply it.
-    pub(super) fn commit(&self, transaction: Transaction, policy: WritePolicy) -> MidgeResult<()> {
-        let committed = self.submit(transaction, policy);
+    /// Storage keeps the commit for up to `room_within` if it has no room.
+    /// Unless it refused a failed commit, it can still apply it.
+    pub(super) fn commit(
+        &self,
+        transaction: Transaction,
+        policy: WritePolicy,
+        room_within: Duration,
+    ) -> MidgeResult<()> {
+        let committed = self.submit(transaction, policy, room_within);
         if matches!(&committed, Err(error) if !is_commit_refusal(error)) {
             self.unsettled.store(self.family.add(), Ordering::Release);
         }
@@ -65,12 +72,22 @@ impl WriteTracker {
 
     #[cfg(not(test))]
     #[allow(clippy::unused_self)]
-    fn submit(&self, transaction: Transaction, policy: WritePolicy) -> MidgeResult<()> {
-        transaction.commit(policy.into())
+    fn submit(
+        &self,
+        transaction: Transaction,
+        policy: WritePolicy,
+        room_within: Duration,
+    ) -> MidgeResult<()> {
+        transaction.commit(WriteOptions::from(policy).with_admission_timeout(room_within))
     }
 
     #[cfg(test)]
-    fn submit(&self, transaction: Transaction, policy: WritePolicy) -> MidgeResult<()> {
+    fn submit(
+        &self,
+        transaction: Transaction,
+        policy: WritePolicy,
+        room_within: Duration,
+    ) -> MidgeResult<()> {
         if let Some(error) =
             super::NEXT_COMMIT_ERRORS.with_borrow_mut(std::collections::VecDeque::pop_front)
         {
@@ -79,8 +96,9 @@ impl WriteTracker {
         if let Some(action) = super::DURING_NEXT_COMMIT.take() {
             action();
         }
+        let room_within = self.late_writes.room_within(room_within);
         let transaction = self.late_writes.submit(transaction, policy)?;
-        transaction.commit(policy.into())?;
+        transaction.commit(WriteOptions::from(policy).with_admission_timeout(room_within))?;
         let lost = super::NEXT_COMMIT_ERROR_AFTER_APPLY.with(|cell| cell.borrow_mut().take());
         lost.map_or(Ok(()), Err)
     }

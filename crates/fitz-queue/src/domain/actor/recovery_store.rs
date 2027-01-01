@@ -14,11 +14,8 @@ use std::time::{Duration, Instant};
 
 /// Longest wait of one write for storage that refuses writes.
 pub(super) const STORAGE_WAIT: Duration = Duration::from_secs(30);
-/// Wait of due work while storage is known to be stalled: long enough to see
-/// that it recovered, short enough not to hold up the family.
-const STALLED_STORAGE_PROBE: Duration = Duration::from_millis(1);
-/// Without this pause, each waiting queue of a family would probe in turn, and
-/// a thousand of them would hold it up for over a second.
+/// Without this pause, each waiting queue of a family would try storage in turn
+/// and hold up the family.
 const STALLED_STORAGE_PAUSE: Duration = Duration::from_secs(1);
 
 /// Set while storage refuses writes: when due work may try again.
@@ -34,7 +31,6 @@ pub struct QueueStore {
 
 pub(crate) struct QueueTransaction {
     inner: cntryl_midge::Transaction,
-    engine: fitz_storage::storage::FitzStorageEngine,
     family: u32,
     read_only: bool,
     leaves_out_trace_contexts: bool,
@@ -53,8 +49,6 @@ pub(crate) enum QueueTransactionMode {
 pub struct QueueStoreError {
     message: String,
     midge_error: Option<cntryl_midge::MidgeError>,
-    /// The pre-commit wait for Midge to clear its write stall timed out.
-    admission_stalled: bool,
     /// Storage may still apply an earlier write, so this one was not started.
     unsettled: bool,
 }
@@ -79,7 +73,6 @@ impl QueueStoreError {
         Self {
             message: error.to_string(),
             midge_error: Some(error),
-            admission_stalled: false,
             unsettled: false,
         }
     }
@@ -88,7 +81,6 @@ impl QueueStoreError {
         Self {
             message: crate::domain::protocol::UNSETTLED_WRITE.to_string(),
             midge_error: None,
-            admission_stalled: false,
             unsettled: true,
         }
     }
@@ -97,16 +89,11 @@ impl QueueStoreError {
         self.unsettled
     }
 
-    /// Whether the family had no free L0 slot. Storage applied nothing.
-    pub(super) fn is_l0_admission_rejection(&self, family: u32) -> bool {
-        self.midge_error.as_ref().is_some_and(|error| {
-            fitz_storage::storage::write_admission::is_l0_admission_rejection(error, family)
-        })
-    }
-
-    /// True when the commit failed because storage admission stayed closed.
+    /// Whether storage had no room for the write in time. It applied nothing.
     pub(super) fn is_admission_pressure(&self, family: u32) -> bool {
-        self.admission_stalled || self.is_l0_admission_rejection(family)
+        self.midge_error.as_ref().is_some_and(|error| {
+            fitz_storage::storage::write_admission::is_passing_stall(error, family)
+        })
     }
 
     /// Whether storage never accepts a transaction of this size. It applied
@@ -188,7 +175,6 @@ impl QueueStore {
             .begin_tx(family, mode)
             .map(|inner| QueueTransaction {
                 inner,
-                engine: self.engine.clone(),
                 family,
                 read_only,
                 leaves_out_trace_contexts: false,
@@ -217,11 +203,6 @@ impl QueueStore {
     #[cfg(test)]
     pub(crate) fn during_next_commit_for_tests(action: impl FnOnce() + 'static) {
         DURING_NEXT_COMMIT.set(Some(Box::new(action)));
-    }
-
-    #[cfg(test)]
-    pub(crate) fn clear_commit_error_for_tests() {
-        NEXT_COMMIT_ERRORS.with_borrow_mut(VecDeque::clear);
     }
 
     #[cfg(test)]
@@ -322,11 +303,11 @@ impl QueueTransaction {
         self.commit_with_pressure_wait(timeout)
     }
 
-    /// The first write that meets a stall waits for it. Later ones only probe,
-    /// or a list of expired leases would hold up the family for minutes.
+    /// The first write that meets a stall waits for it. Later ones only try, or
+    /// a list of expired leases would hold up the family for minutes.
     pub(super) fn due_work_wait(&self) -> Duration {
         if self.stall.lock().is_some() {
-            STALLED_STORAGE_PROBE
+            Duration::ZERO
         } else {
             STORAGE_WAIT
         }
@@ -344,30 +325,18 @@ impl QueueTransaction {
         timeout: Duration,
         ack: bool,
     ) -> Result<(), QueueStoreError> {
-        // Wait before mutation submission; never retry an unknown commit outcome.
-        if !self.read_only {
-            let allowed =
-                super::ack_timing::measure(ack, super::ack_timing::Phase::Admission, || {
-                    self.engine
-                        .wait_for_write_stall_clear(self.family, timeout)
-                        .map_err(QueueStoreError::from_midge)
-                });
-            let allowed = allowed?;
-            *self.stall.lock() = (!allowed).then(|| Instant::now() + STALLED_STORAGE_PAUSE);
-            if !allowed {
-                return Err(QueueStoreError {
-                    message: format!("Queue storage admission remained stalled for {timeout:?}"),
-                    midge_error: None,
-                    admission_stalled: true,
-                    unsettled: false,
-                });
-            }
-        }
-        super::ack_timing::measure(ack, super::ack_timing::Phase::Commit, || {
+        // Storage keeps the commit until it has room, or refuses it in time.
+        let committed = super::ack_timing::measure(ack, super::ack_timing::Phase::Commit, || {
             self.writes
-                .commit(self.inner, self.write_policy)
+                .commit(self.inner, self.write_policy, timeout)
                 .map_err(QueueStoreError::from_midge)
-        })
+        });
+        if !self.read_only {
+            let stalled =
+                matches!(&committed, Err(error) if error.is_admission_pressure(self.family));
+            *self.stall.lock() = stalled.then(|| Instant::now() + STALLED_STORAGE_PAUSE);
+        }
+        committed
     }
 
     // Queue row kinds follow the queue identity, so every owned marker is relevant.
