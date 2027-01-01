@@ -4,6 +4,7 @@ use super::*;
 use crate::domain::actor::recovery_store::QueueStore;
 use crate::domain::actor::startup_reconciliation::MAX_CLEANUP_ROWS;
 use cntryl_midge::{Engine, MemoryBudget, OpenOptions, Query, TransactionMode, WriteOptions};
+use fitz_storage::domains::WritePolicy;
 
 const FAMILY: u32 = 1;
 /// More than one transaction can delete with [`CLOUD_MEMORY_BYTES`].
@@ -34,6 +35,10 @@ impl CloudStore {
             shutdown_budget,
             _directory: directory,
         }
+    }
+
+    fn queue_store(&self) -> QueueStore {
+        QueueStore::new(self.engine.clone()).with_write_policy(WritePolicy::CloudBuffered)
     }
 
     fn shut_down(self) {
@@ -89,7 +94,7 @@ fn should_discard_more_trace_contexts_than_one_transaction_can_delete() {
     let seeded = count(&store.engine, marker);
 
     // Act
-    let result = QueueActor::prepare_persisted_state_for_existing_families(store.engine.clone());
+    let result = QueueActor::prepare_persisted_state_for_existing_families(store.queue_store());
 
     // Assert
     assert_eq!(result, Ok(()));
@@ -107,7 +112,7 @@ fn should_discard_more_incomplete_records_than_one_transaction_can_delete() {
     let seeded = count(&store.engine, marker);
 
     // Act
-    let result = QueueActor::prepare_persisted_state_for_existing_families(store.engine.clone());
+    let result = QueueActor::prepare_persisted_state_for_existing_families(store.queue_store());
 
     // Assert
     assert_eq!(result, Ok(()));

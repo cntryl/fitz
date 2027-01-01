@@ -31,16 +31,14 @@ pub(super) fn should_create_default_boot_config() {
     assert!(config.tcp_enabled);
     assert_eq!(config.bind_addr, "0.0.0.0");
     assert_eq!(config.max_connections, 10_000);
-    assert_eq!(config.cloud_durability, CloudDurabilityMode::Background);
     assert_eq!(config.storage_memtable, StorageMemtableConfig::Auto);
-    assert_eq!(config.queue_loss_window_ms, DEFAULT_QUEUE_LOSS_WINDOW_MS);
     assert_eq!(
         config.schedule_preload_timeout(),
         crate::domains::schedule::DEFAULT_SCHEDULE_PRELOAD_TIMEOUT
     );
     assert_eq!(
-        config.queue_write_policy(),
-        crate::domains::WritePolicy::BestEffort
+        config.broker_write_policy(),
+        crate::domains::WritePolicy::Buffered
     );
     assert_eq!(config.drain_grace_seconds, DEFAULT_DRAIN_GRACE_SECONDS);
     assert_eq!(config.drain_close_reason, DEFAULT_DRAIN_CLOSE_REASON);
@@ -56,22 +54,6 @@ pub(super) fn should_create_default_boot_config() {
         config.stream_storage_layout,
         StreamStorageLayout::PromotionFrontier
     );
-}
-
-#[test]
-#[serial]
-fn should_accept_legacy_fast_queue_setting_as_best_effort() {
-    with_config_env(&[(ENV_QUEUE_WRITE_POLICY, "fast")], || {
-        // Arrange
-        let config = BootConfig::default();
-
-        // Act
-        let policy = config.queue_write_policy();
-
-        // Assert
-        assert!(config.queue_write_policy_error.is_none());
-        assert_eq!(policy, crate::domains::WritePolicy::BestEffort);
-    });
 }
 
 #[test]

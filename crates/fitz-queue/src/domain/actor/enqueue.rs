@@ -182,7 +182,6 @@ impl QueueActor {
             return response;
         }
 
-        // Admission retries retain Queue's unconditional best-effort persistence.
         let commit_start = Instant::now();
         let result = self.commit_prepared_with_admission_retry(txn, QueueCommit::Enqueue, |txn| {
             prepare(txn).map_err(Self::enqueue_staging_error)

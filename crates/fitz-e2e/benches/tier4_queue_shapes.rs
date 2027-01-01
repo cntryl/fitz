@@ -18,7 +18,7 @@ fn direct_dimensions(
         "enqueue_reserve_ack_shape",
         storage,
         layer,
-        "best_effort",
+        "buffered",
         payload_size,
         1,
         "enqueue_reserve_ack",
@@ -28,7 +28,7 @@ fn direct_dimensions(
 }
 
 #[stress(tier = 4)]
-fn should_characterize_local_disk_direct_best_effort_lifecycle(ctx: &mut StressContext) {
+fn should_characterize_local_disk_direct_buffered_lifecycle(ctx: &mut StressContext) {
     measure_direct_lifecycle(
         ctx,
         direct_dimensions(
@@ -36,12 +36,12 @@ fn should_characterize_local_disk_direct_best_effort_lifecycle(ctx: &mut StressC
             LayerKind::Direct,
             CANONICAL_PAYLOAD_SIZE,
         ),
-        "local_disk_direct_best_effort_queue_lifecycle",
+        "local_disk_direct_buffered_queue_lifecycle",
     );
 }
 
 #[stress(tier = 4)]
-fn should_characterize_memory_encoded_best_effort_lifecycle(ctx: &mut StressContext) {
+fn should_characterize_memory_encoded_buffered_lifecycle(ctx: &mut StressContext) {
     measure_encoded_lifecycle(
         ctx,
         direct_dimensions(
@@ -49,12 +49,12 @@ fn should_characterize_memory_encoded_best_effort_lifecycle(ctx: &mut StressCont
             LayerKind::Encoded,
             CANONICAL_PAYLOAD_SIZE,
         ),
-        "memory_encoded_best_effort_queue_lifecycle",
+        "memory_encoded_buffered_queue_lifecycle",
     );
 }
 
 #[stress(tier = 4)]
-fn should_characterize_local_disk_encoded_best_effort_lifecycle(ctx: &mut StressContext) {
+fn should_characterize_local_disk_encoded_buffered_lifecycle(ctx: &mut StressContext) {
     measure_encoded_lifecycle(
         ctx,
         direct_dimensions(
@@ -62,7 +62,7 @@ fn should_characterize_local_disk_encoded_best_effort_lifecycle(ctx: &mut Stress
             LayerKind::Encoded,
             CANONICAL_PAYLOAD_SIZE,
         ),
-        "local_disk_encoded_best_effort_queue_lifecycle",
+        "local_disk_encoded_buffered_queue_lifecycle",
     );
 }
 
@@ -80,13 +80,13 @@ macro_rules! payload_row {
 }
 
 payload_row!(
-    should_characterize_memory_direct_best_effort_64b,
-    "memory_direct_best_effort_queue_lifecycle_64b",
+    should_characterize_memory_direct_buffered_64b,
+    "memory_direct_buffered_queue_lifecycle_64b",
     64
 );
 payload_row!(
-    should_characterize_memory_direct_best_effort_16k,
-    "memory_direct_best_effort_queue_lifecycle_16k",
+    should_characterize_memory_direct_buffered_16k,
+    "memory_direct_buffered_queue_lifecycle_16k",
     16 * 1_024
 );
 
@@ -101,7 +101,7 @@ fn measure_local_disk_transport(
             "enqueue_reserve_ack_shape",
             StorageProfile::LocalDisk,
             LayerKind::from(transport),
-            "best_effort",
+            "buffered",
             CANONICAL_PAYLOAD_SIZE,
             1,
             "enqueue_reserve_ack",

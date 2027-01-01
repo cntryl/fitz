@@ -41,7 +41,7 @@ impl Broker {
         enqueue.put_u32(1);
         enqueue.extend_from_slice(b"x");
         deliver_queue_request(&self.domains, &self.inbox, 200, enqueue);
-        receive_kv_response(&self.mailbox, "enqueue reply");
+        receive_response(&self.mailbox, "enqueue reply");
     }
 
     fn lists(&self, resource: &str) -> bool {

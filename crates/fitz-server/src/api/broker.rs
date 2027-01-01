@@ -209,9 +209,7 @@ fn register_domains_stage(
         stream_read_filter_limits,
         max_message_bytes: config.max_frame_size,
         route_families: config.route_families.clone(),
-        schedule_write_policy: config.schedule_write_policy(),
-
-        queue_fast_flush_interval: config.queue_fast_flush_interval(),
+        broker_write_policy: config.broker_write_policy(),
         queue_max_attempts: config.queue_max_attempts,
         queue_retention: config.queue_retention,
 

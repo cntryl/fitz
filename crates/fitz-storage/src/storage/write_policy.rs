@@ -8,7 +8,7 @@ impl From<WritePolicy> for WriteOptions {
         match policy {
             WritePolicy::Sync => Self::sync(),
             WritePolicy::Buffered => Self::buffered(),
-            WritePolicy::BestEffort => Self::best_effort(),
+            WritePolicy::CloudBuffered => Self::cloud_buffered(),
             WritePolicy::CloudAsync => Self::cloud_async(),
             WritePolicy::CloudStrict => Self::cloud_strict(),
         }

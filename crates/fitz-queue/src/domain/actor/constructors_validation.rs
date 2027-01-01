@@ -20,7 +20,7 @@ impl QueueActor {
     pub(in crate::domain::actor) const BODY_CACHE_LIMIT_BYTES: usize = 16 * 1024 * 1024;
     pub(in crate::domain::actor) const BODY_CACHE_FIFO_SLACK_MULTIPLIER: usize = 2;
 
-    /// Construct a Queue actor with best-effort persistence.
+    /// Construct a Queue actor.
     ///
     /// # Panics
     /// Panics when persisted queue state cannot be recovered.
@@ -36,7 +36,7 @@ impl QueueActor {
             .expect("recover queue actor from store")
     }
 
-    /// Construct a Queue actor with best-effort persistence.
+    /// Construct a Queue actor.
     ///
     /// # Errors
     /// Returns an error when persisted queue state cannot be recovered.
@@ -68,7 +68,7 @@ impl QueueActor {
         super::FAIL_NEXT_QUEUE_LOAD.with(|cell| cell.set(true));
     }
 
-    /// Construct a Queue actor with best-effort persistence.
+    /// Construct a Queue actor.
     ///
     /// # Panics
     /// Panics when persisted queue state cannot be recovered.
@@ -85,7 +85,7 @@ impl QueueActor {
             .expect("recover queue actor from store")
     }
 
-    /// Construct a Queue actor with best-effort persistence.
+    /// Construct a Queue actor.
     ///
     /// # Errors
     /// Returns an error when persisted queue state cannot be recovered.

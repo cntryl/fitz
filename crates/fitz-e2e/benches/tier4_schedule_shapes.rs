@@ -167,17 +167,13 @@ fn measure_batch(
     transport: TransportKind,
     measurement: &'static str,
 ) {
-    let write_mode = match storage {
-        StorageProfile::Memory => "best_effort",
-        StorageProfile::LocalDisk => "buffered",
-    };
     measure_batch_create(
         ctx,
         dimensions(
             "batch_create",
             storage,
             LayerKind::from(transport),
-            write_mode,
+            "buffered",
             CANONICAL_PAYLOAD_SIZE,
             CREATE_BATCH_WIDTH,
             1,

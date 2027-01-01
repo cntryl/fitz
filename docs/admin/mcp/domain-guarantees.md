@@ -9,10 +9,10 @@ guarantees beyond the owning domain.
 | Notice | Live, ephemeral fanout. |
 | Stream | Durable history and replay. |
 | KV | Current authoritative state. |
-| Queue | Work delivery with best-effort persistence; accepted work and ACKs can be lost before persistence completes. |
+| Queue | Work delivery with buffered persistence; a crash can lose work and ACKs accepted just before it. |
 | RPC | Live request and response. |
 | Lease | Ephemeral ownership coordination. |
-| Schedule | Durable timing intent. |
+| Schedule | Durable timing intent; a crash can lose changes accepted just before it. |
 
 `realm` is an application-defined namespace label used by routes and permissions.
 `route_family` is a broker routing and isolation key used for assignment and

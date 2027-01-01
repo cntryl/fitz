@@ -20,17 +20,13 @@ fn measure_concurrency(
         TransportKind::Tcp => LayerKind::TcpMultiClient,
         TransportKind::WebSocket => LayerKind::WebSocketMultiClient,
     };
-    let write_mode = match storage {
-        StorageProfile::Memory => "best_effort",
-        StorageProfile::LocalDisk => "buffered",
-    };
     measure_concurrent_creates(
         ctx,
         dimensions(
             "concurrent_schedule_create",
             storage,
             layer,
-            write_mode,
+            "buffered",
             CANONICAL_PAYLOAD_SIZE,
             CANONICAL_CLIENT_COUNT,
             CANONICAL_CLIENT_COUNT,

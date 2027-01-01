@@ -58,7 +58,7 @@ pub(super) fn should_create_queue_domain_sink() {
 }
 
 #[test]
-pub(super) fn should_create_fast_queue_sink_with_explicit_background_cloud_recovery() {
+pub(super) fn should_create_a_queue_sink_on_cloud_storage() {
     // Arrange
     let tempdir = tempfile::TempDir::new().expect("create cloud simulation directory");
     let options =
@@ -73,7 +73,8 @@ pub(super) fn should_create_fast_queue_sink_with_explicit_background_cloud_recov
 
     // Act
     let result = QueueDomain::try_new(
-        Arc::clone(&store),
+        crate::domain::actor::recovery_store::QueueStore::new(store.clone())
+            .with_write_policy(fitz_storage::domains::WritePolicy::CloudBuffered),
         Arc::new(Router::new()),
         crate::control::admin::AdminReadModel::new(),
         crate::utils::idempotency::default_dedup_store(),
@@ -83,94 +84,6 @@ pub(super) fn should_create_fast_queue_sink_with_explicit_background_cloud_recov
     assert!(result.is_ok());
     drop(result);
     crate::testkit::midge::shutdown_test_engine_with_timeout(store, shutdown_budget);
-}
-
-#[test]
-pub(super) fn should_mark_fast_queue_family_dirty_given_successful_send() {
-    // Arrange
-    let family = RouteFamily::new(1);
-    let sender_address = RouteAddress::new(family, Route::new("inbox://session/7"));
-    let queue_address = RouteAddress::new(family, Route::new("queue://inbound"));
-    let sender_mailbox = Arc::new(Mailbox::new(8));
-    let store = crate::testkit::create_test_engine_with_cfs(vec![1]);
-    let router = Arc::new(Router::new());
-    router.register(sender_address.clone(), sender_mailbox.clone());
-    let admin_read_model = crate::control::admin::AdminReadModel::new();
-    let sink = new_queue_domain_sink(store, router, admin_read_model)
-        .with_fast_flush_interval(Some(Duration::from_millis(100)));
-
-    // Act
-    sink.deliver(Envelope::from_route(
-        sender_address,
-        queue_address,
-        FrameContext::new(
-            7,
-            ChannelId::Pub,
-            MessageType::new(200),
-            encode_queue_send("queue://acme/email/jobs", b"email"),
-            family,
-        ),
-    ))
-    .expect("send should enqueue");
-
-    // Assert
-    let response_frame = receive_queue_frame(&sender_mailbox, "send response");
-    assert_eq!(response_frame.payload[0], 0);
-    assert!(sink.dirty_fast_flush_contains_family_for_tests(1));
-}
-
-#[test]
-pub(super) fn should_clear_dirty_fast_queue_family_after_flush_window() {
-    // Arrange
-    let family = RouteFamily::new(1);
-    let sender_address = RouteAddress::new(family, Route::new("inbox://session/7"));
-    let queue_address = RouteAddress::new(family, Route::new("queue://inbound"));
-    let sender_mailbox = Arc::new(Mailbox::new(8));
-    let store = crate::testkit::create_test_engine_with_cfs(vec![1]);
-    let router = Arc::new(Router::new());
-    router.register(sender_address.clone(), sender_mailbox.clone());
-    let admin_read_model = crate::control::admin::AdminReadModel::new();
-    let sink = new_queue_domain_sink(store, router, admin_read_model)
-        .with_fast_flush_interval(Some(Duration::from_millis(100)));
-
-    sink.deliver(Envelope::from_route(
-        sender_address,
-        queue_address,
-        FrameContext::new(
-            7,
-            ChannelId::Pub,
-            MessageType::new(200),
-            encode_queue_send("queue://acme/email/jobs", b"email"),
-            family,
-        ),
-    ))
-    .expect("send should enqueue");
-    let _ = receive_queue_frame(&sender_mailbox, "send response");
-    assert!(sink.dirty_fast_flush_contains_family_for_tests(1));
-
-    // Act
-    sink.sweep_runtime_state_at(Instant::now() + Duration::from_millis(100));
-
-    // Assert
-    assert!(sink.dirty_fast_flush_is_empty_for_tests());
-}
-
-#[test]
-pub(super) fn should_drop_dirty_fast_queue_family_when_flush_cannot_find_cf() {
-    // Arrange
-    let store = crate::testkit::create_test_engine_with_cfs(vec![1]);
-    let router = Arc::new(Router::new());
-    let admin_read_model = crate::control::admin::AdminReadModel::new();
-    let sink = new_queue_domain_sink(store, router, admin_read_model)
-        .with_fast_flush_interval(Some(Duration::from_millis(100)));
-    sink.insert_dirty_fast_flush_family_for_tests(99);
-
-    // Act
-    sink.sweep_runtime_state_at(Instant::now() + Duration::from_millis(100));
-
-    // Assert: column families are created only at boot, so a missing one is
-    // permanent; retrying it every interval would only raise false alerts.
-    assert!(!sink.dirty_fast_flush_contains_family_for_tests(99));
 }
 
 #[test]

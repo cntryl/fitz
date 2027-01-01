@@ -9,7 +9,7 @@ use fitz_e2e::testkit::domain_internals::{
 use std::sync::Arc;
 
 #[test]
-fn should_keep_stream_usable_after_fast_queue_sst_publication() {
+fn should_keep_stream_usable_after_queue_sst_publication() {
     // Arrange
     let directory = tempfile::tempdir().unwrap();
     let engine = Arc::new(
@@ -49,7 +49,7 @@ fn should_keep_stream_usable_after_fast_queue_sst_publication() {
             area: "queue".into(),
             resource: "wal-window".into(),
         },
-        store.clone(),
+        store,
         None,
         fitz::utils::idempotency::default_dedup_store(),
     );
@@ -59,10 +59,9 @@ fn should_keep_stream_usable_after_fast_queue_sst_publication() {
             QueueResponse::Sent { .. }
         ));
         if index % 256 == 0 {
-            store.flush_family(1).unwrap();
+            engine.flush_cf(&family).unwrap();
         }
     }
-    store.flush_family(1).unwrap();
     // Complete SST publication before probing the Stream write path.
     engine.flush_cf(&family).unwrap();
     assert!(std::fs::read_dir(directory.path())
@@ -91,7 +90,6 @@ fn should_keep_stream_usable_after_fast_queue_sst_publication() {
         "Stream after Queue SST publication: {result:?}"
     );
     drop(queue);
-    drop(store);
     drop(stream);
     fitz_e2e::testkit::midge::shutdown_test_engine(engine);
 }

@@ -1,10 +1,11 @@
-### Queue Domain (Work Delivery With Best-Effort Persistence)
+### Queue Domain (Work Delivery With Buffered Persistence)
 
 **Purpose:** FIFO-ish message queues with leasing and visibility timeouts.
 
-Persistence is always best effort. Accepted enqueues, ACKs, and ID reservations
-can be lost in a crash; lost ACKs can cause redelivery and lost reservations can
-permit ID reuse. Only persisted backlog can recover. Producers must regenerate
+Writes are always buffered: the broker answers once a change is in its local
+log, and storage syncs the log in the background. A crash can lose the enqueues,
+ACKs, and ID reservations that were accepted just before it. Lost ACKs can cause
+redelivery and lost reservations can permit ID reuse. Producers must regenerate
 missing work, and consumers must tolerate duplicates.
 
 #### Queue names
@@ -35,7 +36,7 @@ or above the current limit enters the DLQ before another grant, including
 after restart with a lower configured limit. EXTEND changes only the live
 visibility deadline. Disconnect and undelivered-response cleanup release the
 reservation; the next RESERVE increments attempts and checks the limit.
-Reservation counters are written in one best-effort transaction per RESERVE
+Reservation counters are written in one buffered transaction per RESERVE
 batch before live tokens are granted. If storage does not confirm that write,
 RESERVE returns an error and no worker gets the messages. The broker takes
 these attempts back once it knows the outcome. They still count if the write
@@ -49,7 +50,7 @@ answer. Nothing was reserved, and the client can retry. A RESERVE with a wait
 keeps waiting and returns ERR_BUSY if its last attempt was refused or its scan
 is incomplete when the wait ends.
 
-Dead-letter records and their attempt counts have the same best-effort
+Dead-letter records and their attempt counts have the same buffered
 persistence as other Queue state. Only transitions that reached persistent
 storage can recover after restart; a crash may lose an attempt increment or
 dead-letter transition. Disabling the limit leaves existing dead letters in
@@ -74,7 +75,7 @@ extension registry.
 days. `FITZ_QUEUE_DLQ_TTL_DAYS` sets retention after entering the DLQ in
 whole days. Each accepts an integer from `1` through `4294967295`.
 Absent means no limit. Invalid values fail startup. See the
-[environment reference](../../user-guides/vars.md#compatibility-aliases) for the
+[environment reference](../../user-guides/vars.md#migrating-renamed-settings) for the
 older day-based keys.
 
 A publisher can override the message lifetime in **hours** using Wire 3
@@ -219,7 +220,7 @@ could not fit a wildcard RESERVE at that configured limit, before storing them.
 Queue has no fixed 64 KiB body ceiling. If a previously stored message
 cannot fit even an otherwise empty concrete response, the broker moves it
 to dead-letter state with reason
-`reserve_response_too_large` with best-effort persistence and
+`reserve_response_too_large` and
 continues reserving later work. A message that fits an empty response but not
 the remaining bytes of a partial batch stays ready for the next RESERVE
 response. A previously stored body that fits a concrete response but not the
@@ -503,7 +504,7 @@ Every operation includes route:
 - **FIFO-ish**: Generally delivered in enqueue order; leasing can cause out-of-order
 - **Visibility Timeout**: Reserved messages are invisible to other consumers until expiry
 - **Token Binding**: Complete/Extend require both message_id and inflight_token
-- **Persistence**: Queue persistence is always best effort. Accepted enqueues, ACKs, and other mutations can be lost before background persistence completes; lost ACKs can cause redelivery. The flush interval is a target, not a durability deadline. Live inflight reservations and tokens do not survive restart. Unpersisted ID reservations can also be lost, so an ID accepted before a crash can be reused afterward.
+- **Persistence**: Queue writes are always buffered. A crash can lose enqueues, ACKs, and other mutations that were accepted just before it; lost ACKs can cause redelivery. There is no fixed limit on how long a write can stay unsynced. Live inflight reservations and tokens do not survive restart. Unpersisted ID reservations can also be lost, so an ID accepted just before a crash can be reused afterward.
 
 ##### Opaque Server-Generated IDs
 

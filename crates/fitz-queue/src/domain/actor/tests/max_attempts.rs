@@ -151,7 +151,7 @@ fn should_divert_ready_backlog_at_a_lower_reconstructed_reservation_limit() {
 }
 
 fn flushed_expired_message(path: &std::path::Path, expirations: u32) -> (QueueKey, MessageId) {
-    let store = super::fast_flush::local_engine(path);
+    let store = super::persistence::local_engine(path);
     let family = store.create_column_family("queue").unwrap();
     let mut key = unique_queue_key("flushed-dlq");
     key.family = RouteFamily::new(family.id());
@@ -186,7 +186,7 @@ fn should_recover_a_flushed_dead_letter_after_persistent_store_reopen() {
     let (key, id) = flushed_expired_message(directory.path(), 2);
 
     // Act
-    let store = super::fast_flush::local_engine(directory.path());
+    let store = super::persistence::local_engine(directory.path());
     let mut actor = QueueActor::with_clock(
         key.family,
         key,
@@ -212,7 +212,7 @@ fn should_reset_expired_attempts_when_replaying_a_recovered_dead_letter() {
     // Arrange
     let directory = tempfile::tempdir().unwrap();
     let (key, id) = flushed_expired_message(directory.path(), 2);
-    let store = super::fast_flush::local_engine(directory.path());
+    let store = super::persistence::local_engine(directory.path());
     let mut actor = QueueActor::with_clock(
         key.family,
         key,
@@ -242,7 +242,7 @@ fn should_recover_flushed_expired_attempts_before_reaching_the_limit() {
     // Arrange
     let directory = tempfile::tempdir().unwrap();
     let (key, id) = flushed_expired_message(directory.path(), 1);
-    let store = super::fast_flush::local_engine(directory.path());
+    let store = super::persistence::local_engine(directory.path());
     let clock = MockClock::new();
     let mut actor = QueueActor::with_clock(
         key.family,

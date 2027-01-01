@@ -19,9 +19,7 @@ fn domain_setup_options() -> DomainSetupOptions {
     DomainSetupOptions {
         max_message_bytes: crate::protocol::wire2::DEFAULT_MAX_MESSAGE_BYTES as usize,
         route_families: vec![1, 2, 3, 4, 5, 6, 7],
-        schedule_write_policy: crate::domains::WritePolicy::BestEffort,
-
-        queue_fast_flush_interval: Some(std::time::Duration::from_millis(100)),
+        broker_write_policy: crate::domains::WritePolicy::Buffered,
         queue_max_attempts: None,
         queue_retention: crate::domains::queue::retention::QueueRetention::default(),
 
@@ -36,19 +34,15 @@ fn domain_setup_options() -> DomainSetupOptions {
     }
 }
 
-fn cloud_domain_setup_options(
-    durable_write_policy: crate::domains::WritePolicy,
-) -> DomainSetupOptions {
+fn cloud_domain_setup_options() -> DomainSetupOptions {
     DomainSetupOptions {
         max_message_bytes: crate::protocol::wire2::DEFAULT_MAX_MESSAGE_BYTES as usize,
         route_families: vec![1],
-        schedule_write_policy: durable_write_policy,
-
-        queue_fast_flush_interval: None,
+        broker_write_policy: crate::domains::WritePolicy::CloudBuffered,
         queue_max_attempts: None,
         queue_retention: crate::domains::queue::retention::QueueRetention::default(),
 
-        request_sync_write_policy: durable_write_policy,
+        request_sync_write_policy: crate::domains::WritePolicy::CloudStrict,
         request_buffered_write_policy: crate::domains::WritePolicy::CloudAsync,
         rpc_request_timeout: None,
         stream_storage_layout: crate::domains::stream::StreamStorageLayout::default(),
@@ -59,13 +53,11 @@ fn cloud_domain_setup_options(
     }
 }
 
-fn cloud_domain_health_after_bootstrap(
-    prefix: &str,
-    durable_write_policy: crate::domains::WritePolicy,
-) -> Vec<DomainHealthSnapshot> {
+/// Boot all domains on simulated cloud storage and look at them with `inspect`.
+fn with_cloud_domains<T>(inspect: impl FnOnce(&Arc<Router>, &BrokerDomains) -> T) -> T {
     let tempdir = tempfile::TempDir::new().expect("create cloud simulation directory");
     let options =
-        cntryl_midge::OpenOptions::cloud_simulated(tempdir.path(), "fitz-domain-bootstrap", prefix)
+        cntryl_midge::OpenOptions::cloud_simulated(tempdir.path(), "fitz-domain-bootstrap", "db")
             .build()
             .expect("build cloud-simulated options");
     let shutdown_budget = options.runtime_response_timeout();
@@ -79,17 +71,17 @@ fn cloud_domain_health_after_bootstrap(
         &router,
         &store,
         &admin_read_model,
-        &cloud_domain_setup_options(durable_write_policy),
+        &cloud_domain_setup_options(),
     )
     .unwrap_or_else(|error| panic!("cloud domain bootstrap failed: {error}"));
-    let health = domains.health_snapshots();
+    let result = inspect(&router, &domains);
 
     domains.stop();
     router.clear();
     drop(domains);
     drop(router);
     crate::testkit::midge::shutdown_test_engine_with_timeout(store, shutdown_budget);
-    health
+    result
 }
 
 fn assert_all_domains_healthy(health: &[DomainHealthSnapshot], family: RouteFamily) {
@@ -110,7 +102,25 @@ fn encode_kv_begin(route: &str) -> Bytes {
     Bytes::from(payload)
 }
 
-fn receive_kv_response(mailbox: &crate::runtime::Mailbox, label: &str) -> FrameContext {
+fn encode_enqueue(route: &str, body: &[u8]) -> Bytes {
+    let mut payload = Vec::new();
+    payload.put_u32(usize_to_u32_saturating(route.len()));
+    payload.put_slice(route.as_bytes());
+    payload.put_u32(usize_to_u32_saturating(body.len()));
+    payload.put_slice(body);
+    Bytes::from(payload)
+}
+
+fn encode_schedule_create(route: &str, cron: &str, body: &[u8]) -> Bytes {
+    let mut encoder = crate::protocol::payload_codec::PayloadEncoder::new();
+    encoder.put_string(route);
+    encoder.put_string(cron);
+    encoder.put_u8(crate::domains::schedule::ScheduleDeliveryMode::Broadcast as u8);
+    encoder.put_bytes(body);
+    Bytes::from(encoder.finish())
+}
+
+fn receive_response(mailbox: &crate::runtime::Mailbox, label: &str) -> FrameContext {
     let envelope = mailbox
         .receiver()
         .recv_timeout(std::time::Duration::from_secs(60))
@@ -169,27 +179,61 @@ fn should_setup_all_seven_domains() {
 }
 
 #[test]
-fn should_start_all_domains_given_background_cloud_configuration() {
+fn should_start_all_domains_on_cloud_storage() {
     // Arrange
-    let policy = crate::domains::WritePolicy::CloudAsync;
+    let family = RouteFamily::new(1);
 
     // Act
-    let health = cloud_domain_health_after_bootstrap("background", policy);
+    let health = with_cloud_domains(|_, domains| domains.health_snapshots());
 
     // Assert
-    assert_all_domains_healthy(&health, RouteFamily::new(1));
+    assert_all_domains_healthy(&health, family);
 }
 
 #[test]
-fn should_start_all_domains_given_strict_cloud_configuration() {
+fn should_accept_broker_selected_writes_on_cloud_storage() {
     // Arrange
-    let policy = crate::domains::WritePolicy::CloudStrict;
+    let family = RouteFamily::new(1);
+    let queue = "queue://acme/jobs/email";
+    let schedule = "schedule://acme/jobs/nightly/run";
+    let requests = [
+        (
+            queue,
+            crate::protocol::queue::msg_type::ENQUEUE,
+            encode_enqueue(queue, b"job"),
+        ),
+        (
+            schedule,
+            700,
+            encode_schedule_create(schedule, "* * * * *", b"run"),
+        ),
+    ];
 
     // Act
-    let health = cloud_domain_health_after_bootstrap("strict", policy);
+    let statuses = with_cloud_domains(|router, _| {
+        requests.map(|(route, message_type, payload)| {
+            let inbox = RouteAddress::new(family, Route::new("inbox://session/7"));
+            let mailbox = Arc::new(crate::runtime::Mailbox::new(4));
+            router.register(inbox.clone(), mailbox.clone());
+            router
+                .route(crate::testkit::domain_request(
+                    inbox,
+                    RouteAddress::new(family, Route::new(route)),
+                    FrameContext::new(
+                        7,
+                        crate::protocol::frame::ChannelId::Pub,
+                        crate::protocol::message::MessageType::new(message_type),
+                        payload,
+                        family,
+                    ),
+                ))
+                .expect("route request");
+            receive_response(&mailbox, route).payload.first().copied()
+        })
+    });
 
     // Assert
-    assert_all_domains_healthy(&health, RouteFamily::new(1));
+    assert_eq!(statuses, [Some(0), Some(0)]);
 }
 
 #[test]
@@ -298,7 +342,7 @@ fn should_reject_new_work_after_domain_actor_panic() {
             ),
         ))
         .expect("route session A begin");
-    let warmup_response = receive_kv_response(&warmup_mailbox, "session A begin response");
+    let warmup_response = receive_response(&warmup_mailbox, "session A begin response");
     assert_eq!(warmup_response.payload.first(), Some(&0));
 
     // Act

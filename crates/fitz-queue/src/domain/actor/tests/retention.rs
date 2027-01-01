@@ -786,7 +786,7 @@ fn should_expire_a_reconstructed_ready_message_at_its_original_deadline() {
 fn should_recover_a_flushed_dead_letter_retention_deadline_without_resetting_it() {
     // Arrange
     let directory = tempfile::tempdir().unwrap();
-    let store = super::fast_flush::local_engine(directory.path());
+    let store = super::persistence::local_engine(directory.path());
     let family = store.create_column_family("queue").unwrap();
     let mut key = unique_queue_key("ttl-reopen");
     key.family = RouteFamily::new(family.id());
@@ -812,7 +812,7 @@ fn should_recover_a_flushed_dead_letter_retention_deadline_without_resetting_it(
     crate::testkit::midge::shutdown_test_engine(store);
 
     // Act
-    let store = super::fast_flush::local_engine(directory.path());
+    let store = super::persistence::local_engine(directory.path());
     let actor = QueueActor::with_clock(
         key.family,
         key,

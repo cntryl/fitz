@@ -9,11 +9,13 @@ use super::{actor_registry::QueueActorRegistry, maintenance_clock::QueueMaintena
 use crate::domain::actor::QUEUE_ACTOR_REPLY_TIMEOUT;
 use crate::domain::{projection::QueueAdminProjection, QueueMetrics};
 use fitz_core::runtime::Router;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+#[cfg(test)]
+use std::time::Duration;
+use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct QueueCounts {
@@ -72,13 +74,7 @@ impl QueueFamilyState {
             runtime_sweep_pending: config.runtime_sweep_pending[&family.id()].clone(),
             #[cfg(test)]
             panic_next_runtime_sweep: AtomicBool::new(false),
-            maintenance_clock: QueueMaintenanceClock::new(
-                Instant::now(),
-                config.fast_flush_interval,
-            ),
-            dirty_fast_flush_families: HashSet::new(),
-            fast_flush_client: config.fast_flush_client.clone(),
-            in_flight_fast_flushes: HashMap::new(),
+            maintenance_clock: QueueMaintenanceClock::new(Instant::now()),
         };
         // Stored messages count from the start, not from their first use.
         state.refresh_metrics_gauges();
@@ -104,17 +100,20 @@ impl QueueDomain {
     }
 
     /// Build the Queue domain on the broker's provisioned storage engine.
+    /// Every write uses `write_policy`, including startup repair.
     ///
     /// # Errors
     /// Returns a storage initialization error.
     pub fn try_new_with_engine(
         storage: fitz_storage::storage::FitzStorageEngine,
+        write_policy: fitz_storage::domains::WritePolicy,
         router: Arc<Router>,
         admin: Arc<crate::control::admin::AdminReadModel>,
         dedup: Arc<crate::utils::idempotency::DedupStore>,
     ) -> Result<Self, String> {
         Self::try_new_with_storage(
-            crate::domain::actor::recovery_store::QueueStore::from(storage),
+            crate::domain::actor::recovery_store::QueueStore::from(storage)
+                .with_write_policy(write_policy),
             router,
             admin,
             dedup,
@@ -242,8 +241,6 @@ impl QueueDomain {
             projection,
             metrics: None,
             active: active.clone(),
-            fast_flush_interval: None,
-            fast_flush_client: None,
             stored_queues: Some(Arc::new(stored_queues)),
             inventory_error,
             delivery_service_us,
@@ -257,7 +254,6 @@ impl QueueDomain {
             family_runtime,
             route_families,
             inflight_client_deliveries,
-            fast_flush_worker: None,
         }
     }
 
@@ -293,15 +289,6 @@ impl QueueDomain {
 
     fn rebuild_actor(&mut self) {
         self.family_runtime.stop();
-        if let Some(worker) = self.fast_flush_worker.as_ref() {
-            if let Err(error) = worker.wait_until_idle() {
-                tracing::error!(
-                    domain = "queue",
-                    error,
-                    "Queue fast flush worker did not drain before actor rebuild"
-                );
-            }
-        }
         if self.config.stored_queues.is_none() {
             let (stored_queues, inventory_error) = Self::read_stored_queues(&self.config.store);
             self.config.stored_queues = Some(Arc::new(stored_queues));
@@ -361,59 +348,9 @@ impl QueueDomain {
         self
     }
 
-    #[must_use]
-    /// Configures the fast-policy flush interval for every Queue family.
-    ///
-    /// # Panics
-    ///
-    /// Panics if a family runtime retains its core after the runtime has stopped,
-    /// or if the Queue flush worker cannot be started.
-    pub fn with_fast_flush_interval(mut self, interval: Option<Duration>) -> Self {
-        self.family_runtime.stop();
-        self.config.fast_flush_client = None;
-        drop(self.fast_flush_worker.take());
-        self.config.fast_flush_interval = interval;
-        if interval.is_some() {
-            let (worker, client) =
-                super::fast_flush::FastFlushWorker::spawn(self.config.store.clone())
-                    .expect("spawn Queue fast flush worker");
-            self.fast_flush_worker = Some(worker);
-            self.config.fast_flush_client = Some(client);
-        }
-        self.rebuild_actor();
-        self
-    }
-
-    #[cfg(test)]
-    pub(super) fn with_fast_flush_worker_for_tests(
-        mut self,
-        interval: Duration,
-        flush: impl Fn(u32) -> super::fast_flush::FlushResult + Send + 'static,
-    ) -> Self {
-        self.family_runtime.stop();
-        self.config.fast_flush_client = None;
-        drop(self.fast_flush_worker.take());
-        self.config.fast_flush_interval = Some(interval);
-        let (worker, client) = super::fast_flush::FastFlushWorker::spawn_with(flush)
-            .expect("spawn test Queue fast flush worker");
-        self.fast_flush_worker = Some(worker);
-        self.config.fast_flush_client = Some(client);
-        self.rebuild_actor();
-        self
-    }
-
     pub fn stop(&self) {
         self.active.store(false, Ordering::Relaxed);
         self.family_runtime.stop();
-        if let Some(worker) = self.fast_flush_worker.as_ref() {
-            if let Err(error) = worker.wait_until_idle() {
-                tracing::error!(
-                    domain = "queue",
-                    error,
-                    "Queue fast flush worker did not drain during shutdown"
-                );
-            }
-        }
     }
 
     pub fn is_active(&self) -> bool {
@@ -598,40 +535,6 @@ impl QueueDomain {
             warm_actor.last_used = Instant::now()
                 .checked_sub(QUEUE_ACTOR_IDLE_TTL + Duration::from_secs(1))
                 .expect("idle deadline should remain representable");
-        });
-    }
-
-    #[cfg(test)]
-    pub(super) fn dirty_fast_flush_contains_family_for_tests(&self, family_id: u32) -> bool {
-        self.route_families.iter().any(|family| {
-            self.inspect_family_for_tests(*family, move |state| {
-                state.dirty_fast_flush_families.contains(&family_id)
-            })
-        })
-    }
-
-    #[cfg(test)]
-    pub(super) fn dirty_fast_flush_is_empty_for_tests(&self) -> bool {
-        self.route_families.iter().all(|family| {
-            self.inspect_family_for_tests(*family, |state| {
-                state.dirty_fast_flush_families.is_empty()
-            })
-        })
-    }
-
-    #[cfg(test)]
-    pub(super) fn clear_dirty_fast_flush_for_tests(&self) {
-        for family in &self.route_families {
-            self.inspect_family_for_tests(*family, |state| {
-                state.dirty_fast_flush_families.clear();
-            });
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn insert_dirty_fast_flush_family_for_tests(&self, family_id: u32) {
-        self.inspect_family_for_tests(self.route_families[0], move |state| {
-            state.dirty_fast_flush_families.insert(family_id);
         });
     }
 

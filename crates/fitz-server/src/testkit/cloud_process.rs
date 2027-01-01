@@ -254,8 +254,6 @@ impl Broker {
                 "--env",
                 "FITZ_STORAGE_CACHE_PATH=/data",
                 "--env",
-                "FITZ_STORAGE_CLOUD_DURABILITY=strict",
-                "--env",
                 "FITZ_STORAGE_LEASE_TTL_SECS=59",
                 "--env",
                 "AWS_ACCESS_KEY_ID=admin",

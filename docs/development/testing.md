@@ -101,7 +101,7 @@ Required coverage patterns:
   pre-hydration deletion checks, delayed-application fences, and restartable
   range-delete reclamation.
 - KV: transaction scope, commit, rollback, stale transaction rejection, RouteFamily isolation, restart recovery of committed values only.
-- Queue: enqueue, reserve, complete, extend, redelivery, dead-letter handling, best-effort acceptance, explicitly flushed recovery, crash-loss boundaries, invalid token rejection.
+- Queue: enqueue, reserve, complete, extend, redelivery, dead-letter handling, recovery of synced writes after a power loss, crash-loss boundaries, invalid token rejection.
 - RPC: worker registration, request correlation, timeout, backpressure, streaming sequence, cleanup after disconnect or restart.
 - Lease: single live holder, fencing token scope, renew/release token validation, wait ordering, restart loss, selector grammar and authorization parity, exact keyed LIST, bounded wildcard snapshot work and retention, byte-bounded pagination, cursor misuse and expiry filtering, total and wildcard registration quotas and indexed fanout, notification transitions, RouteFamily isolation, and race-safe subscribe-before-list observers across reconnect, overflow, periodic reconciliation, and close on every supported client transport.
 - Schedule: persisted definitions, due-time handling, skip-forward overdue normalization, pending fire claims, live-only subscriptions.

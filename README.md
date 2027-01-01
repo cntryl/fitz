@@ -10,10 +10,10 @@ and application state. Each storage namespace has one active writer.
 | Notice | live fanout to connected subscribers | ephemeral |
 | Stream | durable append and replay of committed history | durable according to write mode |
 | KV | current authoritative state | durable on commit according to write mode |
-| Queue | work delivery with reservation and redelivery | best-effort persistence; crash loss is possible |
+| Queue | work delivery with reservation and redelivery | buffered; a crash can lose the latest writes |
 | RPC | live request and response dispatch to registered workers | ephemeral |
 | Lease | single-broker ownership coordination | ephemeral |
-| Schedule | durable future timing intent | durable definitions and pending fire claims |
+| Schedule | durable future timing intent | durable definitions and pending fire claims; a crash can lose the latest writes |
 
 Midge persists durable state to local disk or provider storage with a local
 cache. A replacement broker can recover persisted state after acquiring the
@@ -78,8 +78,7 @@ Use these references to configure and operate a Fitz process:
 - Environment variables: [docs/user-guides/vars.md](docs/user-guides/vars.md)
 
 Important defaults: authentication is enabled, route-family `1` is provisioned,
-local storage is selected, and broker-selected cloud writes use background
-durability. Queue persistence is always best effort. See the
+and local storage is selected. Queue and Schedule writes are always buffered. See the
 [environment variable reference](docs/user-guides/vars.md) for validation rules
 and overrides.
 

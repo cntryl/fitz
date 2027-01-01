@@ -2,12 +2,11 @@ use super::*;
 
 #[test]
 #[serial]
-fn should_require_commit_persistence_without_background_cloud_downgrade() {
+fn should_use_cloud_write_policies_for_cloud_storage() {
     with_config_env(
         &[
             ("FITZ_STORAGE_MODE", "cloud"),
             ("FITZ_STORAGE_PROVIDER", "sqrzl-s3"),
-            ("FITZ_STORAGE_CLOUD_DURABILITY", "background"),
         ],
         || {
             // Arrange
@@ -28,8 +27,8 @@ fn should_require_commit_persistence_without_background_cloud_downgrade() {
                 ]
             );
             assert_eq!(
-                config.queue_write_policy(),
-                crate::domains::WritePolicy::BestEffort
+                config.broker_write_policy(),
+                crate::domains::WritePolicy::CloudBuffered
             );
         },
     );
@@ -175,196 +174,6 @@ fn should_ignore_storage_path_given_cloud_cache_path() {
 
 #[test]
 #[serial]
-fn should_map_cloud_durability_to_write_policies() {
-    with_config_env(
-        &[
-            ("FITZ_STORAGE_MODE", "cloud"),
-            ("FITZ_STORAGE_PROVIDER", "sqrzl-s3"),
-            ("FITZ_STORAGE_CLOUD_DURABILITY", "strict"),
-        ],
-        || {
-            // Arrange
-
-            // Act
-            let config = BootConfig::new();
-
-            // Assert
-            assert_eq!(
-                config.schedule_write_policy(),
-                crate::domains::WritePolicy::CloudStrict
-            );
-            assert_eq!(
-                config.request_sync_write_policy(),
-                crate::domains::WritePolicy::CloudStrict
-            );
-            assert_eq!(
-                config.request_buffered_write_policy(),
-                crate::domains::WritePolicy::CloudAsync
-            );
-        },
-    );
-}
-
-#[test]
-#[serial]
-fn should_accept_background_cloud_durability() {
-    with_config_env(
-        &[
-            ("FITZ_STORAGE_MODE", "cloud"),
-            ("FITZ_STORAGE_PROVIDER", "sqrzl-s3"),
-            ("FITZ_STORAGE_CLOUD_DURABILITY", "background"),
-        ],
-        || {
-            // Arrange
-
-            // Act
-            let config = BootConfig::new().with_auth_config(crate::auth::AuthConfig::Disabled);
-            let result = config.validate();
-
-            // Assert
-            assert!(result.is_ok());
-            assert_eq!(config.cloud_durability, CloudDurabilityMode::Background);
-            assert_eq!(
-                config.schedule_write_policy(),
-                crate::domains::WritePolicy::CloudAsync
-            );
-            assert_eq!(
-                config.request_sync_write_policy(),
-                crate::domains::WritePolicy::CloudStrict
-            );
-            assert_eq!(
-                config.request_buffered_write_policy(),
-                crate::domains::WritePolicy::CloudAsync
-            );
-        },
-    );
-}
-
-#[test]
-#[serial]
-fn should_reject_removed_buffered_queue_policy() {
-    with_config_env(&[("FITZ_QUEUE_WRITE_POLICY", "buffered")], || {
-        // Arrange
-        let config = BootConfig::new();
-
-        // Act
-        let result = config.validate();
-
-        // Assert
-        assert!(result
-            .expect_err("Queue only supports best-effort persistence")
-            .to_string()
-            .contains("FITZ_QUEUE_WRITE_POLICY"));
-    });
-}
-
-#[test]
-#[serial]
-fn should_reject_invalid_cloud_durability() {
-    with_config_env(
-        &[
-            ("FITZ_STORAGE_MODE", "cloud"),
-            ("FITZ_STORAGE_PROVIDER", "sqrzl-s3"),
-            ("FITZ_STORAGE_CLOUD_DURABILITY", "stict"),
-        ],
-        || {
-            // Arrange
-
-            // Act
-            let config = BootConfig::new();
-            let result = config.validate();
-
-            // Assert
-            assert!(result.is_err());
-            assert!(result
-                .unwrap_err()
-                .to_string()
-                .contains("unsupported FITZ_STORAGE_CLOUD_DURABILITY='stict'"));
-        },
-    );
-}
-
-#[test]
-#[serial]
-fn should_reject_removed_strict_queue_policy() {
-    with_config_env(&[("FITZ_QUEUE_WRITE_POLICY", "strict")], || {
-        // Arrange
-        let config = BootConfig::new();
-
-        // Act
-        let result = config.validate();
-
-        // Assert
-        assert!(result
-            .expect_err("Queue only supports best-effort persistence")
-            .to_string()
-            .contains("FITZ_QUEUE_WRITE_POLICY"));
-    });
-}
-
-#[test]
-#[serial]
-fn should_keep_queue_best_effort_with_strict_cloud_storage() {
-    with_config_env(
-        &[
-            ("FITZ_STORAGE_MODE", "cloud"),
-            ("FITZ_STORAGE_PROVIDER", "sqrzl-s3"),
-            ("FITZ_STORAGE_CLOUD_DURABILITY", "strict"),
-        ],
-        || {
-            // Arrange
-            let config = BootConfig::new();
-
-            // Act
-            let policy = config.queue_write_policy();
-
-            // Assert
-            assert_eq!(policy, crate::domains::WritePolicy::BestEffort);
-            assert!(config.queue_fast_flush_interval().is_some());
-        },
-    );
-}
-
-#[test]
-#[serial]
-fn should_reject_invalid_queue_write_policy() {
-    with_config_env(&[("FITZ_QUEUE_WRITE_POLICY", "speedy")], || {
-        // Arrange
-
-        // Act
-        let config = BootConfig::new();
-        let result = config.validate();
-
-        // Assert
-        assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("unsupported FITZ_QUEUE_WRITE_POLICY='speedy'"));
-    });
-}
-
-#[test]
-#[serial]
-fn should_reject_invalid_queue_loss_window() {
-    with_config_env(&[("FITZ_QUEUE_LOSS_WINDOW_MS", "0")], || {
-        // Arrange
-
-        // Act
-        let config = BootConfig::new();
-        let result = config.validate();
-
-        // Assert
-        assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("FITZ_QUEUE_LOSS_WINDOW_MS must be greater than 0"));
-    });
-}
-
-#[test]
-#[serial]
 fn should_reject_invalid_kv_idle_transaction_ttl() {
     with_config_env(&[("FITZ_KV_IDLE_TRANSACTION_TTL_SECS", "0")], || {
         // Arrange
@@ -409,4 +218,45 @@ fn should_keep_non_cloud_sync_write_policy_local() {
 
     // Assert
     assert_eq!(write_policy, crate::domains::WritePolicy::Sync);
+}
+
+#[test]
+#[serial]
+fn should_refuse_removed_settings_that_ask_for_strict_writes() {
+    for name in REMOVED_DURABILITY_SETTINGS {
+        with_config_env(&[(name, "strict")], || {
+            // Arrange
+            let config = BootConfig::new();
+
+            // Act
+            let result = config.validate();
+
+            // Assert
+            assert!(result
+                .expect_err("Queue and Schedule writes are always buffered")
+                .to_string()
+                .contains(name));
+        });
+    }
+}
+
+#[test]
+#[serial]
+fn should_ignore_other_values_of_removed_durability_settings() {
+    with_config_env(
+        &[
+            ("FITZ_STORAGE_CLOUD_DURABILITY", "background"),
+            ("FITZ_QUEUE_WRITE_POLICY", "fast"),
+        ],
+        || {
+            // Arrange
+            let config = BootConfig::new().with_auth_config(crate::auth::AuthConfig::Disabled);
+
+            // Act
+            let result = config.validate();
+
+            // Assert
+            assert!(result.is_ok(), "{result:?}");
+        },
+    );
 }

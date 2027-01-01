@@ -65,7 +65,7 @@ changes its ownership.
 
 ### Queue Domain (Message Queue)
 
-**Purpose:** FIFO message queue with leasing and best-effort persistence.
+**Purpose:** FIFO message queue with leasing and buffered persistence.
 
 **Canonical Operations:**
 

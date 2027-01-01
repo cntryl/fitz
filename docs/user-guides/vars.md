@@ -164,7 +164,6 @@ For the auth and browser-perimeter checklist, see
 | FITZ_STORAGE_PROVIDER | Provider identifier | Unset | Required in cloud mode. Selects the configured blob/object storage backend. |
 | FITZ_STORAGE_PREFIX | Prefix string | Unset | Optional object key namespace prefix in cloud mode. |
 | FITZ_STORAGE_CACHE_PATH | Filesystem path | ./.fitz-cloud-cache | Local cache path for cloud-backed storage mode. |
-| FITZ_STORAGE_CLOUD_DURABILITY | background or strict | background | Cloud policy for broker-selected Schedule writes. KV and Stream require a client choice on COMMIT: Buffered always uses CloudAsync and Sync always uses CloudStrict. `background` completes at Midge's local cloud commit barrier and uploads asynchronously; `strict` waits for provider acknowledgement. |
 | FITZ_STORAGE_LEASE_TTL_SECS | Integer seconds, at least 30 | 30 | TTL for the embedded Midge primary storage-writer lease. Midge renews at one third of this interval. Increasing it reduces provider lease traffic but extends takeover after an ungraceful failure; graceful shutdown explicitly releases the lease. |
 | FITZ_STORAGE_WRITER_GENERATION | Positive unsigned integer | Unset | Enables Midge generation-ordered writer handoff for shared local or cloud storage. The operator must supply a strictly higher value for each replacement deployment and image rollback; Fitz never generates this value. Rejected in memory mode. |
 | FITZ_STORAGE_WRITER_DRAIN_GRACE_MS | Unsigned integer milliseconds | 250 ms (Midge default) | Optional transaction drain grace for a configured writer handoff. Unset preserves Midge's default; setting this without `FITZ_STORAGE_WRITER_GENERATION` fails startup. |
@@ -185,12 +184,10 @@ Midge resumes `Serving`, and shuts down promptly after Midge reports
 generation and current writer-handoff state to a separate deployment
 controller, but Fitz does not choose or persist generations automatically.
 
-Schedule persistence follows the selected storage mode. `memory` mode uses
-best-effort writes and does not promise restart recovery. Persistent local mode
-waits for local sync, background-cloud mode completes at Midge's local cloud
-commit barrier while provider upload continues asynchronously, and strict-cloud
-mode waits for provider acknowledgement. Definitions and unresolved fire claims have no
-age-based expiry; cancellation or deletion is the explicit resolution path.
+Queue and Schedule writes are always buffered; no setting changes that. See
+[durability](durability.md#queue-and-schedule-writes). Schedule definitions and
+unresolved fire claims have no age-based expiry; cancellation or deletion is the
+explicit resolution path.
 
 ### Provider-Specific FITZ Keys
 
@@ -226,9 +223,7 @@ are local emulator settings, not external provider choices.
 | Key | Allowed Values / Format | Default | Description |
 | --- | --- | --- | --- |
 | FITZ_SCHEDULE_PRELOAD_TIMEOUT_SECS | Positive integer second count | 120 | Maximum aggregate wait for required Schedule actor preload during startup. Expiry fails startup with an explicit timeout rather than leaving the broker wedged indefinitely. |
-| FITZ_QUEUE_WRITE_POLICY | legacy `fast` only | unset | Deprecated: Queue persistence is always best effort. `fast` is accepted for compatibility; `buffered`, `strict`, and other values fail startup. |
-| FITZ_QUEUE_LOSS_WINDOW_MS | Positive integer millisecond count | 100 | Target background flush interval for best-effort Queue writes; not a durability deadline. Accepted enqueues and ACKs can be lost before persistence completes. |
-| FITZ_QUEUE_MAX_ATTEMPTS | Integer, 1 to 4294967295 | Unset (unlimited) | Broker-wide reservation-count limit before a message enters best-effort dead-letter state. Applied to every queue at startup; zero, empty, malformed, and out-of-range values fail startup. See [Queue retry limits](../clients/spec/queue-rpc.md#retry-limit-and-dead-letters). |
+| FITZ_QUEUE_MAX_ATTEMPTS | Integer, 1 to 4294967295 | Unset (unlimited) | Broker-wide reservation-count limit before a message enters the dead-letter state. Applied to every queue at startup; zero, empty, malformed, and out-of-range values fail startup. See [Queue retry limits](../clients/spec/queue-rpc.md#retry-limit-and-dead-letters). |
 | FITZ_QUEUE_MESSAGE_TTL_DAYS | Integer days, 1 to 4294967295 | Unset (no expiry) | Default lifetime from publish, including delayed and inflight time. A negotiated per-publish TTL in hours overrides it. Zero and invalid values fail startup. |
 | FITZ_QUEUE_DLQ_TTL_DAYS | Integer days, 1 to 4294967295 | Unset (no DLQ cap) | Retention from DLQ entry, capped by the original message expiry. Both header and body use Midge TTL. Zero and invalid values fail startup. |
 | FITZ_KV_IDLE_TRANSACTION_TTL_SECS | Positive integer second count | 20 | Idle limit for a read-only or read-write KV transaction. Time spent waiting inside the broker does not count. Each route family checks every 250 ms and rolls back up to 256 idle transactions per pass. A backlog can delay release of locks and snapshots. Later requests for an expired transaction answer `1050` and the client must repeat the transaction. Set the limit above the longest client pause within a transaction and below the workload handoff timeout. See [open KV transactions](../operations/resource-limits.md#open-kv-transactions). |
@@ -344,4 +339,7 @@ semantics, defaults, and security requirements are documented in
 | FITZ_ADMIN_PASSWORD_HASH | Removed | Use `FITZ_ROOT_PASSWORD`; Fitz hashes the secret in memory at startup. |
 | FITZ_ADMIN_OPEN_USERNAME | Removed | Open mode also uses the fixed `root` principal. |
 | FITZ_AUTH_ALLOW_JWT_ROUTE_FAMILY | Removed and rejected at startup | Use FITZ_ROUTE_FAMILY_MAP and claim-based identity mapping instead. |
+| FITZ_STORAGE_CLOUD_DURABILITY | Removed; `strict` fails startup, other values are ignored | None. Queue and Schedule writes are [always buffered](durability.md#queue-and-schedule-writes). KV and Stream clients choose on COMMIT. |
+| FITZ_QUEUE_WRITE_POLICY | Removed; `strict` fails startup, other values are ignored | None. Queue writes are always buffered. |
+| FITZ_QUEUE_LOSS_WINDOW_MS | Removed and ignored | None. Storage syncs its log in the background. |
 | FITZ_STORAGE_ACCOUNT | Not consumed by Fitz | Use provider-native Azure settings documented above. |

@@ -116,10 +116,10 @@ async fn should_link_a_cloud_upload_to_every_commit_it_contains() {
     assert!(most_links > 1, "a Buffered commit shares its upload");
 }
 
-/// Queue writes skip the log that is uploaded.
+/// The next commit that waits for the cloud takes the buffered Queue write along.
 #[tokio::test]
 #[serial]
-async fn should_not_link_a_cloud_upload_to_a_queue_write() {
+async fn should_link_a_cloud_upload_to_the_storage_commit_beneath_an_enqueue() {
     // Arrange
     let (_directory, server) = cloud_server().await;
     let mut client = connect(&server, &[]).await;
@@ -131,12 +131,12 @@ async fn should_not_link_a_cloud_upload_to_a_queue_write() {
 
     // Assert
     assert_eq!(enqueued.first(), Some(&0), "ENQUEUE succeeds");
-    let spans = wait_for("the ENQUEUE and the upload of the KV commit", |spans| {
-        has_uploaded_kv_commits(spans, 1) && !commits_under(spans, "fitz.queue.enqueue").is_empty()
+    let spans = wait_for("the upload of the ENQUEUE", |spans| {
+        commits_under(spans, "fitz.queue.enqueue")
+            .iter()
+            .any(|commit| !uploads_of(spans, commit).is_empty())
     })
     .await;
-    let queue_commits = commits_under(&spans, "fitz.queue.enqueue");
-    for upload in named(&spans, "midge.cloud.upload") {
-        assert!(!queue_commits.iter().any(|commit| links_to(upload, commit)));
-    }
+    let commits = commits_under(&spans, "fitz.queue.enqueue");
+    assert_eq!(uploads_of(&spans, commits[0]).len(), 1);
 }

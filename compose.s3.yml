@@ -17,7 +17,6 @@ x-broker-common-env: &broker-common-env
   FITZ_STORAGE_MODE: cloud
   FITZ_STORAGE_PROVIDER: sqrzl-s3
   FITZ_STORAGE_ENDPOINT: http://sqrzl-emulator:9000
-  FITZ_STORAGE_CLOUD_DURABILITY: "${FITZ_STORAGE_CLOUD_DURABILITY:-background}"
   RUST_LOG: info,fitz=trace
 
 services:

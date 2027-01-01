@@ -52,7 +52,7 @@ impl QueueValidationScan {
 }
 
 impl QueueActor {
-    /// Validate persisted queue state and reconcile policy-permitted partial rows.
+    /// Validate persisted queue state and remove the partial records that an older broker can have left.
     ///
     /// # Errors
     ///
@@ -70,7 +70,7 @@ impl QueueActor {
             if family == 0 {
                 continue;
             }
-            let trace_contexts = Self::reconcile_fast_persisted_state_for_family(&store, family)?;
+            let trace_contexts = Self::reconcile_persisted_state_for_family(&store, family)?;
             // After one failure the other families do not wait for storage too.
             storage_deletes =
                 storage_deletes && discard_trace_contexts(&store, family, trace_contexts);
@@ -231,7 +231,7 @@ impl QueueActor {
     }
 
     /// Returns the trace contexts that belong to no message.
-    fn reconcile_fast_persisted_state_for_family(
+    fn reconcile_persisted_state_for_family(
         store: &QueueStore,
         family: u32,
     ) -> Result<Vec<Vec<u8>>, String> {
@@ -285,7 +285,7 @@ impl QueueActor {
                 route_family = family,
                 key_category = row.category,
                 message_id = row.message_id,
-                "Discarded incomplete fast-policy queue record during startup"
+                "Discarded incomplete queue record during startup"
             );
         }
         tracing::warn!(
@@ -293,7 +293,7 @@ impl QueueActor {
             route_family = family,
             discarded_rows = incomplete_rows.len(),
             affected_queues = affected_queues.len(),
-            "Reconciled incomplete fast-policy queue records and invalidated indexes"
+            "Reconciled incomplete queue records and invalidated indexes"
         );
         Ok(orphan_trace_contexts)
     }

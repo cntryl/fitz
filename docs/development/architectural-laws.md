@@ -38,17 +38,17 @@ Examples:
 
 - Notice delivery is ephemeral.
 - RPC pending state is ephemeral.
-- Queue backlog persistence is always best effort; acceptance does not guarantee crash recovery.
+- Queue backlog persistence is always buffered; a crash can lose writes that were accepted just before it.
 - Queue inflight processing is ephemeral.
 - Stream committed history is durable.
 - KV committed state is durable.
 - Lease ownership is ephemeral.
-- Schedule intent is durable.
+- Schedule intent is durable once storage has synced it; its writes are always buffered, so a crash can lose the latest ones.
 
 KV BEGIN establishes scope and transaction mode only. KV and Stream COMMIT
 require an explicit Buffered or Sync choice. Local commits use Buffered/Sync;
-cloud commits use CloudAsync/CloudStrict. Background cloud configuration must
-never downgrade a client-selected Sync commit.
+cloud commits use CloudAsync/CloudStrict. No setting may downgrade a
+client-selected Sync commit.
 
 Ambiguity here is a correctness bug.
 
@@ -200,7 +200,7 @@ Fitz must remain a runtime of narrow, composable primitives:
 - Notice = live awareness
 - Stream = durable history
 - KV = authoritative current state
-- Queue = competing work distribution with best-effort persistence
+- Queue = competing work distribution with buffered persistence
 - RPC = live execution dispatch
 - Lease = explicit ownership coordination
 - Schedule = durable timing intent
@@ -232,6 +232,6 @@ Neither mode makes downstream delivery durable, retryable, or exactly-once.
 An occurrence is acknowledged and advances when no subscriber accepts it.
 This is intentional: subscriber availability must not turn Schedule into a
 second work queue. Use Queue for reservation, redelivery, and acknowledgement;
-its persistence is best effort, so applications must regenerate work lost in a crash.
+its writes are buffered, so applications must regenerate work lost in a crash.
 
 The architecture stays clean only if these meanings stay stable.

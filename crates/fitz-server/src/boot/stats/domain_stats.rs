@@ -189,11 +189,6 @@ impl Runtime {
     }
 
     #[must_use]
-    pub fn queue_fast_flush_failures_total(&self) -> u64 {
-        metric_counter(crate::domains::queue::metrics::METRIC_FAST_FLUSH_FAILURES_TOTAL)
-    }
-
-    #[must_use]
     pub fn queue_l0_admission_retries_total(&self) -> u64 {
         metric_counter(crate::domains::queue::metrics::METRIC_L0_ADMISSION_RETRIES_TOTAL)
     }

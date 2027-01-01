@@ -60,8 +60,8 @@ impl WriteTracker {
     }
 
     /// Unless storage refused a failed commit, it can still apply it.
-    pub(super) fn commit(&self, transaction: Transaction) -> MidgeResult<()> {
-        let committed = self.submit(transaction);
+    pub(super) fn commit(&self, transaction: Transaction, policy: WritePolicy) -> MidgeResult<()> {
+        let committed = self.submit(transaction, policy);
         if matches!(&committed, Err(error) if !is_commit_refusal(error)) {
             self.unsettled.store(self.family.add(), Ordering::Release);
         }
@@ -70,12 +70,12 @@ impl WriteTracker {
 
     #[cfg(not(test))]
     #[allow(clippy::unused_self)]
-    fn submit(&self, transaction: Transaction) -> MidgeResult<()> {
-        transaction.commit(cntryl_midge::WriteOptions::best_effort())
+    fn submit(&self, transaction: Transaction, policy: WritePolicy) -> MidgeResult<()> {
+        transaction.commit(policy.into())
     }
 
     #[cfg(test)]
-    fn submit(&self, transaction: Transaction) -> MidgeResult<()> {
+    fn submit(&self, transaction: Transaction, policy: WritePolicy) -> MidgeResult<()> {
         if let Some(error) =
             super::NEXT_COMMIT_ERRORS.with_borrow_mut(std::collections::VecDeque::pop_front)
         {
@@ -84,8 +84,8 @@ impl WriteTracker {
         if let Some(action) = super::DURING_NEXT_COMMIT.take() {
             action();
         }
-        let transaction = self.late_writes.submit(transaction)?;
-        transaction.commit(cntryl_midge::WriteOptions::best_effort())?;
+        let transaction = self.late_writes.submit(transaction, policy)?;
+        transaction.commit(policy.into())?;
         let lost = super::NEXT_COMMIT_ERROR_AFTER_APPLY.with(|cell| cell.borrow_mut().take());
         lost.map_or(Ok(()), Err)
     }
@@ -128,10 +128,8 @@ impl QueueStore {
         self.writes.late_writes.settle()?;
         let unread_key =
             storage_key::domain_marker_encoder("fitz", DomainKeyspace::Queue, BARRIER_MARKER, 0);
-        // Storage runs the commits of all policies in one order, so this one
-        // waits for the best-effort writes of the queues.
         self.engine
-            .commit_barrier(family, unread_key.into_vec(), WritePolicy::BestEffort)
+            .commit_barrier(family, unread_key.into_vec(), self.write_policy)
     }
 
     /// Act as if storage did not confirm a write of the family.

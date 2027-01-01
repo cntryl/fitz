@@ -19,7 +19,7 @@
 - Keep server session handling, the shared runtime and protocol, and all domain crates synchronous.
 - Sessions are ephemeral. Disconnect creates a new session.
 - Do not imply durability, replay, exactly-once delivery, recovery, or ownership continuity unless storage and docs explicitly support it.
-- Preserve the domain meanings: Notice = live ephemeral fanout, Stream = durable history/replay, KV = current authoritative state, Queue = work delivery with best-effort persistence, RPC = live request/response, Lease = ephemeral ownership coordination, Schedule = durable timing intent.
+- Preserve the domain meanings: Notice = live ephemeral fanout, Stream = durable history/replay, KV = current authoritative state, Queue = work delivery with buffered persistence, RPC = live request/response, Lease = ephemeral ownership coordination, Schedule = durable timing intent.
 - If semantics change, update the relevant docs in the same change.
 
 ## Realm vs RouteFamily

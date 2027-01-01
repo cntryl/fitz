@@ -8,9 +8,7 @@ use tracing::info;
 
 mod config;
 
-pub use config::{
-    BootConfig, CloudDurabilityMode, CloudStorageConfig, StorageMemtableConfig, StorageMode,
-};
+pub use config::{BootConfig, CloudStorageConfig, StorageMemtableConfig, StorageMode};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use config::{LocalListenerExposure, MIN_MAX_MESSAGE_BYTES};
 pub(crate) use config::{DEFAULT_SQRZL_EMULATOR_ACCESS_KEY, DEFAULT_SQRZL_EMULATOR_SECRET_KEY};

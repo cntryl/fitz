@@ -120,29 +120,17 @@ fn should_customize_stream_storage_layout() {
 }
 
 #[test]
-fn should_use_local_sync_for_schedule_durability() {
+fn should_buffer_broker_selected_writes_on_local_storage() {
     // Arrange
     let config = BootConfig::new().with_storage_mode(StorageMode::LocalDisk {
-        db_path: "./target/test-schedule-durability".to_string(),
+        db_path: "./target/test-broker-write-policy".to_string(),
     });
 
     // Act
-    let write_policy = config.schedule_write_policy();
+    let write_policy = config.broker_write_policy();
 
     // Assert
-    assert_eq!(write_policy, crate::domains::WritePolicy::Sync);
-}
-
-#[test]
-fn should_keep_memory_schedule_mode_best_effort() {
-    // Arrange
-    let config = BootConfig::new().with_storage_mode(StorageMode::Memory);
-
-    // Act
-    let write_policy = config.schedule_write_policy();
-
-    // Assert
-    assert_eq!(write_policy, crate::domains::WritePolicy::BestEffort);
+    assert_eq!(write_policy, crate::domains::WritePolicy::Buffered);
 }
 
 #[test]

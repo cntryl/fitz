@@ -1,7 +1,8 @@
 //! Test storage that does not confirm a commit, or applies it too late, and
 //! settles it on request.
 
-use cntryl_midge::{MidgeError, MidgeResult, Transaction, WriteOptions};
+use cntryl_midge::{MidgeError, MidgeResult, Transaction};
+use fitz_storage::domains::WritePolicy;
 use parking_lot::Mutex;
 use std::sync::Arc;
 
@@ -14,7 +15,7 @@ struct State {
     /// Commits that are confirmed before that one.
     confirmed_before: usize,
     is_stuck: bool,
-    queued: Vec<Transaction>,
+    queued: Vec<(Transaction, WritePolicy)>,
     before_next: Option<Box<dyn FnOnce() + Send>>,
 }
 
@@ -66,9 +67,9 @@ impl LateWrites {
 
     /// Apply the queued commits now, before anybody waits for them.
     pub(crate) fn land(&self) {
-        for transaction in std::mem::take(&mut self.0.lock().queued) {
+        for (transaction, policy) in std::mem::take(&mut self.0.lock().queued) {
             // Storage can still reject a commit that it applies late.
-            let _ = transaction.commit(WriteOptions::best_effort());
+            let _ = transaction.commit(policy.into());
         }
     }
 
@@ -78,7 +79,11 @@ impl LateWrites {
     }
 
     /// Hand the transaction back to commit it, unless it has to be late.
-    pub(super) fn submit(&self, transaction: Transaction) -> MidgeResult<Transaction> {
+    pub(super) fn submit(
+        &self,
+        transaction: Transaction,
+        policy: WritePolicy,
+    ) -> MidgeResult<Transaction> {
         let mut state = self.0.lock();
         if let Some(action) = state.before_next.take() {
             action();
@@ -88,9 +93,9 @@ impl LateWrites {
             return Ok(transaction);
         }
         match state.next.take() {
-            _ if state.is_stuck => state.queued.push(transaction),
-            Some(Unconfirmed::Queued) => state.queued.push(transaction),
-            Some(Unconfirmed::Applied) => transaction.commit(WriteOptions::best_effort())?,
+            _ if state.is_stuck => state.queued.push((transaction, policy)),
+            Some(Unconfirmed::Queued) => state.queued.push((transaction, policy)),
+            Some(Unconfirmed::Applied) => transaction.commit(policy.into())?,
             None => return Ok(transaction),
         }
         Err(MidgeError::OutcomeUnknown("no answer in time".into()))

@@ -532,7 +532,6 @@ impl TestServer {
             max_frame_size: frame_limits.max_message_bytes,
             max_frame_size_error: None,
             channel_capacity: 10_000,
-            cloud_durability: crate::boot::runtime::CloudDurabilityMode::Background,
             storage_memtable: if memory_storage && write_heavy_memory {
                 // Integration benchmarks intentionally perform many fixed-duration writes;
                 // keep the ephemeral test store from stalling before the sample completes.
@@ -549,9 +548,7 @@ impl TestServer {
             storage_lease_ttl_seconds: 30,
             storage_lease_ttl_error: None,
             storage_writer_handoff: Ok(None),
-            queue_write_policy_error: None,
-            queue_loss_window_ms: 100,
-            queue_loss_window_error: None,
+            removed_durability_error: None,
             queue_max_attempts: None,
             queue_max_attempts_error: None,
             queue_retention,
@@ -599,7 +596,6 @@ impl TestServer {
         runtime.mark_storage_ready();
 
         // Step 3: Register domain actors
-        let schedule_write_policy = boot_config.schedule_write_policy();
         let domains = crate::boot::domains::setup(
             &router,
             &store,
@@ -607,9 +603,7 @@ impl TestServer {
             &crate::boot::domains::DomainSetupOptions {
                 max_message_bytes: boot_config.max_frame_size,
                 route_families: boot_config.route_families.clone(),
-                schedule_write_policy,
-
-                queue_fast_flush_interval: boot_config.queue_fast_flush_interval(),
+                broker_write_policy: boot_config.broker_write_policy(),
                 queue_max_attempts: boot_config.queue_max_attempts,
                 queue_retention: boot_config.queue_retention,
 

@@ -8,9 +8,10 @@ pub enum WritePolicy {
     Sync,
     /// Write the local WAL without waiting for fsync. For local storage only.
     Buffered,
-    /// Make data visible without a WAL durability guarantee before a flush.
-    BestEffort,
-    /// Make data locally visible while cloud persistence proceeds asynchronously.
+    /// Write the local WAL without waiting for fsync or the upload, which follow
+    /// in the background. For cloud storage only.
+    CloudBuffered,
+    /// Wait for the local WAL to be synced, and upload it in the background.
     CloudAsync,
     /// Wait for the write to reach cloud storage before acknowledging it.
     CloudStrict,
@@ -19,7 +20,10 @@ pub enum WritePolicy {
 impl WritePolicy {
     #[must_use]
     pub const fn is_cloud(self) -> bool {
-        matches!(self, Self::CloudAsync | Self::CloudStrict)
+        matches!(
+            self,
+            Self::CloudBuffered | Self::CloudAsync | Self::CloudStrict
+        )
     }
 
     /// The weaker policy used for best-effort bookkeeping written alongside
@@ -28,8 +32,8 @@ impl WritePolicy {
     #[must_use]
     pub const fn buffered_companion(self) -> Self {
         match self {
-            Self::CloudAsync | Self::CloudStrict => Self::CloudAsync,
-            Self::Sync | Self::Buffered | Self::BestEffort => Self::Buffered,
+            Self::CloudBuffered | Self::CloudAsync | Self::CloudStrict => Self::CloudAsync,
+            Self::Sync | Self::Buffered => Self::Buffered,
         }
     }
 }
@@ -44,7 +48,7 @@ mod tests {
         let policies = [
             WritePolicy::Sync,
             WritePolicy::Buffered,
-            WritePolicy::BestEffort,
+            WritePolicy::CloudBuffered,
             WritePolicy::CloudAsync,
             WritePolicy::CloudStrict,
         ];
@@ -58,7 +62,7 @@ mod tests {
             [
                 WritePolicy::Buffered,
                 WritePolicy::Buffered,
-                WritePolicy::Buffered,
+                WritePolicy::CloudAsync,
                 WritePolicy::CloudAsync,
                 WritePolicy::CloudAsync,
             ]

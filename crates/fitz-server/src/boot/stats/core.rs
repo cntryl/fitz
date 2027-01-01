@@ -159,9 +159,7 @@ impl Runtime {
             &crate::boot::domains::DomainSetupOptions {
                 max_message_bytes: crate::protocol::wire2::DEFAULT_MAX_MESSAGE_BYTES as usize,
                 route_families: vec![1, 2, 3, 4, 5, 6, 7],
-                schedule_write_policy: crate::domains::WritePolicy::BestEffort,
-
-                queue_fast_flush_interval: Some(Duration::from_millis(100)),
+                broker_write_policy: crate::domains::WritePolicy::Buffered,
                 queue_max_attempts: None,
                 queue_retention: crate::domains::queue::retention::QueueRetention::default(),
 

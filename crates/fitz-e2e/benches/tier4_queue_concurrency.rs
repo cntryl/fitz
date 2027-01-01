@@ -26,7 +26,7 @@ fn measure_concurrency(
             "concurrent_delivery_lifecycle",
             storage,
             layer,
-            "best_effort",
+            "buffered",
             CANONICAL_PAYLOAD_SIZE,
             CANONICAL_CLIENT_COUNT,
             "concurrent_enqueue_reserve_ack",

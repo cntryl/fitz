@@ -221,7 +221,11 @@ that cannot match a date during a complete Gregorian 400-year cycle, such as
 
 #### Persistence & Recovery
 
-Schedules are durable (persisted to storage):
+Schedules are durable (persisted to storage). Writes are buffered: the broker
+answers CREATE and CANCEL once the change is in its local log, and storage syncs
+the log in the background. A crash can lose changes that were accepted just
+before it, and an occurrence that was due just before it can fire again or be
+skipped. Persisted schedules:
 
 - Survive broker restart
 - Boot-load into Schedule actors before schedule-domain traffic reaches that family
@@ -269,7 +273,7 @@ client.schedule_cancel(
 #### Semantics
 
 - **Route-Based Identity**: Routes uniquely identify schedules (CREATE is upsert)
-- **Durability**: Schedules persist across broker restarts
+- **Durability**: Schedules persist across broker restarts; a crash can lose changes accepted just before it
 - **Notification-Only**: When schedules fire, SCHEDULE_NOTIFY (705) is attempted for matching live registrations
 - **Recurring**: Interval-based recurring tasks (cron-like)
 - **Cancellation**: Cancels future runs; already-delivered notifications cannot be revoked

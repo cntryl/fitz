@@ -17,14 +17,15 @@ const ENV_STORAGE_MEMORY_BUDGET_MIB: &str = "FITZ_STORAGE_MEMORY_BUDGET_MIB";
 const ENV_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_MIB: &str =
     "FITZ_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_MIB";
 const ENV_STORAGE_CPU_MILLICORES: &str = "FITZ_STORAGE_CPU_MILLICORES";
-const ENV_QUEUE_WRITE_POLICY: &str = "FITZ_QUEUE_WRITE_POLICY";
-const ENV_QUEUE_LOSS_WINDOW_MS: &str = "FITZ_QUEUE_LOSS_WINDOW_MS";
+/// Removed settings whose value `strict` asked for more than Queue and Schedule
+/// writes now guarantee.
+const REMOVED_DURABILITY_SETTINGS: [&str; 2] =
+    ["FITZ_STORAGE_CLOUD_DURABILITY", "FITZ_QUEUE_WRITE_POLICY"];
 const ENV_QUEUE_MAX_ATTEMPTS: &str = "FITZ_QUEUE_MAX_ATTEMPTS";
 const ENV_KV_IDLE_TRANSACTION_TTL_SECS: &str = "FITZ_KV_IDLE_TRANSACTION_TTL_SECS";
 const ENV_SCHEDULE_PRELOAD_TIMEOUT_SECS: &str = "FITZ_SCHEDULE_PRELOAD_TIMEOUT_SECS";
 const ENV_DRAIN_GRACE_SECS: &str = "FITZ_DRAIN_GRACE_SECS";
 const ENV_DRAIN_CLOSE_REASON: &str = "FITZ_DRAIN_CLOSE_REASON";
-const DEFAULT_QUEUE_LOSS_WINDOW_MS: u64 = 100;
 const DEFAULT_STORAGE_LEASE_TTL_SECS: u64 = 30;
 const MIN_STORAGE_LEASE_TTL_SECS: u64 = 30;
 const DEFAULT_KV_IDLE_TRANSACTION_TTL_SECS: u64 = 20;
@@ -37,41 +38,13 @@ const DEFAULT_LOCAL_WS_ALLOWED_ORIGIN_VALUES: [&str; 4] = [
     "http://127.0.0.1:4090",
 ];
 
-/// Cloud commit durability policy for broker-selected durable writes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CloudDurabilityMode {
-    /// Local WAL visibility with background provider upload.
-    Background,
-    /// Wait for provider acknowledgement when a cloud-backed sync write is requested.
-    Strict,
-    /// Invalid durability configuration captured for later validation.
-    Invalid { reason: String },
-}
-
-impl CloudDurabilityMode {
-    fn from_env() -> Self {
-        match env_non_empty("FITZ_STORAGE_CLOUD_DURABILITY")
-            .unwrap_or_else(|| "background".to_string())
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "background" => Self::Background,
-            "strict" => Self::Strict,
-            other => Self::Invalid {
-                reason: format!(
-                    "unsupported FITZ_STORAGE_CLOUD_DURABILITY='{other}'; expected background or strict"
-                ),
-            },
-        }
-    }
-}
-
-fn queue_write_policy_error_from_env() -> Option<String> {
-    env_non_empty(ENV_QUEUE_WRITE_POLICY).and_then(|value| {
-        (!value.eq_ignore_ascii_case("fast")).then(|| format!(
-            "unsupported {ENV_QUEUE_WRITE_POLICY}='{value}'; Queue persistence is always best effort; remove this setting (legacy fast is accepted)"
-        ))
-    })
+fn removed_strict_durability_error() -> Option<String> {
+    REMOVED_DURABILITY_SETTINGS
+        .into_iter()
+        .find(|name| env_non_empty(name).is_some_and(|value| value.eq_ignore_ascii_case("strict")))
+        .map(|name| {
+            format!("{name}=strict is no longer supported: Queue and Schedule writes are always buffered; remove this setting")
+        })
 }
 
 /// Parsed cloud provider configuration for Midge.
@@ -219,9 +192,8 @@ mod storage_memtable;
 use env::{
     drain_close_reason_from_env, drain_grace_seconds_from_env, env_non_empty,
     kv_idle_transaction_ttl_seconds_from_env, max_connections_from_env, max_frame_size_from_env,
-    max_pending_connects_from_env, parsed_env_or, queue_loss_window_ms_from_env,
-    queue_max_attempts_from_env, required_env, schedule_preload_timeout_seconds_from_env,
-    storage_lease_ttl_seconds_from_env,
+    max_pending_connects_from_env, parsed_env_or, queue_max_attempts_from_env, required_env,
+    schedule_preload_timeout_seconds_from_env, storage_lease_ttl_seconds_from_env,
 };
 pub use storage_memtable::StorageMemtableConfig;
 pub(crate) mod writer_handoff;
@@ -344,13 +316,7 @@ impl<'a> StorageConfig<'a> {
 
     fn validate(&self) -> BootResult<()> {
         let config = self.boot;
-        if let CloudDurabilityMode::Invalid { reason } = &config.cloud_durability {
-            return Err(reason.clone().into());
-        }
-        if let Some(error) = &config.queue_write_policy_error {
-            return Err(error.clone().into());
-        }
-        if let Some(error) = &config.queue_loss_window_error {
+        if let Some(error) = &config.removed_durability_error {
             return Err(error.clone().into());
         }
         if let Some(error) = &config.queue_max_attempts_error {
@@ -358,9 +324,6 @@ impl<'a> StorageConfig<'a> {
         }
         if let Some(error) = &config.queue_retention_error {
             return Err(error.clone().into());
-        }
-        if config.queue_loss_window_ms == 0 {
-            return Err(format!("{ENV_QUEUE_LOSS_WINDOW_MS} must be greater than 0").into());
         }
         if let Some(error) = &config.kv_idle_transaction_ttl_error {
             return Err(error.clone().into());
@@ -492,8 +455,6 @@ pub struct BootConfig {
     pub(crate) max_frame_size_error: Option<String>,
     /// Channel capacity between transport and runtime
     pub channel_capacity: usize,
-    /// Provider-ack durability behavior for cloud-backed sync writes.
-    pub cloud_durability: CloudDurabilityMode,
     /// Optional explicit Midge memtable size in bytes.
     pub storage_memtable: StorageMemtableConfig,
     /// Optional explicit Midge engine memory budget in bytes.
@@ -509,10 +470,7 @@ pub struct BootConfig {
     pub storage_lease_ttl_seconds: u64,
     pub(crate) storage_lease_ttl_error: Option<String>,
     pub(crate) storage_writer_handoff: Result<Option<StorageWriterHandoff>, String>,
-    pub(crate) queue_write_policy_error: Option<String>,
-    /// Target dirty-data window before best-effort queue writes are flushed.
-    pub queue_loss_window_ms: u64,
-    pub(crate) queue_loss_window_error: Option<String>,
+    pub(crate) removed_durability_error: Option<String>,
     /// Expired reservations before dead-lettering; absent means unlimited.
     pub queue_max_attempts: Option<std::num::NonZeroU32>,
     pub(crate) queue_max_attempts_error: Option<String>,
@@ -548,20 +506,16 @@ impl BootConfig {
         }
     }
 
-    /// Write policy for Schedule definitions, due claims, and acknowledgements.
+    /// Write policy of Queue and Schedule, whose clients do not choose one.
     ///
-    /// Memory storage is explicitly best-effort and non-durable. Every
-    /// persistent local commit waits for local sync; cloud strict mode also
-    /// waits for provider acknowledgement.
+    /// A write is answered once it is in the local log. Storage syncs the log,
+    /// and uploads it in cloud mode, in the background.
     #[must_use]
-    pub fn schedule_write_policy(&self) -> crate::domains::WritePolicy {
-        match (&self.storage_mode, &self.cloud_durability) {
-            (StorageMode::Memory, _) => crate::domains::WritePolicy::BestEffort,
-            (StorageMode::CloudBacked(_), CloudDurabilityMode::Strict) => {
-                crate::domains::WritePolicy::CloudStrict
-            }
-            (StorageMode::CloudBacked(_), _) => crate::domains::WritePolicy::CloudAsync,
-            _ => crate::domains::WritePolicy::Sync,
+    pub fn broker_write_policy(&self) -> crate::domains::WritePolicy {
+        if matches!(self.storage_mode, StorageMode::CloudBacked(_)) {
+            crate::domains::WritePolicy::CloudBuffered
+        } else {
+            crate::domains::WritePolicy::Buffered
         }
     }
 
@@ -575,16 +529,6 @@ impl BootConfig {
     pub fn request_buffered_write_policy(&self) -> crate::domains::WritePolicy {
         crate::domains::CommitPersistence::Buffered
             .storage_policy(matches!(self.storage_mode, StorageMode::CloudBacked(_)))
-    }
-
-    #[must_use]
-    pub fn queue_write_policy(&self) -> crate::domains::WritePolicy {
-        crate::domains::WritePolicy::BestEffort
-    }
-
-    #[must_use]
-    pub fn queue_fast_flush_interval(&self) -> Option<Duration> {
-        Some(Duration::from_millis(self.queue_loss_window_ms))
     }
 
     #[must_use]
@@ -668,7 +612,6 @@ impl Default for BootConfig {
         let (ws_allowed_origins, ws_allowed_origins_error) =
             parse_ws_allowed_origins_from_env().unwrap_or_else(default_local_ws_allowed_origins);
         let (drain_grace_seconds, drain_config_error) = drain_grace_seconds_from_env();
-        let (queue_loss_window_ms, queue_loss_window_error) = queue_loss_window_ms_from_env();
         let (queue_max_attempts, queue_max_attempts_error) = queue_max_attempts_from_env();
         let (queue_retention, queue_retention_error) = env::queue_retention_from_env();
         let (kv_idle_transaction_ttl_seconds, kv_idle_transaction_ttl_error) =
@@ -708,7 +651,6 @@ impl Default for BootConfig {
             max_frame_size,
             max_frame_size_error,
             channel_capacity: 1000,
-            cloud_durability: CloudDurabilityMode::from_env(),
             storage_memtable: StorageMemtableConfig::from_env(),
             storage_memory_budget_bytes: None,
             storage_memory_budget_error: None,
@@ -719,9 +661,7 @@ impl Default for BootConfig {
             storage_lease_ttl_seconds,
             storage_lease_ttl_error,
             storage_writer_handoff: StorageWriterHandoff::from_env(),
-            queue_write_policy_error: queue_write_policy_error_from_env(),
-            queue_loss_window_ms,
-            queue_loss_window_error,
+            removed_durability_error: removed_strict_durability_error(),
             queue_max_attempts,
             queue_max_attempts_error,
             queue_retention,

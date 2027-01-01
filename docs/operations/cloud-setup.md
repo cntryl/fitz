@@ -100,12 +100,16 @@ Expect Fitz to reach readiness after storage startup and writer-lease acquisitio
 
 ## Cloud Durability
 
-`FITZ_STORAGE_CLOUD_DURABILITY` controls broker-selected durable cloud writes:
+KV and Stream clients choose on each COMMIT: Buffered waits for the sync of the
+local log while the upload continues in the background, and Sync waits until the
+provider has stored the commit.
 
-- `background`: default; local durable work is committed while provider upload continues in the background.
-- `strict`: waits for provider acknowledgement for broker-selected durable cloud writes and request-level sync writes.
-
-Any other value is rejected at startup.
+Queue and Schedule writes are always buffered. They are answered once they are
+in the local log, and storage syncs and uploads the log in the background,
+normally within about a second. That is not a limit: a provider outage delays the
+upload until it ends. A crash can lose the writes that were not synced yet, and
+losing the cache as well can lose those that were not uploaded. See
+[durability](../user-guides/durability.md#queue-and-schedule-writes).
 
 ## Storage Writer Lease
 
@@ -116,31 +120,9 @@ increasing the TTL reduces coordination requests while extending takeover time
 after a crash or failed release. A graceful shutdown conditionally expires the
 lease immediately; it does not wait for the TTL.
 
-Schedule uses this policy for server-selected durable writes. KV and Stream
-still honor client-selected buffered versus sync intent, translated to
-cloud-compatible commits: buffered intent uses asynchronous cloud durability,
-while sync intent always waits for CloudStrict, including in background mode.
-Both KV and Stream require this explicit choice on COMMIT. Notice, RPC, and
-Lease remain live or ephemeral as defined by their domain contracts.
-
-Queue persistence is always best effort, independently of
-`FITZ_STORAGE_CLOUD_DURABILITY`. Queue mutations skip the WAL and return after
-local acceptance; they do not wait for local sync or provider acknowledgement.
-`FITZ_QUEUE_WRITE_POLICY` is no longer a policy selector. Remove it from new
-configurations; the legacy value `fast` is accepted, while `buffered` and
-`strict` are rejected at startup rather than silently downgraded.
-
-`FITZ_QUEUE_LOSS_WINDOW_MS` defaults to `100` and sets the target background
-flush interval. It is not a durability deadline. Accepted enqueues, ACKs,
-dead-letter transitions, replays, and purges can be lost on a crash before
-persistence completes. Lost ACKs can cause redelivery. Producers must be able
-to regenerate work, and consumers must tolerate duplicates.
-A failed background flush is retried on the next interval and counted in
-`fitz_queue_fast_flush_failures_total`; readiness is not withdrawn for flush
-failures. Cloud recovery also depends on completed provider publication.
-If a crash leaves only one side of a split Queue record, startup discards the
-incomplete remnant with a best-effort mutation, invalidates its derived indexes,
-logs the discarded message ID, and continues. Other malformed authoritative
+Brokers that wrote Queue data without the log could leave one side of a split
+Queue record after a crash. Startup discards such a remnant, invalidates its
+derived indexes, logs the discarded message ID, and continues. Other malformed authoritative
 state still fails startup. Repair may repeat after another crash.
 
 ## Operations Checklist

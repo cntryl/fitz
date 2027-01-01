@@ -6,7 +6,6 @@ mod closed_queues;
 mod dead_letter_commands;
 mod delivery;
 mod facade;
-mod fast_flush;
 mod ingress;
 mod load_retries;
 mod mailbox;

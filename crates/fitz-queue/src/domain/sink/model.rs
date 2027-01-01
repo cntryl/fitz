@@ -4,7 +4,7 @@ use super::reservation_book::ReservationBook;
 use crate::domain::{projection::QueueAdminProjection, MessageId, QueueKey, QueueMetrics};
 use fitz_core::domains::subscription_state::{RoutedSubscription, RoutedSubscriptionSet};
 use fitz_core::runtime::{Envelope, GuardedRequest, LastAnswer, Router};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -146,10 +146,6 @@ pub(super) struct QueueFamilyState {
     #[cfg(test)]
     pub(super) panic_next_runtime_sweep: AtomicBool,
     pub(super) maintenance_clock: QueueMaintenanceClock,
-    pub(super) dirty_fast_flush_families: HashSet<u32>,
-    pub(super) fast_flush_client: Option<super::fast_flush::FastFlushClient>,
-    pub(super) in_flight_fast_flushes:
-        HashMap<u32, crossbeam_channel::Receiver<super::fast_flush::FlushResult>>,
 }
 
 pub(super) enum QueueDomainCommand {
@@ -222,8 +218,6 @@ pub struct QueueDomain {
     /// requests of other families.
     pub(super) inflight_client_deliveries:
         std::collections::BTreeMap<u32, Arc<std::sync::atomic::AtomicUsize>>,
-    /// Joins after the family runtime drops its flush worker senders.
-    pub(super) fast_flush_worker: Option<super::fast_flush::FastFlushWorker>,
 }
 
 /// Queues that had stored messages when the domain was built.
@@ -245,8 +239,6 @@ pub(super) struct QueueDomainConfig {
     pub(super) projection: Arc<QueueAdminProjection>,
     pub(super) metrics: Option<QueueMetrics>,
     pub(super) active: Arc<AtomicBool>,
-    pub(super) fast_flush_interval: Option<Duration>,
-    pub(super) fast_flush_client: Option<super::fast_flush::FastFlushClient>,
     pub(super) published_counts: Arc<fitz_core::runtime::FamilyCounts<QueueLiveCounts>>,
     /// `None` once the families have taken it over.
     pub(super) stored_queues: Option<Arc<StoredQueues>>,
