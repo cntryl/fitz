@@ -26,11 +26,7 @@ fn should_preserve_schedule_definition_after_invalid_batch_domain_invariant() {
         entry("schedule://acme/jobs/new/run", "* * * * *"),
         entry("schedule://acme/jobs/invalid/run", "invalid"),
     ]);
-    let persisted = actor
-        .store
-        .load_all(1)
-        .expect("read durable definitions")
-        .schedules;
+    let persisted = actor.store.load_all(1).expect("read durable definitions");
 
     // Assert
     assert!(rejected.is_err());

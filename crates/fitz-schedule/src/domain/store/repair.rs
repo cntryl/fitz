@@ -5,7 +5,7 @@
 //! removes it with `fitz repair-schedules`.
 
 use super::model::{
-    DamagedDefinition, LoadedSchedules, SchedulePersistenceError, ScheduleStore, BODY_PREFIX,
+    DamagedDefinition, PersistedSchedule, SchedulePersistenceError, ScheduleStore, BODY_PREFIX,
     DEFINITION_PREFIX,
 };
 use crate::domain::route_grammar::parse_concrete_schedule_route;
@@ -20,7 +20,7 @@ impl ScheduleStore {
     /// Returns an error when stored schedule rows cannot be read or decoded
     /// for the current family, or when a definition has no body. Only the
     /// current row generation is read; no other layout is migrated.
-    pub fn load_all(&self, cf_id: u64) -> Result<LoadedSchedules, SchedulePersistenceError> {
+    pub fn load_all(&self, cf_id: u64) -> Result<Vec<PersistedSchedule>, SchedulePersistenceError> {
         let (loaded, damaged) = self.load_and_find_damage(cf_id)?;
         let Some(first) = damaged.first() else {
             return Ok(loaded);
@@ -77,7 +77,29 @@ impl ScheduleStore {
     ) -> Result<(), SchedulePersistenceError> {
         let route = parse_concrete_schedule_route(route)?;
         let key = Self::encode_route_key(&route, BODY_PREFIX);
-        self.delete_obsolete_due_keys(cf_id, &[key], WritePolicy::Sync)
+        self.delete_row_for_tests(cf_id, key, WritePolicy::Sync)
+    }
+
+    /// # Errors
+    ///
+    /// Returns an error when the delete fails.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn delete_row_for_tests(
+        &self,
+        cf_id: u64,
+        key: Vec<u8>,
+        write_policy: WritePolicy,
+    ) -> Result<(), SchedulePersistenceError> {
+        let mut txn = self
+            .db
+            .begin_tx(
+                Self::u64_to_u32_saturating(cf_id)?,
+                cntryl_midge::TransactionMode::ReadWrite,
+            )
+            .map_err(|error| SchedulePersistenceError::midge("begin_tx failed", error))?;
+        txn.delete(key)
+            .map_err(|error| SchedulePersistenceError::midge("delete row failed", error))?;
+        self.commit_or_inject(txn, write_policy)
     }
 }
 
@@ -121,7 +143,7 @@ impl ScheduleRepair {
     pub fn inspect(&self, family: RouteFamily) -> Result<DefinitionReport, String> {
         let (loaded, damaged) = self.store.load_and_find_damage(family.as_u64())?;
         Ok(DefinitionReport {
-            complete: loaded.schedules.len(),
+            complete: loaded.len(),
             damaged,
         })
     }

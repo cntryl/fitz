@@ -2,9 +2,8 @@ use super::{
     CompactAreaPageRecord, CompactAreaPageValue, CompactGlobalPageRecord, CompactGlobalPageValue,
     CompactRealmPageRecord, CompactRealmPageValue, CompactResourcePageRecord,
     CompactResourcePageValue, PostingEntry, PostingPageValue, COMPACT_AREA_PAGE_VALUE_V2_MARKER,
-    COMPACT_GLOBAL_PAGE_VALUE_V1_MARKER, COMPACT_GLOBAL_PAGE_VALUE_V2_MARKER,
-    COMPACT_REALM_PAGE_VALUE_V2_MARKER, COMPACT_RESOURCE_PAGE_VALUE_V1_MARKER,
-    OPTIONAL_BYTES_ABSENT, OPTIONAL_OFFSET_ABSENT,
+    COMPACT_GLOBAL_PAGE_VALUE_V2_MARKER, COMPACT_REALM_PAGE_VALUE_V2_MARKER,
+    COMPACT_RESOURCE_PAGE_VALUE_V1_MARKER, OPTIONAL_BYTES_ABSENT, OPTIONAL_OFFSET_ABSENT,
 };
 use bytes::Bytes;
 use lz4_flex::block::{compress_prepend_size, decompress_size_prepended};
@@ -497,19 +496,12 @@ impl CompactGlobalPageValue {
     /// Panics only if fixed-width slices fail conversion after their lengths
     /// have been validated.
     pub fn try_decode(bytes: &[u8]) -> Result<Self, String> {
-        let decompressed;
-        let bytes = if bytes.starts_with(&COMPACT_GLOBAL_PAGE_VALUE_V1_MARKER) {
-            bytes
-                .get(2..)
-                .ok_or_else(|| "decode compact global page value: invalid header".to_string())?
-        } else if bytes.starts_with(&COMPACT_GLOBAL_PAGE_VALUE_V2_MARKER) {
-            decompressed = decompress_size_prepended(bytes.get(2..).unwrap_or_default())
-                .map_err(|error| format!("decode compact global page value: {error}"))?;
-            decompressed.as_slice()
-        } else {
-            return Err("decode compact global page value: invalid header".to_string());
-        };
-        decode_page_payload(bytes, "decode compact global page value")
+        let compressed = bytes
+            .strip_prefix(&COMPACT_GLOBAL_PAGE_VALUE_V2_MARKER)
+            .ok_or_else(|| "decode compact global page value: invalid header".to_string())?;
+        let payload = decompress_size_prepended(compressed)
+            .map_err(|error| format!("decode compact global page value: {error}"))?;
+        decode_page_payload(&payload, "decode compact global page value")
             .map(|records| Self { records })
     }
 }

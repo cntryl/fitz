@@ -101,7 +101,7 @@ fn should_cancel_the_durable_definition_after_an_unknown_create_outcome() {
 
     // Act
     let cancelled = harness.cancel();
-    let durable = harness.store.load_all(1).expect("load").schedules;
+    let durable = harness.store.load_all(1).expect("load");
 
     // Assert
     assert_eq!(created, Err(ScheduleFailureCategory::Backend.code()));
@@ -123,7 +123,7 @@ fn should_store_the_confirmed_payload_after_an_unknown_replacement_outcome() {
 
     // Act
     let restored = harness.create_with_payload(b"A");
-    let durable = harness.store.load_all(1).expect("load").schedules;
+    let durable = harness.store.load_all(1).expect("load");
 
     // Assert
     assert_eq!(restored, Ok(()));

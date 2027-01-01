@@ -646,21 +646,15 @@ fn should_compress_repeated_global_page_routes() {
         })
         .collect();
     let page = CompactGlobalPageValue { records };
-    let legacy_route_bytes = 64 * (12 + realm.len() + area.len() + resource.len());
+    let uncompressed_route_bytes = 64 * (12 + realm.len() + area.len() + resource.len());
 
     // Act
     let encoded = page.encode();
     let decoded = CompactGlobalPageValue::try_decode(&encoded).expect("decode compressed page");
-    let mut legacy = COMPACT_GLOBAL_PAGE_VALUE_V1_MARKER.to_vec();
-    legacy.extend_from_slice(
-        &lz4_flex::block::decompress_size_prepended(&encoded[2..]).expect("recover legacy payload"),
-    );
-    let legacy_decoded = CompactGlobalPageValue::try_decode(&legacy).expect("decode legacy page");
 
     // Assert
-    assert!(encoded.len() < legacy_route_bytes);
+    assert!(encoded.len() < uncompressed_route_bytes);
     assert_eq!(decoded.records.len(), 64);
-    assert_eq!(legacy_decoded.records.len(), 64);
     assert_eq!(decoded.records[63].resource.as_ref(), resource.as_ref());
 }
 
