@@ -49,4 +49,5 @@ multiple-versions = "allow"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []
+# Until Midge 0.12.2 is released. Cargo.lock pins the commit.
+allow-git = ["https://github.com/cntryl/midge"]

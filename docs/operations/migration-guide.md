@@ -7,8 +7,8 @@ your deployment using the [configuration migration table](../user-guides/vars.md
 
 ## Midge 0.12.1 needs new storage (breaking)
 
-The release after Fitz 0.6.1 uses Midge 0.12.1, which opens only database
-FORMAT 12. It refuses a database, cache or backup of an earlier version with
+The release after Fitz 0.6.1 uses a Midge version after 0.12.1, which opens only
+database FORMAT 12. It refuses a database, cache or backup of an earlier version with
 `Compatibility error` and does not change it. There is no migration and no
 rollback of a FORMAT 12 database to an older broker.
 
@@ -21,6 +21,13 @@ rollback of a FORMAT 12 database to an older broker.
   since the switch stays in the new storage.
 - **Buffered cloud commits** now wait for the sync of the local log, so the
   speed of the cache disk affects them.
+- **Buffered local commits** no longer wait while the log is synced. A crash
+  before that sync completes can also lose up to 4 MiB of the writes that came
+  after it started, plus the transaction that crosses the limit. Sync commits
+  are not affected.
+- **Backups during a cloud handoff** can fail with `Fenced`, because the new
+  broker deletes log and table files that it no longer needs. Run the backup
+  again from the new broker.
 
 See the [Midge migration guide](https://github.com/cntryl/midge/blob/v0.12.1/docs/operations/migration-guide.md#0120-hard-break).
 

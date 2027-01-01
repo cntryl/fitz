@@ -204,6 +204,9 @@ between 0.11.x and 0.12.1 databases are unsupported. The encoding of Fitz rows
 does not change. See the
 [migration guide](../operations/migration-guide.md#midge-0121-needs-new-storage-breaking).
 
+Fitz builds against a commit of Midge `main` after 0.12.1 until 0.12.2 is
+released. That commit also uses FORMAT 12.
+
 ## Midge 0.11.4
 
 The update from `cntryl-midge` 0.11.3 to 0.11.4 keeps database FORMAT 9 and the
