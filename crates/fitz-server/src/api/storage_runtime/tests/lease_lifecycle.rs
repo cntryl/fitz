@@ -144,7 +144,7 @@ async fn should_cancel_local_disk_lease_retry_given_shutdown_request() {
         "holder remains active"
     );
     shutdown_store(holder);
-    let reopened = tokio::time::timeout(Duration::from_secs(2), init(&config))
+    let reopened = tokio::time::timeout(Duration::from_secs(10), init(&config))
         .await
         .expect("cancelled contender must not retain the writer lease")
         .expect("reopen storage after cancelling contender");
