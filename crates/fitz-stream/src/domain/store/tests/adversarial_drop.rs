@@ -74,12 +74,6 @@ fn should_preserve_drop_reader_fencing_after_a_stale_cold_layout_activation() {
 
     // Assert
     assert!(activation.is_ok(), "{activation:?}");
-    let transaction = store.db.read_tx(1);
-    let marker = transaction
-        .get(&encode_stream_layout_marker_key())
-        .unwrap()
-        .unwrap();
-    assert_eq!(marker.as_ref(), [0, 0xD5, 2]);
     assert_eq!(
         store
             .resource_drop_cutoff(1, "acme", "logs", "events")

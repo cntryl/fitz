@@ -15,10 +15,8 @@ Recovery behavior is designed to preserve committed durability state and reject 
 3. Initialize the configured storage backend, acquire the active Midge writer lease, and ensure all configured route-family column families exist. Before domain initialization, wait up to one shared 60-second budget for existing route-family column families to admit writes after replay; pressure guards remain enforced and timeout fails startup.
 4. Register storage-backed domains and synchronously validate or preload durable domain state before marking domains ready. Queue reads the header of every stored message to list its queues, and a header that it cannot read stops the start. It repairs nothing. Schedule preloads persisted schedule families and pending fire claims. KV and Stream attach storage-backed sinks. Notice, RPC, and Lease intentionally start with empty live state.
 
-Stream validates its layout and cursor state on startup. The first startup
-for a persisted row format scrubs retained rows and stores a versioned
-validation receipt for each family. Subsequent starts use the receipt and
-validate historical values when they are read. Operators using the embedded
+Stream validates its layout, cursor state and global ordering state on startup.
+Stored events are validated when they are read. Operators using the embedded
 runtime can run a full read-only check with
 `Runtime::scrub_stream_persisted_state`. A failed scrub identifies the family
 and row category. Storage-level integrity checks and writer fencing still
@@ -30,8 +28,7 @@ Domain startup scans stream their rows rather than collecting a whole shared
 column family. Recognized foreign realm/domain key ranges are skipped with a
 range seek, so a large KV payload history does not have to be materialized by
 Queue, Stream or Schedule initialization. Owned rows retain the same decoding
-and validation. Unrecognized keys and binary-leading legacy keys remain visible
-to validators; non-ASCII realm prefixes conservatively retain the full scan.
+and validation. Unrecognized keys remain visible to validators.
 
 `/targetz` is intentionally weaker than data-plane readiness. It can return `200` once the HTTP listener is usable and the process is not draining, even while storage or domain preload is still pending. It is only for a separate orchestration path; a customer-facing ALB target group must use `/healthz`. WebSocket upgrades and TCP sessions still reject data-plane traffic until the strict readiness gate passes.
 

@@ -1,6 +1,6 @@
 mod compact_page_values;
+mod counters_and_watermarks;
 mod keys_and_models;
-mod locators_and_staging;
 mod resource_area_realm_values;
 
 use keys_and_models::{
@@ -8,10 +8,12 @@ use keys_and_models::{
     AREA_VALUE_V2_MARKER, COMPACT_AREA_PAGE_VALUE_V2_MARKER, COMPACT_GLOBAL_PAGE_VALUE_V2_MARKER,
     COMPACT_REALM_PAGE_VALUE_V2_MARKER, COMPACT_RESOURCE_PAGE_VALUE_V1_MARKER,
     COMPRESSED_COMPACT_REALM_PAGE_VALUE_V2_MARKER, OPTIONAL_BYTES_ABSENT, OPTIONAL_OFFSET_ABSENT,
-    REALM_VALUE_V2_MARKER, RESOURCE_VALUE_V2_MARKER, STREAM_LAYOUT_DROP_MARKER,
-    STREAM_LAYOUT_MARKER_VALUE_V2_MARKER,
+    REALM_VALUE_V2_MARKER, RESOURCE_VALUE_V2_MARKER, STREAM_LAYOUT_MARKER_VALUE_V2_MARKER,
 };
 
+#[cfg(test)]
+pub use counters_and_watermarks::create_test_db;
+pub(crate) use counters_and_watermarks::decode_offset_counter_value;
 pub use keys_and_models::{
     decode_area_offset_from_key, decode_realm_offset_from_key, decode_resource_offset_from_key,
     encode_area_counter_key, encode_area_discriminator_key, encode_compact_area_page_key,
@@ -38,12 +40,7 @@ pub use keys_and_models::{
 pub(crate) use keys_and_models::{
     encode_compact_resource_fragment_key, AreaValue, RealmValue, ResourceValue,
 };
-#[cfg(test)]
-pub use locators_and_staging::create_test_db;
-pub(crate) use locators_and_staging::decode_offset_counter_value;
-pub use locators_and_staging::decode_staging_value;
 #[cfg(any(test, feature = "test-support"))]
-pub use locators_and_staging::{encode_staging_key, encode_staging_value};
 pub(crate) use resource_area_realm_values::InlineIndexValue;
 
 #[cfg(test)]

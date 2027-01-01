@@ -64,7 +64,7 @@ pub fn seek_name(
     let mut start = [base.as_slice(), lower.as_bytes()].concat();
     if parents.is_empty() {
         // Route names hold no control characters. Skip the internal empty
-        // realm and binary-leading legacy keys.
+        // realm.
         start = lower.as_bytes().max(b" ".as_slice()).to_vec();
     }
     for _ in 0..MAX_UNREADABLE_NAMES {

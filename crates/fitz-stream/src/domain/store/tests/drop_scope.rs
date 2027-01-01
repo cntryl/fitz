@@ -452,16 +452,6 @@ fn should_resume_deleted_payload_reclamation_after_an_engine_restart() {
             .unwrap(),
         0
     );
-    assert_eq!(
-        reopened
-            .db
-            .read_tx(1)
-            .get(&encode_stream_layout_marker_key())
-            .unwrap()
-            .unwrap()
-            .as_ref(),
-        [0, 0xD5, 2]
-    );
     let old = CompactGlobalPageValue::try_decode(
         &reopened
             .db

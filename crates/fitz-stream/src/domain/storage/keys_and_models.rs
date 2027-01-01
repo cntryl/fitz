@@ -15,8 +15,6 @@ pub enum KeyPrefix {
     Realm = 0x03,
     /// Watermark entry: `[RF][realm][area]`
     Watermark = 0x04,
-    /// Staging entry for active sessions: `[session_id][event_index]`
-    Staging = 0x05,
     /// Offset counter: `[RF][realm][area][resource]` - stores next offset independent of TTL
     OffsetCounter = 0x06,
     /// Realm watermark: `[RF][realm]` - stores realm-level watermark
@@ -49,13 +47,7 @@ pub enum KeyPrefix {
     DropReclamation = 0x18,
     /// Family-wide change counter for reconciling DROP outcomes.
     DropRevision = 0x19,
-    // --- LEGACY D3 PROTOTYPE PREFIXES; REJECTED BY PRODUCTION VALIDATION ---
-    /// Obsolete prototype canonical row. Production code must not write it.
-    CanonicalResource = 0x0B,
-    /// Obsolete prototype area locator. Production code must not write it.
-    AreaLocator = 0x0C,
-    /// Obsolete prototype realm locator. Production code must not write it.
-    RealmLocator = 0x0D,
+    // 0x05, 0x0B to 0x0D and 0x1A had other meanings. Do not use them again.
     // --- ACTIVE STORAGE CONTROL AND PROMOTION-FRONTIER PREFIXES ---
     /// Production Stream storage-layout marker for the route family.
     LayoutMarker = 0x0E,
@@ -78,10 +70,7 @@ pub enum KeyPrefix {
     GlobalAreaResourcePostingPage = 0xEF,
     /// D4 immutable large-payload blob, keyed by family-global offset.
     PayloadBlob = 0xF0,
-    /// Family-level receipt for the retained Stream row formats scrubbed at activation.
-    ValidationReceipt = 0x1A,
     /// Optional trace context of an event: `[RF][realm][area][resource][resource_offset]`.
-    /// Fitz 0.5.4 and older ignore this prefix.
     EventTraceContext = 0x1B,
     /// Synced upper bound of the global offsets given to Buffered commits.
     GlobalCeiling = 0x1C,
@@ -96,15 +85,11 @@ impl TryFrom<u8> for KeyPrefix {
             0x02 => Ok(Self::Area),
             0x03 => Ok(Self::Realm),
             0x04 => Ok(Self::Watermark),
-            0x05 => Ok(Self::Staging),
             0x06 => Ok(Self::OffsetCounter),
             0x07 => Ok(Self::RealmWatermark),
             0x08 => Ok(Self::ResourceMeta),
             0x09 => Ok(Self::AreaCounter),
             0x0A => Ok(Self::RealmCounter),
-            0x0B => Ok(Self::CanonicalResource),
-            0x0C => Ok(Self::AreaLocator),
-            0x0D => Ok(Self::RealmLocator),
             0x0E => Ok(Self::LayoutMarker),
             0x0F => Ok(Self::ResourceDiscriminator),
             0x10 => Ok(Self::AreaDiscriminator),
@@ -117,7 +102,6 @@ impl TryFrom<u8> for KeyPrefix {
             0x17 => Ok(Self::DropCutoff),
             0x18 => Ok(Self::DropReclamation),
             0x19 => Ok(Self::DropRevision),
-            0x1A => Ok(Self::ValidationReceipt),
             0x1B => Ok(Self::EventTraceContext),
             0x1C => Ok(Self::GlobalCeiling),
             0xE4 => Ok(Self::CompactAreaPage),
@@ -710,10 +694,7 @@ pub(super) const AREA_VALUE_V2_MARKER: [u8; 2] = [0, 0xA1];
 pub(super) const REALM_VALUE_V2_MARKER: [u8; 2] = [0, 0xB1];
 pub(super) const COMPACT_REALM_PAGE_VALUE_V2_MARKER: [u8; 2] = [0, 0xB3];
 pub(super) const RESOURCE_VALUE_V2_MARKER: [u8; 2] = [0, 0x91];
-/// D4 is an intentional clean on-disk break. The public layout selection name
-/// remains stable, but the marker and layout id do not accept D3 stores.
 pub(super) const STREAM_LAYOUT_MARKER_VALUE_V2_MARKER: [u8; 2] = [0, 0xD4];
-pub(super) const STREAM_LAYOUT_DROP_MARKER: [u8; 2] = [0, 0xD5];
 pub(super) const COMPACT_AREA_PAGE_VALUE_V2_MARKER: [u8; 2] = [0, 0xE5];
 pub(super) const COMPRESSED_COMPACT_REALM_PAGE_VALUE_V2_MARKER: [u8; 2] = [0, 0xE9];
 pub(super) const COMPACT_RESOURCE_PAGE_VALUE_V1_MARKER: [u8; 2] = [0, 0xEA];

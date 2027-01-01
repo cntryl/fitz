@@ -388,9 +388,7 @@ Deferred dispatch checks the persisted resource cutoff before handing off a
 notification. Frames already handed to transport may race deletion. DROP
 does not enumerate per-resource deletion events. Clients reconcile through explicit
 reads. Snapshot export omits deleted history, and reset destinations may accept
-ordinary snapshot replay. The first DROP installs a persisted format marker
-that prevents an older broker from ignoring deletion cutoffs and exposing old
-history. Concurrent cold initialization must preserve that stronger marker.
+ordinary snapshot replay.
 
 Replay validates decoded fragments and checks blob integrity for examined
 records, including records excluded by a discriminator filter. It does not
@@ -705,7 +703,7 @@ Allowed complexity:
 - watermarks and offsets
 - retention and ordering rules
 - the D4 immutable-fragment promotion-frontier storage layout and explicit
-  export/replay or reset errors for D3 and unmarked Stream rows
+  reset errors for unmarked Stream rows
 
 Not allowed:
 

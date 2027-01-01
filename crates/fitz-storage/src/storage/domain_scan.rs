@@ -37,7 +37,7 @@ pub fn try_fold_scan<A>(
         })
 }
 
-/// Visit borrowed rows with the same range skips and legacy visibility as
+/// Visit borrowed rows with the same range skips as
 /// [`scan_domain_marker_rows`]. A skipped range resumes on the same snapshot.
 ///
 /// # Errors
@@ -116,8 +116,7 @@ pub fn visit_domain_marker_rows_from(
 
 /// Scan owned and unrecognized rows from one transaction snapshot.
 ///
-/// Unrecognized and legacy binary-leading rows remain visible for corruption
-/// validation. Foreign realm/domain ranges, including the empty internal
+/// Unrecognized rows remain visible for corruption validation. Foreign realm/domain ranges, including the empty internal
 /// realm used by Stream payload blobs, cost one row and a seek.
 ///
 /// # Errors
@@ -129,7 +128,7 @@ pub fn scan_domain_rows(
     scan_domain_marker_rows(transaction, domain, |_| true)
 }
 
-/// Scan selected owned row kinds while preserving unknown/legacy namespaces.
+/// Scan selected owned row kinds while preserving unknown namespaces.
 /// Non-selected owned kinds are skipped with a range seek.
 ///
 /// # Errors
@@ -168,15 +167,6 @@ fn skip_range(
     domain: DomainKeyspace,
     include_marker: &impl Fn(u8) -> bool,
 ) -> Option<Vec<u8>> {
-    // Legacy Stream keys begin with a raw control or high-byte marker. Their
-    // binary suffix can resemble a realm/domain prefix by coincidence. Keep
-    // them visible; non-ASCII realm prefixes conservatively use the full scan.
-    // A leading separator is the empty realm, not a legacy Stream marker.
-    // Stream uses it for family-scoped payload blobs and ordering metadata.
-    let first = *key.first()?;
-    if first != lexkey::LexKey::SEPARATOR && !first.is_ascii_graphic() {
-        return None;
-    }
     // Most visited rows belong to this domain. Parse their prefix once.
     if let Some(suffix) = strip_domain_prefix(key, domain) {
         return (!include_marker(*suffix.first()?))
@@ -198,7 +188,7 @@ fn skip_range(
             return Some(prefix_range_end(&key[..key.len() - suffix.len()]));
         }
     }
-    // Keep unknown/legacy keys visible to the owning validator. This helper
+    // Keep unknown keys visible to the owning validator. This helper
     // only skips keyspaces whose ownership is unambiguous.
     None
 }
@@ -490,10 +480,8 @@ mod tests {
         // Arrange
         let expected = vec![
             b"\0unknown\0row".to_vec(),
-            b"\x05\0st\0legacy".to_vec(),
             b"realm\0st\0".to_vec(),
             b"realm\0unknown\0row".to_vec(),
-            b"\xea\0st\0legacy".to_vec(),
         ];
         let engine = seeded_engine(&expected);
         let tx = engine.begin_tx(1, TransactionMode::ReadOnly).unwrap();
@@ -539,6 +527,26 @@ mod tests {
     }
 
     #[test]
+    fn should_skip_the_foreign_rows_of_a_realm_with_a_non_ascii_name() {
+        // Arrange
+        let owned = prefixed_key("été", DomainKeyspace::Queue, b"message");
+        let engine = seeded_engine(&[
+            prefixed_key("été", DomainKeyspace::Kv, b"row"),
+            owned.clone(),
+        ]);
+        let tx = engine.begin_tx(1, TransactionMode::ReadOnly).unwrap();
+
+        // Act
+        let actual = scan_domain_rows(&tx, DomainKeyspace::Queue)
+            .unwrap()
+            .map(|row| row.unwrap().0.to_vec())
+            .collect::<Vec<_>>();
+
+        // Assert
+        assert_eq!(actual, [owned]);
+    }
+
+    #[test]
     fn should_skip_foreign_family_scoped_stream_payloads() {
         // Arrange
         let expected = vec![prefixed_key("app", DomainKeyspace::Schedule, b"definition")];
@@ -577,12 +585,7 @@ mod tests {
     #[test]
     fn should_preserve_unrecognized_rows_for_validation() {
         // Arrange
-        let expected = vec![
-            b"\0unknown\0row".to_vec(),
-            b"\x05\0kv\0legacy".to_vec(),
-            b"realm\0unknown\0row".to_vec(),
-            b"\xea\0kv\0legacy".to_vec(),
-        ];
+        let expected = vec![b"\0unknown\0row".to_vec(), b"realm\0unknown\0row".to_vec()];
         let engine = seeded_engine(&expected);
         let tx = engine.begin_tx(1, TransactionMode::ReadOnly).unwrap();
 

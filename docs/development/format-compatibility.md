@@ -172,17 +172,10 @@ the older route-less page markers (`0xE4`, `0xB2`, and `0xE8`). The
 promotion-frontier layout generation marker advances to D4 (`[0, 0xD4, 2]`).
 All ordered planes use immutable fragments split at 64-offset boundaries;
 exact-resource appends no longer rewrite a mutable tail page.
-Activation rejects the D3 marker immediately with export/replay-or-reset
-guidance; it does not scan, hydrate, decode, or migrate D3 pages. Before
-upgrading a broker with existing
-Stream data, operators must export/replay the source events into a fresh store
-or intentionally clear and rebuild persisted Stream state. Rollback requires
-restoring the pre-upgrade store snapshot together with the old broker.
+Activation refuses any other marker, and Stream rows without a marker. Storage
+from before Midge FORMAT 12 cannot be opened at all, so Fitz does not look for
+older rows.
 
-The first successful [Stream DROP](../clients/spec/stream-drop.md) advances that
-family's marker from D4 to D5 (`[0, 0xD5, 2]`). This broker accepts both markers;
-older D4 brokers reject D5 because they cannot honor its deletion cutoffs.
-Rollback after DROP requires restoring the pre-DROP store with the older broker.
 Reclamation progress accepts the original 16-byte row and a 24-byte extension
 that persists a pending rescan without restarting an active sweep.
 A family-local eight-byte DROP revision commits with the deletion and lets
