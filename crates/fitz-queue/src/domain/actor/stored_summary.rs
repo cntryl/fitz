@@ -21,22 +21,22 @@ pub(super) fn earliest(current: &mut Option<u64>, candidate: u64) {
 
 impl StoredQueueSummary {
     /// Count one stored message header.
-    pub(crate) fn add_header(&mut self, header: &[u8], now_ms: u64) {
-        let Ok(record) = QueueActor::decode_record_header(header) else {
-            // Loading the queue reports the damage. Until then it has to stay
-            // reachable, or its other messages would be missed.
-            self.counts.ready += 1;
-            return;
-        };
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the header cannot be read. RESERVE could not get
+    /// past that message, so the broker must not start with it.
+    pub(crate) fn add_header(&mut self, header: &[u8], now_ms: u64) -> Result<(), String> {
+        let record = QueueActor::decode_record_header(header)?;
         if let Some(deadline) = record.retention_expires_at_ms {
             if deadline <= now_ms {
-                return;
+                return Ok(());
             }
             earliest(&mut self.due_at_ms, deadline);
         }
         if matches!(record.state, QueueState::Dlq) {
             self.counts.dead_letters += 1;
-            return;
+            return Ok(());
         }
         earliest(&mut self.oldest_waiting_at_ms, record.first_enqueued_at_ms);
         if record.visible_at_ms <= now_ms {
@@ -46,6 +46,7 @@ impl StoredQueueSummary {
             self.counts.delayed += 1;
             earliest(&mut self.due_at_ms, record.visible_at_ms);
         }
+        Ok(())
     }
 }
 

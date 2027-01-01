@@ -47,6 +47,9 @@ Storage syncs the log, and uploads it in cloud mode, in the background.
   and `FITZ_QUEUE_LOSS_WINDOW_MS`. The broker ignores them, except that the value
   `strict` stops the start, because it asks for more than the broker now does.
 - **Removed metric:** `fitz_queue_fast_flush_failures_total`. Remove alerts on it.
+- **No startup repair of Queue data:** the broker no longer removes messages
+  that an older one stored without their header or body after a crash. Empty the
+  queues before the upgrade if an older broker crashed.
 - **Embedding API:** `WritePolicy::BestEffort`, `CloudDurabilityMode`, and the
   `BootConfig` fields and methods for the removed settings are gone.
   `BootConfig::broker_write_policy` returns the policy of both domains.
@@ -191,10 +194,8 @@ now the broker dropped the value that came with an ENQUEUE or a Stream APPEND.
   contexts were stored. 0.5.4 ignores the additional rows and returns the
   messages and events without them. When 0.5.4 deletes a message, or drops a
   stream resource or area, these rows stay behind and take space until their TTL
-  ends, if they have one. After the next upgrade, the broker deletes leftover
-  Queue rows at startup. If storage refuses that, the broker logs a warning,
-  starts, and tries again at the next start. Leftover Stream rows stay until that
-  resource, area or realm is dropped again. They are never returned for another
+  ends, if they have one. Leftover Stream rows also go when that resource, area
+  or realm is dropped again. They are never returned for another message or
   event.
 
 See the [extension registry](../clients/spec/extension-registry.md#stored-trace-contexts)
