@@ -20,8 +20,12 @@ fn should_enqueue_when_l0_admission_closes_after_pressure_wait() {
     // Arrange
     let mut actor = actor();
     let next_id = actor.next_id;
-    QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::WriteStall(
-        "column family 1 has no free L0 slot (15/14)".into(),
+    QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::from(
+        cntryl_midge::WriteStall::new(
+            cntryl_midge::WriteStallReason::L0Slots,
+            "column family 1 has no free L0 slot (15/14)".into(),
+        )
+        .with_family(1),
     ));
 
     // Act
@@ -57,8 +61,12 @@ fn should_enqueue_batch_once_when_l0_admission_closes_after_pressure_wait() {
         (Bytes::from_static(b"ready"), None),
         (Bytes::from_static(b"delayed"), Some(60)),
     ];
-    QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::WriteStall(
-        "column family 1 has no free L0 slot (15/14)".into(),
+    QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::from(
+        cntryl_midge::WriteStall::new(
+            cntryl_midge::WriteStallReason::L0Slots,
+            "column family 1 has no free L0 slot (15/14)".into(),
+        )
+        .with_family(1),
     ));
 
     // Act
@@ -302,8 +310,12 @@ fn should_ack_when_l0_admission_closes_after_pressure_wait() {
     // Arrange
     let mut actor = actor();
     let (id, token) = send_and_reserve_single_message(&mut actor, "work");
-    QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::WriteStall(
-        "column family 1 has no free L0 slot (15/14)".into(),
+    QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::from(
+        cntryl_midge::WriteStall::new(
+            cntryl_midge::WriteStallReason::L0Slots,
+            "column family 1 has no free L0 slot (15/14)".into(),
+        )
+        .with_family(1),
     ));
 
     // Act
@@ -339,8 +351,12 @@ fn should_ack_batch_when_l0_admission_closes_after_pressure_wait() {
     let mut actor = actor();
     let first = send_and_reserve_single_message(&mut actor, "first");
     let second = send_and_reserve_single_message(&mut actor, "second");
-    QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::WriteStall(
-        "column family 1 has no free L0 slot (15/14)".into(),
+    QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::from(
+        cntryl_midge::WriteStall::new(
+            cntryl_midge::WriteStallReason::L0Slots,
+            "column family 1 has no free L0 slot (15/14)".into(),
+        )
+        .with_family(1),
     ));
 
     // Act
@@ -359,7 +375,8 @@ fn should_leave_unclassified_write_stall_terminal() {
     // Arrange
     let mut actor = actor();
     let (id, token) = send_and_reserve_single_message(&mut actor, "work");
-    QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::WriteStall(
+    QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::write_stall(
+        cntryl_midge::WriteStallReason::CloudWal,
         "post-write durability is stalled".into(),
     ));
 
@@ -395,8 +412,12 @@ fn should_leave_other_family_admission_rejection_terminal() {
     // Arrange
     let mut actor = actor();
     let (id, token) = send_and_reserve_single_message(&mut actor, "work");
-    QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::WriteStall(
-        "column family 2 has no free L0 slot (15/14)".into(),
+    QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::from(
+        cntryl_midge::WriteStall::new(
+            cntryl_midge::WriteStallReason::L0Slots,
+            "column family 2 has no free L0 slot (15/14)".into(),
+        )
+        .with_family(2),
     ));
 
     // Act
@@ -442,8 +463,12 @@ fn should_bound_repeated_ack_admission_rejections_to_one_budget() {
     // Act
     let result = actor.commit_ack_with_admission_budget(Duration::from_millis(30), |txn| {
         attempts += 1;
-        QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::WriteStall(
-            "column family 1 has no free L0 slot (15/14)".into(),
+        QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::from(
+            cntryl_midge::WriteStall::new(
+                cntryl_midge::WriteStallReason::L0Slots,
+                "column family 1 has no free L0 slot (15/14)".into(),
+            )
+            .with_family(1),
         ));
         txn.delete(actor.cached_header_key(id))
             .map_err(|error| error.to_string())

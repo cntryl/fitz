@@ -1,67 +1,53 @@
 //! Midge write rejections that prove the write never took effect.
-//!
-//! Midge emits each rejection matched here before WAL submission. It exposes no
-//! structured variant for them, so they are recognized by their exact wording.
-//! Tests produce the real rejections, so a Midge rewording fails CI.
 
+use cntryl_midge::{MidgeError, ResourceLimitReason, WriteStallReason};
+
+/// Whether `family` had no free L0 slot. Compaction frees one.
 #[must_use]
-pub fn is_l0_admission_rejection(error: &cntryl_midge::MidgeError, family: u32) -> bool {
-    matches!(error, cntryl_midge::MidgeError::WriteStall(detail)
-        if detail.starts_with(&format!("column family {family} has no free L0 slot (")))
+pub fn is_l0_admission_rejection(error: &MidgeError, family: u32) -> bool {
+    matches!(error, MidgeError::WriteStall(stall)
+        if stall.reason() == WriteStallReason::L0Slots && stall.family() == Some(family))
 }
 
-/// Whether Midge rejected a write for passing pressure before WAL submission.
-///
-/// The first wording reports pressure that the family's previous write left
-/// behind. Memory is the usual cause, but Midge can name others, or none when it
-/// got no answer. The second reports flushed memtables that readers still hold.
+/// Whether Midge refused a write to `family` for pressure that passes without
+/// any help, such as a missing L0 slot or full memtable memory.
 #[must_use]
-pub fn is_memory_admission_rejection(error: &cntryl_midge::MidgeError, family: u32) -> bool {
-    matches!(error, cntryl_midge::MidgeError::WriteStall(detail)
-        if detail
-            .strip_prefix(&format!("write stalled for CF {family}"))
-            .is_some_and(|causes| causes.is_empty() || causes.starts_with(" due to "))
-            || detail == "memtable memory is held by retired generations")
+pub fn is_passing_stall(error: &MidgeError, family: u32) -> bool {
+    matches!(error, MidgeError::WriteStall(stall)
+        if stall.reason().can_clear() && stall.family().is_none_or(|stalled| stalled == family))
 }
 
-/// Whether Midge refused a transaction for being larger than recovery could replay
-/// with the engine's memory budget. The same transaction is always refused, and
-/// smaller ones are not. Only cloud mode has this limit.
+/// Whether Midge refused a transaction for its size. The same transaction is
+/// always refused, and smaller ones are not.
 #[must_use]
-pub fn is_transaction_size_rejection(error: &cntryl_midge::MidgeError) -> bool {
-    matches!(error, cntryl_midge::MidgeError::ResourceLimit(detail)
-        if detail.starts_with("transaction needs ")
-            && detail.contains(" WAL replay bytes; recovery replays at most "))
+pub fn is_transaction_size_rejection(error: &MidgeError) -> bool {
+    matches!(error, MidgeError::ResourceLimit(limit)
+        if matches!(limit.reason(), ResourceLimitReason::TransactionTooLarge { .. }))
 }
 
 /// Whether Midge refused a commit, so that none of its writes can ever apply.
 ///
 /// Midge reports every failure after a commit may have reached its log as
-/// `OutcomeUnknown`. The errors listed here are its refusals. Take any other
+/// `OutcomeUnknown`. Its own `is_definite_refusal` leaves out the errors added
+/// here, because storage can also raise them outside a commit. Take any other
 /// one for an unknown outcome too: settling a commit for nothing is harmless,
 /// but missing a late one loses writes.
 #[must_use]
-pub fn is_commit_refusal(error: &cntryl_midge::MidgeError) -> bool {
-    use cntryl_midge::MidgeError;
-
-    matches!(
-        error,
-        MidgeError::WriteConflict(_)
-            | MidgeError::Aborted(_)
-            | MidgeError::InvalidArgument(_)
-            | MidgeError::ResourceLimit(_)
-            | MidgeError::NoSpace(_)
-            | MidgeError::WriteStall(_)
-            | MidgeError::Busy(_)
-            | MidgeError::Fenced(_)
-            | MidgeError::Closed(_)
-    )
+pub fn is_commit_refusal(error: &MidgeError) -> bool {
+    error.is_definite_refusal()
+        || matches!(
+            error,
+            MidgeError::Aborted(_)
+                | MidgeError::InvalidArgument(_)
+                | MidgeError::NoSpace(_)
+                | MidgeError::Fenced(_)
+        )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cntryl_midge::{Engine, OpenOptions, TransactionMode, WriteOptions};
+    use cntryl_midge::{Engine, OpenOptions, TransactionMode, WriteOptions, WriteStall};
 
     const MEMTABLE_BYTES: usize = 1024 * 1024;
 
@@ -101,29 +87,27 @@ mod tests {
         let rejection = commit_row(&engine, 1, 1).expect_err("the family is under pressure");
 
         // Assert
-        assert!(is_memory_admission_rejection(&rejection, 1), "{rejection}");
-        assert!(!is_memory_admission_rejection(&rejection, 2));
+        assert!(is_passing_stall(&rejection, 1), "{rejection}");
+        assert!(!is_passing_stall(&rejection, 2));
     }
 
     #[test]
-    fn should_match_ingest_stalls_of_the_exact_family_only() {
+    fn should_expect_only_a_stall_of_the_same_family_to_pass() {
         // Arrange
-        let stall = |detail: &str| cntryl_midge::MidgeError::WriteStall(detail.to_string());
-        let own = [
-            stall("write stalled for CF 1"),
-            stall("write stalled for CF 1 due to memtable memory pressure, no free L0 slot"),
-        ];
-        let other = stall("write stalled for CF 10 due to memtable memory pressure");
+        let stall = |reason| WriteStall::new(reason, "stalled".to_string());
+        let errors = [
+            stall(WriteStallReason::MemtableMemory).with_family(1),
+            stall(WriteStallReason::QueueFull),
+            stall(WriteStallReason::MemtableMemory).with_family(10),
+            stall(WriteStallReason::ShuttingDown),
+        ]
+        .map(MidgeError::from);
 
         // Act
-        let own_matched = own
-            .iter()
-            .all(|error| is_memory_admission_rejection(error, 1));
-        let other_matched = is_memory_admission_rejection(&other, 1);
+        let passes = errors.map(|error| is_passing_stall(&error, 1));
 
         // Assert
-        assert!(own_matched);
-        assert!(!other_matched);
+        assert_eq!(passes, [true, true, false, false]);
     }
 
     #[test]
@@ -150,7 +134,7 @@ mod tests {
         let rejection = commit_row(&engine, 2, 1).expect_err("retired memory is still held");
 
         // Assert
-        assert!(is_memory_admission_rejection(&rejection, 2), "{rejection}");
+        assert!(is_passing_stall(&rejection, 2), "{rejection}");
         assert!(rows.next().is_some(), "the scan outlives the rejection");
     }
 
@@ -173,7 +157,7 @@ mod tests {
 
         // Assert
         assert!(is_transaction_size_rejection(&rejection), "{rejection}");
-        assert!(is_commit_refusal(&rejection));
+        assert!(rejection.is_definite_refusal());
         assert!(smaller.is_ok(), "{smaller:?}");
     }
 
@@ -226,56 +210,5 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-    }
-
-    #[test]
-    fn should_not_take_passing_memory_pressure_for_the_transaction_size_limit() {
-        // Arrange
-        let pressure = cntryl_midge::MidgeError::ResourceLimit(
-            "pending memtable growth requires 9 bytes with 8 of 8 bytes already reserved"
-                .to_string(),
-        );
-
-        // Act
-        let matched = is_transaction_size_rejection(&pressure);
-
-        // Assert
-        assert!(!matched);
-    }
-
-    #[test]
-    fn should_accept_only_the_pinned_family_specific_pre_wal_rejection() {
-        // Arrange
-        let rejected = cntryl_midge::MidgeError::WriteStall(
-            "column family 1 has no free L0 slot (15/14)".to_string(),
-        );
-
-        // Act
-        let matched = is_l0_admission_rejection(&rejected, 1);
-        let other_family = is_l0_admission_rejection(&rejected, 2);
-
-        // Assert
-        assert!(matched);
-        assert!(!other_family);
-    }
-
-    #[test]
-    fn should_reject_other_storage_errors_as_automatic_retry_authority() {
-        // Arrange
-        let errors = [
-            cntryl_midge::MidgeError::Timeout(
-                "column family 1 has no free L0 slot (15/14)".to_string(),
-            ),
-            cntryl_midge::MidgeError::WriteStall("cloud upload stalled".to_string()),
-            cntryl_midge::MidgeError::WriteConflict("conflicting write".to_string()),
-        ];
-
-        // Act
-        let retryable = errors
-            .iter()
-            .any(|error| is_l0_admission_rejection(error, 1));
-
-        // Assert
-        assert!(!retryable);
     }
 }

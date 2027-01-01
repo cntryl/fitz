@@ -95,11 +95,7 @@ impl QueueStoreError {
         self.unsettled
     }
 
-    /// Matches Midge's pre-WAL `WriteStall` rejection for a missing L0 slot.
-    ///
-    /// Midge exposes no structured variant or constant for this rejection, so
-    /// this matches its message. `should_classify_real_midge_l0_rejection_as_retryable_admission`
-    /// produces the real rejection, so a Midge rewording fails CI.
+    /// Whether the family had no free L0 slot. Storage applied nothing.
     pub(super) fn is_l0_admission_rejection(&self, family: u32) -> bool {
         self.midge_error.as_ref().is_some_and(|error| {
             fitz_storage::storage::write_admission::is_l0_admission_rejection(error, family)

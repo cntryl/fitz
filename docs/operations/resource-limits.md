@@ -104,8 +104,8 @@ The connection limit of 64 requests in flight counts a BEGIN until the
 broker answers it. The transaction can stay open after that. KV has no
 separate count limit per session for open transactions. A session can keep
 several readers on one resource and one writer on each of several resources.
-Each open transaction can hold a snapshot that keeps storage memory in use
-across route families. Commit or roll back transactions promptly.
+Each open transaction holds a snapshot. It can keep old versions of rows
+in storage. Commit or roll back transactions promptly.
 
 Every 250 milliseconds, each family checks for transactions that have reached
 the [idle limit](../user-guides/vars.md). One pass rolls back at most 256

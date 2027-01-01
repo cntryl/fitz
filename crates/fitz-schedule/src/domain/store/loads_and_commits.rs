@@ -293,7 +293,8 @@ impl ScheduleStore {
 
     #[cfg(test)]
     pub fn stall_next_commit_for_tests(&self) {
-        self.refuse_next_commit_for_tests(cntryl_midge::MidgeError::WriteStall(
+        self.refuse_next_commit_for_tests(cntryl_midge::MidgeError::write_stall(
+            cntryl_midge::WriteStallReason::QueueFull,
             "runtime request queue is full".to_string(),
         ));
     }

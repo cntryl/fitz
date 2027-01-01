@@ -120,7 +120,10 @@ impl Harness {
     /// Storage has no room for the next scan as one transaction, and then fails
     /// the second one of the smaller transactions.
     fn fail_second_part_of_next_scan(&self) {
-        let no_room = cntryl_midge::MidgeError::ResourceLimit("no memory for it".to_string());
+        let no_room = cntryl_midge::MidgeError::resource_limit(
+            cntryl_midge::ResourceLimitReason::Memory,
+            "no memory for it".to_string(),
+        );
         self.store.refuse_next_commit_for_tests(no_room);
         self.store.fail_commit_after_for_tests(2);
     }
@@ -131,7 +134,8 @@ impl Harness {
         let too_large = "transaction needs 9 WAL replay bytes; recovery replays at most 8 bytes \
                          with the configured memory budget";
         self.store
-            .refuse_next_commit_for_tests(cntryl_midge::MidgeError::ResourceLimit(
+            .refuse_next_commit_for_tests(cntryl_midge::MidgeError::resource_limit(
+                cntryl_midge::ResourceLimitReason::TransactionTooLarge { bytes: 9, limit: 8 },
                 too_large.to_string(),
             ));
     }

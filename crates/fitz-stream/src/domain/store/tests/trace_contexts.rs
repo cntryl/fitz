@@ -330,7 +330,10 @@ fn should_keep_trace_contexts_when_only_the_group_is_too_large() {
         drop_fence: fence(&store, resource),
     });
     let refusal = "transaction needs 9 WAL replay bytes; recovery replays at most 8 bytes";
-    let refusal = cntryl_midge::MidgeError::ResourceLimit(refusal.to_string());
+    let refusal = cntryl_midge::MidgeError::resource_limit(
+        cntryl_midge::ResourceLimitReason::TransactionTooLarge { bytes: 9, limit: 8 },
+        refusal.to_string(),
+    );
     let _outcomes = inject_commit_outcomes([Some(refusal)]);
 
     // Act

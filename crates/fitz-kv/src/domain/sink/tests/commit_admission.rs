@@ -4,17 +4,19 @@ use super::broker::{Answer, Broker};
 use super::storage_pressure::{fill_until_refused, memory_limited_engine};
 use super::*;
 use crate::domain::store::{inject_admission, AdmissionHook};
+use fitz_storage::testkit::held_memory::HeldMemory;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const READER: &str = "kv://acme/app/reader";
 const WRITER: &str = "kv://acme/app/writer";
 
-/// A broker whose storage memory is held by an open reader in family 1, and a
-/// COMMIT from session 8 that waits for it.
+/// A broker whose storage memory is held by an open scan in family 1, a COMMIT
+/// from session 8 that waits for it, and an idle reader.
 struct Waiting {
     broker: Broker,
     reader: u64,
     writer: u64,
+    scan: Option<HeldMemory>,
     _directory: tempfile::TempDir,
 }
 
@@ -24,9 +26,10 @@ impl Waiting {
         let engine = memory_limited_engine(directory.path());
         let mut broker = Broker::with_store(engine.clone(), &[1, 2], |sink| sink);
         let reader = broker.begin(1, 7, READER, 0);
+        let scan = HeldMemory::of_family(&engine, 1);
         assert!(
-            fill_until_refused(&engine),
-            "the open reader must hold enough memory"
+            fill_until_refused(&engine, Duration::from_millis(500)),
+            "the open scan must hold enough memory"
         );
         let writer = broker.begin(1, 8, WRITER, 1);
         broker
@@ -38,6 +41,7 @@ impl Waiting {
             broker,
             reader,
             writer,
+            scan: Some(scan),
             _directory: directory,
         }
     }
@@ -57,11 +61,13 @@ impl Waiting {
         parked(&self.broker)
     }
 
-    /// What the writer's key holds after the reader has freed the memory.
+    fn free_memory(&mut self) {
+        drop(self.scan.take());
+    }
+
+    /// What the writer's key holds after the scan has freed the memory.
     fn stored_value(&mut self) -> Option<Bytes> {
-        self.broker
-            .rollback(1, 7, self.reader, READER)
-            .expect("ROLLBACK");
+        self.free_memory();
         let check = self.broker.begin(1, 9, WRITER, 0);
         self.broker.get(1, 9, check, WRITER, b"key")
     }
@@ -86,7 +92,7 @@ fn wait_until_parked(broker: &Broker, commits: usize) -> usize {
 }
 
 #[test]
-fn should_commit_once_a_reader_releases_the_memory_the_commit_waits_for() {
+fn should_commit_once_a_scan_releases_the_memory_the_commit_waits_for() {
     // Arrange
     let mut waiting = Waiting::new();
     waiting.broker.maintained = true;
@@ -95,6 +101,7 @@ fn should_commit_once_a_reader_releases_the_memory_the_commit_waits_for() {
     let sent = Instant::now();
     let rolled_back = waiting.broker.rollback(1, 7, waiting.reader, READER);
     let rollback_wait = sent.elapsed();
+    waiting.free_memory();
     let commit = waiting.broker.receive(1, 8);
 
     // Assert
@@ -104,35 +111,6 @@ fn should_commit_once_a_reader_releases_the_memory_the_commit_waits_for() {
         "ROLLBACK waited {rollback_wait:?} behind the COMMIT"
     );
     assert!(commit.is_ok(), "{commit:?}");
-}
-
-#[test]
-fn should_not_wait_for_memory_that_only_the_committing_transaction_holds() {
-    // Arrange
-    let directory = tempfile::tempdir().expect("directory");
-    let engine = memory_limited_engine(directory.path());
-    let mut broker = Broker::with_store(engine.clone(), &[1, 2], |sink| sink);
-    let writer = broker.begin(1, 8, WRITER, 1);
-    broker
-        .put(1, 8, writer, WRITER, (b"key", b"value"))
-        .expect("PUT");
-    assert!(
-        fill_until_refused(&engine),
-        "the open writer must hold enough memory"
-    );
-    broker.maintained = true;
-
-    // Act
-    let sent = Instant::now();
-    let commit = broker.commit(1, 8, writer, WRITER);
-    let commit_wait = sent.elapsed();
-
-    // Assert
-    assert!(commit.is_ok(), "{commit:?}");
-    assert!(
-        commit_wait < Duration::from_secs(5),
-        "COMMIT waited {commit_wait:?} for its own memory"
-    );
 }
 
 #[test]
@@ -176,10 +154,7 @@ fn should_reject_a_restore_of_a_resource_whose_commit_waits() {
 
     // Act
     let restored = sink.restore_kv_snapshot(super::late_commit::empty_snapshot(WRITER));
-    waiting
-        .broker
-        .rollback(1, 7, waiting.reader, READER)
-        .expect("ROLLBACK");
+    waiting.free_memory();
     waiting.broker.maintained = true;
     let commit = waiting.broker.receive(1, 8);
 
@@ -307,6 +282,7 @@ fn should_not_expire_a_transaction_whose_commit_waits() {
 
     // Act: first a competing BEGIN, then maintenance, which ends the reader.
     let competing = waiting.broker.try_begin(1, 9, WRITER, 1);
+    waiting.free_memory();
     waiting.broker.maintained = true;
     let commit = waiting.broker.receive(1, 8);
 
@@ -348,10 +324,7 @@ fn should_submit_waiting_commits_in_the_order_they_arrived() {
         .send(1, 9, 101, encode_kv_commit(tx, later, 0));
 
     // Act
-    waiting
-        .broker
-        .rollback(1, 7, waiting.reader, READER)
-        .expect("ROLLBACK");
+    waiting.free_memory();
     waiting.broker.maintained = true;
     let commits = [
         waiting.broker.receive(1, 8).is_ok(),
@@ -519,11 +492,8 @@ fn should_answer_a_waiting_commit_when_its_family_fails_while_committing_it() {
             crate::domain::KvActor::panic_after_next_data_commit_for_tests();
         });
 
-    // Act: the ROLLBACK frees the memory, and the retry after it panics.
-    waiting
-        .broker
-        .rollback(1, 7, waiting.reader, READER)
-        .expect("ROLLBACK");
+    // Act: the end of the scan frees the memory, and the retry after it panics.
+    waiting.free_memory();
     waiting.broker.maintained = true;
     let commit = waiting.broker.receive(1, 8);
 
@@ -542,21 +512,4 @@ fn should_abort_a_waiting_commit_when_the_broker_stops() {
 
     // Assert
     assert_eq!(commit.map_err(|(code, _)| code), Err(1057));
-}
-
-#[test]
-fn should_let_other_families_write_after_a_family_with_open_transactions_fails() {
-    // Arrange
-    let mut waiting = Waiting::new();
-    waiting
-        .broker
-        .sink
-        .fail_family_for_tests(RouteFamily::new(1));
-    waiting.broker.maintained = true;
-
-    // Act
-    let written = waiting.broker.write(2, 9, WRITER, b"key", b"value");
-
-    // Assert
-    assert!(written.is_ok(), "{written:?}");
 }

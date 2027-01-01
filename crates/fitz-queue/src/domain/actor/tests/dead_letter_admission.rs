@@ -20,8 +20,12 @@ pub(super) fn actor(clock: &MockClock, max_attempts: Option<u32>) -> QueueActor 
 
 /// Storage refuses the next write, and takes the same write afterwards.
 fn refuse_next_write() {
-    QueueStore::fail_next_commit_for_tests(MidgeError::WriteStall(
-        "column family 1 has no free L0 slot (15/14)".into(),
+    QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::from(
+        cntryl_midge::WriteStall::new(
+            cntryl_midge::WriteStallReason::L0Slots,
+            "column family 1 has no free L0 slot (15/14)".into(),
+        )
+        .with_family(1),
     ));
 }
 

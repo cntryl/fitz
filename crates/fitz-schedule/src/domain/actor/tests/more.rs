@@ -250,7 +250,7 @@ fn should_classify_schedule_write_stall_without_matching_debug_text() {
         if attempts == 1 {
             return Err(SchedulePersistenceError::midge(
                 "commit failed",
-                cntryl_midge::MidgeError::WriteStall("different detail".to_string()),
+                cntryl_midge::MidgeError::write_stall(cntryl_midge::WriteStallReason::Deferred, "different detail".to_string()),
             ));
         }
         Ok(())
