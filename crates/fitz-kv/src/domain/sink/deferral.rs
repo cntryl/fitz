@@ -46,8 +46,8 @@ impl Resources {
 
 impl KvFamilyRuntime<'_> {
     pub(super) fn run_or_defer(&mut self, command: KvDomainCommand) {
-        // Nothing waits without a commit that has not ended.
-        if self.core.cloud_commits.is_empty() {
+        // Nothing waits without a cloud commit that has not ended.
+        if !self.core.open_commits.has_cloud_commit() {
             return self.run(command);
         }
         match Self::resources_of(&command) {
@@ -72,10 +72,14 @@ impl KvFamilyRuntime<'_> {
     }
 
     fn must_wait(&self, resources: &Resources) -> bool {
-        let commits = &self.core.cloud_commits;
-        let behind_commit = resources.scopes().map_or(!commits.is_empty(), |scopes| {
-            scopes.iter().any(|scope| commits.overlap(scope))
-        });
+        let commits = &self.core.open_commits;
+        let behind_commit = resources
+            .scopes()
+            .map_or(commits.has_cloud_commit(), |scopes| {
+                scopes
+                    .iter()
+                    .any(|scope| commits.has_cloud_commit_in(scope))
+            });
         behind_commit
             || self
                 .core

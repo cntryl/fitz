@@ -8,20 +8,18 @@ use super::{KvError, TxMode};
 use fitz_storage::storage::domain_scan;
 use fitz_storage::utils::storage_key::DomainKeyspace;
 
-mod detached_writes;
 mod drop_scope;
 mod inventory_coordination;
 #[cfg(test)]
 mod late_writes;
 mod write_admission;
 
-pub(crate) use detached_writes::{DetachedWrites, MAX_DETACHED_BYTES};
-pub(crate) use write_admission::ADMISSION_PROBE;
+pub(crate) use write_admission::{SubmittedCommit, ADMISSION_PROBE};
 
 #[cfg(test)]
 pub(crate) use late_writes::LateWrites;
 #[cfg(test)]
-pub(crate) use write_admission::{inject_admission, AdmissionHook};
+pub(crate) use write_admission::inject_admission;
 
 #[cfg(test)]
 mod tests;
@@ -33,6 +31,8 @@ pub(crate) type CommitObserver = Arc<parking_lot::Mutex<Vec<cntryl_midge::WriteO
 pub(crate) struct KvStore {
     engine: fitz_storage::storage::FitzStorageEngine,
     inventory_gates: Arc<inventory_coordination::InventoryGates>,
+    /// Longest storage may take to answer a commit that it had room for.
+    answer_limit: std::time::Duration,
     #[cfg(test)]
     commit_observer: Option<CommitObserver>,
     #[cfg(test)]
@@ -47,8 +47,9 @@ pub(crate) struct KvTransaction {
     inner: cntryl_midge::Transaction,
     store: KvStore,
     family: u32,
-    written: detached_writes::WrittenKeys,
-    asserts_values: bool,
+    /// Whether storage has accepted a write.
+    #[cfg(test)]
+    has_writes: bool,
 }
 
 impl KvStore {
@@ -56,6 +57,7 @@ impl KvStore {
         Self {
             engine: fitz_storage::storage::FitzStorageEngine::new(engine),
             inventory_gates: Arc::default(),
+            answer_limit: write_admission::ANSWER_LIMIT,
             #[cfg(test)]
             commit_observer: None,
             #[cfg(test)]
@@ -64,6 +66,22 @@ impl KvStore {
             commit_gate: None,
             #[cfg(test)]
             late_writes: LateWrites::default(),
+        }
+    }
+
+    /// A way back to this store that does not keep the engine from shutting
+    /// down meanwhile. It fails once the engine is gone.
+    pub(crate) fn downgrade(&self) -> impl FnOnce() -> Option<Self> + Send + 'static {
+        let engine = self.engine.downgrade();
+        let inventory_gates = self.inventory_gates.clone();
+        let answer_limit = self.answer_limit;
+        move || {
+            let engine = engine.upgrade()?;
+            Some(Self {
+                inventory_gates,
+                answer_limit,
+                ..Self::new(engine)
+            })
         }
     }
 
@@ -79,10 +97,16 @@ impl KvStore {
         self
     }
 
-    /// Call `gate` on the thread that submits a commit, before it does.
+    /// Call `gate` on the thread that waits for a commit, before it does.
     #[cfg(test)]
     pub(crate) fn with_commit_gate(mut self, gate: Arc<dyn Fn() + Send + Sync>) -> Self {
         self.commit_gate = Some(gate);
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_answer_limit(mut self, limit: std::time::Duration) -> Self {
+        self.answer_limit = limit;
         self
     }
 
@@ -102,8 +126,8 @@ impl KvStore {
                 inner,
                 store: self.clone(),
                 family: column_family,
-                written: detached_writes::WrittenKeys::default(),
-                asserts_values: false,
+                #[cfg(test)]
+                has_writes: false,
             })
             .map_err(|error| Self::map_error(&error))
     }
@@ -181,9 +205,7 @@ impl KvTransaction {
     ) -> Result<(), KvError> {
         self.inner
             .assert_value(key, expected.map(<[u8]>::to_vec))
-            .map_err(|error| KvStore::map_error(&error))?;
-        self.asserts_values = true;
-        Ok(())
+            .map_err(|error| KvStore::map_error(&error))
     }
 
     pub(crate) fn get(&self, key: &[u8]) -> Result<Option<Bytes>, KvError> {
@@ -211,35 +233,33 @@ impl KvTransaction {
             .map_err(|error| KvStore::map_error(&error))
     }
 
-    // The three operations below remember a write only after storage has staged
-    // it. Midge stages each one entirely or not at all, even when moving earlier
-    // writes to disk fails, so a refused one must leave no trace here either.
+    #[cfg(test)]
+    fn note_write(&mut self, staged: &cntryl_midge::MidgeResult<()>) {
+        self.has_writes |= staged.is_ok();
+    }
+
+    // Midge stages each write below entirely or not at all, even when moving
+    // earlier ones to disk fails. A commit never contains a refused one.
 
     pub(crate) fn put(&mut self, key: Vec<u8>, value: Vec<u8>) -> Result<(), KvError> {
-        let (staged, value_len) = (key.clone(), value.len());
-        self.inner
-            .put(key, value, None)
-            .map_err(|error| KvStore::map_error(&error))?;
-        self.written.add_key(staged, value_len);
-        Ok(())
+        let staged = self.inner.put(key, value, None);
+        #[cfg(test)]
+        self.note_write(&staged);
+        staged.map_err(|error| KvStore::map_error(&error))
     }
 
     pub(crate) fn delete(&mut self, key: Vec<u8>) -> Result<(), KvError> {
-        let staged = key.clone();
-        self.inner
-            .delete(key)
-            .map_err(|error| KvStore::map_error(&error))?;
-        self.written.add_key(staged, 0);
-        Ok(())
+        let staged = self.inner.delete(key);
+        #[cfg(test)]
+        self.note_write(&staged);
+        staged.map_err(|error| KvStore::map_error(&error))
     }
 
     pub(crate) fn delete_range(&mut self, start: Vec<u8>, end: Vec<u8>) -> Result<(), KvError> {
-        let staged = (start.clone(), end.clone());
-        self.inner
-            .delete_range(start, end)
-            .map_err(|error| KvStore::map_error(&error))?;
-        self.written.add_range(staged);
-        Ok(())
+        let staged = self.inner.delete_range(start, end);
+        #[cfg(test)]
+        self.note_write(&staged);
+        staged.map_err(|error| KvStore::map_error(&error))
     }
 
     pub(crate) fn scan(

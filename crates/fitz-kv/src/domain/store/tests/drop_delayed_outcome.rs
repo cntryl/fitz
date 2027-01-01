@@ -45,7 +45,7 @@ fn return_before_drop_applies(store: &KvStore) {
         ))
     }));
     let result = store.drop_scope(&drop_scope(), WritePolicy::Sync);
-    assert!(matches!(result, Err(KvError::BackendError(_))));
+    assert!(matches!(result, Err(KvError::OutcomeUnknown(_))));
 }
 
 fn apply_delayed_drop(engine: &cntryl_midge::Engine) -> cntryl_midge::MidgeResult<()> {
