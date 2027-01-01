@@ -53,7 +53,7 @@ mod tests {
             let mut key = format!("{flush:04}").into_bytes();
             key.resize(KEY_BYTES, b'x');
             txn.put(key, vec![7; 16], None).expect("stage row");
-            txn.commit(WriteOptions::cloud_async()).expect("commit row");
+            txn.commit(WriteOptions::buffered()).expect("commit row");
             engine.flush_cf(&family).err()
         });
 

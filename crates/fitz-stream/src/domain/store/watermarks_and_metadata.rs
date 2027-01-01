@@ -44,7 +44,7 @@ impl StreamStore {
     }
 
     fn checkpoint_write_options(&self) -> cntryl_midge::WriteOptions {
-        if self.sync_write_options.is_sync() {
+        if self.strict_local() {
             self.buffered_write_options
         } else {
             self.sync_write_options
@@ -381,6 +381,7 @@ impl StreamStore {
             }
         }
         txn.commit(self.checkpoint_write_options())
+            .map(drop)
             .map_err(|e| format!("midge commit error: {e:?}"))
     }
 
@@ -511,6 +512,7 @@ impl StreamStore {
             }
         }
         txn.commit(self.checkpoint_write_options())
+            .map(drop)
             .map_err(|e| format!("midge commit error: {e:?}"))
     }
 

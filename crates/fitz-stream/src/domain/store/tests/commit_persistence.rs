@@ -8,13 +8,13 @@ fn should_acknowledge_cloud_wal_before_sync_stream_commit_returns_in_background_
     let options = cntryl_midge::OpenOptions::cloud_simulated(directory.path(), "stream", "commit")
         .build()
         .unwrap();
-    let shutdown_budget = options.runtime_response_timeout();
+    let shutdown_budget = options.operation_timeout();
     let engine = Arc::new(cntryl_midge::Engine::open(options).unwrap());
     engine.create_column_family("tenant_default").unwrap();
     let store = StreamDomainStorage::from(engine.clone()).into_store(
         StreamStorageLayout::PromotionFrontier,
-        WritePolicy::CloudAsync,
-        WritePolicy::CloudAsync,
+        WritePolicy::CloudBuffered,
+        WritePolicy::CloudBuffered,
         fitz_core::protocol::wire2::DEFAULT_MAX_MESSAGE_BYTES as usize,
     );
     store

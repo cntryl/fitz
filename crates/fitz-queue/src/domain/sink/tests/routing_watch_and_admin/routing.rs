@@ -65,7 +65,7 @@ pub(super) fn should_create_a_queue_sink_on_cloud_storage() {
         cntryl_midge::OpenOptions::cloud_simulated(tempdir.path(), "fitz-queue-sink", "background")
             .build()
             .expect("build cloud-simulated options");
-    let shutdown_budget = options.runtime_response_timeout();
+    let shutdown_budget = options.operation_timeout();
     let store = Arc::new(cntryl_midge::Engine::open(options).expect("open cloud-simulated engine"));
     store
         .create_column_family("tenant_default")

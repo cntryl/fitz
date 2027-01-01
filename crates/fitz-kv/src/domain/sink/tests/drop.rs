@@ -531,7 +531,7 @@ fn observed_drop_policy(persistence: u8, cloud: bool) -> (Bytes, Vec<cntryl_midg
     }
     .build()
     .unwrap();
-    let shutdown_budget = options.runtime_response_timeout();
+    let shutdown_budget = options.operation_timeout();
     let engine = Arc::new(cntryl_midge::Engine::open(options).unwrap());
     engine.create_column_family("cf_1").unwrap();
     engine.create_column_family("cf_2").unwrap();
@@ -545,7 +545,7 @@ fn observed_drop_policy(persistence: u8, cloud: bool) -> (Bytes, Vec<cntryl_midg
         &[RouteFamily::new(1), RouteFamily::new(2)],
     );
     if cloud {
-        sink = sink.with_write_policies(WritePolicy::CloudAsync, WritePolicy::CloudAsync);
+        sink = sink.with_write_policies(WritePolicy::CloudBuffered, WritePolicy::CloudBuffered);
     }
     let fixture = DropFixture { sink, engine };
     let response = fixture.drop_scope(1, 7, "kv://acme/*", persistence).payload;
@@ -576,18 +576,18 @@ fn should_use_synced_local_persistence_when_drop_selects_sync() {
     let (response, options) = observed_drop_policy(persistence, false);
     // Assert
     assert_eq!(response.as_ref(), &[0]);
-    assert_eq!(options, vec![cntryl_midge::WriteOptions::sync()]);
+    assert_eq!(options, vec![cntryl_midge::WriteOptions::strict()]);
 }
 
 #[test]
-fn should_use_cloud_async_persistence_when_drop_selects_buffered() {
+fn should_use_cloud_buffered_persistence_when_drop_selects_buffered() {
     // Arrange
     let persistence = 0;
     // Act
     let (response, options) = observed_drop_policy(persistence, true);
     // Assert
     assert_eq!(response.as_ref(), &[0]);
-    assert_eq!(options, vec![cntryl_midge::WriteOptions::cloud_async()]);
+    assert_eq!(options, vec![cntryl_midge::WriteOptions::buffered()]);
 }
 
 #[test]
@@ -598,5 +598,5 @@ fn should_keep_cloud_strict_persistence_when_drop_selects_sync_in_background_clo
     let (response, options) = observed_drop_policy(persistence, true);
     // Assert
     assert_eq!(response.as_ref(), &[0]);
-    assert_eq!(options, vec![cntryl_midge::WriteOptions::cloud_strict()]);
+    assert_eq!(options, vec![cntryl_midge::WriteOptions::strict()]);
 }

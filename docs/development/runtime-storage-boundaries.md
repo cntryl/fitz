@@ -23,7 +23,7 @@ and flag 1 is Sync. Missing, unknown, and trailing values are rejected. There
 is no default choice or begin-time policy stored on a KV transaction.
 
 The configured storage backend fixes the mapping: local commits use Buffered
-or Sync; cloud commits use CloudAsync or CloudStrict. Client COMMIT accepts only
+or Sync; cloud commits use CloudBuffered or CloudStrict. Client COMMIT accepts only
 these two choices, rather than the storage policies behind them.
 
 Conversion from the resolved Fitz policy to Midge `WriteOptions` lives in

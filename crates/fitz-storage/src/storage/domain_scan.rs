@@ -237,11 +237,7 @@ mod tests {
             unreachable!("the recovery scanner only scans")
         }
 
-        fn commit(self, _: WriteOptions) -> MidgeResult<()> {
-            unreachable!("the recovery scanner only scans")
-        }
-
-        fn commit_with_sequence(self, _: WriteOptions) -> MidgeResult<u64> {
+        fn commit(self, _: WriteOptions) -> MidgeResult<u64> {
             unreachable!("the recovery scanner only scans")
         }
 
@@ -309,7 +305,7 @@ mod tests {
         for key in keys {
             tx.put(key.clone(), b"value".to_vec(), None).unwrap();
         }
-        tx.commit(WriteOptions::sync()).unwrap();
+        tx.commit(WriteOptions::strict()).unwrap();
         engine
     }
 

@@ -11,7 +11,7 @@ fn should_map_inventory_write_policy_to_matching_local_or_cloud_class() {
     ];
     let cloud_policies = [
         fitz_storage::domains::WritePolicy::CloudBuffered,
-        fitz_storage::domains::WritePolicy::CloudAsync,
+        fitz_storage::domains::WritePolicy::CloudBuffered,
         fitz_storage::domains::WritePolicy::CloudStrict,
     ];
 
@@ -26,14 +26,13 @@ fn should_map_inventory_write_policy_to_matching_local_or_cloud_class() {
     );
     assert_eq!(
         cloud_inventory_policies,
-        [fitz_storage::domains::WritePolicy::CloudAsync; 3]
+        [fitz_storage::domains::WritePolicy::CloudBuffered; 3]
     );
 }
 
 #[test]
 fn should_persist_inventory_estimate_after_commit_in_cloud_mode() {
-    // Arrange: a cloud-backed engine only accepts cloud_async()/cloud_strict()
-    // commits; sync()/buffered() are rejected as local-only.
+    // Arrange
     let tempdir = tempfile::TempDir::new().expect("create cloud simulation directory");
     let store = Arc::new(
         cntryl_midge::Engine::open(
@@ -52,7 +51,7 @@ fn should_persist_inventory_estimate_after_commit_in_cloud_mode() {
         .expect("create route-family column family");
     let mut actor = KvActor::new(store.clone()).with_write_policies(
         fitz_storage::domains::WritePolicy::CloudStrict,
-        fitz_storage::domains::WritePolicy::CloudAsync,
+        fitz_storage::domains::WritePolicy::CloudBuffered,
     );
     let scope = KvResourceScope::new(RouteFamily::new(1), "test", "kv", "cloud-shared");
 

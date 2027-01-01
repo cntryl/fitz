@@ -31,7 +31,7 @@ fn should_reject_layout_activation_with_orphaned_deletion_state() {
             .unwrap();
         transaction.put(key, value, None).unwrap();
         transaction
-            .commit(cntryl_midge::WriteOptions::sync())
+            .commit(cntryl_midge::WriteOptions::strict())
             .unwrap();
 
         // Act

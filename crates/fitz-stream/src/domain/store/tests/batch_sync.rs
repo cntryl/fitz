@@ -70,7 +70,7 @@ fn should_leave_no_allocation_on_power_loss_before_the_batch_commit() {
     let device = fixture.device.clone();
     let _hook = inject_commit_hook(Box::new(move |txn, options| {
         *captured.lock() = Some(device.fork());
-        txn.commit(options)
+        txn.commit(options).map(drop)
     }));
 
     // Act
@@ -95,7 +95,10 @@ fn should_replay_the_synced_batch_after_power_loss_before_the_reply() {
     let captured = image.clone();
     let device = fixture.device.clone();
     let _hook = inject_commit_hook(Box::new(move |txn, options| {
-        assert!(options.is_sync());
+        assert_eq!(
+            durability(options),
+            durability(cntryl_midge::WriteOptions::strict())
+        );
         txn.commit(options)?;
         *captured.lock() = Some(device.fork());
         Ok(())
@@ -151,7 +154,7 @@ fn should_yield_a_tentative_batch_range_to_a_concurrent_durable_grant() {
             concurrent.reserve_global_range(1, 1).unwrap().first_offset,
             0
         );
-        txn.commit(options)
+        txn.commit(options).map(drop)
     }));
 
     // Act
@@ -180,7 +183,7 @@ fn should_fence_a_tentative_first_batch_when_its_empty_resource_is_dropped() {
         concurrent
             .drop_scope(&scope, StreamWriteMode::Sync)
             .unwrap();
-        txn.commit(options)
+        txn.commit(options).map(drop)
     }));
 
     // Act
@@ -216,10 +219,10 @@ fn should_fence_a_recreated_empty_stream_on_a_second_drop_during_a_batch_commit(
             concurrent
                 .drop_scope(&scope, StreamWriteMode::Sync)
                 .unwrap();
-            event.commit(options)
+            event.commit(options).map(drop)
         };
         if txn.get(&key)?.is_some() {
-            drop_before_event(txn, options)
+            drop_before_event(txn, options).map(drop)
         } else {
             // Allow a separate grant to release its coordinator before interleaving DROP.
             txn.commit(options)?;

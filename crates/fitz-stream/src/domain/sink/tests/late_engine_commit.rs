@@ -20,8 +20,8 @@ const PATIENCE: Duration = Duration::from_secs(30);
 fn engine(directory: &std::path::Path, disk: &SlowDisk) -> Arc<Engine> {
     let options = OpenOptions::local(directory)
         .filesystem_for_testing(Arc::new(disk.clone()))
-        .storage_io_timeout(STORAGE_LIMIT)
-        .runtime_response_timeout(ANSWER_LIMIT)
+        .storage_io_timeout_for_testing(STORAGE_LIMIT)
+        .runtime_response_timeout_for_testing(ANSWER_LIMIT)
         .build()
         .expect("options");
     let engine = Arc::new(Engine::open(options).expect("engine"));
@@ -50,7 +50,9 @@ fn delay_next_commit(context: &TestContext, engine: Arc<Engine>, disk: SlowDisk)
             std::thread::spawn(move || commit_other_work(&engine));
             disk.wait_for_append();
             // The engine adds a wait for room to its time for an answer.
-            transaction.commit(options.with_admission_timeout(Duration::ZERO))
+            transaction
+                .commit(options.with_admission_timeout(Duration::ZERO))
+                .map(drop)
         }));
     });
 }

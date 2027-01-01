@@ -89,8 +89,8 @@ enum Storage {
 
 impl Storage {
     fn memory() -> Self {
-        let options =
-            cntryl_midge::OpenOptions::in_memory().transaction_memory_pool_size(MEMORY_POOL);
+        let options = cntryl_midge::OpenOptions::in_memory()
+            .transaction_memory_pool_size_for_testing(MEMORY_POOL);
         Self::Memory(open(options))
     }
 
@@ -100,7 +100,7 @@ impl Storage {
         let device = CrashDevice::new();
         let options = cntryl_midge::OpenOptions::local(directory.path())
             .filesystem_for_testing(Arc::new(device.fs()))
-            .transaction_memory_pool_size(pool);
+            .transaction_memory_pool_size_for_testing(pool);
         Self::Disk {
             engine: open(options),
             device,

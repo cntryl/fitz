@@ -27,6 +27,11 @@ impl fitz_core::runtime::clock::Clock for TestStreamClock {
     }
 }
 
+/// The persistence that a commit asked for, without its wait for room.
+fn durability(options: cntryl_midge::WriteOptions) -> cntryl_midge::WriteOptions {
+    options.with_admission_timeout(std::time::Duration::ZERO)
+}
+
 fn drain_maintenance(store: &StreamStore, family: u64) -> StreamMaintenanceResult {
     let mut total = StreamMaintenanceResult::default();
     for _ in 0..128 {

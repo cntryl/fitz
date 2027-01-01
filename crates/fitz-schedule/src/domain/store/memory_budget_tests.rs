@@ -3,7 +3,7 @@
 use super::*;
 use crate::domain::protocol::ScheduleDeliveryMode;
 use bytes::Bytes;
-use cntryl_midge::{Engine, Goal, MemoryBudget, OpenOptions, WorkloadProfile};
+use cntryl_midge::{Engine, Goal, MemoryBudget, OpenOptions};
 use fitz_storage::domains::WritePolicy;
 use std::path::Path;
 use std::sync::Arc;
@@ -11,9 +11,8 @@ use std::sync::Arc;
 fn open(directory: &Path, budget_bytes: usize) -> Arc<Engine> {
     let options = OpenOptions::local(directory)
         .goal(Goal::Throughput)
-        .workload(WorkloadProfile::WriteHeavy)
         .memory_budget(MemoryBudget::Bytes(budget_bytes))
-        .background_compaction(false)
+        .background_compaction_for_testing(false)
         .build()
         .expect("build Midge options");
     Arc::new(Engine::open(options).expect("open Midge engine"))

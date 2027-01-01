@@ -95,8 +95,8 @@ impl StreamStorageWriteOptions {
     #[cfg(test)]
     pub fn cloud_background() -> Self {
         Self::new(
-            fitz_storage::domains::WritePolicy::CloudAsync,
-            fitz_storage::domains::WritePolicy::CloudAsync,
+            fitz_storage::domains::WritePolicy::CloudBuffered,
+            fitz_storage::domains::WritePolicy::CloudBuffered,
         )
     }
 
@@ -105,7 +105,7 @@ impl StreamStorageWriteOptions {
     pub fn cloud_strict() -> Self {
         Self::new(
             fitz_storage::domains::WritePolicy::CloudStrict,
-            fitz_storage::domains::WritePolicy::CloudAsync,
+            fitz_storage::domains::WritePolicy::CloudBuffered,
         )
     }
 

@@ -98,7 +98,7 @@ fn seed_kv_resource(store: &Arc<cntryl_midge::Engine>, resource: &str) {
         .begin_tx(1, cntryl_midge::TransactionMode::ReadWrite)
         .expect("begin");
     tx.put(key, vec![0], None).expect("put");
-    tx.commit(cntryl_midge::WriteOptions::sync())
+    tx.commit(cntryl_midge::WriteOptions::strict())
         .expect("commit");
 }
 

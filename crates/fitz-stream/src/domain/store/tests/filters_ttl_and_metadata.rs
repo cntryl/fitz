@@ -425,7 +425,7 @@ fn should_return_next_available_resource_record_given_trimmed_compact_resource_p
         "test", "events", "orders", 0,
     ))
     .expect("delete trimmed resource page");
-    txn.commit(cntryl_midge::WriteOptions::sync())
+    txn.commit(cntryl_midge::WriteOptions::strict())
         .expect("commit ttl trim simulation");
 
     // Act
@@ -473,7 +473,7 @@ fn should_peek_resource_given_missing_offset_counter_and_present_resource_meta()
         .expect("begin cleanup tx");
     txn.delete(encode_offset_counter_key("test", "events", "orders"))
         .expect("delete legacy offset counter");
-    txn.commit(cntryl_midge::WriteOptions::sync())
+    txn.commit(cntryl_midge::WriteOptions::strict())
         .expect("commit legacy offset counter removal");
 
     // Act
@@ -882,7 +882,7 @@ fn should_return_error_given_malformed_compact_realm_page_when_reading_realm() {
         None,
     )
     .expect("write malformed compact realm page");
-    txn.commit(cntryl_midge::WriteOptions::sync())
+    txn.commit(cntryl_midge::WriteOptions::strict())
         .expect("commit malformed compact realm page");
 
     // Act

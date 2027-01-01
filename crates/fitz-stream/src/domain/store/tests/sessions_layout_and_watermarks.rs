@@ -54,7 +54,7 @@ pub(super) fn write_layout_marker(
         None,
     )
     .expect("write layout marker");
-    txn.commit(cntryl_midge::WriteOptions::sync())
+    txn.commit(cntryl_midge::WriteOptions::strict())
         .expect("commit layout marker");
 }
 
@@ -99,7 +99,7 @@ pub(super) fn should_commit_stream_and_watermarks_with_background_cloud_write_op
     )
     .build()
     .expect("build cloud-simulated options");
-    let shutdown_budget = options.runtime_response_timeout();
+    let shutdown_budget = options.operation_timeout();
     let engine =
         Arc::new(cntryl_midge::Engine::open(options).expect("open cloud-simulated engine"));
     engine
@@ -109,9 +109,9 @@ pub(super) fn should_commit_stream_and_watermarks_with_background_cloud_write_op
         fitz_storage::storage::FitzStorageEngine::new(Arc::clone(&engine)),
         StreamStorageLayout::PromotionFrontier,
     )
-    .with_write_options(
-        cntryl_midge::WriteOptions::cloud_async(),
-        cntryl_midge::WriteOptions::cloud_async(),
+    .with_write_policies(
+        fitz_storage::domains::WritePolicy::CloudBuffered,
+        fitz_storage::domains::WritePolicy::CloudBuffered,
     );
     let events = single_event(b"cloud-event");
 
@@ -140,7 +140,7 @@ pub(super) fn should_commit_stream_and_watermarks_with_background_cloud_write_op
         "cloud realm-watermark commit failed: {realm_watermark:?}"
     );
     drop(store);
-    // CloudAsync shutdown publishes the active WAL and final checkpoint. Keep
+    // Cloud shutdown publishes the active WAL and final checkpoint. Keep
     // this functional write-policy test within the fixture's configured
     // enclosing runtime response budget rather than the local two-second one.
     fitz_storage::testkit::midge::shutdown_test_engine_with_timeout(engine, shutdown_budget);
@@ -591,7 +591,7 @@ pub(super) fn should_return_error_given_unmarked_stream_data_on_default_promotio
         None,
     )
     .expect("write unmarked stream metadata");
-    txn.commit(cntryl_midge::WriteOptions::sync())
+    txn.commit(cntryl_midge::WriteOptions::strict())
         .expect("commit unmarked stream metadata");
     let store = StreamStore::new(db);
 
@@ -612,7 +612,7 @@ fn should_reject_d3_layout_with_export_or_reset_guidance() {
         .expect("begin D3 marker transaction");
     txn.put(encode_stream_layout_marker_key(), vec![0, 0xD3, 1], None)
         .expect("write D3 marker");
-    txn.commit(cntryl_midge::WriteOptions::sync())
+    txn.commit(cntryl_midge::WriteOptions::strict())
         .expect("commit D3 marker");
     let store = StreamStore::new(db);
 
@@ -721,7 +721,7 @@ pub(super) fn should_fail_existing_family_validation_given_corrupt_stream_waterm
         None,
     )
     .expect("write corrupt watermark");
-    txn.commit(cntryl_midge::WriteOptions::sync())
+    txn.commit(cntryl_midge::WriteOptions::strict())
         .expect("commit corrupt watermark");
     let store = StreamStore::new(db);
 
@@ -889,7 +889,7 @@ pub(super) fn should_use_validation_receipt_on_normal_startup() {
         None,
     )
     .unwrap();
-    txn.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+    txn.commit(cntryl_midge::WriteOptions::strict()).unwrap();
     let reopened = StreamStore::new(db);
 
     // Act

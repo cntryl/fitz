@@ -17,8 +17,8 @@ const ANSWER_LIMIT: Duration = Duration::from_millis(2_500);
 fn engine(directory: &std::path::Path, disk: &SlowDisk) -> Arc<cntryl_midge::Engine> {
     let options = cntryl_midge::OpenOptions::local(directory)
         .filesystem_for_testing(Arc::new(disk.clone()))
-        .storage_io_timeout(STORAGE_LIMIT)
-        .runtime_response_timeout(ANSWER_LIMIT)
+        .storage_io_timeout_for_testing(STORAGE_LIMIT)
+        .runtime_response_timeout_for_testing(ANSWER_LIMIT)
         .build()
         .expect("options");
     let engine = Arc::new(cntryl_midge::Engine::open(options).expect("engine"));

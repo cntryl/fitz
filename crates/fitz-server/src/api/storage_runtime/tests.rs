@@ -1,6 +1,6 @@
 use super::*;
 use crate::boot::runtime::StorageMemtableConfig;
-use cntryl_midge::{Goal, MemoryBudget, TransactionMode, WorkloadProfile, WriteOptions};
+use cntryl_midge::{Goal, MemoryBudget, TransactionMode, WriteOptions};
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -197,7 +197,6 @@ fn should_apply_cloud_throughput_defaults_when_memtable_is_auto() {
 
     // Assert
     assert_eq!(tuned.goal(), Goal::Throughput);
-    assert_eq!(tuned.workload(), WorkloadProfile::WriteHeavy);
     assert!(tuned.memtable_size_limit() > 0);
     assert!(tuned.block_cache_size() > 0);
     assert!(
@@ -206,8 +205,6 @@ fn should_apply_cloud_throughput_defaults_when_memtable_is_auto() {
             + tuned.block_cache_size()
             <= memory_budget_bytes
     );
-    assert_eq!(tuned.wal_buffer_size(), 1024 * 1024);
-    assert_eq!(tuned.target_sst_size(), 512 * 1024 * 1024);
 }
 
 #[test]
@@ -281,8 +278,6 @@ fn should_avoid_a_cloud_memtable_flush_with_throughput_tuning() {
     )
     .expect("build tuned options");
 
-    assert_eq!(baseline_opts.wal_buffer_size(), 128 * 1024);
-    assert_eq!(tuned_opts.wal_buffer_size(), 1024 * 1024);
     // More than a memtable holds without tuning, less than one holds with it.
     let write_count = baseline_opts.memtable_size_limit() / burst_value.len() + 4;
     assert!(write_count * burst_value.len() < tuned_opts.memtable_size_limit());
@@ -490,7 +485,7 @@ fn flushes_after_cloud_burst(
         let key = format!("cloud-cost-key-{index:04}");
         tx.put(key.into_bytes(), value.to_vec(), None)
             .expect("write burst value");
-        tx.commit(WriteOptions::cloud_async())
+        tx.commit(WriteOptions::buffered())
             .expect("commit burst value");
     }
 
@@ -542,7 +537,7 @@ async fn recover_marker_from_sqrzl(
         cf.id(),
         b"marker",
         b"value",
-        WriteOptions::cloud_strict(),
+        WriteOptions::strict(),
     );
     store.flush_cf(&cf).expect("force cloud SST upload");
     shutdown_store(store);

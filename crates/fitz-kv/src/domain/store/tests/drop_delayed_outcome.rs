@@ -56,7 +56,7 @@ fn apply_delayed_drop(engine: &cntryl_midge::Engine) -> cntryl_midge::MidgeResul
             fitz_storage::utils::storage_key::prefix_range_end(&prefix),
         )?;
     }
-    tx.commit(cntryl_midge::WriteOptions::sync())
+    tx.commit(cntryl_midge::WriteOptions::strict()).map(drop)
 }
 
 fn assert_stale_refresh_is_rejected(initial_metadata: Option<bool>) {

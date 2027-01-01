@@ -19,8 +19,6 @@ rollback of a FORMAT 12 database to an older broker.
 - **Planned cloud handoff:** give each replacement a new, empty cache.
 - **Rollback:** keep the old storage and run the old broker on it. Data written
   since the switch stays in the new storage.
-- **Buffered cloud commits** now wait for the sync of the local log, so the
-  speed of the cache disk affects them.
 - **Buffered local commits** no longer wait while the log is synced. A crash
   before that sync completes can also lose up to 4 MiB of the writes that came
   after it started, plus the transaction that crosses the limit. Sync commits
@@ -908,7 +906,7 @@ BEGIN creates scope and transaction/isolation state without choosing persistence
 Call COMMIT with an explicit Buffered or Sync choice for each transaction. Do not
 silently commit a context-managed transaction on scope exit; explicitly commit
 inside the scope, or roll back unfinished work. Local choices map to Buffered/Sync;
-cloud choices map to CloudAsync/CloudStrict.
+cloud choices map to CloudBuffered/CloudStrict.
 
 Server implementation: [Fitz #471](https://github.com/cntryl/fitz/issues/471).
 Coordinated SDK updates: [.NET #54](https://github.com/cntryl/fitz-dotnet/issues/54),

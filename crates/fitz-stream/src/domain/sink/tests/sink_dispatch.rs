@@ -631,7 +631,7 @@ fn should_create_stream_sink_with_background_cloud_policy_through_public_api() {
     )
     .build()
     .expect("build cloud-simulated options");
-    let shutdown_budget = options.runtime_response_timeout();
+    let shutdown_budget = options.operation_timeout();
     let store = Arc::new(cntryl_midge::Engine::open(options).expect("open cloud-simulated engine"));
     store
         .create_column_family("tenant_default")
@@ -663,7 +663,7 @@ fn should_configure_strict_cloud_writes_before_stream_initialization() {
         cntryl_midge::OpenOptions::cloud_simulated(tempdir.path(), "fitz-stream-sink", "strict")
             .build()
             .expect("build cloud-simulated options");
-    let shutdown_budget = options.runtime_response_timeout();
+    let shutdown_budget = options.operation_timeout();
     let store = Arc::new(cntryl_midge::Engine::open(options).expect("open cloud-simulated engine"));
     store
         .create_column_family("tenant_default")

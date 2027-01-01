@@ -170,7 +170,7 @@ fn should_skip_dropped_locators_before_loading_reclaimed_payload_blobs() {
         .expect("begin payload reclamation");
     txn.delete(encode_payload_blob_key(committed.first_global_offset))
         .expect("remove deleted blob");
-    txn.commit(cntryl_midge::WriteOptions::sync())
+    txn.commit(cntryl_midge::WriteOptions::strict())
         .expect("commit payload reclamation");
 
     // Act
@@ -333,7 +333,7 @@ fn should_skip_dropped_records_before_decoding_filter_discriminators() {
         .put(encode_global_discriminator_key(0), vec![0xFF], None)
         .unwrap();
     transaction
-        .commit(cntryl_midge::WriteOptions::sync())
+        .commit(cntryl_midge::WriteOptions::strict())
         .unwrap();
     let filter = StreamFilterSet {
         clauses: vec![crate::domain::protocol::StreamFilterClause::Equals(
@@ -380,7 +380,7 @@ fn should_reject_a_missing_live_payload_after_a_neighboring_stream_drop() {
         .delete(encode_payload_blob_key(retained.first_global_offset))
         .unwrap();
     transaction
-        .commit(cntryl_midge::WriteOptions::sync())
+        .commit(cntryl_midge::WriteOptions::strict())
         .unwrap();
 
     // Act

@@ -46,20 +46,22 @@ pub(in crate::domain) fn reject_queued() {
 }
 
 pub(super) fn commit(transaction: Transaction, options: WriteOptions) -> MidgeResult<()> {
-    STATE.with_borrow_mut(|state| {
-        match &mut state.stuck_after {
-            Some(0) => {
-                std::thread::sleep(state.timeout);
-                state.queued.push((transaction, options));
-                return Err(MidgeError::Timeout("commit still queued".into()));
+    STATE
+        .with_borrow_mut(|state| {
+            match &mut state.stuck_after {
+                Some(0) => {
+                    std::thread::sleep(state.timeout);
+                    state.queued.push((transaction, options));
+                    return Err(MidgeError::Timeout("commit still queued".into()));
+                }
+                Some(healthy) => *healthy -= 1,
+                None => {}
             }
-            Some(healthy) => *healthy -= 1,
-            None => {}
-        }
-        for (queued, options) in state.queued.drain(..) {
-            // The engine answers nobody any more, whether it applies or not.
-            let _ = queued.commit(options);
-        }
-        transaction.commit(options)
-    })
+            for (queued, options) in state.queued.drain(..) {
+                // The engine answers nobody any more, whether it applies or not.
+                let _ = queued.commit(options);
+            }
+            transaction.commit(options)
+        })
+        .map(drop)
 }

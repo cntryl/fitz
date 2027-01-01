@@ -11,7 +11,7 @@ fn commit_with_policy(policy: CommitPersistence) -> (u64, u64, Vec<cntryl_midge:
     let engine = Arc::new(
         cntryl_midge::Engine::open(
             cntryl_midge::OpenOptions::local(directory.path())
-                .background_compaction(false)
+                .background_compaction_for_testing(false)
                 .lease_ttl(Duration::from_secs(10))
                 .build()
                 .unwrap(),
@@ -71,12 +71,12 @@ fn should_acknowledge_cloud_wal_before_sync_kv_commit_returns_in_background_mode
     let options = cntryl_midge::OpenOptions::cloud_simulated(directory.path(), "kv", "commit")
         .build()
         .unwrap();
-    let shutdown_budget = options.runtime_response_timeout();
+    let shutdown_budget = options.operation_timeout();
     let engine = Arc::new(cntryl_midge::Engine::open(options).unwrap());
     let family = engine.create_column_family("tenant_default").unwrap();
     let mut actor = KvActor::new(engine.clone()).with_write_policies(
-        fitz_storage::domains::WritePolicy::CloudAsync,
-        fitz_storage::domains::WritePolicy::CloudAsync,
+        fitz_storage::domains::WritePolicy::CloudBuffered,
+        fitz_storage::domains::WritePolicy::CloudBuffered,
     );
     let (tx_id, scope) = stage_transaction(&mut actor, family.id());
     let before = engine.metrics().get_runtime_metrics().unwrap();
@@ -126,5 +126,5 @@ fn should_wait_for_synced_wal_when_kv_commit_selects_sync() {
     // Assert
     assert!(appends > 0);
     assert!(syncs > 0);
-    assert!(options.contains(&cntryl_midge::WriteOptions::sync()));
+    assert!(options.contains(&cntryl_midge::WriteOptions::strict()));
 }

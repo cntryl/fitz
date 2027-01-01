@@ -130,7 +130,7 @@ fn should_refresh_stream_inventory_when_a_late_drop_has_no_payloads_to_reclaim()
         .delete(encode_payload_blob_key(0))
         .expect("remove expired payload");
     transaction
-        .commit(cntryl_midge::WriteOptions::sync())
+        .commit(cntryl_midge::WriteOptions::strict())
         .expect("commit expired history removal");
     // A late storage application runs after the request handler has returned.
     drop_history(&sink);

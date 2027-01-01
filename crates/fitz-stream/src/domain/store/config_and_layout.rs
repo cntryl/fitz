@@ -88,8 +88,9 @@ impl StreamStore {
             ))
             .map_err(|error| error.to_string())?;
         transaction
-            .commit(cntryl_midge::WriteOptions::sync())
+            .commit(cntryl_midge::WriteOptions::strict())
             .map_err(|error| error.to_string())
+            .map(drop)
     }
 
     #[cfg(any(test, feature = "test-support", feature = "benchkit"))]
@@ -203,7 +204,8 @@ impl StreamStore {
             visibility: Mutex::default(),
             response_payload_limit: super::MAX_STREAM_RESPONSE_PAYLOAD_BYTES,
             db,
-            sync_write_options: cntryl_midge::WriteOptions::sync(),
+            sync_policy: fitz_storage::domains::WritePolicy::Sync,
+            sync_write_options: cntryl_midge::WriteOptions::strict(),
             buffered_write_options: cntryl_midge::WriteOptions::buffered(),
             limits,
             layout,
@@ -254,13 +256,14 @@ impl StreamStore {
     }
 
     #[must_use]
-    pub(crate) fn with_write_options(
+    pub(crate) fn with_write_policies(
         mut self,
-        sync_write_options: cntryl_midge::WriteOptions,
-        buffered_write_options: cntryl_midge::WriteOptions,
+        sync: fitz_storage::domains::WritePolicy,
+        buffered: fitz_storage::domains::WritePolicy,
     ) -> Self {
-        self.sync_write_options = sync_write_options;
-        self.buffered_write_options = buffered_write_options;
+        self.sync_policy = sync;
+        self.sync_write_options = sync.into();
+        self.buffered_write_options = buffered.into();
         self
     }
 
@@ -618,7 +621,7 @@ impl StreamStore {
                 hook();
             }
             match txn.commit(admission.limit(self.sync_write_options)) {
-                Ok(()) => {}
+                Ok(_) => {}
                 Err(cntryl_midge::MidgeError::WriteConflict(_)) => continue,
                 Err(error) => {
                     return Err(LayoutActivationFailure::Other(
@@ -659,6 +662,7 @@ impl StreamStore {
             LayoutActivationFailure::Other(format!("cursor write failed: {error:?}"))
         })?;
         txn.commit(admission.limit(self.sync_write_options))
+            .map(drop)
             .map_err(|error| {
                 LayoutActivationFailure::Other(
                     admission

@@ -8,11 +8,9 @@ pub enum WritePolicy {
     Sync,
     /// Write the local WAL without waiting for fsync. For local storage only.
     Buffered,
-    /// Write the local WAL without waiting for fsync or the upload, which follow
-    /// in the background. For cloud storage only.
+    /// Write the local WAL without waiting for the upload, which follows in the
+    /// background. For cloud storage only.
     CloudBuffered,
-    /// Wait for the local WAL to be synced, and upload it in the background.
-    CloudAsync,
     /// Wait for the write to reach cloud storage before acknowledging it.
     CloudStrict,
 }
@@ -20,19 +18,15 @@ pub enum WritePolicy {
 impl WritePolicy {
     #[must_use]
     pub const fn is_cloud(self) -> bool {
-        matches!(
-            self,
-            Self::CloudBuffered | Self::CloudAsync | Self::CloudStrict
-        )
+        matches!(self, Self::CloudBuffered | Self::CloudStrict)
     }
 
     /// The weaker policy used for best-effort bookkeeping written alongside
-    /// data committed under `self`: cloud policies keep cloud persistence
-    /// asynchronously, local policies buffer the WAL.
+    /// data committed under `self`.
     #[must_use]
     pub const fn buffered_companion(self) -> Self {
         match self {
-            Self::CloudBuffered | Self::CloudAsync | Self::CloudStrict => Self::CloudAsync,
+            Self::CloudBuffered | Self::CloudStrict => Self::CloudBuffered,
             Self::Sync | Self::Buffered => Self::Buffered,
         }
     }
@@ -43,13 +37,12 @@ mod tests {
     use super::WritePolicy;
 
     #[test]
-    fn should_pair_cloud_policies_with_cloud_async_companion() {
+    fn should_pair_cloud_policies_with_cloud_buffered_companion() {
         // Arrange
         let policies = [
             WritePolicy::Sync,
             WritePolicy::Buffered,
             WritePolicy::CloudBuffered,
-            WritePolicy::CloudAsync,
             WritePolicy::CloudStrict,
         ];
 
@@ -62,9 +55,8 @@ mod tests {
             [
                 WritePolicy::Buffered,
                 WritePolicy::Buffered,
-                WritePolicy::CloudAsync,
-                WritePolicy::CloudAsync,
-                WritePolicy::CloudAsync,
+                WritePolicy::CloudBuffered,
+                WritePolicy::CloudBuffered,
             ]
         );
     }

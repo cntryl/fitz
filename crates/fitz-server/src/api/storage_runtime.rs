@@ -498,7 +498,7 @@ fn log_cloud_lease_contention(
 
 /// Enclosing deadline for one synchronous Midge runtime response.
 ///
-/// Midge floors this at `storage_io_timeout + 30s`, so a provider callback can
+/// Midge gives one storage request half of this, so a provider callback can
 /// exhaust its own budget before this expires. It is deliberately far longer
 /// than the control/admin actor deadlines. Normal Queue and Stream client
 /// waits use the same 60-second budget. If any accepted domain request times
@@ -547,9 +547,7 @@ fn build_midge_open_options(
         && config.storage_memtable_bytes().is_none()
     {
         info!("Configuring cloud-backed Midge for throughput-oriented write batching");
-        open_options
-            .goal(cntryl_midge::Goal::Throughput)
-            .workload(cntryl_midge::WorkloadProfile::WriteHeavy)
+        open_options.goal(cntryl_midge::Goal::Throughput)
     } else {
         open_options
     };
@@ -573,7 +571,7 @@ fn build_midge_open_options(
     // this budget but still include mailbox queueing time.
     let open_options = open_options
         .lease_ttl(config.storage_lease_ttl())
-        .runtime_response_timeout(STORAGE_RUNTIME_RESPONSE_TIMEOUT);
+        .operation_timeout(STORAGE_RUNTIME_RESPONSE_TIMEOUT);
     let open_options = match config.midge_writer_handoff() {
         Some(handoff) => open_options.writer_handoff(handoff),
         None => open_options,

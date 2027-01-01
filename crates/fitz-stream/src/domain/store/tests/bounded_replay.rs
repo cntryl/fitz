@@ -64,7 +64,7 @@ fn delete_blob(store: &StreamStore, offset: u64) {
         .begin_tx(1, cntryl_midge::TransactionMode::ReadWrite)
         .unwrap();
     txn.delete(encode_payload_blob_key(offset)).unwrap();
-    txn.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+    txn.commit(cntryl_midge::WriteOptions::strict()).unwrap();
 }
 
 fn assert_unrequested_blob_is_not_loaded(scope: Scope, missing: u64) {
@@ -156,7 +156,7 @@ fn assert_selected_blob_checksum_is_validated(scope: Scope) {
     let mut blob = txn.get(&key).unwrap().unwrap().to_vec();
     *blob.last_mut().unwrap() ^= 1;
     txn.put(key, blob, None).unwrap();
-    txn.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+    txn.commit(cntryl_midge::WriteOptions::strict()).unwrap();
 
     // Act
     let result = scope.read(&store, 31, 1);
@@ -196,7 +196,7 @@ fn should_validate_filter_excluded_blob_in_examined_range() {
                 let mut blob = txn.get(&key).unwrap().unwrap().to_vec();
                 *blob.last_mut().unwrap() ^= 1;
                 txn.put(key, blob, None).unwrap();
-                txn.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+                txn.commit(cntryl_midge::WriteOptions::strict()).unwrap();
             } else {
                 delete_blob(&store, 31);
             }
@@ -306,7 +306,7 @@ fn fixture_with_invalid_discriminator() -> (StreamStore, Vec<EventPayload>) {
         None,
     )
     .unwrap();
-    txn.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+    txn.commit(cntryl_midge::WriteOptions::strict()).unwrap();
     (store, events)
 }
 
@@ -423,7 +423,7 @@ fn should_skip_earlier_fragments_when_area_and_realm_replay_are_caught_up() {
     ] {
         txn.put(key, b"unreadable fragment".to_vec(), None).unwrap();
     }
-    txn.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+    txn.commit(cntryl_midge::WriteOptions::strict()).unwrap();
 
     // Act
     let area = Scope::Area.read(&store, 1, 1).unwrap();

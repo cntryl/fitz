@@ -56,7 +56,7 @@ impl Fixture {
             .begin_tx(1, cntryl_midge::TransactionMode::ReadWrite)
             .unwrap();
         txn.put(key, value, None).unwrap();
-        txn.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+        txn.commit(cntryl_midge::WriteOptions::strict()).unwrap();
     }
 
     /// The stored values of one kind of row in the realm `north`.
@@ -354,13 +354,13 @@ fn commit_within_one_mib(traced: usize) -> (usize, u64) {
         .memory_budget(cntryl_midge::MemoryBudget::Bytes(16 * 1024 * 1024))
         .build()
         .unwrap();
-    let shutdown_budget = options.runtime_response_timeout();
+    let shutdown_budget = options.operation_timeout();
     let engine = Arc::new(cntryl_midge::Engine::open(options).unwrap());
     engine.create_column_family("tenant_default").unwrap();
     let store = StreamDomainStorage::from(engine.clone()).into_store(
         StreamStorageLayout::PromotionFrontier,
-        WritePolicy::CloudAsync,
-        WritePolicy::CloudAsync,
+        WritePolicy::CloudBuffered,
+        WritePolicy::CloudBuffered,
         fitz_core::protocol::wire2::DEFAULT_MAX_MESSAGE_BYTES as usize,
     );
     store

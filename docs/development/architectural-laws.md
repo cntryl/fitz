@@ -47,7 +47,7 @@ Examples:
 
 KV BEGIN establishes scope and transaction mode only. KV and Stream COMMIT
 require an explicit Buffered or Sync choice. Local commits use Buffered/Sync;
-cloud commits use CloudAsync/CloudStrict. No setting may downgrade a
+cloud commits use CloudBuffered/CloudStrict. No setting may downgrade a
 client-selected Sync commit.
 
 Ambiguity here is a correctness bug.

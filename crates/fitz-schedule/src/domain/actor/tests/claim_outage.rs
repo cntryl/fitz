@@ -24,7 +24,6 @@ impl Family {
         let directory = tempfile::tempdir().expect("create Midge directory");
         let options = OpenOptions::local(directory.path())
             .with_memtable_size_limit(MEMTABLE_BYTES)
-            .with_memtable_flush_threshold(MEMTABLE_BYTES)
             .build()
             .expect("build Midge options");
         let engine = Arc::new(Engine::open(options).expect("open Midge engine"));

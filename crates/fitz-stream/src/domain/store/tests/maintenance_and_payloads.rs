@@ -91,7 +91,7 @@ fn should_count_bytes_examined_for_non_compactable_group() {
         .expect("begin non-compactable fragment write");
     txn.put(fragment_key.clone(), fragment_value.clone(), None)
         .expect("write non-compactable fragment");
-    txn.commit(cntryl_midge::WriteOptions::sync())
+    txn.commit(cntryl_midge::WriteOptions::strict())
         .expect("commit non-compactable fragment");
     store.queue_maintenance_key(1, &fragment_key);
 
@@ -133,7 +133,7 @@ fn should_preserve_byte_accounting_across_one_bucket_slices() {
             fragment_keys.push(key);
         }
     }
-    txn.commit(cntryl_midge::WriteOptions::sync())
+    txn.commit(cntryl_midge::WriteOptions::strict())
         .expect("commit over-budget fragments");
     for key in &fragment_keys {
         store.queue_maintenance_key(1, key);

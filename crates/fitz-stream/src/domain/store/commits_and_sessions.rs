@@ -171,8 +171,8 @@ impl StreamStore {
             self.resolve_pending_global_reservation(key, pending)?;
             return self.allocate_global_range(family, event_count, mode, None, None);
         }
-        let event_fence = drop_fence
-            .filter(|_| mode == StreamWriteMode::Sync && self.sync_write_options.is_sync());
+        let event_fence =
+            drop_fence.filter(|_| mode == StreamWriteMode::Sync && self.strict_local());
         self.allocate_global_range(family, event_count, mode, event_fence, None)
     }
 

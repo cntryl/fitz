@@ -8,7 +8,7 @@ use fitz_storage::domains::WritePolicy;
 pub(super) fn local_engine(path: &std::path::Path) -> Arc<Engine> {
     let options = OpenOptions::local(path)
         .lease_ttl(Duration::from_secs(10))
-        .lease_clock_skew_tolerance(Duration::ZERO)
+        .lease_clock_skew_tolerance_for_testing(Duration::ZERO)
         .build()
         .unwrap();
     Arc::new(Engine::open(options).unwrap())
@@ -17,7 +17,7 @@ pub(super) fn local_engine(path: &std::path::Path) -> Arc<Engine> {
 fn engine_on(path: &std::path::Path, device: &CrashDevice, clock: &SimulatedClock) -> Arc<Engine> {
     let options = OpenOptions::local(path)
         .lease_ttl(Duration::from_secs(1))
-        .lease_clock_skew_tolerance(Duration::ZERO)
+        .lease_clock_skew_tolerance_for_testing(Duration::ZERO)
         .lease_clock_for_testing(Arc::new(clock.clone()))
         .filesystem_for_testing(Arc::new(device.fs()))
         .build()
@@ -104,7 +104,7 @@ fn should_recover_queue_writes_on_cloud_storage_after_an_orderly_shutdown() {
         let options = OpenOptions::cloud_simulated(directory.path(), "fitz", "queue")
             .build()
             .unwrap();
-        let shutdown_budget = options.runtime_response_timeout();
+        let shutdown_budget = options.operation_timeout();
         (Arc::new(Engine::open(options).unwrap()), shutdown_budget)
     };
     let store = |engine: &Arc<Engine>| {

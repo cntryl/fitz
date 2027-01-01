@@ -49,7 +49,7 @@ fn seed_unmarked_stream_data(engine: &cntryl_midge::Engine, family: u32) {
         None,
     )
     .expect("write unmarked stream metadata");
-    tx.commit(cntryl_midge::WriteOptions::sync())
+    tx.commit(cntryl_midge::WriteOptions::strict())
         .expect("commit unmarked stream metadata");
 }
 

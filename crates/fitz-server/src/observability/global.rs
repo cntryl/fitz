@@ -465,7 +465,7 @@ mod tests {
             .begin_tx(family.id(), TransactionMode::ReadWrite)
             .unwrap();
         txn.put(b"key".to_vec(), b"value".to_vec(), None).unwrap();
-        txn.commit(WriteOptions::sync()).unwrap();
+        txn.commit(WriteOptions::strict()).unwrap();
         store.shutdown(Duration::from_secs(5)).unwrap();
 
         // Act

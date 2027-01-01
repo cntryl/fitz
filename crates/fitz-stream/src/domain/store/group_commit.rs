@@ -38,8 +38,13 @@ enum GroupAttempt {
 }
 
 impl StreamStore {
+    /// Whether a Sync commit only waits for the local disk.
+    pub(super) fn strict_local(&self) -> bool {
+        self.sync_policy == fitz_storage::domains::WritePolicy::Sync
+    }
+
     pub(super) fn strict_cloud(&self) -> bool {
-        self.sync_write_options == cntryl_midge::WriteOptions::cloud_strict()
+        self.sync_policy == fitz_storage::domains::WritePolicy::CloudStrict
     }
 
     /// Commit staged batches for distinct resources of one family.
@@ -186,7 +191,7 @@ impl StreamStore {
         members: &[usize],
         family: u64,
     ) -> Result<(), GroupAttempt> {
-        let eligible = (self.sync_write_options.is_sync() || self.strict_cloud())
+        let eligible = (self.strict_local() || self.strict_cloud())
             && members.iter().all(|&index| {
                 let params = &items[index].params;
                 params.family == family

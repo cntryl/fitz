@@ -81,7 +81,7 @@ fn should_reject_corrupt_direct_parent_even_when_compacted_bucket_is_cached() {
             None,
         )
         .unwrap();
-    writer.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+    writer.commit(cntryl_midge::WriteOptions::strict()).unwrap();
     let txn = store
         .db
         .begin_tx(1, cntryl_midge::TransactionMode::ReadOnly)
@@ -150,7 +150,7 @@ fn add_short_direct_bucket_parent(store: &StreamStore) {
             None,
         )
         .unwrap();
-    writer.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+    writer.commit(cntryl_midge::WriteOptions::strict()).unwrap();
 }
 
 #[test]

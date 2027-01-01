@@ -205,7 +205,7 @@ fn should_preserve_original_snapshot_conflict_checks_after_admission_wait() {
             .unwrap();
         concurrent
             .inner
-            .commit(cntryl_midge::WriteOptions::sync())?;
+            .commit(cntryl_midge::WriteOptions::strict())?;
         Ok(true)
     }));
 

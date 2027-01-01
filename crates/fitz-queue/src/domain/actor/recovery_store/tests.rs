@@ -413,7 +413,7 @@ fn real_midge_l0_rejection() -> QueueStoreError {
     let engine = Arc::new(
         cntryl_midge::Engine::open(
             cntryl_midge::OpenOptions::local(directory.path())
-                .background_compaction(false)
+                .background_compaction_for_testing(false)
                 .build()
                 .expect("build Midge options"),
         )
@@ -432,7 +432,7 @@ fn real_midge_l0_rejection() -> QueueStoreError {
             .expect("stage queue row");
         if let Err(error) = txn
             .inner
-            .commit(cntryl_midge::WriteOptions::sync())
+            .commit(cntryl_midge::WriteOptions::strict())
             .map_err(QueueStoreError::from_midge)
         {
             rejection = Some(error);

@@ -2,7 +2,7 @@
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommitPersistence {
-    /// Return after a buffered local commit or a `CloudAsync` commit.
+    /// Return after a buffered commit, which a crash can still lose.
     Buffered,
     /// Wait for a synced local WAL or acknowledged `CloudStrict` commit.
     Sync,
@@ -28,7 +28,7 @@ impl CommitPersistence {
         match (self, cloud) {
             (Self::Buffered, false) => super::WritePolicy::Buffered,
             (Self::Sync, false) => super::WritePolicy::Sync,
-            (Self::Buffered, true) => super::WritePolicy::CloudAsync,
+            (Self::Buffered, true) => super::WritePolicy::CloudBuffered,
             (Self::Sync, true) => super::WritePolicy::CloudStrict,
         }
     }

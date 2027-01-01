@@ -33,6 +33,7 @@ time.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+cntryl-midge = { workspace = true, features = ["internal-testing"] }
 tracing-subscriber.workspace = true
 cntryl-stress.workspace = true
 proptest.workspace = true
