@@ -1,12 +1,11 @@
 use super::model::{
-    DamagedDefinition, LoadedSchedules, PersistedPendingFireClaim, PersistedSchedule,
-    SchedulePersistenceError, ScheduleStore, BODY_PREFIX, DEFINITION_PREFIX, DUE_PREFIX,
-    PENDING_FIRE_PREFIX,
+    DamagedDefinition, PersistedPendingFireClaim, PersistedSchedule, SchedulePersistenceError,
+    ScheduleStore, BODY_PREFIX, DEFINITION_PREFIX, PENDING_FIRE_PREFIX,
 };
 use fitz_storage::domains::WritePolicy;
 use fitz_storage::storage::domain_scan::visit_domain_marker_rows;
 use fitz_storage::storage::write_admission::is_commit_refusal;
-use fitz_storage::utils::storage_key::{self, DomainKeyspace};
+use fitz_storage::utils::storage_key::DomainKeyspace;
 use std::collections::BTreeMap;
 
 const SCAN_CONTEXT: &str = "scan schedule rows failed";
@@ -53,7 +52,7 @@ impl ScheduleStore {
     pub(super) fn load_and_find_damage(
         &self,
         cf_id: u64,
-    ) -> Result<(LoadedSchedules, Vec<DamagedDefinition>), SchedulePersistenceError> {
+    ) -> Result<(Vec<PersistedSchedule>, Vec<DamagedDefinition>), SchedulePersistenceError> {
         #[cfg(test)]
         if self
             .fail_next_load
@@ -69,16 +68,10 @@ impl ScheduleStore {
             .map_err(|error| SchedulePersistenceError::midge("begin_tx failed", error))?;
 
         // Decode both halves of each definition on one pass.
-        let (metadata, mut bodies, obsolete_due_keys) = read_schedule_rows(
+        let (metadata, mut bodies) = read_schedule_rows(
             &read_tx,
-            |marker| [DEFINITION_PREFIX[0], BODY_PREFIX[0], DUE_PREFIX[0]].contains(&marker),
-            |(metadata, bodies, obsolete_due_keys): &mut (
-                BTreeMap<_, _>,
-                BTreeMap<_, _>,
-                Vec<_>,
-            ),
-             key,
-             value| {
+            |marker| [DEFINITION_PREFIX[0], BODY_PREFIX[0]].contains(&marker),
+            |(metadata, bodies): &mut (BTreeMap<_, _>, BTreeMap<_, _>), key, value| {
                 let suffix = Self::schedule_key_suffix(key);
                 if suffix.starts_with(DEFINITION_PREFIX) {
                     let invalid =
@@ -95,12 +88,6 @@ impl ScheduleStore {
                         route,
                         Self::decode_definition_body_value(value).map_err(invalid)?,
                     );
-                } else if suffix.starts_with(DUE_PREFIX)
-                    && storage_key::split_domain_key(key, DomainKeyspace::Schedule).is_some()
-                {
-                    // Legacy binary keys also reach this visitor. A leading
-                    // due marker alone does not establish Schedule ownership.
-                    obsolete_due_keys.push(key.to_vec());
                 }
                 Ok(())
             },
@@ -130,11 +117,7 @@ impl ScheduleStore {
             });
         }
 
-        let loaded = LoadedSchedules {
-            schedules,
-            obsolete_due_keys,
-        };
-        Ok((loaded, damaged))
+        Ok((schedules, damaged))
     }
 
     /// Return once every commit already submitted for this family has applied
@@ -148,30 +131,6 @@ impl ScheduleStore {
         let family = Self::u64_to_u32_saturating(cf_id)?;
         let db = self.db.clone();
         self.submit_or_inject(move || db.settle_commits(family))
-    }
-
-    /// Delete due-index rows left by older brokers, in one transaction.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when a delete or the transaction commit fails.
-    pub fn delete_obsolete_due_keys(
-        &self,
-        cf_id: u64,
-        keys: &[Vec<u8>],
-        write_policy: WritePolicy,
-    ) -> Result<(), SchedulePersistenceError> {
-        let cf_id_u32 = Self::u64_to_u32_saturating(cf_id)?;
-        let mut txn = self
-            .db
-            .begin_tx(cf_id_u32, cntryl_midge::TransactionMode::ReadWrite)
-            .map_err(|error| SchedulePersistenceError::midge("begin_tx failed", error))?;
-        for key in keys {
-            txn.delete(key.clone()).map_err(|error| {
-                SchedulePersistenceError::midge("delete obsolete due row failed", error)
-            })?;
-        }
-        self.commit_or_inject(txn, write_policy)
     }
 
     /// # Errors

@@ -709,7 +709,6 @@ pub(super) const STREAM_LAYOUT_DROP_MARKER: [u8; 2] = [0, 0xD5];
 pub(super) const COMPACT_AREA_PAGE_VALUE_V2_MARKER: [u8; 2] = [0, 0xE5];
 pub(super) const COMPRESSED_COMPACT_REALM_PAGE_VALUE_V2_MARKER: [u8; 2] = [0, 0xE9];
 pub(super) const COMPACT_RESOURCE_PAGE_VALUE_V1_MARKER: [u8; 2] = [0, 0xEA];
-pub(super) const COMPACT_GLOBAL_PAGE_VALUE_V1_MARKER: [u8; 2] = [0, 0xEB];
 pub(super) const COMPACT_GLOBAL_PAGE_VALUE_V2_MARKER: [u8; 2] = [0, 0xED];
 pub const GLOBAL_PAGE_RECORD_LIMIT: u64 = 64;
 pub(super) const OPTIONAL_BYTES_ABSENT: u32 = u32::MAX;

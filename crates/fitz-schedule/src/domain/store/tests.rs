@@ -94,7 +94,7 @@ fn should_match_golden_schedule_storage_key_plus_value_bytes() {
 }
 
 #[test]
-fn should_persist_definition_without_due_index_for_inserted_schedule() {
+fn should_store_a_definition_in_a_metadata_row_with_its_body_row() {
     // Arrange
     let (store, db) = make_store();
     let route = "schedule://acme/jobs/backup/run";
@@ -150,17 +150,12 @@ fn should_persist_definition_without_due_index_for_inserted_schedule() {
         1,
         "definition metadata row should be persisted"
     );
-    assert_eq!(
-        count_acme_rows(&db, 1, DUE_PREFIX[0]),
-        0,
-        "live insert should not persist the derived due index"
-    );
 }
 
 #[test]
-fn should_load_definitions_without_writing_due_rows() {
+fn should_load_a_stored_definition() {
     // Arrange
-    let (store, db) = make_store();
+    let (store, _db) = make_store();
     let route = "schedule://acme/jobs/rebuild/run";
     let payload = Bytes::from_static(b"payload");
     let next_fire_ms = 1_700_000_001_500_u64;
@@ -182,7 +177,7 @@ fn should_load_definitions_without_writing_due_rows() {
         .expect("insert schedule");
 
     // Act
-    let loaded = store.load_all(1).expect("load schedules").schedules;
+    let loaded = store.load_all(1).expect("load schedules");
 
     // Assert
     assert_eq!(loaded.len(), 1);
@@ -190,77 +185,6 @@ fn should_load_definitions_without_writing_due_rows() {
     assert_eq!(loaded[0].cron, "*/5 * * * *");
     assert_eq!(loaded[0].payload, payload);
     assert_eq!(loaded[0].next_fire_ms, next_fire_ms);
-    assert_eq!(count_acme_rows(&db, 1, DUE_PREFIX[0]), 0);
-}
-
-#[test]
-fn should_delete_obsolete_due_rows_across_realms_without_loading_pending_claims() {
-    // Arrange
-    let (store, db) = make_store();
-    let routes = ["schedule://a/jobs/one/run", "schedule://z/jobs/two/run"];
-    for route in routes {
-        store
-            .insert(
-                1,
-                ScheduleInsert {
-                    route,
-                    cron: "* * * * *",
-                    delivery_mode: ScheduleDeliveryMode::Broadcast,
-                    payload: &Bytes::from_static(b"body"),
-                    next_fire_ms: 42,
-                    last_fire_ms: None,
-                    executions_total: 0,
-                },
-                WritePolicy::Buffered,
-            )
-            .unwrap();
-    }
-    let due_keys = routes.map(|route| ScheduleStore::encode_due_key(42, route));
-    for key in &due_keys {
-        put_raw(&db, 1, key.clone(), DUE_INDEX_VALUE.to_vec()).unwrap();
-    }
-    let pending = ScheduleStore::encode_pending_fire_key(41, routes[0]);
-    put_raw(&db, 1, pending.clone(), b"invalid claim".to_vec()).unwrap();
-
-    // Act
-    let loaded = store.load_all(1).unwrap();
-    store
-        .delete_obsolete_due_keys(1, &loaded.obsolete_due_keys, WritePolicy::Buffered)
-        .unwrap();
-
-    // Assert
-    assert_eq!(
-        loaded
-            .schedules
-            .iter()
-            .map(|row| row.route.as_str())
-            .collect::<Vec<_>>(),
-        routes
-    );
-    assert_eq!(
-        read_raw_value(&db, 1, &pending),
-        Some(b"invalid claim".to_vec())
-    );
-    for key in &due_keys {
-        assert_eq!(read_raw_value(&db, 1, key), None);
-    }
-}
-
-#[test]
-fn should_preserve_unowned_binary_keys_when_deleting_obsolete_due_rows() {
-    // Arrange
-    let (store, db) = make_store();
-    let key = b"\x03\0st\0legacy";
-    put_raw(&db, 1, key.to_vec(), b"other".to_vec()).unwrap();
-
-    // Act
-    let loaded = store.load_all(1).unwrap();
-    store
-        .delete_obsolete_due_keys(1, &loaded.obsolete_due_keys, WritePolicy::Buffered)
-        .unwrap();
-
-    // Assert
-    assert_eq!(read_raw_value(&db, 1, key), Some(b"other".to_vec()));
 }
 
 #[test]
@@ -380,11 +304,6 @@ fn should_persist_pending_fire_given_claimed_due_schedule() {
             fire_ms: original_fire_ms,
         }]
     );
-    assert_eq!(
-        count_acme_rows(&db, 1, DUE_PREFIX[0]),
-        0,
-        "live claim should not persist a due key"
-    );
     assert!(
         read_raw_value(
             &db,
@@ -472,7 +391,7 @@ fn should_record_acknowledgement_state_given_acknowledged_claimed_due_schedule()
     let pending = store
         .load_pending_fire_claims(1)
         .expect("load pending fire claims");
-    let schedules = store.load_all(1).expect("load schedules").schedules;
+    let schedules = store.load_all(1).expect("load schedules");
 
     // Assert
     assert!(
@@ -558,7 +477,7 @@ fn should_remove_pending_fire_without_recreating_definition_given_missing_schedu
     let pending = store
         .load_pending_fire_claims(1)
         .expect("load pending fire claims");
-    let schedules = store.load_all(1).expect("load schedules").schedules;
+    let schedules = store.load_all(1).expect("load schedules");
 
     // Assert
     assert_eq!(recovered.len(), 1);
@@ -760,7 +679,7 @@ fn should_remove_a_definition_only_while_its_body_is_missing() {
 
     // Assert
     assert_eq!(removed, [false, true, false]);
-    let left = store.load_all(1).expect("load").schedules;
+    let left = store.load_all(1).expect("load");
     let left: Vec<_> = left.iter().map(|schedule| &schedule.route).collect();
     assert_eq!(left, [routes[0]]);
 }

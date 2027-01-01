@@ -10,10 +10,8 @@ pub(super) const BODY_VALUE_VERSION_V2: u8 = 2;
 pub(super) const PENDING_FIRE_VALUE_VERSION_V3: u8 = 3;
 pub(super) const DEFINITION_PREFIX: &[u8] = &[0x01];
 pub(super) const BODY_PREFIX: &[u8] = &[0x02];
-pub(super) const DUE_PREFIX: &[u8] = &[0x03];
+// 0x03 was the marker of a derived due index. Nothing writes or reads it.
 pub(super) const PENDING_FIRE_PREFIX: &[u8] = &[0x04];
-#[cfg(test)]
-pub(super) const DUE_INDEX_VALUE: &[u8] = &[1];
 
 #[derive(Clone, Copy)]
 pub struct ScheduleInsert<'a> {
@@ -71,14 +69,6 @@ pub struct DamagedDefinition {
     pub next_fire_ms: u64,
     pub last_fire_ms: Option<u64>,
     pub executions_total: u64,
-}
-
-/// One consistent read of a family's schedule rows.
-#[derive(Debug)]
-pub struct LoadedSchedules {
-    pub schedules: Vec<PersistedSchedule>,
-    /// Due-index rows left by older brokers. Nothing reads them any more.
-    pub obsolete_due_keys: Vec<Vec<u8>>,
 }
 
 /// New timing for a definition that startup moves past missed occurrences.
