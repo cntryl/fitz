@@ -1,10 +1,38 @@
 use super::{
-    encode_family_writer_epoch_key, encode_global_counter_key, encode_global_watermark_key,
-    family_to_storage_partition, Bytes, CommitPromotionFrontierBatchParams, GlobalAllocation,
-    GlobalReservation, PromotionWriteFailure, RealmCounterValue, StreamStore, WatermarkValue,
+    encode_family_writer_epoch_key, encode_global_ceiling_key, encode_global_counter_key,
+    encode_global_watermark_key, family_to_storage_partition, Bytes,
+    CommitPromotionFrontierBatchParams, GlobalAllocation, GlobalReservation, PromotionWriteFailure,
+    RealmCounterValue, StreamStore, StreamWriteMode, WatermarkValue,
 };
 use cntryl_midge::Transaction;
 use fitz_storage::storage::write_admission::is_commit_refusal;
+
+/// How many global offsets one synced ceiling covers. Recovery skips to the
+/// ceiling, so this is also the largest gap that a restart can leave.
+const GLOBAL_CEILING_BLOCK: u64 = 4_096;
+
+/// Raises the ceiling when `next` passes it. The caller must sync a raise.
+fn raise_global_ceiling(txn: &mut Transaction, next: u64) -> Result<bool, String> {
+    let key = encode_global_ceiling_key();
+    let ceiling = read_global_ceiling(txn)?;
+    if next <= ceiling {
+        return Ok(false);
+    }
+    let raised = RealmCounterValue {
+        next_offset: next.saturating_add(GLOBAL_CEILING_BLOCK),
+    };
+    txn.put(key, raised.encode(), None)
+        .map_err(|error| format!("write global ceiling failed: {error:?}"))?;
+    Ok(true)
+}
+
+pub(super) fn read_global_ceiling(txn: &Transaction) -> Result<u64, String> {
+    txn.get(&encode_global_ceiling_key())
+        .map_err(|error| format!("read global ceiling failed: {error:?}"))?
+        .map_or(Ok(0), |bytes| {
+            RealmCounterValue::decode(&bytes).map(|value| value.next_offset)
+        })
+}
 
 fn stage_global_head(
     txn: &mut Transaction,
@@ -71,18 +99,23 @@ impl StreamStore {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(super) fn reserve_global_range(
         &self,
         family: u64,
         batch_size: usize,
     ) -> Result<GlobalReservation, String> {
-        self.allocate_global_range(family, batch_size, None, None)
+        self.allocate_global_range(family, batch_size, StreamWriteMode::Sync, None, None)
     }
 
+    /// A Buffered grant waits for the disk only when it raises the ceiling.
+    /// Recovery continues at the ceiling, so a grant lost in a crash is never
+    /// given out again.
     pub(super) fn allocate_global_range(
         &self,
         family: u64,
         batch_size: usize,
+        mode: StreamWriteMode,
         event_fence: Option<super::DropFence>,
         expected_epoch: Option<u64>,
     ) -> Result<GlobalReservation, String> {
@@ -136,7 +169,13 @@ impl StreamStore {
                 .checked_add(count)
                 .ok_or_else(|| "ERR_STREAM_OFFSET_EXHAUSTED".to_string())?;
             stage_global_head(&mut txn, observed, next)?;
-            match Self::commit_storage_transaction(txn, admission.limit(self.sync_write_options)) {
+            let options = if mode == StreamWriteMode::Sync || raise_global_ceiling(&mut txn, next)?
+            {
+                self.sync_write_options
+            } else {
+                self.buffered_write_options
+            };
+            match Self::commit_storage_transaction(txn, admission.limit(options)) {
                 Ok(()) => {
                     return Ok(GlobalReservation {
                         first_offset: first,

@@ -83,6 +83,8 @@ pub enum KeyPrefix {
     /// Optional trace context of an event: `[RF][realm][area][resource][resource_offset]`.
     /// Fitz 0.5.4 and older ignore this prefix.
     EventTraceContext = 0x1B,
+    /// Synced upper bound of the global offsets given to Buffered commits.
+    GlobalCeiling = 0x1C,
 }
 
 impl TryFrom<u8> for KeyPrefix {
@@ -117,6 +119,7 @@ impl TryFrom<u8> for KeyPrefix {
             0x19 => Ok(Self::DropRevision),
             0x1A => Ok(Self::ValidationReceipt),
             0x1B => Ok(Self::EventTraceContext),
+            0x1C => Ok(Self::GlobalCeiling),
             0xE4 => Ok(Self::CompactAreaPage),
             0xE8 => Ok(Self::CompressedCompactRealmPage),
             0xEA => Ok(Self::CompactResourcePage),
@@ -148,6 +151,11 @@ const FAMILY_SCOPE_REALM: &str = "";
 #[must_use]
 pub fn encode_global_counter_key() -> Vec<u8> {
     stream_kind_key(FAMILY_SCOPE_REALM, KeyPrefix::GlobalCounter, 0)
+}
+
+#[must_use]
+pub fn encode_global_ceiling_key() -> Vec<u8> {
+    stream_kind_key(FAMILY_SCOPE_REALM, KeyPrefix::GlobalCeiling, 0)
 }
 
 #[must_use]
