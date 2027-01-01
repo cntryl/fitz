@@ -1,5 +1,6 @@
 //! What a family serves while cloud storage works on a COMMIT.
 
+use super::super::commands::KvDomainCommand;
 use super::broker::{Answer, Broker};
 use super::*;
 use crate::domain::store::KvStore;
@@ -272,10 +273,19 @@ fn should_answer_a_running_commit_when_the_family_fails() {
     assert!(is_silent(&broker, 8));
 
     // Act
-    broker
+    // Released any earlier, the commit could end before the family fails.
+    let permits = storage.permits.clone();
+    let fail = move |_: &mut _| {
+        permits.send(()).unwrap();
+        panic!("injected failure while a commit runs");
+    };
+    let (reply, _) = unbounded();
+    let fail = KvDomainCommand::InspectForTests(Box::new(fail), reply);
+    let lane = fitz_core::runtime::FamilyActorLane::Control;
+    assert!(broker
         .sink
-        .panic_family_actor_for_failpoint(RouteFamily::new(1));
-    storage.release(1);
+        .try_send(RouteFamily::new(1), lane, fail)
+        .is_ok());
 
     // Assert
     assert!(broker.receive(1, 7).is_ok());
