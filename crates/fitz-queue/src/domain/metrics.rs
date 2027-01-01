@@ -16,12 +16,8 @@ pub const METRIC_INFLIGHT_GAUGE: &str = "fitz_queue_inflight_gauge";
 pub const METRIC_RESPONSE_ROUTE_FAILURES_TOTAL: &str = "fitz_queue_response_route_failures_total";
 pub const METRIC_NOTIFY_DROPS_TOTAL: &str = "fitz_queue_notify_drops_total";
 pub const METRIC_FAMILY_FAILED_CLOSED_TOTAL: &str = "fitz_queue_family_failed_closed_total";
-/// Commits of client requests restaged after Midge rejected them for a missing L0
-/// slot. A sustained rate means Queue writes are outpacing L0 compaction.
-pub const METRIC_L0_ADMISSION_RETRIES_TOTAL: &str = "fitz_queue_l0_admission_retries_total";
-/// Commits of client requests that failed because the shared 30-second storage
-/// admission budget ran out while Midge was still stalled or rejecting writes
-/// for a missing L0 slot.
+/// Commits of client requests that failed because storage had no room for them
+/// within 30 seconds.
 pub const METRIC_ADMISSION_BUDGET_EXHAUSTED_TOTAL: &str =
     "fitz_queue_admission_budget_exhausted_total";
 

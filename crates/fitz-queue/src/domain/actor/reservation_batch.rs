@@ -184,6 +184,6 @@ impl QueueActor {
             super::recovery_store::QueueTransactionMode::ReadWrite,
         )?;
         prepare(&mut txn)?;
-        self.commit_prepared_with_admission_retry(txn, QueueCommit::Reserve, prepare)
+        self.commit_prepared(txn, QueueCommit::Reserve, prepare)
     }
 }

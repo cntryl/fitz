@@ -1,4 +1,4 @@
-//! Actor-owned mutation retries require Midge's pre-WAL L0 admission rejection.
+//! Commits of client requests, which storage keeps until it has room.
 
 use super::recovery_store::{QueueStoreError, QueueTransaction, QueueTransactionMode};
 use super::{QueueActor, QueueCommit};
@@ -73,7 +73,7 @@ impl From<QueueStoreError> for QueueMutationError {
 }
 
 impl QueueActor {
-    pub(super) fn commit_ack_with_admission_retry(
+    pub(super) fn commit_ack(
         &self,
         prepare: impl FnMut(&mut QueueTransaction) -> Result<(), String>,
     ) -> Result<(), QueueMutationError> {
@@ -93,7 +93,7 @@ impl QueueActor {
         self.commit_prepared_with_admission_budget(txn, QueueCommit::Ack, budget, prepare)
     }
 
-    pub(super) fn commit_prepared_with_admission_retry(
+    pub(super) fn commit_prepared(
         &self,
         txn: QueueTransaction,
         commit: QueueCommit,
@@ -132,17 +132,6 @@ impl QueueActor {
                 Err(error) if error.is_too_large() && with_trace_contexts => {
                     with_trace_contexts = false;
                 }
-                Err(error)
-                    if error.is_l0_admission_rejection(self.queue_key.family.id())
-                        && Instant::now() < deadline =>
-                {
-                    // The actor owns this queue's mutation plan. Midge rejected it
-                    // before WAL submission, so restaging cannot duplicate the write.
-                    // Admission is checked again within the original wait budget.
-                    fitz_core::observability::counter_inc(
-                        crate::domain::metrics::METRIC_L0_ADMISSION_RETRIES_TOTAL,
-                    );
-                }
                 Err(error) => {
                     if error.is_unsettled()
                         && matches!(commit, QueueCommit::Ack | QueueCommit::Enqueue)
@@ -151,9 +140,7 @@ impl QueueActor {
                             activity.interrupt();
                         }
                     }
-                    if error.is_admission_pressure(self.queue_key.family.id())
-                        && Instant::now() >= deadline
-                    {
+                    if error.is_admission_pressure(self.queue_key.family.id()) {
                         fitz_core::observability::counter_inc(
                             crate::domain::metrics::METRIC_ADMISSION_BUDGET_EXHAUSTED_TOTAL,
                         );

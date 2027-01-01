@@ -5,6 +5,7 @@ use cntryl_midge::{MidgeError, MidgeResult, Transaction};
 use fitz_storage::domains::WritePolicy;
 use parking_lot::Mutex;
 use std::sync::Arc;
+use std::time::Duration;
 
 #[derive(Clone, Default)]
 pub(crate) struct LateWrites(Arc<Mutex<State>>);
@@ -17,6 +18,7 @@ struct State {
     is_stuck: bool,
     queued: Vec<(Transaction, WritePolicy)>,
     before_next: Option<Box<dyn FnOnce() + Send>>,
+    room_limit: Option<Duration>,
 }
 
 /// What happens to a commit whose outcome is reported as unknown.
@@ -42,8 +44,19 @@ impl LateWrites {
         self.0.lock().next = Some(Unconfirmed::Applied);
     }
 
-    /// Do something after storage has admitted the next commit, but before it
-    /// is submitted.
+    /// From now on, no commit waits longer than this for room in storage.
+    pub(crate) fn limit_wait_for_room(&self, limit: Duration) {
+        self.0.lock().room_limit = Some(limit);
+    }
+
+    pub(super) fn room_within(&self, asked: Duration) -> Duration {
+        self.0
+            .lock()
+            .room_limit
+            .map_or(asked, |limit| limit.min(asked))
+    }
+
+    /// Do something before the next commit is submitted.
     pub(crate) fn before_next(&self, action: impl FnOnce() + Send + 'static) {
         self.0.lock().before_next = Some(Box::new(action));
     }

@@ -24,8 +24,7 @@ the restart those schedules stay silent.
 - `fitz_queue_messages_pending` remains bounded.
 - Authentication failures remain near expected baseline.
 - Queue and Schedule writes are always buffered; producers can regenerate lost work and consumers tolerate redelivery after lost ACKs.
-- `fitz_queue_l0_admission_retries_total` stays low. It counts commits of Queue ENQUEUE, RESERVE, ACK, and NACK requests that Midge rejected before WAL submission for a missing L0 slot and that the actor restaged inside the same 30-second admission budget. A sustained rate means Queue writes are encountering L0 admission pressure; check storage health and compaction progress.
-- `fitz_queue_admission_budget_exhausted_total` stays flat. It counts commits of Queue ENQUEUE, RESERVE, ACK, and NACK requests that failed because the shared 30-second storage-admission budget ran out while Midge was still stalled or still rejecting the write for a missing L0 slot. Clients received an error for those operations, except for a RESERVE that could not move its first message to the dead letters: it answered without messages. Treat any increase as storage saturation.
+- `fitz_queue_admission_budget_exhausted_total` stays flat. It counts commits of Queue ENQUEUE, RESERVE, ACK, and NACK requests that failed because storage had no room for them within 30 seconds. Clients received an error for those operations, except for a RESERVE that could not move its first message to the dead letters: it answered without messages. Treat any increase as storage saturation.
 - `fitz_kv_inventory_estimate_update_failures_total` stays flat. Increases mean admin KV estimates are being repaired by rescan; user data is unaffected.
 - Active Midge writer-lease health remains healthy. Fitz withdraws orchestration health and readiness and terminates if lease renewal health is lost; investigate the provider and replacement event rather than expecting in-process reacquisition.
 

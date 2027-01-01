@@ -116,9 +116,7 @@ fn should_leave_queue_storage_unchanged_when_pressure_wait_expires() {
 
     // Assert
     let error = result.expect_err("pressure remains blocked");
-    assert!(error.to_string().contains("storage admission"));
-    assert!(error.is_admission_pressure(queue));
-    assert!(!error.is_l0_admission_rejection(queue));
+    assert!(error.is_admission_pressure(queue), "{error}");
     let read = store
         .begin(queue, QueueTransactionMode::ReadOnly)
         .expect("read Queue state");

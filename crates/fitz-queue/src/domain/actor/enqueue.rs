@@ -183,7 +183,7 @@ impl QueueActor {
         }
 
         let commit_start = Instant::now();
-        let result = self.commit_prepared_with_admission_retry(txn, QueueCommit::Enqueue, |txn| {
+        let result = self.commit_prepared(txn, QueueCommit::Enqueue, |txn| {
             prepare(txn).map_err(Self::enqueue_staging_error)
         });
         if let Err(error) = result {
@@ -266,7 +266,7 @@ impl QueueActor {
         };
 
         let commit_start = Instant::now();
-        let result = self.commit_prepared_with_admission_retry(txn, QueueCommit::Enqueue, |txn| {
+        let result = self.commit_prepared(txn, QueueCommit::Enqueue, |txn| {
             prepare(txn)
                 .map(|_| ())
                 .map_err(Self::enqueue_staging_error)
