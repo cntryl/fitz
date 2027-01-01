@@ -121,11 +121,7 @@ impl KvDomain {
             };
             let settled = key_layout::resolve_column_family(*family)
                 .map_err(KvError::BackendError)
-                .and_then(|column_family| {
-                    self.config
-                        .store
-                        .settle_writes(column_family, self.config.buffered_write_policy)
-                });
+                .and_then(|column_family| self.config.store.settle_writes(column_family));
             match settled {
                 Ok(()) => {
                     self.config.unsettled_writes.reopen(*family, last_closing);

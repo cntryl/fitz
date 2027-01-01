@@ -21,7 +21,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
- "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -401,7 +400,7 @@ dependencies = [
 [[package]]
 name = "cntryl-midge"
 version = "0.12.1"
-source = "git+https://github.com/cntryl/midge?branch=main#5b28c3c9744068e3dfda0ce21973981c1d79d0ec"
+source = "git+https://github.com/cntryl/midge?branch=main#dd9f9897f4667f894b73188b267bdd3b04dc21de"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -431,7 +430,7 @@ dependencies = [
 [[package]]
 name = "cntryl-midge-core"
 version = "0.12.1"
-source = "git+https://github.com/cntryl/midge?branch=main#5b28c3c9744068e3dfda0ce21973981c1d79d0ec"
+source = "git+https://github.com/cntryl/midge?branch=main#dd9f9897f4667f894b73188b267bdd3b04dc21de"
 dependencies = [
  "bytes",
  "core-foundation",
@@ -451,7 +450,7 @@ dependencies = [
 [[package]]
 name = "cntryl-midge-durability"
 version = "0.12.1"
-source = "git+https://github.com/cntryl/midge?branch=main#5b28c3c9744068e3dfda0ce21973981c1d79d0ec"
+source = "git+https://github.com/cntryl/midge?branch=main#dd9f9897f4667f894b73188b267bdd3b04dc21de"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -475,7 +474,7 @@ dependencies = [
 [[package]]
 name = "cntryl-midge-storage"
 version = "0.12.1"
-source = "git+https://github.com/cntryl/midge?branch=main#5b28c3c9744068e3dfda0ce21973981c1d79d0ec"
+source = "git+https://github.com/cntryl/midge?branch=main#dd9f9897f4667f894b73188b267bdd3b04dc21de"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -506,7 +505,7 @@ dependencies = [
 [[package]]
 name = "cntryl-midge-table"
 version = "0.12.1"
-source = "git+https://github.com/cntryl/midge?branch=main#5b28c3c9744068e3dfda0ce21973981c1d79d0ec"
+source = "git+https://github.com/cntryl/midge?branch=main#dd9f9897f4667f894b73188b267bdd3b04dc21de"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -3486,7 +3485,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

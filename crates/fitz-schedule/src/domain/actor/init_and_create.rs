@@ -111,20 +111,16 @@ impl ScheduleActor {
     /// Replace this running actor's state with what storage holds.
     ///
     /// The commit that made this necessary may still be waiting in the engine,
-    /// so a barrier commit goes first: once it succeeds, the lost commit has
-    /// either applied or never will, and the read below shows which. Changes no
-    /// schedule row. On failure `self` stays unchanged and unreconciled, so the
+    /// so this first waits for it to settle. The lost commit has then either
+    /// applied or never will, and the read below shows which. Writes nothing. On failure `self` stays unchanged and unreconciled, so the
     /// next request or scan tries again.
     ///
     /// # Errors
     ///
-    /// Returns a classified error when the barrier cannot be committed or
+    /// Returns a classified error when earlier commits do not settle or
     /// persisted state cannot be loaded.
     pub(super) fn reload_from_store(&mut self) -> Result<(), String> {
-        super::retry_persistence(|| {
-            self.store
-                .commit_barrier(self.family.as_u64(), self.write_policy)
-        })?;
+        super::retry_persistence(|| self.store.settle_commits(self.family.as_u64()))?;
         let mut reloaded = Self::unloaded(
             self.family,
             self.store.clone(),

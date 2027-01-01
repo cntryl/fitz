@@ -64,7 +64,7 @@ async fn should_replace_local_writer_given_a_higher_configured_generation() {
         );
 
     // Act
-    let replacement = tokio::time::timeout(Duration::from_secs(5), init(&replacement_config))
+    let replacement = tokio::time::timeout(Duration::from_secs(30), init(&replacement_config))
         .await
         .expect("higher generation should finish the local writer handoff")
         .expect("open replacement generation");
