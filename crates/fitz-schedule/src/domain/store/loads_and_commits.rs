@@ -158,24 +158,14 @@ impl ScheduleStore {
     /// Return once every commit already submitted for this family has applied
     /// or been rejected, so that the next read is authoritative.
     ///
-    /// Deletes one fixed due-index key, which nothing reads.
-    ///
     /// # Errors
     ///
-    /// Returns an error when the barrier commit fails or its outcome is unknown.
-    pub fn commit_barrier(
-        &self,
-        cf_id: u64,
-        write_policy: WritePolicy,
-    ) -> Result<(), SchedulePersistenceError> {
+    /// Returns an error when storage cannot tell. Earlier commits may then
+    /// still be waiting.
+    pub fn settle_commits(&self, cf_id: u64) -> Result<(), SchedulePersistenceError> {
         let family = Self::u64_to_u32_saturating(cf_id)?;
-        let key = Self::encode_prefixed_timed_route_key(
-            0,
-            "schedule://fitz/internal/commit/barrier",
-            DUE_PREFIX,
-        );
         let db = self.db.clone();
-        self.submit_or_inject(move || db.commit_barrier(family, key, write_policy))
+        self.submit_or_inject(move || db.settle_commits(family))
     }
 
     /// Delete due-index rows left by older brokers, in one transaction.

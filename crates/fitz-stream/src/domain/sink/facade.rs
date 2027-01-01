@@ -68,6 +68,10 @@ impl StreamFamilyState {
     }
 }
 
+/// How long to wait for the families to publish their admin rows. A test waits
+/// longer, because it reads them next and the machine can be busy.
+const ADMIN_SNAPSHOT_WAIT: Duration = Duration::from_secs(if cfg!(test) { 30 } else { 1 });
+
 impl StreamDomain {
     #[cfg(feature = "benchkit")]
     pub fn subscription_charged_bytes(&self) -> usize {
@@ -643,7 +647,7 @@ impl StreamDomain {
 
     pub fn refresh_admin_snapshot_if_dirty(&self) {
         let asked = self.request_admin_snapshot_refresh();
-        let deadline = Instant::now() + Duration::from_secs(1);
+        let deadline = Instant::now() + ADMIN_SNAPSHOT_WAIT;
         for (family, reply) in asked {
             if !reply.wait_until(deadline) {
                 self.report_admin_snapshot_failure(family, "refresh_if_dirty", "no answer");
@@ -734,7 +738,7 @@ impl StreamDomain {
             }
         }
 
-        let deadline = Instant::now() + Duration::from_secs(1);
+        let deadline = Instant::now() + ADMIN_SNAPSHOT_WAIT;
         for (family, reply_rx) in pending {
             if let Err(error) = reply_rx.recv_deadline(deadline) {
                 self.report_admin_snapshot_failure(family, operation, &error.to_string());

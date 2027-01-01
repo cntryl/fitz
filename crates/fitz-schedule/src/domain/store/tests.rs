@@ -731,30 +731,6 @@ fn should_fail_recovery_before_invalid_claim_can_block_valid_acknowledgements() 
 }
 
 #[test]
-fn should_submit_a_write_when_committing_a_barrier() {
-    // Arrange: a commit without writes reports the current sequence.
-    let (store, db) = make_store();
-    let current_sequence = || {
-        db.begin_tx(1, cntryl_midge::TransactionMode::ReadWrite)
-            .expect("begin empty commit")
-            .commit_with_sequence(WritePolicy::Buffered.into())
-            .expect("empty commit")
-    };
-    let before = current_sequence();
-
-    // Act
-    store
-        .commit_barrier(1, WritePolicy::Buffered)
-        .expect("barrier");
-
-    // Assert
-    assert!(
-        current_sequence() > before,
-        "a commit without writes would skip the engine's commit queue"
-    );
-}
-
-#[test]
 fn should_remove_a_definition_only_while_its_body_is_missing() {
     // Arrange
     let (store, _db) = make_store();

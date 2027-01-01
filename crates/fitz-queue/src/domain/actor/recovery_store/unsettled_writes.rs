@@ -9,13 +9,8 @@ use super::{QueueStore, QueueStoreError};
 use cntryl_midge::{MidgeResult, Transaction};
 use fitz_storage::domains::WritePolicy;
 use fitz_storage::storage::write_admission::is_commit_refusal;
-use fitz_storage::utils::storage_key::{self, DomainKeyspace};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-
-/// Follows the domain where the rows of a queue have the name of its area. That
-/// name ends with a separator, so no queue has a row with this key.
-const BARRIER_MARKER: u8 = 0x7F;
 
 /// Submits the writes of one queue and remembers the last unconfirmed one.
 #[derive(Clone, Default)]
@@ -126,10 +121,7 @@ impl QueueStore {
     fn wait_for_earlier_writes(&self, family: u32) -> MidgeResult<()> {
         #[cfg(test)]
         self.writes.late_writes.settle()?;
-        let unread_key =
-            storage_key::domain_marker_encoder("fitz", DomainKeyspace::Queue, BARRIER_MARKER, 0);
-        self.engine
-            .commit_barrier(family, unread_key.into_vec(), self.write_policy)
+        self.engine.settle_commits(family)
     }
 
     /// Act as if storage did not confirm a write of the family.

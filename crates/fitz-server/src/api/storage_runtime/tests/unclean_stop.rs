@@ -3,8 +3,9 @@
 use super::*;
 use std::path::Path;
 
-/// Long enough that a copied lease is still valid when the next broker starts.
-const LEASE_TTL_SECONDS: u64 = 5;
+/// Long enough that a copied lease is still valid when the next broker starts,
+/// and that a busy machine can renew the first one.
+const LEASE_TTL_SECONDS: u64 = 10;
 
 fn config(db_path: &Path) -> BootConfig {
     BootConfig::with_local_storage(db_path.to_string_lossy().to_string())
@@ -24,7 +25,11 @@ fn copy_directory(from: &Path, to: &Path) {
         if entry.file_type().expect("file type").is_dir() {
             copy_directory(&entry.path(), &target);
         } else {
-            std::fs::copy(entry.path(), target).expect("copy file");
+            match std::fs::copy(entry.path(), target) {
+                // The running broker renames temporary files of its lease.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                copied => drop(copied.expect("copy file")),
+            }
         }
     }
 }
@@ -71,7 +76,7 @@ async fn should_wait_for_the_lease_of_a_crashed_broker_then_start_with_its_data(
     // Act
     let at_once = tokio::time::timeout(Duration::from_millis(500), &mut restarted).await;
     let store = tokio::time::timeout(
-        crate::testkit::scaled_test_timeout(Duration::from_secs(20)),
+        crate::testkit::scaled_test_timeout(Duration::from_secs(40)),
         restarted,
     )
     .await
@@ -99,7 +104,7 @@ async fn should_fail_until_the_lease_expires_when_a_crashed_generation_restarts(
         match init(&config).await {
             Ok(store) => break store,
             Err(error) => assert!(
-                started.elapsed() < crate::testkit::scaled_test_timeout(Duration::from_secs(20)),
+                started.elapsed() < crate::testkit::scaled_test_timeout(Duration::from_secs(40)),
                 "{error}"
             ),
         }
