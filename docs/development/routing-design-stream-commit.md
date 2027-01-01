@@ -16,7 +16,8 @@ The broader ordered scopes use two allocation mechanisms:
 
 1. The family ordering coordinator prepares the next global range. An eligible local or cloud
    Sync batch can claim that range in its data transaction. Other appends
-   receive a durable reservation before writing data.
+   receive a reservation before writing data: synced for a Sync append, and
+   below a synced ceiling for a Buffered one.
 2. The data transaction reads, conditionally updates, and commits the area and
    realm heads together with all record views.
 
@@ -50,6 +51,20 @@ guard. Two resources can therefore encode and submit transactions concurrently.
 Area/realm write conflicts are retried from the newly committed heads. Global
 order is reservation order, not wall-clock completion order; area and realm
 order is successful data-transaction commit order.
+
+A Buffered reservation is written without waiting for the disk or the cloud, so
+a crash can lose it together with its events. Readers may already have seen
+those events and saved a global position behind them. The family therefore keeps
+a synced global ceiling, and a Buffered reservation never passes it. The
+reservation that would do so raises the ceiling 4,096 offsets beyond its own
+range and is itself synced. Recovery continues at the ceiling and resolves
+everything below it as skipped. A family that used Buffered commits therefore
+skips up to 4,096 global offsets when it recovers, after a clean restart too.
+Sync appends neither read nor raise the ceiling.
+
+Resource, area and realm offsets have no ceiling. After a crash they continue
+from the last stored event, so the offsets of lost Buffered events are used
+again.
 
 Exact-sized reservations are the baseline. Speculative 10,000-offset leases at
 realm or global scope can leave unused holes that stall a broad watermark. A
@@ -171,7 +186,8 @@ No global reserved range may remain permanently unresolved:
   guard even if it began before the fence was advanced.
 - Only after the fence is durable may recovery inspect global page-fragment
   evidence, classify every absent reservation below the allocation head as
-  skipped, and persist the allocation head as the repaired resolved frontier
+  skipped, and persist the allocation head, or the global ceiling if that is
+  higher, as the repaired resolved frontier
   before accepting Stream traffic. The repaired frontier may be beyond the
   highest durable record precisely because fenced missing reservations are now
   terminal skipped ranges.
