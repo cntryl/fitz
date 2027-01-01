@@ -408,7 +408,7 @@ impl QueueActor {
             self.write_index_mutation_plan(txn, id, index_plan, Some(&record))
         };
         prepare(&mut txn)?;
-        self.commit_prepared_with_admission_retry(txn, QueueCommit::Reserve, prepare)
+        self.commit_prepared(txn, QueueCommit::Reserve, prepare)
             .map_err(|error| format!("Failed to commit ready diversion for {id}: {error}"))?;
 
         let popped = self.pop_ready();
@@ -781,7 +781,7 @@ impl QueueActor {
         id: MessageId,
         index_plan: PersistedIndexMutationPlan,
     ) -> Result<(), super::mutation_storage::QueueMutationError> {
-        self.commit_ack_with_admission_retry(|txn| {
+        self.commit_ack(|txn| {
             self.delete_record(txn, id)
                 .map_err(|error| format!("Failed to delete message {id} in txn: {error}"))?;
             self.write_index_mutation_plan(txn, id, index_plan, None)
@@ -805,7 +805,7 @@ impl QueueActor {
         &self,
         deletes: &[AckBatchDelete],
     ) -> Result<(), super::mutation_storage::QueueMutationError> {
-        self.commit_ack_with_admission_retry(|txn| {
+        self.commit_ack(|txn| {
             for delete in deletes {
                 self.delete_record(txn, delete.id).map_err(|error| {
                     format!(

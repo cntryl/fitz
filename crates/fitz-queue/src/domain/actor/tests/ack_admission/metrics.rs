@@ -1,8 +1,6 @@
 use super::*;
 use crate::domain::actor::recovery_store::QueueTransactionMode;
-use crate::domain::metrics::{
-    METRIC_ADMISSION_BUDGET_EXHAUSTED_TOTAL, METRIC_L0_ADMISSION_RETRIES_TOTAL,
-};
+use crate::domain::metrics::METRIC_ADMISSION_BUDGET_EXHAUSTED_TOTAL;
 use std::process::{Child, Command, Stdio};
 
 const CHILD_CASE: &str = "FITZ_QUEUE_ADMISSION_METRIC_CHILD";
@@ -65,12 +63,8 @@ fn run_isolated(test_name: &str, body: impl FnOnce()) {
     }
 }
 
-fn admission_counters() -> (u64, u64) {
-    let metrics = fitz_core::observability::metrics();
-    (
-        metrics.counter_get(METRIC_L0_ADMISSION_RETRIES_TOTAL),
-        metrics.counter_get(METRIC_ADMISSION_BUDGET_EXHAUSTED_TOTAL),
-    )
+fn exhausted_budgets() -> u64 {
+    fitz_core::observability::metrics().counter_get(METRIC_ADMISSION_BUDGET_EXHAUSTED_TOTAL)
 }
 
 fn stored_rows(actor: &QueueActor) -> Vec<(Bytes, Bytes)> {
@@ -86,75 +80,9 @@ fn stored_rows(actor: &QueueActor) -> Vec<(Bytes, Bytes)> {
 }
 
 #[test]
-fn should_count_l0_admission_retry_given_rejection_before_commit() {
+fn should_count_zero_budget_admission_timeout_without_mutation() {
     run_isolated(
-        "should_count_l0_admission_retry_given_rejection_before_commit",
-        || {
-            // Arrange
-            let mut actor = actor();
-            let before = admission_counters();
-            QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::from(
-                cntryl_midge::WriteStall::new(
-                    cntryl_midge::WriteStallReason::L0Slots,
-                    "column family 1 has no free L0 slot (15/14)".into(),
-                )
-                .with_family(1),
-            ));
-
-            // Act
-            let response = actor.handle_send(Bytes::from_static(b"work"), None);
-
-            // Assert
-            assert!(matches!(response, QueueResponse::Sent { .. }));
-            assert_eq!(admission_counters(), (before.0 + 1, before.1));
-            assert_eq!(actor.ready_count, 1);
-        },
-    );
-}
-
-#[test]
-fn should_count_admission_budget_exhaustion_given_l0_rejections_past_deadline() {
-    run_isolated(
-        "should_count_admission_budget_exhaustion_given_l0_rejections_past_deadline",
-        || {
-            // Arrange
-            let mut actor = actor();
-            let (id, _) = send_and_reserve_single_message(&mut actor, "work");
-            let stored_before = stored_rows(&actor);
-            let before = admission_counters();
-            let started = Instant::now();
-            let mut attempts = 0;
-
-            // Act
-            let result = actor.commit_ack_with_admission_budget(Duration::from_millis(30), |txn| {
-                attempts += 1;
-                QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::from(
-                    cntryl_midge::WriteStall::new(
-                        cntryl_midge::WriteStallReason::L0Slots,
-                        "column family 1 has no free L0 slot (15/14)".into(),
-                    )
-                    .with_family(1),
-                ));
-                txn.delete(actor.cached_header_key(id))
-                    .map_err(|error| error.to_string())
-            });
-            QueueStore::clear_commit_error_for_tests();
-
-            // Assert
-            assert!(result.is_err());
-            assert!(attempts >= 1);
-            assert!(started.elapsed() < Duration::from_secs(1));
-            assert_eq!(admission_counters().1, before.1 + 1);
-            assert_eq!(stored_rows(&actor), stored_before);
-            assert!(actor.inflight.contains_key(&id));
-        },
-    );
-}
-
-#[test]
-fn should_count_zero_budget_admission_timeout_without_retries_or_mutation() {
-    run_isolated(
-        "should_count_zero_budget_admission_timeout_without_retries_or_mutation",
+        "should_count_zero_budget_admission_timeout_without_mutation",
         || {
             // Arrange
             let (engine, family, _) = super::super::storage_admission::storage_under_pressure();
@@ -168,23 +96,17 @@ fn should_count_zero_budget_admission_timeout_without_retries_or_mutation() {
                 crate::utils::idempotency::default_dedup_store(),
             );
             let stored_before = stored_rows(&actor);
-            let before = admission_counters();
-            let mut attempts = 0;
+            let before = exhausted_budgets();
 
             // Act
             let result = actor.commit_ack_with_admission_budget(Duration::ZERO, |txn| {
-                attempts += 1;
                 txn.put(b"pending".to_vec(), b"work".to_vec(), None)
                     .map_err(|error| error.to_string())
             });
 
             // Assert
-            assert!(result
-                .expect_err("storage admission stays closed")
-                .to_string()
-                .contains("storage admission"));
-            assert_eq!(attempts, 1);
-            assert_eq!(admission_counters(), (before.0, before.1 + 1));
+            assert!(result.is_err());
+            assert_eq!(exhausted_budgets(), before + 1);
             assert_eq!(stored_rows(&actor), stored_before);
         },
     );
@@ -199,12 +121,12 @@ fn should_not_count_unclassified_commit_errors_as_admission_pressure() {
             let mut actor = actor();
             let (id, token) = send_and_reserve_single_message(&mut actor, "work");
             let stored_before = stored_rows(&actor);
-            let before = admission_counters();
+            let before = exhausted_budgets();
             let errors = [
                 cntryl_midge::MidgeError::WriteConflict("record changed".into()),
                 cntryl_midge::MidgeError::write_stall(
-                    cntryl_midge::WriteStallReason::CloudWal,
-                    "post-write durability is stalled".into(),
+                    cntryl_midge::WriteStallReason::ShuttingDown,
+                    "engine is shutting down".into(),
                 ),
                 cntryl_midge::MidgeError::from(
                     cntryl_midge::WriteStall::new(
@@ -231,7 +153,7 @@ fn should_not_count_unclassified_commit_errors_as_admission_pressure() {
             assert!(responses[..3]
                 .iter()
                 .all(|response| matches!(response, QueueResponse::Error { .. })));
-            assert_eq!(admission_counters(), before);
+            assert_eq!(exhausted_budgets(), before);
             assert_eq!(stored_rows(&actor), stored_before);
             assert!(actor.inflight.contains_key(&id));
         },

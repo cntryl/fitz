@@ -255,7 +255,6 @@ fn should_fail_reservation_recovery_when_persisted_row_cannot_be_read() {
     let error = QueueStoreError {
         message: "injected reservation read failure".to_string(),
         midge_error: None,
-        admission_stalled: false,
         unsettled: false,
     };
 
@@ -447,19 +446,15 @@ fn real_midge_l0_rejection() -> QueueStoreError {
 }
 
 #[test]
-fn should_classify_real_midge_l0_rejection_as_retryable_admission() {
+fn should_take_a_missing_l0_slot_for_admission_pressure_of_that_family() {
     // Arrange
     let rejection = real_midge_l0_rejection();
 
     // Act
-    let retryable = rejection.is_l0_admission_rejection(1);
+    let pressure = [1, 2].map(|family| rejection.is_admission_pressure(family));
 
     // Assert
-    assert!(
-        retryable,
-        "Midge L0 rejection no longer matches Queue retry detection: {rejection}"
-    );
-    assert!(!rejection.is_l0_admission_rejection(2));
+    assert_eq!(pressure, [true, false], "{rejection}");
 }
 
 #[test]
@@ -468,7 +463,6 @@ fn should_not_infer_admission_pressure_from_unstructured_error_text() {
     let error = QueueStoreError {
         message: "Queue storage admission remained stalled for 20ms".to_string(),
         midge_error: None,
-        admission_stalled: false,
         unsettled: false,
     };
 

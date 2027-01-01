@@ -394,44 +394,22 @@ fn should_dead_letter_a_message_whose_trace_context_is_too_large_for_storage() {
     assert_eq!(actor.live_counts().dead_letters, 1);
 }
 
-/// Storage has no L0 slot free for the next write.
-fn refuse_next_write_for_a_missing_slot() {
-    let refusal = "column family 1 has no free L0 slot (15/14)";
-    QueueStore::fail_next_commit_for_tests(cntryl_midge::MidgeError::from(
-        cntryl_midge::WriteStall::new(cntryl_midge::WriteStallReason::L0Slots, refusal.into())
-            .with_family(1),
-    ));
-}
-
 #[test]
-fn should_dead_letter_a_nacked_message_when_storage_refuses_its_size_or_has_no_slot() {
-    for refusals in [
-        [
-            refuse_next_write_for_its_size,
-            refuse_next_write_for_a_missing_slot,
-        ],
-        [
-            refuse_next_write_for_a_missing_slot,
-            refuse_next_write_for_its_size,
-        ],
-    ] {
-        // Arrange
-        let mut fixture = Fixture::new();
-        fixture.retention.dlq_seconds = Some(3_600);
-        let mut actor = fixture.load();
-        send(&mut actor, b"job", Some(TRACE));
-        let message = reserve(&mut actor).remove(0);
-        for refuse in refusals {
-            refuse();
-        }
+fn should_dead_letter_a_nacked_message_whose_trace_context_is_too_large_for_storage() {
+    // Arrange
+    let mut fixture = Fixture::new();
+    fixture.retention.dlq_seconds = Some(3_600);
+    let mut actor = fixture.load();
+    send(&mut actor, b"job", Some(TRACE));
+    let message = reserve(&mut actor).remove(0);
+    refuse_next_write_for_its_size();
 
-        // Act
-        let response = actor.handle_nack_for_session(WORKER, message.id, message.token, 0);
+    // Act
+    let response = actor.handle_nack_for_session(WORKER, message.id, message.token, 0);
 
-        // Assert
-        assert_eq!(response, QueueResponse::Nacked);
-        assert_eq!(actor.live_counts().dead_letters, 1);
-    }
+    // Assert
+    assert_eq!(response, QueueResponse::Nacked);
+    assert_eq!(actor.live_counts().dead_letters, 1);
 }
 
 #[test]
