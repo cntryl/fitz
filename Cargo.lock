@@ -401,7 +401,7 @@ dependencies = [
 [[package]]
 name = "cntryl-midge"
 version = "0.12.1"
-source = "git+https://github.com/cntryl/midge?branch=main#9d2a67ca78f25a93775e846a3fb915cde5624802"
+source = "git+https://github.com/cntryl/midge?branch=main#d8974c67020a2d9678c5db891a6287eaa8b203dc"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -431,7 +431,7 @@ dependencies = [
 [[package]]
 name = "cntryl-midge-core"
 version = "0.12.1"
-source = "git+https://github.com/cntryl/midge?branch=main#9d2a67ca78f25a93775e846a3fb915cde5624802"
+source = "git+https://github.com/cntryl/midge?branch=main#d8974c67020a2d9678c5db891a6287eaa8b203dc"
 dependencies = [
  "bytes",
  "core-foundation",
@@ -451,7 +451,7 @@ dependencies = [
 [[package]]
 name = "cntryl-midge-durability"
 version = "0.12.1"
-source = "git+https://github.com/cntryl/midge?branch=main#9d2a67ca78f25a93775e846a3fb915cde5624802"
+source = "git+https://github.com/cntryl/midge?branch=main#d8974c67020a2d9678c5db891a6287eaa8b203dc"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -475,7 +475,7 @@ dependencies = [
 [[package]]
 name = "cntryl-midge-storage"
 version = "0.12.1"
-source = "git+https://github.com/cntryl/midge?branch=main#9d2a67ca78f25a93775e846a3fb915cde5624802"
+source = "git+https://github.com/cntryl/midge?branch=main#d8974c67020a2d9678c5db891a6287eaa8b203dc"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -506,7 +506,7 @@ dependencies = [
 [[package]]
 name = "cntryl-midge-table"
 version = "0.12.1"
-source = "git+https://github.com/cntryl/midge?branch=main#9d2a67ca78f25a93775e846a3fb915cde5624802"
+source = "git+https://github.com/cntryl/midge?branch=main#d8974c67020a2d9678c5db891a6287eaa8b203dc"
 dependencies = [
  "arc-swap",
  "bytes",
