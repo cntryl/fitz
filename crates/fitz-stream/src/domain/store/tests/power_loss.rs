@@ -2,6 +2,7 @@
 //! loss. What a restarted broker reads must be a prefix of the history that
 //! holds every synchronous write, and the same prefix through every selector.
 
+use super::cloud_crash::CloudBroker;
 use super::single_event_sync::CrashStore;
 use super::*;
 use crate::domain::protocol::{ReadCursor, StreamFilterClause};
@@ -15,6 +16,8 @@ const RESOURCES: [&str; 3] = ["r0", "r1", "r2"];
 const PAGE: u64 = 50;
 const SEEDS: [u64; 4] = [1, 2, 3, 4];
 const STEPS: usize = 40;
+/// Short, so that some losses find part of the buffered writes uploaded.
+const UPLOAD_DELAY: std::time::Duration = std::time::Duration::from_millis(20);
 
 /// Repeatable random choices, so that a seed names one history.
 struct Random(u64);
@@ -177,10 +180,63 @@ enum Operation {
     Drop(Selector),
 }
 
+trait Broker: Sized {
+    fn engine(&self) -> &Arc<cntryl_midge::Engine>;
+    fn store(&self) -> &StreamStore;
+    /// Forget what the store keeps in memory.
+    fn reopen_store(&mut self);
+    /// The broker that starts from what a power loss at this moment leaves.
+    fn after_power_loss(&self, random: &mut Random) -> Self;
+}
+
+impl Broker for CrashStore {
+    fn engine(&self) -> &Arc<cntryl_midge::Engine> {
+        &self.engine
+    }
+
+    fn store(&self) -> &StreamStore {
+        &self.store
+    }
+
+    fn reopen_store(&mut self) {
+        self.store = StreamStore::new(self.engine.clone());
+    }
+
+    fn after_power_loss(&self, random: &mut Random) -> Self {
+        let device = self.device.fork();
+        device.process_crash();
+        // Writes that were not synced yet are all lost, all kept, or mixed.
+        match random.below(6) {
+            0 => device.power_loss_with(|_| 0),
+            1 => device.power_loss_with(|decision| decision.options - 1),
+            _ => device.power_loss(random.below(usize::MAX) as u64),
+        }
+        self.restart(device)
+    }
+}
+
+impl Broker for CloudBroker {
+    fn engine(&self) -> &Arc<cntryl_midge::Engine> {
+        &self.engine
+    }
+
+    fn store(&self) -> &StreamStore {
+        &self.store
+    }
+
+    fn reopen_store(&mut self) {
+        self.store = Self::open_store(&self.engine);
+    }
+
+    fn after_power_loss(&self, _random: &mut Random) -> Self {
+        self.replace()
+    }
+}
+
 /// A broker and what it was told to do.
-struct History {
+struct History<B> {
     random: Random,
-    broker: CrashStore,
+    broker: B,
     operations: Vec<Operation>,
     /// So many of the first operations must survive a power loss.
     synced: usize,
@@ -188,11 +244,11 @@ struct History {
     power_losses: usize,
 }
 
-impl History {
-    fn new(seed: u64) -> Self {
+impl<B: Broker> History<B> {
+    fn new(seed: u64, broker: B) -> Self {
         Self {
             random: Random(seed),
-            broker: CrashStore::new(),
+            broker,
             operations: Vec::new(),
             synced: 0,
             compactions: 0,
@@ -225,7 +281,7 @@ impl History {
                 false
             }
             _ => {
-                self.broker.store = StreamStore::new(self.broker.engine.clone());
+                self.broker.reopen_store();
                 false
             }
         };
@@ -240,7 +296,11 @@ impl History {
     /// Run maintenance until it has compacted something.
     fn compact(&mut self) -> Result<bool, String> {
         for _ in 0..20 {
-            let compactions = self.broker.store.run_maintenance(FAMILY)?.buckets_compacted;
+            let compactions = self
+                .broker
+                .store()
+                .run_maintenance(FAMILY)?
+                .buckets_compacted;
             if compactions > 0 {
                 self.compactions += compactions;
                 return Ok(true);
@@ -280,7 +340,7 @@ impl History {
             })
             .collect();
         let mode = self.random.write_mode();
-        let store = &self.broker.store;
+        let store = self.broker.store();
         let committed = store.commit_records(CommitRecordsParams {
             family: FAMILY,
             realm,
@@ -325,7 +385,7 @@ impl History {
         };
         let scope = StreamDropScope::parse(RouteFamily::new(1), &route)?;
         let mode = self.random.write_mode();
-        self.broker.store.drop_scope(&scope, mode)?;
+        self.broker.store().drop_scope(&scope, mode)?;
         let dropped = Selector {
             realm: Some(realm),
             area,
@@ -336,7 +396,7 @@ impl History {
     }
 
     fn flush(&mut self) {
-        let engine = &self.broker.engine;
+        let engine = self.broker.engine();
         let families = engine.list_column_families().expect("list families");
         let family = families
             .iter()
@@ -351,23 +411,15 @@ impl History {
     /// with either broker.
     fn lose_power(&mut self) -> Result<(), String> {
         self.power_losses += 1;
-        let device = self.broker.device.fork();
-        device.process_crash();
-        // Writes that were not synced yet are all lost, all kept, or mixed.
-        match self.random.below(6) {
-            0 => device.power_loss_with(|_| 0),
-            1 => device.power_loss_with(|decision| decision.options - 1),
-            _ => device.power_loss(self.random.below(usize::MAX) as u64),
-        }
-        let recovered = self.broker.restart(device);
-        let kept = self.surviving(&recovered.store, self.synced)?;
+        let recovered = self.broker.after_power_loss(&mut self.random);
+        let kept = self.surviving(recovered.store(), self.synced)?;
         if self.random.below(2) == 0 {
             self.operations.truncate(kept);
             self.synced = kept;
             self.broker = recovered;
         } else {
-            finish_maintenance(&recovered.store)?;
-            let compacted = self.surviving(&recovered.store, self.synced)?;
+            finish_maintenance(recovered.store())?;
+            let compacted = self.surviving(recovered.store(), self.synced)?;
             if compacted != kept {
                 return Err(format!(
                     "compaction changed {kept} operations to {compacted}"
@@ -426,8 +478,8 @@ impl History {
             self.step()
                 .map_err(|error| format!("step {step}: {error}"))?;
         }
-        finish_maintenance(&self.broker.store)?;
-        self.surviving(&self.broker.store, self.operations.len())?;
+        finish_maintenance(self.broker.store())?;
+        self.surviving(self.broker.store(), self.operations.len())?;
         self.compare_labels()
     }
 
@@ -441,7 +493,7 @@ impl History {
         for realm in REALMS {
             let mut from = 0;
             loop {
-                let (items, cursor) = self.broker.store.read_realm_with_filter(
+                let (items, cursor) = self.broker.store().read_realm_with_filter(
                     FAMILY,
                     realm,
                     from,
@@ -475,9 +527,23 @@ fn finish_maintenance(store: &StreamStore) -> Result<(), String> {
 }
 
 #[test]
+fn should_recover_a_prefix_of_the_history_after_losing_a_cloud_broker() {
+    // Arrange
+    let mut histories = SEEDS.map(|seed| History::new(seed, CloudBroker::new(UPLOAD_DELAY)));
+
+    // Act: shorter histories, because every synced write is an upload.
+    let results = histories.each_mut().map(|history| history.run(STEPS / 2));
+
+    // Assert
+    assert_eq!(results, SEEDS.map(|_| Ok(())), "results of seeds {SEEDS:?}");
+    let losses: usize = histories.iter().map(|history| history.power_losses).sum();
+    assert!(losses >= 5, "only {losses} power losses");
+}
+
+#[test]
 fn should_recover_a_prefix_of_the_history_after_power_loss() {
     // Arrange
-    let mut histories = SEEDS.map(History::new);
+    let mut histories = SEEDS.map(|seed| History::new(seed, CrashStore::new()));
 
     // Act
     let results = histories.each_mut().map(|history| history.run(STEPS));

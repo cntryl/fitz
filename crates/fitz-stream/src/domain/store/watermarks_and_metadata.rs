@@ -43,14 +43,6 @@ impl StreamStore {
         self.set_realm_watermark_fenced(family, realm, watermark, cutoff)
     }
 
-    fn checkpoint_write_options(&self) -> cntryl_midge::WriteOptions {
-        if self.strict_local() {
-            self.buffered_write_options
-        } else {
-            self.sync_write_options
-        }
-    }
-
     fn load_persisted_global_watermark(&self, family: u64) -> Result<u64, String> {
         let txn = self
             .db
@@ -91,7 +83,7 @@ impl StreamStore {
         }
         if watermark != previous_watermark {
             // Recovery reconstructs this checkpoint from the durable head and pages.
-            self.persist_global_watermark(family, watermark, self.checkpoint_write_options())?;
+            self.persist_global_watermark(family, watermark, self.buffered_write_options)?;
             for first in consumed {
                 state.resolved.remove(&first);
             }
@@ -382,7 +374,7 @@ impl StreamStore {
                 return Err("Injected area watermark persistence failure".to_string());
             }
         }
-        txn.commit(self.checkpoint_write_options())
+        txn.commit(self.buffered_write_options)
             .map(drop)
             .map_err(|e| format!("midge commit error: {e:?}"))
     }
@@ -513,7 +505,7 @@ impl StreamStore {
                 return Err("Injected realm watermark persistence failure".to_string());
             }
         }
-        txn.commit(self.checkpoint_write_options())
+        txn.commit(self.buffered_write_options)
             .map(drop)
             .map_err(|e| format!("midge commit error: {e:?}"))
     }
