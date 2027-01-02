@@ -48,3 +48,38 @@ fn should_admit_startup_when_all_existing_families_can_accept_writes() {
     // Assert
     assert!(result.is_ok());
 }
+
+#[test]
+fn should_admit_startup_once_storage_pressure_clears() {
+    // Arrange: a scan holds the memory that the first row filled.
+    const MEMTABLE_BYTES: usize = 1024 * 1024;
+    let directory = tempfile::tempdir().unwrap();
+    let engine = std::sync::Arc::new(
+        cntryl_midge::Engine::open(
+            cntryl_midge::OpenOptions::local(directory.path())
+                .with_memtable_size_limit(MEMTABLE_BYTES)
+                .build()
+                .unwrap(),
+        )
+        .unwrap(),
+    );
+    let family = engine.create_column_family("tenant_default").unwrap();
+    write_marker(&engine, family.id(), b"full", &vec![7; 3 * MEMTABLE_BYTES]);
+    let scan = fitz_storage::testkit::held_memory::HeldMemory::of_family(&engine, family.id());
+    engine.flush_cf(&family).unwrap();
+    let was_stalled = !engine
+        .wait_for_write_stall_clear(family.id(), Duration::from_millis(1))
+        .unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        drop(scan);
+    });
+
+    // Act
+    let result = ensure_startup_write_admission(&engine, Duration::from_secs(30));
+
+    // Assert
+    release.join().unwrap();
+    assert!(was_stalled);
+    assert!(result.is_ok(), "{result:?}");
+}
