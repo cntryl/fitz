@@ -336,6 +336,44 @@ fn should_record_backpressure_given_a_full_high_priority_lane() {
 }
 
 #[test]
+fn should_record_backpressure_for_a_full_domain_but_not_for_a_full_client() {
+    // Arrange
+    struct FullSink;
+
+    impl MailboxSink for FullSink {
+        fn deliver(&self, _envelope: Envelope) -> Result<(), DeliveryError> {
+            Err(DeliveryError::MailboxFull {
+                capacity: 1,
+                current_len: 1,
+            })
+        }
+
+        fn deliver_high_priority(&self, envelope: Envelope) -> Result<(), DeliveryError> {
+            self.deliver(envelope)
+        }
+    }
+
+    let metrics = Arc::new(obs::metrics::MetricsCollector::new());
+    let _metrics_scope = obs::global::TestMetricsScope::install(Arc::clone(&metrics));
+    let router = Router::new();
+    let client = crate::runtime::routing::session_inbox_address(RouteFamily::new(1), 7);
+    let domain = test_address(1, "notice://acme/news");
+    router.register(client.clone(), Arc::new(FullSink));
+    router.register_domain_pattern("notice", Arc::new(FullSink));
+
+    // Act
+    let counted = [client, domain].map(|address| {
+        let refused = router.route(Envelope::new(address, "msg"));
+        assert!(refused.is_err());
+        metrics.counter_get(obs::METRIC_ROUTER_BACKPRESSURE)
+    });
+
+    // Assert
+    assert_eq!(counted, [0, 1]);
+    assert_eq!(metrics.counter_get(obs::METRIC_DELIVERY_FAILURES), 2);
+}
+
+#[test]
 fn should_support_multiple_routes() {
     // Arrange
     let router = Router::new();
