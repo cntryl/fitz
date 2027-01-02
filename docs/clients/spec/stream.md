@@ -542,7 +542,7 @@ code from message wording.
 - 2001 = ERR_UNAUTHORIZED
 - 2002 = ERR_INVALID_ROUTE (BEGIN or DROP names a route the operation does not accept, LAST or GET_METADATA a selector it does not support, or any of these or READ a reserved area `__realm__` or resource `__area__`, such as `stream://acme/__realm__/x`; this holds for an exact resource, while READ, LAST and GET_METADATA on `stream://acme/__realm__/*` succeed)
 - 2003 = ERR_INVALID_PATTERN (malformed selector in READ, LAST, GET_METADATA, SUBSCRIBE or UNSUBSCRIBE)
-- 2008 = ERR_BAD_REQUEST (undecodable payload, a field with an invalid value, a COMMIT without events, or a batch over the size limit)
+- 2008 = ERR_BAD_REQUEST (undecodable payload, a field with an invalid value, a COMMIT without events, or a batch over the size limit or larger than storage accepts; split the batch)
 - 2004 = ERR_SUBSCRIPTION_LIMIT
 - 2006 = ERR_BACKEND_ERROR
 - 2007 = ERR_TIMEOUT (accepted, outcome indeterminate)

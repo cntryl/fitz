@@ -127,6 +127,16 @@ ee35c6ff they load at 12 MiB and not at 8 MiB. Smaller pages no longer helped in
 any case we tried, so Fitz does not retry with them any more. Use the recommended
 budget for cloud storage. See [Midge issue 1408](https://github.com/cntryl/midge/issues/1408).
 
+In cloud mode, storage accepts at most 1/16 of the memory budget in one
+transaction: 16 MiB at 256 MiB. Each Stream COMMIT is one transaction. Storage
+counts a batch at two to five times the bytes that do not compress, plus about
+560 bytes per event, and discriminators at up to 20 times their length. A batch
+can therefore be refused below the 10 MiB that Stream accepts. The client gets
+`2008`, and the broker logs `storage refused a Stream batch for its size`. Split
+such batches or raise `FITZ_STORAGE_MEMORY_BUDGET_MIB`. Storage that counts a
+10 MiB batch at 45 MiB needs 720 MiB. These figures were measured with Midge
+0.13.0.
+
 ## Measuring changes
 
 Run the benchmark closest to the workload, preserve the Fitz and Midge versions,
