@@ -247,7 +247,7 @@ production clients matched on map as follows:
 | 7005 | BUSY | 5 | NOT_APPLIED | 7010 | Was named BACKEND_ERROR but meant saturation; the mismatch ends here |
 | 7006 | BACKEND | 6 | INDETERMINATE | new | |
 | 7007 | TIMEOUT | 7 | INDETERMINATE | 7011 | |
-| 7008 | BAD_REQUEST | 8 | NOT_APPLIED | 7004 | Was PARSE_ERROR |
+| 7008 | BAD_REQUEST | 8 | NOT_APPLIED | 7004 | Was PARSE_ERROR. Includes a definition over the size limit and a CREATE_BATCH larger than storage accepts |
 | 7009 | NOT_FOUND | 9 | NOT_APPLIED | new | |
 | 7010 | UNSUPPORTED | 10 | NOT_APPLIED | new | |
 | 7050 | SCHEDULE_NOT_FOUND | 9 | NOT_APPLIED | 7001 | |

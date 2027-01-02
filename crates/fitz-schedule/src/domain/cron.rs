@@ -78,11 +78,15 @@ struct ValueSet(u64);
 
 impl ValueSet {
     fn of(field: &CronField, min: u32, max: u32) -> Self {
-        Self(
-            (min..=max)
-                .filter(|value| matches_field(field, *value))
-                .fold(0, |bits, value| bits | (1 << value)),
-        )
+        match field {
+            CronField::Single(value) => Self(1 << value),
+            CronField::Range(start, end) => Self((u64::MAX >> (63 - (end - start))) << start),
+            _ => Self(
+                (min..=max)
+                    .filter(|value| matches_field(field, *value))
+                    .fold(0, |bits, value| bits | (1 << value)),
+            ),
+        }
     }
 
     fn contains(self, value: u32) -> bool {
@@ -282,23 +286,16 @@ fn parse_cron_field(field: &str, min: u32, max: u32) -> Result<CronField, String
     }
 
     if field.contains(',') {
-        let mut values = Vec::new();
+        let mut values = ValueSet(0);
         for component in field.split(',') {
             if component.is_empty() || component == "*" {
                 return Err(format!("Invalid cron list: {field}"));
             }
             let parsed = parse_cron_component(component, min, max)?;
-            for value in min..=max {
-                if matches_field(&parsed, value) && !values.contains(&value) {
-                    values.push(value);
-                }
-            }
+            values.0 |= ValueSet::of(&parsed, min, max).0;
         }
-        values.sort_unstable();
-        if values.is_empty() {
-            return Err(format!("Cron list has no values: {field}"));
-        }
-        return Ok(CronField::List(values));
+        let values = (min..=max).filter(|value| values.contains(*value));
+        return Ok(CronField::List(values.collect()));
     }
 
     parse_cron_component(field, min, max)

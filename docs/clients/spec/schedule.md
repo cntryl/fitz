@@ -177,6 +177,9 @@ Response (error):
 
 - `CREATE_BATCH` (706) encodes `[u32 entry_count]` followed by the CREATE fields
   for each entry and returns the same plain success/error envelope as CREATE.
+  The batch is stored as a whole or not at all. In cloud mode, storage limits
+  the size of a transaction by its memory budget. A larger batch is rejected
+  with 7008 `BAD_REQUEST`, and nothing of it is stored; split the batch.
 
 #### Cron Syntax (Broker-Enforced)
 

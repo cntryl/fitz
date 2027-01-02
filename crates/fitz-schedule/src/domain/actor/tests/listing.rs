@@ -257,3 +257,25 @@ fn should_continue_after_a_cancelled_schedule_when_its_route_filled_the_page() {
     // Assert
     assert_eq!(listed, routes);
 }
+
+/// Parsing takes time in proportion to the cron, on the family's thread.
+#[test]
+fn should_check_the_size_of_a_definition_before_its_cron() {
+    // Arrange
+    let mut actor = make_actor();
+    let cron = format!("{}0 * * * 9", "0-59,".repeat(100_000));
+
+    // Act
+    let response = actor.handle(crate::domain::ScheduleMessage::Create {
+        route: "schedule://acme/jobs/huge/run".to_string(),
+        cron,
+        delivery_mode: crate::domain::ScheduleDeliveryMode::Broadcast,
+        payload: Bytes::new(),
+    });
+
+    // Assert
+    let crate::domain::ScheduleResponse::Error(failure) = response else {
+        panic!("accepted");
+    };
+    assert_eq!(failure.category.code(), 7008, "{failure}");
+}

@@ -187,10 +187,10 @@ impl ScheduleDomainRuntime<'_> {
         // last_fire_ms values so executions-per-minute survives restarts for
         // occurrences already acknowledged within the last 60 seconds.
         let now_ms = now_epoch_ms();
-        let cutoff_ms = now_ms.saturating_sub(EXECUTIONS_WINDOW_MS);
+        let window = now_ms.saturating_sub(EXECUTIONS_WINDOW_MS)..=now_ms;
         let deque = &mut self.core.recent_acknowledgement_ms;
         if let Some(actor) = actor.as_ref() {
-            for ts in actor.last_fire_timestamps_since(cutoff_ms) {
+            for ts in actor.last_fire_timestamps_in(&window) {
                 deque.push_back(ts);
             }
         }

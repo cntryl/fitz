@@ -97,6 +97,9 @@ pub struct ScheduleStore {
     pub(super) unknown_commit_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// How long storage may hold a commit until it has room for it.
     pub(super) room_wait: std::time::Duration,
+    /// When storage last refused a commit for lack of room, unless it took one
+    /// since. All families share it, as they share storage and worker threads.
+    pub(super) no_room_since: std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>,
     #[cfg(test)]
     pub(super) commits_until_failure: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(test)]
@@ -149,6 +152,11 @@ impl SchedulePersistenceError {
         )
     }
 
+    /// Whether storage refused the write now, but may have room for it later.
+    pub(super) fn is_out_of_room(&self) -> bool {
+        self.is_out_of_memory() && !self.exceeds_transaction_limit()
+    }
+
     /// Whether the write is larger than storage ever accepts in one transaction.
     #[must_use]
     pub fn exceeds_transaction_limit(&self) -> bool {
@@ -158,6 +166,11 @@ impl SchedulePersistenceError {
     }
 
     fn classified_message(&self) -> String {
+        if self.exceeds_transaction_limit() {
+            // Without a category this is a bad request: nothing was stored, and
+            // the same write can never succeed.
+            return format!("larger than storage accepts in one transaction: {self}");
+        }
         let category = if matches!(
             self.source.as_deref(),
             Some(cntryl_midge::MidgeError::Timeout(_))

@@ -209,3 +209,39 @@ fn should_reject_an_impossible_date_without_searching_the_calendar() {
         "rejecting took {rejected:?}"
     );
 }
+
+#[test]
+fn should_keep_each_value_of_a_list_once_in_order() {
+    // Arrange
+    let expression = "58-59,0,3-5,4-6,*/20,0,10-30/10 * * * *";
+
+    // Act
+    let schedule = CronSchedule::parse(expression).expect("valid cron");
+
+    // Assert
+    let CronField::List(values) = schedule.minute() else {
+        panic!("not a list");
+    };
+    assert_eq!(*values, [0, 3, 4, 5, 6, 10, 20, 30, 40, 58, 59]);
+}
+
+#[test]
+fn should_match_the_same_minutes_for_a_range_as_for_its_list() {
+    // Arrange
+    let ranges = (0..60).flat_map(|start| (start..60).map(move |end| (start, end)));
+
+    for (start, end) in ranges {
+        let list: Vec<_> = (start..=end).map(|minute| minute.to_string()).collect();
+
+        // Act
+        let as_range = ValueSet::of(&CronField::Range(start, end), 0, 59);
+        let as_list = ValueSet::of(
+            &parse_cron_field(&list.join(","), 0, 59).expect("list"),
+            0,
+            59,
+        );
+
+        // Assert
+        assert_eq!(as_range.0, as_list.0, "{start}-{end}");
+    }
+}

@@ -1,5 +1,6 @@
 //! Shared validation for schedule definitions at actor and transport boundaries.
 
+use super::list_wire_budget::validate_listable_definition;
 use super::route_grammar::{validate_concrete_schedule_route, validate_new_schedule_route};
 use super::{cron::CronSchedule, ScheduleActor, ScheduleDeliveryMode};
 use super::{ScheduleFailure, ScheduleFailureCategory};
@@ -15,7 +16,8 @@ pub(crate) fn schedule_definition_failure(
     delivery_mode: ScheduleDeliveryMode,
     payload: &[u8],
 ) -> Option<ScheduleFailure> {
-    let checked = if actor.stores_definition(route, cron, delivery_mode, payload) {
+    let stored = actor.stores_definition(route, cron, delivery_mode, payload);
+    let checked = if stored {
         validate_concrete_schedule_route(route)
     } else {
         validate_new_schedule_route(route)
@@ -25,6 +27,13 @@ pub(crate) fn schedule_definition_failure(
             ScheduleFailureCategory::InvalidTarget,
             error,
         ));
+    }
+    if stored {
+        return None;
+    }
+    // The family's thread parses the cron, so its size is checked first.
+    if let Err(error) = validate_listable_definition(route, cron, payload.len()) {
+        return Some(ScheduleFailure::parse(error));
     }
     CronSchedule::parse(cron)
         .err()

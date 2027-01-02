@@ -122,3 +122,55 @@ fn should_store_nothing_of_a_schedule_that_storage_refused() {
     assert!(created.is_err());
     assert_eq!(stored.len(), 1);
 }
+
+/// Storage stays full. A family that waited for each of its writes would serve
+/// nothing else for as long as requests and scans keep coming.
+#[test]
+fn should_wait_for_room_only_once_when_writes_follow_each_other() {
+    // Arrange
+    const WAIT: Duration = Duration::from_secs(1);
+    const CREATES: u32 = 20;
+    let mut family = Family::new();
+    family.actor.store = family.actor.store.with_room_wait(WAIT);
+    let claimed = family.actor.claim_due_fires();
+    let _scan = family.fill_storage();
+    let started = Instant::now();
+
+    // Act
+    let acked = family
+        .actor
+        .ack_pending_fire_claims(&[(claimed[0].fire_ms, ROUTE.into())]);
+    let created = (0..CREATES)
+        .filter(|index| {
+            let route = format!("schedule://acme/jobs/other-{index}/run");
+            create(&mut family.actor, &route).is_ok()
+        })
+        .count();
+
+    // Assert: twenty waits take at least twenty seconds.
+    assert!(acked.is_err());
+    assert_eq!(created, 0);
+    assert!(started.elapsed() >= WAIT, "the first write waits");
+    assert!(started.elapsed() < WAIT * CREATES);
+}
+
+#[test]
+fn should_wait_for_room_again_when_storage_took_a_write_since() {
+    // Arrange
+    let mut family = Family::new();
+    family.actor.store = family
+        .actor
+        .store
+        .with_room_wait(Duration::from_millis(500));
+    let scan = family.fill_storage();
+    create(&mut family.actor, "schedule://acme/jobs/refused/run").expect_err("no room");
+    drop(scan);
+    family.wait_until_storage_accepts_writes();
+    create(&mut family.actor, "schedule://acme/jobs/stored/run").expect("room");
+
+    // Act
+    let waits = family.actor.store.next_room_wait();
+
+    // Assert
+    assert_eq!(waits, Duration::from_millis(500));
+}
