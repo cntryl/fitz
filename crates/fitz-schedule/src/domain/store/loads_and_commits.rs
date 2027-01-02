@@ -268,15 +268,19 @@ impl ScheduleStore {
     }
 
     /// Storage keeps the commit for up to `room_wait` if it has no room, and
-    /// then refuses it without storing anything.
+    /// then refuses it without storing anything. Commits soon after a refusal
+    /// do not wait.
     pub(in crate::domain::store) fn commit_or_inject(
         &self,
         txn: cntryl_midge::Transaction,
         write_policy: WritePolicy,
     ) -> Result<(), SchedulePersistenceError> {
+        let room_wait = self.next_room_wait();
         let options =
-            cntryl_midge::WriteOptions::from(write_policy).with_admission_timeout(self.room_wait);
-        self.submit_or_inject(move || txn.commit(options).map(drop))
+            cntryl_midge::WriteOptions::from(write_policy).with_admission_timeout(room_wait);
+        let outcome = self.submit_or_inject(move || txn.commit(options).map(drop));
+        self.note_room(room_wait, &outcome);
+        outcome
     }
 
     #[cfg(test)]

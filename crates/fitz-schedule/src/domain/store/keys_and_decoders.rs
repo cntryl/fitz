@@ -13,6 +13,10 @@ use std::sync::Arc;
 /// A family serves nothing else while storage holds its commit, so this is short.
 const ROOM_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// After a refusal for lack of room, commits do not wait for this many times the
+/// room wait. Otherwise the waits of queued requests and scans would add up.
+const ROOM_WAIT_PAUSE: u32 = 10;
+
 impl ScheduleStore {
     fn usize_to_u32_saturating(value: usize) -> u32 {
         u32::try_from(value).unwrap_or(u32::MAX)
@@ -27,6 +31,7 @@ impl ScheduleStore {
             db,
             unknown_commit_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             room_wait: ROOM_WAIT,
+            no_room_since: Arc::default(),
             #[cfg(test)]
             commits_until_failure: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             #[cfg(test)]
@@ -51,11 +56,48 @@ impl ScheduleStore {
         }
     }
 
-    /// This store, but storage may hold its commits for `room_wait`.
+    /// This store, but storage may hold its commits for `room_wait`, whatever it
+    /// refused before.
     pub(crate) fn with_room_wait(&self, room_wait: std::time::Duration) -> Self {
         Self {
             room_wait,
+            no_room_since: Arc::default(),
             ..self.clone()
+        }
+    }
+
+    /// How long the next commit may wait for room: not at all soon after
+    /// storage refused one.
+    pub(in crate::domain) fn next_room_wait(&self) -> std::time::Duration {
+        let paused = self
+            .no_room_since
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some_and(|refused| refused.elapsed() < self.room_wait * ROOM_WAIT_PAUSE);
+        if paused {
+            std::time::Duration::ZERO
+        } else {
+            self.room_wait
+        }
+    }
+
+    /// Remember whether storage had room for a commit that could wait for
+    /// `waited`. A refusal during the pause does not prolong it.
+    pub(super) fn note_room(
+        &self,
+        waited: std::time::Duration,
+        outcome: &Result<(), SchedulePersistenceError>,
+    ) {
+        let mut no_room_since = self
+            .no_room_since
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match outcome {
+            Ok(()) => *no_room_since = None,
+            Err(error) if error.is_out_of_room() && !waited.is_zero() => {
+                *no_room_since = Some(std::time::Instant::now());
+            }
+            Err(_) => {}
         }
     }
 

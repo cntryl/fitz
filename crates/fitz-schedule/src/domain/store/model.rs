@@ -97,6 +97,9 @@ pub struct ScheduleStore {
     pub(super) unknown_commit_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// How long storage may hold a commit until it has room for it.
     pub(super) room_wait: std::time::Duration,
+    /// When storage last refused a commit for lack of room, unless it took one
+    /// since. All families share it, as they share storage and worker threads.
+    pub(super) no_room_since: std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>,
     #[cfg(test)]
     pub(super) commits_until_failure: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(test)]
@@ -147,6 +150,11 @@ impl SchedulePersistenceError {
             self.source.as_deref(),
             Some(MidgeError::WriteStall(_) | MidgeError::ResourceLimit(_))
         )
+    }
+
+    /// Whether storage refused the write now, but may have room for it later.
+    pub(super) fn is_out_of_room(&self) -> bool {
+        self.is_out_of_memory() && !self.exceeds_transaction_limit()
     }
 
     /// Whether the write is larger than storage ever accepts in one transaction.
