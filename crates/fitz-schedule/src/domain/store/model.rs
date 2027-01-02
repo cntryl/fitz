@@ -95,6 +95,8 @@ pub(super) type DelayedCommit = Box<dyn FnOnce() -> cntryl_midge::MidgeResult<()
 pub struct ScheduleStore {
     pub(super) db: fitz_storage::storage::FitzStorageEngine,
     pub(super) unknown_commit_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// How long storage may hold a commit until it has room for it.
+    pub(super) room_wait: std::time::Duration,
     #[cfg(test)]
     pub(super) commits_until_failure: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(test)]
@@ -124,14 +126,6 @@ impl SchedulePersistenceError {
             source: Some(Box::new(source)),
             detail: None,
         }
-    }
-
-    #[must_use]
-    pub fn is_write_stall(&self) -> bool {
-        matches!(
-            self.source.as_deref(),
-            Some(cntryl_midge::MidgeError::WriteStall(_))
-        )
     }
 
     /// Whether storage had no room for a write of this size, either ever or right

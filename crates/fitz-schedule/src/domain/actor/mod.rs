@@ -56,42 +56,10 @@ fn startup_batches(
     })
 }
 
-/// Retry write stalls briefly, so one stalled commit cannot hold up a family.
-fn retry_persistence<T>(
-    operation: impl FnMut() -> Result<T, crate::domain::store::SchedulePersistenceError>,
-) -> Result<T, String> {
-    // Sleeps 1, 2 and 4 ms: four attempts in all.
-    retry_write_stalls(std::time::Duration::from_millis(7), operation)
-}
-
-/// Retry write stalls for as long as storage plausibly needs to flush. Startup
-/// writes many batches in a row and serves no requests yet, so it waits out
-/// the memory pressure it causes instead of failing.
-fn retry_startup_write<T>(
-    operation: impl FnMut() -> Result<T, crate::domain::store::SchedulePersistenceError>,
-) -> Result<T, String> {
-    retry_write_stalls(std::time::Duration::from_secs(30), operation)
-}
-
-fn retry_write_stalls<T>(
-    max_wait: std::time::Duration,
-    mut operation: impl FnMut() -> Result<T, crate::domain::store::SchedulePersistenceError>,
-) -> Result<T, String> {
-    const MAX_DELAY: std::time::Duration = std::time::Duration::from_millis(64);
-    let mut delay = std::time::Duration::from_millis(1);
-    let mut waited = std::time::Duration::ZERO;
-
-    loop {
-        match operation() {
-            Err(error) if error.is_write_stall() && waited < max_wait => {
-                std::thread::sleep(delay);
-                waited += delay;
-                delay = delay.saturating_mul(2).min(MAX_DELAY);
-            }
-            result => return result.map_err(String::from),
-        }
-    }
-}
+/// How long storage may hold a startup write until it has room. Startup writes
+/// many batches in a row and serves no requests yet, so it waits out the memory
+/// pressure it causes instead of failing.
+const STARTUP_ROOM_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub use model::ScheduleActor;
 

@@ -223,12 +223,12 @@ impl ScheduleActor {
         }
 
         let store_items: Vec<_> = pending.iter().map(PendingDefinition::as_insert).collect();
-        if let Err(error) = super::retry_persistence(|| {
+        if let Err(error) =
             self.store
                 .insert_batch(self.family.as_u64(), &store_items, self.write_policy)
-        }) {
+        {
             self.record_create_failures(&pending);
-            return Err(self.reconcile_after_failed_write(error));
+            return Err(self.reconcile_after_failed_write(error.into()));
         }
 
         let changed = pending.len();
@@ -260,16 +260,14 @@ impl ScheduleActor {
         }
         let pending_fire_ms = self.pending_fire_times_for_route(route);
 
-        if let Err(error) = super::retry_persistence(|| {
-            self.store.delete_current(
-                self.family.as_u64(),
-                route,
-                &pending_fire_ms,
-                self.write_policy,
-            )
-        }) {
+        if let Err(error) = self.store.delete_current(
+            self.family.as_u64(),
+            route,
+            &pending_fire_ms,
+            self.write_policy,
+        ) {
             fitz_core::observability::counter_inc(METRIC_CANCEL_PERSISTENCE_FAILURES_TOTAL);
-            return Err(self.reconcile_after_failed_write(error));
+            return Err(self.reconcile_after_failed_write(error.into()));
         }
 
         let Some(removed) = self.schedules.remove(route) else {
