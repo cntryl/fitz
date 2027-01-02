@@ -91,10 +91,10 @@ impl RpcFamilyRuntime<'_> {
             )),
             _ => None,
         };
-        let (response, snapshot_policy, request_failed) =
+        let (response, rows_changed, request_failed) =
             self.handle_rpc_message(envelope, &meta, rpc_msg, &request.raw_payload, received_at);
 
-        let response_delivered = self.complete_request(envelope, meta, response, snapshot_policy);
+        let response_delivered = self.complete_request(envelope, meta, response, rows_changed);
         if let Some((worker_addr, existed)) = registration {
             if existed || (response_delivered && !request_failed) {
                 self.dispatch_queued_requests_for_family(*worker_addr.family());
@@ -273,10 +273,10 @@ impl RpcFamilyRuntime<'_> {
         envelope: &Envelope,
         meta: fitz_core::runtime::ClientFrameMeta,
         response: Option<RpcClientResponseBody>,
-        snapshot_policy: Option<bool>,
+        rows_changed: bool,
     ) -> bool {
-        if let Some(force_snapshot) = snapshot_policy {
-            self.schedule_admin_snapshot(force_snapshot);
+        if rows_changed {
+            self.schedule_admin_snapshot();
         }
 
         response.is_none_or(|response| self.route_rpc_client_response(envelope, meta, &response))

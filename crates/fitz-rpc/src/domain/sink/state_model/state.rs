@@ -1,6 +1,6 @@
 use super::{
     FxBuildHasher, HashMap, HashSet, Instant, RegistrationTable, Route, RouteAddress, RouteFamily,
-    RouteReadyQueue, RpcCallPhase, RpcCancellationAckDisposition, RpcCancellationDisposition,
+    RouteTurns, RpcCallPhase, RpcCancellationAckDisposition, RpcCancellationDisposition,
     RpcCorrelationKey, RpcEndedCall, RpcFastMap, RpcPendingDispatchInfo, RpcPendingErrorDelivery,
     RpcPendingRequest, RpcPendingTable, RpcPendingTimeoutResult, RpcQueuedRequest,
     RpcRegistrationId, RpcRequestDispatch, RpcRequestRejection, RpcRouteState,
@@ -13,8 +13,7 @@ use crate::wire::rpc_codec::RpcCancellationReason;
 pub(in crate::domain::sink) struct RpcState {
     pub(in crate::domain::sink) routes: RpcFastMap<(RouteFamily, Route), RpcRouteState>,
     pub(in crate::domain::sink) registrations: RegistrationTable,
-    pub(super) ready_routes: RouteReadyQueue,
-    next_route_sequence: u64,
+    pub(super) turns: RouteTurns,
     pub(in crate::domain::sink) pending: RpcPendingTable,
     pub(in crate::domain::sink) global_capacity_reservations: usize,
 }
@@ -139,8 +138,7 @@ impl RpcState {
         Self {
             routes: HashMap::with_capacity_and_hasher(64, FxBuildHasher),
             registrations: RegistrationTable::new(),
-            ready_routes: RouteReadyQueue::new(),
-            next_route_sequence: 1,
+            turns: RouteTurns::new(),
             pending: RpcPendingTable::new(),
             global_capacity_reservations: 0,
         }
@@ -153,7 +151,6 @@ impl RpcState {
         let key = RpcWorkerKey::from_parts(&registration.addr, registration.session_id);
         let family = *registration.addr.family();
         if self.registrations.update_existing(&key, &registration) {
-            self.enqueue_eligible_routes_for_family(family);
             return RpcWorkerRegistration::Existing;
         }
         if let Some(violation) = self
@@ -184,7 +181,6 @@ impl RpcState {
                 route_state.add_registration(registration_id);
             }
         }
-        self.enqueue_eligible_routes_for_family(family);
         RpcWorkerRegistration::Registered
     }
 
@@ -208,13 +204,9 @@ impl RpcState {
     ) -> &mut RpcRouteState {
         let key = (family, route.clone());
         if !self.routes.contains_key(&key) {
-            let first_seen_sequence = self.next_route_sequence;
-            self.next_route_sequence = self.next_route_sequence.wrapping_add(1).max(1);
             let registration_ids = self.registrations.matching_ids(family, route);
-            self.routes.insert(
-                key.clone(),
-                RpcRouteState::new(first_seen_sequence, registration_ids),
-            );
+            self.routes
+                .insert(key.clone(), RpcRouteState::new(registration_ids));
         }
         self.routes.get_mut(&key).expect("ensured RPC route state")
     }
@@ -283,71 +275,6 @@ impl RpcState {
         }
     }
 
-    pub(super) fn mark_route_ready_if_eligible(&mut self, family: RouteFamily, route: &Route) {
-        let eligible = self
-            .routes
-            .get(&(family, route.clone()))
-            .is_some_and(RpcRouteState::has_queued_requests)
-            && self.has_available_registration(family, route);
-        if !eligible {
-            return;
-        }
-
-        if self
-            .routes
-            .get_mut(&(family, route.clone()))
-            .is_some_and(RpcRouteState::mark_ready)
-        {
-            self.ready_routes.push(family, route.clone());
-        }
-    }
-
-    fn refresh_ready_routes_for_family(&mut self, family: RouteFamily) {
-        // Registration and cleanup are control-plane churn, so rebuilding the family's sorted
-        // route set is intentionally simple. Benchmark high-churn, high-cardinality families
-        // before replacing this O(routes log routes) path with incremental bookkeeping.
-        self.ready_routes.clear(family);
-        let mut routes: Vec<(u64, Route)> = self
-            .routes
-            .iter_mut()
-            .filter_map(|((route_family, route), route_state)| {
-                if *route_family != family {
-                    return None;
-                }
-                route_state.clear_ready();
-                route_state
-                    .has_queued_requests()
-                    .then(|| (route_state.first_seen_sequence, route.clone()))
-            })
-            .collect();
-        routes.sort_by_key(|(first_seen_sequence, _)| *first_seen_sequence);
-        for (_, route) in routes {
-            self.mark_route_ready_if_eligible(family, &route);
-        }
-    }
-
-    fn enqueue_eligible_routes_for_family(&mut self, family: RouteFamily) {
-        let mut routes: Vec<(u64, Route)> = self
-            .routes
-            .iter()
-            .filter(|((route_family, _), route_state)| {
-                *route_family == family && route_state.has_queued_requests()
-            })
-            .map(|((_, route), route_state)| (route_state.first_seen_sequence, route.clone()))
-            .collect();
-        routes.sort_by_key(|(first_seen_sequence, _)| *first_seen_sequence);
-        for (_, route) in routes {
-            self.mark_route_ready_if_eligible(family, &route);
-        }
-    }
-
-    fn remove_ready_route(&mut self, family: RouteFamily, route: &Route) {
-        if let Some(route_state) = self.routes.get_mut(&(family, route.clone())) {
-            route_state.clear_ready();
-        }
-        self.ready_routes.remove(family, route);
-    }
-
     fn prune_route_if_unused(&mut self, family: RouteFamily, route: &Route) {
         let key = (family, route.clone());
         let should_remove = self
@@ -356,7 +283,6 @@ impl RpcState {
             .is_some_and(|route_state| !route_state.has_queued_requests())
             && !self.pending.has_pending_for_route(family, route);
         if should_remove {
-            self.remove_ready_route(family, route);
             self.routes.remove(&key);
         }
     }
@@ -426,7 +352,6 @@ impl RpcState {
         let cancelled_calls = worker_cleanup.own_calls + detached_uncounted + queued_uncounted;
 
         for family in affected_families {
-            self.refresh_ready_routes_for_family(family);
             self.prune_unused_routes_for_family(family);
         }
         // A worker that unsubscribed before it disconnected has no family left
@@ -461,7 +386,6 @@ impl RpcState {
         self.remove_registration_from_routes(registration_id);
         let family = *registration.addr.family();
         let pending_cleanup = self.pending.cleanup_registration(key, registration_id);
-        self.refresh_ready_routes_for_family(family);
         self.prune_unused_routes_for_family(family);
 
         RpcWorkerCleanupResult {
@@ -531,17 +455,21 @@ impl RpcState {
         trace_context: Option<&bytes::Bytes>,
     ) -> Result<DispatchAction, RpcRequestRejection> {
         let route = &request.route;
-        let should_queue = self
+        let worker_is_free = self.has_available_registration(family, route);
+        let others_wait = self
             .routes
             .get(&(family, route.clone()))
-            .is_some_and(RpcRouteState::has_queued_requests)
-            || !self.has_available_registration(family, route);
-        if should_queue {
+            .is_some_and(RpcRouteState::has_queued_requests);
+        if others_wait || !worker_is_free {
             if !self.pending.can_queue(request, trace_context) {
                 return Err(RpcRequestRejection::QueueBytesFull);
             }
             self.ensure_route_state_for_family(family, route)
                 .enqueue_request(request.correlation_id);
+            self.take_turn(family, route);
+            if worker_is_free {
+                self.offer_route(family, route);
+            }
             Ok(DispatchAction::Queue)
         } else {
             self.claim_registration_for_route(family, route)
@@ -678,7 +606,6 @@ impl RpcState {
                 queued.trace_context = trace_context.cloned();
                 self.pending
                     .track_queued_for_family(family, correlation_id, queued);
-                self.mark_route_ready_if_eligible(family, &route);
                 RpcRequestDispatch::Queued {
                     route,
                     correlation_id,
@@ -720,9 +647,10 @@ impl RpcState {
         let route = queued.request.route.clone();
         if let Some(route_state) = self.routes.get_mut(&(family, route.clone())) {
             route_state.remove_queued_request(correlation_id);
+            if !route_state.has_queued_requests() {
+                self.end_turn(family, &route);
+            }
         }
-        self.remove_ready_route(family, &route);
-        self.mark_route_ready_if_eligible(family, &route);
         self.prune_route_if_unused(family, &route);
         Some(queued)
     }
@@ -745,12 +673,8 @@ impl RpcState {
         pending: &RpcPendingDispatchInfo,
         latency_us: Option<u64>,
     ) {
-        if let Some(family) = self
-            .registrations
-            .release_slot(pending.registration_id, latency_us)
-        {
-            self.enqueue_eligible_routes_for_family(family);
-        }
+        self.registrations
+            .release_slot(pending.registration_id, latency_us);
         self.prune_route_if_unused(pending.family, &pending.route);
     }
 

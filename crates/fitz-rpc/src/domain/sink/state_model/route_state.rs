@@ -2,9 +2,10 @@ use super::{HashSet, RpcRegistrationId, VecDeque};
 
 pub(in crate::domain::sink) struct RpcRouteState {
     pub(in crate::domain::sink) queued: VecDeque<uuid::Uuid>,
-    pub(in crate::domain::sink) first_seen_sequence: u64,
+    /// The place of this route among those with waiting calls. Set as long as
+    /// calls wait.
+    pub(super) turn: Option<u64>,
     registrations: RegistrationRotor,
-    ready: bool,
 }
 
 struct RegistrationRotor {
@@ -27,15 +28,11 @@ impl RegistrationRotor {
 }
 
 impl RpcRouteState {
-    pub(in crate::domain::sink) fn new(
-        first_seen_sequence: u64,
-        registration_ids: Vec<RpcRegistrationId>,
-    ) -> Self {
+    pub(in crate::domain::sink) fn new(registration_ids: Vec<RpcRegistrationId>) -> Self {
         Self {
             queued: VecDeque::new(),
-            first_seen_sequence,
+            turn: None,
             registrations: RegistrationRotor::new(registration_ids),
-            ready: false,
         }
     }
 
@@ -45,6 +42,14 @@ impl RpcRouteState {
 
     pub(in crate::domain::sink) fn registration_ids(&self) -> &[RpcRegistrationId] {
         &self.registrations.ids
+    }
+
+    pub(super) fn is_served_by_any(&self, registration_ids: &[RpcRegistrationId]) -> bool {
+        registration_ids.iter().any(|id| {
+            #[cfg(test)]
+            super::WORKER_CHECKS.set(super::WORKER_CHECKS.get() + 1);
+            self.registrations.ids.binary_search(id).is_ok()
+        })
     }
 
     pub(in crate::domain::sink) fn next_registration_index(&self) -> usize {
@@ -137,18 +142,6 @@ impl RpcRouteState {
         let before = self.queued.len();
         self.queued.retain(|queued_id| queued_id != correlation_id);
         before != self.queued.len()
-    }
-
-    pub(in crate::domain::sink) fn mark_ready(&mut self) -> bool {
-        if self.ready {
-            return false;
-        }
-        self.ready = true;
-        true
-    }
-
-    pub(in crate::domain::sink) fn clear_ready(&mut self) {
-        self.ready = false;
     }
 }
 

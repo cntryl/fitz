@@ -74,7 +74,7 @@ impl RpcFamilyRuntime<'_> {
             || cleanup_result.detached_callers > 0
             || cleanup_result.removed_pending > 0
         {
-            self.schedule_admin_snapshot(false);
+            self.schedule_admin_snapshot();
         }
         self.refresh_metrics_gauges();
 
@@ -116,7 +116,7 @@ impl RpcFamilyRuntime<'_> {
             );
         }
         if cleanup_result.removed_registrations > 0 || cleanup_result.removed_pending > 0 {
-            self.schedule_admin_snapshot(false);
+            self.schedule_admin_snapshot();
         }
         self.refresh_metrics_gauges();
 

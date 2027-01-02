@@ -26,7 +26,7 @@ impl RpcFamilyRuntime<'_> {
             return true;
         };
         self.counter_inc("rpc_requests_rejected_expired_budget_total");
-        self.schedule_admin_snapshot(false);
+        self.schedule_admin_snapshot();
         let ends_call_from = pending.dispatch_info.uncounted_since();
         if let Some(caller_inbox_addr) = pending.dispatch_info.caller_inbox_addr {
             self.forward_pending_error_deliveries(

@@ -41,7 +41,7 @@ impl RpcFamilyRuntime<'_> {
                         code: crate::wire::error_codes::rpc::ERR_SUBSCRIPTION_LIMIT,
                         message: "RPC registration limit exceeded".to_string(),
                     }),
-                    Some(false),
+                    false,
                     false,
                 );
             }
@@ -55,7 +55,7 @@ impl RpcFamilyRuntime<'_> {
         self.refresh_metrics_gauges();
         (
             Some(RpcClientResponseBody::Ok { data: vec![] }),
-            Some(true),
+            true,
             false,
         )
     }
@@ -78,7 +78,7 @@ impl RpcFamilyRuntime<'_> {
         );
         (
             Some(RpcClientResponseBody::Ok { data: vec![] }),
-            Some(true),
+            true,
             false,
         )
     }

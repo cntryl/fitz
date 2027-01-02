@@ -502,6 +502,8 @@ RPC guarantees:
 - at most 1,024 RPC worker registrations are retained per session, including
   exact and wildcard registrations; the wildcard subset is capped at 128
 - queued concrete routes rotate fairly when they share wildcard registration credit
+- a route keeps its place in that rotation until it gets a worker or no call waits on it,
+  whatever happens to its other calls or to other workers
 - per-concrete-route dispatch state is removed when no call is queued or pending
 - successful request submission does not produce an immediate success frame
 - negotiated workers receive cooperative cancellation and remaining-budget controls

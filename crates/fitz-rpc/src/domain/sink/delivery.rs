@@ -206,7 +206,7 @@ impl RpcFamilyRuntime<'_> {
         self.histogram_observe_us("rpc_pending_track_us", 0);
         self.histogram_observe_us("rpc_pending_route_index_us", 0);
         self.refresh_metrics_gauges();
-        self.schedule_admin_snapshot(false);
+        self.schedule_admin_snapshot();
         self.dispatch_queued_requests_for_family(family);
 
         tracing::debug!(
@@ -217,7 +217,7 @@ impl RpcFamilyRuntime<'_> {
             "Request queued on route-local RPC pending queue"
         );
 
-        (None, None, false)
+        (None, false, false)
     }
 
     fn forward_immediate_request(
@@ -233,12 +233,12 @@ impl RpcFamilyRuntime<'_> {
             self.accept_call(envelope, req.family_id, req.correlation_id);
             self.finish_expired_undispatched_request(&req, expires_at);
             self.dispatch_queued_requests_for_family(req.family_id);
-            return (None, Some(false), true);
+            return (None, true, true);
         }
         self.histogram_observe_us("rpc_pending_track_us", 0);
         self.histogram_observe_us("rpc_pending_route_index_us", 0);
         self.refresh_metrics_gauges();
-        self.schedule_admin_snapshot(false);
+        self.schedule_admin_snapshot();
 
         let metrics_enabled = self.core.metrics.is_some();
         let request_forward_start = metrics_enabled.then(Instant::now);
@@ -257,7 +257,7 @@ impl RpcFamilyRuntime<'_> {
                     route = req.route.as_str(),
                     "Request forwarded to worker"
                 );
-                (None, Some(false), false)
+                (None, true, false)
             }
             Err(
                 fitz_core::runtime::RouteError::RouteNotFound(_)
@@ -359,7 +359,7 @@ impl RpcFamilyRuntime<'_> {
     /// Offers waiting calls to workers whose queue was full. Nothing tells the
     /// domain when a worker that finishes no call has read what waited for it.
     pub(super) fn retry_full_workers(&mut self) {
-        if self.core.state.retry_full_workers(self.core.family) {
+        if self.core.state.retry_full_workers() {
             self.dispatch_queued_requests_for_family(self.core.family);
         }
     }
@@ -400,7 +400,7 @@ impl RpcFamilyRuntime<'_> {
         message: &'static str,
     ) -> DeliveryOutcome {
         self.route_rpc_terminal_error_response(envelope, meta, req.correlation_id, code, message);
-        (None, None, true)
+        (None, false, true)
     }
 
     pub(super) fn elapsed_micros_u64(start: Instant) -> u64 {
@@ -492,7 +492,7 @@ impl RpcFamilyRuntime<'_> {
             snapshot_dirty = true;
         }
         if snapshot_dirty {
-            self.schedule_admin_snapshot(false);
+            self.schedule_admin_snapshot();
         }
     }
 
@@ -636,7 +636,7 @@ impl RpcFamilyRuntime<'_> {
         self.refresh_metrics_gauges();
         if removed.is_some() {
             self.release_global_pending(1);
-            self.schedule_admin_snapshot(false);
+            self.schedule_admin_snapshot();
         }
         removed
     }

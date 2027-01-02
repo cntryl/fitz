@@ -241,3 +241,23 @@ fn should_observe_committed_stream_timeline_after_startup() {
     assert_eq!(result["events"].as_array().unwrap().len(), 1);
     assert_eq!(result["events"][0]["kind"], "observation");
 }
+
+#[test]
+fn should_list_a_worker_that_subscribed_just_before() {
+    // Arrange
+    let fixture = crate::testkit::create_domain_runtime_fixture();
+    let owner = context("owner", "rpc://acme/jobs/**#read");
+    for resource in ["alpha", "beta", "gamma"] {
+        fixture.subscribe_rpc_worker(7, &format!("rpc://acme/jobs/{resource}/run"));
+    }
+    let mut query = query();
+    query["limit"] = json!(10);
+
+    // Act
+    let listed = page(&fixture.runtime(), &owner, &query).unwrap();
+
+    // Assert
+    for resource in ["alpha", "beta", "gamma"] {
+        assert!(listed.to_string().contains(resource), "{listed}");
+    }
+}
