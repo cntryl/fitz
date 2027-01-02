@@ -207,8 +207,8 @@ impl RpcState {
                     removed_pending = removed_pending.saturating_add(1);
                 }
                 let ends_call_from = pending.dispatch_info.uncounted_since();
-                timed_out_requests += usize::from(ends_call_from.is_some());
                 if let Some(caller_inbox_addr) = pending.dispatch_info.caller_inbox_addr {
+                    timed_out_requests += usize::from(ends_call_from.is_some());
                     timeout_deliveries.push(RpcPendingErrorDelivery {
                         correlation_id: key.correlation_id,
                         caller_session_id: pending.dispatch_info.caller_session_id,
@@ -216,6 +216,7 @@ impl RpcState {
                         ends_call_from,
                     });
                 } else {
+                    // The call counted as cancelled when its caller left.
                     closed_caller_drops = closed_caller_drops.saturating_add(1);
                 }
             }

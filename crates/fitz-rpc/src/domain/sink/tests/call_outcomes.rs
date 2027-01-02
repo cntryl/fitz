@@ -695,6 +695,23 @@ fn should_count_only_the_timeouts_that_ingress_has_not_counted() {
 }
 
 #[test]
+fn should_not_count_a_timeout_after_the_caller_disconnected() {
+    // Arrange
+    let broker = Broker::start();
+    broker.worker(false);
+    broker.call(FIRST);
+    broker.disconnect(CALLER);
+
+    // Act
+    broker.expire_calls();
+
+    // Assert
+    let totals = broker.totals();
+    let timeouts = broker.metrics.counter_get("rpc_request_timeouts_total");
+    assert_eq!((totals.cancelled, totals.failures, timeouts), (1, 0, 0));
+}
+
+#[test]
 fn should_measure_latency_from_the_request_to_its_final_answer() {
     // Arrange
     let broker = Broker::start();
