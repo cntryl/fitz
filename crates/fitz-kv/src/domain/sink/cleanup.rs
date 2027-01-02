@@ -32,6 +32,10 @@ impl SessionScoped for KvFamilyRuntime<'_> {
             watch_registries.retain(|_, registry| !registry.is_empty());
         }
 
+        if self.abort_queued_commits(Some(session_id)) {
+            self.resume_deferred_requests();
+        }
+
         tracing::debug!(
             domain = "kv",
             session = session_id,

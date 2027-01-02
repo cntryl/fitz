@@ -476,11 +476,12 @@ prevents the partial commit.
 ##### Waiting COMMIT
 
 Once COMMIT takes the transaction for storage admission, no later request can
-use its `tx_id`. While storage has no memory for the writes, the broker keeps the
-COMMIT waiting for up to 30 seconds. It serves other requests meanwhile, so
-their answers can arrive first. The transaction keeps its lock during that
-time. A disconnect does not take the COMMIT back: it can still be applied, and
-the resource stays locked until it has ended.
+use its `tx_id`. While storage has no memory for the writes, or the route family
+has [too many open commits](../../operations/resource-limits.md#open-kv-commits),
+the broker keeps the COMMIT waiting for up to 30 seconds. It serves other
+requests meanwhile, so their answers can arrive first. The transaction keeps its
+lock during that time. Do not rely on a disconnect to take the COMMIT back: it
+can still be applied, and the resource then stays locked until it has ended.
 
 A COMMIT answers 1057 `ERR_TRANSACTION_ABORTED` when nothing of it was applied
 and nothing will be, for example because storage had no memory in time. Repeat

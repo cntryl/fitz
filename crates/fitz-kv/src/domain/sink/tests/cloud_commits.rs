@@ -12,23 +12,23 @@ const OTHER: &str = "kv://acme/app/other";
 const SOON: Duration = Duration::from_secs(5);
 
 /// Commits that have reached storage, and the permits that let them go on.
-struct Storage {
+pub(super) struct Storage {
     entered: Receiver<()>,
     permits: Sender<()>,
     _directory: tempfile::TempDir,
 }
 
 impl Storage {
-    fn wait_for_commit(&self) {
+    pub(super) fn wait_for_commit(&self) {
         self.entered.recv_timeout(SOON).expect("commit in storage");
     }
 
-    fn release(&self, commits: usize) {
+    pub(super) fn release(&self, commits: usize) {
         (0..commits).for_each(|_| self.permits.send(()).unwrap());
     }
 }
 
-fn broker() -> (Broker, Storage) {
+pub(super) fn broker() -> (Broker, Storage) {
     let directory = tempfile::tempdir().unwrap();
     let options = cntryl_midge::OpenOptions::cloud_simulated(directory.path(), "kv", "commits")
         .build()
@@ -53,13 +53,13 @@ fn broker() -> (Broker, Storage) {
 }
 
 /// Send the Sync COMMIT of a new row, without waiting for its answer.
-fn send_save(broker: &mut Broker, session: u64, route: &str, value: &[u8]) {
+pub(super) fn send_save(broker: &mut Broker, session: u64, route: &str, value: &[u8]) {
     let tx = broker.begin(1, session, route, 1);
     broker.put(1, session, tx, route, (b"key", value)).unwrap();
     broker.send(1, session, 101, encode_kv_commit(tx, route, 1));
 }
 
-fn is_silent(broker: &Broker, session: u64) -> bool {
+pub(super) fn is_silent(broker: &Broker, session: u64) -> bool {
     broker
         .receive_within(1, session, Duration::from_millis(100))
         .is_none()

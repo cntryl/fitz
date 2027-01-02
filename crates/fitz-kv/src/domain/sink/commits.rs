@@ -12,8 +12,8 @@ use crate::domain::{KvActor, KvDropScope, KvError, KvResponse};
 use fitz_core::runtime::{ClientFrameMeta, DeliveryError, Envelope};
 use std::time::{Duration, Instant};
 
-/// Longest a COMMIT waits for storage memory before the client is told to
-/// repeat its transaction.
+/// Longest a COMMIT waits for a place in storage and for storage memory before
+/// the client is told to repeat its transaction.
 pub(super) const ADMISSION_LIMIT: Duration = Duration::from_secs(30);
 
 /// Whom to answer, and since when that client has been waiting.
@@ -32,6 +32,17 @@ pub(super) struct KvCommitRequest {
     pub(super) commit: KvCommit,
 }
 
+impl KvCommitRequest {
+    fn new(envelope: &Envelope, reply: KvReply, tx_id: u64, commit: KvCommit) -> Self {
+        Self {
+            envelope: envelope.clone_for_deferred_reply(),
+            reply,
+            tx_id,
+            commit,
+        }
+    }
+}
+
 impl KvFamilyRuntime<'_> {
     /// Commit a transaction that its session has handed over. The answer comes
     /// later when storage needs longer than the other requests should wait.
@@ -43,6 +54,12 @@ impl KvFamilyRuntime<'_> {
         commit: KvCommit,
         tx: KvTransaction,
     ) -> Result<(), DeliveryError> {
+        if !commit.is_read_only() && self.core.open_commits.is_full() {
+            let request = KvCommitRequest::new(envelope, reply, tx_id, commit);
+            let submit_by = Instant::now() + self.core.admission_limit;
+            self.core.open_commits.queue(request, tx, submit_by);
+            return Ok(());
+        }
         // Storage applies the commits of a family in order, so this one is not
         // faster than an earlier one that already took too long.
         let patience = if commit.waits_for_cloud() || self.core.open_commits.has_slow_one() {
@@ -54,12 +71,7 @@ impl KvFamilyRuntime<'_> {
         let result = match result.map(|mut submitted| (submitted.wait_for(patience), submitted)) {
             Ok((Some(result), _)) => result,
             Ok((None, submitted)) => {
-                let request = KvCommitRequest {
-                    envelope: envelope.clone_for_deferred_reply(),
-                    reply,
-                    tx_id,
-                    commit,
-                };
+                let request = KvCommitRequest::new(envelope, reply, tx_id, commit);
                 self.answer_when_stored(request, submitted);
                 return Ok(());
             }
