@@ -1,10 +1,10 @@
 use super::{
-    worse_queue_status, KvResourceInventoryEntry, KvTransaction, LeaseInfo, QueueAreaCollection,
-    QueueAreaDetail, QueueAreaEntry, QueueInfo, QueueRealmCollection, QueueRealmDetail,
-    QueueRealmEntry, QueueResourceCollection, QueueResourceEntry, ResourceRef, ScheduleInfo,
-    StreamInfo,
+    worse_queue_status, KvTransaction, LeaseInfo, QueueAreaCollection, QueueAreaDetail,
+    QueueAreaEntry, QueueInfo, QueueRealmCollection, QueueRealmDetail, QueueRealmEntry,
+    QueueResourceCollection, QueueResourceEntry, ResourceRef, ScheduleInfo, StreamInfo,
 };
 use crate::boot::Runtime;
+use crate::domains::kv::KvResourceScope;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone)]
@@ -61,7 +61,7 @@ impl IntoResourceRef for KvTransaction {
     }
 }
 
-impl IntoResourceRef for KvResourceInventoryEntry {
+impl IntoResourceRef for KvResourceScope {
     fn into_resource_ref(self) -> ResourceRef {
         ResourceRef::new(self.realm, self.area, self.resource)
     }

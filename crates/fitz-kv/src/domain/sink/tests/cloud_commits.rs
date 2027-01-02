@@ -12,23 +12,23 @@ const OTHER: &str = "kv://acme/app/other";
 const SOON: Duration = Duration::from_secs(5);
 
 /// Commits that have reached storage, and the permits that let them go on.
-struct Storage {
+pub(super) struct Storage {
     entered: Receiver<()>,
     permits: Sender<()>,
     _directory: tempfile::TempDir,
 }
 
 impl Storage {
-    fn wait_for_commit(&self) {
+    pub(super) fn wait_for_commit(&self) {
         self.entered.recv_timeout(SOON).expect("commit in storage");
     }
 
-    fn release(&self, commits: usize) {
+    pub(super) fn release(&self, commits: usize) {
         (0..commits).for_each(|_| self.permits.send(()).unwrap());
     }
 }
 
-fn broker() -> (Broker, Storage) {
+pub(super) fn broker() -> (Broker, Storage) {
     let directory = tempfile::tempdir().unwrap();
     let options = cntryl_midge::OpenOptions::cloud_simulated(directory.path(), "kv", "commits")
         .build()
@@ -53,13 +53,13 @@ fn broker() -> (Broker, Storage) {
 }
 
 /// Send the Sync COMMIT of a new row, without waiting for its answer.
-fn send_save(broker: &mut Broker, session: u64, route: &str, value: &[u8]) {
+pub(super) fn send_save(broker: &mut Broker, session: u64, route: &str, value: &[u8]) {
     let tx = broker.begin(1, session, route, 1);
     broker.put(1, session, tx, route, (b"key", value)).unwrap();
     broker.send(1, session, 101, encode_kv_commit(tx, route, 1));
 }
 
-fn is_silent(broker: &Broker, session: u64) -> bool {
+pub(super) fn is_silent(broker: &Broker, session: u64) -> bool {
     broker
         .receive_within(1, session, Duration::from_millis(100))
         .is_none()
@@ -264,6 +264,27 @@ fn should_answer_a_running_commit_when_the_broker_stops() {
 }
 
 #[test]
+fn should_stop_waiting_for_commits_when_another_family_has_used_up_the_time() {
+    // Arrange
+    let (mut broker, storage) = broker();
+    broker
+        .sink
+        .run_on_family_for_tests(RouteFamily::new(1), |runtime| {
+            runtime.core.stop_limit = Duration::from_secs(3600);
+            runtime.core.stop_deadline.get_or_init(Instant::now);
+        });
+    send_save(&mut broker, 7, SAVED, b"1");
+    storage.wait_for_commit();
+
+    // Act
+    broker.sink.stop();
+    let answer = broker.receive(1, 7).map_err(|(code, _)| code);
+
+    // Assert: with its own hour, the family would still wait.
+    assert!(matches!(answer, Ok(_) | Err(1006)), "{answer:?}");
+}
+
+#[test]
 fn should_answer_a_running_commit_when_the_family_fails() {
     // Arrange
     let (mut broker, storage) = broker();
@@ -310,4 +331,39 @@ fn should_close_the_resource_when_the_outcome_of_a_cloud_commit_is_unknown() {
     // Assert
     assert_eq!(saved.map_err(|(code, _)| code), Err(1006));
     assert_eq!(next.map_err(|(code, _)| code), Err(1005));
+}
+
+#[test]
+fn should_hold_each_resource_of_a_waiting_batch_once() {
+    // Arrange: 1,000 keys in two resources.
+    let (mut broker, storage) = broker();
+    send_save(&mut broker, 7, SAVED, b"1");
+    storage.wait_for_commit();
+    let mut batch = 1_000_u32.to_be_bytes().to_vec();
+    for index in 0..500_u32 {
+        for route in [SAVED, OTHER] {
+            for field in [route.as_bytes(), &index.to_be_bytes()] {
+                batch.put_u32(usize_to_u32_saturating(field.len()));
+                batch.put_slice(field);
+            }
+        }
+    }
+
+    // Act
+    broker.send(1, 8, 113, Bytes::from(batch));
+    broker.send(1, 9, 100, encode_kv_begin(OTHER, 0));
+    let waited = [is_silent(&broker, 8), is_silent(&broker, 9)];
+    let (report, held) = unbounded();
+    broker
+        .sink
+        .run_on_family_for_tests(RouteFamily::new(1), move |runtime| {
+            let _ = report.send(runtime.core.deferred_requests.held_len());
+        });
+    storage.release(1);
+
+    // Assert
+    assert_eq!(waited, [true, true]);
+    assert_eq!(held.recv(), Ok(2));
+    assert!(broker.receive(1, 8).is_ok());
+    assert!(broker.receive(1, 9).is_ok());
 }

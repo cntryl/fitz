@@ -116,8 +116,9 @@ need a cloud acknowledgement (`CloudStrict`) or are not answered within 100
 milliseconds: storage wakes the family when it has answered one. The family
 keeps the write lock until then and sends the answer. Requests that start on a resource
 with a `CloudStrict` commit wait until it has ended, because storage can show it
-before the provider confirms it. When the family stops or fails, it waits up to
-10 seconds for its open commits and answers them. DROP
+before the provider confirms it. When the family fails, it waits up to
+10 seconds for its open commits and answers them. When the broker stops, all
+families share one such wait. DROP
 and snapshot restore still wait on the shard.
 
 Stream actors prepare

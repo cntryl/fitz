@@ -408,7 +408,7 @@ pub fn collect_schedule_resources(
 /// Returns an error when the stored resources cannot be read.
 pub fn kv_resources(runtime: &Runtime, family: Option<u64>) -> Result<Vec<ResourceRef>, String> {
     let mut resources = runtime
-        .kv_inventory_entries(family)?
+        .kv_inventory_resources(family)?
         .into_iter()
         .map(IntoResourceRef::into_resource_ref)
         .collect::<Vec<_>>();

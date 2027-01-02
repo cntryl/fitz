@@ -29,7 +29,7 @@ pub fn kv_detail(
         runtime.kv_inventory_resource(family, path.realm, path.area, path.resource)?
     } else {
         let matching = runtime
-            .kv_inventory_entries(None)?
+            .kv_inventory_area(None, path.realm, path.area)?
             .into_iter()
             .filter(|entry| path.matches(&entry.realm, &entry.area, &entry.resource))
             .collect::<Vec<_>>();

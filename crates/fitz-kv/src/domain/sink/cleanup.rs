@@ -7,6 +7,7 @@
 use super::deferral::KvDeferredRequests;
 use super::state::{KvFamilyRuntime, KvFamilyState};
 use fitz_core::runtime::{CleanedUpSessions, SessionScoped};
+use std::sync::OnceLock;
 
 impl SessionScoped for KvFamilyRuntime<'_> {
     fn cleaned_up_sessions(&mut self) -> &mut CleanedUpSessions {
@@ -32,6 +33,10 @@ impl SessionScoped for KvFamilyRuntime<'_> {
             watch_registries.retain(|_, registry| !registry.is_empty());
         }
 
+        if self.abort_queued_commits(Some(session_id)) {
+            self.resume_deferred_requests();
+        }
+
         tracing::debug!(
             domain = "kv",
             session = session_id,
@@ -46,7 +51,7 @@ impl KvFamilyRuntime<'_> {
     /// another request. Its transactions would otherwise keep storage memory
     /// that all families share, and its open commits would stay unanswered.
     pub(super) fn abandon(&mut self) {
-        self.end_open_commits();
+        self.end_open_commits(&OnceLock::new());
         // Each of them answers its client when it is dropped.
         self.core.deferred_requests = KvDeferredRequests::default();
         let sessions: Vec<u64> = self.core.actors.keys().copied().collect();
@@ -68,6 +73,8 @@ impl KvFamilyRuntime<'_> {
 
 impl Drop for KvFamilyState {
     fn drop(&mut self) {
-        KvFamilyRuntime { core: self }.end_open_commits();
+        // Families on the same thread stop one after another.
+        let deadline = self.stop_deadline.clone();
+        KvFamilyRuntime { core: self }.end_open_commits(&deadline);
     }
 }

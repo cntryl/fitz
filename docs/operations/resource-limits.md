@@ -115,6 +115,23 @@ The last readers can keep their snapshots for more than a second after
 the idle limit. A disconnect releases all the session's open transactions
 during cleanup.
 
+## Open KV commits
+
+Storage works on at most 1,024 unanswered KV commits for the whole broker and
+refuses more. Each route family may use an equal share of 896 of them, and at
+least one. The other 128 are for DROP, restores and inventory estimates. With
+one family the share is 896, with two it is 448, and with 256 it is 3.
+
+Further COMMITs wait in their family, in the order of arrival. One that gets no
+place within 30 seconds answers `1057`, and nothing of it is applied. A COMMIT
+of a read-only transaction needs no place.
+
+The share limits how many `Sync` commits one family can have on their way to the
+cloud provider at the same time. With hundreds of families, put independent
+writes into fewer transactions. Above 896 families the shares together exceed
+the limit of storage, so a COMMIT can answer `1057` at once when nearly all of
+them commit at the same time.
+
 ## Queue Limits
 
 | Limit | Value | Over the limit |

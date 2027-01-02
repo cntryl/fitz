@@ -52,6 +52,7 @@ impl KvActor {
         let mut used = RESPONSE_HEADER_BYTES;
         let mut largest_cost = 0;
         let mut group_len = FIRST_GROUP_KEYS;
+        let mut most_keys = MAX_GROUP_KEYS;
         'groups: while results.len() < items.len() {
             let group = &items[results.len()..items.len().min(results.len() + group_len)];
             let keys: Vec<_> = group.iter().map(storage_key).collect();
@@ -60,6 +61,10 @@ impl KvActor {
                 Ok(values) => values,
                 Err(error) => return KvResponse::Error { error },
             };
+            if values.len() < keys.len() {
+                // Storage would refuse the next large group too.
+                most_keys = values.len();
+            }
             for value in values {
                 let cost = 5usize.saturating_add(value.as_ref().map_or(0, bytes::Bytes::len));
                 if used.saturating_add(cost) > payload_budget {
@@ -79,7 +84,7 @@ impl KvActor {
             }
             // Expect no value larger than the largest so far, so that little is
             // read that the response has no room for.
-            group_len = ((payload_budget - used) / largest_cost).clamp(1, MAX_GROUP_KEYS);
+            group_len = ((payload_budget - used) / largest_cost).clamp(1, most_keys);
         }
         drop(transaction);
         KvResponse::GetBatchResult { items: results }

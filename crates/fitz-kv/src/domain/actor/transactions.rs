@@ -28,9 +28,15 @@ pub(crate) struct KvCommit {
     pub(crate) column_family: u32,
     inventory_delta: KvInventoryDelta,
     write_policy: fitz_storage::domains::WritePolicy,
+    mode: TxMode,
 }
 
 impl KvCommit {
+    /// Whether storage has nothing to do for it.
+    pub(crate) const fn is_read_only(&self) -> bool {
+        matches!(self.mode, TxMode::ReadOnly)
+    }
+
     /// Whether storage answers only after a round trip to the cloud provider.
     pub(crate) const fn waits_for_cloud(&self) -> bool {
         matches!(
@@ -142,6 +148,7 @@ impl KvActor {
             column_family: active.column_family,
             inventory_delta: active.inventory_delta,
             write_policy: persistence.storage_policy(self.cloud_persistence),
+            mode: active.mode,
         };
         Ok((commit, active.tx))
     }

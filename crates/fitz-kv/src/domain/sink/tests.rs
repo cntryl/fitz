@@ -16,6 +16,7 @@ mod admin_transactions;
 mod broker;
 mod cloud_commits;
 mod commit_admission;
+mod commit_places;
 mod configuration;
 mod correctness;
 mod drop;

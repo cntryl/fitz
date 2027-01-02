@@ -10,7 +10,7 @@ use crate::domain::inventory::{
 };
 use crate::domain::key_layout;
 use crate::domain::store::KvTransaction;
-use crate::domain::KvError;
+use crate::domain::{KvActor, KvError};
 use cntryl_midge::Query;
 use std::time::{Duration, Instant};
 
@@ -209,37 +209,46 @@ impl KvFamilyRuntime<'_> {
         Ok((entries, scanned > limit))
     }
 
-    /// Build an admin inventory snapshot for the requested route family scope.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the underlying storage inventory scan fails.
-    pub(super) fn admin_inventory(
+    /// The requested route family, or all that have storage.
+    fn inventory_families(
         &self,
         family: Option<fitz_core::runtime::routing::RouteFamily>,
-    ) -> Result<Vec<crate::control::admin::KvResourceInventoryEntry>, String> {
-        self.admin_inventory_scoped(family, None)
+    ) -> Result<Vec<u32>, String> {
+        if let Some(family) = family {
+            return Ok(vec![family.id()]);
+        }
+        let families = self.core.store.column_families();
+        let mut families = families.map_err(|error| error.to_string())?;
+        families.retain(|family_id| *family_id != 0);
+        Ok(families)
     }
 
-    pub(super) fn admin_inventory_scoped(
+    /// Name the resources that have an inventory entry. This reads no rows, so
+    /// it costs the same whether or not their estimates are outdated.
+    pub(super) fn admin_inventory_resources(
         &self,
         family: Option<fitz_core::runtime::routing::RouteFamily>,
-        scope: Option<(&str, &str)>,
-    ) -> Result<Vec<crate::control::admin::KvResourceInventoryEntry>, String> {
-        let families = if let Some(family) = family {
-            vec![family.id()]
-        } else {
-            self.core
-                .store
-                .column_families()
-                .map_err(|error| error.to_string())?
-                .into_iter()
-                .filter(|family_id| *family_id != 0)
-                .collect::<Vec<_>>()
-        };
+    ) -> Result<Vec<crate::domain::KvResourceScope>, String> {
+        let mut resources = Vec::new();
+        for family_id in self.inventory_families(family)? {
+            let route_family = fitz_core::runtime::routing::RouteFamily::new(family_id);
+            let discovered = self.discover_inventory(route_family, None)?;
+            resources.extend(discovered.into_iter().map(|(realm, area, resource, _)| {
+                crate::domain::KvResourceScope::new(route_family, realm, area, resource)
+            }));
+        }
+        Ok(resources)
+    }
 
+    pub(super) fn admin_inventory_area(
+        &self,
+        family: Option<fitz_core::runtime::routing::RouteFamily>,
+        realm: &str,
+        area: &str,
+    ) -> Result<Vec<crate::control::admin::KvResourceInventoryEntry>, String> {
         let mut entries = Vec::new();
-        for family_id in families {
+        for family_id in self.inventory_families(family)? {
+            let scope = Some((realm, area));
             entries.extend(self.admin_inventory_for_scope(u64::from(family_id), scope)?);
         }
         entries.sort_by(|left, right| {
@@ -297,13 +306,12 @@ impl KvFamilyRuntime<'_> {
         )))
     }
 
-    pub(super) fn admin_inventory_for_scope(
+    /// The inventory entries of one family as they are stored.
+    fn discover_inventory(
         &self,
-        family_id: u64,
+        route_family: fitz_core::runtime::routing::RouteFamily,
         scope: Option<(&str, &str)>,
-    ) -> Result<Vec<crate::control::admin::KvResourceInventoryEntry>, String> {
-        let route_family = fitz_core::runtime::routing::RouteFamily::try_from(family_id)
-            .map_err(|_| format!("invalid route family ID: {family_id}"))?;
+    ) -> Result<Vec<(String, String, String, KvInventoryEstimate)>, String> {
         let column_family = key_layout::resolve_column_family(route_family)?;
         let tx = self
             .core
@@ -323,8 +331,17 @@ impl KvFamilyRuntime<'_> {
                 Ok(())
             },
         )?;
-        drop(tx);
+        Ok(discovered)
+    }
 
+    pub(super) fn admin_inventory_for_scope(
+        &self,
+        family_id: u64,
+        scope: Option<(&str, &str)>,
+    ) -> Result<Vec<crate::control::admin::KvResourceInventoryEntry>, String> {
+        let route_family = fitz_core::runtime::routing::RouteFamily::try_from(family_id)
+            .map_err(|_| format!("invalid route family ID: {family_id}"))?;
+        let discovered = self.discover_inventory(route_family, scope)?;
         let mut can_save = true;
         let mut entries = Vec::with_capacity(discovered.len());
         for (realm, area, resource, stored) in discovered {
@@ -397,12 +414,15 @@ impl KvFamilyRuntime<'_> {
             // Keep the scan snapshot through commit and let storage reject a
             // point mutation or covering tombstone newer than this snapshot,
             // including a deletion of an initially absent metadata key.
+            //
+            // Storage checks this when it applies the save, under any policy. A
+            // save that a crash loses is counted again, so it does not wait for
+            // the disk or the cloud provider.
+            let policy = KvActor::inventory_write_policy(self.core.sync_write_policy);
             let saved = tx
                 .assert_value(metadata_key.clone(), original_metadata.as_deref())
                 .and_then(|()| tx.put(metadata_key, encoded))
-                .and_then(|()| {
-                    tx.commit_within(self.core.sync_write_policy, REFRESH_ADMISSION_LIMIT)
-                });
+                .and_then(|()| tx.commit_within(policy, REFRESH_ADMISSION_LIMIT));
             if let Err(error) = saved {
                 *can_save = matches!(error, KvError::Conflict(_));
                 if !matches!(error, KvError::Conflict(_) | KvError::Busy(_)) {

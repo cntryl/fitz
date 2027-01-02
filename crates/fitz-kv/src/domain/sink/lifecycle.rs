@@ -2,7 +2,7 @@
 
 use super::commands::KvDomainCommand;
 use super::deferral::KvDeferredRequests;
-use super::open_commits::{KvFamilyWaker, KvOpenCommits};
+use super::open_commits::{places_per_family, KvFamilyWaker, KvOpenCommits};
 use super::state::{KvDomain, KvDomainConfig, KvFamilyRuntime, KvFamilyState};
 use super::waiting_requests::KvWaitingRequests;
 use fitz_core::runtime::routing::RouteFamily;
@@ -23,9 +23,10 @@ impl KvFamilyState {
             store: config.store.clone(),
             actors: HashMap::new(),
             resource_locks: HashMap::new(),
-            open_commits: KvOpenCommits::new(waker),
+            open_commits: KvOpenCommits::new(config.commit_places, waker),
             admission_limit: super::commits::ADMISSION_LIMIT,
             stop_limit: super::open_commits::STOP_LIMIT,
+            stop_deadline: config.stop_deadline.clone(),
             deferred_requests: KvDeferredRequests::default(),
             unsettled_writes: config.unsettled_writes.clone(),
             waiting_requests: config.waiting_requests.clone(),
@@ -96,6 +97,8 @@ impl KvDomain {
             active_transactions: Arc::default(),
             unsettled_writes: Arc::default(),
             waiting_requests: Arc::new(KvWaitingRequests::new(route_families)),
+            commit_places: places_per_family(route_families.len()),
+            stop_deadline: Arc::default(),
             metrics: None,
             sync_write_policy: fitz_storage::domains::WritePolicy::Sync,
             buffered_write_policy: fitz_storage::domains::WritePolicy::Buffered,

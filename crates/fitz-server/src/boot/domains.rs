@@ -349,11 +349,11 @@ impl DomainAdminPorts {
         self.kv.active_transaction_count()
     }
 
-    pub(crate) fn kv_admin_inventory(
+    pub(crate) fn kv_admin_inventory_resources(
         &self,
         family: Option<crate::runtime::routing::RouteFamily>,
-    ) -> Result<Vec<crate::control::admin::KvResourceInventoryEntry>, String> {
-        self.kv.admin_inventory(family)
+    ) -> Result<Vec<crate::domains::kv::KvResourceScope>, String> {
+        self.kv.admin_inventory_resources(family)
     }
 
     pub(crate) fn kv_admin_inventory_resource(

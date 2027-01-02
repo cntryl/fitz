@@ -2,9 +2,10 @@
 
 use super::KvResourceScope;
 use fitz_core::runtime::routing::RouteFamily;
+use std::collections::HashSet;
 
 /// The resources selected by one standalone KV DROP operation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum KvDropTarget {
     Realm,
     Area { area: String },
@@ -12,7 +13,7 @@ pub enum KvDropTarget {
 }
 
 /// Application-visible deletion scope within one broker route family.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct KvDropScope {
     pub route_family: RouteFamily,
     pub realm: String,
@@ -114,6 +115,48 @@ impl KvDropScope {
                     resource: expected_resource,
                 } => expected_area == area && expected_resource == resource,
             }
+    }
+}
+
+/// Many scopes that one more is compared with.
+#[derive(Default)]
+pub(crate) struct KvScopeSet {
+    resources: HashSet<KvDropScope>,
+    /// Realms and areas. Only a DROP has one, so there are few.
+    namespaces: Vec<KvDropScope>,
+}
+
+impl KvScopeSet {
+    pub(crate) fn insert(&mut self, scope: KvDropScope) {
+        if matches!(scope.target, KvDropTarget::Resource { .. }) {
+            self.resources.insert(scope);
+        } else {
+            self.namespaces.push(scope);
+        }
+    }
+
+    /// Take out a scope of exactly one resource.
+    pub(crate) fn remove_resource(&mut self, scope: &KvDropScope) {
+        self.resources.remove(scope);
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.resources.is_empty() && self.namespaces.is_empty()
+    }
+
+    /// Whether some resource is in `scope` and in one of these scopes.
+    pub(crate) fn overlaps(&self, scope: &KvDropScope) -> bool {
+        let in_resources = if matches!(scope.target, KvDropTarget::Resource { .. }) {
+            self.resources.contains(scope)
+        } else {
+            self.resources.iter().any(|other| other.overlaps(scope))
+        };
+        in_resources || self.namespaces.iter().any(|other| other.overlaps(scope))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.resources.len() + self.namespaces.len()
     }
 }
 
@@ -346,6 +389,35 @@ mod tests {
             assert_eq!((forward, backward), (expected, expected));
         }
         assert!(!across_families);
+    }
+
+    #[test]
+    fn should_overlap_a_set_exactly_when_one_of_its_scopes_does() {
+        // Arrange
+        let routes = [
+            "kv://acme/*",
+            "kv://acme/app/*",
+            "kv://acme/app/rows",
+            "kv://acme/app/other",
+            "kv://acme/apps/rows",
+            "kv://other/app/rows",
+        ];
+        let scopes = routes.map(|route| KvDropScope::parse(RouteFamily::new(41), route).unwrap());
+        let pairs = scopes
+            .iter()
+            .flat_map(|held| scopes.iter().map(move |scope| (held, scope)));
+
+        // Act
+        let differing: Vec<_> = pairs
+            .filter(|(held, scope)| {
+                let mut set = KvScopeSet::default();
+                set.insert((*held).clone());
+                set.overlaps(scope) != held.overlaps(scope)
+            })
+            .collect();
+
+        // Assert
+        assert_eq!(differing, []);
     }
 
     #[test]
