@@ -483,9 +483,21 @@ impl StreamStore {
                     // They are optional, and the events may fit without them.
                     params.trace_contexts = &[];
                 }
+                Err(PromotionTransactionFailure::TooLarge(error)) => {
+                    tracing::warn!(
+                        family = params.family,
+                        events = params.events.len(),
+                        error,
+                        "storage refused a Stream batch for its size"
+                    );
+                    // The code tells the client that nothing was stored, and
+                    // that only a smaller batch can succeed.
+                    return Err(PromotionCommitFailure::Retryable(
+                        crate::domain::protocol::ERR_BATCH_TOO_LARGE.to_string(),
+                    ));
+                }
                 Err(
                     PromotionTransactionFailure::NoRoom(error)
-                    | PromotionTransactionFailure::TooLarge(error)
                     | PromotionTransactionFailure::Other(error),
                 ) => {
                     return Err(PromotionCommitFailure::Retryable(error));
