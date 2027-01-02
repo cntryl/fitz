@@ -345,16 +345,17 @@ fn should_keep_trace_contexts_when_only_the_group_is_too_large() {
     assert_eq!(listed(&store, &read(&store, "paid")), Some(field(&[0])));
 }
 
-/// Commit 1,000 small events in cloud mode with a memory budget that allows 1 MiB
-/// for a transaction. The first `traced` ones have a trace context of 1,000
-/// bytes. Returns the numbers of stored events and trace contexts.
-fn commit_within_one_mib(traced: usize) -> (usize, u64) {
+/// Storage in cloud mode with a memory budget that allows 1 MiB for a transaction.
+fn cloud_store_within_one_mib() -> (
+    tempfile::TempDir,
+    Arc<cntryl_midge::Engine>,
+    Arc<StreamStore>,
+) {
     let directory = tempfile::tempdir().unwrap();
     let options = cntryl_midge::OpenOptions::cloud_simulated(directory.path(), "stream", "size")
         .memory_budget(cntryl_midge::MemoryBudget::Bytes(16 * 1024 * 1024))
         .build()
         .unwrap();
-    let shutdown_budget = options.operation_timeout();
     let engine = Arc::new(cntryl_midge::Engine::open(options).unwrap());
     engine.create_column_family("tenant_default").unwrap();
     let store = StreamDomainStorage::from(engine.clone()).into_store(
@@ -366,6 +367,15 @@ fn commit_within_one_mib(traced: usize) -> (usize, u64) {
     store
         .ensure_layout_activation_for_existing_families()
         .unwrap();
+    (directory, engine, store)
+}
+
+/// Commit 1,000 small events in cloud mode with a memory budget that allows 1 MiB
+/// for a transaction. The first `traced` ones have a trace context of 1,000
+/// bytes. Returns the numbers of stored events and trace contexts.
+fn commit_within_one_mib(traced: usize) -> (usize, u64) {
+    let (_directory, engine, store) = cloud_store_within_one_mib();
+    let shutdown_budget = std::time::Duration::from_mins(1);
     let events = vec![single_event(b"ten bytes.").remove(0); 1_000];
     let trace_contexts: Vec<_> = (0..traced)
         .map(|index| EventTraceContext {
@@ -598,4 +608,50 @@ fn should_expire_a_trace_context_with_its_event() {
 
     // Assert
     assert_eq!(fixture.rows(KeyPrefix::EventTraceContext).len(), 0);
+}
+
+/// Bytes that do not compress.
+fn noise(len: usize) -> Bytes {
+    let mut state = 7919_u64;
+    (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state.to_le_bytes()[0]
+        })
+        .collect()
+}
+
+#[test]
+fn should_answer_that_a_batch_is_too_large_when_storage_refuses_its_size() {
+    // Arrange
+    let (_directory, engine, store) = cloud_store_within_one_mib();
+    let event = EventPayload {
+        body: noise(300_000),
+        metadata: None,
+        discriminator: None,
+    };
+    let too_many = vec![event; 4];
+
+    // Act
+    let refused = store
+        .commit_records(params("created", 0, &too_many))
+        .map(drop)
+        .map_err(crate::domain::StreamClientError::from);
+    let smaller = store.commit_records(params("created", 0, &too_many[..1]));
+
+    // Assert
+    let stored = event_records(read(&store, "created")).len();
+    drop(store);
+    fitz_storage::testkit::midge::shutdown_test_engine_with_timeout(
+        engine,
+        std::time::Duration::from_mins(1),
+    );
+    assert_eq!(
+        refused.expect_err("too large").kind,
+        crate::domain::protocol::StreamClientErrorKind::BadRequest
+    );
+    assert!(smaller.is_ok(), "{smaller:?}");
+    assert_eq!(stored, 1);
 }
