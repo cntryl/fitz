@@ -18,7 +18,7 @@ pub(crate) const MAX_GET_BATCH_ITEMS: usize = 1_024;
 ///
 /// `route_family` is broker-internal isolation. `realm`, `area`, and `resource`
 /// are the independently supplied application-visible route components.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct KvResourceScope {
     pub route_family: RouteFamily,
     pub realm: String,

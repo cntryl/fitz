@@ -16,7 +16,7 @@ use super::commands::KvDomainCommand;
 use super::commits::KvCommitRequest;
 use super::state::KvFamilyRuntime;
 use crate::domain::store::{KvTransaction, SubmittedCommit};
-use crate::domain::{KvActor, KvDropScope, KvError};
+use crate::domain::{KvActor, KvDropScope, KvError, KvScopeSet};
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use fitz_core::runtime::routing::RouteFamily;
 use fitz_core::runtime::{FamilyActorIngress, FamilyActorLane};
@@ -83,6 +83,9 @@ pub(super) struct KvOpenCommits {
     commits: Vec<KvOpenCommit>,
     /// Those that wait for a place. All are younger than `commits`.
     queued: VecDeque<KvQueuedCommit>,
+    /// The resources of all these commits that the provider has to confirm. Each
+    /// commit has the write lock of its resource, so no two are the same.
+    cloud_resources: KvScopeSet,
     places: usize,
     /// Commits that storage has not answered. The family may have given up on
     /// some of them, but they still take a place.
@@ -98,6 +101,7 @@ impl KvOpenCommits {
         Self {
             commits: Vec::new(),
             queued: VecDeque::new(),
+            cloud_resources: KvScopeSet::default(),
             places,
             unanswered: 0,
             last_id: 0,
@@ -124,6 +128,7 @@ impl KvOpenCommits {
         tx: KvTransaction,
         submit_by: Instant,
     ) {
+        self.note_cloud_commit(&request);
         self.queued.push_back(KvQueuedCommit {
             request,
             tx,
@@ -138,23 +143,24 @@ impl KvOpenCommits {
         is_due.then(|| self.queued.pop_front()).flatten()
     }
 
-    /// The resources of commits that the provider has not confirmed yet.
-    fn cloud_scopes(&self) -> impl Iterator<Item = &crate::domain::KvResourceScope> {
-        let submitted = self.commits.iter().map(|open| &open.request);
-        let queued = self.queued.iter().map(|queued| &queued.request);
-        let commits = submitted.chain(queued).map(|request| &request.commit);
-        commits
-            .filter(|commit| commit.waits_for_cloud())
-            .map(|commit| &commit.scope)
+    fn note_cloud_commit(&mut self, request: &KvCommitRequest) {
+        if request.commit.waits_for_cloud() {
+            let resource = KvDropScope::of_resource(&request.commit.scope);
+            self.cloud_resources.insert(resource);
+        }
+    }
+
+    /// Let requests start on the resource of a commit that has ended.
+    pub(super) fn forget_cloud_commit(&mut self, resource: &KvDropScope) {
+        self.cloud_resources.remove_resource(resource);
     }
 
     pub(super) fn has_cloud_commit(&self) -> bool {
-        self.cloud_scopes().next().is_some()
+        !self.cloud_resources.is_empty()
     }
 
     pub(super) fn has_cloud_commit_in(&self, scope: &KvDropScope) -> bool {
-        self.cloud_scopes()
-            .any(|resource| scope.matches_resource(resource))
+        self.cloud_resources.overlaps(scope)
     }
 
     /// A commit that storage should have answered by now.
@@ -186,6 +192,7 @@ impl KvFamilyRuntime<'_> {
         submitted: SubmittedCommit,
     ) {
         let open = &mut self.core.open_commits;
+        open.note_cloud_commit(&request);
         open.last_id += 1;
         let id = open.last_id;
         let answered = open.answered.0.clone();

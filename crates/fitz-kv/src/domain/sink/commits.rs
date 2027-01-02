@@ -88,6 +88,8 @@ impl KvFamilyRuntime<'_> {
         result: Result<(), KvError>,
     ) {
         let _operation = request.envelope.enter_operation();
+        let resource = KvDropScope::of_resource(&request.commit.scope);
+        self.core.open_commits.forget_cloud_commit(&resource);
         let result = result.map(|()| KvActor::update_estimate(&self.core.store, &request.commit));
         if let Err(error) = self.answer_commit(
             &request.envelope,

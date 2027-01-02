@@ -80,6 +80,7 @@ mod store;
 mod watch_registry;
 
 pub(crate) use actor::KvActor;
+pub(crate) use drop_scope::KvScopeSet;
 pub use drop_scope::{KvDropScope, KvDropTarget};
 pub use protocol::{
     KvClientFrame, KvClientNotification, KvClientRequest, KvClientResponse, KvDropRequest, KvError,

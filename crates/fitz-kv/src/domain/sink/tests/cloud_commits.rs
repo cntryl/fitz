@@ -311,3 +311,38 @@ fn should_close_the_resource_when_the_outcome_of_a_cloud_commit_is_unknown() {
     assert_eq!(saved.map_err(|(code, _)| code), Err(1006));
     assert_eq!(next.map_err(|(code, _)| code), Err(1005));
 }
+
+#[test]
+fn should_hold_each_resource_of_a_waiting_batch_once() {
+    // Arrange: 1,000 keys in two resources.
+    let (mut broker, storage) = broker();
+    send_save(&mut broker, 7, SAVED, b"1");
+    storage.wait_for_commit();
+    let mut batch = 1_000_u32.to_be_bytes().to_vec();
+    for index in 0..500_u32 {
+        for route in [SAVED, OTHER] {
+            for field in [route.as_bytes(), &index.to_be_bytes()] {
+                batch.put_u32(usize_to_u32_saturating(field.len()));
+                batch.put_slice(field);
+            }
+        }
+    }
+
+    // Act
+    broker.send(1, 8, 113, Bytes::from(batch));
+    broker.send(1, 9, 100, encode_kv_begin(OTHER, 0));
+    let waited = [is_silent(&broker, 8), is_silent(&broker, 9)];
+    let (report, held) = unbounded();
+    broker
+        .sink
+        .run_on_family_for_tests(RouteFamily::new(1), move |runtime| {
+            let _ = report.send(runtime.core.deferred_requests.held_len());
+        });
+    storage.release(1);
+
+    // Assert
+    assert_eq!(waited, [true, true]);
+    assert_eq!(held.recv(), Ok(2));
+    assert!(broker.receive(1, 8).is_ok());
+    assert!(broker.receive(1, 9).is_ok());
+}

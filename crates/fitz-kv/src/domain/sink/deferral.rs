@@ -8,12 +8,17 @@
 
 use super::commands::KvDomainCommand;
 use super::state::KvFamilyRuntime;
-use crate::domain::{KvClientFrame, KvDropScope, KvMessage};
-use std::collections::VecDeque;
+use crate::domain::{KvClientFrame, KvDropScope, KvMessage, KvScopeSet};
+use std::collections::{HashSet, VecDeque};
 
 /// The requests of one family that wait, in the order of their arrival.
 #[derive(Default)]
-pub(super) struct KvDeferredRequests(VecDeque<(KvDomainCommand, Resources)>);
+pub(super) struct KvDeferredRequests {
+    requests: VecDeque<(KvDomainCommand, Resources)>,
+    /// What later requests must not touch before the waiting ones have run.
+    held: KvScopeSet,
+    holds_family: bool,
+}
 
 /// What a request reads or changes as soon as it runs.
 enum Resources {
@@ -21,26 +26,35 @@ enum Resources {
     One(KvDropScope),
     /// Several at once. Such a request could wait forever for a moment in which
     /// no commit touches any of them, so later requests line up behind it.
-    Several(Vec<KvDropScope>),
+    Several(HashSet<KvDropScope>),
     WholeFamily,
 }
 
-impl Resources {
-    fn scopes(&self) -> Option<&[KvDropScope]> {
-        match self {
-            Self::One(scope) => Some(std::slice::from_ref(scope)),
-            Self::Several(scopes) => Some(scopes),
-            Self::WholeFamily => None,
+impl KvDeferredRequests {
+    fn push(&mut self, command: KvDomainCommand, resources: Resources) {
+        match &resources {
+            Resources::One(_) => {}
+            Resources::Several(scopes) => {
+                for scope in scopes {
+                    self.held.insert(scope.clone());
+                }
+            }
+            Resources::WholeFamily => self.holds_family = true,
         }
+        self.requests.push_back((command, resources));
     }
 
-    fn overlaps(&self, other: &Self) -> bool {
-        let (Some(scopes), Some(others)) = (self.scopes(), other.scopes()) else {
-            return true;
-        };
-        scopes
-            .iter()
-            .any(|scope| others.iter().any(|other| scope.overlaps(other)))
+    fn holds(&self, scope: &KvDropScope) -> bool {
+        self.holds_family || self.held.overlaps(scope)
+    }
+
+    fn holds_any(&self) -> bool {
+        self.holds_family || !self.held.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(super) fn held_len(&self) -> usize {
+        self.held.len()
     }
 }
 
@@ -52,8 +66,7 @@ impl KvFamilyRuntime<'_> {
         }
         match Self::resources_of(&command) {
             Some(resources) if self.must_wait(&resources) => {
-                let deferred = &mut self.core.deferred_requests.0;
-                deferred.push_back((command, resources));
+                self.core.deferred_requests.push(command, resources);
             }
             _ => self.run(command),
         }
@@ -61,10 +74,10 @@ impl KvFamilyRuntime<'_> {
 
     /// Run the requests that no longer have to wait.
     pub(super) fn resume_deferred_requests(&mut self) {
-        for (command, resources) in std::mem::take(&mut self.core.deferred_requests.0) {
+        let deferred = std::mem::take(&mut self.core.deferred_requests);
+        for (command, resources) in deferred.requests {
             if self.must_wait(&resources) {
-                let deferred = &mut self.core.deferred_requests.0;
-                deferred.push_back((command, resources));
+                self.core.deferred_requests.push(command, resources);
             } else {
                 self.run(command);
             }
@@ -73,21 +86,14 @@ impl KvFamilyRuntime<'_> {
 
     fn must_wait(&self, resources: &Resources) -> bool {
         let commits = &self.core.open_commits;
-        let behind_commit = resources
-            .scopes()
-            .map_or(commits.has_cloud_commit(), |scopes| {
-                scopes
-                    .iter()
-                    .any(|scope| commits.has_cloud_commit_in(scope))
-            });
-        behind_commit
-            || self
-                .core
-                .deferred_requests
-                .0
-                .iter()
-                .filter(|(_, earlier)| !matches!(earlier, Resources::One(_)))
-                .any(|(_, earlier)| resources.overlaps(earlier))
+        let earlier = &self.core.deferred_requests;
+        let is_taken =
+            |scope: &KvDropScope| commits.has_cloud_commit_in(scope) || earlier.holds(scope);
+        match resources {
+            Resources::One(scope) => is_taken(scope),
+            Resources::Several(scopes) => scopes.iter().any(is_taken),
+            Resources::WholeFamily => commits.has_cloud_commit() || earlier.holds_any(),
+        }
     }
 
     fn resources_of(command: &KvDomainCommand) -> Option<Resources> {
@@ -103,12 +109,12 @@ impl KvFamilyRuntime<'_> {
                 Some(Resources::One(KvDropScope::of_resource(&scope)))
             }
             KvClientFrame::Op(KvMessage::GetBatch { items, .. }) => {
-                let scopes = items
-                    .iter()
-                    .map(|item| KvDropScope::of_resource(&item.scope));
+                // Many keys are often in few resources.
+                let resources: HashSet<_> = items.iter().map(|item| &item.scope).collect();
+                let scopes = resources.into_iter().map(KvDropScope::of_resource);
                 Some(Resources::Several(scopes.collect()))
             }
-            KvClientFrame::Drop(request) => Some(Resources::Several(vec![request.scope])),
+            KvClientFrame::Drop(request) => Some(Resources::Several([request.scope].into())),
             _ => None,
         }
     }
