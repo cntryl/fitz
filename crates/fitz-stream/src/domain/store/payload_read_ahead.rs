@@ -10,8 +10,10 @@ use super::{
 };
 use std::collections::{HashMap, VecDeque};
 
-/// Payloads to load before the size of any is known.
-const FIRST_GROUP: usize = 8;
+/// Payloads to load before the size of any is known. A page of the largest
+/// events needs three: two that it returns, and one that no longer fits. Four
+/// saves a second load for events that are a little smaller.
+const FIRST_GROUP: usize = 4;
 
 /// Midge shares reads between at most this many keys.
 const MAX_GROUP: usize = 128;
@@ -153,7 +155,13 @@ impl PayloadReadAhead {
         };
         // Payloads outside their fragment are usually larger than this.
         let size = self.largest.max(INLINE_PAYLOAD_LIMIT);
-        let wanted = (self.room.bytes / size).min(most).min(self.room.items);
+        // One more than fits, because the read ends at the event that does not.
+        let wanted = self
+            .room
+            .bytes
+            .div_ceil(size)
+            .min(most)
+            .min(self.room.items);
         if wanted <= 1 {
             return group;
         }
