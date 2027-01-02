@@ -14,6 +14,7 @@ mod model;
 mod observability;
 mod reservation_book;
 mod responses;
+mod send_group;
 mod stored_ages;
 mod subscriptions;
 mod wakeups;

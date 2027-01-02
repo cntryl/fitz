@@ -105,6 +105,16 @@ impl QueueFamilyState {
         key: &QueueKey,
         operation: impl FnOnce(&mut QueueActor) -> QueueResponse,
     ) -> QueueResponse {
+        self.try_with_actor(key, operation)
+            .unwrap_or_else(|response| response)
+    }
+
+    /// Returns the answer for the client if the queue cannot be used.
+    pub(super) fn try_with_actor<R>(
+        &mut self,
+        key: &QueueKey,
+        operation: impl FnOnce(&mut QueueActor) -> R,
+    ) -> Result<R, QueueResponse> {
         let actor_lock_start = Instant::now();
         let outcome = self.with_actor(key, |actor| {
             let actor_lock_us =
@@ -120,10 +130,12 @@ impl QueueFamilyState {
             Ok((response, actor_lock_us, actor_exec_us)) => {
                 self.observe_histogram_us(obs::METRIC_QUEUE_ACTOR_LOCK_HOLD_LATENCY, actor_lock_us);
                 self.observe_histogram_us(obs::METRIC_QUEUE_ACTOR_EXECUTION_LATENCY, actor_exec_us);
-                response
+                Ok(response)
             }
-            Err(QueueAccessError::Unsettled) => QueueResponse::Unsettled,
-            Err(QueueAccessError::NotLoaded(message)) => Self::queue_recovery_error(key, message),
+            Err(QueueAccessError::Unsettled) => Err(QueueResponse::Unsettled),
+            Err(QueueAccessError::NotLoaded(message)) => {
+                Err(Self::queue_recovery_error(key, message))
+            }
         }
     }
 

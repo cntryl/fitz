@@ -205,6 +205,7 @@ pub(super) type ServiceEstimateUs = Arc<std::sync::atomic::AtomicU64>;
 
 pub(super) struct QueueFamilyRuntime {
     pub(super) core: QueueFamilyState,
+    pub(super) held: super::send_group::HeldSends,
 }
 
 /// Queue domain sink with bounded family-affine mailboxes in front of runtime state.
@@ -309,11 +310,16 @@ pub(super) fn admit_client_delivery(
         .map_err(|error| classify_admission_failure(error, actor_running))
 }
 
-/// Fold one observed delivery duration into the shared estimate.
-pub(super) fn record_service_sample(estimate: &ServiceEstimateUs, started_at: Instant) {
+/// Fold the duration of `deliveries` that ran together into the estimate for one.
+pub(super) fn record_service_sample(
+    estimate: &ServiceEstimateUs,
+    started_at: Instant,
+    deliveries: usize,
+) {
     use std::sync::atomic::Ordering;
 
-    let observed_us = u64::try_from(started_at.elapsed().as_micros()).unwrap_or(u64::MAX);
+    let elapsed_us = u64::try_from(started_at.elapsed().as_micros()).unwrap_or(u64::MAX);
+    let observed_us = elapsed_us / u64::try_from(deliveries).unwrap_or(u64::MAX).max(1);
     let previous = estimate.load(Ordering::Relaxed);
     estimate.store(
         blend_service_estimate(previous, observed_us),

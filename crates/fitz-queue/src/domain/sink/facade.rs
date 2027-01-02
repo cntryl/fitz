@@ -264,11 +264,13 @@ impl QueueDomain {
         let pool = fitz_core::runtime::FamilyActorPool::new(route_families)
             .expect("validated Queue family actor pool configuration");
         let family_config = config.clone();
+        let ingress = pool.ingress();
         fitz_core::runtime::FamilyActorPoolRuntime::spawn_with_family_failed_metric(
             pool,
             active,
             move |family| QueueFamilyRuntime {
                 core: QueueFamilyState::new(&family_config, family),
+                held: super::send_group::HeldSends::new(ingress.clone()),
             },
             |actor, _, _, command| {
                 let received = catch_unwind(AssertUnwindSafe(|| actor.receive_command(command)));

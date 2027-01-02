@@ -1,25 +1,33 @@
+use super::mutation_storage::QueueMutationError;
+use super::recovery_store::{QueueStoreError, QueueTransaction};
 use super::{
     obs, Bytes, DelayedMessage, Duration, Instant, MessageId, QueueActor, QueueCommit, QueueRecord,
     QueueResponse, ReadyRange, Reverse,
 };
 
 struct SendTiming {
-    #[cfg(any(test, feature = "test-support", feature = "benchkit"))]
-    delay_ms: u64,
     visible_at_ms: u64,
     visible_at: Instant,
 }
 
-#[cfg(any(test, feature = "test-support", feature = "benchkit"))]
-struct BatchSendPlan {
-    ids: Vec<MessageId>,
-    post_commit: Vec<(MessageId, QueueRecord, Bytes, Instant)>,
-    staged_ready_ids: Vec<MessageId>,
-    staged_delayed: Vec<(MessageId, u64)>,
-    staged_ready_add: usize,
-    staged_next_delayed_visibility: Option<u64>,
-    next_id: u64,
-    reserved_limit: Option<u64>,
+/// One message to enqueue.
+#[derive(Clone, Default)]
+pub(crate) struct QueueSend {
+    pub(crate) body: Bytes,
+    pub(crate) delay_seconds: Option<u64>,
+    pub(crate) ttl_hours: Option<std::num::NonZeroU32>,
+    /// That of the ENQUEUE request.
+    pub(crate) trace_context: Option<Bytes>,
+}
+
+/// A message that memory takes over once its transaction is committed.
+struct PlannedSend {
+    id: MessageId,
+    record: QueueRecord,
+    body: Bytes,
+    trace_context: Option<Bytes>,
+    visible_at: Instant,
+    is_ready: bool,
 }
 
 impl QueueActor {
@@ -39,8 +47,7 @@ impl QueueActor {
     /// Accepting it would tell the producer the message is stored and then
     /// dead-letter it at reserve time, turning a rejectable write into a loss
     /// the consumer discovers instead.
-    fn validate_deliverable_body(&self, body_len: usize) -> Result<(), String> {
-        let limit = self.deliverable_body_limit();
+    fn validate_deliverable_body(body_len: usize, limit: usize) -> Result<(), String> {
         if body_len > limit {
             return Err(format!(
                 "ERR_MESSAGE_TOO_LARGE: body is {body_len} bytes, exceeding the {limit}-byte \
@@ -59,7 +66,12 @@ impl QueueActor {
         body: Bytes,
         delay_seconds: Option<u64>,
     ) -> QueueResponse {
-        self.send_inner(body, delay_seconds, None, None)
+        let send = QueueSend {
+            body,
+            delay_seconds,
+            ..QueueSend::default()
+        };
+        self.send_group(&[send], usize::MAX).remove(0)
     }
 
     /// Handle send operation
@@ -86,270 +98,194 @@ impl QueueActor {
         ttl_hours: Option<std::num::NonZeroU32>,
         trace_context: Option<Bytes>,
     ) -> QueueResponse {
-        if self.storage_outcome_is_unknown() {
-            return QueueResponse::Unsettled;
-        }
-        if let Err(reason) = self.validate_deliverable_body(body.len()) {
-            return QueueResponse::BadRequest { reason };
-        }
-        self.send_inner(body, delay_seconds, ttl_hours, trace_context)
+        let send = QueueSend {
+            body,
+            delay_seconds,
+            ttl_hours,
+            trace_context,
+        };
+        self.handle_sends(&[send]).remove(0)
     }
 
-    fn send_inner(
-        &mut self,
-        body: Bytes,
-        delay_seconds: Option<u64>,
-        ttl_hours: Option<std::num::NonZeroU32>,
-        trace_context: Option<Bytes>,
-    ) -> QueueResponse {
-        if !self.has_message_id_capacity(1) {
-            return QueueResponse::Error {
-                message: "queue message id space exhausted".to_string(),
-            };
+    /// Enqueue messages of separate requests in one transaction, and answer
+    /// each of them. A message that is refused does not affect the others.
+    pub(crate) fn handle_sends(&mut self, sends: &[QueueSend]) -> Vec<QueueResponse> {
+        self.send_group(sends, self.deliverable_body_limit())
+    }
+
+    fn send_group(&mut self, sends: &[QueueSend], body_limit: usize) -> Vec<QueueResponse> {
+        if self.storage_outcome_is_unknown() {
+            return vec![QueueResponse::Unsettled; sends.len()];
         }
-
-        let trace_context = self.storable_trace_context(body.len(), trace_context);
-        let now_instant = self.clock.now_instant();
-        let now_epoch_ms = self.clock.now_epoch_ms();
-        let timing = match Self::send_timing(delay_seconds, now_instant, now_epoch_ms) {
-            Ok(timing) => timing,
-            Err(response) => return response,
-        };
-        let mut txn = match self.begin_enqueue_tx() {
-            Ok(txn) => txn,
-            Err(response) => return response,
-        };
-
-        // Allocate message ID
-        let id = MessageId::new(self.next_id);
-        let cached_body = body;
-        let reserved_limit = self.reserved_id_limit_for(1);
-        let staged_next_id = reserved_limit.unwrap_or(self.next_id_limit);
-        let is_ready = timing.visible_at <= now_instant;
-        let mut record = QueueRecord::enqueued(id, timing.visible_at_ms, is_ready, now_epoch_ms);
-        if let Err(response) = self.set_publish_deadline(&mut record, ttl_hours) {
-            return response;
+        let now = self.clock.now_instant();
+        let now_ms = self.clock.now_epoch_ms();
+        let mut planned = Vec::with_capacity(sends.len());
+        let mut responses = Vec::with_capacity(sends.len());
+        for send in sends {
+            let plan = self.plan_send(send, planned.len(), body_limit, now, now_ms);
+            responses.push(match plan {
+                Ok(plan) => {
+                    let id = plan.id;
+                    planned.push(plan);
+                    QueueResponse::Sent { id }
+                }
+                Err(response) => response,
+            });
         }
-        let staged_ready_count = self
-            .persisted_ready_count
-            .saturating_add(usize::from(is_ready));
-        let staged_delayed_count = self
-            .persisted_delayed
-            .len()
-            .saturating_add(usize::from(!is_ready));
-        let staged_next_delayed_visibility = if is_ready {
-            self.min_persisted_delayed_visibility_ms()
-        } else {
-            Some(
-                self.min_persisted_delayed_visibility_ms()
-                    .map_or(timing.visible_at_ms, |current| {
-                        current.min(timing.visible_at_ms)
-                    }),
-            )
-        };
-        let ready_index_write = if is_ready {
-            let tail = self.persisted_ready_shards[Self::shard_for_id(id)]
-                .back()
-                .copied();
-            Some(Self::prepare_persisted_ready_append(tail, id))
-        } else {
-            None
-        };
-
-        let prepare = |txn: &mut super::recovery_store::QueueTransaction| {
-            self.write_send_record(
-                txn,
-                id,
-                &cached_body,
-                &record,
-                ready_index_write,
-                timing.visible_at_ms,
-            )?;
-            self.write_trace_context(txn, id, &record, trace_context.as_ref())
-                .map_err(|error| {
-                    Self::store_error_response(&error, "Failed to add trace context")
-                })?;
-            self.write_enqueue_meta(
-                txn,
-                reserved_limit,
-                staged_next_id,
-                staged_ready_count,
-                staged_delayed_count,
-                staged_next_delayed_visibility,
-            )
-        };
-        if let Err(response) = prepare(&mut txn) {
-            return response;
+        if planned.is_empty() {
+            return responses;
         }
 
         let commit_start = Instant::now();
-        let result = self.commit_prepared(txn, QueueCommit::Enqueue, |txn| {
-            prepare(txn).map_err(Self::enqueue_staging_error)
-        });
-        if let Err(error) = result {
-            return error
-                .with_context("Failed to commit transaction")
-                .into_response();
-        }
-        Self::observe_elapsed_us(obs::METRIC_QUEUE_ENQUEUE_COMMIT_LATENCY, commit_start);
-
-        self.apply_send_post_commit(
-            id,
-            record,
-            cached_body,
-            timing.visible_at,
-            reserved_limit,
-            is_ready,
-        );
-
-        self.enqueue_success_window.record(now_epoch_ms, 1);
-        if let Some(activity) = &self.activity {
-            activity.record(1, 0);
-        }
-
-        QueueResponse::Sent { id }
-    }
-
-    /// Send multiple messages in one transaction (batch).
-    /// Same semantics as `N×handle_send`; use for throughput when the caller has many messages.
-    #[cfg(any(test, feature = "test-support", feature = "benchkit"))]
-    pub fn handle_send_batch(&mut self, items: &[(Bytes, Option<u64>)]) -> QueueResponse {
-        if self.storage_outcome_is_unknown() {
-            return QueueResponse::Unsettled;
-        }
-        if items.is_empty() {
-            return QueueResponse::SentBatch { ids: vec![] };
-        }
-        // Validate the whole batch first: a partially-applied batch would
-        // leave the producer unable to tell which items were stored.
-        for (body, _) in items {
-            if let Err(reason) = self.validate_deliverable_body(body.len()) {
-                return QueueResponse::BadRequest { reason };
+        let reserved_limit = self.reserved_id_limit_for(Self::usize_to_u64(planned.len()));
+        if let Err(error) = self.commit_sends(&planned, reserved_limit) {
+            // Each of them may still fit into a transaction of its own.
+            if error.is_too_large() && planned.len() > 1 {
+                return sends
+                    .iter()
+                    .flat_map(|send| self.send_group(std::slice::from_ref(send), body_limit))
+                    .collect();
             }
-        }
-        if !self.has_message_id_capacity(Self::usize_to_u64(items.len())) {
-            return QueueResponse::Error {
-                message: "queue message id space exhausted".to_string(),
-            };
-        }
-
-        let now_instant = self.clock.now_instant();
-        let now_epoch_ms = self.clock.now_epoch_ms();
-        let mut txn = match self.begin_enqueue_tx() {
-            Ok(txn) => txn,
-            Err(response) => return response,
-        };
-
-        let prepare = |txn: &mut super::recovery_store::QueueTransaction| {
-            let mut tails = self
-                .persisted_ready_shards
-                .iter()
-                .map(|ranges| ranges.back().copied())
-                .collect::<Vec<_>>();
-            let plan = self.stage_batch_send(txn, items, now_instant, now_epoch_ms, &mut tails)?;
-            self.write_enqueue_meta(
-                txn,
-                plan.reserved_limit,
-                plan.reserved_limit.unwrap_or(self.next_id_limit),
-                self.persisted_ready_count
-                    .saturating_add(plan.staged_ready_add),
-                self.persisted_delayed
-                    .len()
-                    .saturating_add(plan.staged_delayed.len()),
-                plan.staged_next_delayed_visibility,
-            )?;
-            Ok(plan)
-        };
-        let plan = match prepare(&mut txn) {
-            Ok(plan) => plan,
-            Err(response) => return response,
-        };
-
-        let commit_start = Instant::now();
-        let result = self.commit_prepared(txn, QueueCommit::Enqueue, |txn| {
-            prepare(txn)
-                .map(|_| ())
-                .map_err(Self::enqueue_staging_error)
-        });
-        if let Err(error) = result {
-            return error
-                .with_context("Failed to commit transaction")
-                .into_response();
-        }
-        Self::observe_elapsed_us(obs::METRIC_QUEUE_ENQUEUE_COMMIT_LATENCY, commit_start);
-
-        self.next_id = plan.next_id;
-        if let Some(limit) = plan.reserved_limit {
-            self.next_id_limit = limit;
-        }
-        for (id, record, cached_body, visible_at) in plan.post_commit {
-            let visible_at_ms = record.visible_at_ms;
-            self.cache_record(id, record);
-            self.cache_body(id, cached_body);
-            if visible_at <= now_instant {
-                self.push_ready(id);
-            } else {
-                self.delayed.push(Reverse(DelayedMessage {
-                    id,
-                    enqueue_seq: id.as_u64(),
-                    visible_at,
-                    visible_at_ms,
-                }));
-                if visible_at < self.next_delayed_deadline {
-                    self.next_delayed_deadline = visible_at;
+            let failure = error.into_response();
+            for response in &mut responses {
+                if matches!(response, QueueResponse::Sent { .. }) {
+                    *response = failure.clone();
                 }
             }
+            return responses;
         }
-        for id in plan.staged_ready_ids {
-            self.push_persisted_ready(id);
-        }
-        for (id, visible_at_ms) in plan.staged_delayed {
-            self.insert_persisted_delayed(id, visible_at_ms);
-        }
-        if !self.index_meta_written {
-            self.index_meta_written = true;
-        }
+        Self::observe_elapsed_us(obs::METRIC_QUEUE_ENQUEUE_COMMIT_LATENCY, commit_start);
 
-        let count = Self::usize_to_u64(plan.ids.len());
-        self.enqueue_success_window.record(now_epoch_ms, count);
+        let count = Self::usize_to_u64(planned.len());
+        for plan in planned {
+            self.apply_send_post_commit(plan, reserved_limit);
+        }
+        self.enqueue_success_window.record(now_ms, count);
         if let Some(activity) = &self.activity {
             activity.record(count, 0);
         }
-
-        QueueResponse::SentBatch { ids: plan.ids }
+        responses
     }
 
-    fn enqueue_staging_error(response: QueueResponse) -> String {
-        match response {
-            QueueResponse::Error { message } => message,
-            other => format!("Failed to restage queue enqueue: {other:?}"),
+    /// Check a message and give it the ID after the `planned` ones before it.
+    fn plan_send(
+        &mut self,
+        send: &QueueSend,
+        planned: usize,
+        body_limit: usize,
+        now: Instant,
+        now_ms: u64,
+    ) -> Result<PlannedSend, QueueResponse> {
+        Self::validate_deliverable_body(send.body.len(), body_limit)
+            .map_err(|reason| QueueResponse::BadRequest { reason })?;
+        let planned = Self::usize_to_u64(planned);
+        if !self.has_message_id_capacity(planned + 1) {
+            return Err(QueueResponse::Error {
+                message: "queue message id space exhausted".to_string(),
+            });
         }
+        let timing = Self::send_timing(send.delay_seconds, now, now_ms)?;
+        let id = MessageId::new(self.next_id + planned);
+        let is_ready = timing.visible_at <= now;
+        let mut record = QueueRecord::enqueued(id, timing.visible_at_ms, is_ready, now_ms);
+        self.set_publish_deadline(&mut record, send.ttl_hours)?;
+        Ok(PlannedSend {
+            id,
+            record,
+            body: send.body.clone(),
+            trace_context: self.storable_trace_context(send.body.len(), send.trace_context.clone()),
+            visible_at: timing.visible_at,
+            is_ready,
+        })
     }
 
-    fn begin_enqueue_tx(&self) -> Result<super::recovery_store::QueueTransaction, QueueResponse> {
-        self.persistence
-            .store
-            .begin(
-                self.queue_key.family.id(),
-                super::recovery_store::QueueTransactionMode::ReadWrite,
-            )
-            .map_err(|error| Self::store_error_response(&error, "Failed to begin transaction"))
-    }
-
-    fn store_error_response(
-        error: &super::recovery_store::QueueStoreError,
-        context: &str,
-    ) -> QueueResponse {
-        if error.is_unsettled() {
-            return QueueResponse::Unsettled;
-        }
-        let timed_out = error.is_timeout();
-        let message = format!("{context}: {error:?}");
-        if timed_out {
-            QueueResponse::Timeout { message }
+    fn commit_sends(
+        &self,
+        planned: &[PlannedSend],
+        reserved_limit: Option<u64>,
+    ) -> Result<(), QueueMutationError> {
+        let mut txn = self.begin_mutation_transaction()?;
+        let prepare = |txn: &mut QueueTransaction| self.stage_sends(txn, planned, reserved_limit);
+        prepare(&mut txn).map_err(|error| {
+            QueueMutationError::from(error).with_context("Failed to add messages to transaction")
+        })?;
+        // A group that is too large is split before any trace context is lost.
+        let result = if planned.len() > 1 {
+            self.commit_whole(txn, QueueCommit::Enqueue)
         } else {
-            QueueResponse::Error { message }
+            self.commit_prepared(txn, QueueCommit::Enqueue, |txn| {
+                prepare(txn).map_err(|error| error.to_string())
+            })
+        };
+        result.map_err(|error| error.with_context("Failed to commit transaction"))
+    }
+
+    fn stage_sends(
+        &self,
+        txn: &mut QueueTransaction,
+        planned: &[PlannedSend],
+        reserved_limit: Option<u64>,
+    ) -> Result<(), QueueStoreError> {
+        let mut ready_tails: Vec<_> = self
+            .persisted_ready_shards
+            .iter()
+            .map(|ranges| ranges.back().copied())
+            .collect();
+        let mut ready_count = self.persisted_ready_count;
+        let mut delayed_count = self.persisted_delayed.len();
+        let mut next_visibility = self.min_persisted_delayed_visibility_ms();
+        for plan in planned {
+            let visible_at_ms = plan.record.visible_at_ms;
+            let ready_index_write = if plan.is_ready {
+                ready_count = ready_count.saturating_add(1);
+                let tail = ready_tails[Self::shard_for_id(plan.id)];
+                let (shard, range) = Self::prepare_persisted_ready_append(tail, plan.id);
+                ready_tails[shard] = Some(range);
+                Some((shard, range))
+            } else {
+                delayed_count = delayed_count.saturating_add(1);
+                next_visibility =
+                    Some(next_visibility.map_or(visible_at_ms, |next| next.min(visible_at_ms)));
+                None
+            };
+            self.write_send_record(txn, plan, ready_index_write)?;
+            self.write_trace_context(txn, plan.id, &plan.record, plan.trace_context.as_ref())?;
         }
+        self.write_enqueue_meta(
+            txn,
+            reserved_limit,
+            reserved_limit.unwrap_or(self.next_id_limit),
+            ready_count,
+            delayed_count,
+            next_visibility,
+        )
+    }
+
+    /// Send several messages together, and stop at the first refusal.
+    #[cfg(any(test, feature = "test-support", feature = "benchkit"))]
+    pub fn handle_send_batch(&mut self, items: &[(Bytes, Option<u64>)]) -> QueueResponse {
+        let limit = self.deliverable_body_limit();
+        for (body, _) in items {
+            if let Err(reason) = Self::validate_deliverable_body(body.len(), limit) {
+                return QueueResponse::BadRequest { reason };
+            }
+        }
+        let sends: Vec<_> = items
+            .iter()
+            .map(|(body, delay_seconds)| QueueSend {
+                body: body.clone(),
+                delay_seconds: *delay_seconds,
+                ..QueueSend::default()
+            })
+            .collect();
+        let mut ids = Vec::with_capacity(sends.len());
+        for response in self.handle_sends(&sends) {
+            match response {
+                QueueResponse::Sent { id } => ids.push(id),
+                refused => return refused,
+            }
+        }
+        QueueResponse::SentBatch { ids }
     }
 
     fn send_timing(
@@ -374,8 +310,6 @@ impl QueueActor {
         };
 
         Ok(SendTiming {
-            #[cfg(any(test, feature = "test-support", feature = "benchkit"))]
-            delay_ms,
             visible_at_ms,
             visible_at,
         })
@@ -383,114 +317,82 @@ impl QueueActor {
 
     fn write_send_record(
         &self,
-        txn: &mut super::recovery_store::QueueTransaction,
-        id: MessageId,
-        body: &Bytes,
-        record: &QueueRecord,
+        txn: &mut QueueTransaction,
+        plan: &PlannedSend,
         ready_index_write: Option<(usize, ReadyRange)>,
-        visible_at_ms: u64,
-    ) -> Result<(), QueueResponse> {
+    ) -> Result<(), QueueStoreError> {
+        let record = &plan.record;
+        let ttl = self.record_ttl_seconds(record);
         txn.put(
-            self.cached_header_key(id),
+            self.cached_header_key(plan.id),
             Self::encode_record_header(record),
-            self.record_ttl_seconds(record),
-        )
-        .map_err(|error| {
-            Self::store_error_response(&error, "Failed to add message header to transaction")
-        })?;
-        txn.put(
-            self.cached_body_key(id),
-            body.to_vec(),
-            self.record_ttl_seconds(record),
-        )
-        .map_err(|error| {
-            Self::store_error_response(&error, "Failed to add message body to transaction")
-        })?;
-
+            ttl,
+        )?;
+        txn.put(self.cached_body_key(plan.id), plan.body.to_vec(), ttl)?;
         if let Some((shard, range)) = ready_index_write {
             txn.put(
                 self.ready_range_key(shard, range.next),
                 Self::encode_ready_range_value(range),
                 None,
             )
-            .map_err(|error| {
-                Self::store_error_response(&error, "Failed to update queue ready index")
-            })?;
         } else {
             txn.put(
-                self.delayed_index_key(visible_at_ms, id),
+                self.delayed_index_key(record.visible_at_ms, plan.id),
                 Self::index_expiry_value(record.retention_expires_at_ms),
-                self.record_ttl_seconds(record),
+                ttl,
             )
-            .map_err(|error| {
-                Self::store_error_response(&error, "Failed to update queue delayed index")
-            })?;
         }
-
-        Ok(())
     }
 
     fn write_enqueue_meta(
         &self,
-        txn: &mut super::recovery_store::QueueTransaction,
+        txn: &mut QueueTransaction,
         reserved_limit: Option<u64>,
-        staged_next_id: u64,
-        staged_ready_count: usize,
-        staged_delayed_count: usize,
-        staged_next_delayed_visibility: Option<u64>,
-    ) -> Result<(), QueueResponse> {
+        next_id: u64,
+        ready_count: usize,
+        delayed_count: usize,
+        next_delayed_visibility: Option<u64>,
+    ) -> Result<(), QueueStoreError> {
         if let Some(limit) = reserved_limit {
             txn.put(
                 self.persistence.recovery.meta_key.clone(),
                 limit.to_le_bytes().to_vec(),
                 None,
-            )
-            .map_err(|error| QueueResponse::Error {
-                message: format!("Failed to update queue meta: {error:?}"),
-            })?;
+            )?;
         }
-
         txn.put(
             self.persistence.recovery.index_meta_key.clone(),
             Self::encode_index_meta(
-                staged_next_id,
-                Self::usize_to_u64(staged_ready_count),
-                Self::usize_to_u64(staged_delayed_count),
-                staged_next_delayed_visibility,
+                next_id,
+                Self::usize_to_u64(ready_count),
+                Self::usize_to_u64(delayed_count),
+                next_delayed_visibility,
             ),
             None,
         )
-        .map_err(|error| QueueResponse::Error {
-            message: format!("Failed to update queue index meta: {error:?}"),
-        })?;
-
-        Ok(())
     }
 
-    fn apply_send_post_commit(
-        &mut self,
-        id: MessageId,
-        record: QueueRecord,
-        cached_body: Bytes,
-        visible_at: Instant,
-        reserved_limit: Option<u64>,
-        is_ready: bool,
-    ) {
+    fn apply_send_post_commit(&mut self, plan: PlannedSend, reserved_limit: Option<u64>) {
+        let PlannedSend {
+            id,
+            record,
+            body,
+            visible_at,
+            is_ready,
+            ..
+        } = plan;
+        let visible_at_ms = record.visible_at_ms;
         self.next_id = self.next_id.saturating_add(1);
         if let Some(limit) = reserved_limit {
             self.next_id_limit = limit;
         }
         self.cache_record(id, record);
-        self.cache_body(id, cached_body);
+        self.cache_body(id, body);
 
         if is_ready {
             self.push_ready(id);
             self.push_persisted_ready(id);
         } else {
-            let visible_at_ms = self
-                .records
-                .get(&id)
-                .map_or(0, |stored_record| stored_record.visible_at_ms);
             self.delayed.push(Reverse(DelayedMessage {
                 id,
                 enqueue_seq: id.as_u64(),
@@ -505,93 +407,5 @@ impl QueueActor {
         if !self.index_meta_written {
             self.index_meta_written = true;
         }
-    }
-
-    #[cfg(any(test, feature = "test-support", feature = "benchkit"))]
-    fn stage_batch_send(
-        &self,
-        txn: &mut super::recovery_store::QueueTransaction,
-        items: &[(Bytes, Option<u64>)],
-        now_instant: Instant,
-        now_epoch_ms: u64,
-        staged_ready_tails: &mut [Option<ReadyRange>],
-    ) -> Result<BatchSendPlan, QueueResponse> {
-        let mut ids = Vec::with_capacity(items.len());
-        let mut post_commit = Vec::with_capacity(items.len());
-        let mut staged_ready_ids = Vec::with_capacity(items.len());
-        let mut staged_delayed = Vec::with_capacity(items.len());
-        let mut staged_ready_add = 0usize;
-        let mut staged_next_delayed_visibility = self.min_persisted_delayed_visibility_ms();
-        let mut next_id = self.next_id;
-        let reserved_limit = self.reserved_id_limit_for(Self::usize_to_u64(items.len()));
-
-        for (body, delay_seconds) in items {
-            let timing = Self::send_timing(*delay_seconds, now_instant, now_epoch_ms)?;
-            let id = MessageId::new(next_id);
-            let mut record =
-                QueueRecord::enqueued(id, timing.visible_at_ms, timing.delay_ms == 0, now_epoch_ms);
-            self.set_publish_deadline(&mut record, None)?;
-            let ready_index_write = if timing.delay_ms == 0 {
-                let (shard, range) = Self::prepare_persisted_ready_append(
-                    staged_ready_tails[Self::shard_for_id(id)],
-                    id,
-                );
-                staged_ready_tails[shard] = Some(range);
-                staged_ready_ids.push(id);
-                staged_ready_add += 1;
-                Some((shard, range))
-            } else {
-                staged_delayed.push((id, timing.visible_at_ms));
-                staged_next_delayed_visibility = Some(
-                    staged_next_delayed_visibility.map_or(timing.visible_at_ms, |current| {
-                        current.min(timing.visible_at_ms)
-                    }),
-                );
-                None
-            };
-
-            self.write_send_record(
-                txn,
-                id,
-                body,
-                &record,
-                ready_index_write,
-                timing.visible_at_ms,
-            )?;
-            ids.push(id);
-            post_commit.push((id, record, body.clone(), timing.visible_at));
-            next_id = next_id.saturating_add(1);
-        }
-
-        Ok(BatchSendPlan {
-            ids,
-            post_commit,
-            staged_ready_ids,
-            staged_delayed,
-            staged_ready_add,
-            staged_next_delayed_visibility,
-            next_id,
-            reserved_limit,
-        })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::QueueActor;
-    use crate::domain::{actor::recovery_store::QueueStoreError, QueueResponse};
-
-    #[test]
-    fn should_preserve_timeout_when_queue_storage_fails_before_commit() {
-        // Arrange
-        let error = QueueStoreError::from_midge(cntryl_midge::MidgeError::Timeout(
-            "begin deadline elapsed".to_string(),
-        ));
-
-        // Act
-        let response = QueueActor::store_error_response(&error, "Failed to begin transaction");
-
-        // Assert
-        assert!(matches!(response, QueueResponse::Timeout { .. }));
     }
 }
