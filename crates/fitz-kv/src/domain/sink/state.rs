@@ -15,7 +15,7 @@ use super::unsettled_writes::KvUnsettledWrites;
 use super::waiting_requests::KvWaitingRequests;
 use fitz_core::runtime::{CleanedUpSessions, LastAnswer, Router};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Domain-owned cross-family transaction index for gauges and admin inventory.
 /// Gauge writes share the same lock as mutations so concurrent families cannot
@@ -90,6 +90,8 @@ pub(super) struct KvFamilyState {
     pub(super) admission_limit: std::time::Duration,
     /// Longest to wait for open commits when the family stops.
     pub(super) stop_limit: std::time::Duration,
+    /// When all families stop waiting, once one of them has started to.
+    pub(super) stop_deadline: Arc<OnceLock<std::time::Instant>>,
     pub(super) deferred_requests: KvDeferredRequests,
     pub(super) unsettled_writes: Arc<KvUnsettledWrites>,
     pub(super) waiting_requests: Arc<KvWaitingRequests>,
@@ -125,6 +127,7 @@ pub(super) struct KvDomainConfig {
     pub(super) waiting_requests: Arc<KvWaitingRequests>,
     /// The open commits that each family may have.
     pub(super) commit_places: usize,
+    pub(super) stop_deadline: Arc<OnceLock<std::time::Instant>>,
     pub(super) metrics: Option<crate::domain::metrics::KvMetrics>,
     pub(super) sync_write_policy: fitz_storage::domains::WritePolicy,
     pub(super) buffered_write_policy: fitz_storage::domains::WritePolicy,

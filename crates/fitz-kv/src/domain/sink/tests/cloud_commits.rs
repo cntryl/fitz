@@ -264,6 +264,27 @@ fn should_answer_a_running_commit_when_the_broker_stops() {
 }
 
 #[test]
+fn should_stop_waiting_for_commits_when_another_family_has_used_up_the_time() {
+    // Arrange
+    let (mut broker, storage) = broker();
+    broker
+        .sink
+        .run_on_family_for_tests(RouteFamily::new(1), |runtime| {
+            runtime.core.stop_limit = Duration::from_secs(3600);
+            runtime.core.stop_deadline.get_or_init(Instant::now);
+        });
+    send_save(&mut broker, 7, SAVED, b"1");
+    storage.wait_for_commit();
+
+    // Act
+    broker.sink.stop();
+    let answer = broker.receive(1, 7).map_err(|(code, _)| code);
+
+    // Assert: with its own hour, the family would still wait.
+    assert!(matches!(answer, Ok(_) | Err(1006)), "{answer:?}");
+}
+
+#[test]
 fn should_answer_a_running_commit_when_the_family_fails() {
     // Arrange
     let (mut broker, storage) = broker();

@@ -21,9 +21,11 @@ use crossbeam_channel::{unbounded, Receiver, Sender};
 use fitz_core::runtime::routing::RouteFamily;
 use fitz_core::runtime::{FamilyActorIngress, FamilyActorLane};
 use std::collections::VecDeque;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-/// Longest a family that stops waits for the outcome of its commits.
+/// Longest a family that fails, or all families of a broker that stops, wait for
+/// the outcome of their commits.
 pub(super) const STOP_LIMIT: Duration = Duration::from_secs(10);
 
 /// The commits that storage accepts from all families before it has answered
@@ -288,11 +290,13 @@ impl KvFamilyRuntime<'_> {
     }
 
     /// End every open commit, because the family stops serving. Storage cannot
-    /// take one back, so its client learns the outcome if that comes soon.
-    pub(super) fn end_open_commits(&mut self) {
+    /// take one back, so its client learns the outcome if that comes soon. The
+    /// first family that waits sets the `deadline` for all that share it.
+    pub(super) fn end_open_commits(&mut self, deadline: &OnceLock<Instant>) {
         self.abort_queued_commits(None);
-        let deadline = Instant::now() + self.core.stop_limit;
+        let stop_limit = self.core.stop_limit;
         while !self.core.open_commits.commits.is_empty() {
+            let deadline = *deadline.get_or_init(|| Instant::now() + stop_limit);
             let Ok(id) = self.core.open_commits.answered.1.recv_deadline(deadline) else {
                 break;
             };
