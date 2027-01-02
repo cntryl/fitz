@@ -1,5 +1,4 @@
 use super::*;
-use crate::domain::store::EventPayload;
 use bytes::Bytes;
 use fitz_storage::utils::storage_key::{self, DomainKeyspace};
 
@@ -170,80 +169,6 @@ fn should_reject_resource_value_with_wrong_marker() {
 
     // Assert
     assert_eq!(error, "decode resource value: missing marker");
-}
-
-#[test]
-fn should_roundtrip_staging_value_with_metadata() {
-    // Arrange
-    let event = EventPayload {
-        body: Bytes::from("body"),
-        metadata: Some(Bytes::from("meta")),
-        discriminator: None,
-    };
-
-    // Act
-    let encoded = encode_staging_value(&event);
-    let decoded = decode_staging_value(&encoded).expect("decode staging value");
-
-    // Assert
-    assert_eq!(decoded.body, event.body);
-    assert_eq!(decoded.metadata, event.metadata);
-}
-
-#[test]
-fn should_match_golden_stream_storage_key_plus_value_bytes() {
-    // Arrange
-    const GOLDEN_KEY: &str = "050000000000000007000000000000000002";
-    const GOLDEN_VALUE: &str = "0400000004000000626f64796d657461";
-    let event = EventPayload {
-        body: Bytes::from_static(b"body"),
-        metadata: Some(Bytes::from_static(b"meta")),
-        discriminator: None,
-    };
-
-    // Act
-    let key = encode_staging_key(7, 2);
-    let value = encode_staging_value(&event);
-
-    // Assert
-    assert_eq!(hex::encode(key), GOLDEN_KEY);
-    assert_eq!(hex::encode(value), GOLDEN_VALUE);
-}
-
-#[test]
-fn should_roundtrip_staging_value_without_metadata() {
-    // Arrange
-    let event = EventPayload {
-        body: Bytes::from("body"),
-        metadata: None,
-        discriminator: None,
-    };
-
-    // Act
-    let encoded = encode_staging_value(&event);
-    let decoded = decode_staging_value(&encoded).expect("decode staging value");
-
-    // Assert
-    assert_eq!(decoded.body, event.body);
-    assert_eq!(decoded.metadata, None);
-}
-
-#[test]
-fn should_reject_staging_value_with_trailing_bytes() {
-    // Arrange
-    let event = EventPayload {
-        body: Bytes::from("body"),
-        metadata: Some(Bytes::from("meta")),
-        discriminator: None,
-    };
-    let mut encoded = encode_staging_value(&event);
-    encoded.push(0);
-
-    // Act
-    let error = decode_staging_value(&encoded).expect_err("reject trailing bytes");
-
-    // Assert
-    assert_eq!(error, "decode_staging_value: trailing bytes");
 }
 
 #[test]

@@ -82,8 +82,3 @@ Repeated DROP requests retain forward progress for already queued reclamation.
 
 Snapshot export after deletion includes retained history only. Snapshot restore
 replays records into an empty destination and does not preserve original offsets.
-
-The first DROP advances that family's Stream storage marker to D5 so an older
-broker cannot silently ignore deletion fences. The new broker reads existing D4
-history. Rolling back to an older broker requires its matching pre-DROP store
-snapshot rather than opening a store that has used DROP.

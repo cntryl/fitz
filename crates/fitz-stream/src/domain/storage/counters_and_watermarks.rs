@@ -1,6 +1,3 @@
-use super::super::store::EventPayload;
-#[cfg(any(test, feature = "test-support"))]
-use super::KeyPrefix;
 #[cfg(any(test, feature = "test-support"))]
 use super::OffsetCounterValue;
 use super::{
@@ -8,17 +5,7 @@ use super::{
     AreaCounterValue, CompactRealmPageValue, CompressedCompactRealmPageValue, RealmCounterValue,
     ResourceMetaValue, WatermarkValue, COMPRESSED_COMPACT_REALM_PAGE_VALUE_V2_MARKER,
 };
-use bytes::Bytes;
 use lz4_flex::block::{compress_prepend_size, decompress_size_prepended};
-
-#[cfg(any(test, feature = "test-support"))]
-fn usize_to_u32_saturating(value: usize) -> u32 {
-    u32::try_from(value).unwrap_or(u32::MAX)
-}
-
-fn u32_to_usize(value: u32) -> usize {
-    usize::try_from(value).unwrap_or(usize::MAX)
-}
 
 impl CompressedCompactRealmPageValue {
     #[must_use]
@@ -186,85 +173,4 @@ pub fn create_test_db() -> std::sync::Arc<cntryl_midge::Engine> {
         )
         .expect("create in-memory db"),
     )
-}
-
-/// Staging key/value encoding for Transaction
-#[must_use]
-#[cfg(any(test, feature = "test-support"))]
-pub fn encode_staging_key(session_id: u64, event_index: usize) -> Vec<u8> {
-    let mut encoder = lexkey::Encoder::with_capacity(18);
-    encoder.push_byte(KeyPrefix::Staging as u8);
-    encoder.encode_u64_into(session_id);
-    encoder.push_separator();
-    encoder.encode_u64_into(u64::try_from(event_index).unwrap_or(u64::MAX));
-    encoder.into_vec()
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn encode_staging_value(event: &EventPayload) -> Vec<u8> {
-    let metadata_len = event.metadata.as_ref().map_or(0, Bytes::len);
-    let mut buf = Vec::with_capacity(8 + event.body.len() + metadata_len);
-    buf.extend_from_slice(&usize_to_u32_saturating(event.body.len()).to_le_bytes());
-    buf.extend_from_slice(
-        &event
-            .metadata
-            .as_ref()
-            .map_or(u32::MAX, |m| usize_to_u32_saturating(m.len()))
-            .to_le_bytes(),
-    );
-    buf.extend_from_slice(&event.body);
-    if let Some(metadata) = &event.metadata {
-        buf.extend_from_slice(metadata);
-    }
-    buf
-}
-
-/// # Errors
-///
-/// Returns an error if the staging payload is truncated or contains trailing
-/// bytes after decoding.
-///
-/// # Panics
-///
-/// Panics if fixed-width header slices fail to convert into arrays after the
-/// preceding length checks.
-pub fn decode_staging_value(data: &[u8]) -> Result<EventPayload, String> {
-    if data.len() < 8 {
-        return Err("decode_staging_value: header too short".to_string());
-    }
-
-    let body_len = u32_to_usize(u32::from_le_bytes(data[0..4].try_into().unwrap()));
-    let metadata_len_raw = u32::from_le_bytes(data[4..8].try_into().unwrap());
-    let metadata_len = if metadata_len_raw == u32::MAX {
-        None
-    } else {
-        Some(u32_to_usize(metadata_len_raw))
-    };
-
-    let mut offset = 8;
-    if data.len() < offset + body_len {
-        return Err("decode_staging_value: truncated body".to_string());
-    }
-    let body = data[offset..offset + body_len].to_vec();
-    offset += body_len;
-
-    let metadata = if let Some(metadata_len) = metadata_len {
-        if data.len() < offset + metadata_len {
-            return Err("decode_staging_value: truncated metadata".to_string());
-        }
-        let metadata = Some(data[offset..offset + metadata_len].to_vec());
-        offset += metadata_len;
-        metadata
-    } else {
-        None
-    };
-    if offset != data.len() {
-        return Err("decode_staging_value: trailing bytes".to_string());
-    }
-
-    Ok(EventPayload {
-        body: Bytes::from(body),
-        metadata: metadata.map(Bytes::from),
-        discriminator: None,
-    })
 }

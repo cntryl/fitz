@@ -1,10 +1,10 @@
 use super::super::storage::{decode_offset_counter_value, InlineIndexValue};
 use super::{
-    decode_staging_value, encode_cursor_state_key, encode_stream_layout_marker_key,
-    AreaCounterValue, BatchLimits, CompactAreaPageValue, CompactGlobalPageValue,
-    CompactResourcePageValue, CompressedCompactRealmPageValue, KeyPrefix, LayoutActivationFailure,
-    PostingPageValue, RealmCounterValue, ResourceMetaValue, StreamLayoutMarkerValue,
-    StreamStorageLayout, StreamStore, StreamTTL, WatermarkValue, REALM_PAGE_RECORD_LIMIT,
+    encode_cursor_state_key, encode_stream_layout_marker_key, AreaCounterValue, BatchLimits,
+    CompactAreaPageValue, CompactGlobalPageValue, CompactResourcePageValue,
+    CompressedCompactRealmPageValue, KeyPrefix, LayoutActivationFailure, PostingPageValue,
+    RealmCounterValue, ResourceMetaValue, StreamLayoutMarkerValue, StreamStorageLayout,
+    StreamStore, StreamTTL, WatermarkValue, REALM_PAGE_RECORD_LIMIT,
 };
 
 #[cfg(test)]
@@ -21,21 +21,6 @@ pub(super) fn before_next_layout_commit_for_tests(hook: Box<dyn FnOnce()>) {
 }
 use parking_lot::Mutex;
 use std::{collections::HashMap, sync::Arc};
-
-// Increment when the set of persisted row codecs requires another legacy scrub.
-// A receipt does not certify the bytes of future writes. Midge checks storage
-// integrity and the Stream decoder validates records again when they are read.
-const STREAM_VALIDATION_VERSION: [u8; 1] = [1];
-
-fn validation_receipt_key() -> Vec<u8> {
-    fitz_storage::utils::storage_key::domain_marker_encoder(
-        "",
-        fitz_storage::utils::storage_key::DomainKeyspace::Stream,
-        KeyPrefix::ValidationReceipt as u8,
-        0,
-    )
-    .into_vec()
-}
 
 fn u64_to_u32_saturating(value: u64) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
@@ -297,44 +282,32 @@ impl StreamStore {
         Ok(())
     }
 
+    /// Check the ordering state of each family. Stored events are checked when
+    /// they are read.
     pub(crate) fn validate_state_on_startup(&self) -> Result<(), String> {
         for family in self.column_family_ids()?.into_iter().filter(|id| *id != 0) {
-            let key = validation_receipt_key();
-            let mut txn = self
+            let txn = self
                 .db
                 .begin_tx(
                     u64_to_u32_saturating(family),
-                    cntryl_midge::TransactionMode::ReadWrite,
+                    cntryl_midge::TransactionMode::ReadOnly,
                 )
-                .map_err(|error| format!("open Stream validation receipt: {error}"))?;
-            let receipt = txn
-                .get(&key)
-                .map_err(|error| format!("read Stream validation receipt: {error}"))?;
-            if receipt.as_deref() == Some(&STREAM_VALIDATION_VERSION) {
-                for key in [
-                    super::encode_global_counter_key(),
-                    super::encode_global_ceiling_key(),
-                    super::encode_global_watermark_key(),
-                    super::encode_family_writer_epoch_key(),
-                ] {
-                    if let Some(value) = txn
-                        .get(&key)
-                        .map_err(|error| format!("read Stream family ordering state: {error}"))?
-                    {
-                        Self::validate_persisted_row(&key, &value).map_err(|(category, error)| {
-                            format!("stream validation failed: family={family} key_category={category} error={error}")
-                        })?;
-                    }
+                .map_err(|error| format!("open Stream family ordering state: {error}"))?;
+            for key in [
+                super::encode_global_counter_key(),
+                super::encode_global_ceiling_key(),
+                super::encode_global_watermark_key(),
+                super::encode_family_writer_epoch_key(),
+            ] {
+                if let Some(value) = txn
+                    .get(&key)
+                    .map_err(|error| format!("read Stream family ordering state: {error}"))?
+                {
+                    Self::validate_persisted_row(&key, &value).map_err(|(category, error)| {
+                        format!("stream validation failed: family={family} key_category={category} error={error}")
+                    })?;
                 }
-                continue;
             }
-            self.validate_persisted_state_for_family(family)?;
-            txn.assert_value(key.clone(), receipt.map(|value| value.to_vec()))
-                .map_err(|error| format!("fence Stream validation receipt: {error}"))?;
-            txn.put(key, STREAM_VALIDATION_VERSION.to_vec(), None)
-                .map_err(|error| format!("write Stream validation receipt: {error}"))?;
-            txn.commit(self.sync_write_options)
-                .map_err(|error| format!("commit Stream validation receipt: {error}"))?;
         }
         Ok(())
     }
@@ -389,17 +362,6 @@ impl StreamStore {
                 .map(|_| ())
                 .map_err(|error| ("layout_marker", error));
         }
-        if key.first().copied() == Some(KeyPrefix::CanonicalResource as u8) {
-            return Err((
-                "canonical_resource",
-                "obsolete D3 prototype row; export/replay or reset the Stream family".to_string(),
-            ));
-        }
-        if key.first().copied() == Some(KeyPrefix::Staging as u8) {
-            return decode_staging_value(value)
-                .map(|_| ())
-                .map_err(|error| ("staging", error));
-        }
 
         let Some(suffix) = fitz_storage::utils::storage_key::strip_domain_prefix(
             key,
@@ -446,18 +408,6 @@ impl StreamStore {
             KeyPrefix::RealmCounter => RealmCounterValue::decode(value)
                 .map(|_| ())
                 .map_err(|error| ("realm_counter", error)),
-            KeyPrefix::CanonicalResource => Err((
-                "canonical_resource",
-                "obsolete D3 prototype row; export/replay or reset the Stream family".to_string(),
-            )),
-            KeyPrefix::AreaLocator => Err((
-                "area_locator",
-                "obsolete D3 prototype row; export/replay or reset the Stream family".to_string(),
-            )),
-            KeyPrefix::RealmLocator => Err((
-                "realm_locator",
-                "obsolete D3 prototype row; export/replay or reset the Stream family".to_string(),
-            )),
             KeyPrefix::CompactAreaPage => CompactAreaPageValue::try_decode(value)
                 .map(|_| ())
                 .map_err(|error| ("compact_area_page", error)),
@@ -499,26 +449,13 @@ impl StreamStore {
             KeyPrefix::PayloadBlob => super::decode_payload_blob(value)
                 .map(|_| ())
                 .map_err(|error| ("payload_blob", error)),
-            KeyPrefix::ValidationReceipt => Self::validate_receipt(value),
-            KeyPrefix::Staging
-            | KeyPrefix::LayoutMarker
+            KeyPrefix::LayoutMarker
             | KeyPrefix::ResourceDiscriminator
             | KeyPrefix::AreaDiscriminator
             | KeyPrefix::RealmDiscriminator
             | KeyPrefix::GlobalDiscriminator
             // An event stays readable without its trace context.
             | KeyPrefix::EventTraceContext => Ok(()),
-        }
-    }
-
-    fn validate_receipt(value: &[u8]) -> Result<(), (&'static str, String)> {
-        if value.len() == STREAM_VALIDATION_VERSION.len() {
-            Ok(())
-        } else {
-            Err((
-                "validation_receipt",
-                "invalid validation receipt".to_string(),
-            ))
         }
     }
 
@@ -577,11 +514,6 @@ impl StreamStore {
                 .get(&marker_key)
                 .map_err(|e| LayoutActivationFailure::Other(format!("get error: {e:?}")))?
             {
-                if bytes.starts_with(&[0, 0xD3]) {
-                    return Err(LayoutActivationFailure::ResetRequired(
-                        Self::stream_d3_reset_required_error(family),
-                    ));
-                }
                 let marker = StreamLayoutMarkerValue::decode(&bytes)
                     .map_err(LayoutActivationFailure::Other)?;
                 if marker.layout != self.layout {
@@ -602,8 +534,7 @@ impl StreamStore {
                 ));
             }
 
-            // A concurrent activation or DROP may install a stronger marker while
-            // this fresh-family transaction is waiting for storage.
+            // A concurrent activation may have installed the marker.
             txn.assert_value(marker_key.clone(), None)
                 .map_err(|error| {
                     LayoutActivationFailure::Other(format!(
@@ -683,9 +614,6 @@ impl StreamStore {
             KeyPrefix::ResourceMeta as u8,
             KeyPrefix::AreaCounter as u8,
             KeyPrefix::RealmCounter as u8,
-            KeyPrefix::CanonicalResource as u8,
-            KeyPrefix::AreaLocator as u8,
-            KeyPrefix::RealmLocator as u8,
             KeyPrefix::CompactAreaPage as u8,
             KeyPrefix::CompressedCompactRealmPage as u8,
             KeyPrefix::CompactResourcePage as u8,
@@ -745,12 +673,6 @@ impl StreamStore {
             "ERR_STREAM_STORAGE_LAYOUT_RESET_REQUIRED: family={} requested={} existing unmarked stream data requires export/replay into a fresh D4 store or an intentional reset",
             family,
             requested_layout.as_str()
-        )
-    }
-
-    fn stream_d3_reset_required_error(family: u64) -> String {
-        format!(
-            "ERR_STREAM_STORAGE_LAYOUT_RESET_REQUIRED: family={family} stored=D3 requested=D4; export/replay history into a fresh store or intentionally reset Stream data"
         )
     }
 

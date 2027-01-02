@@ -604,29 +604,6 @@ pub(super) fn should_return_error_given_unmarked_stream_data_on_default_promotio
 }
 
 #[test]
-fn should_reject_d3_layout_with_export_or_reset_guidance() {
-    // Arrange
-    let db = create_test_engine_with_cfs(vec![1]);
-    let mut txn = db
-        .begin_tx(1, cntryl_midge::TransactionMode::ReadWrite)
-        .expect("begin D3 marker transaction");
-    txn.put(encode_stream_layout_marker_key(), vec![0, 0xD3, 1], None)
-        .expect("write D3 marker");
-    txn.commit(cntryl_midge::WriteOptions::strict())
-        .expect("commit D3 marker");
-    let store = StreamStore::new(db);
-
-    // Act
-    let result = store.get_next_resource_offset(1, "test", "events", "orders");
-
-    // Assert
-    let error = result.expect_err("D3 must be a clean on-disk break");
-    assert!(error.contains("stored=D3 requested=D4"));
-    assert!(error.contains("export/replay"));
-    assert!(error.contains("reset"));
-}
-
-#[test]
 pub(super) fn should_reject_corrupt_persisted_rows_for_each_stream_decoder_family() {
     // Arrange
     let stream_key = |prefix| {
@@ -651,12 +628,6 @@ pub(super) fn should_reject_corrupt_persisted_rows_for_each_stream_decoder_famil
         (stream_key(KeyPrefix::AreaCounter as u8), "area_counter"),
         (stream_key(KeyPrefix::RealmCounter as u8), "realm_counter"),
         (
-            vec![KeyPrefix::CanonicalResource as u8],
-            "canonical_resource",
-        ),
-        (stream_key(KeyPrefix::AreaLocator as u8), "area_locator"),
-        (stream_key(KeyPrefix::RealmLocator as u8), "realm_locator"),
-        (
             stream_key(KeyPrefix::CompactAreaPage as u8),
             "compact_area_page",
         ),
@@ -668,7 +639,6 @@ pub(super) fn should_reject_corrupt_persisted_rows_for_each_stream_decoder_famil
             stream_key(KeyPrefix::CompactResourcePage as u8),
             "compact_resource_page",
         ),
-        (crate::domain::storage::encode_staging_key(1, 1), "staging"),
     ];
 
     // Act
@@ -872,7 +842,7 @@ pub(super) fn should_preserve_realm_watermark_given_nonincreasing_updates() {
 }
 
 #[test]
-pub(super) fn should_use_validation_receipt_on_normal_startup() {
+pub(super) fn should_leave_stored_payloads_to_the_full_check_on_startup() {
     // Arrange
     let db = create_test_engine_with_cfs(vec![1]);
     let store = StreamStore::new(db.clone());

@@ -95,7 +95,7 @@ const QUEUE_KEY_FAMILY_META: u8 = 0x01;
 const QUEUE_KEY_FAMILY_INDEX_META: u8 = 0x02;
 const QUEUE_KEY_FAMILY_HEADER: u8 = 0x03;
 const QUEUE_KEY_FAMILY_BODY: u8 = 0x04;
-/// Optional row of a message. Brokers through 0.5.4 ignore it.
+/// Optional row of a message.
 const QUEUE_KEY_FAMILY_TRACE_CONTEXT: u8 = 0x05;
 const QUEUE_KEY_FAMILY_READY_INDEX: u8 = 0x10;
 const QUEUE_KEY_FAMILY_DELAYED_INDEX: u8 = 0x11;

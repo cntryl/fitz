@@ -1,10 +1,7 @@
 //! Destructive namespace resets and their durable visibility fences.
 
 use super::drop_scope::{cutoff_key, cutoff_snapshot};
-use super::{
-    encode_global_counter_key, encode_stream_layout_marker_key, RealmCounterValue, StreamStore,
-    StreamWriteMode,
-};
+use super::{encode_global_counter_key, RealmCounterValue, StreamStore, StreamWriteMode};
 use crate::domain::{StreamDropScope, StreamDropTarget};
 use fitz_storage::storage::write_admission::is_commit_refusal;
 use fitz_storage::utils::storage_key::{self, DomainKeyspace};
@@ -237,14 +234,6 @@ impl StreamStore {
             .put(
                 cutoff_key(&scope.realm, area, resource),
                 head.max(cutoffs.maximum).to_le_bytes().to_vec(),
-                None,
-            )
-            .map_err(|error| error.to_string())?;
-        // Older D4 brokers must reject a family whose deletion fences they cannot honor.
-        transaction
-            .put(
-                encode_stream_layout_marker_key(),
-                super::StreamLayoutMarkerValue::new(self.layout).encode_drop_aware(),
                 None,
             )
             .map_err(|error| error.to_string())?;

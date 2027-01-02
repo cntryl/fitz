@@ -109,7 +109,7 @@ pub fn realm_range(realm: &str) -> (Vec<u8>, Vec<u8>) {
 #[must_use]
 pub fn application_realm_start_after(after: Option<&str>) -> Vec<u8> {
     // Routes cannot contain control characters. Skip the internal empty
-    // realm and the legacy binary-leading format marker before real realms.
+    // realm before real realms.
     after.map_or_else(|| vec![b' '], |realm| realm_range(realm).1)
 }
 

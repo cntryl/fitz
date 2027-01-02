@@ -16,6 +16,7 @@ use super::{
 };
 use crate::domain::prepared_filter::ReadPredicate;
 use crate::domain::protocol::ReadCursor;
+#[cfg(any(test, feature = "test-support"))]
 use crate::domain::StreamFilterSet;
 
 type CachedRealmPostingPage = Option<(u64, CompressedCompactRealmPageValue)>;
