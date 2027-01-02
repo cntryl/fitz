@@ -40,7 +40,6 @@ pub use keys_and_models::{
 pub(crate) use keys_and_models::{
     encode_compact_resource_fragment_key, AreaValue, RealmValue, ResourceValue,
 };
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) use resource_area_realm_values::InlineIndexValue;
 
 #[cfg(test)]
