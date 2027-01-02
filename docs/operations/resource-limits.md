@@ -53,6 +53,10 @@ current broker-wide use. For a dashboard in MiB, use
 `fitz_stream_read_filter_` track registrations, reuse, limit rejections, and
 invalid references.
 
+Whether registered or sent with the READ, a filter cannot make one page load much
+more than eight times `max_message_bytes` of large payloads, 8 MiB by default.
+The page then ends early and the client continues after it.
+
 To measure cold registration, warm reference reads, and legacy READ with the
 larger preset, run the release TCP benchmark:
 

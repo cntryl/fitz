@@ -137,8 +137,8 @@ durably skipped, the tracker can advance through both ranges in one step.
 The tracker uses the persisted watermark for global visibility and watermark
 notifications. A tentative Sync range persists it with the event. For
 separately reserved ranges, the tracker persists a new checkpoint once all older
-ranges are resolved. Local storage uses a buffered write for that separate
-checkpoint, so a power loss can discard it. Before accepting traffic, the
+ranges are resolved. That separate checkpoint is a buffered write, on local and
+on cloud storage, so a crash can discard it. Before accepting traffic, the
 synchronous recovery fence restores it from the allocation head and durable
 global fragments. If the separate checkpoint write fails, the old watermark
 remains visible and the append retains its successful result once the event is
@@ -147,7 +147,7 @@ metrics, and admin projections observe the persisted frontier.
 
 For area and realm reads, `next_offset - 1` is a safe inclusive frontier because
 the counter and its records commit atomically. Coordinator actors may persist a
-buffered local checkpoint and publish ephemeral watermark notices, but reads and
+buffered checkpoint and publish ephemeral watermark notices, but reads and
 subscription gating use the maximum of that advisory row and the committed
 counter. An absent counter contributes an exclusive offset of zero. A new
 scope can report its head with point reads in one snapshot. When a checkpoint
@@ -177,7 +177,11 @@ it exactly as they advance over an expired/tombstoned offset.
 No global reserved range may remain permanently unresolved:
 
 - Normal transaction failure resolves the reservation as skipped.
-- Actor/session teardown resolves every reservation that can no longer commit.
+- Actor/session teardown resolves every reservation that can no longer commit,
+  also when the client left while its COMMIT was running. If the outcome of that
+  COMMIT is unknown, recovery decides about its range.
+- A skipped range is never granted again, even if its checkpoint could not be
+  stored yet.
 - A family coordinator failure fails the family closed until recovery; a new
   coordinator is not allowed to overlap old in-flight commits.
 - Recovery first stops new reservations, atomically advances the family writer

@@ -497,6 +497,7 @@ mod adversarial_drop;
 mod busy_counts;
 mod capacity;
 mod client_mistakes;
+mod closed_commits;
 mod commit_deadline;
 mod correctness;
 mod event_totals;

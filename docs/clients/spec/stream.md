@@ -230,6 +230,13 @@ Response (status=1):
 
 **Optional filter:** Clients MAY include a `StreamFilterSet` to request server-side replay filtering. The filter is carried as an optional bytes field after `max_bytes`: a 1-byte presence flag, a u32 BE length when present, and the raw filter payload. The filter payload uses Fitz's custom fixed-field stream filter codec and is conjunctive: all clauses must match the record discriminator.
 
+The broker also checks the stored payloads of the events that a filter leaves
+out. So that one READ cannot load any number of them, it ends the page with
+`has_more=true` once it has loaded eight times `max_message_bytes` of payloads
+that are stored on their own, which are those above 16 KiB. Such a page can have
+fewer items than `limit` and `max_bytes` allow, and no matching event. Its cursor
+always advances, and the client continues from there as usual.
+
 **StreamFilterSet codec:**
 
 ```

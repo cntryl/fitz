@@ -287,6 +287,33 @@ fn should_load_few_payloads_beyond_the_end_of_a_page() {
 }
 
 #[test]
+fn should_rarely_load_a_payload_twice_when_replaying_the_largest_events() {
+    // Arrange
+    let store = StreamStore::new(create_test_engine_with_cfs(vec![1]));
+    let bodies: Vec<_> = (0..12).map(|index| body(index, 390 * 1024)).collect();
+    append(&store, &bodies, 1);
+    for view in VIEWS {
+        PAYLOADS_READ.set(0);
+        let mut returned = 0;
+
+        // Act
+        loop {
+            let from = usize_to_u64_saturating(returned);
+            let (page, has_more) = view.read(&store, from, 60, None).unwrap();
+            returned += page.len();
+            if !has_more {
+                break;
+            }
+        }
+
+        // Assert
+        assert_eq!(returned, bodies.len(), "{view:?}");
+        let loaded = PAYLOADS_READ.get();
+        assert!(loaded <= 2 * returned, "{view:?} loaded {loaded}");
+    }
+}
+
+#[test]
 fn should_not_load_payloads_of_dropped_events_ahead() {
     // Arrange
     let store = StreamStore::new(create_test_engine_with_cfs(vec![1]));

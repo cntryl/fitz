@@ -68,23 +68,12 @@ impl StreamStore {
         true
     }
 
-    fn resolve_pending_global_reservation(
-        &self,
-        key: &SequenceGuardKey,
-        pending: PendingGlobalReservation,
-    ) -> Result<(), String> {
+    /// Skip a kept range for good. Another commit must not take it again: readers
+    /// pass it as soon as the frontier is stored, now or with a later request.
+    fn skip_pending_global_reservation(&self, family: u64, pending: PendingGlobalReservation) {
         let count = u64::try_from(pending.event_count).unwrap_or(u64::MAX);
-        if let Err(error) = self.resolve_global_range(
-            key.0,
-            pending.reservation.first_offset,
-            pending.reservation.first_offset.saturating_add(count),
-        ) {
-            self.pending_global_reservations
-                .lock()
-                .insert(key.clone(), pending);
-            return Err(error);
-        }
-        Ok(())
+        let first = pending.reservation.first_offset;
+        self.settle_global_range(family, first, first.saturating_add(count));
     }
 
     fn commit_with_scope_conflict_retries(
@@ -168,7 +157,7 @@ impl StreamStore {
             if pending.resource_offset == resource_offset && pending.event_count == event_count {
                 return Ok(pending.reservation);
             }
-            self.resolve_pending_global_reservation(key, pending)?;
+            self.skip_pending_global_reservation(family, pending);
             return self.allocate_global_range(family, event_count, mode, None, None);
         }
         let event_fence =
@@ -176,24 +165,25 @@ impl StreamStore {
         self.allocate_global_range(family, event_count, mode, event_fence, None)
     }
 
+    /// Skip the range that a refused commit of this resource kept for a retry.
+    /// A commit with an unknown outcome keeps none: recovery settles its range.
     pub(crate) fn abandon_pending_global_reservation(
         &self,
         family: u64,
         realm: &str,
         area: &str,
         resource: &str,
-    ) -> Result<bool, String> {
+    ) {
         let key = (
             family,
             realm.to_string(),
             area.to_string(),
             resource.to_string(),
         );
-        let Some(pending) = self.pending_global_reservations.lock().remove(&key) else {
-            return Ok(false);
-        };
-        self.resolve_pending_global_reservation(&key, pending)?;
-        Ok(true)
+        let pending = self.pending_global_reservations.lock().remove(&key);
+        if let Some(pending) = pending {
+            self.skip_pending_global_reservation(family, pending);
+        }
     }
 
     #[cfg(test)]
@@ -646,18 +636,12 @@ impl StreamStore {
             .lock()
             .remove(&session_id)
             .ok_or_else(|| StreamStoreError::SessionNotFound.store_code().to_string())?;
-        let key = (
+        self.abandon_pending_global_reservation(
             session.family,
-            session.realm.clone(),
-            session.area.clone(),
-            session.resource.clone(),
+            &session.realm,
+            &session.area,
+            &session.resource,
         );
-        if let Some(pending) = self.pending_global_reservations.lock().remove(&key) {
-            if let Err(error) = self.resolve_pending_global_reservation(&key, pending) {
-                self.sessions.lock().insert(session_id, session);
-                return Err(error);
-            }
-        }
         Ok(())
     }
 

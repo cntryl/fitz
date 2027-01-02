@@ -43,14 +43,6 @@ impl StreamStore {
         self.set_realm_watermark_fenced(family, realm, watermark, cutoff)
     }
 
-    fn checkpoint_write_options(&self) -> cntryl_midge::WriteOptions {
-        if self.strict_local() {
-            self.buffered_write_options
-        } else {
-            self.sync_write_options
-        }
-    }
-
     fn load_persisted_global_watermark(&self, family: u64) -> Result<u64, String> {
         let txn = self
             .db
@@ -91,7 +83,7 @@ impl StreamStore {
         }
         if watermark != previous_watermark {
             // Recovery reconstructs this checkpoint from the durable head and pages.
-            self.persist_global_watermark(family, watermark, self.checkpoint_write_options())?;
+            self.persist_global_watermark(family, watermark, self.buffered_write_options)?;
             for first in consumed {
                 state.resolved.remove(&first);
             }
@@ -164,7 +156,9 @@ impl StreamStore {
         self.flush_resolved_global_ranges(family).map(|_| ())
     }
 
-    pub(super) fn resolve_durable_global_range(&self, family: u64, first: u64, end_exclusive: u64) {
+    /// Settle a range as stored or skipped. If the frontier cannot be stored now,
+    /// later reads and commits try again.
+    pub(super) fn settle_global_range(&self, family: u64, first: u64, end_exclusive: u64) {
         self.remember_resolved_global_range(family, first, end_exclusive);
         if let Err(error) = self.flush_resolved_global_ranges(family) {
             tracing::warn!(
@@ -173,7 +167,7 @@ impl StreamStore {
                 first_global_offset = first,
                 end_global_offset = end_exclusive,
                 error = %error,
-                "Durable Stream commit is awaiting global watermark persistence retry"
+                "A settled Stream range is awaiting global watermark persistence retry"
             );
         }
     }
@@ -380,7 +374,7 @@ impl StreamStore {
                 return Err("Injected area watermark persistence failure".to_string());
             }
         }
-        txn.commit(self.checkpoint_write_options())
+        txn.commit(self.buffered_write_options)
             .map(drop)
             .map_err(|e| format!("midge commit error: {e:?}"))
     }
@@ -511,7 +505,7 @@ impl StreamStore {
                 return Err("Injected realm watermark persistence failure".to_string());
             }
         }
-        txn.commit(self.checkpoint_write_options())
+        txn.commit(self.buffered_write_options)
             .map(drop)
             .map_err(|e| format!("midge commit error: {e:?}"))
     }
