@@ -158,6 +158,11 @@ impl SchedulePersistenceError {
     }
 
     fn classified_message(&self) -> String {
+        if self.exceeds_transaction_limit() {
+            // Without a category this is a bad request: nothing was stored, and
+            // the same write can never succeed.
+            return format!("larger than storage accepts in one transaction: {self}");
+        }
         let category = if matches!(
             self.source.as_deref(),
             Some(cntryl_midge::MidgeError::Timeout(_))

@@ -607,6 +607,8 @@ fn should_delete_pending_occurrence_given_cancel_after_due_claim() {
 
 include!("tests/more.rs");
 
+mod batch_size;
+
 mod cache_retention;
 
 mod claim_outage;
