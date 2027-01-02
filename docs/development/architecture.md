@@ -334,7 +334,8 @@ API-edge session management:
   before have up to one second to finish.
 - Queue, Stream, RPC and acknowledged Notice return a receipt on mailbox
   admission. The API observes each receipt independently. Family semaphores
-  give waiting sessions turns in FIFO order. A cancelled waiter leaves the
+  give waiting sessions turns in FIFO order. The wait for a turn is counted
+  from the arrival of the request, so the waits of one session do not add up. A cancelled waiter leaves the
   delivery credit with the actor. Independent responses can arrive in any
   order. Only a terminal response entering the outbound queue frees a request
   slot, including for parked work and multipart replies.

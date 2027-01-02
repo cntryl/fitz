@@ -480,6 +480,61 @@ async fn should_admit_a_waiting_session_before_a_busy_session_reuses_the_last_pl
     assert_eq!(running.available_permits(), 1);
 }
 
+#[tokio::test(start_paused = true)]
+async fn should_refuse_requests_that_arrived_together_within_one_wait() {
+    // Arrange
+    let stalled = StalledFamily::new(DispatchDomain::Stream);
+    let dispatcher = &stalled.ingress.dispatcher;
+    let family = RouteFamily::new(1);
+    let running = dispatcher.admissions.stream.family(family).running.clone();
+    let _other_work = running.try_acquire_many_owned(256).unwrap();
+    let received = tokio::time::Instant::now();
+
+    // Act: one connection offers its requests one after another.
+    for _ in 0..5 {
+        let target = RouteAddress::new(family, stalled.domain.inbound_route().clone());
+        let refused = dispatcher
+            .route_client_domain(
+                &stalled.router,
+                stalled.domain,
+                FrameRole::Request,
+                Envelope::new(target, ()),
+                received,
+            )
+            .await;
+        assert!(refused.is_err());
+    }
+
+    // Assert
+    assert!(received.elapsed() < 2 * REQUEST_WAIT);
+}
+
+#[tokio::test(start_paused = true)]
+async fn should_give_a_late_request_a_place_that_is_free() {
+    // Arrange
+    let stalled = StalledFamily::new(DispatchDomain::Stream);
+    stalled.release.0.lock().take();
+    let target = RouteAddress::new(RouteFamily::new(1), stalled.domain.inbound_route().clone());
+    let received = tokio::time::Instant::now();
+    tokio::time::advance(10 * REQUEST_WAIT).await;
+
+    // Act
+    let result = stalled
+        .ingress
+        .dispatcher
+        .route_client_domain(
+            &stalled.router,
+            stalled.domain,
+            FrameRole::Request,
+            Envelope::new(target, ()),
+            received,
+        )
+        .await;
+
+    // Assert
+    assert_eq!(result, Ok(()));
+}
+
 async fn healthy_family_result(domain: DispatchDomain) -> Result<(), RouteError> {
     let stalled = StalledFamily::new(domain);
     let requests = stalled.saturate().await;

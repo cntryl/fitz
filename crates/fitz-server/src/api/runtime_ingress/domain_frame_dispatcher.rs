@@ -1,4 +1,4 @@
-use super::admission::{Admissions, FrameRole, COMPLETION_WAIT};
+use super::admission::{received_on_runtime_clock, Admissions, FrameRole, COMPLETION_WAIT};
 use super::control_announcements::DrainAnnouncements;
 use super::domain_error_answers::DomainErrorFrame;
 use super::{
@@ -12,26 +12,26 @@ use tracing::{debug, warn};
 
 #[derive(Clone, Copy)]
 struct DomainDispatchBackpressurePolicy {
-    wait_budget: Duration,
+    retry_until: tokio::time::Instant,
     retry_delay: Duration,
 }
 
 impl DomainDispatchBackpressurePolicy {
-    fn for_role(role: FrameRole) -> Self {
+    fn new(role: FrameRole, received: tokio::time::Instant) -> Self {
         match role {
             FrameRole::Request => Self {
-                wait_budget: Duration::from_millis(2),
+                retry_until: tokio::time::Instant::now() + Duration::from_millis(2),
                 retry_delay: Duration::from_micros(50),
             },
             FrameRole::Completion => Self {
-                wait_budget: COMPLETION_WAIT,
+                retry_until: received + COMPLETION_WAIT,
                 retry_delay: Duration::from_millis(1),
             },
         }
     }
 
-    fn within_budget(self, started_at: tokio::time::Instant) -> bool {
-        started_at.elapsed() < self.wait_budget
+    fn within_budget(self) -> bool {
+        tokio::time::Instant::now() < self.retry_until
     }
 
     async fn wait_before_retry(self) {
@@ -254,9 +254,9 @@ impl DomainFrameDispatcher {
         let dispatch_payload = payload.into_dispatch_bytes();
         let role = FrameRole::of(domain, msg_type.as_u16(), &dispatch_payload);
         let backpressure_started_at = Instant::now();
-        let retry_started_at = role.admission_start(received_at);
+        let received = received_on_runtime_clock(received_at);
         let mut retries = 0_u64;
-        let policy = DomainDispatchBackpressurePolicy::for_role(role);
+        let policy = DomainDispatchBackpressurePolicy::new(role, received);
 
         loop {
             let mut envelope =
@@ -289,7 +289,7 @@ impl DomainFrameDispatcher {
 
             let dispatch_start = Instant::now();
             let dispatch_result = self
-                .route_client_domain(router, domain, role, envelope, retry_started_at)
+                .route_client_domain(router, domain, role, envelope, received)
                 .await;
             Self::record_dispatch_latency(dispatch_start);
 
@@ -304,7 +304,7 @@ impl DomainFrameDispatcher {
                 // descheduled past the budget between the two attempts.
                 Err(error)
                     if Self::domain_dispatch_backpressured(&error)
-                        && (retries == 0 || policy.within_budget(retry_started_at)) =>
+                        && (retries == 0 || policy.within_budget()) =>
                 {
                     retries = retries.saturating_add(1);
                     Self::record_backpressure_retry();
