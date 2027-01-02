@@ -711,7 +711,7 @@ mod constructors_validation;
 mod dead_letter_admin;
 mod dead_letter_details;
 mod dlq;
-mod enqueue;
+pub(crate) mod enqueue;
 mod inflight_release;
 mod leases;
 mod mutation_storage;

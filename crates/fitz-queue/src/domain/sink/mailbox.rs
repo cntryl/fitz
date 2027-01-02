@@ -36,11 +36,15 @@ impl MailboxSink for QueueDomain {
 
 impl QueueFamilyRuntime {
     pub(super) fn receive_command(&mut self, msg: QueueDomainCommand) {
+        let Some(msg) = self.hold_send(msg) else {
+            return;
+        };
+        self.run_held_sends();
         match msg {
             QueueDomainCommand::Deliver(envelope, reply, admission) => {
                 let started_at = Instant::now();
                 let outcome = self.core.deliver_envelope(&envelope);
-                super::model::record_service_sample(&self.core.delivery_service_us, started_at);
+                super::model::record_service_sample(&self.core.delivery_service_us, started_at, 1);
                 self.core.publish_live_counts();
                 reply.send(outcome);
                 // Explicit: the slot is released here, once the work is

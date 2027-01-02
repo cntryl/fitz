@@ -4,11 +4,16 @@ use super::recovery_store::{QueueStoreError, QueueTransaction, QueueTransactionM
 use super::{QueueActor, QueueCommit};
 use std::time::{Duration, Instant};
 
+/// How long a client request waits until storage has room.
+const ADMISSION_BUDGET: Duration = Duration::from_secs(30);
+
 pub(super) enum QueueMutationError {
     Preparation(String),
     Storage {
         message: String,
         timed_out: bool,
+        /// Storage never accepts a transaction of this size.
+        too_large: bool,
     },
     /// Nothing was started, because storage may still apply an earlier write.
     Unsettled,
@@ -18,12 +23,27 @@ impl QueueMutationError {
     pub(super) fn with_context(self, context: &str) -> Self {
         match self {
             Self::Preparation(message) => Self::Preparation(format!("{context}: {message}")),
-            Self::Storage { message, timed_out } => Self::Storage {
+            Self::Storage {
+                message,
+                timed_out,
+                too_large,
+            } => Self::Storage {
                 message: format!("{context}: {message}"),
                 timed_out,
+                too_large,
             },
             Self::Unsettled => Self::Unsettled,
         }
+    }
+
+    pub(super) fn is_too_large(&self) -> bool {
+        matches!(
+            self,
+            Self::Storage {
+                too_large: true,
+                ..
+            }
+        )
     }
 
     pub(super) fn into_response(self) -> crate::domain::QueueResponse {
@@ -32,10 +52,12 @@ impl QueueMutationError {
             | Self::Storage {
                 message,
                 timed_out: false,
+                ..
             } => crate::domain::QueueResponse::Error { message },
             Self::Storage {
                 message,
                 timed_out: true,
+                ..
             } => crate::domain::QueueResponse::Timeout { message },
             Self::Unsettled => crate::domain::QueueResponse::Unsettled,
         }
@@ -65,9 +87,11 @@ impl From<QueueStoreError> for QueueMutationError {
             return Self::Unsettled;
         }
         let timed_out = error.is_timeout();
+        let too_large = error.is_too_large();
         Self::Storage {
             message: error.to_string(),
             timed_out,
+            too_large,
         }
     }
 }
@@ -77,7 +101,7 @@ impl QueueActor {
         &self,
         prepare: impl FnMut(&mut QueueTransaction) -> Result<(), String>,
     ) -> Result<(), QueueMutationError> {
-        self.commit_ack_with_admission_budget(Duration::from_secs(30), prepare)
+        self.commit_ack_with_admission_budget(ADMISSION_BUDGET, prepare)
     }
 
     pub(super) fn commit_ack_with_admission_budget(
@@ -99,10 +123,22 @@ impl QueueActor {
         commit: QueueCommit,
         prepare: impl FnMut(&mut QueueTransaction) -> Result<(), String>,
     ) -> Result<(), QueueMutationError> {
-        self.commit_prepared_with_admission_budget(txn, commit, Duration::from_secs(30), prepare)
+        self.commit_prepared_with_admission_budget(txn, commit, ADMISSION_BUDGET, prepare)
     }
 
-    fn begin_mutation_transaction(&self) -> Result<QueueTransaction, QueueMutationError> {
+    /// Commit everything in `txn`, or nothing.
+    pub(super) fn commit_whole(
+        &self,
+        txn: QueueTransaction,
+        commit: QueueCommit,
+    ) -> Result<(), QueueMutationError> {
+        Self::commit_transaction_with_pressure_wait(txn, commit, ADMISSION_BUDGET)
+            .map_err(|error| self.failed_mutation(error, commit))
+    }
+
+    pub(super) fn begin_mutation_transaction(
+        &self,
+    ) -> Result<QueueTransaction, QueueMutationError> {
         self.persistence
             .store
             .begin(self.queue_key.family.id(), QueueTransactionMode::ReadWrite)
@@ -132,21 +168,7 @@ impl QueueActor {
                 Err(error) if error.is_too_large() && with_trace_contexts => {
                     with_trace_contexts = false;
                 }
-                Err(error) => {
-                    if error.is_unsettled()
-                        && matches!(commit, QueueCommit::Ack | QueueCommit::Enqueue)
-                    {
-                        if let Some(activity) = &self.activity {
-                            activity.interrupt();
-                        }
-                    }
-                    if error.is_admission_pressure(self.queue_key.family.id()) {
-                        fitz_core::observability::counter_inc(
-                            crate::domain::metrics::METRIC_ADMISSION_BUDGET_EXHAUSTED_TOTAL,
-                        );
-                    }
-                    return Err(QueueMutationError::from(error));
-                }
+                Err(error) => return Err(self.failed_mutation(error, commit)),
             }
             txn = super::ack_timing::measure(
                 matches!(commit, QueueCommit::Ack),
@@ -161,6 +183,21 @@ impl QueueActor {
                 },
             )?;
         }
+    }
+
+    /// Note why a commit failed.
+    fn failed_mutation(&self, error: QueueStoreError, commit: QueueCommit) -> QueueMutationError {
+        if error.is_unsettled() && matches!(commit, QueueCommit::Ack | QueueCommit::Enqueue) {
+            if let Some(activity) = &self.activity {
+                activity.interrupt();
+            }
+        }
+        if error.is_admission_pressure(self.queue_key.family.id()) {
+            fitz_core::observability::counter_inc(
+                crate::domain::metrics::METRIC_ADMISSION_BUDGET_EXHAUSTED_TOTAL,
+            );
+        }
+        QueueMutationError::from(error)
     }
 
     /// Repeat a mutation without trace contexts, if storage found it too large.
@@ -180,5 +217,27 @@ impl QueueActor {
         txn.leave_out_trace_contexts();
         prepare(&mut txn)?;
         Self::commit_transaction(txn, commit).map_err(|error| format!("{error:?}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{QueueMutationError, QueueStoreError};
+    use crate::domain::QueueResponse;
+
+    #[test]
+    fn should_preserve_timeout_when_queue_storage_fails_before_commit() {
+        // Arrange
+        let error = QueueStoreError::from_midge(cntryl_midge::MidgeError::Timeout(
+            "begin deadline elapsed".to_string(),
+        ));
+
+        // Act
+        let response = QueueMutationError::from(error)
+            .with_context("Failed to begin transaction")
+            .into_response();
+
+        // Assert
+        assert!(matches!(response, QueueResponse::Timeout { .. }));
     }
 }

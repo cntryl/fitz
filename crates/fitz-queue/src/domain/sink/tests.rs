@@ -31,6 +31,7 @@ mod max_attempts;
 mod random_use;
 mod reply_deadlines;
 mod retention;
+mod send_group;
 mod startup_list;
 mod stored_ages;
 mod trace_contexts;

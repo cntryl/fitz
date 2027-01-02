@@ -3,7 +3,7 @@ use crate::wire::{ChannelId, MessageType};
 use fitz_core::runtime::routing::{Route, RouteAddress, RouteFamily};
 use fitz_core::runtime::Mailbox;
 
-fn block_family(sink: &QueueDomain) -> crossbeam_channel::Sender<()> {
+pub(super) fn block_family(sink: &QueueDomain) -> crossbeam_channel::Sender<()> {
     let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
     let (release_tx, release_rx) = crossbeam_channel::bounded(1);
     let (done_tx, _) = crossbeam_channel::bounded(1);

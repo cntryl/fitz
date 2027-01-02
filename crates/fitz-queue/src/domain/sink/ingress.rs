@@ -10,17 +10,48 @@ use fitz_core::runtime::SessionScoped as _;
 use fitz_core::runtime::{DeliveryError, Envelope};
 use std::time::{Duration, Instant};
 
+/// A request with its frame, and when it started.
+pub(super) type AcceptedRequest = (
+    fitz_core::runtime::ClientFrameMeta,
+    Option<Instant>,
+    QueueClientFrame,
+);
+
 impl QueueFamilyState {
     pub(super) fn deliver_envelope(&mut self, envelope: &Envelope) -> Result<(), DeliveryError> {
         let _operation = envelope.enter_operation();
-        if self.handle_cleanup_envelope(envelope) {
+        let Some((meta, request_started, parsed_frame)) = self.accept_request(envelope)? else {
             return Ok(());
+        };
+
+        match parsed_frame {
+            QueueClientFrame::Sub(sub_msg) => {
+                self.handle_subscription_frame(envelope, meta, request_started, sub_msg);
+            }
+            QueueClientFrame::Op(queue_msg) => {
+                self.handle_actor_operation_frame(envelope, meta, request_started, queue_msg);
+            }
+        }
+        // After the reply, so that a waiting worker does not delay it.
+        self.settle_arrivals(Instant::now());
+        self.unload_surplus_empty_actors();
+        Ok(())
+    }
+
+    /// Returns the request that is left to run, if there is one. A request
+    /// that is refused here has its answer.
+    pub(super) fn accept_request(
+        &mut self,
+        envelope: &Envelope,
+    ) -> Result<Option<AcceptedRequest>, DeliveryError> {
+        if self.handle_cleanup_envelope(envelope) {
+            return Ok(None);
         }
         self.ensure_active()?;
         Self::log_delivery(envelope);
 
         let Some(request) = Self::extract_request(envelope)? else {
-            return Ok(());
+            return Ok(None);
         };
         let meta = request.meta;
         let route_family = *envelope.destination().family();
@@ -57,7 +88,7 @@ impl QueueFamilyState {
             if let (Some(metrics), Some(started_at)) = (self.metrics.as_ref(), request_started) {
                 metrics.record_failure(started_at);
             }
-            return Ok(());
+            return Ok(None);
         }
 
         // This request was already queued (on the normal lane) before this
@@ -73,29 +104,18 @@ impl QueueFamilyState {
             if let (Some(metrics), Some(started_at)) = (self.metrics.as_ref(), request_started) {
                 metrics.record_failure(started_at);
             }
-            return Ok(());
+            return Ok(None);
         }
 
         let Some(parsed_frame) =
             self.parse_request_frame(envelope, meta, request.frame, request_started)
         else {
-            return Ok(());
+            return Ok(None);
         };
 
         self.maybe_sweep_idle_actors();
 
-        match parsed_frame {
-            QueueClientFrame::Sub(sub_msg) => {
-                self.handle_subscription_frame(envelope, meta, request_started, sub_msg);
-            }
-            QueueClientFrame::Op(queue_msg) => {
-                self.handle_actor_operation_frame(envelope, meta, request_started, queue_msg);
-            }
-        }
-        // After the reply, so that a waiting worker does not delay it.
-        self.settle_arrivals(Instant::now());
-        self.unload_surplus_empty_actors();
-        Ok(())
+        Ok(Some((meta, request_started, parsed_frame)))
     }
 
     fn ensure_active(&mut self) -> Result<(), DeliveryError> {
