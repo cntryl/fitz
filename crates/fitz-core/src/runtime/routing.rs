@@ -511,7 +511,20 @@ impl RouteAddress {
 #[inline]
 #[must_use]
 pub fn session_inbox_address(family: RouteFamily, session_id: u64) -> RouteAddress {
-    RouteAddress::new(family, Route::new(format!("inbox://session/{session_id}")))
+    RouteAddress::new(
+        family,
+        Route::new(format!("{SESSION_INBOX_PREFIX}{session_id}")),
+    )
+}
+
+const SESSION_INBOX_PREFIX: &str = "inbox://session/";
+
+impl RouteAddress {
+    /// Whether this is the outbound queue of a client, and not a domain.
+    #[must_use]
+    pub fn is_session_inbox(&self) -> bool {
+        self.route.as_str().starts_with(SESSION_INBOX_PREFIX)
+    }
 }
 
 impl fmt::Debug for RouteAddress {

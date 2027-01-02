@@ -20,7 +20,7 @@ the restart those schedules stay silent.
 ## Steady-State Signals
 
 - No sustained growth in delivery failures.
-- `fitz_router_backpressure_total` and `fitz_router_high_lane_backpressure_total` stay flat. Increases mean a full inbound lane refused deliveries.
+- `fitz_router_backpressure_total` and `fitz_router_high_lane_backpressure_total` stay flat. Increases mean a full inbound lane refused deliveries. A client that reads too slowly does not count here.
 - `fitz_queue_messages_pending` remains bounded.
 - Authentication failures remain near expected baseline.
 - Queue and Schedule writes are always buffered; producers can regenerate lost work and consumers tolerate redelivery after lost ACKs.

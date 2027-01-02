@@ -296,6 +296,7 @@ impl SessionOutboundSink {
             route = %notification.route,
             "Outbound sink: encoding Notice notification"
         );
+        self.expect_room()?;
         let encode_start = Self::encode_latency_start();
         let payload = crate::protocol::notice_codec::encode_notify(
             notification.subscription_id,

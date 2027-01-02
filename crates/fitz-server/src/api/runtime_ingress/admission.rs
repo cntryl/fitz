@@ -17,7 +17,9 @@ use tokio::time::Instant;
 /// transport limit of the family.
 pub(super) const WAITING_REQUESTS_PER_FAMILY: usize = 256;
 
-/// How long a request waits for an admission turn before it is refused.
+/// How long after its arrival a request may still wait for an admission turn.
+/// Requests that arrived together are therefore refused together, and delay what
+/// their connection sent after them only once.
 const REQUEST_WAIT: Duration = Duration::from_secs(1);
 
 /// How long a frame that finishes work waits before its session is closed. It
@@ -34,19 +36,16 @@ pub(super) enum FrameRole {
     Completion,
 }
 
-impl FrameRole {
-    pub(super) fn admission_start(self, received_at: std::time::Instant) -> Instant {
-        let queued = received_at.elapsed();
-        #[cfg(all(feature = "test-support", feature = "benchkit"))]
-        fitz_stream::testkit::persistence::CommitProbe::observe_admission(queued);
-        // Transport arrival uses the monotonic host clock. Keep all deadline
-        // comparisons in the runtime clock, including under virtual time.
-        match self {
-            Self::Completion => Instant::now() - queued,
-            Self::Request => Instant::now(),
-        }
-    }
+/// Transport arrival uses the monotonic host clock. This keeps all deadline
+/// comparisons in the runtime clock, including under virtual time.
+pub(super) fn received_on_runtime_clock(received_at: std::time::Instant) -> Instant {
+    let queued = received_at.elapsed();
+    #[cfg(all(feature = "test-support", feature = "benchkit"))]
+    fitz_stream::testkit::persistence::CommitProbe::observe_admission(queued);
+    Instant::now() - queued
+}
 
+impl FrameRole {
     pub(super) fn of(domain: DispatchDomain, msg_type: u16, payload: &[u8]) -> Self {
         let completes =
             domain == DispatchDomain::Rpc && crate::api::session::rpc_completion(msg_type, payload);
@@ -115,7 +114,7 @@ impl DomainAdmissions {
         &self,
         family: RouteFamily,
         role: FrameRole,
-        started: Instant,
+        received: Instant,
     ) -> Option<OwnedSemaphorePermit> {
         let family = self.family(family);
         let (_waiting, places, wait) = match role {
@@ -126,11 +125,8 @@ impl DomainAdmissions {
             ),
             FrameRole::Completion => (None, &family.completions, COMPLETION_WAIT),
         };
-        let deadline = started + wait;
-        if Instant::now() >= deadline {
-            return None;
-        }
-        tokio::time::timeout_at(deadline, places.clone().acquire_owned())
+        // A free place is given even when the time is up. Nobody waits for it.
+        tokio::time::timeout_at(received + wait, places.clone().acquire_owned())
             .await
             .ok()?
             .ok()
@@ -156,12 +152,24 @@ impl DomainFrameDispatcher {
         domain: DispatchDomain,
         role: FrameRole,
         envelope: crate::runtime::Envelope,
-        started_at: Instant,
+        received: Instant,
     ) -> Result<(), RouteError> {
         let mut envelope = router.retain_session_work(envelope);
         let destination = envelope.destination().clone();
+        let refused = || {
+            let full = DeliveryError::MailboxFull {
+                capacity: WAITING_REQUESTS_PER_FAMILY,
+                current_len: WAITING_REQUESTS_PER_FAMILY,
+            };
+            RouteError::DeliveryFailed(destination.clone(), full)
+        };
         if domain == DispatchDomain::Queue {
-            let deadline = (started_at + QUEUE_CLIENT_REPLY_TIMEOUT).into_std();
+            // Its client does not wait for an answer after this.
+            let deadline = received + QUEUE_CLIENT_REPLY_TIMEOUT;
+            if Instant::now() >= deadline {
+                return Err(refused());
+            }
+            let deadline = deadline.into_std();
             let deadline = envelope
                 .deadline()
                 .map_or(deadline, |earlier| earlier.min(deadline));
@@ -169,17 +177,9 @@ impl DomainFrameDispatcher {
         }
         let credit = if let Some(domain) = self.admissions.of(domain) {
             let permit = domain
-                .acquire(*destination.family(), role, started_at)
+                .acquire(*destination.family(), role, received)
                 .await
-                .ok_or_else(|| {
-                    RouteError::DeliveryFailed(
-                        destination.clone(),
-                        DeliveryError::MailboxFull {
-                            capacity: WAITING_REQUESTS_PER_FAMILY,
-                            current_len: WAITING_REQUESTS_PER_FAMILY,
-                        },
-                    )
-                })?;
+                .ok_or_else(refused)?;
             Some(permit)
         } else {
             None

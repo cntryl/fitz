@@ -273,7 +273,7 @@ impl RpcDomain {
         T: Send + 'static,
     {
         let (result_tx, result_rx) = crossbeam_channel::bounded(1);
-        let (done_tx, _done_rx) = crossbeam_channel::bounded(1);
+        let (done_tx, done_rx) = crossbeam_channel::bounded(1);
         self.try_send_control(
             Some(family),
             RpcDomainCommand::InspectForTests(
@@ -284,6 +284,10 @@ impl RpcDomain {
             ),
         )
         .expect("enqueue RPC family-state inspection");
+        // The family publishes its counts after the inspection.
+        done_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("finish RPC family-state inspection");
         result_rx
             .recv_timeout(Duration::from_secs(1))
             .expect("receive RPC family-state inspection")

@@ -375,10 +375,12 @@ impl Router {
         }
     }
 
-    fn record_delivery_failure(error: &DeliveryError) {
+    fn record_delivery_failure(dest: &RouteAddress, error: &DeliveryError) {
         if let Ok(metrics) = std::panic::catch_unwind(crate::observability::metrics) {
             metrics.counter_inc(obs::METRIC_DELIVERY_FAILURES);
             match error {
+                // A client that reads too slowly is no backpressure of the broker.
+                DeliveryError::MailboxFull { .. } if dest.is_session_inbox() => {}
                 DeliveryError::MailboxFull { .. } => {
                     metrics.counter_inc(obs::METRIC_ROUTER_BACKPRESSURE);
                 }
@@ -440,9 +442,14 @@ impl Router {
                 Ok(())
             }
             Err(e) => {
-                warn!(destination = %dest, error = %e, "Router: delivery failed");
+                if dest.is_session_inbox() && matches!(e, DeliveryError::MailboxFull { .. }) {
+                    // The sender decides whether this is a loss, and counts it.
+                    debug!(destination = %dest, error = %e, "Router: client queue is full");
+                } else {
+                    warn!(destination = %dest, error = %e, "Router: delivery failed");
+                }
 
-                Self::record_delivery_failure(&e);
+                Self::record_delivery_failure(&dest, &e);
 
                 Err(RouteError::DeliveryFailed(dest, e))
             }
@@ -686,7 +693,7 @@ impl Router {
         Self::catch_sink_panic(|| sink.admit(self.retain_session_work(envelope), reply))
             .inspect(|_| Self::record_route_match_latency(started))
             .map_err(|error| {
-                Self::record_delivery_failure(&error);
+                Self::record_delivery_failure(&dest, &error);
                 RouteError::DeliveryFailed(dest, error)
             })
     }
@@ -762,7 +769,7 @@ impl Router {
                 } else {
                     warn!(destination = %dest, error = %e, "Router: high-priority delivery failed");
                 }
-                Self::record_delivery_failure(&e);
+                Self::record_delivery_failure(&dest, &e);
                 Err(RouteError::DeliveryFailed(dest, e))
             }
         }

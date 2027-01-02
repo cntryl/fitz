@@ -1086,6 +1086,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "rustc-hash",
  "serde",
+ "serial_test",
  "smallvec 2.0.0",
  "time",
  "tracing",
