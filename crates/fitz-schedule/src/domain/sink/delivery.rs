@@ -3,9 +3,9 @@
 
 use super::delivery_strategy::RoundRobinCursor;
 use super::model::{
-    PendingFireKey, PendingFireState, PendingFireStates, ScheduleDomainCommand,
-    ScheduleDomainRuntime, ScheduleRunNowError, ScheduleRunNowOutcome, ScheduleRunNowResult,
-    EXECUTIONS_WINDOW_MS, FULL_RECIPIENT_PACED_SCANS,
+    drop_old_acknowledgements, PendingFireKey, PendingFireState, PendingFireStates,
+    ScheduleDomainCommand, ScheduleDomainRuntime, ScheduleRunNowError, ScheduleRunNowOutcome,
+    ScheduleRunNowResult, FULL_RECIPIENT_PACED_SCANS,
 };
 #[cfg(test)]
 use crate::wire::frame_context::FrameContext;
@@ -287,10 +287,7 @@ impl ScheduleDomainRuntime<'_> {
 
     fn record_recent_acknowledgements(&mut self, acked: usize, acknowledged_at_ms: u64) {
         let deque = &mut self.core.recent_acknowledgement_ms;
-        let cutoff = acknowledged_at_ms.saturating_sub(EXECUTIONS_WINDOW_MS);
-        while deque.front().copied().is_some_and(|t| t < cutoff) {
-            deque.pop_front();
-        }
+        drop_old_acknowledgements(deque, acknowledged_at_ms);
         for _ in 0..acked {
             deque.push_back(acknowledged_at_ms);
         }

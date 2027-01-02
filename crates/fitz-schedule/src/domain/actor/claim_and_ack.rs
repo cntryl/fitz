@@ -651,11 +651,14 @@ impl ScheduleActor {
 
     /// Returns all acknowledged live-handoff timestamps after `cutoff_ms`.
     /// Used by the sink to seed its rolling-window acknowledgement counter on startup.
-    pub(crate) fn last_fire_timestamps_since(&self, cutoff_ms: u64) -> Vec<u64> {
+    pub(crate) fn last_fire_timestamps_in(
+        &self,
+        window: &std::ops::RangeInclusive<u64>,
+    ) -> Vec<u64> {
         self.schedules
             .values()
             .filter_map(|def| def.last_fire_ms)
-            .filter(|&ts| ts > cutoff_ms)
+            .filter(|ts| window.contains(ts))
             .collect()
     }
 

@@ -3,7 +3,9 @@
 //!
 //! Projection failure must never affect domain correctness.
 
-use super::model::{now_epoch_ms, ScheduleDomainRuntime, ScheduleLiveCounts, EXECUTIONS_WINDOW_MS};
+use super::model::{
+    drop_old_acknowledgements, now_epoch_ms, ScheduleDomainRuntime, ScheduleLiveCounts,
+};
 
 /// How stale the age of the oldest pending claim may be.
 const OLDEST_CLAIM_KEPT: std::time::Duration = std::time::Duration::from_millis(250);
@@ -29,12 +31,8 @@ impl ScheduleDomainRuntime<'_> {
 
     /// Legacy metric name: counts acknowledged live handoffs over the last minute.
     pub(super) fn executions_per_minute(&mut self) -> f64 {
-        let now_ms = now_epoch_ms();
-        let cutoff = now_ms.saturating_sub(EXECUTIONS_WINDOW_MS);
         let deque = &mut self.core.recent_acknowledgement_ms;
-        while deque.front().copied().is_some_and(|t| t < cutoff) {
-            deque.pop_front();
-        }
+        drop_old_acknowledgements(deque, now_epoch_ms());
         f64::from(u32::try_from(deque.len()).unwrap_or(u32::MAX))
     }
 

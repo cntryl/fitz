@@ -27,6 +27,18 @@ pub(super) fn now_epoch_ms() -> u64 {
     .unwrap_or(u64::MAX)
 }
 
+/// Drop entries from before the executions window. One from the future was
+/// counted before the clock was set back, and would keep all others.
+pub(super) fn drop_old_acknowledgements(acknowledged_ms: &mut VecDeque<u64>, now_ms: u64) {
+    let window = now_ms.saturating_sub(EXECUTIONS_WINDOW_MS)..=now_ms;
+    while acknowledged_ms
+        .front()
+        .is_some_and(|acknowledged| !window.contains(acknowledged))
+    {
+        acknowledged_ms.pop_front();
+    }
+}
+
 pub(super) type PendingFireKey = (u64, Arc<str>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
