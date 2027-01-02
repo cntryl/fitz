@@ -204,7 +204,8 @@ impl KvTransaction {
 
     /// Read `keys` from this transaction's snapshot, in order. Keys that share
     /// stored data share the reads for it. All values are in memory at once, so
-    /// the caller bounds how many it asks for.
+    /// the caller bounds how many it asks for. When storage has no memory for all
+    /// of them, this returns the values of the first keys only, at least one.
     pub(crate) fn batch_get(&self, keys: &[&[u8]]) -> Result<Vec<Option<Bytes>>, KvError> {
         #[cfg(test)]
         if let Some(observer) = &self.store.get_observer {
@@ -212,9 +213,15 @@ impl KvTransaction {
                 observer();
             }
         }
-        self.inner
-            .batch_get(keys)
-            .map_err(|error| KvStore::map_error(&error))
+        let mut count = keys.len();
+        loop {
+            match self.inner.batch_get(&keys[..count]) {
+                Err(cntryl_midge::MidgeError::ResourceLimit(_)) if count > 1 => {
+                    count = count.div_ceil(4);
+                }
+                read => return read.map_err(|error| KvStore::map_error(&error)),
+            }
+        }
     }
 
     #[cfg(test)]

@@ -190,3 +190,51 @@ fn should_stop_loading_values_soon_after_the_response_is_full() {
     let reads = reads.load(Ordering::SeqCst);
     assert!(reads <= 8, "read {reads} values to return 3");
 }
+
+#[test]
+fn should_return_a_full_response_when_storage_has_no_memory_for_a_large_group() {
+    // Arrange: 32 MiB for all of storage, and values of 30 MB.
+    let directory = tempfile::tempdir().unwrap();
+    let options = cntryl_midge::OpenOptions::local(directory.path())
+        .memory_budget(cntryl_midge::MemoryBudget::Bytes(32 * 1024 * 1024))
+        .build()
+        .unwrap();
+    let engine = Arc::new(cntryl_midge::Engine::open(options).unwrap());
+    let family = engine.create_column_family("cf_1").unwrap();
+    let mut actor = KvActor::new(engine.clone());
+    let (rows, value_len) = (120, 250 * 1024);
+    for index in 0..rows {
+        let tx_id = begin_with_scope(&mut actor, scope(1));
+        let put = actor.handle(KvMessage::Put {
+            tx_id,
+            scope: scope(1),
+            key: row_key(index),
+            value: row_value(index, value_len),
+        });
+        assert!(matches!(put, KvResponse::PutOk), "{put:?}");
+        let commit = actor.handle(KvMessage::Commit {
+            tx_id,
+            scope: scope(1),
+            persistence: fitz_storage::domains::CommitPersistence::Buffered,
+        });
+        assert!(matches!(commit, KvResponse::CommitOk), "{commit:?}");
+        if index % 8 == 7 {
+            engine.flush_cf(&family).unwrap();
+        }
+    }
+    // The first group only has missing keys, so the next one is large.
+    let missing = rows..rows + 8;
+    let keys: Vec<_> = missing.chain(0..rows).collect();
+
+    // Act
+    let values = read_rows(&mut actor, 1, &keys);
+
+    // Assert
+    let found: Vec<_> = values[8..].iter().flatten().collect();
+    let expected: Vec<_> = (0..4).map(|index| row_value(index, value_len)).collect();
+    assert!(
+        found.iter().copied().eq(&expected),
+        "{} values",
+        found.len()
+    );
+}
