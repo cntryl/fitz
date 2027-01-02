@@ -5,6 +5,7 @@ use fitz_core::runtime::{DeliveryError, Envelope, MailboxSink, Router};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod admin_rows;
 mod state_metrics_and_timeouts;
 use state_metrics_and_timeouts::*;
 mod backpressure;

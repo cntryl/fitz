@@ -104,7 +104,7 @@ impl RpcFamilyRuntime<'_> {
                 } else {
                     "rpc_cancellation_late_response_chunks_total"
                 });
-                (None, None, false)
+                (None, false, false)
             }
             RpcPendingResponseDisposition::InvalidSequence {
                 pending: caller_info,
@@ -160,7 +160,7 @@ impl RpcFamilyRuntime<'_> {
             received_worker_session_id = meta.session_id,
             "Rejected RPC response from non-owner worker"
         );
-        (None, None, true)
+        (None, false, true)
     }
 
     fn handle_forwarded_response(
@@ -235,7 +235,7 @@ impl RpcFamilyRuntime<'_> {
         );
 
         if state_changed {
-            self.schedule_admin_snapshot(false);
+            self.schedule_admin_snapshot();
             self.dispatch_queued_requests_for_family(
                 caller_info
                     .caller_inbox_addr
@@ -244,7 +244,7 @@ impl RpcFamilyRuntime<'_> {
             );
         }
 
-        (None, state_changed.then_some(false), false)
+        (None, state_changed, false)
     }
 
     /// Handle a chunk the caller could not receive.
@@ -278,14 +278,14 @@ impl RpcFamilyRuntime<'_> {
                 failures,
                 "Caller outbound saturated; chunk stays retryable at its sequence"
             );
-            return (None, None, false);
+            return (None, false, false);
         }
 
         let worker_inbox_addr = envelope.source().cloned().unwrap_or_else(|| {
             session_inbox_address(*envelope.destination().family(), meta.session_id)
         });
         self.terminate_undeliverable_stream(meta, resp, caller_info, worker_inbox_addr);
-        (None, Some(false), true)
+        (None, true, true)
     }
 
     /// Forward one response chunk, reporting whether the caller received it.
@@ -463,7 +463,7 @@ impl RpcFamilyRuntime<'_> {
             received_seq = resp.seq,
             "Rejected RPC response with invalid sequence"
         );
-        (None, Some(false), true)
+        (None, true, true)
     }
 
     fn handle_missing_response_pending(
@@ -506,6 +506,6 @@ impl RpcFamilyRuntime<'_> {
             pending_len,
             "No pending request for response"
         );
-        (None, None, true)
+        (None, false, true)
     }
 }

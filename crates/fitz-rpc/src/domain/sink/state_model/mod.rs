@@ -1,5 +1,6 @@
 use crate::domain::RpcClientResponseBody;
-pub(super) type RpcDeliveryOutcome = (Option<RpcClientResponseBody>, Option<bool>, bool);
+/// The answer, whether admin rows changed, and whether the request failed.
+pub(super) type RpcDeliveryOutcome = (Option<RpcClientResponseBody>, bool, bool);
 use fitz_core::runtime::routing::{Route, RouteAddress, RouteFamily};
 use fitz_core::runtime::{Envelope, FamilyActorPoolRuntime, Router};
 use rustc_hash::FxBuildHasher;

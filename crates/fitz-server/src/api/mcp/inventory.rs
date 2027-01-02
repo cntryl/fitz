@@ -130,6 +130,7 @@ fn inventory(
         let next = continuation(&names, has_more);
         (names, next)
     } else {
+        runtime.refresh_admin_snapshots(request.route_family);
         let (names, has_more) = runtime.admin_read_model().inventory_page(
             InventoryScope {
                 family: request.route_family,

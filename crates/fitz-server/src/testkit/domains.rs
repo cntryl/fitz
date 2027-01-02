@@ -17,6 +17,8 @@ pub struct DomainRuntimeFixture {
     runtime: Arc<Runtime>,
     store: Arc<cntryl_midge::Engine>,
     schedule: Arc<ScheduleDomain>,
+    #[cfg(test)]
+    rpc: Arc<RpcDomain>,
 }
 
 impl DomainRuntimeFixture {
@@ -36,6 +38,32 @@ impl DomainRuntimeFixture {
     /// Returns the schedule preload failure.
     pub fn preload_schedules(&self) -> Result<(), String> {
         self.schedule.preload_persisted_families()
+    }
+
+    /// Subscribe an RPC worker in family 1, as its connected session would.
+    #[cfg(test)]
+    pub(crate) fn subscribe_rpc_worker(&self, session_id: u64, route: &str) {
+        use crate::runtime::routing::{session_inbox_address, Route, RouteAddress, RouteFamily};
+        use crate::runtime::MailboxSink;
+        let family = RouteFamily::new(1);
+        let inbox = session_inbox_address(family, session_id);
+        let mailbox = Arc::new(crate::runtime::Mailbox::new(8));
+        self.runtime.router.register(inbox.clone(), mailbox);
+        let length = u32::try_from(route.len()).expect("short route");
+        let mut payload = length.to_be_bytes().to_vec();
+        payload.extend_from_slice(route.as_bytes());
+        // One call at a time, without cancellation support.
+        payload.extend_from_slice(&[0, 0, 0, 1, 0]);
+        let frame = crate::protocol::FrameContext::new(
+            session_id,
+            crate::protocol::frame::ChannelId::Rpc,
+            crate::protocol::message::MessageType::new(300),
+            payload.into(),
+            family,
+        );
+        let destination = RouteAddress::new(family, Route::new("rpc://inbound"));
+        let request = super::domain_request(inbox, destination, frame);
+        self.rpc.deliver(request).expect("subscribe RPC worker");
     }
 
     /// Dead-letter one family-1 Queue message directly in the store, leaving
@@ -97,6 +125,7 @@ pub fn create_domain_runtime_fixture() -> DomainRuntimeFixture {
         router.clone(),
         admin_read_model.schedule.clone(),
     ));
+    let rpc = Arc::new(RpcDomain::new(router.clone(), admin_read_model.rpc.clone()));
     let domains = Arc::new(
         BrokerDomains::new(
             Arc::new(KvDomain::new(
@@ -123,7 +152,7 @@ pub fn create_domain_runtime_fixture() -> DomainRuntimeFixture {
                 )
                 .expect("create Stream integration-test endpoint"),
             ),
-            Arc::new(RpcDomain::new(router.clone(), admin_read_model.rpc.clone())),
+            rpc.clone(),
             Arc::new(LeaseDomain::new(
                 router.clone(),
                 admin_read_model.lease.clone(),
@@ -138,5 +167,7 @@ pub fn create_domain_runtime_fixture() -> DomainRuntimeFixture {
         runtime,
         store,
         schedule,
+        #[cfg(test)]
+        rpc,
     }
 }

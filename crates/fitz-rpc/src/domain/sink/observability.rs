@@ -309,7 +309,7 @@ impl RpcFamilyRuntime<'_> {
                 timeout_result.closed_caller_drops as u64,
             );
         }
-        self.schedule_admin_snapshot(false);
+        self.schedule_admin_snapshot();
         if timeout_result.removed_pending > 0 {
             self.dispatch_all_queued_requests();
         }
@@ -354,15 +354,9 @@ impl RpcFamilyRuntime<'_> {
         }
     }
 
-    /// Mark the admin snapshot dirty. Forced calls refresh immediately; regular
-    /// hot-path updates coalesce until an admin read or another forced refresh.
-    pub(super) fn schedule_admin_snapshot(&mut self, force: bool) {
-        if force {
-            self.core.snapshot_dirty.store(true, Ordering::Relaxed);
-            self.maybe_sync_admin_snapshot(true);
-            return;
-        }
-
+    /// Mark the admin snapshot dirty. The rows are built at most once per
+    /// interval; later changes wait for an admin read.
+    pub(super) fn schedule_admin_snapshot(&mut self) {
         if self
             .core
             .snapshot_dirty

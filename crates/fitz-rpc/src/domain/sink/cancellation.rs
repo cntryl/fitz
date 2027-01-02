@@ -69,7 +69,7 @@ impl RpcFamilyRuntime<'_> {
             RpcCancellationDisposition::QueuedRemoved => {
                 self.release_global_pending(1);
                 self.refresh_metrics_gauges();
-                self.schedule_admin_snapshot(false);
+                self.schedule_admin_snapshot();
                 self.counter_inc("rpc_cancellation_queued_removed_total");
                 RpcCancellationResult::QueuedRemoved
             }
@@ -77,7 +77,7 @@ impl RpcFamilyRuntime<'_> {
                 worker_session_id,
                 supports_cancellation,
             } => {
-                self.schedule_admin_snapshot(false);
+                self.schedule_admin_snapshot();
                 if supports_cancellation {
                     let cancellation = RpcWorkerCancellation {
                         family: meta.route_family,
@@ -165,7 +165,7 @@ impl RpcFamilyRuntime<'_> {
                 self.settle_released_call(family);
             }
             RpcEndedCall::Stopping(cancellation) => {
-                self.schedule_admin_snapshot(false);
+                self.schedule_admin_snapshot();
                 self.forward_worker_cancellation(cancellation);
             }
         }
@@ -177,7 +177,7 @@ impl RpcFamilyRuntime<'_> {
     fn settle_released_call(&mut self, family: RouteFamily) {
         self.release_global_pending(1);
         self.refresh_metrics_gauges();
-        self.schedule_admin_snapshot(false);
+        self.schedule_admin_snapshot();
         self.dispatch_queued_requests_for_family(family);
     }
 
