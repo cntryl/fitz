@@ -507,11 +507,7 @@ impl StreamStore {
         self.queue_committed_maintenance_buckets(&params, &plan);
         #[cfg(feature = "benchkit")]
         let checkpoint_started = crate::commit_timing::start();
-        self.resolve_durable_global_range(
-            params.family,
-            params.global.first_offset,
-            end_global_offset,
-        );
+        self.settle_global_range(params.family, params.global.first_offset, end_global_offset);
 
         #[cfg(feature = "benchkit")]
         crate::commit_timing::finish(checkpoint_started, "global_checkpoint", params.family);

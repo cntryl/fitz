@@ -164,7 +164,9 @@ impl StreamStore {
         self.flush_resolved_global_ranges(family).map(|_| ())
     }
 
-    pub(super) fn resolve_durable_global_range(&self, family: u64, first: u64, end_exclusive: u64) {
+    /// Settle a range as stored or skipped. If the frontier cannot be stored now,
+    /// later reads and commits try again.
+    pub(super) fn settle_global_range(&self, family: u64, first: u64, end_exclusive: u64) {
         self.remember_resolved_global_range(family, first, end_exclusive);
         if let Err(error) = self.flush_resolved_global_ranges(family) {
             tracing::warn!(
@@ -173,7 +175,7 @@ impl StreamStore {
                 first_global_offset = first,
                 end_global_offset = end_exclusive,
                 error = %error,
-                "Durable Stream commit is awaiting global watermark persistence retry"
+                "A settled Stream range is awaiting global watermark persistence retry"
             );
         }
     }

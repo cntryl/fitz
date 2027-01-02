@@ -248,8 +248,13 @@ impl StreamFamilyRuntime {
                 self.core.recount_after_failed_commit(error);
                 self.core
                     .counter_inc("fitz_stream_append_sessions_ended_total");
-                self.core.actors.remove(&staged.owner.key);
+                let key = &staged.owner.key;
+                // The COMMIT had taken the session, so its cleanup left the range.
+                if let Some(actor) = self.core.actors.remove(key) {
+                    actor.release_global_range();
+                }
                 self.core.session_owners.remove(staged.session_id);
+                self.core.recheck_commit_scopes(&key.realm, &key.area);
                 self.core.mark_admin_snapshot_dirty();
                 if let Some(reply) = reply {
                     reply.send(Ok(()));

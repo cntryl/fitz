@@ -170,7 +170,7 @@ impl StreamStore {
         for (member, plan) in &planned {
             self.queue_committed_maintenance_buckets(member, plan);
         }
-        self.resolve_durable_global_range(family, group_global.first_offset, end_global_offset);
+        self.settle_global_range(family, group_global.first_offset, end_global_offset);
         GroupAttempt::Committed(
             planned
                 .into_iter()

@@ -494,16 +494,7 @@ impl StreamActor {
                 .to_string());
         }
 
-        if let Err(error) = self.store.abandon_pending_global_reservation(
-            self.family_id.as_u64(),
-            &self.realm,
-            &self.area,
-            &self.resource,
-        ) {
-            self.active_session = Some(session);
-            return Err(error);
-        }
-
+        self.release_global_range();
         Ok(())
     }
 
@@ -516,23 +507,19 @@ impl StreamActor {
             return None;
         }
         let session = self.active_session.take()?;
-        if let Err(error) = self.store.abandon_pending_global_reservation(
+        self.release_global_range();
+        Some(session.stream_session_id)
+    }
+
+    /// Skip the global range that a refused COMMIT kept for a retry. Call it when
+    /// the session ends, or that range hides the later events of the family.
+    pub(crate) fn release_global_range(&self) {
+        self.store.abandon_pending_global_reservation(
             self.family_id.as_u64(),
             &self.realm,
             &self.area,
             &self.resource,
-        ) {
-            tracing::warn!(
-                domain = "stream",
-                route_family = self.family_id.id(),
-                realm = self.realm.as_str(),
-                area = self.area.as_str(),
-                resource = self.resource.as_str(),
-                error = %error,
-                "Stream cleanup could not resolve an abandoned global reservation"
-            );
-        }
-        Some(session.stream_session_id)
+        );
     }
 
     fn ensure_session_current(

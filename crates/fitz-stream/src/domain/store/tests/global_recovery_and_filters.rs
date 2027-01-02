@@ -697,3 +697,34 @@ fn should_resolve_stale_session_reservation_before_changed_batch_retry() {
     assert!(store.pending_global_reservations.lock().is_empty());
     assert!(store.global_completion_state(1).lock().resolved.is_empty());
 }
+
+#[test]
+fn should_not_reuse_a_skipped_range_when_its_checkpoint_could_not_be_stored() {
+    // Arrange
+    let store = StreamStore::new(create_test_engine_with_cfs(vec![1]));
+    let events = single_event(b"created");
+    let commit = |mode| {
+        store.commit_records(CommitRecordsParams {
+            family: 1,
+            realm: "north",
+            area: "orders",
+            resource: "created",
+            expected_resource_next_offset: 0,
+            events: &events,
+            ingest_metadata: None,
+            mode,
+        })
+    };
+    store.fail_next_promotion_frontier_commit_for_tests();
+    commit(StreamWriteMode::Buffered).expect_err("refused");
+    StreamStore::fail_next_global_watermark_persist_for_tests();
+    store.abandon_pending_global_reservation(1, "north", "orders", "created");
+    let saved = store.get_global_watermark(1).expect("global watermark");
+
+    // Act
+    let committed = commit(StreamWriteMode::Buffered).expect("commit");
+
+    // Assert: a reader that saved its position finds the event.
+    assert_eq!(saved, 1);
+    assert_eq!(committed.first_global_offset, saved);
+}

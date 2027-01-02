@@ -177,7 +177,11 @@ it exactly as they advance over an expired/tombstoned offset.
 No global reserved range may remain permanently unresolved:
 
 - Normal transaction failure resolves the reservation as skipped.
-- Actor/session teardown resolves every reservation that can no longer commit.
+- Actor/session teardown resolves every reservation that can no longer commit,
+  also when the client left while its COMMIT was running. If the outcome of that
+  COMMIT is unknown, recovery decides about its range.
+- A skipped range is never granted again, even if its checkpoint could not be
+  stored yet.
 - A family coordinator failure fails the family closed until recovery; a new
   coordinator is not allowed to overlap old in-flight commits.
 - Recovery first stops new reservations, atomically advances the family writer
