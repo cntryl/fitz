@@ -38,9 +38,7 @@ impl RpcState {
         &mut self,
         registration_id: RpcRegistrationId,
     ) {
-        if let Some(family) = self.registrations.release_slot(registration_id, None) {
-            self.enqueue_eligible_routes_for_family(family);
-        }
+        self.registrations.release_slot(registration_id, None);
     }
 
     pub(in crate::domain::sink) fn release_registration_with_latency_for_tests(
@@ -48,12 +46,8 @@ impl RpcState {
         registration_id: RpcRegistrationId,
         latency_us: u64,
     ) {
-        if let Some(family) = self
-            .registrations
-            .release_slot(registration_id, Some(latency_us))
-        {
-            self.enqueue_eligible_routes_for_family(family);
-        }
+        self.registrations
+            .release_slot(registration_id, Some(latency_us));
     }
 
     pub(in crate::domain::sink) fn ensure_route_state(
@@ -88,7 +82,8 @@ impl RpcState {
             .enqueue_request(correlation_id);
         self.pending
             .track_queued_for_family(family, correlation_id, request);
-        self.mark_route_ready_if_eligible(family, &route);
+        self.take_turn(family, &route);
+        self.offer_route(family, &route);
     }
 
     pub(in crate::domain::sink) fn next_queued_dispatch(
@@ -103,7 +98,6 @@ impl RpcState {
         route: &Route,
         family: RouteFamily,
     ) -> Option<RpcQueuedDispatch> {
-        self.remove_ready_route(family, route);
         self.dispatch_queued_route(family, route)
     }
 

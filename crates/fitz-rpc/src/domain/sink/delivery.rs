@@ -359,7 +359,7 @@ impl RpcFamilyRuntime<'_> {
     /// Offers waiting calls to workers whose queue was full. Nothing tells the
     /// domain when a worker that finishes no call has read what waited for it.
     pub(super) fn retry_full_workers(&mut self) {
-        if self.core.state.retry_full_workers(self.core.family) {
+        if self.core.state.retry_full_workers() {
             self.dispatch_queued_requests_for_family(self.core.family);
         }
     }

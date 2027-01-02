@@ -1,8 +1,15 @@
 use super::{
-    BTreeMap, FxBuildHasher, HashMap, HashSet, Route, RouteAddress, RouteFamily, RpcFastMap,
-    RpcRegistrationId, RpcWorker, RpcWorkerKey, RpcWorkerRegistration,
+    BTreeMap, BTreeSet, FxBuildHasher, HashMap, HashSet, Route, RouteAddress, RouteFamily,
+    RpcFastMap, RpcRegistrationId, RpcWorker, RpcWorkerKey, RpcWorkerRegistration,
 };
 use fitz_core::runtime::subscriptions::{SubscriptionId, SubscriptionIndex};
+
+#[cfg(test)]
+thread_local! {
+    /// Workers looked at on this thread to find one for a call.
+    pub(in crate::domain::sink) static WORKER_CHECKS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
 
 /// Owns registration identity, lookup, and lifecycle bookkeeping.
 pub(in crate::domain::sink) struct RegistrationTable {
@@ -16,6 +23,9 @@ pub(in crate::domain::sink) struct RegistrationTable {
     /// Workers whose outgoing queue had no room for a call. They get none until
     /// they finish one or the next sweep tries again.
     full_sessions: HashSet<u64>,
+    /// Registrations that may have become available since waiting calls were last
+    /// offered to workers.
+    freed: RpcFastMap<RouteFamily, BTreeSet<RpcRegistrationId>>,
     next_id: RpcRegistrationId,
 }
 
@@ -35,6 +45,7 @@ impl RegistrationTable {
             by_session: HashMap::new(),
             session_counts: HashMap::new(),
             full_sessions: HashSet::new(),
+            freed: HashMap::with_capacity_and_hasher(8, FxBuildHasher),
             next_id: 1,
         }
     }
@@ -73,14 +84,14 @@ impl RegistrationTable {
         key: &RpcWorkerKey,
         registration: &RpcWorker,
     ) -> bool {
-        let Some(existing) = self
-            .by_registration
-            .get(key)
-            .and_then(|registration_id| self.by_id.get_mut(registration_id))
-        else {
+        let Some(registration_id) = self.by_registration.get(key).copied() else {
+            return false;
+        };
+        let Some(existing) = self.by_id.get_mut(&registration_id) else {
             return false;
         };
         existing.update_terms(registration);
+        self.mark_freed(*key.addr.family(), [registration_id]);
         true
     }
 
@@ -156,6 +167,8 @@ impl RegistrationTable {
 
     /// Whether a registration has credit and its worker room for a call.
     pub(in crate::domain::sink) fn is_available(&self, registration_id: RpcRegistrationId) -> bool {
+        #[cfg(test)]
+        WORKER_CHECKS.set(WORKER_CHECKS.get() + 1);
         self.get(registration_id).is_some_and(|registration| {
             registration.is_available() && !self.full_sessions.contains(&registration.session_id)
         })
@@ -167,44 +180,67 @@ impl RegistrationTable {
 
     /// Lets calls go to full workers again. Returns whether there were any.
     pub(in crate::domain::sink) fn retry_full_sessions(&mut self) -> bool {
-        let any = !self.full_sessions.is_empty();
-        self.full_sessions.clear();
-        any
+        let sessions = std::mem::take(&mut self.full_sessions);
+        for session_id in &sessions {
+            self.mark_session_freed(*session_id);
+        }
+        !sessions.is_empty()
     }
 
-    fn session_has_credit(&self, session_id: u64) -> bool {
-        self.by_session
-            .get(&session_id)
+    /// Notes registrations that may be able to take a waiting call now.
+    pub(super) fn mark_freed(
+        &mut self,
+        family: RouteFamily,
+        registration_ids: impl IntoIterator<Item = RpcRegistrationId>,
+    ) {
+        self.freed
+            .entry(family)
+            .or_default()
+            .extend(registration_ids);
+    }
+
+    fn mark_session_freed(&mut self, session_id: u64) {
+        for key in self.by_session.get(&session_id).into_iter().flatten() {
+            if let Some(registration_id) = self.by_registration.get(key) {
+                self.freed
+                    .entry(*key.addr.family())
+                    .or_default()
+                    .insert(*registration_id);
+            }
+        }
+    }
+
+    /// Takes the freed registrations that can still take a call, oldest first.
+    pub(super) fn take_available_freed(&mut self, family: RouteFamily) -> Vec<RpcRegistrationId> {
+        let freed = self.freed.remove(&family).unwrap_or_default();
+        freed
             .into_iter()
-            .flatten()
-            .filter_map(|key| self.by_id.get(self.by_registration.get(key)?))
-            .any(RpcWorker::is_available)
+            .filter(|registration_id| self.is_available(*registration_id))
+            .collect()
     }
 
-    /// Frees a slot of a registration, and shows that its worker still works.
-    /// Returns the family if calls that wait can go to that worker again. The slot
-    /// may do that for this registration, and an end of the full mark for each one
-    /// of the worker.
+    /// Frees a slot of a registration, and shows that its worker still works. Its
+    /// other registrations can take calls again too if the worker was full.
     pub(in crate::domain::sink) fn release_slot(
         &mut self,
         registration_id: RpcRegistrationId,
         latency_us: Option<u64>,
-    ) -> Option<RouteFamily> {
-        let registration = self.by_id.get_mut(&registration_id)?;
+    ) {
+        let Some(registration) = self.by_id.get_mut(&registration_id) else {
+            return;
+        };
         let was_available = registration.is_available();
         if let Some(latency_us) = latency_us {
             registration.record_completion(latency_us);
         }
         registration.release_slot();
-        let has_credit = registration.is_available();
         let family = *registration.addr.family();
         let session_id = registration.session_id;
-        let takes_calls = if self.full_sessions.remove(&session_id) {
-            self.session_has_credit(session_id)
-        } else {
-            has_credit && !was_available
-        };
-        takes_calls.then_some(family)
+        if self.full_sessions.remove(&session_id) {
+            self.mark_session_freed(session_id);
+        } else if !was_available {
+            self.mark_freed(family, [registration_id]);
+        }
     }
 
     pub(in crate::domain::sink) fn insert(
@@ -228,6 +264,7 @@ impl RegistrationTable {
             .or_default()
             .insert(key);
         self.index_route(registration_id, &registration);
+        self.mark_freed(*registration.addr.family(), [registration_id]);
         self.by_id.insert(registration_id, registration);
         fitz_core::domains::subscription_state::record_registration_delta("rpc", true);
         registration_id

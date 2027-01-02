@@ -1,6 +1,6 @@
 //! Calls that wait because their worker's outgoing queue is full.
 
-use super::{RouteFamily, RpcCorrelationKey, RpcQueuedRequest, RpcState};
+use super::{RpcCorrelationKey, RpcQueuedRequest, RpcState};
 use crate::domain::protocol::RpcRequest;
 
 impl RpcState {
@@ -49,16 +49,13 @@ impl RpcState {
             .track_queued_for_family(family, correlation_id, held);
         self.registrations.release_slot(call.registration_id, None);
         self.registrations.mark_full(worker_session_id);
-        self.mark_route_ready_if_eligible(family, &request.route);
+        self.take_turn(family, &request.route);
+        self.offer_route(family, &request.route);
         true
     }
 
     /// Lets full workers get calls again. Returns whether there were any.
-    pub(in crate::domain::sink) fn retry_full_workers(&mut self, family: RouteFamily) -> bool {
-        let any = self.registrations.retry_full_sessions();
-        if any {
-            self.enqueue_eligible_routes_for_family(family);
-        }
-        any
+    pub(in crate::domain::sink) fn retry_full_workers(&mut self) -> bool {
+        self.registrations.retry_full_sessions()
     }
 }
