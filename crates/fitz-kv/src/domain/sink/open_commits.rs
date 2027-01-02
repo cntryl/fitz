@@ -1,35 +1,26 @@
 //! COMMITs that storage still works on.
 //!
 //! One takes long when storage has no room for it, or when it needs a round trip
-//! to the cloud provider. A thread of its own waits for the outcome, so that the
-//! family serves other requests and other commits meanwhile. The family keeps
-//! everything else: the write lock until the commit has ended, and the answer.
+//! to the cloud provider. Storage tells the family when it has answered, so that
+//! the family serves other requests and other commits meanwhile. The family keeps
+//! the write lock until the commit has ended.
 //! Requests that start on a resource with a cloud commit wait, see
 //! [`super::deferral`].
 
 use super::commands::KvDomainCommand;
 use super::commits::KvCommitRequest;
 use super::state::KvFamilyRuntime;
-use crate::domain::actor::KvEstimate;
 use crate::domain::store::SubmittedCommit;
-use crate::domain::{KvActor, KvDropScope, KvError};
+use crate::domain::KvDropScope;
 use crossbeam_channel::{unbounded, Receiver, Sender};
-use fitz_core::observability::operation::Operation;
 use fitz_core::runtime::routing::RouteFamily;
 use fitz_core::runtime::{FamilyActorIngress, FamilyActorLane};
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::time::{Duration, Instant};
-
-/// Most threads of one family that wait for commits. The outcome of further
-/// ones is looked at when one of them ends.
-pub(super) const MAX_THREADS: usize = 16;
 
 /// Longest a family that stops waits for the outcome of its commits.
 pub(super) const STOP_LIMIT: Duration = Duration::from_secs(10);
 
-type Ended = (u64, Result<KvEstimate, KvError>);
-
-/// Lets a commit's thread tell the family that a result is there.
+/// Lets storage tell the family that it has answered a commit.
 #[derive(Clone)]
 pub(super) struct KvFamilyWaker {
     ingress: FamilyActorIngress<KvDomainCommand>,
@@ -58,15 +49,15 @@ impl KvFamilyWaker {
 struct KvOpenCommit {
     id: u64,
     request: KvCommitRequest,
-    /// Present until a thread waits for it.
-    unwatched: Option<SubmittedCommit>,
+    submitted: SubmittedCommit,
 }
 
 /// The open commits of one family, oldest first.
 pub(super) struct KvOpenCommits {
     commits: Vec<KvOpenCommit>,
     last_id: u64,
-    ended: (Sender<Ended>, Receiver<Ended>),
+    /// The commits that storage has answered.
+    answered: (Sender<u64>, Receiver<u64>),
     waker: Option<KvFamilyWaker>,
 }
 
@@ -75,7 +66,7 @@ impl KvOpenCommits {
         Self {
             commits: Vec::new(),
             last_id: 0,
-            ended: unbounded(),
+            answered: unbounded(),
             waker,
         }
     }
@@ -103,6 +94,16 @@ impl KvOpenCommits {
             .any(|resource| scope.matches_resource(resource))
     }
 
+    /// A commit that storage should have answered by now.
+    fn overdue(&self) -> Option<u64> {
+        // Most commands find no open commit, and need no time.
+        let now = self.commits.first().map(|_| Instant::now())?;
+        let mut commits = self.commits.iter();
+        commits
+            .find(|open| open.submitted.is_overdue(now))
+            .map(|open| open.id)
+    }
+
     #[cfg(test)]
     pub(super) const fn len(&self) -> usize {
         self.commits.len()
@@ -118,89 +119,49 @@ impl KvFamilyRuntime<'_> {
     ) {
         let open = &mut self.core.open_commits;
         open.last_id += 1;
-        open.commits.push(KvOpenCommit {
-            id: open.last_id,
-            request,
-            unwatched: Some(submitted),
-        });
-        self.watch_open_commits();
-    }
-
-    /// Start threads for the commits without one, oldest first.
-    fn watch_open_commits(&mut self) {
-        loop {
-            let commits = &mut self.core.open_commits.commits;
-            let watched = commits.iter().filter(|open| open.unwatched.is_none());
-            if watched.count() >= MAX_THREADS {
-                return;
-            }
-            let Some(next) = commits.iter_mut().find(|open| open.unwatched.is_some()) else {
-                return;
-            };
-            let id = next.id;
-            let Some(submitted) = next.unwatched.take() else {
-                return;
-            };
-            if let Err(reason) = self.watch_commit(id, submitted) {
-                self.finish_open_commit((id, Err(unknown_outcome(reason))));
-            }
-        }
-    }
-
-    /// Returns an error when no thread can be started. Storage finishes the
-    /// commit all the same.
-    fn watch_commit(&self, id: u64, submitted: SubmittedCommit) -> Result<(), String> {
-        let open = &self.core.open_commits;
-        let commit = open.commits.iter().find(|commit| commit.id == id);
-        let request = &commit.ok_or("the commit is gone")?.request;
-        let commit = request.commit.clone();
-        let span = request.envelope.operation().and_then(Operation::span);
-        // A broker that stops closes storage while this thread still waits.
-        let store = self.core.store.downgrade();
-        let ended = open.ended.0.clone();
+        let id = open.last_id;
+        let answered = open.answered.0.clone();
         let waker = open.waker.clone();
-        std::thread::Builder::new()
-            .name("kv-commit".to_string())
-            .spawn(move || {
-                let stored = catch_unwind(AssertUnwindSafe(|| {
-                    let _span = span.map(tracing::Span::entered);
-                    submitted.wait()?;
-                    Ok(store().map_or(KvEstimate::NeedsRepair, |store| {
-                        KvActor::update_estimate(&store, &commit)
-                    }))
-                }));
-                let result = stored.unwrap_or_else(|_| {
-                    let reason = "the broker failed during the commit";
-                    Err(unknown_outcome(reason.to_string()))
-                });
-                let _ = ended.send((id, result));
-                if let Some(waker) = waker {
-                    waker.wake();
-                }
-            })
-            .map(drop)
-            .map_err(|error| format!("the broker could not wait for the commit: {error}"))
+        // This runs on a thread of storage, which must not wait for anything.
+        submitted.on_answer(move || {
+            let _ = answered.send(id);
+            if let Some(waker) = waker {
+                waker.wake();
+            }
+        });
+        open.commits.push(KvOpenCommit {
+            id,
+            request,
+            submitted,
+        });
     }
 
-    /// Answer the commits that have ended, and go on with what waited for them.
+    /// Answer the commits that have ended or take too long, and go on with what
+    /// waited for them.
     pub(super) fn finish_open_commits(&mut self) {
         let mut any_ended = false;
-        while let Ok(ended) = self.core.open_commits.ended.1.try_recv() {
-            self.finish_open_commit(ended);
-            any_ended = true;
+        while let Ok(id) = self.core.open_commits.answered.1.try_recv() {
+            any_ended |= self.finish_open_commit(id);
+        }
+        while let Some(id) = self.core.open_commits.overdue() {
+            any_ended |= self.finish_open_commit(id);
         }
         if any_ended {
-            self.watch_open_commits();
             self.resume_deferred_requests();
         }
     }
 
-    fn finish_open_commit(&mut self, (id, result): Ended) {
+    /// Returns whether the commit was still open.
+    fn finish_open_commit(&mut self, id: u64) -> bool {
         let commits = &mut self.core.open_commits.commits;
-        if let Some(index) = commits.iter().position(|open| open.id == id) {
-            let request = commits.remove(index).request;
-            self.answer_request(&request, result);
-        }
+        let Some(index) = commits.iter().position(|open| open.id == id) else {
+            return false;
+        };
+        let KvOpenCommit {
+            request, submitted, ..
+        } = commits.remove(index);
+        self.answer_request(&request, submitted.outcome());
+        true
     }
 
     /// End every open commit, because the family stops serving. Storage cannot
@@ -208,19 +169,13 @@ impl KvFamilyRuntime<'_> {
     pub(super) fn end_open_commits(&mut self) {
         let deadline = Instant::now() + self.core.stop_limit;
         while !self.core.open_commits.commits.is_empty() {
-            let Ok(ended) = self.core.open_commits.ended.1.recv_deadline(deadline) else {
+            let Ok(id) = self.core.open_commits.answered.1.recv_deadline(deadline) else {
                 break;
             };
-            self.finish_open_commit(ended);
-            self.watch_open_commits();
+            self.finish_open_commit(id);
         }
         for open in std::mem::take(&mut self.core.open_commits.commits) {
-            let reason = "the broker stopped before storage had answered";
-            self.answer_request(&open.request, Err(unknown_outcome(reason.to_string())));
+            self.answer_request(&open.request, open.submitted.outcome());
         }
     }
-}
-
-fn unknown_outcome(reason: String) -> KvError {
-    KvError::OutcomeUnknown(Box::new(KvError::BackendError(reason)))
 }

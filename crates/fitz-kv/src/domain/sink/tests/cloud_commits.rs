@@ -222,25 +222,25 @@ fn should_refuse_later_requests_of_a_transaction_that_is_being_committed() {
 }
 
 #[test]
-fn should_answer_commits_over_the_thread_limit_when_others_end() {
+fn should_wait_for_many_commits_at_the_same_time() {
     // Arrange
     let (mut broker, storage) = broker();
-    let limit = crate::domain::sink::open_commits::MAX_THREADS;
-    let sessions = 10..=10 + limit as u64;
-    for session in sessions.clone() {
-        send_save(&mut broker, session, &format!("{SAVED}-{session}"), b"1");
-    }
-    (0..limit).for_each(|_| storage.wait_for_commit());
+    let sessions: Vec<u64> = (10..50).collect();
 
     // Act
-    let over = storage.entered.recv_timeout(Duration::from_millis(100));
-    storage.release(1);
-    storage.wait_for_commit();
-    storage.release(limit);
-    let answers: Vec<Answer> = sessions.map(|session| broker.receive(1, session)).collect();
+    for session in &sessions {
+        send_save(&mut broker, *session, &format!("{SAVED}-{session}"), b"1");
+    }
+    for _ in &sessions {
+        storage.wait_for_commit();
+    }
+    storage.release(sessions.len());
+    let answers: Vec<Answer> = sessions
+        .iter()
+        .map(|session| broker.receive(1, *session))
+        .collect();
 
     // Assert
-    assert!(over.is_err());
     assert!(answers.iter().all(Result::is_ok), "{answers:?}");
 }
 

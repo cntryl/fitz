@@ -78,17 +78,47 @@ impl SubmittedCommit {
         )
     }
 
+    /// Call `notify` once when storage has answered, on a thread of storage.
+    pub(crate) fn on_answer(&self, notify: impl FnOnce() + Send + 'static) {
+        #[cfg(test)]
+        if let Some(gate) = self.gate.clone() {
+            let hold_back = move || {
+                gate();
+                notify();
+            };
+            self.handle.on_answer(move || {
+                std::thread::spawn(hold_back);
+            });
+            return;
+        }
+        self.handle.on_answer(notify);
+    }
+
+    /// Whether storage had long enough to answer.
+    pub(crate) fn is_overdue(&self, now: Instant) -> bool {
+        now >= self.answer_by
+    }
+
     /// Wait for the outcome. It is unknown when storage takes too long.
     ///
     /// # Errors
     ///
     /// Returns the errors of [`KvTransaction::commit`].
-    pub(crate) fn wait(mut self) -> Result<(), KvError> {
-        #[cfg(test)]
-        if let Some(gate) = self.gate.take() {
-            gate();
-        }
+    pub(crate) fn wait(self) -> Result<(), KvError> {
         let limit = self.answer_by.saturating_duration_since(Instant::now());
+        self.outcome_within(limit)
+    }
+
+    /// The outcome, which is unknown when storage has not answered yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`KvTransaction::commit`].
+    pub(crate) fn outcome(self) -> Result<(), KvError> {
+        self.outcome_within(Duration::ZERO)
+    }
+
+    fn outcome_within(mut self, limit: Duration) -> Result<(), KvError> {
         self.wait_for(limit).unwrap_or_else(|| {
             let late =
                 KvError::BackendError("storage did not answer the commit in time".to_string());
