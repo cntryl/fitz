@@ -88,22 +88,15 @@ fn ensure_startup_write_admission(
         .into_iter()
         .filter(|cf| cf.id() != 0)
     {
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(format!(
-                    "Storage startup write admission timed out for column family {} after {timeout:?}",
-                    family.id()
-                ).into());
-            }
-            // Replay can fill L0 before domain layout writes. Wait for admission
-            // without retrying mutations or bypassing Midge's pressure guard.
-            // Bounded slices also recheck relief that did not wake a waiter.
-            if engine
-                .wait_for_write_stall_clear(family.id(), remaining.min(Duration::from_secs(1)))?
-            {
-                break;
-            }
+        // Replay can fill L0 before domain layout writes. Wait for admission
+        // without retrying mutations or bypassing Midge's pressure guard.
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if !engine.wait_for_write_stall_clear(family.id(), remaining)? {
+            return Err(format!(
+                "Storage startup write admission timed out for column family {} after {timeout:?}",
+                family.id()
+            )
+            .into());
         }
     }
     Ok(())
