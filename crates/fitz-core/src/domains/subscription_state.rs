@@ -192,11 +192,7 @@ impl<T: RoutedSubscription> RoutedSubscriptionSet<T> {
         if self.wildcard_subscription_count > 0 {
             ids.extend(
                 self.index
-                    .match_all_route_str_with_capacity(
-                        family_id,
-                        route,
-                        self.wildcard_subscription_count,
-                    )
+                    .match_all_route_str(family_id, route)
                     .into_iter()
                     .map(|id| id.0),
             );
@@ -317,11 +313,7 @@ impl<T: RoutedSubscription> RoutedSubscriptionSet<T> {
         }
 
         if self.wildcard_subscription_count > 0 {
-            let wildcard_matches = self.index.match_all_route_str_with_capacity(
-                family_id,
-                route,
-                self.wildcard_subscription_count,
-            );
+            let wildcard_matches = self.index.match_all_route_str(family_id, route);
             for subscription_id in wildcard_matches {
                 if let Some(subscription) = self.subscriptions.get(&subscription_id.0) {
                     matched = matched.saturating_add(1);

@@ -11,11 +11,13 @@ use fitz_notice::protocol::{
     NotificationMessage, PublishMessage, SubscribeMessage, UnsubscribeAllMessage,
 };
 use fitz_notice::{NoticeClientRequest, NoticeClientResponse, NoticeDomain};
+use serial_test::serial;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
+static BYTES: AtomicU64 = AtomicU64::new(0);
 
 struct CountingAllocator;
 
@@ -24,6 +26,7 @@ struct CountingAllocator;
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        BYTES.fetch_add(layout.size() as u64, Ordering::Relaxed);
         unsafe { System.alloc(layout) }
     }
 
@@ -36,7 +39,8 @@ unsafe impl GlobalAlloc for CountingAllocator {
 static GLOBAL: CountingAllocator = CountingAllocator;
 
 const HOT_ROUTE: &str = "notice://acme/hot/events";
-const SUBSCRIPTIONS_PER_SESSION: u64 = 1_000;
+/// Below the limit for wildcards, which is 128.
+const SUBSCRIPTIONS_PER_SESSION: u64 = 100;
 const PUBLISHER: u64 = 9_000;
 const VISITOR: u64 = 8_000;
 
@@ -64,8 +68,9 @@ struct Family {
 }
 
 impl Family {
-    /// Session 1 subscribes to the hot route; others hold `unrelated` more.
-    fn with_unrelated_subscriptions(unrelated: u64) -> Self {
+    /// Session 1 subscribes to the hot route; others hold `unrelated` more, which
+    /// end in `suffix`.
+    fn with_unrelated_subscriptions(unrelated: u64, suffix: &str) -> Self {
         let id = RouteFamily::new(1);
         let router = Arc::new(Router::new());
         let domain = NoticeDomain::new_with_families(router.clone(), AdminReadModel::new(), &[id]);
@@ -77,7 +82,7 @@ impl Family {
         for id in 0..unrelated {
             let session = 2 + id / SUBSCRIPTIONS_PER_SESSION;
             this.connect(session);
-            this.subscribe(session, format!("notice://acme/cold/{id}"));
+            this.subscribe(session, format!("notice://acme/cold/{id}{suffix}"));
         }
         this
     }
@@ -122,29 +127,32 @@ impl Family {
     }
 }
 
-fn allocations_per_call(calls: u64, call: impl Fn()) -> u64 {
+/// How much `counter` grows with each call.
+fn growth_per_call(counter: &AtomicU64, calls: u64, call: impl Fn()) -> u64 {
     call();
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    let before = counter.load(Ordering::Relaxed);
     for _ in 0..calls {
         call();
     }
-    (ALLOCATIONS.load(Ordering::Relaxed) - before) / calls
+    (counter.load(Ordering::Relaxed) - before) / calls
 }
 
 #[test]
+#[serial]
 fn should_not_do_more_work_per_operation_when_unrelated_subscriptions_exist() {
     // Arrange
-    let few = Family::with_unrelated_subscriptions(10);
-    let many = Family::with_unrelated_subscriptions(1_000);
+    let few = Family::with_unrelated_subscriptions(10, "");
+    let many = Family::with_unrelated_subscriptions(1_000, "");
     let join_and_leave = |family: &Family| {
         family.subscribe(VISITOR, "notice://acme/short/lived".to_owned());
         family.unsubscribe_all(VISITOR);
     };
 
     // Act
-    let publish = [&few, &many].map(|family| allocations_per_call(10, || family.publish()));
+    let publish =
+        [&few, &many].map(|family| growth_per_call(&ALLOCATIONS, 10, || family.publish()));
     let membership =
-        [&few, &many].map(|family| allocations_per_call(10, || join_and_leave(family)));
+        [&few, &many].map(|family| growth_per_call(&ALLOCATIONS, 10, || join_and_leave(family)));
 
     // Assert
     for (operation, [few, many]) in [("publish", publish), ("join and leave", membership)] {
@@ -153,4 +161,21 @@ fn should_not_do_more_work_per_operation_when_unrelated_subscriptions_exist() {
             "allocations per {operation}: {few} with 10 unrelated subscriptions, {many} with 1,000"
         );
     }
+}
+
+#[test]
+#[serial]
+fn should_not_use_more_memory_per_publish_when_unrelated_wildcards_exist() {
+    // Arrange
+    let few = Family::with_unrelated_subscriptions(10, "/*");
+    let many = Family::with_unrelated_subscriptions(2_000, "/*");
+
+    // Act
+    let [few, many] = [&few, &many].map(|family| growth_per_call(&BYTES, 10, || family.publish()));
+
+    // Assert
+    assert!(
+        many < few * 2,
+        "bytes per publish: {few} with 10 unrelated wildcards, {many} with 2,000"
+    );
 }
