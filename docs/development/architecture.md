@@ -111,10 +111,10 @@ unbounded async queue. Managed domain actors fail closed: a panic marks
 readiness unhealthy, stops new data-plane work, begins drain, and does not
 silently restart the failed actor.
 
-The owning shard submits KV commits to storage. A short-lived thread waits for
-those that need a cloud acknowledgement (`CloudStrict`) or are not answered
-within 100 milliseconds, at most 16 threads at a time for each family. The
-family keeps the write lock and the answer. Requests that start on a resource
+The owning shard submits KV commits to storage. It does not wait for those that
+need a cloud acknowledgement (`CloudStrict`) or are not answered within 100
+milliseconds: storage wakes the family when it has answered one. The family
+keeps the write lock until then and sends the answer. Requests that start on a resource
 with a `CloudStrict` commit wait until it has ended, because storage can show it
 before the provider confirms it. When the family stops or fails, it waits up to
 10 seconds for its open commits and answers them. DROP

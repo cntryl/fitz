@@ -10,7 +10,6 @@ use crate::domain::actor::{KvCommit, KvEstimate};
 use crate::domain::store::{KvTransaction, ADMISSION_PROBE};
 use crate::domain::{KvActor, KvDropScope, KvError, KvResponse};
 use fitz_core::runtime::{ClientFrameMeta, DeliveryError, Envelope};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Longest a COMMIT waits for storage memory before the client is told to
@@ -30,7 +29,7 @@ pub(super) struct KvCommitRequest {
     pub(super) envelope: Envelope,
     pub(super) reply: KvReply,
     pub(super) tx_id: u64,
-    pub(super) commit: Arc<KvCommit>,
+    pub(super) commit: KvCommit,
 }
 
 impl KvFamilyRuntime<'_> {
@@ -59,7 +58,7 @@ impl KvFamilyRuntime<'_> {
                     envelope: envelope.clone_for_deferred_reply(),
                     reply,
                     tx_id,
-                    commit: Arc::new(commit),
+                    commit,
                 };
                 self.answer_when_stored(request, submitted);
                 return Ok(());
@@ -74,9 +73,10 @@ impl KvFamilyRuntime<'_> {
     pub(super) fn answer_request(
         &mut self,
         request: &KvCommitRequest,
-        result: Result<KvEstimate, KvError>,
+        result: Result<(), KvError>,
     ) {
         let _operation = request.envelope.enter_operation();
+        let result = result.map(|()| KvActor::update_estimate(&self.core.store, &request.commit));
         if let Err(error) = self.answer_commit(
             &request.envelope,
             request.reply,

@@ -69,22 +69,6 @@ impl KvStore {
         }
     }
 
-    /// A way back to this store that does not keep the engine from shutting
-    /// down meanwhile. It fails once the engine is gone.
-    pub(crate) fn downgrade(&self) -> impl FnOnce() -> Option<Self> + Send + 'static {
-        let engine = self.engine.downgrade();
-        let inventory_gates = self.inventory_gates.clone();
-        let answer_limit = self.answer_limit;
-        move || {
-            let engine = engine.upgrade()?;
-            Some(Self {
-                inventory_gates,
-                answer_limit,
-                ..Self::new(engine)
-            })
-        }
-    }
-
     #[cfg(test)]
     pub(crate) fn with_commit_observer(mut self, observer: CommitObserver) -> Self {
         self.commit_observer = Some(observer);
