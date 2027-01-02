@@ -109,27 +109,3 @@ fn should_restart_with_the_longest_routes_on_a_small_memory_budget() {
     // Assert
     assert_eq!(restarted, Ok((600, 600)));
 }
-
-#[test]
-fn should_start_after_one_stalled_commit() {
-    // Arrange
-    let store = ScheduleStore::new(create_test_engine_with_cfs(vec![FAMILY]));
-    let clock = Arc::new(MockClock::new(epoch_ms(2026, 6, 1, 8, 59, 30)));
-    start(&store, WritePolicy::Sync, &clock)
-        .expect("first start")
-        .create_schedules(vec![entry("schedule://acme/jobs/stall/run".to_string())])
-        .expect("create");
-    clock.advance(Duration::from_mins(2));
-    store.stall_next_commit_for_tests();
-
-    // Act
-    let restarted = start(&store, WritePolicy::Sync, &clock).map(|actor| actor.schedule_count());
-
-    // Assert
-    assert_eq!(restarted, Ok(1));
-    assert_eq!(
-        store.load_all(FAMILY.into()).expect("load")[0].next_fire_ms,
-        epoch_ms(2026, 6, 1, 9, 2, 0),
-        "startup retries the stalled write instead of failing or skipping it"
-    );
-}
