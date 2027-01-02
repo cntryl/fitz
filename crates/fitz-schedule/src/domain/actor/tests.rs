@@ -4,7 +4,7 @@ use crate::domain::metrics::{
     METRIC_UPSERT_PERSISTENCE_FAILURES_TOTAL,
 };
 use crate::domain::protocol::ScheduleCreateEntry;
-use crate::domain::store::{ScheduleInsert, SchedulePersistenceError, ScheduleStore};
+use crate::domain::store::{ScheduleInsert, ScheduleStore};
 use crate::testkit::{create_in_memory_test_engine_with_cfs, create_test_engine_with_cfs};
 use bytes::Bytes;
 use fitz_core::runtime::clock::{Clock, SystemClock};
@@ -610,6 +610,7 @@ include!("tests/more.rs");
 mod cache_retention;
 
 mod claim_outage;
+mod room_wait;
 
 mod claim_size;
 

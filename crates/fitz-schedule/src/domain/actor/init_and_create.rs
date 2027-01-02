@@ -115,7 +115,7 @@ impl ScheduleActor {
     /// Returns a classified error when earlier commits do not settle or
     /// persisted state cannot be loaded.
     pub(super) fn reload_from_store(&mut self) -> Result<(), String> {
-        super::retry_persistence(|| self.store.settle_commits(self.family.as_u64()))?;
+        self.store.settle_commits(self.family.as_u64())?;
         let mut reloaded = Self::unloaded(
             self.family,
             self.store.clone(),
@@ -317,11 +317,9 @@ impl ScheduleActor {
     /// batch is valid on its own, so a start that stops halfway resumes on the
     /// next one.
     fn persist_moved_fire_times(&self, moved: &[ScheduleNormalization]) -> Result<(), String> {
+        let store = self.store.with_room_wait(super::STARTUP_ROOM_WAIT);
         for batch in super::startup_batches(moved) {
-            super::retry_startup_write(|| {
-                self.store
-                    .normalize_batch(self.family.as_u64(), batch, self.write_policy)
-            })?;
+            store.normalize_batch(self.family.as_u64(), batch, self.write_policy)?;
         }
         Ok(())
     }
