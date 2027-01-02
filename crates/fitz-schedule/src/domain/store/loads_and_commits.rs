@@ -233,14 +233,6 @@ impl ScheduleStore {
             .store(successes + 1, std::sync::atomic::Ordering::SeqCst);
     }
 
-    #[cfg(test)]
-    pub fn stall_next_commit_for_tests(&self) {
-        self.refuse_next_commit_for_tests(cntryl_midge::MidgeError::write_stall(
-            cntryl_midge::WriteStallReason::QueueFull,
-            "runtime request queue is full".to_string(),
-        ));
-    }
-
     /// Refuse the next commit with `error`, without storing anything.
     #[cfg(test)]
     pub(crate) fn refuse_next_commit_for_tests(&self, error: cntryl_midge::MidgeError) {
@@ -275,12 +267,16 @@ impl ScheduleStore {
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
+    /// Storage keeps the commit for up to `room_wait` if it has no room, and
+    /// then refuses it without storing anything.
     pub(in crate::domain::store) fn commit_or_inject(
         &self,
         txn: cntryl_midge::Transaction,
         write_policy: WritePolicy,
     ) -> Result<(), SchedulePersistenceError> {
-        self.submit_or_inject(move || txn.commit(write_policy.into()).map(drop))
+        let options =
+            cntryl_midge::WriteOptions::from(write_policy).with_admission_timeout(self.room_wait);
+        self.submit_or_inject(move || txn.commit(options).map(drop))
     }
 
     #[cfg(test)]

@@ -9,18 +9,18 @@ use cntryl_midge::{
 use fitz_storage::testkit::held_memory::HeldMemory;
 
 const MEMTABLE_BYTES: usize = 1024 * 1024;
-const ROUTE: &str = "schedule://acme/jobs/report/run";
+pub(super) const ROUTE: &str = "schedule://acme/jobs/report/run";
 
 /// A family with one schedule that is due every minute.
-struct Family {
+pub(super) struct Family {
     engine: Arc<Engine>,
-    clock: Arc<MockClock>,
-    actor: ScheduleActor,
+    pub(super) clock: Arc<MockClock>,
+    pub(super) actor: ScheduleActor,
     _directory: tempfile::TempDir,
 }
 
 impl Family {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let directory = tempfile::tempdir().expect("create Midge directory");
         let options = OpenOptions::local(directory.path())
             .with_memtable_size_limit(MEMTABLE_BYTES)
@@ -33,7 +33,8 @@ impl Family {
         let clock = Arc::new(MockClock::new(epoch_ms(2026, 6, 1, 8, 59, 30)));
         let mut actor = ScheduleActor::new_with_clock(
             RouteFamily::new(1),
-            ScheduleStore::new(engine.clone()),
+            // Most of these tests scan a full storage many times.
+            ScheduleStore::new(engine.clone()).with_room_wait(Duration::ZERO),
             fitz_storage::domains::WritePolicy::Buffered,
             clock.clone(),
         );
@@ -51,7 +52,7 @@ impl Family {
 
     /// Fill the memory for writes, as another domain could. It stays full for as
     /// long as the returned scan is open.
-    fn fill_storage(&self) -> HeldMemory {
+    pub(super) fn fill_storage(&self) -> HeldMemory {
         let mut write = self
             .engine
             .begin_tx(1, TransactionMode::ReadWrite)
@@ -71,7 +72,7 @@ impl Family {
         scan
     }
 
-    fn wait_until_storage_accepts_writes(&self) {
+    pub(super) fn wait_until_storage_accepts_writes(&self) {
         let cleared = self
             .engine
             .wait_for_write_stall_clear(1, Duration::from_mins(1));

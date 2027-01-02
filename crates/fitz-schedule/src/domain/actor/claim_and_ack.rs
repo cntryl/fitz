@@ -340,26 +340,20 @@ impl ScheduleActor {
         claimed_at_ms: u64,
     ) -> ClaimCommit {
         let store_items = self.store_claims_for(claims, claimed_at_ms);
-        let (mut too_large, mut always, mut out_of_memory) = (false, false, false);
-        let result = super::retry_persistence(|| {
-            persist_claim_batch(
-                &self.store,
-                self.family.as_u64(),
-                &store_items,
-                self.write_policy,
-            )
-            .inspect_err(|error| {
-                too_large = error.is_refused_for_size();
-                always = error.exceeds_transaction_limit();
-                out_of_memory = error.is_out_of_memory();
-            })
-        });
+        let result = persist_claim_batch(
+            &self.store,
+            self.family.as_u64(),
+            &store_items,
+            self.write_policy,
+        );
         let Err(error) = result else {
             return ClaimCommit::Stored;
         };
+        let too_large = error.is_refused_for_size();
+        let always = error.exceeds_transaction_limit();
         let failure = ClaimFailure {
-            error,
-            out_of_memory,
+            out_of_memory: error.is_out_of_memory(),
+            error: error.into(),
         };
         if always {
             self.max_bytes_per_claim_commit = super::MAX_BYTES_PER_COMMIT;
@@ -609,15 +603,13 @@ impl ScheduleActor {
             })
             .collect();
 
-        if let Err(error) = super::retry_persistence(|| {
-            acknowledge_claim_batch(
-                &self.store,
-                self.family.as_u64(),
-                &store_items,
-                self.write_policy,
-            )
-        }) {
-            return Err(self.reconcile_after_failed_write(error));
+        if let Err(error) = acknowledge_claim_batch(
+            &self.store,
+            self.family.as_u64(),
+            &store_items,
+            self.write_policy,
+        ) {
+            return Err(self.reconcile_after_failed_write(error.into()));
         }
 
         let mut acked = 0;

@@ -10,6 +10,9 @@ use fitz_storage::utils::storage_key::{self, DomainKeyspace};
 use lexkey::{Encoder, LexKey};
 use std::sync::Arc;
 
+/// A family serves nothing else while storage holds its commit, so this is short.
+const ROOM_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
+
 impl ScheduleStore {
     fn usize_to_u32_saturating(value: usize) -> u32 {
         u32::try_from(value).unwrap_or(u32::MAX)
@@ -23,6 +26,7 @@ impl ScheduleStore {
         Self {
             db,
             unknown_commit_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            room_wait: ROOM_WAIT,
             #[cfg(test)]
             commits_until_failure: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             #[cfg(test)]
@@ -43,6 +47,14 @@ impl ScheduleStore {
     pub(crate) fn for_family(&self) -> Self {
         Self {
             unknown_commit_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            ..self.clone()
+        }
+    }
+
+    /// This store, but storage may hold its commits for `room_wait`.
+    pub(crate) fn with_room_wait(&self, room_wait: std::time::Duration) -> Self {
+        Self {
+            room_wait,
             ..self.clone()
         }
     }
