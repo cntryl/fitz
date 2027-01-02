@@ -91,16 +91,16 @@ impl KvDomain {
         KvFamilyRuntime { core: &mut core }.admin_inventory_for_scope(family_id, None)
     }
 
-    /// Build an admin inventory snapshot for the requested route family scope.
+    /// Name the resources with committed KV data, without counting their rows.
     ///
     /// # Errors
     /// Returns an error when the underlying storage inventory scan fails.
-    pub fn admin_inventory(
+    pub fn admin_inventory_resources(
         &self,
         family: Option<RouteFamily>,
-    ) -> Result<Vec<crate::control::admin::KvResourceInventoryEntry>, String> {
+    ) -> Result<Vec<crate::domain::KvResourceScope>, String> {
         let mut core = self.admin_core();
-        KvFamilyRuntime { core: &mut core }.admin_inventory(family)
+        KvFamilyRuntime { core: &mut core }.admin_inventory_resources(family)
     }
 
     /// Page the named realms or areas containing committed KV metadata.
@@ -129,7 +129,7 @@ impl KvDomain {
         area: &str,
     ) -> Result<Vec<crate::control::admin::KvResourceInventoryEntry>, String> {
         let mut core = self.admin_core();
-        KvFamilyRuntime { core: &mut core }.admin_inventory_scoped(family, Some((realm, area)))
+        KvFamilyRuntime { core: &mut core }.admin_inventory_area(family, realm, area)
     }
 
     ///

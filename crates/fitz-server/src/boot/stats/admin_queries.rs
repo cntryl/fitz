@@ -121,7 +121,7 @@ impl Runtime {
         self.admin_read_model.kv_transactions(realm)
     }
 
-    /// List KV inventory entries, optionally filtered to one route family.
+    /// Name the stored KV resources, optionally of one route family.
     ///
     /// # Errors
     ///
@@ -131,16 +131,16 @@ impl Runtime {
     /// # Panics
     ///
     /// Panics if called without prior HTTP-boundary validation of `family`.
-    pub fn kv_inventory_entries(
+    pub fn kv_inventory_resources(
         &self,
         family: Option<u64>,
-    ) -> Result<Vec<crate::control::admin::KvResourceInventoryEntry>, String> {
+    ) -> Result<Vec<crate::domains::kv::KvResourceScope>, String> {
         let domains = self
             .domain_admins
             .read()
             .clone()
             .ok_or_else(|| "KV domain is not initialized".to_string())?;
-        domains.kv_admin_inventory(family.map(|family| {
+        domains.kv_admin_inventory_resources(family.map(|family| {
             crate::runtime::routing::RouteFamily::try_from(family)
                 .expect("admin route family is validated at the HTTP boundary")
         }))

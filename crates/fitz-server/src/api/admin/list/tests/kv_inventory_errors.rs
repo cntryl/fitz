@@ -73,6 +73,31 @@ fn should_list_every_kv_resource_while_one_of_them_is_written() {
 }
 
 #[test]
+fn should_not_count_rows_to_list_realms_or_one_resource_elsewhere() {
+    // Arrange
+    let fixture = crate::testkit::create_domain_runtime_fixture();
+    let runtime = fixture.runtime();
+    write(&mut KvActor::new(fixture.store()), "orders", 0..10);
+    let elsewhere = ResourcePath {
+        realm: "acme",
+        area: "other",
+        resource: "orders",
+    };
+
+    // Act
+    let realms = collect_realms(&kv_resources(&runtime, None).expect("KV resources"));
+    kv_detail(&runtime, &elsewhere, None).expect("KV detail");
+    let stored = runtime
+        .kv_inventory_metadata_resource(1, "acme", "app", "orders")
+        .expect("inventory")
+        .expect("entry");
+
+    // Assert
+    assert_eq!(realms.realms.len(), 1);
+    assert!(!stored.estimate_complete, "the rows were counted");
+}
+
+#[test]
 fn should_report_an_error_instead_of_nothing_when_kv_resources_cannot_be_read() {
     // Arrange
     let runtime = snapshot_runtime();

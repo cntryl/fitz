@@ -204,6 +204,42 @@ fn should_wait_for_storage_once_when_a_list_cannot_save_its_estimates() {
 }
 
 #[test]
+fn should_save_a_count_without_waiting_for_the_disk() {
+    // Arrange
+    let engine = crate::testkit::create_test_engine_with_cfs(vec![1]);
+    let commits: crate::domain::store::CommitObserver = Arc::default();
+    let store = KvStore::new(engine).with_commit_observer(commits.clone());
+    write_rows(&store, 0..1);
+    let broker = Broker::with_store(store, &[1], |sink| sink);
+    commits.lock().clear();
+
+    // Act
+    let resources = list_app(&broker).expect("list");
+
+    // Assert
+    assert_eq!(resources.len(), 1);
+    let buffered = cntryl_midge::WriteOptions::from(fitz_storage::domains::WritePolicy::Buffered);
+    assert_eq!(*commits.lock(), [buffered]);
+}
+
+#[test]
+fn should_name_resources_without_counting_their_rows() {
+    // Arrange
+    let engine = crate::testkit::create_test_engine_with_cfs(vec![1]);
+    let store = KvStore::new(engine.clone());
+    write_rows(&store, 0..1);
+    let broker = Broker::with_store(store, &[1], |sink| sink);
+
+    // Act
+    let named = broker.sink.admin_inventory_resources(None);
+
+    // Assert
+    let users = KvResourceScope::new(RouteFamily::new(1), "acme", "app", "users");
+    assert_eq!(named, Ok(vec![users]));
+    assert!(!has_saved_estimate(&engine));
+}
+
+#[test]
 fn should_fail_to_list_resources_when_storage_cannot_be_read() {
     // Arrange
     let engine = crate::testkit::create_test_engine_with_cfs(vec![1]);
