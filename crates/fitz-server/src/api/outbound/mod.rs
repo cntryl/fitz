@@ -406,6 +406,24 @@ impl SessionOutboundSink {
         )
     }
 
+    /// Wait for room as briefly as [`Self::send_message`] does, but before the
+    /// message costs an encoding. For a sender that offers it again when this
+    /// fails, and counts what is lost.
+    pub(super) fn expect_room(&self) -> Result<(), DeliveryError> {
+        for _ in 0..OUTBOUND_BEST_EFFORT_RETRIES {
+            if self.tx.capacity() > 0 || self.tx.is_closed() {
+                return Ok(());
+            }
+            crate::observability::hot_path_counter_inc(obs::METRIC_OUTBOUND_BACKPRESSURE);
+            std::thread::yield_now();
+        }
+        let capacity = self.tx.max_capacity();
+        Err(DeliveryError::MailboxFull {
+            capacity,
+            current_len: capacity,
+        })
+    }
+
     pub(super) fn send_encoded_frame_with_budget(
         &self,
         session_id: u64,

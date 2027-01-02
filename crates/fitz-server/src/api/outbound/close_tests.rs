@@ -34,6 +34,26 @@ fn should_share_outbound_byte_limit_until_the_transport_releases_the_frame() {
     assert_eq!(std::iter::from_fn(|| second_rx.try_recv().ok()).count(), 3);
 }
 
+#[test]
+fn should_refuse_a_notice_before_encoding_it_when_the_client_queue_is_full() {
+    // Arrange
+    let (tx, _rx) = mpsc::channel(1);
+    tx.try_send(Bytes::from_static(b"occupied")).unwrap();
+    let sink = SessionOutboundSink::new(tx);
+    let family = RouteFamily::new(1);
+    // Encoding this one would fail, because it is too large.
+    let payload = Bytes::from(vec![0; DEFAULT_MAX_MESSAGE_BYTES + 1]);
+    let route = crate::runtime::routing::Route::new("notice://acme/news");
+    let notice =
+        crate::domains::notice::NoticeClientNotification::new(1, family, 7, route, payload);
+
+    // Act
+    let result = sink.deliver(Envelope::new(session_inbox_address(family, 1), notice));
+
+    // Assert
+    assert!(matches!(result, Err(DeliveryError::MailboxFull { .. })));
+}
+
 fn close_envelope(reason: &'static str) -> Envelope {
     Envelope::new(
         session_inbox_address(RouteFamily::new(1), 1),
