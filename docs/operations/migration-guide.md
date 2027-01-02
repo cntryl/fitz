@@ -5,10 +5,10 @@ earlier are in the [guide for older releases](migration-guide-older.md).
 Before deploying a version with the renamed broker environment keys, update
 your deployment using the [configuration migration table](../user-guides/vars.md#migrating-renamed-settings).
 
-## Midge 0.12.1 needs new storage (breaking)
+## Midge 0.13.0 needs new storage (breaking)
 
-The release after Fitz 0.6.1 uses a Midge version after 0.12.1, which opens only
-database FORMAT 12. It refuses a database, cache or backup of an earlier version with
+The release after Fitz 0.6.1 uses Midge 0.13.0, which opens only database
+FORMAT 12. It refuses a database, cache or backup of an earlier version with
 `Compatibility error` and does not change it. There is no migration and no
 rollback of a FORMAT 12 database to an older broker.
 
@@ -27,7 +27,7 @@ rollback of a FORMAT 12 database to an older broker.
   broker deletes log and table files that it no longer needs. Run the backup
   again from the new broker.
 
-See the [Midge migration guide](https://github.com/cntryl/midge/blob/v0.12.1/docs/operations/migration-guide.md#0120-hard-break).
+See the [Midge migration guide](https://github.com/cntryl/midge/blob/v0.13.0/docs/operations/migration-guide.md#0120-hard-break).
 
 ## Queue and Schedule writes are always buffered
 
