@@ -68,6 +68,7 @@ mod drop_deadlines;
 mod drop_reads;
 mod drop_scope;
 mod event_size;
+mod filtered_payloads;
 mod filters_ttl_and_metadata;
 mod global_ordering;
 mod global_recovery_and_filters;

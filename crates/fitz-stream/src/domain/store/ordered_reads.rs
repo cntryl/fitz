@@ -195,14 +195,17 @@ impl StreamStore {
                     )
                 },
                 |page_record, matches_filter, room| {
+                    if payloads.exhausted(self.response_payload_limit) {
+                        return Ok(None);
+                    }
                     payloads.room = room;
                     payloads.resolve(txn, &mut page_record.body, &mut page_record.metadata)?;
-                    Ok(stream_read_item_wire_bytes(
+                    Ok(Some(stream_read_item_wire_bytes(
                         matches_filter,
                         route.as_str().len(),
                         page_record.body.len(),
                         page_record.metadata.as_ref().map_or(0, Bytes::len),
-                    ))
+                    )))
                 },
                 update_resource_cursor,
                 |offset, _page_record| StreamReadItem::Filtered {
@@ -383,6 +386,9 @@ impl StreamStore {
                     )
                 },
                 |page_record, matches_filter, room| {
+                    if global_cache.payloads.exhausted(self.response_payload_limit) {
+                        return Ok(None);
+                    }
                     global_cache.payloads.room = room;
                     hydrate_area_locator(
                         &txn,
@@ -391,12 +397,12 @@ impl StreamStore {
                         page_record,
                         &mut global_cache,
                     )?;
-                    Ok(stream_read_item_wire_bytes(
+                    Ok(Some(stream_read_item_wire_bytes(
                         matches_filter,
                         stream_route_len(params.realm, params.area, &page_record.resource),
                         page_record.body.len(),
                         page_record.metadata.as_ref().map_or(0, Bytes::len),
-                    ))
+                    )))
                 },
                 update_area_cursor,
                 |offset, page_record| StreamReadItem::Filtered {
@@ -580,14 +586,17 @@ impl StreamStore {
                     )
                 },
                 |page_record, matches_filter, room| {
+                    if global_cache.payloads.exhausted(self.response_payload_limit) {
+                        return Ok(None);
+                    }
                     global_cache.payloads.room = room;
                     hydrate_realm_locator(&txn, realm, page_record, &mut global_cache)?;
-                    Ok(stream_read_item_wire_bytes(
+                    Ok(Some(stream_read_item_wire_bytes(
                         matches_filter,
                         stream_route_len(realm, &page_record.area, &page_record.resource),
                         page_record.body.len(),
                         page_record.metadata.as_ref().map_or(0, Bytes::len),
-                    ))
+                    )))
                 },
                 update_realm_cursor,
                 |offset, page_record| StreamReadItem::Filtered {

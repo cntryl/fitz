@@ -1,8 +1,8 @@
 use super::payload_read_ahead::{PayloadReadAhead, Plane, ReadRoom};
 use super::read_support::{
     begin_read_tx, bounded_fragment_rows, bounded_posting_rows, broad_scope_fragment_rows,
-    hydrate_realm_locator, load_global_locator_header, locator_is_dropped, resolve_blob_payload,
-    validate_fragment_range, GlobalFragmentCache,
+    hydrate_realm_locator, load_global_locator_header, locator_is_dropped, validate_fragment_range,
+    GlobalFragmentCache,
 };
 use super::{
     bounded_max_bytes, charge_wire_budget, decode_realm_offset_from_key,
@@ -172,7 +172,9 @@ fn global_posting_record(
     )? {
         return Ok(None);
     }
-    resolve_blob_payload(txn, &mut record.body, &mut record.metadata)?;
+    cache
+        .payloads
+        .resolve(txn, &mut record.body, &mut record.metadata)?;
     Ok(Some(record))
 }
 
@@ -256,7 +258,9 @@ impl StreamStore {
                     has_more = true;
                     break 'pages;
                 }
-                if examined >= crate::domain::MAX_POSTING_ENTRIES_EXAMINED {
+                if examined >= crate::domain::MAX_POSTING_ENTRIES_EXAMINED
+                    || global_cache.payloads.exhausted(self.response_payload_limit)
+                {
                     has_more = true;
                     break 'pages;
                 }
@@ -419,7 +423,11 @@ impl StreamStore {
                     has_more = true;
                     break 'pages;
                 }
-                if examined >= crate::domain::MAX_POSTING_ENTRIES_EXAMINED {
+                if examined >= crate::domain::MAX_POSTING_ENTRIES_EXAMINED
+                    || cached_parent
+                        .payloads
+                        .exhausted(self.response_payload_limit)
+                {
                     has_more = true;
                     break 'pages;
                 }
@@ -576,7 +584,7 @@ impl StreamStore {
                     last_examined = offset;
                     continue;
                 }
-                if items.len() >= item_limit {
+                if items.len() >= item_limit || payloads.exhausted(self.response_payload_limit) {
                     has_more = true;
                     break 'pages;
                 }

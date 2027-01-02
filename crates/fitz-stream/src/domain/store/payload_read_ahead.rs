@@ -16,6 +16,11 @@ const FIRST_GROUP: usize = 8;
 /// Midge shares reads between at most this many keys.
 const MAX_GROUP: usize = 128;
 
+/// How many full responses of payloads one page may load. An event that the
+/// filter leaves out adds only a marker to the response, but its payload is
+/// loaded and checked too.
+const MAX_LOADED_RESPONSES: usize = 8;
+
 #[cfg(test)]
 thread_local! {
     /// Payload rows that reads of this thread asked storage for.
@@ -56,6 +61,8 @@ pub(super) struct PayloadReadAhead {
     coming: VecDeque<ComingEvent>,
     loaded: HashMap<u64, Option<Bytes>>,
     largest: usize,
+    /// Size of all payloads that this read has examined.
+    examined: usize,
     cutoffs: ReadCutoffCache,
 }
 
@@ -67,6 +74,12 @@ impl PayloadReadAhead {
             fragments: rows.iter().map(|(_, value)| value.clone()).collect(),
             ..Self::default()
         }
+    }
+
+    /// Whether the page must end before its next event. It has then examined at
+    /// least one, so the reader makes progress.
+    pub(super) fn exhausted(&self, response_payload_limit: usize) -> bool {
+        self.examined >= response_payload_limit.saturating_mul(MAX_LOADED_RESPONSES)
     }
 
     /// Replace a reference to a payload in `body` with that payload.
@@ -91,6 +104,7 @@ impl PayloadReadAhead {
             .flatten()
             .ok_or_else(|| "ERR_STREAM_CORRUPT_BLOB: missing payload blob".to_string())?;
         self.largest = self.largest.max(value.len());
+        self.examined = self.examined.saturating_add(value.len());
         let (stored_body, stored_metadata, actual_checksum) = decode_payload_blob(&value)?;
         if actual_checksum != expected_checksum {
             return Err("ERR_STREAM_CORRUPT_BLOB: reference checksum mismatch".to_string());

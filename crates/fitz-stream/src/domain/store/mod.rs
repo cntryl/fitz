@@ -734,8 +734,9 @@ where
     FSkipRecord: FnMut(u64, &R) -> Result<bool, String>,
     FLoadDiscriminator: FnMut(u64, &R) -> Result<Option<String>, String>,
     // Hydrates an examined record and returns its wire cost, including
-    // validation when the record becomes a filter-excluded marker.
-    FHydrateAndMeasure: FnMut(&mut R, bool, ReadRoom) -> Result<usize, String>,
+    // validation when the record becomes a filter-excluded marker. Returns
+    // nothing when the page has loaded enough payloads.
+    FHydrateAndMeasure: FnMut(&mut R, bool, ReadRoom) -> Result<Option<usize>, String>,
     FUpdateCursor: FnMut(&mut ReadCursorState, u64, &R),
     FFilteredItem: FnMut(u64, &R) -> StreamReadItem,
     FEventItem: FnMut(u64, R) -> StreamReadItem,
@@ -783,7 +784,10 @@ where
             items: state.limit - state.items.len(),
             bytes: state.max_bytes_limit.saturating_sub(*state.total_bytes),
         };
-        let item_bytes = hydrate_and_measure(&mut record, matches_filter, room)?;
+        let Some(item_bytes) = hydrate_and_measure(&mut record, matches_filter, room)? else {
+            *state.has_more = true;
+            return Ok(true);
+        };
         match charge_wire_budget(
             offset,
             item_bytes,
