@@ -207,3 +207,24 @@ fn should_keep_the_cursor_of_a_schedule_whose_cancel_failed() {
     // Assert
     assert_eq!(cursors, (true, true));
 }
+
+#[test]
+fn should_visit_the_cursors_once_when_a_session_with_many_wildcards_disconnects() {
+    // Arrange
+    const SESSION: u64 = 7;
+    let mut set = ScheduleSubscriptionSet::new();
+    for id in 0..128 {
+        subscribe(&mut set, SESSION, &format!("schedule://realm-{id}/**"), id);
+        set.round_robin_cursors.insert(
+            format!("schedule://realm-{id}/jobs/report/run"),
+            RoundRobinCursor::default(),
+        );
+    }
+
+    // Act
+    set.remove_session(family(), SESSION);
+
+    // Assert
+    assert!(set.round_robin_cursors.is_empty());
+    assert_eq!(set.cursor_passes, 1);
+}

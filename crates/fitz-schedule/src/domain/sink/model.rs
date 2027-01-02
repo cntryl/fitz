@@ -80,6 +80,9 @@ pub(super) struct ScheduleSubscriptionSet {
     /// Live registrations per pattern. While one remains, removing another with
     /// the same pattern cannot leave a cursor unmatched.
     pattern_counts: HashMap<String, usize>,
+    /// How often all cursors were visited.
+    #[cfg(test)]
+    pub(super) cursor_passes: usize,
 }
 
 impl ScheduleSubscriptionSet {
@@ -88,6 +91,8 @@ impl ScheduleSubscriptionSet {
             subscriptions: fitz_core::domains::subscription_state::RoutedSubscriptionSet::new(),
             round_robin_cursors: HashMap::new(),
             pattern_counts: HashMap::new(),
+            #[cfg(test)]
+            cursor_passes: 0,
         }
     }
 
@@ -125,7 +130,7 @@ impl ScheduleSubscriptionSet {
             .subscriptions
             .remove_session_pattern(family, session_id, route);
         if removed > 0 {
-            self.release_pattern(family, &Pattern::new(route));
+            self.release_patterns(family, &[Pattern::new(route)]);
         }
         removed
     }
@@ -141,9 +146,7 @@ impl ScheduleSubscriptionSet {
             .map(|subscription| subscription.pattern.clone())
             .collect();
         let removed = self.subscriptions.remove_session(family, session_id);
-        for pattern in &patterns {
-            self.release_pattern(family, pattern);
-        }
+        self.release_patterns(family, &patterns);
         removed
     }
 
@@ -160,30 +163,39 @@ impl ScheduleSubscriptionSet {
         self.round_robin_cursors.remove(route);
     }
 
-    /// Account for one removed registration of `pattern`, and drop the cursors
-    /// that no live registration matches any more.
-    fn release_pattern(
+    /// Account for one removed registration of each of `patterns`, and drop the
+    /// cursors that no live registration matches any more. However many
+    /// wildcards went, this visits every cursor once at most.
+    fn release_patterns(
         &mut self,
         family: fitz_core::runtime::routing::RouteFamily,
-        pattern: &Pattern,
+        patterns: &[Pattern],
     ) {
-        if let Some(count) = self.pattern_counts.get_mut(pattern.route()) {
-            *count -= 1;
-            if *count > 0 {
-                return;
+        let subscriptions = &self.subscriptions;
+        let matched = |route: &str| !subscriptions.matching_ids(family, route).is_empty();
+        let mut wildcard_gone = false;
+        for pattern in patterns {
+            if let Some(count) = self.pattern_counts.get_mut(pattern.route()) {
+                *count -= 1;
+                if *count > 0 {
+                    continue;
+                }
+            }
+            self.pattern_counts.remove(pattern.route());
+            if pattern.is_wildcard() {
+                wildcard_gone = true;
+            } else if self.round_robin_cursors.contains_key(pattern.route())
+                && !matched(pattern.route())
+            {
+                self.round_robin_cursors.remove(pattern.route());
             }
         }
-        self.pattern_counts.remove(pattern.route());
-
-        let subscriptions = &self.subscriptions;
-        let unmatched = |route: &str| subscriptions.matching_ids(family, route).is_empty();
-        if pattern.is_wildcard() {
-            self.round_robin_cursors
-                .retain(|route, _| !pattern.matches_str(route) || !unmatched(route));
-        } else if self.round_robin_cursors.contains_key(pattern.route())
-            && unmatched(pattern.route())
-        {
-            self.round_robin_cursors.remove(pattern.route());
+        if wildcard_gone {
+            #[cfg(test)]
+            {
+                self.cursor_passes += 1;
+            }
+            self.round_robin_cursors.retain(|route, _| matched(route));
         }
     }
 }
